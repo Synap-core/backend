@@ -73,6 +73,8 @@ vi.mock("../../../../lib/trpc", () => {
       // `useProcessStatus` holds both status doors, whichever object it serves.
       automations: { activate: mutation, pause: mutation, trigger: mutation },
       users: { me: query(() => ({ id: "me" })) },
+      profiles: { getEffectiveRenderers: query(() => null) },
+      renderers: { status: query(() => null) },
       diagnose: { resolveOpen: query(() => undefined) },
     },
   };

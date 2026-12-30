@@ -14,12 +14,13 @@
  * Decision D4 (founder, 16 Nov 2026): pod admin shows the definition, its
  * needs, automations and who may run it, and the COUNTS of its runs.
  *
- * The body is drawn through the one renderer resolution (wave eb60e1fd,
- * subject `engine` / `playbook`, `RenderedObject`): a cell attached or bound
- * to this playbook, else the bundle's `defaults.playbook` cell, else the
- * hand-drawn blocks below. The cell is anchored to the playbook (its
- * `synap:init` `anchor`). The header, its acts, the needs (a governed write)
- * and who may run it stay the host's.
+ * A look attached to this playbook IS its page (`ObjectOwnPage`), all the
+ * rest one Details away. With none, the body is drawn through the one
+ * renderer resolution (wave eb60e1fd, subject `engine` / `playbook`,
+ * `RenderedObject`): a cell bound to this playbook, else the bundle's
+ * `defaults.playbook` cell, else the hand-drawn blocks below. The cell is
+ * anchored to the playbook (its `synap:init` `anchor`). The header, its acts,
+ * the needs (a governed write) and who may run it stay the host's.
  *
  * Acts: Pause / Turn on (`useProcessStatus`: `playbooks.update` status,
  * governed: an agent-owned space proposes, and the receipt opens that request)
@@ -64,6 +65,7 @@ import { CATALOGS } from "../../../(admin)/processes/_lib/copy";
 import {
   blocksToDraw,
   blockUnavailable,
+  blockedByWords,
   checkLines,
   countDoors,
   countExitTarget,
@@ -82,6 +84,8 @@ import {
 } from "../../../(admin)/processes/_lib/process-page";
 import { TurnOnButton, useProcessStatus } from "../use-process-status";
 import { RenderedObject } from "../content/rendered-object";
+import type { ObjectPageProps } from "../object-page";
+import { ObjectOwnPage } from "./own-page";
 import {
   stepPanelFrame,
   useProcessStepPanel,
@@ -261,7 +265,22 @@ export function ProcessObject({
     : null;
 
   const blocks = blocksToDraw(read);
-  return shown.object({
+  const subject = {
+    kind: "engine",
+    objectKind: "playbook",
+    slot: "detail",
+    objectId: id,
+  } as const;
+  const ownBody = (
+    <div className="flex flex-col gap-6">
+      {blocks
+        .filter((block) => block !== "needs")
+        .map((block) => (
+          <Block key={block} block={block} read={read} id={id} t={t} />
+        ))}
+    </div>
+  );
+  const page = (plain: boolean): ObjectPageProps => ({
     header: {
       kind: "playbook",
       title: def.name,
@@ -296,26 +315,17 @@ export function ProcessObject({
     factColumns: 4,
     children: (
       <div className="flex flex-col gap-6">
-        <RenderedObject
-          subject={{
-            kind: "engine",
-            objectKind: "playbook",
-            slot: "detail",
-            objectId: id,
-          }}
-          workspaceId={workspaceId}
-          title={def.name}
-          hostSelects={stepPanel}
-          fallback={
-            <div className="flex flex-col gap-6">
-              {blocks
-                .filter((block) => block !== "needs")
-                .map((block) => (
-                  <Block key={block} block={block} read={read} id={id} t={t} />
-                ))}
-            </div>
-          }
-        />
+        {plain ? (
+          ownBody
+        ) : (
+          <RenderedObject
+            subject={subject}
+            workspaceId={workspaceId}
+            title={def.name}
+            hostSelects={stepPanel}
+            fallback={ownBody}
+          />
+        )}
         {/* The needs are a governed write: the host's, whoever draws the rest. */}
         {blocks.includes("needs") && (
           <Block block="needs" read={read} id={id} t={t} />
@@ -396,6 +406,18 @@ export function ProcessObject({
             },
           ],
   });
+  const blockedBy = blockedByWords(read, locale);
+  return (
+    <ObjectOwnPage
+      frame={shown}
+      subject={subject}
+      workspaceId={workspaceId}
+      loading={t("loading")}
+      blocked={blockedBy && say(blockedBy)}
+      hostSelects={stepPanel}
+      page={page}
+    />
+  );
 }
 
 type T = TFunction<typeof CATALOGS.en>;

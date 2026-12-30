@@ -38,20 +38,24 @@ export function AdvancedPanel({
   ids,
   raw,
   explanation,
+  title,
 }: {
   ids: AdvancedId[];
   /** The record as the pod returned it. Omitted → no raw section. */
   raw?: unknown;
   /** A plain-language diagnosis, when one exists. */
   explanation?: ReactNode;
+  /** Its name; "Details" when omitted. */
+  title?: string;
 }) {
   const t = useT(CATALOGS);
+  const name = title ?? t("details.title");
   const json = useMemo(() => (raw === undefined ? null : rawJson(raw)), [raw]);
   return (
     <Accordion className="px-0" variant="light">
       <AccordionItem
         key="advanced"
-        aria-label={t("details.title")}
+        aria-label={name}
         {...DISCLOSURE_INDICATOR_PROPS}
         /* Quiet and tight: machine detail is the last thing on a page, never
            a section the eye stops on (founder, 29 Nov 2026: "too much margin
@@ -61,11 +65,7 @@ export function AdvancedPanel({
           trigger: "py-1.5",
           content: "pt-0 pb-2",
         }}
-        title={
-          <span className="type-meta text-foreground/55">
-            {t("details.title")}
-          </span>
-        }
+        title={<span className="type-meta text-foreground/55">{name}</span>}
       >
         <div className="flex flex-col gap-4 pb-2">
           {explanation && (

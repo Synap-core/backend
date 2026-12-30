@@ -58,6 +58,8 @@ export interface ObjectPageProps {
     ids: AdvancedId[];
     raw?: unknown;
     explanation?: ReactNode;
+    /** The disclosure's name, when "Details" is taken (inside a Details sheet). */
+    title?: string;
   };
   danger?: DangerAction[];
 }

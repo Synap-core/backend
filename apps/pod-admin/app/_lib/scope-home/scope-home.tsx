@@ -550,7 +550,7 @@ function HomeReadFailed({
  * A view opened as the Home: drawn by the renderer the one resolution picks
  * for it (`RenderedObject`, subject `view`), else a door to its own page.
  */
-function HomeView({
+export function HomeView({
   viewId,
   title,
   scope,
@@ -609,7 +609,7 @@ function HomeView({
 }
 
 /** A page (a document) opened as the Home, run in the isolated frame. */
-function HomePage({
+export function HomePage({
   documentId,
   title,
 }: {
