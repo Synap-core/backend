@@ -35,45 +35,11 @@ const en = {
   "do.mark": "marks {what} as {status}",
   "do.set": "sets {field} to “{value}” on {what}",
   "do.clear": "clears {field} on {what}",
+  "do.changeOne": "changes the {field} of {what}",
   "do.change": "changes {what}: {fields}",
   "do.file": "files {what} into the project “{name}”",
-  "do.fileUnnamed": "files {what} into a project",
   "do.unfile": "takes {what} out of the project “{name}”",
-  "do.unfileUnnamed": "takes {what} out of a project",
-  "do.giveRole": "gives {what} the role {role}",
-  "do.enable": "turns on {what}",
   "do.enableIn": "turns on {what} of “{name}”",
-  "do.run": "runs “{name}”",
-  "do.install": "installs “{name}” on the computer “{computer}”",
-  "do.update": "updates “{name}” on the computer “{computer}”",
-  "do.verify": "checks “{name}” on the computer “{computer}”",
-  "do.remove": "removes “{name}” from the computer “{computer}”",
-  "do.guideline": "adds a guideline for your AIs: “{text}”",
-  // ── A cleanup's acts ──
-  "cleanup.close_session":
-    "closes {n, plural, one {# idle {obj}} other {# idle {objs}}}",
-  "cleanup.withdraw_ask":
-    "withdraws {n, plural, one {# {obj}} other {# {objs}}} nobody is waiting on",
-  "cleanup.archive_automation":
-    "archives {n, plural, one {# {obj}} other {# {objs}}} that never ran",
-  "cleanup.retire_profile":
-    "retires {n, plural, one {# unused {obj}} other {# unused {objs}}}",
-  "cleanup.merge_entities":
-    "merges {n, plural, one {# duplicate} other {# duplicates}}",
-  "cleanup.merge_playbooks":
-    "merges {n, plural, one {# overlapping {obj}} other {# overlapping {objs}}}",
-  "cleanup.add_link": "adds {n, plural, one {# {obj}} other {# {objs}}}",
-  "cleanup.retire_agent": "pauses {n, plural, one {# {obj}} other {# {objs}}}",
-  "cleanup.move_agent":
-    "moves {n, plural, one {# {obj} onto its computer} other {# {objs} onto their computers}}",
-  "cleanup.widen_auto_approve":
-    "lets {n, plural, one {# {obj}} other {# {objs}}} act without asking",
-  "cleanup.propose_reaction":
-    "adds {n, plural, one {# rule that moves a parent} other {# rules that move a parent}} when its parts are done",
-  "cleanup.expire_proposal":
-    "expires {n, plural, one {# old request} other {# old requests}}",
-  "cleanup.pause_automation":
-    "pauses {n, plural, one {# {obj}} other {# {objs}}} that never ran",
   // ── The fields a change names ──
   "fields.cleared": "{field} (cleared)",
   "fields.hidden": "{field} (value hidden)",
@@ -90,6 +56,7 @@ const en = {
   "rest.unread":
     "holds {n, plural, one {# change} other {# changes}} that can’t be read",
   "rest.requests": "{n, plural, one {# request} other {# requests}}: {what}",
+  "rest.general": "{what}: {fields}",
   "rest.nothing": "changes nothing",
 } as const;
 
@@ -126,41 +93,11 @@ const fr: Catalog<typeof en> = {
   "do.mark": "passe {what} au statut «\u00a0{status}\u00a0»",
   "do.set": "met {field} à «\u00a0{value}\u00a0» sur {what}",
   "do.clear": "vide {field} sur {what}",
+  "do.changeOne": "modifie {what}\u00a0: {field}",
   "do.change": "modifie {what}\u00a0: {fields}",
   "do.file": "classe {what} dans le projet «\u00a0{name}\u00a0»",
-  "do.fileUnnamed": "classe {what} dans un projet",
   "do.unfile": "retire {what} du projet «\u00a0{name}\u00a0»",
-  "do.unfileUnnamed": "retire {what} d’un projet",
-  "do.giveRole": "donne le rôle {role} à {what}",
-  "do.enable": "active {what}",
   "do.enableIn": "active {what} de «\u00a0{name}\u00a0»",
-  "do.run": "exécute «\u00a0{name}\u00a0»",
-  "do.install":
-    "installe «\u00a0{name}\u00a0» sur l’ordinateur «\u00a0{computer}\u00a0»",
-  "do.update":
-    "met à jour «\u00a0{name}\u00a0» sur l’ordinateur «\u00a0{computer}\u00a0»",
-  "do.verify":
-    "vérifie «\u00a0{name}\u00a0» sur l’ordinateur «\u00a0{computer}\u00a0»",
-  "do.remove":
-    "retire «\u00a0{name}\u00a0» de l’ordinateur «\u00a0{computer}\u00a0»",
-  "do.guideline": "ajoute une consigne pour vos IA\u00a0: «\u00a0{text}\u00a0»",
-  "cleanup.close_session": `ferme ${COUNT} sans activité`,
-  "cleanup.withdraw_ask": `retire ${COUNT} que personne n’attend plus`,
-  "cleanup.archive_automation": `archive ${COUNT} sans aucune exécution`,
-  "cleanup.retire_profile": `met hors service ${COUNT} sans usage`,
-  "cleanup.merge_entities":
-    "fusionne {n, plural, one {# doublon} many {# de doublons} other {# doublons}}",
-  "cleanup.merge_playbooks": `fusionne ${COUNT} en double`,
-  "cleanup.add_link": `ajoute ${COUNT}`,
-  "cleanup.retire_agent": `met en pause ${COUNT}`,
-  "cleanup.move_agent":
-    "déplace {n, plural, one {# {obj} sur son ordinateur} many {# de {objs} sur leur ordinateur} other {# {objs} sur leur ordinateur}}",
-  "cleanup.widen_auto_approve": `laisse ${COUNT} agir sans demander`,
-  "cleanup.propose_reaction":
-    "ajoute {n, plural, one {# règle qui déplace un parent} many {# de règles qui déplacent un parent} other {# règles qui déplacent un parent}} quand ses parties sont finies",
-  "cleanup.expire_proposal":
-    "fait expirer {n, plural, one {# ancienne demande} many {# d’anciennes demandes} other {# anciennes demandes}}",
-  "cleanup.pause_automation": `met en pause ${COUNT} sans aucune exécution`,
   "fields.cleared": "{field} (vidé)",
   "fields.hidden": "{field} (valeur masquée)",
   "fields.more":
@@ -176,6 +113,7 @@ const fr: Catalog<typeof en> = {
     "contient {n, plural, one {# changement illisible} many {# de changements illisibles} other {# changements illisibles}}",
   "rest.requests":
     "{n, plural, one {# demande} many {# de demandes} other {# demandes}}\u00a0: {what}",
+  "rest.general": "{what}\u00a0: {fields}",
   "rest.nothing": "ne change rien",
 };
 

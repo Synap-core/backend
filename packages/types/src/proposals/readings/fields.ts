@@ -16,6 +16,9 @@
  * A value the pod never stored reads "not recorded", never "empty" (the pod
  * tells them apart: `null` is empty, absent is unknown). A record the pod did
  * not name for this reader is said to be one, never by its id.
+ *
+ * To withhold a field declared secret under another name, the pod would have to
+ * send which fields of the kind are (`valueType: "secret"`); none is today.
  */
 
 import {
@@ -35,7 +38,11 @@ import {
 } from "../../value-format/index.js";
 import { isSecretFieldValue } from "../../vault/index.js";
 import { ambientCatalogLocale } from "../../i18n/ambient.js";
-import { resolveNoun, resolveStatusLabel } from "../../vocabulary/index.js";
+import {
+  resolveNoun,
+  resolveRecordKind,
+  resolveStatusLabel,
+} from "../../vocabulary/index.js";
 import { isCompositeProposalData, type StoredProposalData } from "../index.js";
 import { isItemRejected, readUpdatePackItems } from "../item-pack.js";
 import { readPackItems } from "../../pod-hygiene/cleanup-pack.js";
@@ -57,10 +64,12 @@ export interface FieldRow {
   /** In words; null when there is none to say (`state` says why). */
   before: string | null;
   after: string | null;
-  /** `after` is the whole value, in words: false for a count or an unnamed record. */
-  exact: boolean;
-  /** `after` is a word of a status, a priority or a choice. */
-  choice: boolean;
+  /**
+   * `after` may stand in a sentence, in a list anyone glances at: a status or
+   * another choice, a date, a yes or no. Never free text nor a number: a
+   * secret under a harmless name ("pin") would be one of those.
+   */
+  sayable: boolean;
   /** It moved after this was asked: `before` is out of date. */
   movedSince: boolean;
   /** In `other` only: how the request travels, not something it changes. */
@@ -155,9 +164,12 @@ function refsById(objectRefs: unknown): Refs {
 
 interface Said {
   text: string;
-  exact: boolean;
-  choice: boolean;
+  sayable: boolean;
 }
+const said = (text: string, sayable = false): Said => ({ text, sayable });
+
+/** One word of a list of options, never a sentence somebody wrote. */
+const OPTION = /^[a-z][a-z_-]{0,31}$/i;
 
 /** Records named by id: those the pod named, and how many it did not. */
 function namesOf(ids: readonly string[], refs: Refs): Said {
@@ -174,7 +186,7 @@ function namesOf(ids: readonly string[], refs: Refs): Said {
         : t("field.unnamedMany", { n: rest })
     );
   }
-  return { text: parts.join(", "), exact: rest === 0, choice: false };
+  return said(parts.join(", "));
 }
 
 function dayOrTime(value: string): string {
@@ -188,24 +200,24 @@ function dayOrTime(value: string): string {
 function say(key: string, value: unknown, refs: Refs): Said | null {
   if (isEmpty(value)) return null;
   const t = changeT();
-  const whole = (text: string): Said => ({ text, exact: true, choice: false });
   if (key === "profileSlug" && typeof value === "string")
-    return whole(resolveNoun(value).one);
+    return said(resolveRecordKind(value), OPTION.test(value));
   if (typeof value === "boolean")
-    return whole(t(value ? "field.yes" : "field.no"));
+    return said(t(value ? "field.yes" : "field.no"), true);
   if (isUuid(value)) return namesOf([value], refs);
   if (Array.isArray(value) && value.every(isUuid)) return namesOf(value, refs);
   if (typeof value === "string") {
     const kind = classifyPropertyKind({ slug: key, value });
-    if (kind === "status" || kind === "priority" || kind === "select")
-      return { text: resolveStatusLabel(value), exact: true, choice: true };
+    // With no definition a status is known by its name alone.
+    if (key === "status" || kind === "priority")
+      return said(resolveStatusLabel(value), OPTION.test(value));
   }
   const shape = describeValue(value);
   switch (shape.kind) {
     case "text":
-      return whole(shape.text);
+      return said(shape.text);
     case "date":
-      return whole(dayOrTime(shape.iso) || shape.iso);
+      return said(dayOrTime(shape.iso) || shape.iso, true);
     case "objectRef":
       return namesOf([shape.ref.id], refs);
     case "objectRefs":
@@ -222,14 +234,10 @@ function say(key: string, value: unknown, refs: Refs): Said | null {
       const parts = Array.isArray(value) ? value.length : 1;
       const named = anyKey({ value }, (_, v) => isUuid(v));
       const text = named ? "" : summarizeShape(shape);
-      return {
-        text: text || t("field.items", { n: parts }),
-        exact: shape.kind === "list" && !named,
-        choice: false,
-      };
+      return said(text || t("field.items", { n: parts }));
     }
     default:
-      return whole(summarizeShape(shape));
+      return said(summarizeShape(shape));
   }
 }
 
@@ -312,8 +320,7 @@ function split(
       state,
       before: before?.text ?? null,
       after: after?.text ?? null,
-      exact: after?.exact ?? false,
-      choice: after?.choice ?? false,
+      sayable: after?.sayable ?? false,
       movedSince: change.drift === "changed_since",
       bookkeeping: opts.bookkeeping === true || address,
     };
@@ -328,7 +335,7 @@ function split(
 }
 
 /** A patch and the values it had when filed, as the pod's own rows. */
-export function patchChanges(patch: unknown, before?: unknown): Change[] {
+function patchChanges(patch: unknown, before?: unknown): Change[] {
   const p = asRecord(patch) ?? {};
   const was = asRecord(before) ?? {};
   const wasProps = asRecord(was.properties) ?? {};
@@ -367,11 +374,7 @@ export function patchChanges(patch: unknown, before?: unknown): Change[] {
 const PACK_CHECK_KEYS: ReadonlySet<string> = new Set(["expectedStatus"]);
 
 /** A patch's fields; the keys only its approval checks are bookkeeping. */
-export function patchFields(
-  patch: unknown,
-  before: unknown,
-  refs: Refs
-): FieldGroup {
+function patchFields(patch: unknown, before: unknown, refs: Refs): FieldGroup {
   const changes = patchChanges(patch, before);
   const checks = split(
     changes.filter((c) => PACK_CHECK_KEYS.has(c.path)),

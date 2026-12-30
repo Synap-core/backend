@@ -477,16 +477,6 @@ describe("one sentence, by kind", () => {
       "Deletes the list “Old newsletter”: can’t be undone",
       "Supprime l’élément List « Old newsletter » : irréversible",
     ],
-    [
-      "request",
-      "Installs “hyperframes” on the computer “Studio”",
-      "Installe « hyperframes » sur l’ordinateur « Studio »",
-    ],
-    [
-      "governance.structure_guideline",
-      "Adds a guideline for your AIs: “File invoices under Finance.”",
-      "Ajoute une consigne pour vos IA : « File invoices under Finance. »",
-    ],
   ])("%s", (kind, english, french) => {
     expect(changeSentence([STORED[kind]!])).toBe(english);
     setAmbientCatalogLocale("fr");
@@ -496,20 +486,26 @@ describe("one sentence, by kind", () => {
   it.each<[string, string]>([
     ["file_entities", "Files 3 questions into the project “Launch”"],
     ["capability.enable", "Turns on 2 tools of “Web tools”"],
-    ["attach", "Gives the record “Léa Martin” the role Lead"],
   ])("%s", (kind, english) => {
     expect(changeSentence([STORED[kind]!])).toBe(english);
   });
 
   it("a cleanup says each act and its count", () => {
     expect(changeSentence([STORED.cleanup_pack!])).toMatch(
-      /^Closes 2 idle \w+; archives 1 \w+ that never ran$/
+      /^Close 2 idle \w+; archive 1 \w+ that never ran$/
     );
   });
 
-  it("a run is its kind and its name: nothing it changes is known", () => {
-    expect(changeSentence([STORED.run!])).toContain("Weekly report");
-    expect(changeSentence([STORED.run!])).not.toMatch(/Changes|Adds/);
+  it.each([
+    ["run", "Weekly report"],
+    ["attach", "Léa Martin"],
+    ["request", "computer name"],
+    ["governance.structure_guideline", "addition"],
+  ])("%s takes the general form: its title, then its fields", (kind, part) => {
+    const said = changeSentence([STORED[kind]!]);
+    expect(said).toContain(part);
+    expect(said).toContain(": ");
+    expect(said).not.toMatch(/^(Changes|Adds)/);
   });
 });
 
@@ -546,14 +542,47 @@ describe("the sentence counts what approving does", () => {
       finding(i, s, null)
     );
     expect(changeSentence([updatePack(many)])).toBe(
-      "Changes 3 findings: status"
+      "Changes the status of 3 findings"
     );
   });
 
-  it("one field, one value, on many", () => {
-    const items = [1, 2].map((n) => packItem(n, "task", { city: "Lyon" }));
-    expect(changeSentence([updatePack(items)])).toBe(
-      "Sets city to “Lyon” on 2 tasks"
+  const onTwo = (field: string, value: unknown) =>
+    changeSentence([
+      updatePack([1, 2].map((n) => packItem(n, "task", { [field]: value }))),
+    ]);
+
+  it("a yes or no and a choice are said", () => {
+    expect(onTwo("billable", true)).toBe("Sets billable to “Yes” on 2 tasks");
+    expect(onTwo("priority", "high")).toBe(
+      "Sets priority to “High” on 2 tasks"
+    );
+    expect(onTwo("due", "2020-03-05")).toBe(
+      "Sets due to “5 Mar 2020” on 2 tasks"
+    );
+  });
+
+  it.each([
+    ["pin", "4821"],
+    ["pin", 4821],
+    ["note", "the door code is hunter2"],
+    ["status", "the door code is hunter2"],
+    ["city", "Lyon"],
+    ["brief", "A long text about the plan. ".repeat(20)],
+  ])("a free text or a number is never quoted: %s", (field, value) => {
+    expect(onTwo(field, value)).toBe(`Changes the ${field} of 2 tasks`);
+  });
+
+  it("a kind is said by the word the request holds for it", () => {
+    const data = {
+      schema: "delete_pack/1",
+      batchId: id(9),
+      filedAt: "2026-10-01T00:00:00.000Z",
+      total: 2,
+      kinds: [{ kind: "finding", count: 2, name: "Problem" }],
+      items: [1, 2].map((n) => ({ ref: id(n), name: null, kind: "finding" })),
+    };
+    expect(changeSentence([gated("entity", "delete_pack", data)])).toBe(
+      "Deletes 2 problems"
     );
   });
 
