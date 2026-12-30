@@ -29,6 +29,8 @@
 
 /** The deploy's own words, as the console's container sees them. */
 export interface ConnectFrameEnv {
+  /** `process.env` itself is passed: the rest is not read. */
+  [name: string]: string | undefined;
   CONTROL_PLANE_URL?: string;
   NANGO_CONNECT_URL?: string;
 }

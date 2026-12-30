@@ -639,10 +639,12 @@ describe("materializeConnectorTools — what an owner or admin just connected go
     expect(h.enableCalls).toHaveLength(0);
   });
 
-  it("a tool that was on before the apply goes back on, and only that tool", async () => {
+  it("turning on what was connected never reaches a tool this connection does not own", async () => {
     h.podAdmin = true;
     h.existingToolRow = { id: "tool-1", capabilities: [], approved: true };
     await materializeConnectorTools(person, google());
-    expect(h.enableCalls).toHaveLength(0); // the mocked apply created tool-new-1, not tool-1
+    // The mocked apply reports tool-new-1; this connection owns tool-1.
+    expect(h.enableCalls).toHaveLength(1);
+    expect(h.enableCalls[0]).toMatchObject({ created: { tools: [] } });
   });
 });
