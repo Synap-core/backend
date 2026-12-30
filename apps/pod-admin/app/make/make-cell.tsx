@@ -111,15 +111,20 @@ export function MakeCell({
   const noun = resolveObjectNoun("cell");
   const read = trpc.widgetDefinitions.get.useQuery(
     { typeKey: cellKey ?? "" },
-    { enabled: cellKey !== null, retry: false, staleTime: Infinity }
+    { enabled: cellKey !== null, retry: false, refetchOnMount: "always" }
   );
   useReauthOnUnauthorized(read.error);
   if (cellKey === null) {
     return <Maker wish={wish} opened={null} fromComputer={fromComputer} />;
   }
-  if (read.isLoading) return <OpenLoading />;
-  const failure =
-    loadFailure(read.error, noun) ?? (read.data ? null : notFound(noun));
+  // Never from this browser's kept copy: a change starts from the cell as it is.
+  if (read.isLoading || (read.isFetching && !read.isFetchedAfterMount)) {
+    return <OpenLoading />;
+  }
+  // Once it is open, a later read that fails takes nothing off the screen.
+  const failure = read.data
+    ? null
+    : (loadFailure(read.error, noun) ?? notFound(noun));
   if (failure) {
     return (
       <OpenFailure
