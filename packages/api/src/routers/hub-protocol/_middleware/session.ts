@@ -38,9 +38,17 @@
 import type { Context, Next } from "hono";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
-import { runWithNamedSession } from "@synap/database";
-import { readSessionAccess } from "../../../utils/session-governance.js";
+import {
+  getActingAgentUserId,
+  getDelegatedTurnAgent,
+  runWithNamedSession,
+} from "@synap/database";
+import {
+  readSessionAccess,
+  readStrictestSessionRule,
+} from "../../../utils/session-governance.js";
 import { PG_UUID_RE } from "../rest/_codecs/_openapi.js";
+import { ASKS_FIRST_PASSES, hubWriteClass } from "./write-classes.js";
 
 const logger = createLogger({ module: "hub-protocol-session" });
 
@@ -265,4 +273,95 @@ export async function resolveVerifiedSessionId(
     "session handle on the request body does not belong to the caller — ignoring"
   );
   return undefined;
+}
+
+// ── Fail closed in a session that asks first ──────────────────────────────
+
+/**
+ * Is this Hub request an AI's: an agent's key, the agent acting for the
+ * request, the agent the pod signed for this AI-service turn, or the AI
+ * service's own key?
+ */
+export function isAiHubCaller(c: { get: (key: string) => unknown }): boolean {
+  return (
+    Boolean(
+      (c.get("agentUserId") as string | undefined) ??
+      getActingAgentUserId() ??
+      getDelegatedTurnAgent()?.agentUserId
+    ) || c.get("keyType") === "is_internal"
+  );
+}
+
+/** Marks the fence a write route carries: its `METHOD path`. */
+export const ASKS_FIRST_FENCE: unique symbol = Symbol.for(
+  "synap.asksFirstFence"
+);
+
+const WRITE_METHODS: ReadonlySet<string> = new Set([
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+]);
+
+/**
+ * The fence of ONE write route (`method path` as registered), run before the
+ * route's validators and handler. An AI caller whose request belongs to a
+ * session that asks first (the strictest rule of the request's sessions:
+ * the header's, the run's own; `readStrictestSessionRule`) is refused 409
+ * `SESSION_ASKS_FIRST` on a route classed `refused-when-asked-first` or not
+ * classed at all (`./write-classes.ts`). A trial run's session is held the
+ * same way. People, and AI callers in any other session, pass unchanged.
+ */
+export function asksFirstFence(method: string, path: string) {
+  const route = `${method.toUpperCase()} ${path}`;
+  const writeClass = hubWriteClass(method, path);
+  const passes = writeClass !== null && ASKS_FIRST_PASSES.has(writeClass);
+  const fence = async (c: Context, next: Next): Promise<Response | void> => {
+    if (passes || !isAiHubCaller(c)) return next();
+    const rule = await readStrictestSessionRule([]);
+    if (!rule.forceProposeWrites && !rule.trial) return next();
+    return c.json(
+      {
+        error:
+          "This session asks for approval before each change, and this route cannot file one. Nothing was done: make the change through a door that files a proposal, or ask the person.",
+        code: "SESSION_ASKS_FIRST",
+        route,
+        class: writeClass ?? "unclassified",
+      },
+      409
+    );
+  };
+  return Object.defineProperty(fence, ASKS_FIRST_FENCE, { value: route });
+}
+
+/**
+ * Put the fence ({@link asksFirstFence}) in front of every write route
+ * registered on `app` from now on (`post`, `put`, `patch`, `delete`, and
+ * `on`, which `openapi` registers through). A middleware cannot tell which
+ * route will answer a request; the route's own registration can. Install it
+ * ONCE on the Hub app, before its route slices (`routers/hub-protocol-rest.ts`).
+ */
+export function fenceHubWrites(app: object): void {
+  const target = app as Record<string, (...args: unknown[]) => unknown>;
+  for (const name of ["post", "put", "patch", "delete"]) {
+    const register = target[name]!;
+    target[name] = (first: unknown, ...handlers: unknown[]) =>
+      typeof first === "string" && handlers.length > 0
+        ? register(first, asksFirstFence(name, first), ...handlers)
+        : register(first, ...handlers);
+  }
+  const on = target.on!;
+  target.on = (method: unknown, path: unknown, ...handlers: unknown[]) => {
+    for (const p of [path].flat() as string[])
+      for (const m of [method].flat() as string[])
+        on(
+          m,
+          p,
+          ...(WRITE_METHODS.has(m.toUpperCase()) && handlers.length > 0
+            ? [asksFirstFence(m, p), ...handlers]
+            : handlers)
+        );
+    return app;
+  };
 }

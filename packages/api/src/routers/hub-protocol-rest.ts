@@ -20,7 +20,10 @@ import { grantDenialCodeMiddleware } from "./hub-protocol/_middleware/grant-deni
 import { guardHubWrites } from "./hub-protocol/_middleware/guarded-write.js";
 import { limitEnhanceMiddleware } from "./hub-protocol/_middleware/limit-enhance.js";
 import { stateWaitsCodeMiddleware } from "./hub-protocol/_middleware/state-waits-code.js";
-import { sessionMiddleware } from "./hub-protocol/_middleware/session.js";
+import {
+  fenceHubWrites,
+  sessionMiddleware,
+} from "./hub-protocol/_middleware/session.js";
 import { supersedesMiddleware } from "./hub-protocol/_middleware/supersedes.js";
 import { supersedesDoors } from "./mcp/define-tool.js";
 import { hubRequestGuardMiddleware } from "../middleware/hub-request-guard.js";
@@ -274,6 +277,17 @@ app.use("*", sessionMiddleware);
 // Idempotency-Key middleware, which read the guard's 503 as the handler's
 // answer and released its claim (finding 31a0529b).
 guardHubWrites(app);
+
+// ── Fail closed in a session that asks first ──────────────────────────────
+//
+// Every write route registered below carries the asks-first fence in front of
+// its validators and handler (`./hub-protocol/_middleware/session.ts`,
+// `asksFirstFence`): an AI caller in a session whose writes are proposals is
+// refused 409 SESSION_ASKS_FIRST on a route that writes outside the gate, or
+// on a route with no class (`./hub-protocol/_middleware/write-classes.ts`, the
+// one table). Installed after `guardHubWrites`, so a refusal is answered
+// before the write wrapper records anything.
+fenceHubWrites(app);
 
 // ── `supersedes` on the filing doors (plan 8032a127 D3) ────────────────────
 //
