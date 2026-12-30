@@ -86339,7 +86339,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				externalOrigins: string[];
 				language: "module" | "react";
-				name: string | null;
 				source: string;
 			};
 		}>;
