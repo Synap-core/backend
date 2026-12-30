@@ -94,7 +94,6 @@ export const en = {
   failed: "Couldn’t load what is waiting for you.",
   "partial.title": "Some requests couldn’t be loaded",
   "partial.retry": "Try again",
-  "prefs.notSaved": "Your review settings weren’t saved",
   // A set of decisions handed over as one link (`decision-set.tsx`).
   "guides.title": "Guides to read",
   "guides.description":
@@ -245,7 +244,6 @@ export const fr: Catalog<typeof en> = {
   failed: "Impossible de charger ce qui vous attend.",
   "partial.title": "Certaines demandes n’ont pas pu être chargées",
   "partial.retry": "Réessayer",
-  "prefs.notSaved": "Vos réglages des demandes n’ont pas été enregistrés",
   "guides.title": "Guides à lire",
   "guides.description":
     "{pack} a apporté ces guides. Ils sont désactivés : vos IA ne les suivent pas. Lisez-en un, puis activez-le depuis sa page.",

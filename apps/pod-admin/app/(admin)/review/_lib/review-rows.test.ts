@@ -1,23 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   accessRequestPageOf,
-  agentGroups,
-  batchOf,
   expectedRevisionsOf,
-  bookkeepingSuggestion,
   exitOf,
   itemCount,
-  keepAllOf,
-  oldestAt,
-  packageGroups,
+  pickedRows,
   projectGroups,
-  sweepAllOf,
-  sessionGroups,
   focusedRow,
   isRemoval,
   liveAskSlot,
-  reviewChipCounts,
-  reviewCounts,
   reviewFilterOf,
   reviewGroupOf,
   reviewRows,
@@ -29,8 +20,8 @@ import {
   rejectedRows,
   summarizeBatch,
   whereOf,
-  NEEDS_YOU_PAGE_LIMIT,
   type ProposalFacts,
+  type ReviewRow,
   type ReviewSignal,
 } from "./review-rows";
 import {
@@ -129,6 +120,12 @@ const ask = sig({
   source: { kind: "session", id: "s1", label: "Content OS session" },
 });
 
+/** The requests a page's "Approve all" would take, sorted unless said. */
+const taken = (rows: readonly ReviewRow[], order?: "as listed") => {
+  const ids = rows.flatMap((r) => (r.sweep ? (r.batchIds ?? []) : []));
+  return order ? ids : ids.sort();
+};
+
 describe("reviewGroupOf — Access · Changes · Asks", () => {
   it("files access requests and access-class proposals under Access", () => {
     expect(reviewGroupOf(issuer)).toBe("access");
@@ -222,7 +219,7 @@ describe("reviewRows", () => {
       null,
     ]);
     // Never swept into a batch.
-    expect(keepAllOf([row!]).rows).toEqual([]);
+    expect(row!.sweep).toBe(false);
   });
 
   it("a change whose moment passed is history: no inline Approve, no batch", () => {
@@ -363,7 +360,6 @@ describe("reviewRows", () => {
     // Taken by Approve all (decision d3bf0b7b), marked in the session
     // page's words.
     expect(row).toMatchObject({ sweep: true, hold: null, mark: "high_risk" });
-    expect(keepAllOf([row!]).proposalIds).toEqual(["c1-p1"]);
   });
 
   it("a create whose twin is a record is decided on its page, never inline or batched", () => {
@@ -470,10 +466,7 @@ describe("reviewRows", () => {
     }
     expect(plain).toMatchObject({ inlineApprove: true, batchIds: ["c7-p1"] });
     // "I can approve really all in one click": the batch takes every row.
-    expect(
-      batchOf([...rows, plain], new Set([...rows, plain].map((r) => r.key)))
-        .proposalIds
-    ).toEqual([
+    expect(taken([...rows, plain], "as listed")).toEqual([
       "c1-p1",
       "c2-p1",
       "c3-p1",
@@ -627,13 +620,7 @@ describe("chips, views and focus", () => {
     new Map([facts("c1-p1"), facts("c2-p1")])
   );
 
-  it("counts each chip from the same rows", () => {
-    expect(reviewCounts(rows)).toEqual({
-      all: 5,
-      access: 2,
-      changes: 2,
-      asks: 1,
-    });
+  it("a type narrows the rows, and all of them is every row", () => {
     expect(rowsInView(rows, "changes").map((r) => r.key)).toEqual(["c1", "c2"]);
     expect(rowsInView(rows, "all")).toHaveLength(5);
   });
@@ -645,12 +632,6 @@ describe("chips, views and focus", () => {
       [cluster("fresh"), cluster("stale", { reviewLater: true })],
       new Map([facts("fresh-p1"), facts("stale-p1")])
     );
-    expect(reviewCounts(later)).toEqual({
-      all: 2,
-      access: 0,
-      changes: 2,
-      asks: 0,
-    });
     expect(rowsInView(later, "all").map((r) => r.key)).toEqual([
       "fresh",
       "stale",
@@ -659,37 +640,8 @@ describe("chips, views and focus", () => {
     expect(stale.reviewLater).toBe(true);
     expect(stale.batchIds).not.toBeNull();
     expect(
-      batchOf(later, new Set(["fresh", "stale"])).rows.map((r) => r.key)
+      pickedRows(later, new Set(["fresh", "stale"])).map((r) => r.key)
     ).toEqual(["fresh", "stale"]);
-  });
-
-  it("All says the pod's count, Review later included; groups count the page", () => {
-    expect(
-      reviewChipCounts(rows, { needsYou: 3, reviewLater: 2, truncated: false })
-    ).toEqual({
-      all: "5",
-      access: "2",
-      changes: "2",
-      asks: "1",
-    });
-    expect(reviewChipCounts(rows, null).all).toBe("5");
-  });
-
-  it("a full page: All is the pod's number, a group's count is a floor", () => {
-    const full = reviewRows(
-      Array.from({ length: NEEDS_YOU_PAGE_LIMIT }, (_, i) => cluster(`f${i}`)),
-      new Map()
-    );
-    expect(
-      reviewChipCounts(full, { needsYou: 140, reviewLater: 9, truncated: true })
-    ).toEqual({
-      all: "149+",
-      access: undefined,
-      changes: "100+",
-      asks: undefined,
-    });
-    // Narrowed (no pod count): the page's own number, as a floor.
-    expect(reviewChipCounts(full, null).all).toBe("100+");
   });
 
   it("reads ?type=, and anything unknown is All", () => {
@@ -717,17 +669,18 @@ describe("batch", () => {
     new Map([facts("c1-p1"), facts("x"), facts("y")])
   );
 
-  it("acts only on batchable rows — an access row is never swept in", () => {
-    const b = batchOf(rows, new Set(["access:issuer:i1", "c1", "c2"]));
-    expect(b.rows.map((r) => r.key)).toEqual(["c1", "c2"]);
-    expect(b.proposalIds).toEqual(["c1-p1", "x", "y"]);
-    expect(b.tooMany).toBe(false);
+  it("acts only on rows that can be decided whole: never an access row", () => {
+    expect(
+      pickedRows(rows, new Set(["access:issuer:i1", "c1", "c2"])).map(
+        (r) => r.key
+      )
+    ).toEqual(["c1", "c2"]);
   });
 
   it("reports failures per ROW, with the pod's own reason", () => {
-    const b = batchOf(rows, new Set(["c1", "c2"]));
+    const b = pickedRows(rows, new Set(["c1", "c2"]));
     expect(
-      summarizeBatch(b.rows, [
+      summarizeBatch(b, [
         { proposalId: "c1-p1", success: true },
         { proposalId: "x", success: true },
         { proposalId: "y", success: false, error: "Target was deleted" },
@@ -740,10 +693,10 @@ describe("batch", () => {
   });
 
   it("a request no longer needed is neither approved nor failed", () => {
-    const b = batchOf(rows, new Set(["c1", "c2"]));
+    const b = pickedRows(rows, new Set(["c1", "c2"]));
     const ended = { success: true, effect: { applied: "none" } };
     expect(
-      summarizeBatch(b.rows, [
+      summarizeBatch(b, [
         { proposalId: "c1-p1", ...ended },
         { proposalId: "x", ...ended },
         // One member landed: its row was approved.
@@ -753,9 +706,9 @@ describe("batch", () => {
   });
 
   it("a member the answer does not mention is not approved", () => {
-    const b = batchOf(rows, new Set(["c1", "c2"]));
+    const b = pickedRows(rows, new Set(["c1", "c2"]));
     expect(
-      summarizeBatch(b.rows, [
+      summarizeBatch(b, [
         { proposalId: "c1-p1", success: true },
         { proposalId: "x", success: true },
       ])
@@ -767,12 +720,12 @@ describe("batch", () => {
   });
 
   it("a reject counts ROWS, like approve: a row is rejected whole", () => {
-    const b = batchOf(rows, new Set(["c1", "c2"]));
+    const b = pickedRows(rows, new Set(["c1", "c2"]));
     // 3 requests in 2 rows: the answer counts 2 rows, never 3.
-    expect(rejectedRows(b.rows, ["c1-p1", "x", "y"])).toBe(2);
+    expect(rejectedRows(b, ["c1-p1", "x", "y"])).toBe(2);
     // A member decided meanwhile leaves its row out of the count.
-    expect(rejectedRows(b.rows, ["c1-p1", "x"])).toBe(1);
-    expect(rejectedRows(b.rows, [])).toBe(0);
+    expect(rejectedRows(b, ["c1-p1", "x"])).toBe(1);
+    expect(rejectedRows(b, [])).toBe(0);
   });
 });
 
@@ -868,7 +821,7 @@ describe("?session= — Review narrowed to one session", () => {
   });
 });
 
-describe("Review by package (founder B-1)", () => {
+describe("the decision a row asks (its package, founder B-1)", () => {
   const AGENT = { kind: "agent" as const, id: "agent-1", label: "Claude Code" };
   const inSession = (id: string, sessionId: string, over = {}) =>
     cluster(id, {
@@ -907,42 +860,7 @@ describe("Review by package (founder B-1)", () => {
     ]);
   });
 
-  it("groups in the FIXED order, stakes first, and leaves out empty packages", () => {
-    const rows = reviewRows(
-      [inSession("book-1", "s1"), inSession("know-1", "s1"), ask],
-      known
-    );
-    expect(packageGroups(rows).map((g) => g.package)).toEqual([
-      "questions",
-      "knowledge",
-      "bookkeeping",
-    ]);
-  });
-
-  it("folds by session and by agent, the rows with none last", () => {
-    const rows = reviewRows(
-      [
-        inSession("book-1", "s1"),
-        inSession("book-2", "s2"),
-        inSession("know-1", "s1"),
-        cluster("loose", { by: null }),
-      ],
-      new Map([...known, facts("loose-p1")])
-    );
-    expect(
-      sessionGroups(rows).map((g) => [g.id, g.title, g.rows.length])
-    ).toEqual([
-      ["s1", "Session s1", 2],
-      ["s2", "Session s2", 1],
-      [null, null, 1],
-    ]);
-    expect(agentGroups(rows).map((g) => [g.id, g.rows.length])).toEqual([
-      ["agent-1", 3],
-      [null, 1],
-    ]);
-  });
-
-  it("counts items, not rows, and finds the oldest", () => {
+  it("counts items, not rows", () => {
     const rows = reviewRows(
       [
         inSession("book-1", "s1", {
@@ -955,54 +873,6 @@ describe("Review by package (founder B-1)", () => {
       known
     );
     expect(itemCount(rows)).toBe(4);
-    expect(oldestAt(rows)).toBe("2026-10-01T00:00:00.000Z");
-  });
-
-  it("Keep all takes batchable rows only, never past one batch", () => {
-    const many = Array.from({ length: 3 }, (_, i) =>
-      inSession(`big-${i}`, "s1", {
-        count: 20,
-        proposalIds: Array.from({ length: 20 }, (_, j) => `big-${i}-${j}`),
-      })
-    );
-    const viewer = new Map(
-      many.flatMap((m) =>
-        (m.proposalIds ?? []).map((id) =>
-          facts(id, { proposalType: "update", targetType: "focus_session" })
-        )
-      )
-    );
-    const rows = reviewRows(many, viewer);
-    const keep = keepAllOf(rows);
-    // 20 + 20 fit one batch of 50; the third row would make 60.
-    expect(keep.proposalIds).toHaveLength(40);
-    expect(keep.left).toBe(1);
-  });
-
-  it("suggests keeping bookkeeping as one only when every row can be kept", () => {
-    const rows = reviewRows(
-      [inSession("book-1", "s1"), inSession("book-2", "s2")],
-      known
-    );
-    expect(bookkeepingSuggestion(rows)).toMatchObject({
-      count: 2,
-      sessions: 2,
-    });
-    const notMine = reviewRows(
-      [inSession("book-1", "s1"), inSession("book-2", "s2")],
-      new Map([
-        facts("book-1-p1", {
-          proposalType: "update",
-          targetType: "focus_session",
-        }),
-        facts("book-2-p1", {
-          proposalType: "update",
-          targetType: "focus_session",
-          viewerCanReview: false,
-        }),
-      ])
-    );
-    expect(bookkeepingSuggestion(notMine)).toBeNull();
   });
 });
 
@@ -1216,7 +1086,7 @@ describe("Review reads the session page's sweep rule and title", () => {
     expect(plan.sweep.map((r) => r.id).sort()).toEqual(["a", "b", "c"]);
     expect(plan.apart).toEqual([]);
     // Review: the same three in its group's Approve all, "Can't be undone".
-    expect(keepAllOf(rows).proposalIds.sort()).toEqual(["a", "b", "c"]);
+    expect(taken(rows)).toEqual(["a", "b", "c"]);
     for (const r of rows) {
       expect(r).toMatchObject({
         sweep: true,
@@ -1250,7 +1120,7 @@ describe("Review reads the session page's sweep rule and title", () => {
       .sweep.map((r) => r.id)
       .sort();
     expect(swept).toEqual(["once", "plain", "removal"]);
-    expect(keepAllOf(rowsOf(items)).proposalIds.sort()).toEqual(swept);
+    expect(taken(rowsOf(items))).toEqual(swept);
   });
 
   it("a row titled only by its verb is never approved from the row, nor picked", () => {
@@ -1343,7 +1213,7 @@ describe("Group by Project", () => {
     expect(seen("p-1")).toEqual(["p-1", "p-2", null]);
   });
 
-  it("one section per project, the rows with none last, each counted and aged", () => {
+  it("one section per project, the rows with none last, each counted", () => {
     const groups = projectGroups(rows, names);
     expect(groups.map((g) => [g.id, g.title])).toEqual([
       ["p-1", "Alpha"],
@@ -1351,7 +1221,6 @@ describe("Group by Project", () => {
       [null, null],
     ]);
     expect(groups.map((g) => itemCount(g.rows))).toEqual([2, 1, 1]);
-    expect(oldestAt(groups[1]!.rows)).toBe("2026-12-10T10:00:00.000Z");
     expect(groups.every((g) => g.named)).toBe(true);
   });
 
@@ -1393,33 +1262,6 @@ describe("Group by Project", () => {
 
   it("an empty list has no section", () => {
     expect(projectGroups([], names)).toEqual([]);
-  });
-});
-
-describe("sweepAllOf: every row the sweep rule takes, uncapped", () => {
-  it("takes past one batch, and leaves out what needs the person", () => {
-    const ids = Array.from({ length: 70 }, (_, i) => `r${i}`);
-    const sigs = [...ids.map((id) => cluster(id)), cluster("imp", {})];
-    const f = new Map([
-      ...ids.map((id) => facts(`${id}-p1`)),
-      facts("imp-p1", {
-        proposalType: "capture.graph",
-        targetType: "entity",
-        data: {
-          source: "markdown",
-          sourceDocumentIds: ["d1"],
-          reimport: { files: 13 },
-          operations: [],
-        },
-      }),
-    ]);
-    const rows = reviewRows(sigs, f);
-    const all = sweepAllOf(rows);
-    expect(all.proposalIds).toHaveLength(70);
-    expect(all.proposalIds).not.toContain("imp-p1");
-    expect(all.left).toBe(1);
-    // The section's own "all" stays capped at one batch (unchanged).
-    expect(keepAllOf(rows).proposalIds.length).toBeLessThanOrEqual(50);
   });
 });
 

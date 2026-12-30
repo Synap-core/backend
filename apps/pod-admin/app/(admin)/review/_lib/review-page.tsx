@@ -58,10 +58,10 @@ import {
 } from "@synap-core/types/proposals";
 import {
   accessRequestPageOf,
-  batchOf,
   expectedRevisionsOf,
   focusedRow,
   liveAskSlot,
+  pickedRows,
   reviewFilterOf,
   reviewRows,
   NEEDS_YOU_PAGE_LIMIT,
@@ -376,7 +376,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   const [run, setRun] = useState<Run | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
-  const batch = batchOf(visible, selected);
+  const picked = pickedRows(visible, selected);
 
   function refresh() {
     void utils.signals.invalidate();
@@ -801,15 +801,13 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                 <Quiet>{t("ready.none")}</Quiet>
               ) : (
                 <>
-                  {batch.rows.length > 0 && (
+                  {picked.length > 0 && (
                     <PickedBar
-                      count={batch.rows.length}
+                      count={picked.length}
                       busy={busy}
                       onClear={() => setSelected(new Set())}
                       onReject={() => setRejectOpen(true)}
-                      onApprove={() =>
-                        void approve(confirmOf(batch.rows), null)
-                      }
+                      onApprove={() => void approve(confirmOf(picked), null)}
                     />
                   )}
                   {projectsRead.isError && by === "project" && (
@@ -851,10 +849,10 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       <ConfirmModal
         isOpen={rejectOpen}
         onClose={() => setRejectOpen(false)}
-        onConfirm={() => void rejectRows(batch.rows, rejectReason.trim())}
-        title={t("reject.title", { n: batch.rows.length })}
+        onConfirm={() => void rejectRows(picked, rejectReason.trim())}
+        title={t("reject.title", { n: picked.length })}
         consequence={t("reject.consequence")}
-        confirmLabel={t("picked.reject", { n: batch.rows.length })}
+        confirmLabel={t("picked.reject", { n: picked.length })}
         isPending={batchReject.isPending}
       >
         <Textarea

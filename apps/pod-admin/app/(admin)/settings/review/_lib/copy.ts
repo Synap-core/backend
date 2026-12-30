@@ -1,8 +1,8 @@
 /**
- * Réglages' words (the language, and how requests are laid out), as catalogs
+ * Réglages' words (the language, and how your AIs act), as catalogs
  * (`@synap-core/types/i18n`): English is the source and the type. A language
  * is named in its own words in every catalog ("Français", "English").
- * Package, grouping and layout names come from the vocabulary. DRAFT French
+ * DRAFT French
  * ("vous"), awaiting the founder's review.
  */
 import type { Catalog } from "@synap-core/types/i18n";
@@ -10,7 +10,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   title: "Settings",
   description:
-    "Your language, how requests from your AIs are laid out, how your AIs act, and what you always or never allow.",
+    "Your language, how your AIs act, and what you always or never allow.",
   "language.title": "Language",
   "language.hint":
     "The language this site speaks to you, wherever you sign in.",
@@ -18,20 +18,6 @@ export const en = {
   "language.fr": "Français",
   "language.failed": "Couldn’t change the language",
   "language.failedHint": "Nothing changed. Try again.",
-  "groupBy.title": "Group requests by",
-  "groupBy.unread":
-    "Your saved choice couldn’t be read; requests are grouped by kind of decision until it can.",
-  "groupBy.hint.package":
-    "By the decision each request asks: questions first, then access, releases, rules, changes, hand-offs, knowledge, bookkeeping and heads-up.",
-  "groupBy.hint.work":
-    "Each piece of work shows its questions and its changes together.",
-  "groupBy.hint.agent": "Each AI shows what it asks for.",
-  "groupBy.hint.time": "One list, newest first.",
-  "groupBy.hint.project": "Each project shows what waits in it.",
-  "layout.title": "Layout of each kind of decision",
-  "layout.hint":
-    "Each kind of decision opens in its own shape. Switch any of them to a plain list.",
-  "layout.aria": "{name}: layout",
   "podMode.notChanged": "Couldn’t change how your AIs work",
   "podMode.saved": "Your AIs now work: {mode}",
   "podMode.failed": "Couldn’t read how your AIs work.",
@@ -136,28 +122,13 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   title: "Réglages",
   description:
-    "Votre langue, la présentation des demandes de vos IA, la façon dont vos IA agissent, et ce que vous autorisez toujours ou jamais.",
+    "Votre langue, la façon dont vos IA agissent, et ce que vous autorisez toujours ou jamais.",
   "language.title": "Langue",
   "language.hint": "La langue de ce site, partout où vous vous connectez.",
   "language.en": "English",
   "language.fr": "Français",
   "language.failed": "Impossible de changer la langue",
   "language.failedHint": "Rien n’a changé. Réessayez.",
-  "groupBy.title": "Regrouper les demandes par",
-  "groupBy.unread":
-    "Votre choix n’a pas pu être lu ; les demandes sont regroupées par type de décision en attendant.",
-  "groupBy.hint.package":
-    "Selon la décision demandée : les questions d’abord, puis les accès, les mises en service, les règles, les modifications, les passations, les connaissances, le suivi et les nouvelles.",
-  "groupBy.hint.work":
-    "Chaque travail montre ses questions et ses modifications ensemble.",
-  "groupBy.hint.agent": "Chaque IA montre ce qu’elle demande.",
-  "groupBy.hint.time":
-    "Une seule liste, de la plus récente à la plus ancienne.",
-  "groupBy.hint.project": "Chaque projet montre ce qui l’attend.",
-  "layout.title": "Présentation de chaque type de décision",
-  "layout.hint":
-    "Chaque type de décision s’ouvre dans sa propre forme. Passez-en n’importe lequel en simple liste.",
-  "layout.aria": "{name} : présentation",
   "podMode.notChanged":
     "Impossible de changer la façon dont les IA travaillent",
   "podMode.saved": "Les IA travaillent désormais\u00a0: {mode}",

@@ -1,9 +1,8 @@
 "use client";
 
 /**
- * Review's detail — one decision, read before it is made. Docked beside the
- * list from `lg` up (`ReviewDock`, non-modal: the list stays usable), a
- * drawer below it (`ReviewDrawer`); both draw the same `ReviewDetail`.
+ * Review's detail — one decision, read before it is made, in a drawer over
+ * the page (`ReviewDrawer`), the whole screen on a phone.
  *
  * A proposal is drawn WHOLE by `ProposalReviewBody`, the component its
  * receiver page `/proposal/[id]` draws: provenance as one line of chips, the
@@ -141,7 +140,7 @@ interface ReviewFrameProps {
   storyContext?: ReviewStoryContext;
 }
 
-export type DetailProps = Omit<ReviewFrameProps, "open"> & { open: OpenReview };
+type DetailProps = Omit<ReviewFrameProps, "open"> & { open: OpenReview };
 
 /** The decision in a drawer over the page; the whole screen on a phone. */
 export function ReviewDrawer({
@@ -155,8 +154,7 @@ export function ReviewDrawer({
       isOpen={open !== null}
       onClose={rest.onClose}
       title={open?.title ?? rt("detail.fallbackTitle")}
-      // The ONE head the dock draws too: the kind tile, the title, what it
-      // is for (code review M2).
+      // The kind tile, the title, what it is for (code review M2).
       header={
         open ? (
           <RequestHeader
@@ -172,62 +170,8 @@ export function ReviewDrawer({
       }
       size={full ? "full" : "lg"}
     >
-      {open && <ReviewDetail open={open} {...rest} />}
+      {open && <OpenDetail open={open} {...rest} />}
     </DetailDrawer>
-  );
-}
-
-/**
- * From `lg` up: the decision docked beside the list, sticky while the page
- * scrolls. Its body scrolls on its own, padded like the drawer's so the
- * pinned decision bar sits the same in both.
- */
-export function ReviewDock({ open, ...rest }: ReviewFrameProps) {
-  if (!open) return null;
-  const { onClose } = rest;
-  return (
-    <DockFrame open={open} onClose={onClose}>
-      <ReviewDetail open={open} {...rest} />
-    </DockFrame>
-  );
-}
-
-function DockFrame({
-  open,
-  onClose,
-  children,
-}: {
-  open: OpenReview;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const rt = useT(REQUEST_CATALOGS);
-  return (
-    <aside
-      aria-label={open.title}
-      className="sticky top-4 flex max-h-[calc(100dvh-6rem)] min-w-0 flex-col overflow-hidden rounded-xl bg-content1 ring-1 ring-inset ring-foreground/10"
-    >
-      <div className="flex items-start gap-3 px-6 pb-2 pt-6">
-        <RequestHeader
-          family={open.family}
-          noun={open.noun}
-          title={open.title}
-          sentence={open.sentence ?? null}
-        />
-        <Button
-          isIconOnly
-          size="sm"
-          variant="light"
-          radius="full"
-          onPress={onClose}
-          aria-label={rt("detail.close")}
-          className="min-h-11 min-w-11 shrink-0 text-foreground/70 hover:text-foreground"
-        >
-          <X className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">{children}</div>
-    </aside>
   );
 }
 
@@ -279,16 +223,8 @@ function RequestHeader({
   );
 }
 
-/**
- * The decision drawn in place — no frame. How things work's "Diff" layout
- * reads a rule's change beside its list with it (founder B-1): the same
- * `ReviewDetail` the dock and drawer draw, never a copy.
- */
-export function ReviewInline(props: DetailProps) {
-  return <ReviewDetail {...props} />;
-}
-
-function ReviewDetail({
+/** The open decision, in the body its kind has. */
+export function OpenDetail({
   open,
   viewer,
   onClose,
@@ -485,8 +421,7 @@ function WhyApproval({ children }: { children: ReactNode }) {
 
 /**
  * The decision, pinned to the bottom of the scrolling detail. `-bottom-4`
- * and `-mx-6` undo the scroll container's `py-4 px-6` (the drawer body and
- * the dock body share them): a sticky box stops at the padding edge, which
+ * and `-mx-6` undo the drawer body's `py-4 px-6`: a sticky box stops at the padding edge, which
  * would leave a strip of scrolling content showing under it.
  */
 const DECISION_BAR_PIN = "-bottom-4 -mx-6 bg-content1 px-6 py-3";

@@ -4,13 +4,13 @@
  * One Review row — the request's three lines (`reviewRowView` over the
  * shared `requestRow`: state, kind, the question and its age · what it holds ·
  * who and where, each name a door) and its one verb, with its batch checkbox.
- * Every grouping draws its rows with it, and so do the question cards and a
- * session's "Needs you" (`RequestRowLines`).
+ * Every list of the page draws its rows with it; a session's "Needs you"
+ * draws the same lines (`RequestRowLines`).
  *
  * A row that stands for one request about one object (`row.objectHref`)
  * opens on that object, the change drawn there: that is its main door
  * (founder, 7 Dec 2026). Its decision stays one press away beside it
- * ("Quick look", the dock), as do the batch and the inline Approve.
+ * ("Quick look", the drawer), as do the batch and the inline Approve.
  */
 
 import { Fragment } from "react";
@@ -64,11 +64,8 @@ export function ReviewListRow({
   approving,
   onAllow,
   allowing = false,
-  showPackage = false,
 }: {
   row: ReviewRow;
-  /** Name the row's package in its secondary line (any grouping but Package). */
-  showPackage?: boolean;
   /** Its decision is the one open beside the list. */
   active: boolean;
   selectable: boolean;
@@ -84,7 +81,7 @@ export function ReviewListRow({
   const t = useT(REQUEST_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
   const tv = objectViewsT();
-  const view = reviewRowView(row, { showPackage });
+  const view = reviewRowView(row);
   const exit = row.detail?.kind === "open" ? exitOf(row.detail) : null;
   const opensHere = view.action !== null && view.action.kind !== "exit";
   const isAsk = view.action?.kind === "answer";
@@ -151,13 +148,6 @@ export function ReviewListRow({
                       slot={row.detail.slot}
                       answers={view.answers}
                     />
-                  ) : undefined
-                }
-                lead={
-                  view.packageLabel ? (
-                    <span className="font-medium text-foreground/70">
-                      {view.packageLabel}
-                    </span>
                   ) : undefined
                 }
                 trail={
