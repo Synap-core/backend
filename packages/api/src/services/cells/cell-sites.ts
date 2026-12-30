@@ -76,14 +76,6 @@ function ownHosts(): string[] {
   ].filter((h): h is string => !!h);
 }
 
-/**
- * Home and office network names, and the public services whose names are made
- * from any address (`10-0-0-1.nip.io`). A check of the text only: any other
- * public name can still be pointed at a private address.
- */
-const PRIVATE_NAME =
-  /(^|\.)(lan|home\.arpa|internal|local|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me)$/;
-
 /** Why no cell may reach `site`, or null. `own`: this pod's names. */
 function siteRefusal(site: string, own: readonly string[]): string | null {
   const [origin] = frameExternalOrigins([site]);
@@ -96,9 +88,6 @@ function siteRefusal(site: string, own: readonly string[]): string | null {
   }
   const host = hostname.replace(/^\[|\]$/g, "").replace(/(?<!\.)\.+$/, "");
   if (isIP(host)) return "a site has a name, not a number";
-  if (PRIVATE_NAME.test(host)) {
-    return "it is a name for a private or local machine";
-  }
   if (
     own.some(
       (o) => host === o || host.endsWith(`.${o}`) || o.endsWith(`.${host}`)
