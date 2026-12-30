@@ -1763,6 +1763,25 @@ export const focusSessionsRouter = router({
     }),
 
   /**
+   * WHAT IS RUNNING: every live conversation of the person's agents, across
+   * their sessions, with its computer, state, last seen and, where its program
+   * can, how to reopen it (`loadLiveRunners`, which says what it cannot see).
+   * The PERSON's read: an agent key is refused (it reads as its person, and
+   * another agent's folders and conversations are not its to list).
+   */
+  liveRunners: protectedProcedure.query(async ({ ctx }) => {
+    if (ctx.agentUserId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Only the person can list what is running.",
+      });
+    }
+    const { loadLiveRunners } =
+      await import("../services/focus-sessions/session-runners.js");
+    return { runners: await loadLiveRunners(requireUserId(ctx.userId)) };
+  }),
+
+  /**
    * EVERY pull request and branch a session recorded, each PR with its state:
    * the session page's "Show all" (its packet carries the first few). The same
    * rule and state read as the packet's `workUnits` (`readAllWorkUnits`),

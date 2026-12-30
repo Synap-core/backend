@@ -1186,6 +1186,71 @@ export interface SessionRunner {
   conversation: AgentConversationRef | null;
 }
 
+/** One conversation a person's agents are running now, with the sessions it works. */
+export interface LiveRunner extends SessionRunner {
+  sessions: Array<{ id: string; title: string | null }>;
+}
+
+/**
+ * Everything of a person's that is running NOW, across their sessions, most
+ * recently seen first: one row per conversation and process (a conversation
+ * that works two sessions has two rows in the ledger, one here). The same
+ * projection as a session's runners ({@link loadSessionRunnersFor}), over the
+ * sessions the person OWNS.
+ *
+ * NOT every conversation open on a computer: a runner exists only for one that
+ * touched a session, and leaves after `RUNNER_LIVE_WINDOW_SECONDS` of silence.
+ * A failed read THROWS.
+ */
+export async function loadLiveRunners(
+  userId: string,
+  opts: {
+    now?: Date;
+    database?: typeof db;
+    templates?: readonly InstalledAgentTemplate[];
+  } = {}
+): Promise<LiveRunner[]> {
+  const now = opts.now ?? new Date();
+  const database = opts.database ?? db;
+  const held = await database
+    .selectDistinct({ id: focusSessions.id, title: focusSessions.title })
+    .from(sessionRunners)
+    .innerJoin(focusSessions, eq(focusSessions.id, sessionRunners.sessionId))
+    .where(
+      and(
+        eq(sessionRunners.userId, userId),
+        eq(focusSessions.userId, userId),
+        runnerLiveSql("session_runners", { now })
+      )
+    );
+  const bySession = await loadSessionRunnersFor(
+    held.map((s) => s.id),
+    { ...opts, now, limit: 100 }
+  );
+  const out = new Map<string, LiveRunner>();
+  for (const session of held) {
+    for (const r of bySession.get(session.id) ?? []) {
+      if (!r.live) continue;
+      // A run with no conversation id yet is told apart by its agent.
+      const key = JSON.stringify([
+        r.harness,
+        r.conversationId || r.agentUserId,
+        r.processId,
+      ]);
+      const seen = out.get(key);
+      // The row seen last says what it is doing now.
+      const latest = seen && seen.lastSeenAt >= r.lastSeenAt ? seen : r;
+      out.set(key, {
+        ...latest,
+        sessions: [...(seen?.sessions ?? []), session],
+      });
+    }
+  }
+  return [...out.values()].sort((a, b) =>
+    b.lastSeenAt.localeCompare(a.lastSeenAt)
+  );
+}
+
 /**
  * The runners attached to a session, most recently seen first. Keyed by
  * session id only — the caller has read the session through its own floor. A
