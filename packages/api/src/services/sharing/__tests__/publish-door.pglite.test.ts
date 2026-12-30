@@ -944,6 +944,10 @@ describe("an approved publication is the one that was reviewed", () => {
       `update entities set document_id='${OTHER_DOC}' where id=$1`,
     ],
     [
+      "the space its page reads in",
+      `update documents set workspace_id='${W2}' where id=(select document_id from entities where id=$1)`,
+    ],
+    [
       "what its page reads",
       `update documents set metadata='{"reads":[{"op":"entities.list","params":{"profileSlug":"deal"}}]}'::jsonb where id=(select document_id from entities where id=$1)`,
     ],
@@ -968,6 +972,21 @@ describe("an approved publication is the one that was reviewed", () => {
     } finally {
       await human(A).setPolicy({ workspaceId: W, policy: ALLOW_ENTITY_PUBLIC });
     }
+  });
+
+  it("refuses a page whose request does not hold what it reads", async () => {
+    const { entity, payload } = await asked();
+    const { pageFingerprint: _gone, ...rest } = payload;
+    await refusedAsChanged(rest, entity);
+  });
+
+  it("refuses when its text became a page, or stopped being one, since", async () => {
+    const { doc, entity, payload } = await asked();
+    await q(
+      `update documents set type='markdown', mime_type='text/markdown' where id=$1`,
+      [doc]
+    );
+    await refusedAsChanged(payload, entity);
   });
 
   it("refuses when the version that was asked is gone", async () => {
