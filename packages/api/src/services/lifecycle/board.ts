@@ -158,6 +158,7 @@ export async function readBoard(
             input.workspaceId !== undefined
               ? input.workspaceId
               : (ctx.workspaceId ?? undefined),
+          readerUserId: ctx.userId,
         })
       : null;
   const conditions = [

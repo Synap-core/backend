@@ -56,6 +56,7 @@ import {
 import type { ResolvedWorkspaceTemplate } from "./capabilities/resolve-workspace-template.js";
 import { installedForStart } from "./template-apply/installed-template.js";
 import { leaveAsIsAtStart } from "./template-apply/start-left-as-is.js";
+import "./template-apply/write-template-document-body.js";
 import { labelUnlabelledRows } from "./extensions/label-unlabelled.js";
 import {
   classifyTemplateLifecycle,
