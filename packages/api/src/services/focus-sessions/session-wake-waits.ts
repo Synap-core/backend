@@ -101,6 +101,7 @@ import { DAY_MS } from "@synap-core/types/time";
 import { isOwedByYouIn, RUN_VERDICTS } from "@synap-core/types/units";
 import { parseWaitUntil, type WaitUntilInput } from "@synap-core/types/waits";
 import { FOCUS_SESSION_CLOSE_ACTION } from "./close-event.js";
+import { conversationHolder } from "./conversation-holder.js";
 import { FOCUS_SESSION_RUN_ENDED_EVENT_TYPE } from "./lifecycle-events.js";
 import { ANSWER_REACHED_META_KEY } from "./session-metadata.js";
 import { judgeWaitNow } from "@synap/jobs/workers/waits-wake.js";
@@ -361,10 +362,7 @@ async function goalLeadOf(
   trackId: string | null
 ): Promise<string | null> {
   if (!trackId) return null;
-  const [{ conversationHolder }, { findObjectChannel }] = await Promise.all([
-    import("./object-hold.js"),
-    import("../comments/object-channel.js"),
-  ]);
+  const { findObjectChannel } = await import("../comments/object-channel.js");
   const room = await findObjectChannel({ type: "track", id: trackId });
   const holder = room ? await conversationHolder(db, room.id) : null;
   return holder && holder.sessionId !== childId ? holder.sessionId : null;
