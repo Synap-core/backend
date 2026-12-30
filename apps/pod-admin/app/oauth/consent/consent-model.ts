@@ -978,7 +978,7 @@ export function decideLine(
   // stays on the pod's page): never composed from a verb.
   const ownSentence = row.permissions
     .filter((o) => o.permission === ORDINARY_APPROVAL)
-    .map((o) => permissionLabelNamed(o.permission));
+    .map((o) => permissionLabel(o.permission));
   const rest = row.permissions.filter(
     (o) => o.permission !== ORDINARY_APPROVAL
   );
