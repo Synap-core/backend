@@ -5,7 +5,8 @@
  *
  * Negative controls: key the episode on the step and "a move is not an
  * exchange" goes red; drop the terminal floor and "a finished record" does;
- * drop the claim (`claimStatusSignals`) and "two passes at once" does.
+ * drop the claim (`claimStatusSignals`) and "two passes at once" does; drop
+ * `isOldSilence` and "300 old silences" does.
  *
  * What this CANNOT see: two real Postgres connections (PGlite serialises
  * transactions), and the read's cost on a pod with many records.
@@ -131,6 +132,20 @@ const start = (fact: Fact) =>
   } as never);
 const starts = async () =>
   (await q("select automation_id from automation_runs")).length;
+/** An automation that starts when an account goes quiet. */
+const listen = () =>
+  q(
+    `insert into automations (id, name, workspace_id, created_by, status, trigger_type, trigger_config, flow_definition)
+     values ($1, 'call them', null, $2, 'active', 'event', $3::jsonb, '{"nodes":[],"edges":[]}'::jsonb)`,
+    [
+      randomUUID(),
+      OWNER,
+      JSON.stringify({
+        eventPattern: "entity.signal.completed",
+        filters: { signal: "quiet", profileSlug: "account" },
+      }),
+    ]
+  );
 
 beforeAll(async () => {
   await h.client!.exec(`SET TIME ZONE 'UTC'`);
@@ -168,23 +183,12 @@ beforeEach(async () => {
 
 describe("a record goes quiet", () => {
   it("starts an automation once per silence; an exchange opens the next", async () => {
-    await q(
-      `insert into automations (id, name, workspace_id, created_by, status, trigger_type, trigger_config, flow_definition)
-       values ($1, 'call them', null, $2, 'active', 'event', $3::jsonb, '{"nodes":[],"edges":[]}'::jsonb)`,
-      [
-        randomUUID(),
-        OWNER,
-        JSON.stringify({
-          eventPattern: "entity.signal.completed",
-          filters: { signal: "quiet", profileSlug: "account" },
-        }),
-      ]
-    );
+    await listen();
     const id = await record({ spokenDaysAgo: 29 });
     await runStatusWatcher(day(0));
     expect(await facts()).toEqual([]);
 
-    await runStatusWatcher(day(2));
+    await runStatusWatcher(day(1.5));
     const [first, ...none] = await facts();
     expect(none).toEqual([]);
     expect(first!.payload.data).toMatchObject({
@@ -193,9 +197,9 @@ describe("a record goes quiet", () => {
       profileSlug: "account",
       since: day(-29).toISOString(),
       afterDays: 30,
-      forDays: 31,
+      forDays: 30,
       measuredOn: "lastInteractionAt",
-      headline: "No contact recorded with Acme for 31 days",
+      headline: "No contact recorded with Acme for 30 days",
     });
     await start(first!);
     expect(await starts()).toBe(1);
@@ -209,7 +213,7 @@ describe("a record goes quiet", () => {
     await speak(id, day(3));
     await runStatusWatcher(day(4));
     expect(await facts()).toHaveLength(1);
-    await runStatusWatcher(day(34));
+    await runStatusWatcher(day(33.5));
     const second = (await facts()).filter((f) => f.id !== first!.id);
     expect(second).toHaveLength(1);
     await start(second[0]!);
@@ -222,19 +226,48 @@ describe("a record goes quiet", () => {
     expect(await facts()).toHaveLength(2);
   });
 
+  it("300 old silences start nothing; one crossing its limit next day starts one", async () => {
+    await listen();
+    const old: string[] = [];
+    for (let i = 0; i < 300; i++) old.push(await record({ spokenDaysAgo: 40 }));
+    const crossing = await record({ spokenDaysAgo: 29 });
+
+    expect(await runStatusWatcher(day(0))).toMatchObject({
+      raised: 0,
+      oldSilences: 300,
+    });
+    expect(await facts()).toEqual([]);
+    expect(await q("select id from notifications")).toEqual([]);
+
+    expect(await runStatusWatcher(day(1.5))).toMatchObject({
+      raised: 1,
+      oldSilences: 0,
+    });
+    const [fact] = await facts();
+    expect(fact!.payload.data.subjectId).toBe(crossing);
+    await start(fact!);
+    expect(await starts()).toBe(1);
+
+    // Spoken to, then silent again: a new silence, told like any other.
+    await speak(old[0]!, day(2));
+    await runStatusWatcher(day(32.5));
+    const later = (await facts()).filter((f) => f.id !== fact!.id);
+    expect(later.map((f) => f.payload.data.subjectId)).toEqual([old[0]]);
+  });
+
   it("two passes at once raise it once", async () => {
-    await record({ spokenDaysAgo: 40 });
+    await record({ spokenDaysAgo: 30.5 });
     await Promise.all([runStatusWatcher(day(0)), runStatusWatcher(day(0))]);
     expect(await facts()).toHaveLength(1);
   });
 
   it("with no exchange on record, counts from its creation and says so", async () => {
-    await record({ createdDaysAgo: 40 });
+    await record({ createdDaysAgo: 30.5 });
     await runStatusWatcher(day(0));
     const [fact] = await facts();
     expect(fact!.payload.data).toMatchObject({
       measuredOn: "createdAt",
-      forDays: 40,
+      forDays: 30,
     });
     expect(String(fact!.payload.data.detail)).toMatch(/^No meeting/);
   });
@@ -250,7 +283,7 @@ describe("a record goes quiet", () => {
     );
     await runStatusWatcher(day(0));
     expect(await facts()).toEqual([]);
-    await runStatusWatcher(day(21));
+    await runStatusWatcher(day(20.5));
     await runStatusWatcher(day(22));
     const all = await facts();
     expect(all).toHaveLength(1);

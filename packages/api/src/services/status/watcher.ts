@@ -14,6 +14,8 @@
  * gives its claim back. Residual: a crash between claim and raise loses it.
  * A QUIET episode's anchor is the last exchange alone, never the step: a
  * status move is not an exchange, so it neither ends nor repeats a silence.
+ * One whose limit passed over a day before the tick is claimed and never told
+ * (`claimOldSilences`): a rule declared today starts nothing for the past.
  *
  * DEV WORK (plan 5513a09a P4.1): a PR left green and unmerged, a PR left red
  * with no push, a red main nobody owns — each a signal for the session that
@@ -1310,6 +1312,8 @@ export interface StatusWatcherResult {
   noticed: number;
   /** Episodes raised this tick. */
   raised: number;
+  /** Silences too old to tell, claimed without an event (`claimOldSilences`). */
+  oldSilences: number;
   /** Raised with nobody to tell. */
   unowned: number;
   /** Dev signals that name no session to raise on (a red main's culprit unknown). */
@@ -1354,7 +1358,7 @@ export async function runStatusWatcher(
     );
     return null;
   });
-  const open = await notRaisedYet(
+  const notRaised = await notRaisedYet(
     noticed.map((c) => ({
       subjectType: c.subjectType,
       subjectId: c.facetId ?? c.subjectId,
@@ -1366,10 +1370,14 @@ export async function runStatusWatcher(
   const result: StatusWatcherResult = {
     noticed: noticed.length,
     raised: 0,
+    oldSilences: 0,
     unowned: 0,
     unrouted: dev.unrouted,
     waitEpisodes,
   };
+  const old = notRaised.filter((e) => isOldSilence(e.candidate, now));
+  const open = notRaised.filter((e) => !isOldSilence(e.candidate, now));
+  result.oldSilences = await claimOldSilences(old);
   if (open.length === 0) return result;
   oneDevPushPerRepo(open.map((e) => e.candidate));
 
@@ -1405,6 +1413,32 @@ export async function runStatusWatcher(
 }
 
 type OpenEpisode = StatusSignalEpisode & { candidate: SignalCandidate };
+
+/**
+ * A silence whose limit passed over a day before this tick: the backlog a new
+ * rule finds, a thing moved into a ruled step long after its last exchange, or
+ * a pod that was off. The rule a record's date follows (`date_reached`).
+ */
+const isOldSilence = (c: SignalCandidate, now: Date) =>
+  c.signal === "quiet" &&
+  now.getTime() - Date.parse(c.beganAt) > SIGNAL_BACKLOG_AFTER_MS;
+
+/**
+ * Claim the old silences with no event and no notice, so none is ever told
+ * late. The next exchange opens a new silence, counted as any other. A failure
+ * is logged: nothing is told, and the next tick claims them.
+ */
+async function claimOldSilences(old: readonly OpenEpisode[]): Promise<number> {
+  if (old.length === 0) return 0;
+  try {
+    const claimed = await claimStatusSignals(db, old);
+    logger.info({ claimed: claimed.length }, "Old silences claimed, not told");
+    return claimed.length;
+  } catch (err) {
+    logger.error({ err }, "status watcher: old silences could not be claimed");
+    return 0;
+  }
+}
 
 /** The episodes nobody raised yet (a read: {@link raise} makes the claim). */
 async function notRaisedYet(
