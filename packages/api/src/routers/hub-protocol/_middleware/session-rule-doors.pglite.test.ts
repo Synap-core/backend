@@ -555,3 +555,42 @@ describe("a task posted into a branch, to be answered later", () => {
     expect(triggers[0]!.focusSessionId).toBeUndefined();
   }, 60_000);
 });
+
+// The MCP door names a session in `sessionId`. It used to DROP one the caller
+// could not name and run the write with no session at all (so out of that
+// session's rule); it is refused now, as the Hub header is.
+describe("an MCP call that names a session", () => {
+  const resolveAs = async (
+    who: { userId: string; agentUserId: string },
+    sessionId: string
+  ) => {
+    const { resolveSessionHandle } =
+      await import("../../mcp/handlers/shared.js");
+    return resolveSessionHandle(
+      "synap_update_entity",
+      { sessionId, entityId: NOTE, title: "x" },
+      who.userId,
+      who.agentUserId
+    );
+  };
+
+  it("its own, or one whose room it takes part in: that session holds the call", async () => {
+    expect((await resolveAs(ME, FORCED))?.session?.sessionId).toBe(FORCED);
+    expect(
+      (await resolveAs({ userId: MEMBER, agentUserId: MEMBER_AGENT }, FORCED))
+        ?.session?.sessionId
+    ).toBe(FORCED);
+  }, 60_000);
+
+  it("someone else's, outside its room: refused (FORBIDDEN), never no session", async () => {
+    await expect(
+      resolveAs({ userId: STRANGER, agentUserId: STRANGER_AGENT }, FORCED)
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  }, 60_000);
+
+  it("not a session id: refused (BAD_REQUEST)", async () => {
+    await expect(resolveAs(ME, "not-a-session")).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+  }, 60_000);
+});
