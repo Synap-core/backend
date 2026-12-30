@@ -652,7 +652,7 @@ export const widgetDefinitionsRouter = router({
                 cause: { reasonCode: "CELL_CHANGED_MEANWHILE" },
               });
             }
-            return defineCell({ ...cell, tx });
+            return await defineCell({ ...cell, tx });
           });
           emitCellWritten(written, cell);
         }
