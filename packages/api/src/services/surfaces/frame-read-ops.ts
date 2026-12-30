@@ -90,6 +90,9 @@ import {
   SESSION_OPEN_ASKS_SCAN_MAX,
   sessionOpenAsksAnswer,
   type SessionOpenAsksAnswer,
+  documentThreadsAnswer,
+  documentThreadsAuthorIds,
+  type DocumentThreadsAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
@@ -643,6 +646,11 @@ export async function runFrameReadOp(
     inSpaces?: readonly string[];
     /** The reader is the command bar: `palette.search` names every space. */
     commandBar?: boolean;
+    /**
+     * The document the frame is drawn for (frame contract 68), as the door
+     * took it from the surface (`frameSurfaceDocumentId`), never a param.
+     */
+    documentId?: string;
   }
 ): Promise<unknown> {
   if (projectFilter) {
@@ -923,6 +931,21 @@ export async function runFrameReadOp(
         documentId: required(op, "a documentId", str(p.documentId)),
         theme: str(p.theme) === "light" ? "light" : "dark",
       });
+    }
+    // The comment threads of the document the frame is drawn for (frame
+    // contract 68): the SURFACE's document, never a param (a frame does not
+    // read another object's comments); a surface with none is refused.
+    case "comments.threads": {
+      if (!surface?.documentId) {
+        throw badRequest(
+          `"${op}" reads the comments of the document this frame is drawn for, and this frame is drawn for none.`
+        );
+      }
+      return readDocumentThreads(
+        ctx,
+        surface.documentId,
+        str(p.state) === "resolved" ? "resolved" : "open"
+      );
     }
     // One object by its id: the procedure its own page reads, unlensed (the
     // pod floors it to the viewer).
@@ -2097,6 +2120,46 @@ async function readOpenAsks(
       SESSION_OPEN_ASKS_DEFAULT_LIMIT,
     SESSION_OPEN_ASKS_SCAN_MAX
   );
+}
+
+/**
+ * The document a frame is drawn for (frame contract 68), from its SURFACE
+ * only: an html page (`{kind: "document", id}`) is its own; a cell or a
+ * draft takes the host's `documentId` (the document page's own, whose room
+ * it relays); any other surface has none. Never the frame's params. PURE.
+ */
+export function frameSurfaceDocumentId(
+  surface: { kind: string; id?: string },
+  hostDocumentId?: string | null
+): string | null {
+  if (surface.kind === "document") return surface.id || null;
+  if (surface.kind === "cell" || surface.kind === "draft") {
+    return hostDocumentId || null;
+  }
+  return null;
+}
+
+/**
+ * `comments.threads` (frame contract 68): ONE document's threads in `state`,
+ * through the viewer's own `comments.list` (`listObjectComments`: the
+ * document's read floor and its room's visibility; a document the viewer
+ * cannot read is its NOT_FOUND, never an empty list), each author named
+ * (`resolveActorNames`), projected lean (`documentThreadsAnswer`).
+ */
+async function readDocumentThreads(
+  ctx: Context,
+  documentId: string,
+  state: "open" | "resolved"
+): Promise<DocumentThreadsAnswer> {
+  const { commentsRouter } = await import("../../routers/comments.js");
+  const listing = await commentsRouter.createCaller(ctx).list({
+    object: { type: "document", id: documentId },
+    state,
+  });
+  const { resolveActorNames } =
+    await import("../../utils/resolve-actor-names.js");
+  const names = await resolveActorNames(documentThreadsAuthorIds(listing));
+  return documentThreadsAnswer(listing, state, names);
 }
 
 /**

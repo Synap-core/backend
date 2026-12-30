@@ -278,14 +278,15 @@ async function releaseRooms(sessionId: string, keepRoomId?: string) {
  * THE door that sets (`holds`) or releases (`null`) what a session is in charge
  * of. One object per session, one live holder per object. The session must be
  * the person's; taking charge needs read AND write on the object. A live holder
- * is never replaced. `approved`: the replay of a proposal a person approved.
+ * is never replaced. `approvedProposalId`: the
+ * replay of that proposal, which a person approved.
  */
 export async function setSessionHold(p: {
   sessionId: string;
   userId: string;
   agentUserId?: string | null;
   holds: ObjectRef | null;
-  approved?: boolean;
+  approvedProposalId?: string;
 }): Promise<SessionHoldResult> {
   const [session] = await db
     .select({
@@ -333,7 +334,7 @@ export async function setSessionHold(p: {
     if (live && live.sessionId !== p.sessionId) return heldBy(live, reader);
   }
 
-  if (!p.approved) {
+  if (!p.approvedProposalId) {
     const perm = await checkPermissionOrPropose({
       userId: p.userId,
       agentUserId: p.agentUserId ?? undefined,

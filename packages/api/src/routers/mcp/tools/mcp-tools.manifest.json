@@ -11300,7 +11300,8 @@
         "removeBlockedByEntityIds": "sessions",
         "addBlockedByTrackIds": "sessions",
         "removeBlockedByTrackIds": "sessions",
-        "alsoServesTrackIds": "sessions"
+        "alsoServesTrackIds": "sessions",
+        "holds": "sessions"
       }
     },
     "synap_evaluate_session": {

@@ -35,6 +35,8 @@ export type QualityFoldedRecord = {
   unit?: number;
   /** Units engine: the passage left out, at most `LEFT_OUT_TEXT_MAX`. */
   text?: string;
+  /** The item filed for the passage, dropped until someone takes it back. */
+  ref?: string;
 };
 
 export const LEFT_OUT_TEXT_MAX = 600;
