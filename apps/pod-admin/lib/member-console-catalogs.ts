@@ -51,6 +51,8 @@ export const MEMBER_ROUTE_CATALOGS: Readonly<
   "/accounts": ["app/(admin)/accounts"],
   "/accounts/connect": [],
   "/apps/[publicId]": ["app/apps"],
+  // The command bar alone.
+  "/desktop/palette": [],
   "/settings/security": [
     "app/(admin)/settings/security/display-copy.ts",
     "app/(admin)/settings/security/two-factor-copy.ts",
