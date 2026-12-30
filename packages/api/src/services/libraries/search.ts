@@ -386,6 +386,7 @@ async function searchPodLibrary(
           profileSlug: lib.itemKind ?? undefined,
           kindProfileIds: schema?.profileIds,
           workspaceId: lens,
+          readerUserId: input.userId,
         });
         if (where) parts.push(where);
       }

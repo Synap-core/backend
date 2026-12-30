@@ -14925,6 +14925,17 @@ export interface DroppedViewFilter {
 export interface EntityFilter {
 	field: string;
 	operator: FilterOperator;
+	/**
+	 * The link a `relation` filter asks about (`VIEW_FILTER_RELATION_FIELD`):
+	 * its type, `out` (the thing is the source) or `in`, and what the other end
+	 * must be (a kind's slug, one of some statuses).
+	 */
+	relation?: {
+		direction: "in" | "out";
+		kind?: string;
+		statuses?: string[];
+		type: string;
+	};
 	value?: unknown;
 }
 /**
@@ -20157,11 +20168,15 @@ export interface ReconcileReport {
 	 * Template documents (`utils/template-documents.ts`, the installer the create
 	 * door shares), keyed on `metadata.templateDocument.slug` in the space.
 	 * `added` = slug absent → created (a dry run: would be); `skipped` = the
-	 * space has it (live, or deleted by the person) → untouched, never rewritten.
+	 * space has it (live, or deleted by the person) → not created again.
+	 * `updated` = the titles of the live ones whose body nobody changed, which
+	 * this pass brings to the template's (a dry run: would); a body a person
+	 * changed is kept, and offered in `items.left` (`templateItemKey.body`).
 	 */
 	documents: {
 		added: string[];
 		skipped: string[];
+		updated?: string[];
 	};
 	/**
 	 * Schema-level links between entity types (relation_defs + profile_relations).
@@ -29936,7 +29951,8 @@ export interface ProposalSetup {
  * VISIBILITY. Every batch is AND-ed with the viewer's canonical read predicate
  * (the same floors `enrichProposalsForDisplay`'s name batches use), and an
  * entity resolves only under the proposal's own lens (pod-wide, or its own
- * workspace). An id the viewer may not read gets NO entry — absent means
+ * workspace), but for the records of a publish into a site, which may come from
+ * several spaces. An id the viewer may not read gets NO entry — absent means
  * unknown, never a guess; an object with no name of its own gets `name: null`.
  *
  * Kinds are vocabulary object kinds (`entity`, `session`, `project`,
@@ -39208,6 +39224,8 @@ export interface PublicCopyStatus {
 	 * (its owner, signed in)? False for every other availability.
 	 */
 	canAllowInSpace: boolean;
+	/** `policy_denies` for anybody else: the owner's name, who can allow them. */
+	askWho: string | null;
 	/**
 	 * Do this space's public pages answer at all? A live copy in a space whose
 	 * public pages are off reads as "unavailable" to everyone. Null when
@@ -39299,6 +39317,14 @@ export interface PageShareListing {
 	people: PageSharePerson[];
 	truncated: boolean;
 }
+/** One declared read, as the person about to send the page is told of it. */
+export interface PublishedReadPlan {
+	op: string;
+	/** The kind of record it lists, when it names one. */
+	kind: string | null;
+	/** A copy made now would hold its answer; false = left out of every copy. */
+	goesOut: boolean;
+}
 /** A column every record has, named by the reader's language. */
 export type CoreColumn = "created" | "title" | "updated";
 /** What a copy would hold, shown before it goes. */
@@ -39384,6 +39410,29 @@ export interface LooseViewCopy {
 	/** Who sent it, by name; null when the account has none. */
 	sentBy: string | null;
 	sharedAt: Date | null;
+}
+export interface PageSendingVersion {
+	id: string;
+	/** Its place in the page's history. */
+	number: number;
+	createdAt: Date;
+	/** It holds the page exactly as it is now. */
+	isCurrent: boolean;
+}
+export interface PageSending {
+	/** What it is a part of, so it is not sent on its own; null = a page to send. */
+	partOf: "cell" | "look" | null;
+	/** Null: the page never said what it reads, so a copy of it holds no data. */
+	reads: PublishedReadPlan[] | null;
+	/** Null for whoever may not edit the page. */
+	versions: {
+		/** What a person is sent. Null: the page has no version yet. */
+		newest: PageSendingVersion | null;
+		/** What the public is sent instead, when the page has a release. */
+		released: (PageSendingVersion & {
+			releaseNumber: number;
+		}) | null;
+	} | null;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -81002,6 +81051,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SharedPage;
+		}>;
+		pageSending: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageSending;
 		}>;
 		policyChangeEffect: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;

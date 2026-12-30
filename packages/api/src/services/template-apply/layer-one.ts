@@ -41,6 +41,7 @@ import {
 } from "@synap/events";
 import { getBoss } from "@synap/jobs";
 import { createLogger } from "@synap-core/core";
+import "./write-template-document-body.js";
 import {
   resolveWorkspaceTemplate,
   type ResolvedWorkspaceTemplate,

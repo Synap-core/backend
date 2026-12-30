@@ -351,7 +351,8 @@ describe("asking: one request, nothing removed", () => {
       readDeletePack((await proposalRow(filed.proposalId)).data)
     ).toMatchObject({
       total: 3,
-      kinds: [{ kind: "note", count: 3 }],
+      // Each kind with its own display name: what the review calls it.
+      kinds: [{ kind: "note", count: 3, name: "Note" }],
       items: mine.map((ref, i) => ({
         ref,
         kind: "note",

@@ -640,7 +640,7 @@
     "skillGroup": "core",
     "agentTypes": ["meta"],
     "alwaysOn": true,
-    "summary": "Respond as a co-founder: direct answer first, proportional depth, one insight only when useful; never render Layer 1/2/3/4 as headers.",
+    "summary": "How the assistant speaks, everywhere: answer first, plain words in the person's language, a view when there is one, nothing invented, at most one next step.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
