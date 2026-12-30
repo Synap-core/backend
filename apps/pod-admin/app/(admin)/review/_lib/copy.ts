@@ -11,6 +11,8 @@ export const en = {
   "view.history": "History",
   "view.waiting": "Back to requests",
   "list.showMore": "Show {n} more",
+  "list.showAll": "Show all {n}",
+  "list.showFewer": "Show fewer",
   "partial.description":
     "What you see is real, but part of the list is missing. Approve covers only what is shown.",
   // The page by job (founder, 30 Dec 2026).
@@ -158,6 +160,8 @@ export const fr: Catalog<typeof en> = {
   "view.history": "Historique",
   "view.waiting": "Retour aux demandes",
   "list.showMore": "En afficher {n} de plus",
+  "list.showAll": "Tout afficher ({n})",
+  "list.showFewer": "Afficher moins",
   "partial.description":
     "Ce que vous voyez est réel, mais une partie de la liste manque. Approuver ne porte que sur ce qui est affiché.",
   "answer.title": "À répondre d’abord",
