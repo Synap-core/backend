@@ -13,6 +13,7 @@ import { useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import type { CommandBarHostItem } from "@synap-core/types/cell-bridge";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { leaveBy } from "../object/content/leave-holds";
@@ -33,6 +34,9 @@ export function useHostItems(): HostItemsDoor {
   const apps = trpc.preferences.yourApps.useQuery(undefined, {
     staleTime: 60_000,
   });
+  const cells = trpc.widgetDefinitions.listMeta.useQuery(undefined, {
+    staleTime: 60_000,
+  });
   const host = useCommandBarHost();
   const app = host?.app ?? null;
   const desktop = host?.items;
@@ -43,6 +47,7 @@ export function useHostItems(): HostItemsDoor {
         theme,
         pinned: apps.data?.apps ?? [],
         external: apps.data?.externalApps ?? [],
+        cells: cells.data ?? [],
         words: {
           theme: {
             light: t("item.theme.light"),
@@ -53,9 +58,10 @@ export function useHostItems(): HostItemsDoor {
           themeKeywords: t("item.theme.keywords").split(","),
           apps: t("item.apps"),
           pinned: t("item.pinned"),
+          cells: resolveObjectNounPlural("cell"),
         },
       }),
-    [desktop, theme, apps.data, t]
+    [desktop, theme, apps.data, cells.data, t]
   );
   const targets = useRef(built.targets);
   targets.current = built.targets;
