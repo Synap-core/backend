@@ -932,8 +932,18 @@ export async function readTemplateNames(
         )
       )
       .orderBy(asc(playbooks.createdAt), asc(playbooks.id));
-    const read = rows.map(
-      (r: { id: string; name: string; metadata: unknown }) => {
+    /** A playbook of the space and what its source link says. */
+    interface PlaybookRead {
+      row: { id: string; name: string; metadata: unknown };
+      slug: string | null;
+      stamp: string | null;
+      key: string | null;
+      label: string | null;
+      created: boolean;
+    }
+    // `db` is untyped: the rows are typed here, once.
+    const read: PlaybookRead[] = rows.map(
+      (r: { id: string; name: string; metadata: unknown }): PlaybookRead => {
         const source = bag(bag(r.metadata).marketSource);
         return {
           row: r,
@@ -945,7 +955,7 @@ export async function readTemplateNames(
         };
       }
     );
-    const asRow = (p: (typeof read)[number], mine: boolean): NamedRow => ({
+    const asRow = (p: PlaybookRead, mine: boolean): NamedRow => ({
       id: p.row.id,
       name: p.row.name,
       stamp: mine ? p.stamp : null,

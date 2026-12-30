@@ -84,6 +84,11 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 import { upsertPack, writeTemplateState } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { composeOntoBaseWorkspace } from "../compose-overlay.js";
+import { packagePlaybookDefinitionSchema } from "../../schemas/playbook-definition.js";
+import {
+  projectPlaybookDefinition,
+  stampPlaybookMarketSource,
+} from "../playbooks/playbook-market-source.js";
 import { findTemplatePlaybookRow } from "../playbooks/template-playbook-names.js";
 import { applyLayerOne } from "./layer-one.js";
 import {
@@ -138,7 +143,9 @@ function scenario(n: number, opts: { labelKind?: boolean } = {}) {
     home: `Chantiers ouverts ${n}`,
     playbook: `Mener un chantier ${n}`,
   };
-  const playbook = { key: "deliver", name: en.playbook };
+  // A template's playbook as the catalog sends it (`goalTemplate` is required
+  // by `packagePlaybookDefinitionSchema`, which every update reads it through).
+  const playbook = { key: "deliver", name: en.playbook, goalTemplate: "g" };
   const body = (more: object = {}) => ({
     workspaceName: en.space,
     profiles: [{ slug: kind, displayName: en.kind }],
@@ -204,8 +211,10 @@ function scenario(n: number, opts: { labelKind?: boolean } = {}) {
         { userId: OWNER }
       );
       if (done.outcome === "created") {
-        // The row layer 2 makes, as it makes it (`buildPlaybookMarketSource`).
+        // The row layer 2 makes, as it makes it: its source link stamped from
+        // the parsed template element (`stampPlaybookMarketSource`).
         playbookId = randomUUID();
+        const parsed = packagePlaybookDefinitionSchema.parse(playbook);
         await q(
           `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor, metadata)
            values ($1, $2, $3, $4, 'g', 'active', 'is-agent', $5::jsonb)`,
@@ -214,16 +223,19 @@ function scenario(n: number, opts: { labelKind?: boolean } = {}) {
             workspaceId,
             OWNER,
             en.playbook,
-            JSON.stringify({
-              marketSource: {
-                packageSlug: base,
-                key: "deliver",
-                created: true,
-                packageVersion: version,
-                installedAt: new Date().toISOString(),
-                baseline: { name: en.playbook },
-              },
-            }),
+            JSON.stringify(
+              stampPlaybookMarketSource(
+                {},
+                projectPlaybookDefinition(parsed) as Record<string, unknown>,
+                {
+                  packageSlug: base,
+                  packageVersion: version,
+                  installedAt: new Date().toISOString(),
+                  name: en.playbook,
+                  key: "deliver",
+                }
+              )
+            ),
           ]
         );
         await giveFirstInstallNames({
