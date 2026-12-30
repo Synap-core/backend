@@ -234,6 +234,17 @@ export const StatusSignalPayload = z.looseObject({
   detail: z.string().optional(),
 });
 
+/** A record's declared date came (`services/date-reached/run-date-reached.ts`). */
+export const DateReachedPayload = z.looseObject({
+  profileSlug: z.string(),
+  /** The date property's slug. */
+  field: z.string(),
+  /** Its declared temporal role: at | start | end | due. */
+  role: z.string(),
+  /** The value as the record holds it (a day, or an instant). */
+  date: z.string(),
+});
+
 // ── Focus sessions and goals ────────────────────────────────────────────────
 
 export const StageChangedPayload = z.looseObject({
