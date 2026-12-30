@@ -264,17 +264,28 @@ describe("0597 — team roles", () => {
   });
 
   it("0601 marks as edited only a default row whose permissions differ from 0597's seed, once", async () => {
+    const marked = async () =>
+      (
+        await pg.query<{ system_key: string }>(
+          `SELECT system_key FROM grant_roles WHERE edited_at IS NOT NULL ORDER BY system_key`
+        )
+      ).rows.map((r) => r.system_key);
+    // Editor as 0597 first seeded it (before it carried library.create).
     await pg.exec(
       `UPDATE grant_roles SET edited_at = NULL WHERE system_key IS NOT NULL;
-       UPDATE grant_roles SET permissions = ARRAY['entity.*.read']::text[] WHERE system_key = 'viewer';`
+       UPDATE grant_roles SET permissions = ARRAY['entity.*.read']::text[] WHERE system_key = 'viewer';
+       UPDATE grant_roles SET permissions = array_remove(permissions, 'library.create') WHERE system_key = 'editor';`
     );
     await pg.exec(read(EDITS));
     await pg.exec(read(EDITS)); // re-runnable
-    const marked = await pg.query<{ system_key: string }>(
-      `SELECT system_key FROM grant_roles WHERE edited_at IS NOT NULL ORDER BY system_key`
-    );
     // CONTROL: the untouched rows (Admin, Editor, Member) and Owner are not.
-    expect(marked.rows.map((r) => r.system_key)).toEqual(["viewer"]);
+    expect(await marked()).toEqual(["viewer"]);
+    // Editor as 0597 seeds it now: untouched too.
+    await pg.exec(
+      `UPDATE grant_roles SET permissions = array_append(permissions, 'library.create') WHERE system_key = 'editor';`
+    );
+    await pg.exec(read(EDITS));
+    expect(await marked()).toEqual(["viewer"]);
   });
 
   it("the drizzle schema declares exactly the live columns", async () => {
