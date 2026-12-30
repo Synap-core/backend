@@ -835,6 +835,7 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
       "resourceId",
       "workspaceId",
       "viewName",
+      "viewFingerprint",
       "inviteEmail",
       "columns",
       "copy",

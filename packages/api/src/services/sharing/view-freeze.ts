@@ -21,6 +21,7 @@
  * hide or reorder text are taken out.
  */
 
+import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import {
   and,
@@ -58,6 +59,8 @@ import {
 } from "@synap-core/types/value-format";
 import type { Locale } from "@synap-core/types/i18n";
 import type { Context } from "../../types/context.js";
+import { stableStringify } from "../../utils/stable-stringify.js";
+import { viewPinFor } from "../../utils/view-share-pin.js";
 import type { agentKeyReach } from "./published-page.js";
 import { composePublishedPage } from "./published-page.js";
 import { redactInternalIds } from "./public-read.js";
@@ -122,6 +125,60 @@ export interface ViewFreeze {
   leftOut: string[];
   /** The records behind the rows. Never stored, never sent. */
   recordIds: string[];
+  /** The view as it was READ for these rows: its name and its rule go together. */
+  view: ViewRow;
+  /** What decides what this copy holds ({@link viewFingerprint}). */
+  fingerprint: string;
+}
+
+/** How a view looks, and nothing of what it shows. */
+const LOOK_ONLY: ReadonlySet<string> = new Set([
+  "columnWidths",
+  "rowHeight",
+  "cardSize",
+  "pinnedColumns",
+  "stickyColumns",
+]);
+
+/**
+ * What decides WHAT a copy of this view holds, as one value: its name, type,
+ * space, the project that filters it, its kinds, its whole stored query (but the
+ * page of it), its config (but how it looks), the order set by hand and the
+ * columns it shows. A request
+ * keeps it, and its approval is refused when it moved: the person agreed to that
+ * view. The rows are not in it: they are read again on purpose. A key nobody
+ * listed counts, so a new setting refuses rather than slips by.
+ */
+export function viewFingerprint(
+  view: ViewRow,
+  pin: string | null,
+  shownKeys: readonly string[]
+): string {
+  const {
+    limit: _limit,
+    offset: _offset,
+    ...query
+  } = asRecord(view.query) ?? {};
+  const config = Object.fromEntries(
+    Object.entries(asRecord(view.config) ?? {}).filter(
+      ([key]) => !LOOK_ONLY.has(key)
+    )
+  );
+  return createHash("sha256")
+    .update(
+      stableStringify({
+        name: view.name,
+        type: view.type,
+        space: view.workspaceId,
+        pin,
+        kinds: view.scopeProfileIds ?? [],
+        query,
+        config,
+        order: asRecord(view.metadata)?.entityOrders ?? null,
+        shown: shownKeys,
+      })
+    )
+    .digest("hex");
 }
 
 interface Column {
@@ -263,6 +320,7 @@ export function cellOf(
 }
 
 interface ExecutedView {
+  view: ViewRow;
   entities: Array<{
     id: string;
     title: string | null;
@@ -380,25 +438,25 @@ async function rowFieldsOf(
  */
 export async function freezeView(
   database: Db,
-  view: ViewRow,
+  asked: ViewRow,
   opts: {
     userId: string;
     agentUserId?: string | null;
     reach?: NonNullable<Awaited<ReturnType<typeof agentKeyReach>>> | null;
   }
 ): Promise<ViewFreeze> {
-  if (!isCopyableViewType(view.type)) {
-    throw new ViewCopyRefused(
+  const notCopyable = () =>
+    new ViewCopyRefused(
       "type",
       "Only a table or a list can be sent as a copy."
     );
-  }
+  if (!isCopyableViewType(asked.type)) throw notCopyable();
   const { viewsRouter } = await import("../../routers/views.js");
   const ctx = {
     db: database,
     authenticated: true,
     userId: opts.userId,
-    workspaceId: view.workspaceId,
+    workspaceId: asked.workspaceId,
     ...(opts.agentUserId
       ? {
           agentUserId: opts.agentUserId,
@@ -406,16 +464,25 @@ export async function freezeView(
         }
       : {}),
   } as unknown as Context;
-  const run = () =>
-    viewsRouter.createCaller(ctx).execute({
-      id: view.id,
+  // The pin is asked under the same grant as the rows: a limited key's answer
+  // differs, and the approver's own grant is not the asker's.
+  const run = async () => {
+    const executed = (await viewsRouter.createCaller(ctx).execute({
+      id: asked.id,
       limit: VIEW_COPY_MAX_ROWS,
       offset: 0,
       includeRelations: false,
-    });
-  const read = (await (opts.reach
-    ? runWithGrant(opts.reach.grant, run)
-    : run())) as unknown as ExecutedView;
+    })) as unknown as ExecutedView;
+    return {
+      ...executed,
+      pin: await viewPinFor(executed.view, opts.userId),
+    };
+  };
+  const read = await (opts.reach ? runWithGrant(opts.reach.grant, run) : run());
+  // From here on, the view these rows were read by: it may have moved since
+  // the caller loaded it.
+  const { view } = read;
+  if (!isCopyableViewType(view.type)) throw notCopyable();
   // A filter the pod could not read WIDENS the rows: never send those.
   if (read.droppedFilters?.length) {
     throw new ViewCopyRefused(
@@ -517,6 +584,12 @@ export async function freezeView(
     columnKeys: kept.map(({ column }) => column.key),
     leftOut,
     recordIds: records.slice(0, rows.length).map((r) => r.id),
+    view,
+    fingerprint: viewFingerprint(
+      view,
+      read.pin,
+      shown.map((column) => column.key)
+    ),
   };
 }
 

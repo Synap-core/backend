@@ -16,7 +16,9 @@
  * about, and they must be the ones a copy holds now, no more and no fewer. A
  * proposal stores the columns the POD read, never the agent's list, and they are
  * what the reviewer sees; one that appears before the approval is refused then.
- * The rows are the ones of the moment it is sent.
+ * The rows are the ones of the moment it is sent; the VIEW is not: a proposal
+ * keeps what decides its content (`viewFingerprint`), and a view that was renamed,
+ * filtered, pointed at another kind or moved since is refused, to be asked again.
  *
  * WHO IS HERE is said to a signed-in person who may share the view and is no
  * guest, a bounded number of times ({@link mayAskWhoIsHere}), and only as
@@ -417,6 +419,8 @@ export interface ViewCopyPlan {
   view: ViewRow;
   email: string;
   columns: string[];
+  /** The view as it was when a proposal asked; a direct share has none. */
+  fingerprint?: string;
 }
 
 /** Validate + authorize for `userId`. Re-run verbatim by the approval executor. */
@@ -498,7 +502,8 @@ export async function shareViewWithPerson(
       resourceId: plan.view.id,
       workspaceId: plan.view.workspaceId,
       // What the reviewer decides on: the view, the person, and what of it goes.
-      viewName: plan.view.name,
+      viewName: freeze.view.name,
+      viewFingerprint: freeze.fingerprint,
       inviteEmail: plan.email,
       // The pod's own list, and the labels beside it name exactly these.
       columns: freeze.columnKeys,
@@ -554,6 +559,16 @@ async function freezePlan(
     agentUserId: by.agentUserId,
     reach,
   });
+  if (
+    plan.fingerprint !== undefined &&
+    plan.fingerprint !== freeze.fingerprint
+  ) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "This view changed since the copy was asked for, so nothing was sent. Reject this request and ask for the copy again to send the view as it is now.",
+    });
+  }
   const agreed = new Set(plan.columns);
   if (freeze.columnKeys.some((key) => !agreed.has(key))) {
     throw columnsChanged();
@@ -598,7 +613,7 @@ async function writeViewCopy(
     frozen: {
       publishedDocumentVersionId: null,
       publishedProperties: {
-        ...projectPublishedProperties({ title: plan.view.name }),
+        ...projectPublishedProperties({ title: freeze.view.name }),
         [FROZEN_VIEW_KEY]: freeze.frozen,
       },
     },
