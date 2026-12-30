@@ -28,6 +28,8 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   gateCalls: [] as Array<Record<string, unknown>>,
+  /** Called when a page's declared read runs, before it does. */
+  onRead: null as null | (() => Promise<void>),
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -80,6 +82,17 @@ vi.mock("../../../utils/permission-check.js", async () => {
   };
 });
 vi.mock("../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
+vi.mock("../../surfaces/frame-read.js", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../../surfaces/frame-read.js")>();
+  return {
+    ...real,
+    frameRead: async (...args: Parameters<typeof real.frameRead>) => {
+      await h.onRead?.();
+      return real.frameRead(...args);
+    },
+  };
+});
 vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
@@ -971,6 +984,27 @@ describe("an approved publication is the one that was reviewed", () => {
       await refusedAsChanged(payload, entity);
     } finally {
       await human(A).setPolicy({ workspaceId: W, policy: ALLOW_ENTITY_PUBLIC });
+    }
+  });
+
+  it("reads changed for the approval and put back while they run: refused, and none runs", async () => {
+    const { doc, entity, payload } = await asked();
+    const declare = (reads: unknown[]) =>
+      q(`update documents set metadata=$2::jsonb where id=$1`, [
+        doc,
+        JSON.stringify({ reads }),
+      ]);
+    await declare([{ op: "entities.list", params: { profileSlug: "deal" } }]);
+    let ran = 0;
+    h.onRead = async () => {
+      ran += 1;
+      await declare([]);
+    };
+    try {
+      await refusedAsChanged(payload, entity);
+      expect(ran).toBe(0);
+    } finally {
+      h.onRead = null;
     }
   });
 

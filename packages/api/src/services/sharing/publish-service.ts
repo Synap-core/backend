@@ -90,11 +90,12 @@ import { projectPublishedProperties } from "./public-read.js";
 import { isPublicationLive } from "./publication-live.js";
 import { isFramePage } from "../surfaces/frame-read.js";
 import { isPublicCopyDrawn } from "@synap-core/types/documents";
+import { storedDeclaredReads } from "@synap-core/types/cell-bridge";
 import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   PUBLISHED_PAGE_KEY,
   buildPublishedPage,
-  pageAsAsked,
+  pageReadsForReview,
 } from "./published-page.js";
 import {
   agentOf,
@@ -414,41 +415,41 @@ export interface PublicationHeld {
   /** The version it named; null when the record had no text to pin. */
   versionId: string | null;
   fingerprint: string;
-  /** Its page, when its text is one (`pageAsAsked`): name, space and reads. */
-  pageFingerprint: string | null;
 }
 
-const publicationChanged = () =>
-  new TRPCError({
-    code: "CONFLICT",
-    message:
-      "This changed since it was asked to be published (its name, its space, its public fields, its text or what it reads), so nothing was published. Reject this request and ask to publish it again as it is now.",
-  });
-
 /**
- * What a publication of this plan holds beside its version and its page, as one
- * value: the space, the record and its document, its name, and the public
- * fields with their values. `snapshot` is the one about to be stored, so what is
- * compared is what is published.
+ * Everything a publication of this plan holds beside its version, as one value:
+ * the space, the record and its document, its name, the public fields with
+ * their values, and the reads its page declares. `snapshot` is the one about to
+ * be stored, so what is compared is what is published.
  */
 async function publicationHolds(
   database: Db,
   plan: PublishPlan,
   snapshot: Record<string, string | number | boolean>
 ): Promise<{ title: string | null; fingerprint: string }> {
+  const [doc] = plan.documentId
+    ? await database
+        .select({
+          title: documents.title,
+          type: documents.type,
+          mimeType: documents.mimeType,
+          metadata: documents.metadata,
+        })
+        .from(documents)
+        .where(eq(documents.id, plan.documentId))
+        .limit(1)
+    : [];
   const [record] =
     plan.resourceType === "document"
-      ? await database
-          .select({ title: documents.title })
-          .from(documents)
-          .where(eq(documents.id, plan.resourceId))
-          .limit(1)
+      ? [doc]
       : await database
           .select({ title: entities.title })
           .from(entities)
           .where(eq(entities.id, plan.resourceId))
           .limit(1);
   const title = record?.title ?? null;
+  const page = !!doc && isFramePage(doc);
   const fingerprint = createHash("sha256")
     .update(
       stableStringify({
@@ -456,6 +457,12 @@ async function publicationHolds(
         record: [plan.resourceType, plan.resourceId, plan.documentId],
         title,
         snapshot,
+        page,
+        reads: page
+          ? storedDeclaredReads(
+              (doc.metadata as Record<string, unknown> | null)?.reads
+            )
+          : null,
       })
     )
     .digest("hex");
@@ -543,10 +550,9 @@ export async function publishResource(
   const database = await getDb();
   const plan = await planPublish(database, actor.userId, req);
   // An HTML page: the reads its publication will freeze onto the public web,
-  // shown to whoever reviews the publish (decision D2), and what holds the
-  // approval to them, from ONE read of it.
-  const page = (await isPageDocument(database, plan.documentId))
-    ? await pageAsAsked(database, plan.documentId!)
+  // shown to whoever reviews the publish (decision D2).
+  const pageReads = (await isPageDocument(database, plan.documentId))
+    ? await pageReadsForReview(database, plan.documentId!)
     : null;
 
   const perm = await checkPermissionOrPropose({
@@ -567,9 +573,7 @@ export async function publishResource(
       resolvedResourceId: plan.resourceId,
       workspaceId: plan.workspaceId,
       ...(await publicationAsAsked(database, plan)),
-      ...(page
-        ? { pageReads: page.pageReads, pageFingerprint: page.pageFingerprint }
-        : {}),
+      ...(pageReads ? { pageReads } : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -622,27 +626,18 @@ export async function applyPublish(
               apiKeyId: opts.agentApiKeyId ?? null,
             }
           : null,
-        ...(opts.held?.pageFingerprint
-          ? {
-              asked: {
-                fingerprint: opts.held.pageFingerprint,
-                changed: publicationChanged,
-              },
-            }
-          : {}),
       })
     : null;
   // Last, over the very snapshot that is stored: nothing is written before it.
   if (opts.held) {
     const current = await publicationHolds(database, plan, snapshot);
     const versionGone = pin !== null && !(await versionOf(database, plan, pin));
-    if (
-      versionGone ||
-      current.fingerprint !== opts.held.fingerprint ||
-      // A page the request does not hold, or one that is no page any more.
-      !!page !== !!opts.held.pageFingerprint
-    ) {
-      throw publicationChanged();
+    if (versionGone || current.fingerprint !== opts.held.fingerprint) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "This changed since it was asked to be published (its name, its space, its public fields, its text or what it reads), so nothing was published. Reject this request and ask to publish it again as it is now.",
+      });
     }
   }
   const stored: Record<string, unknown> = page

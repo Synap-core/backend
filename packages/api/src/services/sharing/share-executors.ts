@@ -436,14 +436,7 @@ export function registerShareExecutors(): void {
           resourceId: inner.resourceId,
         });
         const published = await applyPublish(database, plan, {
-          held: {
-            versionId,
-            fingerprint: publicationFingerprint,
-            pageFingerprint:
-              typeof inner.pageFingerprint === "string"
-                ? inner.pageFingerprint
-                : null,
-          },
+          held: { versionId, fingerprint: publicationFingerprint },
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           // The key the agent filed it with: its grant bounds the page's

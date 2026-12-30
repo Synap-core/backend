@@ -398,12 +398,6 @@ export async function applyPageShare(
                 asked: {
                   fingerprint: opts.askedFingerprint,
                   title: plan.page.title,
-                  changed: () =>
-                    new TRPCError({
-                      code: "CONFLICT",
-                      message:
-                        "This page changed since it was asked to be shared (its name, its space or what it reads), so nothing was sent. Reject this request and ask to share it again to send the page as it is now.",
-                    }),
                 },
               }
             : {}),
