@@ -22,7 +22,7 @@
 import type { AgentSpec } from "./index.js";
 
 export const OFFICIAL_AGENT_TEMPLATES_SOURCE =
-  "synap-app@7e3f42fbb packages/workspace-templates/agents/*.agent.yaml";
+  "synap-app@01bf3eec2 packages/workspace-templates/agents/*.agent.yaml";
 
 export interface OfficialAgentTemplate {
   /** The catalog package slug (`meta.slug`). */
@@ -136,9 +136,12 @@ export const OFFICIAL_AGENT_TEMPLATES: readonly OfficialAgentTemplate[] = [
       run: {
         output: "stream-json",
         verdict: "worker-result-line",
+        sessionArgs: ["--session-id", "{sessionId}"],
         resumeArgs: ["--resume", "{resumeId}"],
-        mcpArgs: ["--mcp-config", "{mcpConfig}"],
+        mcpArgs: ["--strict-mcp-config", "--mcp-config", "{mcpConfig}"],
+        isolateArgs: ["--setting-sources", "user"],
       },
+      timeoutSeconds: 10800,
       requires: {
         login: {
           program: "claude",
@@ -452,7 +455,6 @@ export const OFFICIAL_AGENT_TEMPLATES: readonly OfficialAgentTemplate[] = [
       run: {
         output: "text",
         verdict: "worker-result-line",
-        resumeArgs: ["--resume", "{resumeId}"],
       },
       launch: {
         program: "hermes",
