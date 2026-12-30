@@ -32695,6 +32695,11 @@ export interface OwedSlot {
 	projectId: string | null;
 	/** The DECLARED label — the key every slot door matches on. */
 	label: string;
+	/**
+	 * What identifies the ask in its session: the slot's stored key, else the one
+	 * derived for it (`deriveSlotKeys`), unique even where two share a label.
+	 */
+	slotKey?: string;
 	kind: string;
 	icon?: string;
 	blockedReason?: ExpectedOutput["blockedReason"];
