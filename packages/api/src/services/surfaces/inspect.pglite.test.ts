@@ -502,7 +502,7 @@ describe("GET /surfaces/inspect", () => {
     expect((await inspect({ kind: "document", id: never }, guest)).status).toBe(
       404
     );
-    const found = async (user: string) =>
+    const found = async (user: typeof A) =>
       (
         await inspect({ kind: "document", id: released }, user)
       ).body.tokens.findings.map((f: { found: string }) => f.found);
