@@ -47317,6 +47317,8 @@ export interface OwedSlotSignalInput {
 	blocksOpenPr?: true;
 	/** The DECLARED label. It is the title, verbatim — see below. */
 	label: string;
+	/** `OwedSlot.slotKey`: what the row is identified by. */
+	slotKey?: string;
 	/** ISO-8601, written by the block door. The ordering key. */
 	owedSince: string;
 	/**
