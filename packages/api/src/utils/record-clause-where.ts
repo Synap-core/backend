@@ -7,9 +7,8 @@
  * ask it first ({@link recordClauseRefusal}).
  */
 import { TRPCError } from "@trpc/server";
-import { and, eq, type SQL } from "drizzle-orm";
+import { and, type SQL } from "drizzle-orm";
 import { getDb, profileSlugScopeConditionFromRows } from "@synap/database";
-import { entities } from "@synap/database/schema";
 import {
   readTriggerRecordClause,
   type RecordClause,
@@ -48,6 +47,8 @@ export async function recordClauseWhere(
       readerUserId,
       undefined
     );
+    const scopeOf = (of: typeof rows) =>
+      profileSlugScopeConditionFromRows(database, profileSlug, of, facetScope);
     // A named value, not a literal: `readerUserId` is the parameter #3169 adds
     // to this door, passed already so both orders of merging compile.
     const args = {
@@ -62,21 +63,17 @@ export async function recordClauseWhere(
               roleProfileIds,
               facetScope,
               ...(kindProfileIds.length > 0
-                ? { kindScope: eq(entities.type, profileSlug) as SQL }
+                ? {
+                    kindScope: scopeOf(
+                      rows.filter((r) => r.profileKind !== "role")
+                    ),
+                  }
                 : {}),
             },
           }
         : {}),
     };
-    return and(
-      profileSlugScopeConditionFromRows(
-        database,
-        profileSlug,
-        rows,
-        facetScope
-      ),
-      compiled(await entityListFiltersWhere(args))
-    )!;
+    return and(scopeOf(rows), compiled(await entityListFiltersWhere(args)))!;
   } catch (err) {
     throw isRefusal(err)
       ? new RecordClauseRefusedError((err as Error).message, { cause: err })
