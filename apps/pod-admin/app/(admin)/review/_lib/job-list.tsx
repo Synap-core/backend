@@ -192,20 +192,29 @@ function JobLine({
               title
             )}
           </h3>
-          <p data-job-says="" className="type-caption text-foreground/75">
+          {/* Cut on a closed line, whole once the job is open. */}
+          <p
+            data-job-says=""
+            className={`break-words type-caption text-foreground/75 ${
+              open ? "" : "line-clamp-3 sm:line-clamp-2"
+            }`}
+          >
             {`${whatChanges(requests)}.`}
-            {forever.length > 0 && (
-              <span data-job-forever="" className="text-status-down">
-                {" "}
-                {t("job.forever", {
-                  n: forever.length,
-                  names:
-                    forever.slice(0, FOREVER_NAMED).join(", ") +
-                    (forever.length > FOREVER_NAMED ? "…" : ""),
-                })}
-              </span>
-            )}
           </p>
+          {/* On its own line: never cut with the sentence. */}
+          {forever.length > 0 && (
+            <p
+              data-job-forever=""
+              className="break-words type-caption text-status-down"
+            >
+              {t("job.forever", {
+                n: forever.length,
+                names:
+                  forever.slice(0, FOREVER_NAMED).join(", ") +
+                  (forever.length > FOREVER_NAMED ? "…" : ""),
+              })}
+            </p>
+          )}
         </div>
         <Button
           size="sm"

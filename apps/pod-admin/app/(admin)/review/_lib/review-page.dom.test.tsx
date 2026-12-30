@@ -287,7 +287,11 @@ describe("the page on the real queue", () => {
   it("reads a job's requests one by one, each opening in the drawer", async () => {
     draw();
     const first = $("[data-job]")!;
+    const says = () => first.querySelector("[data-job-says]")!.className;
+    // Cut on the closed line, whole in the opened job.
+    expect(says()).toContain("line-clamp");
     await press(button("Read the 14", first));
+    expect(says()).not.toContain("line-clamp");
     expect(first.querySelectorAll("[data-job-requests] > *")).toHaveLength(14);
   });
 
