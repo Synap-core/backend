@@ -87,6 +87,8 @@ export const en = {
   // A document release an agent asks for (`document/release`): the version
   // becomes the document's next release once a person approves.
   "proposals.reading.release.heading": 'Release a version of "{name}"',
+  // A copy of a view for one person (`share/create`, `op: "share_view"`).
+  "proposals.reading.viewCopy.heading": 'Send a copy of "{name}" to {email}',
   // An agent's ask to add or change a capability's credential.
   "proposals.reading.credential.add": 'Add the connection "{name}"',
   "proposals.reading.credential.replaceKey": 'Replace the key of "{name}"',
@@ -264,6 +266,8 @@ export const fr: Catalog<typeof en> = {
   // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
     "Valider une version de «\u00a0{name}\u00a0»",
+  "proposals.reading.viewCopy.heading":
+    "Envoyer une copie de «\u00a0{name}\u00a0» à {email}",
   "proposals.reading.credential.add":
     "Ajouter la connexion «\u00a0{name}\u00a0»",
   "proposals.reading.credential.replaceKey":

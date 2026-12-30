@@ -107,7 +107,7 @@ const draw = (
   state: string,
   share: PersonShare,
   shows: string[],
-  over: { locale?: "en" | "fr"; width?: number } = {}
+  over: { locale?: "en" | "fr"; width?: number; height?: number } = {}
 ) => {
   const all: ShareState = {
     said: "",
@@ -122,7 +122,7 @@ const draw = (
     screen: "share-view",
     state,
     width: over.width ?? 400,
-    height: 640,
+    height: over.height ?? 640,
     locale: over.locale,
     reads: reads(),
     element: (
@@ -172,11 +172,12 @@ describe("Share on a view: shots", () => {
   });
 
   it("a teammate who can't: the whole space, or the smaller choice", async () => {
-    await draw("teammate-not-in-space", notInSpace, [
-      "the Viewer role in Sales",
-      "Add to Sales as Viewer",
-      "Send a copy",
-    ]);
+    await draw(
+      "teammate-not-in-space",
+      notInSpace,
+      ["the Viewer role in Sales", "Add to Sales as Viewer", "Send a copy"],
+      { height: 1000 }
+    );
   });
 
   it("the same in French", async () => {
@@ -184,13 +185,14 @@ describe("Share on a view: shots", () => {
       "teammate-not-in-space-fr",
       notInSpace,
       ["le rôle Lecteur dans Sales", "Envoyer une copie"],
-      { locale: "fr" }
+      { locale: "fr", height: 1000 }
     );
   });
 
   it("the same on a phone", async () => {
     await draw("teammate-not-in-space-phone", notInSpace, ["Send a copy"], {
       width: 360,
+      height: 1000,
     });
   });
 
@@ -256,7 +258,8 @@ const request = {
   status: "pending",
   targetName: null,
   agentUserId: "55555555-5555-4555-8555-555555555555",
-  governanceReason: null,
+  // What the gate writes for any agent's share: no rule can approve it.
+  governanceReason: "ADMIN",
   createdAt: new Date(Date.now() - 3_600_000),
   authorName: "Research agent",
   agentActorName: "Research agent",
@@ -304,8 +307,15 @@ describe("a copy of a view waiting for approval, shot", () => {
           <ProposalReview proposalId={filed.id} identity="Grace Hopper" />
         </ConsoleLocaleProvider>
       ),
-      shows: ["zoe@example.com", "Open deals", "Columns sent", "Company"],
+      shows: [
+        "Send a copy of",
+        "zoe@example.com",
+        "Open deals",
+        "Columns sent",
+        "Company",
+      ],
     });
+    expect(html).not.toContain("Always approve…");
     // The raw payload is not on the card.
     expect(html).not.toContain("share_view");
     expect(html).not.toContain(data.resourceId);
