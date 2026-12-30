@@ -75,12 +75,18 @@ const W = randomUUID();
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
-const as = (userId: string) =>
+const attachLook = (documentId: string) =>
+  q(
+    `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, metadata, created_by) values ($1,$2,'project',$3,'document',$4,'attaches','{"position":0,"slot":"detail"}'::jsonb,$5)`,
+    [randomUUID(), W, randomUUID(), documentId, A]
+  );
+const as = (userId: string, extra: Record<string, unknown> = {}) =>
   sharesRouter.createCaller({
     db: h.db,
     authenticated: true,
     userId,
     workspaceId: null,
+    ...extra,
   } as never);
 
 /** A page and its versions, the last one being its text now. */
@@ -118,6 +124,33 @@ async function page(
   return { id, versions: ids };
 }
 
+/** Public copies on in W; what it answers puts the rule back. */
+async function allowPublic() {
+  const { rows } = await q<{ settings: unknown }>(
+    `select settings from workspaces where id=$1`,
+    [W]
+  );
+  const policy = await as(A).getPolicy({ workspaceId: W });
+  await as(A).setPolicy({
+    workspaceId: W,
+    policy: {
+      version: 1,
+      kinds: {
+        ...policy,
+        document: {
+          ...policy.document,
+          public: { ...policy.document.public, read: "direct" },
+        },
+      },
+    },
+  });
+  return () =>
+    q(`update workspaces set settings=$2::jsonb where id=$1`, [
+      W,
+      JSON.stringify(rows[0]!.settings),
+    ]);
+}
+
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -152,6 +185,16 @@ beforeAll(async () => {
     `insert into workspaces (id, name, owner_id, settings) values ($1,'W',$2,'{}'::jsonb)`,
     [W, A]
   );
+  for (const [name, ws] of [
+    ["Deal", null],
+    ["Our deals", W],
+    ["Their deals", randomUUID()],
+  ]) {
+    await q(
+      `insert into profiles (id, slug, display_name, workspace_id) values ($1,'deal',$2,$3)`,
+      [randomUUID(), name, ws]
+    );
+  }
   for (const [user, role] of [
     [A, "owner"],
     [E, "editor"],
@@ -168,6 +211,7 @@ describe("which text goes out", () => {
   it("the newest version, which is the page as it is now", async () => {
     const p = await page(["<p>one</p>", "<p>two</p>"]);
     expect((await as(A).pageSending({ documentId: p.id })).versions).toEqual({
+      revision: 1,
       newest: {
         id: p.versions[1],
         number: 2,
@@ -209,11 +253,29 @@ describe("which text goes out", () => {
   });
 
   it("is told to who may edit the page; a reader learns no version, a stranger nothing", async () => {
-    const p = await page(["<p>x</p>"]);
+    const p = await page(["<p>x</p>"], {
+      metadata: { reads: [{ op: "profiles.list" }] },
+    });
     expect(
       (await as(E).pageSending({ documentId: p.id })).versions
     ).not.toBeNull();
-    expect((await as(V).pageSending({ documentId: p.id })).versions).toBeNull();
+    await attachLook(p.id);
+    const nothing = {
+      partOf: null,
+      reads: null,
+      versions: null,
+      pageFingerprint: null,
+    };
+    expect(await as(V).pageSending({ documentId: p.id })).toEqual(nothing);
+    // Nor to an agent or a key, whoever they stand for.
+    for (const caller of [
+      { agentUserId: AG, keyType: "agent" },
+      { keyType: "service" },
+    ]) {
+      expect(await as(A, caller).pageSending({ documentId: p.id })).toEqual(
+        nothing
+      );
+    }
     await expect(as(R).pageSending({ documentId: p.id })).rejects.toMatchObject(
       { code: "NOT_FOUND" }
     );
@@ -222,7 +284,10 @@ describe("which text goes out", () => {
 
 describe("which data goes out: what is said is what is frozen", () => {
   const READS = [
-    { op: "entities.list", params: { profileSlug: "deal" } },
+    {
+      op: "entities.list",
+      params: { profileSlug: "deal", facetSlug: "client", limit: "20" },
+    },
     // Every kind: never published.
     { op: "entities.list", params: { profileSlug: "*" } },
     // One record by its id: ids never leave.
@@ -240,11 +305,20 @@ describe("which data goes out: what is said is what is frozen", () => {
   it("each read, by whether a copy holds it", async () => {
     const p = await page(["<p>x</p>"], { metadata: { reads: READS } });
     const { reads } = await as(A).pageSending({ documentId: p.id });
+    const none = { kind: null, kindName: null, role: null, limit: null };
     expect(reads).toEqual([
-      { op: "entities.list", kind: "deal", goesOut: true },
-      { op: "entities.list", kind: null, goesOut: false },
-      { op: "entities.get", kind: null, goesOut: false },
-      { op: "profiles.list", kind: null, goesOut: true },
+      {
+        op: "entities.list",
+        kind: "deal",
+        // As it is called in the page's space, not elsewhere.
+        kindName: "Our deals",
+        role: "client",
+        limit: "20",
+        goesOut: true,
+      },
+      { ...none, op: "entities.list", goesOut: false },
+      { ...none, op: "entities.get", goesOut: false },
+      { ...none, op: "profiles.list", goesOut: true },
     ]);
     expect(reads!.map((r) => r.goesOut)).toEqual(await frozen(p.id));
   });
@@ -268,6 +342,78 @@ describe("which data goes out: what is said is what is frozen", () => {
     expect(
       (await as(A).pageSending({ documentId: unsaid.id })).reads
     ).toBeNull();
+  });
+});
+
+describe("a press is held to what was shown", () => {
+  const changed = { code: "CONFLICT" };
+  const shares = async (id: string) =>
+    (
+      await q<{ n: number }>(
+        `select count(*)::int as n from resource_shares where resource_id=$1`,
+        [id]
+      )
+    ).rows[0]!.n;
+
+  it("a person: another name, or other reads, than was shown is refused, and nothing is written", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("{}", { status: 503 }))
+    );
+    try {
+      const p = await page(["<p>x</p>"], { metadata: { reads: [] } });
+      const shown = await as(A).pageSending({ documentId: p.id });
+      await q(`update documents set metadata=$2::jsonb where id=$1`, [
+        p.id,
+        JSON.stringify({ reads: [{ op: "profiles.list" }] }),
+      ]);
+      const send = (pageFingerprint: string) =>
+        as(A).sharePage({
+          documentId: p.id,
+          versionId: p.versions[0]!,
+          email: "new@example.test",
+          pageFingerprint,
+        });
+      await expect(send(shown.pageFingerprint!)).rejects.toMatchObject(changed);
+      expect(await shares(p.id)).toBe(0);
+      const now = await as(A).pageSending({ documentId: p.id });
+      expect((await send(now.pageFingerprint!)).status).toBe("created");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("the public: another version, or other reads, the same", async () => {
+    const restore = await allowPublic();
+    try {
+      const p = await page(["<p>x</p>"], { metadata: { reads: [] } });
+      const { pageFingerprint } = await as(A).pageSending({
+        documentId: p.id,
+      });
+      const publish = (shown: { versionId: string; pageFingerprint: string }) =>
+        as(A).publish({ resourceType: "document", resourceId: p.id, shown });
+      const v2 = randomUUID();
+      await q(
+        `insert into document_versions (id, document_id, version, content, author, author_id) values ($1,$2,2,'<p>y</p>','user',$3)`,
+        [v2, p.id, A]
+      );
+      await expect(
+        publish({
+          versionId: p.versions[0]!,
+          pageFingerprint: pageFingerprint!,
+        })
+      ).rejects.toMatchObject(changed);
+      await expect(
+        publish({ versionId: v2, pageFingerprint: "0".repeat(64) })
+      ).rejects.toMatchObject(changed);
+      expect(await shares(p.id)).toBe(0);
+      expect(
+        (await publish({ versionId: v2, pageFingerprint: pageFingerprint! }))
+          .status
+      ).toBe("published");
+    } finally {
+      await restore();
+    }
   });
 });
 
@@ -368,26 +514,7 @@ describe("a page of its own size, with one script", () => {
 
 describe("where a public copy opens", () => {
   it("a page that runs something, at the pod's own address, which runs it; any other, at the showcase site", async () => {
-    const [ws] = (
-      await q<{ settings: unknown }>(
-        `select settings from workspaces where id=$1`,
-        [W]
-      )
-    ).rows;
-    const policy = await as(A).getPolicy({ workspaceId: W });
-    await as(A).setPolicy({
-      workspaceId: W,
-      policy: {
-        version: 1,
-        kinds: {
-          ...policy,
-          document: {
-            ...policy.document,
-            public: { ...policy.document.public, read: "direct" },
-          },
-        },
-      },
-    });
+    const restore = await allowPublic();
     vi.stubEnv("SYNAP_SHARE_PAGE_URL", "https://share.example.com");
     vi.stubEnv("PUBLIC_URL", "https://pod.acme.io");
     vi.stubEnv("POD_ADMIN_URL", "https://console.acme.io");
@@ -417,10 +544,7 @@ describe("where a public copy opens", () => {
       );
     } finally {
       vi.unstubAllEnvs();
-      await q(`update workspaces set settings=$2::jsonb where id=$1`, [
-        W,
-        JSON.stringify(ws!.settings),
-      ]);
+      await restore();
     }
   });
 });
@@ -437,8 +561,21 @@ describe("public copies off in the space", () => {
     expect(await as(A).publicCopy(ask)).toMatchObject({
       availability: "policy_denies",
       canAllowInSpace: true,
+      canTurnOffInSpace: false,
       askWho: null,
     });
+    // On: the one who can turn them off again is the one who could allow them.
+    const restore = await allowPublic();
+    expect(await as(A).publicCopy(ask)).toMatchObject({
+      availability: "allowed",
+      canAllowInSpace: false,
+      canTurnOffInSpace: true,
+    });
+    expect(await as(E).publicCopy(ask)).toMatchObject({
+      availability: "allowed",
+      canTurnOffInSpace: false,
+    });
+    await restore();
   });
 
   it("nobody is sent to a person the space is named after who no longer owns it", async () => {

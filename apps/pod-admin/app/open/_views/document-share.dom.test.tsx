@@ -26,16 +26,22 @@ const h = vi.hoisted(() => ({
   calls: [] as [string, Record<string, unknown>][],
   rev: 0,
   heard: new Set<() => void>(),
+  /** What each read last answered: kept until it is read again. */
+  cache: new Map<string, { data: unknown; error: unknown }>(),
 }));
 
 const PAGE = "aaaaaaaa-0000-4000-8000-000000000002";
 interface Pod {
   html: string;
+  /** Goes up with every write of the text. */
+  revision: number;
+  /** The page's name, space and reads, as one value. */
+  fingerprint: string;
   versions: Version[];
   canEdit: boolean;
   madeFrom: unknown;
   partOf: string | null;
-  reads: { op: string; kind: string | null; goesOut: boolean }[] | null;
+  reads: Record<string, unknown>[] | null;
   /** `saveVersion` writes the version (a job on the pod); false = it never lands. */
   saves: boolean;
   policy: "allowed" | "policy_denies";
@@ -44,6 +50,10 @@ interface Pod {
   published: { versionId: string } | null;
   people: { shareId: string; email: string; versionId: string }[];
   sendingFails: boolean;
+  /** `shares.pageSending` has not answered. */
+  sendingWaits: boolean;
+  /** While set, an act waits. */
+  held: Promise<void> | null;
   /** A pod from before `shares.pageSending`. */
   older: boolean;
 }
@@ -67,6 +77,7 @@ const answers: Record<string, (input: Fields) => unknown> = {
       type: "html",
       mimeType: "text/html",
       size: pod().html.length,
+      contentRevision: pod().revision,
       workspaceId: "w1",
       updatedAt: null,
       storageKey: "k",
@@ -95,12 +106,15 @@ const answers: Record<string, (input: Fields) => unknown> = {
         'No procedure found on path "shares.pageSending"'
       );
     if (pod().sendingFails) throw refusal("INTERNAL_SERVER_ERROR");
+    if (pod().sendingWaits) return undefined;
     const released = pod().versions.find((v) => v.release);
     return {
       partOf: pod().partOf,
       reads: pod().reads,
+      pageFingerprint: pod().canEdit ? pod().fingerprint : null,
       versions: pod().canEdit
         ? {
+            revision: pod().revision,
             newest: sent(newest()),
             released: released
               ? { ...sent(released), releaseNumber: released.release }
@@ -129,6 +143,7 @@ const answers: Record<string, (input: Fields) => unknown> = {
     refusal: pod().canEdit ? null : "not_allowed",
     workspaceId: "w1",
     canAllowInSpace: pod().policy === "policy_denies" && pod().owns,
+    canTurnOffInSpace: pod().policy === "allowed" && pod().owns,
     askWho: pod().owns ? null : pod().askWho,
     publicPagesOn: true,
     publication: pod().published && {
@@ -138,7 +153,13 @@ const answers: Record<string, (input: Fields) => unknown> = {
     },
   }),
   "shares.getPolicy": () => ({
-    document: { public: { read: "denied", create: "denied", fields: [] } },
+    document: {
+      public: {
+        read: pod().policy === "allowed" ? "direct" : "denied",
+        create: "denied",
+        fields: [],
+      },
+    },
   }),
 };
 
@@ -153,6 +174,11 @@ const acts: Record<string, (input: Fields) => unknown> = {
     return { status: "requested" };
   },
   "shares.sharePage": (input) => {
+    if (
+      input.pageFingerprint !== undefined &&
+      input.pageFingerprint !== pod().fingerprint
+    )
+      throw refusal("CONFLICT", "This page changed since it was shown");
     pod().people.push({
       shareId: "s1",
       email: input.email as string,
@@ -172,13 +198,34 @@ const acts: Record<string, (input: Fields) => unknown> = {
     expiresAt: null,
     person: { status: "joined", emailSent: false },
   }),
-  "shares.publish": () => {
+  "shares.publish": (input) => {
+    const shown = input.shown as
+      { versionId: string; pageFingerprint: string } | undefined;
+    const pin = pod().versions.find((x) => x.release) ?? newest();
+    if (
+      shown &&
+      (shown.versionId !== pin.id ||
+        shown.pageFingerprint !== pod().fingerprint)
+    )
+      throw refusal("CONFLICT", "This page changed since it was shown");
     const v = pod().versions.find((x) => x.release) ?? newest();
     pod().published = { versionId: v.id };
     return { status: "published", token: "t", pageUrl: "https://pod.test/d/t" };
   },
-  "shares.setPolicy": () => {
-    pod().policy = "allowed";
+  "shares.revokePublication": () => {
+    pod().published = null;
+    return {};
+  },
+  "shares.unsharePage": () => {
+    pod().people = [];
+    return {};
+  },
+  "shares.setPolicy": (input) => {
+    const { kinds } = input.policy as {
+      kinds: { document: { public: { read: string } } };
+    };
+    pod().policy =
+      kinds.document.public.read === "direct" ? "allowed" : "policy_denies";
     return {};
   },
   "documents.exportPdf": () => ({
@@ -190,23 +237,22 @@ const acts: Record<string, (input: Fields) => unknown> = {
 
 vi.mock("../../../lib/trpc", async () => {
   const { useSyncExternalStore } = await import("react");
-  const cache = new Map<string, unknown>();
-  const ask = (path: string, input: unknown) => {
-    const key = `${h.rev}:${path}:${JSON.stringify(input)}`;
-    if (!cache.has(key)) {
-      let out: unknown;
-      try {
-        out = {
-          data: answers[path]?.((input ?? {}) as Fields),
-          error: null,
-        };
-      } catch (error) {
-        out = { data: undefined, error };
-      }
-      cache.set(key, out);
+  const keyOf = (path: string, input: unknown) =>
+    `${path}:${JSON.stringify(input)}`;
+  /** Asks the pod; a failed read keeps the last answer beside its error. */
+  const read = (path: string, input: unknown) => {
+    const key = keyOf(path, input);
+    let out: { data: unknown; error: unknown };
+    try {
+      out = { data: answers[path]?.((input ?? {}) as Fields), error: null };
+    } catch (error) {
+      out = { data: h.cache.get(key)?.data, error };
     }
-    return cache.get(key) as { data: unknown; error: unknown };
+    h.cache.set(key, out);
+    return out;
   };
+  const ask = (path: string, input: unknown) =>
+    h.cache.get(keyOf(path, input)) ?? read(path, input);
   const tell = () => {
     h.rev += 1;
     h.heard.forEach((f) => f());
@@ -234,8 +280,9 @@ vi.mock("../../../lib/trpc", async () => {
         isFetching: false,
         isSuccess: data !== undefined,
         refetch: async () => {
+          const out = read(path, input);
           tell();
-          return ask(path, input);
+          return out;
         },
       };
     },
@@ -255,13 +302,18 @@ vi.mock("../../../lib/trpc", async () => {
       mutate() {},
       mutateAsync: async (input: Fields) => {
         h.calls.push([path, input]);
+        await pod().held;
         const out = acts[path]?.(input);
         tell();
         return out;
       },
     }),
-    fetch: async (input: unknown) => ask(path, input).data,
-    invalidate: async () => tell(),
+    fetch: async (input: unknown) => read(path, input).data,
+    invalidate: async () => {
+      for (const key of [...h.cache.keys()])
+        if (key.startsWith(`${path}:`)) h.cache.delete(key);
+      tell();
+    },
   });
   /** `trpc.a.b.useQuery`, whatever the depth of the path. */
   const at = (path: string): unknown =>
@@ -383,6 +435,8 @@ beforeEach(() => {
   const html = writtenPage(980_000);
   const start: Pod = {
     html,
+    revision: 7,
+    fingerprint: "f1",
     versions: [{ id: "v1", number: 1, html }],
     canEdit: true,
     madeFrom: null,
@@ -395,10 +449,13 @@ beforeEach(() => {
     published: null,
     people: [],
     sendingFails: false,
+    sendingWaits: false,
+    held: null,
     older: false,
   };
   h.pod = start as unknown as Record<string, unknown>;
   h.calls.length = 0;
+  h.cache.clear();
   h.rev += 1;
   vi.stubGlobal("matchMedia", (media: string) => ({
     matches: true,
@@ -463,7 +520,12 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
     expect(open?.getAttribute("href")).toBe(`/open/document/${PAGE}?at=v1`);
     await invite();
     expect(did("shares.sharePage")).toMatchObject([
-      { documentId: PAGE, versionId: "v1", email: "a@example.com" },
+      {
+        documentId: PAGE,
+        versionId: "v1",
+        pageFingerprint: "f1",
+        email: "a@example.com",
+      },
     ]);
     // It already held the page as it is: nothing to save.
     expect(did("documents.saveVersion")).toEqual([]);
@@ -496,8 +558,13 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
     expect(did("shares.setPolicy")).toHaveLength(1);
     expect(said()).not.toContain("Public copies are off");
     await press(button("Publish a copy", panel()));
+    // Held to what was shown.
     expect(did("shares.publish")).toEqual([
-      { resourceType: "document", resourceId: PAGE },
+      {
+        resourceType: "document",
+        resourceId: PAGE,
+        shown: { versionId: "v1", pageFingerprint: "f1" },
+      },
     ]);
     expect(button("Copy public link", panel())).toBeTruthy();
     // It names the version as well; the one door to it is above.
@@ -520,13 +587,19 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
     expect(button("Stop sharing", section)).toBeTruthy();
     expect(button("Update the copy", section)).toBeFalsy();
     expect(section.textContent).toContain("it can’t be updated");
+    // Publishing again is refused now: nothing here sends anybody to it.
+    expect(section.textContent).not.toMatch(/publish(ing)? again/i);
+    await press(button("Stop sharing", section));
+    expect(section.textContent).toContain("Stop sharing the public copy?");
+    expect(section.textContent).not.toMatch(/publish(ing)? again/i);
+    await press(button("Keep sharing", section));
     // It sends nothing now, so no version is named.
     expect(section.textContent).not.toContain("Sends version");
     pod().policy = "allowed";
-    h.rev += 1;
-    await act(async () => root.render(<DocumentView id={PAGE} />));
-    await press(button("Share"));
-    await press(button("Share"));
+    h.cache.clear();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await openShare();
     expect(button("Update the copy", panel())).toBeTruthy();
   });
 
@@ -590,7 +663,7 @@ describe("the page on screen is newer than its newest version", () => {
     await openShare();
     await press(button("Send the new version", panel()));
     expect(did("shares.updatePage")).toEqual([
-      { shareId: "s0", versionId: "v2" },
+      { shareId: "s0", versionId: "v2", pageFingerprint: "f1" },
     ]);
   });
 
@@ -631,18 +704,34 @@ describe("the page on screen is newer than its newest version", () => {
 
 describe("a page whose copy is not all it is here", () => {
   it("the data that goes out, and what is left out, before anything is sent", async () => {
+    const none = { kind: null, kindName: null, role: null, limit: null };
+    const deals = {
+      op: "entities.list",
+      kind: "deal",
+      kindName: "Deal",
+      role: "client",
+      limit: "20",
+      goesOut: true,
+    };
     pod().reads = [
-      { op: "entities.list", kind: "deal", goesOut: true },
-      { op: "entities.list", kind: "deal", goesOut: true },
-      { op: "graph.around", kind: null, goesOut: false },
+      deals,
+      { ...deals },
+      { ...none, op: "entities.list", goesOut: false },
+      { ...none, op: "graph.of", goesOut: false },
+      { ...none, op: "later.thing", goesOut: false },
     ];
     await openShare();
     expect(
       panel().querySelector("[data-goes-out-data]")?.textContent
-    ).toContain("never more than you can see: records of the kind “deal”.");
+    ).toContain(
+      "never more than you can see: records of the kind “Deal”, with the role “client”, 20 at most."
+    );
+    // What is left out has a name too.
     expect(
       panel().querySelector("[data-goes-out-left]")?.textContent
-    ).toContain("other data");
+    ).toContain(
+      "records of every kind, links between records, what it reads as “later.thing”."
+    );
   });
 
   it("one line for each limit that applies", async () => {
@@ -718,5 +807,150 @@ describe("an older pod, which cannot say what goes out", () => {
     await press(button("Publish a copy", panel()));
     expect(did("shares.publish")).toHaveLength(1);
     expect(did("documents.saveVersion")).toEqual([]);
+  });
+});
+
+describe("what is out already", () => {
+  const out = () => {
+    pod().people = [{ shareId: "s0", email: "b@example.com", versionId: "v1" }];
+    pod().published = { versionId: "v1" };
+  };
+
+  it.each(["sendingWaits", "sendingFails"] as const)(
+    "is seen and stopped even when what goes out is not known (%s); nothing new is offered",
+    async (why) => {
+      out();
+      pod()[why] = true;
+      await openShare();
+      expect(said()).toContain("b@example.com");
+      expect(field("Email address")).toBeNull();
+      expect(button("Update the copy", panel())).toBeFalsy();
+      expect(button("Send the new version", panel())).toBeFalsy();
+      const section = panel().querySelector("[data-public-section]")!;
+      await press(button("Stop sharing", section));
+      await press(button("Stop sharing", section));
+      expect(did("shares.revokePublication")).toHaveLength(1);
+      const people = panel().querySelector("[data-page-people]")!;
+      await press(button("Stop sharing", people));
+      await press(button("Stop sharing", people));
+      expect(did("shares.unsharePage")).toEqual([{ shareId: "s0" }]);
+    }
+  );
+
+  it("on an older pod too", async () => {
+    out();
+    pod().older = true;
+    await openShare();
+    expect(said()).toContain("b@example.com");
+    expect(panel().querySelector("[data-public-section]")).toBeTruthy();
+    expect(field("Email address")).toBeNull();
+  });
+});
+
+describe("what is sent is what was shown", () => {
+  /** Somebody else writes the page, and a version of it. */
+  const written = () => {
+    pod().html = "<p>somebody else's</p>";
+    pod().revision += 1;
+    pod().versions.push({ id: "v2", number: 2, html: pod().html });
+  };
+  const CHANGED = "The page just changed";
+
+  it("written by somebody else meanwhile: nothing goes, it is said, and the press after sends what is shown then", async () => {
+    await openShare();
+    written();
+    await invite();
+    expect(did("shares.sharePage")).toEqual([]);
+    expect(said()).toContain(CHANGED);
+    expect(said()).toContain("Sends version 2");
+    // On screen too, and the address is still there.
+    expect(host.querySelector("[data-page]")!.getAttribute("data-page")).toBe(
+      pod().html
+    );
+    await press(button("Invite", panel()));
+    expect(did("shares.sharePage")).toMatchObject([{ versionId: "v2" }]);
+    expect(said()).not.toContain(CHANGED);
+  });
+
+  it("written between the page opening and Share: the same", async () => {
+    await act(async () => root.render(<DocumentView id={PAGE} />));
+    written();
+    await press(button("Share"));
+    await invite();
+    expect(did("shares.sharePage")).toEqual([]);
+    expect(said()).toContain(CHANGED);
+  });
+
+  it("it reads something else now: not published", async () => {
+    pod().policy = "allowed";
+    await openShare();
+    pod().fingerprint = "f2";
+    await press(button("Publish a copy", panel()));
+    expect(did("shares.publish")).toEqual([]);
+    const section = () => panel().querySelector("[data-public-section]")!;
+    expect(section().textContent).toContain(CHANGED);
+    await press(button("Publish a copy", section()));
+    expect(did("shares.publish")).toMatchObject([
+      { shown: { versionId: "v1", pageFingerprint: "f2" } },
+    ]);
+  });
+
+  it.each(["Invite", "Publish a copy"])(
+    "changed at the last moment, the pod refuses (%s): said the same way, and read again",
+    async (words) => {
+      pod().policy = "allowed";
+      await openShare();
+      let go = () => {};
+      pod().held = new Promise((r) => (go = r));
+      if (words === "Invite") await write("Email address", "a@example.com");
+      await press(button(words, panel()));
+      written();
+      pod().fingerprint = "f2";
+      pod().held = null;
+      await act(async () => go());
+      expect(pod().people).toEqual([]);
+      expect(pod().published).toBeNull();
+      expect(said()).toContain(CHANGED);
+      expect(said()).toContain("Sends version 2");
+    }
+  );
+
+  it("saved first, but written by somebody else while it was saved: not sent", async () => {
+    pod().versions[0]!.html = "<p>before</p>";
+    await openShare();
+    let go = () => {};
+    pod().held = new Promise((r) => (go = r));
+    await invite();
+    // Said at once, not after the wait.
+    expect(said()).toContain("Saving a version…");
+    written();
+    pod().held = null;
+    await act(async () => go());
+    expect(did("shares.sharePage")).toEqual([]);
+    expect(said()).toContain(CHANGED);
+    expect(said()).not.toContain("Saving a version…");
+  });
+
+  it("a slow email: what is under way is said at once", async () => {
+    await openShare();
+    let go = () => {};
+    pod().held = new Promise((r) => (go = r));
+    await invite();
+    expect(said()).toContain("Sending the invitation…");
+    await act(async () => go());
+    expect(said()).not.toContain("Sending the invitation…");
+  });
+});
+
+describe("public copies, once allowed", () => {
+  it("stay on until they are turned off, which is said and done here", async () => {
+    await openShare();
+    await press(button("Allow public copies in this space", panel()));
+    expect(said()).toContain(
+      "Public copies stay on in Operations until you turn them off here."
+    );
+    await press(button("Turn them off", panel()));
+    expect(pod().policy).toBe("policy_denies");
+    expect(said()).toContain("Public copies are off in Operations.");
   });
 });
