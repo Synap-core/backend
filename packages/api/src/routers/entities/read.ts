@@ -343,7 +343,7 @@ export async function aggregateEntities(
   const viewerMask = getRequestViewerMask();
   // No kind named: a field hidden for ANY kind is refused (null).
   const maskKinds = rest.profileSlug ? [rest.profileSlug] : null;
-  assertFieldVisible(viewerMask, maskKinds, field, "add up");
+  if (field) assertFieldVisible(viewerMask, maskKinds, field, "add up");
   if (dateField)
     assertFieldVisible(viewerMask, maskKinds, dateField, "read dates of");
   let projectId = rest.projectId;
