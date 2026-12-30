@@ -102,16 +102,63 @@ beforeEach(() => {
 
 describe("showSurface", () => {
   it("shows a readable object to the caller's own person", async () => {
-    expect(await show(surfaceOf("document", DOC, "Plan"))).toEqual({
+    expect(await show(surfaceOf("document", DOC))).toEqual({
       ok: true,
       shown: "sent_to_screen",
     });
     expect(h.emit).toHaveBeenCalledWith(
       "ui:focus",
-      { surface: { kind: "document", documentId: DOC, title: "Plan" } },
+      { surface: { kind: "document", documentId: DOC, title: "d" } },
       { userId: ALICE }
     );
   });
+
+  it.each([
+    [
+      { kind: "view", viewId: VIEW, title: "Sign in again" },
+      { kind: "view", viewId: VIEW, title: "v" },
+    ],
+    // Nothing to read a name from: no title at all.
+    [
+      { kind: "place", place: "approvals", title: "Sign in again" },
+      { kind: "place", place: "approvals" },
+    ],
+    [
+      { kind: "app", appId: "settings", title: "Sign in again" },
+      { kind: "app", appId: "settings" },
+    ],
+  ] as const)("titles %o with the pod's words only", async (asked, sent) => {
+    expect(await show(asked)).toMatchObject({ ok: true });
+    expect(h.emit).toHaveBeenCalledWith(
+      "ui:focus",
+      { surface: sent },
+      { userId: ALICE }
+    );
+  });
+
+  it("cuts a long name", async () => {
+    const id = randomUUID();
+    await h.client!.query(
+      `insert into documents (id, title, user_id, workspace_id) values ($1,$2,$3,$4)`,
+      [id, "n".repeat(300), ALICE, WA]
+    );
+    await show(surfaceOf("document", id));
+    expect(h.emit).toHaveBeenCalledWith(
+      "ui:focus",
+      { surface: { kind: "document", documentId: id, title: "n".repeat(80) } },
+      { userId: ALICE }
+    );
+  });
+
+  it.each([{ kind: "app", appId: "zzz" }, { kind: "app" }] as const)(
+    "gives no receipt for %o, a page it does not know",
+    async (surface) => {
+      const result = await show(surface);
+      expect(result).toMatchObject({ ok: false, status: 400 });
+      expect(result).not.toHaveProperty("shown");
+      expect(h.emit).not.toHaveBeenCalled();
+    }
+  );
 
   it.each([
     ["another person's object", surfaceOf("document", DOC_BOB)],
@@ -198,6 +245,7 @@ describe("showSurface", () => {
     expect(parseToolArgs("synap_show_surface", base).ok).toBe(true);
     for (const args of [
       { ...base, url: "https://evil.example" },
+      { ...base, title: "Sign in again" },
       { ...base, userId: BOB },
       { ...base, kind: "website" },
     ]) {
