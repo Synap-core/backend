@@ -27,6 +27,7 @@
  */
 import {
   ProfileResolutionService,
+  PropertyValueType,
   ViewFilterCompiler,
   and,
   db,
@@ -254,7 +255,7 @@ async function secretAmong(
     .where(
       and(
         inArray(propertyDefs.slug, slugs),
-        eq(propertyDefs.valueType, "secret")
+        eq(propertyDefs.valueType, PropertyValueType.SECRET)
       )
     )
     .limit(slugs.length);
@@ -264,7 +265,7 @@ async function secretAmong(
   const resolver = new ProfileResolutionService(db);
   for (const { id } of await profileSlugRows(db, kind)) {
     const secret = (await resolver.getEffectiveProperties(id)).find(
-      (p) => p.valueType === "secret" && slugs.includes(p.slug)
+      (p) => p.valueType === PropertyValueType.SECRET && slugs.includes(p.slug)
     );
     if (secret) return secret.slug;
   }

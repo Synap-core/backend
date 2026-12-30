@@ -64,7 +64,7 @@ const COMPARED_DRIZZLE = new RegExp(
     FIELD_SQL
 );
 const COMPARED_IN_MEMORY =
-  /\bproperties\s*(?:\?\.|!)?\s*\[\s*[a-z][\w.]*\s*\]\s*[!=]==?(?!=)\s*(?!undefined\b|null\b|""|true\b|false\b)|\bObject\.is\(\s*(?:\w+\.)?properties\s*(?:\?\.|!)?\s*\[/;
+  /\bproperties\s*(?:\?\.|!)?\s*\[\s*[a-z][\w.]*\s*\]\s*[!=]==?(?!=|\s*(?:undefined\b|null\b|""|true\b|false\b))|\bObject\.is\(\s*(?:\w+\.)?properties\s*(?:\?\.|!)?\s*\[/;
 const COMPILER = /\bnew ViewFilterCompiler\(/;
 const EVENT_FACTS = /\b(?:matchFilters|evaluateTriggerFilterValue)\(/;
 
@@ -120,9 +120,11 @@ describe("tripwire: which records match has one reader", () => {
     expect(
       COMPARED_SQL.test("sql`${entities.properties}->>${POST_ID} = ${id}`")
     ).toBe(false);
-    expect(COMPARED_IN_MEMORY.test("properties[key] !== undefined")).toBe(
-      false
-    );
+    for (const presence of ["!== undefined", "===null", '!== ""']) {
+      expect(COMPARED_IN_MEMORY.test(`properties[key] ${presence}`)).toBe(
+        false
+      );
+    }
   });
 
   const HOW =
