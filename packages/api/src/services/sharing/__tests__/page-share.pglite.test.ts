@@ -156,6 +156,7 @@ import { registerSetupRoutes } from "../../../routers/hub-protocol/rest/setup.js
 import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import { loadReadableDocument } from "../../../utils/document-edit-access.js";
 import { documentDeleteRefusal } from "../../document-delete/delete-document.js";
+import { mergeProposalRevision } from "../../proposals/proposals-service.js";
 import { frameRead } from "../../surfaces/frame-read.js";
 import { readPublishedShare } from "../public-read.js";
 import { revokePageSharesOf } from "../page-share-rows.js";
@@ -545,7 +546,9 @@ describe("one person, one page, from the invite to the page", () => {
     );
     expect(wire).not.toContain(SRC_TITLE);
     expect(wire).not.toContain("@example.test");
+    expect(page.copy).toBeNull();
     expect(Object.keys(page).sort()).toEqual([
+      "copy",
       "page",
       "sharedAt",
       "sharedBy",
@@ -844,6 +847,31 @@ describe("a new account", () => {
     expect(out.status).toBe(404);
     expect(h.deletedIdentities).toContain(h.nextIdentity);
     expect(await count(`users where id=$1`, [h.nextIdentity])).toBe(0);
+  });
+
+  it("a stopped page keeps nothing of what was sent", async () => {
+    const p = await joined();
+    const kept = async () =>
+      (
+        await q<{ kept: Record<string, unknown> }>(
+          `select published_properties as kept from resource_shares where id=$1`,
+          [p.shareId]
+        )
+      ).rows[0]!.kept;
+    expect(Object.keys(await kept()).length).toBeGreaterThan(0);
+    await shares(A).unsharePage({ shareId: p.shareId });
+    expect(await kept()).toEqual({});
+  });
+
+  it("a page stays shared when the person who sent it leaves: its space's admin can stop it", async () => {
+    const p = await joined();
+    expect(await revokePageSharesOf(A, AD)).toBe(0);
+    expect(await codeOf(shares(p.id).openPage({ shareId: p.shareId }))).toBe(
+      "OK"
+    );
+    expect(await codeOf(shares(AD).unsharePage({ shareId: p.shareId }))).toBe(
+      "OK"
+    );
   });
 
   it("access that ends takes back every page sent to them, accepted or not", async () => {
@@ -1204,6 +1232,161 @@ describe("an agent", () => {
     expect(cpCalls.map((c) => c.body)).toEqual([
       expect.objectContaining({ email, inviterName: "Ada Owner" }),
     ]);
+  });
+
+  it("is approved as it was filed: a revision is refused and changes nothing", async () => {
+    const email = "as.filed@example.test";
+    await agent().sharePage({ documentId: PAGE, versionId: V1, email });
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, created_by, subject_user_id, agent_user_id) values ($1,$2,'share',$3,'create','pending',$4::jsonb,$5,$6,$5)`,
+      [
+        id,
+        W,
+        PAGE,
+        JSON.stringify({
+          targetType: "share",
+          changeType: "create",
+          data: h.gateCalls.at(-1)!.data,
+        }),
+        AG,
+        A,
+      ]
+    );
+    const other = await addVersion(9, "another version");
+    expect(
+      await codeOf(
+        mergeProposalRevision({
+          proposalId: id,
+          actorId: A,
+          actingAgentUserId: AG,
+          patch: { kind: "inner", fields: { versionId: other } },
+        })
+      )
+    ).toBe("BAD_REQUEST");
+    const { rows } = await q<{ data: { data: unknown } }>(
+      `select data from proposals where id=$1`,
+      [id]
+    );
+    await approve(rows[0]!.data.data);
+    expect(
+      (
+        await q(
+          `select published_document_version_id as pin from resource_shares where grantee_email=$1`,
+          [email]
+        )
+      ).rows
+    ).toEqual([{ pin: V1 }]);
+    await q(`delete from document_versions where id=$1`, [other]);
+  });
+
+  const READ = { op: "entities.list", params: { profileSlug: "deal" } };
+  /** File a share of the page, change the page, then put it back. */
+  const changedSince = async (
+    set: string,
+    params: unknown[],
+    then: (payload: unknown, sent: () => Promise<number>) => Promise<void>
+  ) => {
+    const { rows } = await q<{ title: string; metadata: unknown }>(
+      `select title, metadata from documents where id=$1`,
+      [PAGE]
+    );
+    const email = `${randomUUID()}@example.test`;
+    await agent().sharePage({ documentId: PAGE, versionId: V1, email });
+    const payload = h.gateCalls.at(-1)!.data;
+    try {
+      await q(`update documents set ${set} where id=$1`, [PAGE, ...params]);
+      await then(payload, () =>
+        count(`resource_shares where grantee_email=$1`, [email])
+      );
+    } finally {
+      await q(
+        `update documents set title=$2, metadata=$3::jsonb, workspace_id=$4 where id=$1`,
+        [PAGE, rows[0]!.title, JSON.stringify(rows[0]!.metadata), W]
+      );
+    }
+  };
+
+  it("approval refuses a page renamed since", async () => {
+    await changedSince(`title=$2`, ["Salaries"], async (payload, sent) => {
+      expect(await errOf(approve(payload))).toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringMatching(/changed since.*ask to share it again/),
+      });
+      expect(await sent()).toBe(0);
+    });
+  });
+
+  it.each([
+    ["one more", [READ, { op: "lifecycle.board" }]],
+    ["none left", []],
+    ["another read", [{ op: "lifecycle.board" }]],
+    [
+      "the same read of another kind",
+      [{ op: "entities.list", params: { profileSlug: "salary" } }],
+    ],
+    ["any kind", [{ op: "entities.list", params: { profileSlug: "*" } }]],
+    ["no longer declared", null],
+  ])(
+    "approval refuses a page whose declared reads changed since: %s",
+    async (_what, reads) => {
+      await changedSince(
+        `metadata=$2::jsonb`,
+        [JSON.stringify(reads ? { reads } : {})],
+        async (payload, sent) => {
+          expect(await errOf(approve(payload))).toMatchObject({
+            code: "CONFLICT",
+            message: expect.stringMatching(/changed since/),
+          });
+          expect(await sent()).toBe(0);
+        }
+      );
+    }
+  );
+
+  it("approval refuses a page moved to another space since: its reads run there", async () => {
+    // As open as the first, and A's too: only the move can refuse.
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) select $1, 'Elsewhere', owner_id, settings from workspaces where id=$2`,
+      [space, W]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), space, A]
+    );
+    await changedSince(`workspace_id=$2`, [space], async (payload, sent) => {
+      expect(await errOf(approve(payload))).toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringMatching(/changed since/),
+      });
+      expect(await sent()).toBe(0);
+    });
+  });
+
+  it("anything else the page keeps is no change: it is sent", async () => {
+    await changedSince(
+      `metadata = metadata || '{"note":"seen"}'::jsonb, updated_at = now()`,
+      [],
+      async (payload, sent) => {
+        expect(await approve(payload)).toMatchObject({ success: true });
+        expect(await sent()).toBe(1);
+      }
+    );
+  });
+
+  it("a request that kept no trace of the page is refused, and says to ask again", async () => {
+    await changedSince(`updated_at = now()`, [], async (payload, sent) => {
+      const { pageFingerprint: _gone, ...rest } = payload as Record<
+        string,
+        unknown
+      >;
+      expect(await errOf(approve(rest))).toMatchObject({
+        code: "PRECONDITION_FAILED",
+        message: expect.stringMatching(/ask to share the page again/),
+      });
+      expect(await sent()).toBe(0);
+    });
   });
 
   it("the approver is told when the invitation's email did not go", async () => {

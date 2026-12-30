@@ -243,7 +243,9 @@ export function grantActionLabel(action: string): string {
  * other permission (an every-family `event.create` reads as Activity).
  */
 export function resolveEventFamilyPermissionLabel(
-  permission: string
+  permission: string,
+  /** The verb's language; absent = the ambient catalog locale. */
+  locale?: Locale
 ): string | null {
   let segs: string[];
   try {
@@ -254,7 +256,7 @@ export function resolveEventFamilyPermissionLabel(
   if (segs[0] !== "event" || !segs[1] || segs[1] === "*") return null;
   const verb =
     segs[2] && segs[2] !== "*"
-      ? grantActionLabel(segs[2])
-      : grantActionLabel("read");
+      ? resolveActionLabel(segs[2], "imperative", locale)
+      : resolveActionLabel("read", "imperative", locale);
   return `${verb} ${nounInSentence(resolveEventFamilyLabel(segs[1]))}`;
 }

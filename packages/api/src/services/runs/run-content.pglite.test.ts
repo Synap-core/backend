@@ -598,6 +598,23 @@ describe("a step", () => {
     }
   });
 
+  it("how many conversations a read left out is its person's to know", async () => {
+    const note = "3 conversations left out: not shared with this space.";
+    const { id } = await run(CRON, [
+      {
+        type: "messages_query",
+        output: {
+          leftOut: { conversations: 3, note },
+          messages: [],
+          channelId: null,
+          count: 0,
+        },
+      },
+    ]);
+    expect(await read(OWNER, id)).toContain(note);
+    expect(await read(COLLEAGUE, id)).not.toContain("left out");
+  });
+
   it("a stable reason stays, and the sentence that says why a record was not usable", async () => {
     const company = await record(PRIVATE, "Dupin");
     const why = "This record is kept in a space that not everybody can read.";

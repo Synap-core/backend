@@ -34,6 +34,11 @@ const LIMITS: Record<string, { windowMs: number; max: number }> = {
    * by a limit nobody could change.
    */
   mcp: { windowMs: 60_000, max: 300 },
+  /**
+   * Asking what an address would get of a view, and sending it (per person):
+   * both say whether it belongs to somebody here.
+   */
+  viewPerson: { windowMs: 600_000, max: 60 },
   default: { windowMs: 60_000, max: 300 },
 };
 

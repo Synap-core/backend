@@ -702,13 +702,13 @@ describe("POST /proposals/dev-approval — a key limited to CRM gates only its s
     expect(h.filed).toEqual([]);
   });
 
-  it("an unknown session: 403", async () => {
+  it("an unknown session: 404, for any key", async () => {
     const res = await post(
       "crm",
       "/proposals/dev-approval",
       planApproval(randomUUID())
     );
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
     expect(h.filed).toEqual([]);
   });
 
@@ -737,7 +737,7 @@ describe("POST /proposals/dev-approval — a key limited to CRM gates only its s
     });
   });
 
-  it("CONTROL — an unbounded key files for any session, as before", async () => {
+  it("CONTROL — an unbounded key files for any session of its person", async () => {
     const res = await post(
       "full",
       "/proposals/dev-approval",

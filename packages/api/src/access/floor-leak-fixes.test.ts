@@ -117,9 +117,10 @@ describe("H2 — structured knowledge floor no longer leaks pod-wide entities", 
       includeGlobals: true,
     });
     const q = compile(leak);
-    // Bare leading `workspace_id is null or …` — NOT owner-gated. For `entities`
-    // a NULL workspace is owner-PRIVATE, so this admits every user's pod-wide rows.
-    expect(q.sql).toContain('("entities"."workspace_id" is null or');
+    // A bare `… and workspace_id is null)`: NOT owner-gated. For `entities` a
+    // NULL workspace is owner-PRIVATE, so this admits every user's pod-wide rows.
+    expect(q.sql).toContain(' and "entities"."workspace_id" is null)');
+    expect(q.sql).not.toContain('"entities"."user_id"');
   });
 
   it("the FIXED floor owner-gates NULL rows and keeps globals under a lens", () => {
@@ -174,11 +175,11 @@ describe("W2 — bare-userVisibleWhere entity readers now owner-gate NULL rows",
   it("the OLD bare floor admitted NULL-workspace entities to EVERYONE (regression it closes)", () => {
     const leak = userVisibleWhere(entities.workspaceId, B);
     const q = compile(leak);
-    // Leading `("entities"."workspace_id" is null or …` — NOT owner-gated: for
+    // A bare `… and "entities"."workspace_id" is null)`: NOT owner-gated. For
     // `entities` a NULL workspace is owner-private, so this leaked every user's
     // pod-wide rows to any caller.
-    expect(q.sql).toContain('"entities"."workspace_id" is null or');
-    expect(q.sql).not.toContain("entities.user_id");
+    expect(q.sql).toContain(' and "entities"."workspace_id" is null)');
+    expect(q.sql).not.toContain('"entities"."user_id"');
   });
 
   it("the FIXED reader floor owner-gates NULL + requires membership + is caller-bound", () => {

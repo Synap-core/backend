@@ -202,6 +202,21 @@ vi.mock("../../../../lib/exit-link", () => ({
   ExitLink: ({ label }: { label: string }) => <span>{label}</span>,
 }));
 vi.mock("../use-reauth", () => ({ useReauthOnUnauthorized: () => undefined }));
+// The console's language: English unless a case sets it.
+const loc = vi.hoisted(() => ({ value: "en" as "en" | "fr" }));
+vi.mock("../../../../lib/i18n/locale-provider", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("../../../../lib/i18n/locale-provider")
+    >();
+  const { createT } = await import("@synap-core/types/i18n");
+  return {
+    ...actual,
+    useConsoleLocale: () => loc.value,
+    useT: (catalogs: Parameters<typeof createT>[1]) =>
+      createT(loc.value, catalogs),
+  };
+});
 // The media door signs through react-query: drawn as a marker here.
 vi.mock("../../media/media-view", () => ({
   MediaView: ({
@@ -346,6 +361,7 @@ const QUIET = [
 ];
 
 beforeEach(() => {
+  loc.value = "en";
   h.viewerId = OWNER;
   h.statusOf = QUIET;
   h.statusOfError = null;
@@ -431,6 +447,26 @@ describe("GoalObject — what a goal link lands on", () => {
     expect(out).toContain("PR #534 merged");
     expect(out).toContain("Accept");
     expect(out).toContain("Send back");
+  });
+
+  it("a decision with a note reads as one sentence from the catalog, in the console's language", () => {
+    const sentBack = criterion("ending", "The ending is written.", {
+      check: { kind: "human" },
+      mark: "not_started",
+      acceptanceState: "changes_asked",
+      acceptance: {
+        decision: "changes_asked",
+        by: OWNER,
+        at: "2026-12-20T10:00:00.000Z",
+        note: "Il manque la fin",
+      },
+    });
+    h.goal = goalWith([...OPEN_CRITERIA, sentBack]);
+    expect(render()).toContain("Not yet: Il manque la fin");
+    loc.value = "fr";
+    const fr = render();
+    expect(fr).toContain("Pas encore : Il manque la fin");
+    expect(fr).not.toContain("Pas encore: Il manque la fin");
   });
 
   it("someone who is not its judge sees the claim but no verb and no Declare done", () => {
