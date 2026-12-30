@@ -41879,9 +41879,13 @@ export interface IntakeOffersResult {
 	/** Sources whose read failed or was partial: offers may be MISSING. */
 	unavailable: IntakeOfferSource[];
 }
-/** What linked a user to the tool: a verb it calls, or a capability key it requires. */
+/**
+ * What linked a user to the tool: a verb it calls, a capability key it
+ * requires, or (a source rather than a tool) the arrival it is triggered by:
+ * `feed` or `webhook`.
+ */
 export interface ProcessUserVia {
-	type: "requires" | "verb";
+	type: "arrival" | "requires" | "verb";
 	value: string;
 }
 export type SetupOfferState = "draft" | "off" | "paused";
@@ -41910,7 +41914,7 @@ export interface SetupOffer {
 	readOnly: boolean;
 	/** What links it to the tool: a verb it calls, a key it requires, a dependency it declares. */
 	why: {
-		type: ProcessUserVia["type"] | "dependency";
+		type: ProcessUserVia["type"] | "dependency" | "tag";
 		value: string;
 	};
 }
@@ -41922,9 +41926,16 @@ export type SetupOffersLevel<T> = {
 	reason: string;
 };
 export interface SetupOffersResult {
+	/** Empty for a source: its offers come from its arrivals, not from verbs. */
 	tool: {
 		capabilityKeys: string[];
 		verbs: string[];
+	};
+	/** Set when the subject is a source: what kind, and the space it lives in. */
+	source?: {
+		kind: "feed" | "webhook";
+		name: string;
+		workspaceId: string | null;
 	};
 	inPod: SetupOffersLevel<SetupOffer> & {
 		alreadyOn?: Array<{
@@ -45876,11 +45887,6 @@ export interface StartableGoalRow extends StartableRow {
 	params: PlaybookParam[];
 	/** True when starting it opens a sub-project of its own. */
 	opensHome: boolean;
-	/**
-	 * The params a counted check's calendar period reads (`period: { param }`):
-	 * the form offers their options as periods, in the person's words.
-	 */
-	periodParams: string[];
 }
 /**
  * What a preview never looks at. What it counted and this reader cannot open
@@ -59587,9 +59593,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				dateField?: string | undefined;
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
-				field?: string | undefined;
+				field: string;
 				filters?: unknown[] | undefined;
-				fn: "avg" | "count" | "latest" | "max" | "min" | "sum";
+				fn: "avg" | "latest" | "max" | "min" | "sum";
 				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;
