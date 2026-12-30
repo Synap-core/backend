@@ -299,6 +299,10 @@ export function GoalLeadBlock({
             question={
               askedAbove ? null : answerableHere(word, preview.data?.question)
             }
+            onFailed={() => {
+              void utils.sendLine.preview.invalidate();
+              void utils.chat.getMessages.invalidate();
+            }}
             onSent={async (sent) => {
               setEcho(sent);
               await Promise.all([
@@ -435,6 +439,7 @@ function Composer({
   to,
   question,
   onSent,
+  onFailed,
 }: {
   goalId: string;
   quietSend: boolean;
@@ -443,6 +448,7 @@ function Composer({
   /** The open question drawn above that a line may answer. */
   question: string | null;
   onSent: (sent: { id: string; text: string }) => Promise<void>;
+  onFailed: () => void;
 }) {
   const t = useT(GOAL_LEAD_CATALOGS);
   const [text, setText] = useState("");
@@ -477,6 +483,8 @@ function Composer({
       if (redirectToLoginIfUnauthorized(err as never)) return;
       // The text stays in the box, and so does the attempt's id.
       setReceipt("failed");
+      // The question may have closed meanwhile: the choice follows what is open.
+      onFailed();
     }
   };
 
@@ -506,8 +514,9 @@ function Composer({
         <Button
           size="sm"
           radius="md"
-          color={quietSend ? "default" : "primary"}
-          variant={quietSend ? "flat" : "solid"}
+          // Answer or send beside: the person's choice, so neither is filled.
+          color={quietSend || question ? "default" : "primary"}
+          variant={quietSend || question ? "flat" : "solid"}
           isLoading={send.isPending}
           isDisabled={text.trim().length === 0}
           onPress={() => void submit(question)}
@@ -518,7 +527,7 @@ function Composer({
           <Button
             size="sm"
             radius="md"
-            variant="light"
+            variant="flat"
             isDisabled={text.trim().length === 0 || send.isPending}
             onPress={() => void submit(null)}
           >

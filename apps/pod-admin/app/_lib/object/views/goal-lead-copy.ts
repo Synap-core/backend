@@ -37,7 +37,7 @@ export const en = {
   "goal.lead.sent.delivered": "Delivered. The lead will see it.",
   "goal.lead.sent.nobody": "Saved. Nobody is there to answer yet.",
   "goal.lead.sent.unknown":
-    "Saved. We can’t tell yet whether anyone has seen it.",
+    "Kept in the conversation. We can’t tell yet whether anyone has seen it.",
   "goal.lead.sent.answered": "Sent. It answered an open question.",
   "goal.lead.sendFailed":
     "We couldn’t confirm it was sent. Try again: it won’t be sent twice.",
@@ -91,7 +91,7 @@ export const fr: Catalog<typeof en> = {
   "goal.lead.sent.nobody":
     "Enregistré. Personne n’est là pour répondre pour l’instant.",
   "goal.lead.sent.unknown":
-    "Enregistré. Impossible de dire encore si quelqu’un l’a vu.",
+    "Gardé dans la conversation. Impossible de dire encore si quelqu’un l’a vu.",
   "goal.lead.sent.answered": "Envoyé. Cela répond à une question ouverte.",
   "goal.lead.sendFailed":
     "Envoi non confirmé. Réessayez : le message ne partira pas deux fois.",

@@ -489,6 +489,8 @@ describe("the composer", () => {
     expect(
       host.querySelector('[data-testid="goal-lead-receipt"]')?.textContent
     ).toBe(en["goal.lead.sendFailed"]);
+    // What is open there is read again before the next try.
+    expect(h.invalidated).toContain("sendLine.preview");
     expect(host.querySelector('[data-testid="goal-lead-mine"]')).toBeNull();
 
     fail = false;
