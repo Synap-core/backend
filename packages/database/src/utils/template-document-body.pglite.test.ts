@@ -86,12 +86,40 @@ import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { createWorkspaceFromDefinition } from "./create-workspace-from-definition.js";
 import { reconcileWorkspaceFromDefinition } from "./reconcile-workspace-from-definition.js";
 import { claimDocumentRevision } from "./claim-document-revision.js";
+import { setHtmlPageReads } from "./html-page.js";
+import { registerTemplateBodyWriter } from "./template-body-writer.js";
 import {
   answerTemplateItems,
   recordTemplateGiven,
   TEMPLATE_RECORD_KINDS,
   type TemplateGiven,
 } from "./template-given.js";
+
+// The reconcile writes a body through the writer the API registers (it owes the
+// edit's fact, which this package cannot: `api`'s
+// `write-template-document-body.pglite.test.ts` pins that). Here the writer is
+// the same content door and reads, without the fact.
+registerTemplateBodyWriter(async (w) => {
+  await w.dbConn.transaction(async (tx: any) => {
+    if (w.body.type === "html")
+      await setHtmlPageReads(tx, {
+        documentId: w.documentId,
+        content: w.body.content,
+        reads: w.body.reads,
+      });
+    await claimDocumentRevision(
+      tx,
+      w.documentId,
+      w.baseRevision,
+      { authorKind: "system", authorId: w.userId },
+      {
+        content: w.body.content,
+        structure: null,
+        checkpoint: { message: "Updated by its template" },
+      }
+    );
+  });
+});
 
 const q = async <T = Record<string, unknown>>(
   sql: string,

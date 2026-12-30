@@ -15,6 +15,7 @@
  *                           apply then stays unfinished, and the update offered.
  */
 
+import "./write-template-document-body.js";
 import { TRPCError } from "@trpc/server";
 import {
   ANOTHER_SPACE,

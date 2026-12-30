@@ -58,15 +58,9 @@ import type {
 } from "@synap-core/types/workspaces/definition";
 import { documents } from "../schema/documents.js";
 import type { EventRepository } from "../repositories/event-repository.js";
-import { DocumentRepository } from "../repositories/document-repository.js";
-import {
-  claimDocumentRevision,
-  createDocumentWithContent,
-  namedDocumentBody,
-} from "./claim-document-revision.js";
-import { checkHtmlPage, createHtmlPage, updateHtmlPage } from "./html-page.js";
-import { stableStringify } from "./stable-stringify.js";
-import { templateTextPrint } from "./template-given.js";
+import { createDocumentWithContent } from "./claim-document-revision.js";
+import { createHtmlPage } from "./html-page.js";
+import { documentBodyPrint } from "./template-document-body.js";
 
 /** The `documents.metadata` key that stamps a template document's identity. */
 export const TEMPLATE_DOCUMENT_METADATA_KEY = "templateDocument";
@@ -224,49 +218,6 @@ export function resolveDocumentSidebarItem<
   return id ? { ...item, documentId: id } : item;
 }
 
-/**
- * A body as the record keeps it (`templateItemKey.body`): the text, and for a
- * page its declared reads, since a page is what it shows AND what it reads.
- */
-export function documentBodyPrint(body: {
-  type: string;
-  content: string;
-  reads?: unknown;
-}): string {
-  return templateTextPrint(
-    body.type === "html"
-      ? `${body.content}\n${stableStringify(body.reads ?? [])}`
-      : body.content
-  );
-}
-
-/** The template's body as this installer stores it (`installTemplateDocuments`). */
-export function templateDocumentBody(doc: WorkspaceDocumentInput): {
-  type: "markdown" | "html";
-  content: string;
-  reads?: unknown;
-} {
-  if (doc.type === "html") {
-    const checked = checkHtmlPage({
-      content: doc.content ?? "",
-      reads: doc.reads,
-    });
-    return {
-      type: "html",
-      content: doc.content ?? "",
-      // As the page door stores them: checked, `[]` when it declares none.
-      reads: checked.ok ? (checked.reads ?? []) : doc.reads,
-    };
-  }
-  // A markdown body is stored under its one title (`namedDocumentBody`).
-  const { content } = namedDocumentBody({
-    title: doc.title,
-    type: "markdown",
-    content: doc.content ?? "",
-  });
-  return { type: "markdown", content };
-}
-
 /** A live template document's body as it is stored now, or why it was not read. */
 export type StoredTemplateBody =
   { ok: true; print: string; revision: number } | { ok: false; error: string };
@@ -323,46 +274,4 @@ export async function readTemplateDocumentBodies(
     }
   }
   return out;
-}
-
-/**
- * Write the template's body over a template document nobody changed: through
- * the content door, as the pod (`system`), compare-and-set on the revision
- * the caller read (a person's save in between is a conflict, and wins). The
- * door keeps the former body as a version under its author: restoring it is
- * an ordinary write. A page takes the reads the template declares now.
- */
-export async function writeTemplateDocumentBody(opts: {
-  dbConn: any;
-  eventRepo: EventRepository;
-  documentId: string;
-  baseRevision: number;
-  userId: string;
-  doc: WorkspaceDocumentInput;
-}): Promise<void> {
-  const body = templateDocumentBody(opts.doc);
-  const writer = { authorKind: "system" as const, authorId: opts.userId };
-  const checkpoint = { message: "Updated by its template" };
-  const claimed = await opts.dbConn.transaction(async (tx: any) =>
-    body.type === "html"
-      ? updateHtmlPage(tx, {
-          documentId: opts.documentId,
-          baseRevision: opts.baseRevision,
-          writer,
-          content: body.content,
-          reads: opts.doc.reads,
-          checkpoint,
-        })
-      : claimDocumentRevision(tx, opts.documentId, opts.baseRevision, writer, {
-          content: body.content,
-          structure: null,
-          checkpoint,
-        })
-  );
-  // The fact open pages and the document workers hear, as any edit's.
-  await new DocumentRepository(opts.dbConn, opts.eventRepo).update(
-    opts.documentId,
-    {},
-    claimed.ownerUserId
-  );
 }

@@ -427,6 +427,11 @@ export {
 // or the page it ships (documentSlug → id, from the space's template documents).
 export { resolveWorkspacePrimarySurface } from "./utils/workspace-primary-surface.js";
 export { templateDocumentsOfSpace } from "./utils/template-documents.js";
+export {
+  registerTemplateBodyWriter,
+  writeTemplateDocumentBody,
+  type TemplateBodyWrite,
+} from "./utils/template-body-writer.js";
 
 // A template's `meta.intent` → `settings.intent` (object-first homes).
 export {

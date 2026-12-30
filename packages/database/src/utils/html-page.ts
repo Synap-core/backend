@@ -19,7 +19,7 @@
  *     founder, 8 Dec 2026). Only pages written before that carry no `reads`
  *     (null), and the read door still answers those as before; nothing here
  *     migrates them. The reads are set here only: at create, and by
- *     `updateHtmlPage`, which only a template's own page takes (the update
+ *     `setHtmlPageReads`, which only a template's own page takes (the update
  *     brings the reads the template declares now, checked the same way). No
  *     edit door writes `metadata.reads` (a content edit keeps them, the
  *     diagnostics and block stamps merge other keys), so an edit cannot
@@ -46,12 +46,9 @@ import { eq, sql as drizzleSql } from "drizzle-orm";
 import type { EventRepository } from "../repositories/event-repository.js";
 import { documents } from "../schema/documents.js";
 import {
-  claimDocumentRevision,
   createDocumentWithContent,
-  type ClaimedDocumentRevision,
   type CreateDocumentWithContentInput,
   type CreatedDocument,
-  type DocumentWriteAuthor,
 } from "./claim-document-revision.js";
 import {
   HTML_PAGE_DOOR_MARK,
@@ -154,46 +151,27 @@ export async function createHtmlPage(
 }
 
 /**
- * Replace a page's body AND its declared reads, in the caller's transaction:
- * the same checks as a create, then the content door (`claimDocumentRevision`,
- * compare-and-set on `baseRevision`, a checkpoint that keeps the page as it
- * was under its former author), then the checked reads on `metadata.reads`.
+ * Set a page's declared reads, in the caller's transaction, after the caller
+ * wrote its new body through the content door (`claimDocumentRevision`, whose
+ * caller owes the edit's fact). The reads are checked the same way as a
+ * create's (`checkHtmlPage`, with the body they belong to); `[]` when the page
+ * declares none. Throws `HtmlPageRefusal` (nothing written) when the page
+ * fails a check, so call it BEFORE the body is written.
  *
  * Only a template's page takes it (`template-documents.ts`): the template
- * declares the reads its new page needs. Throws `HtmlPageRefusal` (nothing
- * written) when the page fails a check.
+ * declares the reads its new page needs. This stays the one writer of
+ * `metadata.reads` besides the create.
  */
-export async function updateHtmlPage(
-  tx: Parameters<typeof claimDocumentRevision>[0],
-  input: {
-    documentId: string;
-    baseRevision: number;
-    writer: DocumentWriteAuthor;
-    content: string;
-    reads?: unknown;
-    checkpoint: { message: string };
-  }
-): Promise<ClaimedDocumentRevision> {
+export async function setHtmlPageReads(
+  tx: { update: (table: typeof documents) => any },
+  input: { documentId: string; content: string; reads?: unknown }
+): Promise<void> {
   const checked = checkHtmlPage({ content: input.content, reads: input.reads });
   if (!checked.ok) throw new HtmlPageRefusal(checked.error);
-  const claimed = await claimDocumentRevision(
-    tx,
-    input.documentId,
-    input.baseRevision,
-    input.writer,
-    {
-      content: input.content,
-      // The page stands on its own: a structure made from the old one no
-      // longer draws it.
-      structure: null,
-      checkpoint: input.checkpoint,
-    }
-  );
   await tx
     .update(documents)
     .set({
       metadata: drizzleSql`coalesce(${documents.metadata}, '{}'::jsonb) || ${JSON.stringify({ reads: checked.reads ?? [] })}::jsonb`,
     })
     .where(eq(documents.id, input.documentId));
-  return claimed;
 }

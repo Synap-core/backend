@@ -200,12 +200,14 @@ import { insertAutomation } from "./insert-automation.js";
 import { syncPlaybookRunStarters } from "./playbook-run-starters.js";
 import {
   installTemplateDocuments,
-  documentBodyPrint,
   readTemplateDocumentBodies,
-  templateDocumentBody,
-  writeTemplateDocumentBody,
   resolveDocumentSidebarItem,
 } from "./template-documents.js";
+import {
+  documentBodyPrint,
+  templateDocumentBody,
+} from "./template-document-body.js";
+import { writeTemplateDocumentBody } from "./template-body-writer.js";
 import {
   readRequiredLinkMark,
   withRequiredLinkMark,
@@ -3394,7 +3396,6 @@ export async function reconcileWorkspaceFromDefinition(
     try {
       await writeTemplateDocumentBody({
         dbConn,
-        eventRepo,
         documentId,
         baseRevision: stored.revision,
         userId,
