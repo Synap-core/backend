@@ -512,29 +512,41 @@ export const documentsRouter = router({
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
       }
       const readSource = async () => {
-        const source = await loadReadableDocument(userId, input.documentId);
-        // The page lands where its document lives; writing there is checked on
-        // that space, never on a request-supplied id.
+        // The version its maker may read, as `get` answers it: the release for
+        // who reads releases only (none yet: NO_RELEASE), else the text as it is.
+        const {
+          document: source,
+          at,
+          ...body
+        } = await readDocumentAt(userId, input.documentId, undefined);
+        // What is written is the PAGE, which is its maker's (`ownerId`) and lands
+        // where its document lives: writing there is checked on that space, never
+        // on a request-supplied id. Who may only read a document in no space
+        // makes a page of their own.
         await assertWorkspaceWrite(db, userId, {
           workspaceId: source.workspaceId,
           ownerId: userId,
         });
-        const body = await readCurrentDocumentBody(source);
         if (body.omitted || !readsAsMarkdown(source, body.content)) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: `A ${source.type} document cannot be made into a page: only a text document can.`,
           });
         }
-        // The very text the page is drawn from, kept as a version (none for a
-        // text that is stored elsewhere).
-        const base = source.storageKey
+        // The very text the page is drawn from. A release is a version already;
+        // a working text is kept as one only by who may edit the document: a
+        // reader's page has no base, and leaves no trace in its history.
+        const keeps =
+          source.storageKey !== null &&
+          at.versionId === null &&
+          (await canEditDocument(userId, source)).allowed;
+        const base = keeps
           ? await checkpointDraftBase(
               source,
               source.contentRevision,
               PAGE_BASE_MESSAGE[parsed.recipe.type][input.lang]
             )
-          : null;
+          : at.versionId;
         return { source, body, base };
       };
       let read = await readSource();
