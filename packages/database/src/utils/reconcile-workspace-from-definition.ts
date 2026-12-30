@@ -177,13 +177,17 @@ import { readTemplateState, writeTemplateState } from "./template-state.js";
 import {
   KIND_PACKAGE_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
-  decideTemplateName,
   pickTemplateItemRow,
   readFormerNames,
   sureFormerNames,
   viewNameStamp,
   type TemplateNameChange,
 } from "./template-item-name.js";
+import {
+  decideFieldLabel,
+  definitionInLanguage,
+  readTemplateLabelsHere,
+} from "./template-definition-labels.js";
 import {
   kindNameStamps,
   readTemplateNames,
@@ -528,7 +532,7 @@ export interface ReconcileReport {
       }>;
     }>;
     /**
-     * Fields whose name the template changed (`decideTemplateName`):
+     * Fields whose name the template changed (`decideFieldLabel`):
      * `follows` = this pass writes the template's name (it still held one the
      * template gave before), `kept` = the person's own name stays. Absent when
      * none.
@@ -1393,7 +1397,19 @@ export async function reconcileWorkspaceFromDefinition(
     workspaceId,
     userId: opts.reader ?? userId,
   });
-  const { definition } = unknown;
+  // In the pod's content language: its fields' and states' labels are what
+  // the template gives them there (`template-definition-labels.ts`), so the
+  // merge, the record and the lines below read the words the space shows.
+  const podLabels = await readTemplateLabelsHere(dbConn, {
+    workspaceId,
+    packageSlug: opts.installedByPackage ?? opts.packageSlug,
+    labels: unknown.definition.labels,
+    definition: unknown.definition,
+  });
+  const { definition, fieldWords } = definitionInLanguage(
+    unknown.definition,
+    podLabels
+  );
 
   const normalizedViews = (definition.views ?? [])
     .map((v) => ({ ...v, name: v.name ?? v.displayName ?? "" }))
@@ -2451,19 +2467,34 @@ export async function reconcileWorkspaceFromDefinition(
             templateType: String(prop.valueType),
           });
         } else {
-          // Its name follows the template by the one naming rule
-          // (`decideTemplateName`): renamed only while it still holds a name
-          // the template says it gave before (`formerNames`); a person's own
-          // name (`displayName`, or a label no former name explains) stays.
+          // Its name follows the template (`decideFieldLabel`): moved only
+          // while it shows a word the template gives the field (its own
+          // label, a label in any language, a former name) and, once the
+          // record knows it, the very label the template last gave here
+          // (`fieldLabel:`). A person's own name (`displayName`, or a label
+          // that is neither) stays. Switching the pod's language moves it the
+          // same way, back and forth.
+          const labelKey = templateItemKey.fieldLabel(profile.slug, prop.slug);
+          const declared = prop.label?.trim();
+          const shown = resolvePropertyLabel(live);
+          // What the template gives it is here: recorded, the install too.
+          if (
+            declared &&
+            shown === declared &&
+            (isOurs || live.workspaceId === workspaceId)
+          )
+            hold(labelKey, declared);
           if (!takesAll && (isOurs || live.workspaceId === workspaceId)) {
             const hints = (live.uiHints ?? {}) as Record<string, unknown>;
-            const shown = resolvePropertyLabel(live);
-            const declared = prop.label?.trim();
             const decision = declared
-              ? decideTemplateName({
-                  live: shown,
+              ? decideFieldLabel({
+                  shown,
                   declared,
-                  formerNames: readFormerNames(prop.formerNames),
+                  given: installer ? givenBy(record, labelKey) : undefined,
+                  words: [
+                    ...(fieldWords.get(`${profile.slug}.${prop.slug}`) ?? []),
+                    ...readFormerNames(prop.formerNames),
+                  ],
                 })
               : "same";
             const theirs =
@@ -2489,6 +2520,10 @@ export async function reconcileWorkspaceFromDefinition(
                   await propDefRepo.update(live.id, {
                     uiHints: { ...(live.uiHints ?? {}), label: declared },
                   });
+                // The record keeps what the template gave: the label it
+                // writes now; read for an older space's record, the word
+                // that is here (a dry pass writes nothing).
+                hold(labelKey, opts.readsGiven ? shown : declared!);
                 (report.properties.labelsChanged ??= []).push({
                   ...change,
                   outcome: "follows",
@@ -2793,6 +2828,12 @@ export async function reconcileWorkspaceFromDefinition(
       if (startOf(prop) != null)
         report.items.added[templateItemKey.starts(profile.slug, prop.slug)] =
           statePartValue(startOf(prop));
+      // Born with the template's label in the pod's language: recorded, so
+      // it follows the template while it still holds it.
+      if (prop.label?.trim())
+        report.items.added[
+          templateItemKey.fieldLabel(profile.slug, prop.slug)
+        ] = prop.label.trim();
       if (!dryRun) {
         // Fold the template's `enumValues` AUTHORING spelling into the stored
         // truth `constraints.enum` through the ONE mapper. Writing it to
@@ -2810,6 +2851,7 @@ export async function reconcileWorkspaceFromDefinition(
           [
             fieldKey,
             templateItemKey.starts(profile.slug, prop.slug),
+            templateItemKey.fieldLabel(profile.slug, prop.slug),
             ...statesOf(prop).flatMap((state) => [
               stateKey(prop.slug, state.key),
               ...statePartsOf(state).map((part) =>

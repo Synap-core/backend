@@ -517,6 +517,13 @@ export {
   type ResolvedLabel,
 } from "./utils/template-labels.js";
 export {
+  decideFieldLabel,
+  definitionInLanguage,
+  playbookInLanguage,
+  readTemplateLabelsHere,
+  type TemplateLabelsHere,
+} from "./utils/template-definition-labels.js";
+export {
   TemplateNameMovedError,
   applyTemplateNames,
   blocksWithTitle,
