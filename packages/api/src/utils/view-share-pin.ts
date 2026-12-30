@@ -17,7 +17,7 @@
  * reads call too, and a frame's context, `surface-context.ts`).
  */
 
-import { db, getRequestGrant, verifyPermission } from "@synap/database";
+import { db, getRequestGrant, teamRoleAllows } from "@synap/database";
 
 /** `metadata`: sharing put this view in its project; unsharing takes it out. */
 export const SHARE_PIN_KEY = "exposurePinnedProject";
@@ -41,11 +41,11 @@ async function opensWithoutTheShare(
   userId: string
 ): Promise<boolean> {
   if (!view.workspaceId) return view.userId === userId;
-  const { allowed } = await verifyPermission({
+  const { allowed } = await teamRoleAllows({
     db,
     userId,
-    workspace: { id: view.workspaceId },
-    requiredPermission: "read",
+    workspaceId: view.workspaceId,
+    act: null,
   });
   return allowed;
 }
