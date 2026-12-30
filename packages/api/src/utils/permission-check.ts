@@ -2900,23 +2900,26 @@ async function evaluatePermission(
         // session belongs to that session's project. Reuses the pending door's
         // own derivation rather than re-implementing it — re-implementation at
         // each door is what produced the measured 0-of-670 `projectId` coverage.
-        const receiptProjectId = await deriveProposalProjectId({
-          projectId,
-          sessionId: governedSessionId,
-          // A session the hoist MINTED or REUSED (agent+goal) was never named by
-          // the caller, so it is derived: it groups the receipt, places nothing.
-          sessionSource:
-            governedSessionId === (sessionId ?? null)
-              ? sessionSource
-              : "derived",
-          threadId,
-          // Rung 3.5 parity with the PENDING door — an auto-approved write must
-          // land in the same project a proposed one would have.
-          focusProjectId:
-            !projectId && agentUserId
-              ? await getAgentFocusProjectId(agentUserId)
-              : null,
-        });
+        const receiptProjectId = await deriveProposalProjectId(
+          {
+            projectId,
+            sessionId: governedSessionId,
+            // A session the hoist MINTED or REUSED (agent+goal) was never named by
+            // the caller, so it is derived: it groups the receipt, places nothing.
+            sessionSource:
+              governedSessionId === (sessionId ?? null)
+                ? sessionSource
+                : "derived",
+            threadId,
+            // Rung 3.5 parity with the PENDING door — an auto-approved write must
+            // land in the same project a proposed one would have.
+            focusProjectId:
+              !projectId && agentUserId
+                ? await getAgentFocusProjectId(agentUserId)
+                : null,
+          },
+          db
+        );
         // The receipt spreads the caller's gate `data` FLAT (unlike the pending
         // door, which nests it inside the request-shaped envelope), so a
         // caller-supplied `expectedLabel` would land at exactly the top-level
@@ -3298,12 +3301,15 @@ async function evaluatePermission(
         let autoApprovedProposalId: string | undefined;
         // Only `proposals.reopen` stamps a keep.
         const { [PROPOSAL_KEPT_KEY]: _callerKeep, ...filedData } = data ?? {};
-        const receiptProjectId = await deriveProposalProjectId({
-          projectId,
-          sessionId: sessionId ?? null,
-          sessionSource,
-          threadId,
-        });
+        const receiptProjectId = await deriveProposalProjectId(
+          {
+            projectId,
+            sessionId: sessionId ?? null,
+            sessionSource,
+            threadId,
+          },
+          db
+        );
         try {
           const [receipt] = await db
             .insert(proposals)

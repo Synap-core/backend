@@ -468,9 +468,11 @@ describe("a capture follows the session's proposal rule", () => {
 
     expect(result.applied).toBe(true);
     expect(await notesTitled("Open run note")).toBe(1);
-    expect((await proposalRows()).map((r) => r.status)).toEqual([
-      "auto_approved",
-    ]);
+    // Applied at once: the capture's own receipt and the note's, all
+    // auto-approved, none waiting for a person.
+    const rows = await proposalRows();
+    expect(rows.map((r) => r.id)).toContain(result.proposalId);
+    expect(rows.every((r) => r.status === "auto_approved")).toBe(true);
   }, 120_000);
 
   it("a TRIAL run's capture is refused whole: nothing filed, nothing applied", async () => {
