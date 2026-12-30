@@ -363,19 +363,34 @@ export async function runRequestsMovedOn(moved: {
 const short = (title: string, max: number) =>
   title.length > max ? `${title.slice(0, max - 1).trimEnd()}…` : title;
 
-/** Why nothing, or not everything, was started: one sentence for the person. */
+/**
+ * Why nothing, or not everything, was started: one sentence for `readerId`. A
+ * record is named only when THEY may read it (`recordReadableWhere`, the
+ * request gate's own floor); the others are counted, never named.
+ */
 export async function movedOnSentence(
   gone: readonly MovedOnSubject[],
-  asked: number
+  asked: number,
+  readerId: string
 ): Promise<string> {
-  const first = gone.slice(0, 2).map((g) => g.subjectId);
+  // Lazy: the run door imports this module and needs none of the gate.
+  const { recordReadableWhere } = await import("../proposals/record-gate.js");
   const rows = await db
     .select({ id: entities.id, title: entities.title })
     .from(entities)
-    .where(inArray(entities.id, first));
-  const names = first
-    .map((id) => rows.find((r) => r.id === id)?.title)
-    .filter((n): n is string => !!n);
+    .where(
+      and(
+        inArray(
+          entities.id,
+          gone.map((g) => g.subjectId)
+        ),
+        recordReadableWhere(readerId)
+      )
+    );
+  const names = gone
+    .map((g) => rows.find((r) => r.id === g.subjectId)?.title)
+    .filter((n): n is string => !!n)
+    .slice(0, 2);
   if (asked === 1) {
     const it = names[0] ? `"${short(names[0], 60)}"` : "This record";
     return gone[0]?.why === "no_work_left"

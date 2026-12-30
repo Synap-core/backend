@@ -830,21 +830,21 @@ export function registerPlaybookExecutors(): void {
             eq(proposals.id, input.proposalId),
             isNull(proposals.externalDispatchedAt)
           ),
-        }).returning({ data: proposals.data });
+        }).returning({ id: proposals.id });
         // The move is committed (`db`, no transaction). A rule's run request
         // stages no file today; every door that ends a request discards.
         if (ended) {
           await discardProposalSourceBlob({
             database: db,
             userId: alreadyDone?.createdBy ?? null,
-            proposalData: ended.data,
+            proposalData: raw,
           });
         }
         return {
           success: false,
           effect: {
             applied: "none" as const,
-            reason: await movedOnSentence(movedOn, asked.length),
+            reason: await movedOnSentence(movedOn, asked.length, userId),
           },
         };
       }
@@ -1079,7 +1079,7 @@ export function registerPlaybookExecutors(): void {
 
       const leftOut =
         movedOn.length > 0
-          ? [await movedOnSentence(movedOn, asked.length)]
+          ? [await movedOnSentence(movedOn, asked.length, userId)]
           : [];
       if (receipt && movedOn.length > 0) {
         receipt.skipped = [

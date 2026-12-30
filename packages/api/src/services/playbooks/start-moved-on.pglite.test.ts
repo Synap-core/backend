@@ -91,12 +91,17 @@ const ENTERS = {
 };
 const CREATED = { key: "created", size: "per_thing", profileSlug: "deal" };
 
-async function deal(status: string, category: string, title = "Acme") {
+async function deal(
+  status: string,
+  category: string,
+  title = "Acme",
+  owner = USER
+) {
   const id = randomUUID();
   await q(
     `insert into entities (id, user_id, workspace_id, type, profile_id, title, status, status_category, properties, created_at, updated_at)
      values ($1, $2, $3, 'deal', $4, $5, $6, $7, '{}'::jsonb, now(), now())`,
-    [id, USER, WS, DEAL, title, status, category]
+    [id, owner, owner === USER ? WS : null, DEAL, title, status, category]
   );
   return id;
 }
@@ -184,7 +189,7 @@ const row = async (id: string) =>
     )
   ).rows[0]!;
 
-async function approve(id: string) {
+async function approve(id: string, approver = USER) {
   const { data } = await row(id);
   return executor.execute({
     proposal: {
@@ -196,7 +201,7 @@ async function approve(id: string) {
       sourceMessageId: null,
       data,
     },
-    userId: USER,
+    userId: approver,
     input: { proposalId: id },
     deps: { reportProposalOutcome: vi.fn(), emitProposalReviewed: vi.fn() },
   } as never) as Promise<Record<string, any>>;
@@ -290,6 +295,39 @@ describe("approving a rule's request", () => {
     const after = await row(id);
     expect(after.status).toBe("expired");
     expect(proposalEnded(after)?.reason).toBe("lifecycle_move");
+  });
+
+  // The titles went out with no read floor: whoever approved read the name.
+  it("an approver who may not read the record is told why, and no name", async () => {
+    const outsider = randomUUID();
+    const d = await deal("draft", "open");
+    expect(
+      (await approve(await request([d], ENTERS), outsider)).effect.reason
+    ).toBe(
+      "This record has moved to another status since this was asked, so nothing was started."
+    );
+    const won = await deal("won", "done");
+    expect(
+      (await approve(await request([won], CREATED), outsider)).effect.reason
+    ).toBe(
+      "This playbook has nothing left to do on this record, so nothing was started."
+    );
+  });
+
+  it("of several left out, only those the approver may read are named", async () => {
+    const reader = randomUUID();
+    const still = await deal("review", "active");
+    const hidden = await deal("draft", "open", "Secret");
+    const own = await deal("draft", "open", "Mine", reader);
+    const refusals = async (approver: string) =>
+      (await approve(await request([still, hidden, own], ENTERS), approver))
+        .refusals;
+    expect(await refusals(reader)).toEqual([
+      "2 records were left out because they have moved on since this was asked: Mine and 1 more.",
+    ]);
+    expect(await refusals(randomUUID())).toEqual([
+      "2 records were left out because they have moved on since this was asked.",
+    ]);
   });
 
   it("a record still in the status starts", async () => {
