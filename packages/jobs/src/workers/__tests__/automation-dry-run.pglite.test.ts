@@ -614,6 +614,81 @@ describe("a dry run writes nothing and calls nothing outside", () => {
   });
 });
 
+describe("an automation that asks first: its sends wait for the owner's yes", () => {
+  const SENDS = chain([
+    {
+      id: "hook",
+      type: "output",
+      data: {
+        outputType: "webhook",
+        config: { url: "https://hooks.example.com/in", body: { a: 1 } },
+      },
+    },
+    {
+      id: "post-call",
+      type: "fetch",
+      data: {
+        method: "POST",
+        url: "https://api.example.com/items",
+        headers: {},
+        body: "{}",
+      },
+    },
+    {
+      id: "read-call",
+      type: "fetch",
+      data: {
+        method: "GET",
+        url: "https://api.example.com/items",
+        headers: {},
+        body: "",
+      },
+    },
+    {
+      id: "post",
+      type: "output",
+      data: { outputType: "channel_message", config: { content: "hi" } },
+    },
+    {
+      id: "wake",
+      type: "output",
+      data: {
+        outputType: "channel_message",
+        config: { content: "hi", wakeAgent: true },
+      },
+    },
+  ]);
+
+  it("each send says it would ask first; a read runs; a wake stays refused; nothing is filed or called", async () => {
+    const a = await automation(SENDS);
+    await q(
+      `update automations set metadata = '{"governance":{"forceProposeWrites":true}}'::jsonb where id = $1`,
+      [a]
+    );
+
+    const report = await preview(a);
+    const by = (id: string) => report.steps.find((s) => s.nodeId === id)!;
+
+    expect(h.calls.fetch).toBe(0);
+    expect(h.calls.proposals).toBe(0);
+    expect(by("hook")).toMatchObject({
+      approval: "needs_approval",
+      summary: "Would ask you before sending a webhook to hooks.example.com.",
+    });
+    expect(by("post-call")).toMatchObject({
+      approval: "needs_approval",
+      summary:
+        "Would ask you before calling POST https://api.example.com/items.",
+    });
+    expect(by("read-call").approval).toBe("auto");
+    expect(by("post")).toMatchObject({
+      approval: "needs_approval",
+      summary: expect.stringMatching(/^Would ask you before posting a message/),
+    });
+    expect(by("wake").approval).toBe("blocked");
+  });
+});
+
 describe("the preview matches what the live run then does", () => {
   it("takes the same branch, edits the same record to the same values, writes the same state", async () => {
     const a = await automation(BRANCHED);

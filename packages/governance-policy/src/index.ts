@@ -4270,6 +4270,10 @@ export function deriveGatePairFromOperations(
  * `ProposalExecutor.key` must accept them alongside the composite doors.
  */
 export const PROPOSAL_TYPE_ONLY_EXECUTOR_KEYS = [
+  // A send an automation that asks first planned (`webhook`, a writing
+  // `fetch`, `channel_message`), filed by @synap/jobs `proposeAsksFirstSend`
+  // under the target type of the step it came from.
+  "automation.send",
   "capability.enable",
   "capability.install",
   "capability.run",

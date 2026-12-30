@@ -63,8 +63,8 @@ import { deterministicUuidV5 } from "../utils/deterministic-uuid.js";
 import {
   AUTOMATION_WRITE_NEEDS_SPACE,
   decideAutomationWrite,
+  ASKS_FIRST_WAKE_REFUSAL,
   guardAgentOutwardEffect,
-  guardAsksFirstOutboundSend,
   guardProducerEffect,
   PolicyBlockedError,
   type AutomationWriteDecision,
@@ -80,7 +80,7 @@ import {
   resolveTemplate,
 } from "./template-resolve.js";
 import { resolveSingleReferenceParam } from "./steps/reference-param.js";
-import { planFetchStep } from "./steps/fetch.js";
+import { fetchMethodWrites, planFetchStep } from "./steps/fetch.js";
 import {
   assertProducerReviewedOutputType,
   entityCreateDedupeSkip,
@@ -482,17 +482,31 @@ export async function previewEffectStep(
             : {}),
         });
       }
+      // ASKS FIRST: a request that writes is filed for the owner's yes, the
+      // live step's rule (`steps/fetch.ts`); a read runs.
+      const asksFirst =
+        env.runContext.asksFirstWrites === true && fetchMethodWrites(method);
       return {
-        output: { dryRun: true, url: planned.resolvedUrl },
+        output: asksFirst
+          ? { status: "proposed", proposalId: null, url: planned.resolvedUrl }
+          : { dryRun: true, url: planned.resolvedUrl },
         preview: {
           ...base,
           status: "would_do",
-          summary: `Would call ${method} ${planned.resolvedUrl}.`,
+          summary: asksFirst
+            ? `Would ask you before calling ${method} ${planned.resolvedUrl}.`
+            : `Would call ${method} ${planned.resolvedUrl}.`,
           outsideCall: {
             service: hostOf(planned.resolvedUrl),
             detail: `would call ${method} ${planned.resolvedUrl}${planned.resolvedBody ? " with a body" : ""} (headers: ${Object.keys(planned.resolvedHeaders).join(", ") || "none"})`,
           },
-          approval: "auto",
+          ...(asksFirst
+            ? {
+                approval: "needs_approval" as const,
+                approvalReason:
+                  "This automation asks you before it sends a request outside the pod: you approve it, then it is sent once.",
+              }
+            : { approval: "auto" as const }),
         },
       };
     }
@@ -1029,35 +1043,54 @@ async function previewOutputStep(
               subjectType,
               action: "send",
             });
-      // ASKS FIRST: under the stamp the live step never sends (the same guard).
-      const askedFirst = guardAsksFirstOutboundSend({
-        asksFirstWrites: env.runContext.asksFirstWrites,
-        subjectType,
-      });
+      // ASKS FIRST: under the stamp the live step files the send for the
+      // owner's yes instead of sending it (`steps/output.ts`), except a post
+      // that wakes an agent, which stays refused.
+      const asksFirst = env.runContext.asksFirstWrites === true;
+      const wakeRefused =
+        asksFirst &&
+        outputType === "channel_message" &&
+        config.wakeAgent === true
+          ? ({
+              block: true,
+              kind: "review",
+              reason: ASKS_FIRST_WAKE_REFUSAL,
+            } as const)
+          : null;
       const blocked =
         "block" in producer
           ? producer
-          : "block" in askedFirst
-            ? askedFirst
-            : "block" in outward && outputType === "webhook"
-              ? outward
-              : null;
+          : "block" in outward && outputType === "webhook"
+            ? outward
+            : wakeRefused;
       const blockedIfExternal =
         outputType === "channel_message" && !blocked && "block" in outward;
+      const askedFirst = asksFirst && !blocked;
+      const askReason =
+        outputType === "webhook"
+          ? "This automation asks you before it sends a request outside the pod: you approve it, then it is sent once."
+          : "This automation asks you before it posts a message: you approve it, then it is posted once.";
 
       if (outputType === "webhook") {
         const url = config.url as string;
         const preview: DryRunStepPreview = {
           ...withType,
           status: blocked ? "failed" : "would_do",
-          summary: `Would send a webhook to ${url ? hostOf(url) : "(no address)"}.`,
+          summary: askedFirst
+            ? `Would ask you before sending a webhook to ${url ? hostOf(url) : "(no address)"}.`
+            : `Would send a webhook to ${url ? hostOf(url) : "(no address)"}.`,
           outsideCall: {
             service: url ? hostOf(url) : "webhook",
             detail: `would POST to ${url ?? "(no address)"}`,
           },
           ...(blocked
             ? { approval: "blocked" as const, approvalReason: blocked.reason }
-            : { approval: "auto" as const }),
+            : askedFirst
+              ? {
+                  approval: "needs_approval" as const,
+                  approvalReason: askReason,
+                }
+              : { approval: "auto" as const }),
         };
         if (blocked) {
           throw withPreview(
@@ -1077,7 +1110,9 @@ async function previewOutputStep(
           );
         }
         return {
-          output: { status: "sent", statusCode: null, url, dryRun: true },
+          output: askedFirst
+            ? { status: "proposed", proposalId: null, url }
+            : { status: "sent", statusCode: null, url, dryRun: true },
           preview,
         };
       }
@@ -1097,7 +1132,9 @@ async function previewOutputStep(
       const preview: DryRunStepPreview = {
         ...withType,
         status: blocked ? "failed" : "would_do",
-        summary: `Would post a message in ${where}${config.wakeAgent === true ? " and wake an agent there" : ""}.`,
+        summary: askedFirst
+          ? `Would ask you before posting a message in ${where}.`
+          : `Would post a message in ${where}${config.wakeAgent === true ? " and wake an agent there" : ""}.`,
         write: {
           kind: "message",
           target: {
@@ -1111,10 +1148,16 @@ async function previewOutputStep(
           : blockedIfExternal
             ? {
                 approval: "unknown" as const,
-                approvalReason:
-                  "Posted if its channel is inside the pod; held if the channel reaches outside, because this automation runs under its agent's rules.",
+                approvalReason: askedFirst
+                  ? `${askReason} Held instead if its channel reaches outside, because this automation runs under its agent's rules.`
+                  : "Posted if its channel is inside the pod; held if the channel reaches outside, because this automation runs under its agent's rules.",
               }
-            : { approval: "auto" as const }),
+            : askedFirst
+              ? {
+                  approval: "needs_approval" as const,
+                  approvalReason: askReason,
+                }
+              : { approval: "auto" as const }),
       };
       if (blocked) {
         throw withPreview(
@@ -1132,7 +1175,9 @@ async function previewOutputStep(
         });
       }
       return {
-        output: { status: "sent", messageId: null, channelId: null },
+        output: askedFirst
+          ? { status: "proposed", proposalId: null }
+          : { status: "sent", messageId: null, channelId: null },
         preview,
       };
     }
