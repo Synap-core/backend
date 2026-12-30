@@ -69,7 +69,7 @@ export type RendererPackDefaults = {
   document?: string;
   /** Where slides are edited by hand (frame contract 66, `defaults.slides`). */
   slides?: string;
-  /** Where a made page is edited by hand (frame contract 70, `defaults.page`). */
+  /** Where a made page is edited by hand (frame contract 72, `defaults.page`). */
   page?: string;
   /** The command bar ⌘K opens (frame contract 22, `defaults["command-bar"]`). */
   "command-bar"?: string;
