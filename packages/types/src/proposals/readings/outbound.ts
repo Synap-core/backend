@@ -390,6 +390,16 @@ function postWhere(destination: unknown): string {
   }
 }
 
+/**
+ * The plan, from the request's payload, or from the stored envelope when a
+ * reader hands that instead (the plan sits under its `data`).
+ */
+function planOf(payload: unknown): Obj {
+  if (!isObj(payload)) return {};
+  if (payload.kind === undefined && isObj(payload.data)) return payload.data;
+  return payload;
+}
+
 /** A request's body, cut for the card. */
 function bodySummary(body: string | null): string | null {
   if (!body) return null;
@@ -407,7 +417,7 @@ export function describeAutomationSendProposal(p: {
   data?: unknown;
 }): { title: string } | null {
   if (p.proposalType !== AUTOMATION_SEND_PROPOSAL_TYPE) return null;
-  const data = isObj(p.data) ? p.data : {};
+  const data = planOf(p.data);
   const t = proposalsT();
   if (data.kind === "http") {
     const url = urlParts(str(data.url));
@@ -441,7 +451,7 @@ function automationSendFlow(
   row: OutboundRow,
   payload: unknown
 ): OutboundFlow | null {
-  const data = isObj(payload) ? payload : {};
+  const data = planOf(payload);
   const t = proposalsT();
   const sent = isObj(data.sentResult) ? data.sentResult : null;
   if (data.kind === "http") {
