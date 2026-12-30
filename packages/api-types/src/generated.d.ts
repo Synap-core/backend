@@ -80279,7 +80279,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: RendererPackChoices;
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
+			input: {
+				workspaceId?: string | null | undefined;
+			} | undefined;
 			meta: object;
 			output: RendererStatus;
 		}>;

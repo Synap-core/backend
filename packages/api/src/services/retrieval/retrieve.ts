@@ -28,6 +28,7 @@ import {
   listableEntityWhere,
   loadDocumentBodyTexts,
   type SQL,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   projectLensWhere,
@@ -266,7 +267,8 @@ export async function resolveProjectIds(
     .where(
       and(
         eq(relations.type, BELONGS_TO_PROJECT),
-        eq(relations.targetEntityId, projectId)
+        eq(relations.targetEntityId, projectId),
+        liveRelationWhere()
       )
     );
   const ids = new Set<string>(

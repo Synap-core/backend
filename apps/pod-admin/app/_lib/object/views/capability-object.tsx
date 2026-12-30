@@ -144,6 +144,8 @@ import {
 } from "../../presence/use-presence-grace";
 import { RenderedObject } from "../content/rendered-object";
 import type { ObjectFrame } from "./object-frame";
+import { ObjectVersions } from "./object-versions";
+import { versionsT } from "./versions-copy";
 
 export function CapabilityObject({
   id,
@@ -524,7 +526,13 @@ export function CapabilityObject({
     </ul>
   );
 
-  return frame.object({
+  const subject = {
+    kind: "engine",
+    objectKind: "capability",
+    slot: "detail",
+    objectId: id,
+  } as const;
+  const normal = frame.object({
     header: {
       kind: "capability",
       title: card?.name ?? cap.name,
@@ -737,12 +745,7 @@ export function CapabilityObject({
             bundle's `defaults.capability`), else here. Its acts above stay
             the host's. */}
         <RenderedObject
-          subject={{
-            kind: "engine",
-            objectKind: "capability",
-            slot: "detail",
-            objectId: id,
-          }}
+          subject={subject}
           workspaceId={workspaceId}
           title={card?.name ?? cap.name}
           fallback={
@@ -772,6 +775,24 @@ export function CapabilityObject({
       ...(card ? { raw: card } : {}),
     },
   });
+  return (
+    <ObjectVersions
+      frame={frame}
+      kind="capability"
+      id={id}
+      title={card?.name ?? cap.name}
+      subject={subject}
+      workspaceId={workspaceId}
+      loading="Loading tool…"
+      mark={
+        providerConnect && connectActionOf(providerConnect.view)
+          ? versionsT()("mark.notConnected")
+          : null
+      }
+    >
+      {normal}
+    </ObjectVersions>
+  );
 }
 
 const AddOnIcon = kindIcon("capability");

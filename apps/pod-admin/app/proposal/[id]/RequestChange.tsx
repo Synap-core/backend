@@ -4,18 +4,16 @@
  * What approving changes, in ONE sentence at the head of the change
  * (`changeSentence`, the shared reading), then the changes the record below
  * does not draw: a secret (that it changes, never its value) and a field with
- * no reader's word. `OtherDetails` lists the rest of the request, folded:
- * nothing the request carries is left unsaid.
+ * no reader's word. How the request travels (its operation, its ids) changes
+ * nothing and is not drawn: the raw request is under Advanced.
  */
 
 import {
   changeSentence,
-  fieldLine,
   groupLines,
   type ChangeSentenceRow,
   type FieldsView,
 } from "@synap-core/types/proposals/readings";
-import { proposalPageT } from "./copy";
 
 export function RequestChange({
   row,
@@ -36,24 +34,5 @@ export function RequestChange({
         </p>
       ))}
     </div>
-  );
-}
-
-export function OtherDetails({ fields }: { fields: FieldsView }) {
-  const rows = [...fields.other, ...fields.records.flatMap((r) => r.other)];
-  if (rows.length === 0) return null;
-  return (
-    <details data-other-details="" className="type-meta text-foreground/65">
-      <summary className="cursor-pointer">
-        {proposalPageT()("fields.other", { n: rows.length })}
-      </summary>
-      <ul className="flex flex-col gap-0.5 pt-1">
-        {rows.map((row, i) => (
-          <li key={`${row.path}:${i}`} className="break-words">
-            {fieldLine(row)}
-          </li>
-        ))}
-      </ul>
-    </details>
   );
 }

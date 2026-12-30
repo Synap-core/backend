@@ -241,7 +241,7 @@ import {
 import { MadeSection } from "./MadeSection";
 import { StatusMoveRow } from "./StatusMoveRow";
 import { EmptyChange } from "./EmptyChange";
-import { OtherDetails, RequestChange } from "./RequestChange";
+import { RequestChange } from "./RequestChange";
 import { namedRemoval, RemovalView } from "./RemovalView";
 import { installRequestRecord } from "./install-request-model";
 import { requestEndsLine } from "@synap-core/types/ask";
@@ -2322,7 +2322,6 @@ export function ProposalReviewBody({
         depth={
           place === "object" ? undefined : (
             <>
-              {fields && <OtherDetails fields={fields} />}
               {/* The ONE Advanced: ids and the raw request, collapsed, last —
                 the reader decides on the change, not on the JSON. */}
               <AdminAdvancedPanel

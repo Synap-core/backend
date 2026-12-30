@@ -73,6 +73,7 @@ import {
   isNull,
   isUniqueViolation,
   uniqueViolationConstraint,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   entities,
@@ -1111,7 +1112,8 @@ async function planSiteMember(
       and(
         eq(relations.type, BELONGS_TO_PROJECT),
         eq(relations.sourceEntityId, record.id),
-        eq(relations.targetEntityId, site.projectId)
+        eq(relations.targetEntityId, site.projectId),
+        liveRelationWhere()
       )
     )
     .limit(1);

@@ -458,6 +458,7 @@ export async function requiredLinkDebtByWorkspace(
             join profiles tp on tp.id = t.profile_id
             where r.source_entity_id = ${entities.id}
               and r.type = ${rule.type}
+              and r.state = 'active' and r.replaced_by_link_id is null
               and t.deleted_at is null
               and tp.slug in (${targetKinds})
           )`
