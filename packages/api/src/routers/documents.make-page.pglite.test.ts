@@ -213,6 +213,7 @@ describe("documents.makePage", () => {
     expect(page.metadata.madeFrom).toEqual({
       documentId: src.id,
       revision: 1,
+      versionId: expect.any(String),
       recipe: {
         type: "page",
         template: "blank",
@@ -281,6 +282,44 @@ describe("documents.makePage", () => {
       )
     ).toBe(true);
   });
+
+  it.each([BLANK, { type: "slides", template: "blank" } as const])(
+    "keeps the text it was made from, whatever is saved after ($type)",
+    async (recipe) => {
+      const src = await seedDocument({ title: "Plan", body: "# Plan\n\nv1\n" });
+      const versionsOf = () =>
+        q<{ id: string; storage_key: string | null; author_id: string }>(
+          `select id, storage_key, author_id from document_versions where document_id = $1 order by version`,
+          [src.id]
+        );
+      const keptBy = async (pageId: string) => {
+        const { versionId } = (await pageRow(pageId)).metadata.madeFrom as {
+          versionId: string;
+        };
+        const row = (await versionsOf()).find((v) => v.id === versionId)!;
+        // The words are their writer's, not whoever made the page.
+        expect(row.author_id).toBe(USER);
+        return h.blobs.get(row.storage_key!);
+      };
+      // A person's own save keeps no version of what it replaces.
+      await editSource(src, "# Plan\n\nv2\n");
+      const made = await caller().makePage({ documentId: src.id, ...recipe });
+      const { length } = await versionsOf();
+      await editSource(src, "# Plan\n\nv3\n");
+      expect(await keptBy(made.pageId)).toBe("# Plan\n\nv2\n");
+
+      // Made again it names the newer text; the source itself did not move.
+      const revision = (await pageRow(src.id)).content_revision;
+      await caller().makePage({ documentId: src.id, ...recipe });
+      expect(await keptBy(made.pageId)).toBe("# Plan\n\nv3\n");
+      expect(await versionsOf()).toHaveLength(length + 1);
+      expect((await pageRow(src.id)).content_revision).toBe(revision);
+
+      // Nothing was saved since: no second version of the same text.
+      await caller().makePage({ documentId: src.id, ...recipe });
+      expect(await versionsOf()).toHaveLength(length + 1);
+    }
+  );
 
   it("another type or template is another page", async () => {
     const src = await seedDocument({

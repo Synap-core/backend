@@ -121,11 +121,12 @@ export function readLine(raw: unknown): TextLine {
 }
 
 export function readSource(raw: unknown): TextSource {
-  const s = record(raw, "A source", ["section", "part", "index"]);
+  const s = record(raw, "A source", ["section", "part", "index", "edited"]);
   return {
     section: words(s.section, "A source", 300),
     part: oneOf(s.part, "A source's part", ["title", "body"] as const),
     index: Math.round(number(s.index, "A source's index", 0, 1_000)),
+    ...(s.edited === true ? { edited: true as const } : {}),
   };
 }
 

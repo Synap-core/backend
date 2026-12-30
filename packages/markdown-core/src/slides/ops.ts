@@ -315,7 +315,7 @@ export function pasteObjects(
 const sameLines = (a: readonly TextLine[], b: readonly TextLine[]): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
-/** New words. Typed by a person, they stop following the document. */
+/** New words. Typed by a person, they keep where they came from, and that they were changed. */
 export const setLines = (
   deck: Deck,
   slideId: string,
@@ -324,8 +324,11 @@ export const setLines = (
 ): Deck =>
   updateObjects(deck, slideId, [id], (o) => {
     if (o.kind !== "text" || sameLines(o.lines, lines)) return o;
-    const { source: _source, ...own } = o;
-    return { ...own, lines };
+    return {
+      ...o,
+      lines,
+      ...(o.source ? { source: { ...o.source, edited: true as const } } : {}),
+    };
   });
 
 export function setTextStyle(
