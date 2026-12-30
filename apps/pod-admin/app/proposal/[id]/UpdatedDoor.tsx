@@ -12,6 +12,7 @@ import {
   nounParams,
   resolveActionLabel,
   resolveNoun,
+  resolveRecordNoun,
 } from "@synap-core/types/vocabulary";
 import { ExitLink } from "../../../lib/exit-link";
 import { openIn } from "../../../lib/open-in";
@@ -29,7 +30,11 @@ export function updatedDoorLabel(
 ): string {
   return proposalPageT()("updated.open", {
     verb: resolveActionLabel("open", "imperative"),
-    ...nounParams(resolveNoun(kind || updated.kind)),
+    ...nounParams(
+      kind && updated.kind === "entity"
+        ? resolveRecordNoun(kind)
+        : resolveNoun(kind || updated.kind)
+    ),
   });
 }
 

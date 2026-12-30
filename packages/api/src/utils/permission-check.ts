@@ -117,6 +117,7 @@ import {
   resolveActionLabel,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKind,
   resolvePackageNoun,
   humanizeToken,
 } from "@synap-core/types/vocabulary";
@@ -3489,7 +3490,7 @@ function buildRendererSetSummary(data: Record<string, unknown>): string | null {
 
   // Kind-level (the `profile` subject): slot + profileSlug are both present.
   if (typeof data.slot === "string" && typeof data.profileSlug === "string") {
-    const noun = resolveObjectNoun(data.profileSlug);
+    const noun = resolveRecordKind(data.profileSlug);
     const slotWord = humanizeToken(data.slot).toLowerCase();
     // The per-object exception binds the renderer for ONE entity, not for the
     // kind. Saying "the Task detail renderer" there would tell the reviewer
@@ -3506,7 +3507,7 @@ function buildRendererSetSummary(data: Record<string, unknown>): string | null {
       typeof data.entityTitle === "string" && data.entityTitle.trim()
         ? `"${data.entityTitle.trim()}"`
         : typeof data.profileSlug === "string"
-          ? `one ${resolveObjectNoun(data.profileSlug)}`
+          ? `one ${resolveRecordKind(data.profileSlug)}`
           : "one object";
     return `${verb} the detail renderer for ${subject} to "${cellName}"`;
   }

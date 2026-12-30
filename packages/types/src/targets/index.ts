@@ -14,7 +14,7 @@
  * field names so a target can become an anchor without translation.
  */
 
-import { resolveObjectNoun } from "../vocabulary/index.js";
+import { resolveObjectNoun, resolveRecordKind } from "../vocabulary/index.js";
 
 export const PICK_TARGET_KINDS = [
   "entity",
@@ -266,7 +266,7 @@ const TARGET_NOUN_KIND: Record<PickTargetKind, string> = {
 export function describePickTarget(target: PickTarget): string {
   const noun =
     target.kind === "entity" && target.profileSlug
-      ? resolveObjectNoun(target.profileSlug)
+      ? resolveRecordKind(target.profileSlug)
       : resolveObjectNoun(TARGET_NOUN_KIND[target.kind]);
   const detail =
     target.title ??

@@ -21,7 +21,7 @@ import {
 } from "@synap-core/types/lifecycle";
 import {
   nounInSentence,
-  resolveObjectNoun,
+  resolveRecordKind,
 } from "@synap-core/types/vocabulary";
 import type { ViewFilter } from "@synap-core/types";
 import { kindFiltersWhere } from "../../utils/entity-list-filters.js";
@@ -35,7 +35,7 @@ function missingWords(
   profileSlug: string,
   known: ReadonlyArray<{ asked?: true }>
 ): string {
-  const noun = nounInSentence(resolveObjectNoun(profileSlug));
+  const noun = nounInSentence(resolveRecordKind(profileSlug));
   return known.every((r) => r.asked)
     ? `Cannot be counted yet: what is still missing in this goal's project (kind: ${noun}) waits for a yes to its filing.`
     : `Cannot be counted yet: not every ${noun} of this job is filed in this goal's project. File what is missing into it, and the check counts it.`;
