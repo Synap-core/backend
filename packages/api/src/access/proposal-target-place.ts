@@ -38,6 +38,7 @@ import {
 import {
   entities,
   focusSessions,
+  liveRelationWhere,
   projects,
   projectTracks,
   proposals,
@@ -173,7 +174,8 @@ export async function targetProjects(
           .where(
             and(
               eq(relations.type, BELONGS_TO_PROJECT),
-              inArray(relations.sourceEntityId, things)
+              inArray(relations.sourceEntityId, things),
+              liveRelationWhere()
             )
           )
       : [],
