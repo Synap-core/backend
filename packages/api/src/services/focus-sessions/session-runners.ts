@@ -111,6 +111,9 @@ import {
   focusSessions,
   sessionRunners,
   users,
+  proposals,
+  gt,
+  isNotNull,
   eq,
   desc,
   drizzleSql,
@@ -132,6 +135,7 @@ import {
   runnerLiveSql,
   type RunnerState,
 } from "@synap/database";
+import { alias } from "drizzle-orm/pg-core";
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import {
@@ -1189,6 +1193,89 @@ export interface SessionRunner {
 /** One conversation a person's agents are running now, with the sessions it works. */
 export interface LiveRunner extends SessionRunner {
   sessions: Array<{ id: string; title: string | null }>;
+}
+
+/** How long after its last write an agent with no runner is still shown. */
+export const SEEN_WRITING_WINDOW_SECONDS = 300;
+
+/**
+ * An agent SEEN writing to a person's sessions, with no runner: it has a
+ * program and a computer, no conversation, no state and nothing to reopen. It
+ * is not a run, and says nothing about taking work.
+ */
+export interface SeenWriting {
+  agentUserId: string;
+  /** The agent's type, as a harness slug; null = it states none. */
+  harness: string | null;
+  computer: string | null;
+  machineUserId: string;
+  lastSeenAt: string;
+  sessions: Array<{ id: string; title: string | null }>;
+}
+
+/**
+ * The agents on a computer that wrote to the person's sessions in the last
+ * {@link SEEN_WRITING_WINDOW_SECONDS}, DERIVED from the write receipts: the
+ * gate files a `proposals` row (applied or waiting) for an agent's write, with
+ * its session. Nothing is stored for this, so no reader of `session_runners`
+ * has to tell it apart from a run.
+ *
+ * An agent with no computer (a hosted chat app) is left out: it is not running
+ * anywhere. `without` = the agents already listed by a live runner.
+ *
+ * Cost: the newest end of `idx_proposals_created_at_id` (0288), so the pod's
+ * writes of the window, whatever its history or the person's session count.
+ * A failed read THROWS.
+ */
+export async function loadSeenWriting(
+  userId: string,
+  opts: { now?: Date; database?: typeof db; without?: Set<string> } = {}
+): Promise<SeenWriting[]> {
+  const since = new Date(
+    (opts.now ?? new Date()).getTime() - SEEN_WRITING_WINDOW_SECONDS * 1000
+  );
+  const agent = alias(users, "seen_agent");
+  const machine = alias(users, "seen_machine");
+  const lastWrite = drizzleSql<string>`max(${proposals.createdAt})`;
+  const rows = await (opts.database ?? db)
+    .select({
+      agentUserId: agent.id,
+      harness: agent.agentType,
+      machineUserId: agent.hostUserId,
+      computer: machine.name,
+      sessionId: focusSessions.id,
+      title: focusSessions.title,
+      lastWrite,
+    })
+    .from(proposals)
+    .innerJoin(
+      focusSessions,
+      and(
+        eq(focusSessions.id, proposals.sessionId),
+        eq(focusSessions.userId, userId)
+      )
+    )
+    .innerJoin(agent, eq(agent.id, proposals.agentUserId))
+    .leftJoin(machine, eq(machine.id, agent.hostUserId))
+    .where(and(gt(proposals.createdAt, since), isNotNull(agent.hostUserId)))
+    .groupBy(agent.id, machine.name, focusSessions.id)
+    .orderBy(desc(lastWrite));
+  const out = new Map<string, SeenWriting>();
+  // Newest first: an agent's first row is its last write.
+  for (const r of rows) {
+    if (opts.without?.has(r.agentUserId)) continue;
+    const seen = out.get(r.agentUserId) ?? {
+      agentUserId: r.agentUserId,
+      harness: r.harness,
+      computer: r.computer,
+      machineUserId: r.machineUserId!,
+      lastSeenAt: new Date(r.lastWrite).toISOString(),
+      sessions: [],
+    };
+    seen.sessions.push({ id: r.sessionId, title: r.title });
+    out.set(r.agentUserId, seen);
+  }
+  return [...out.values()];
 }
 
 /**

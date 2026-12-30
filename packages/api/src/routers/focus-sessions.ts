@@ -1765,7 +1765,9 @@ export const focusSessionsRouter = router({
   /**
    * WHAT IS RUNNING: every live conversation of the person's agents, across
    * their sessions, with its computer, state, last seen and, where its program
-   * can, how to reopen it (`loadLiveRunners`, which says what it cannot see).
+   * can, how to reopen it (`loadLiveRunners`, which says what it cannot see);
+   * and `seen`, the agents with no runner that wrote lately
+   * (`loadSeenWriting`): nothing to reopen.
    * The PERSON's read: an agent key is refused (it reads as its person, and
    * another agent's folders and conversations are not its to list).
    */
@@ -1776,9 +1778,14 @@ export const focusSessionsRouter = router({
         message: "Only the person can list what is running.",
       });
     }
-    const { loadLiveRunners } =
+    const { loadLiveRunners, loadSeenWriting } =
       await import("../services/focus-sessions/session-runners.js");
-    return { runners: await loadLiveRunners(requireUserId(ctx.userId)) };
+    const userId = requireUserId(ctx.userId);
+    const runners = await loadLiveRunners(userId);
+    const seen = await loadSeenWriting(userId, {
+      without: new Set(runners.flatMap((r) => r.agentUserId ?? [])),
+    });
+    return { runners, seen };
   }),
 
   /**

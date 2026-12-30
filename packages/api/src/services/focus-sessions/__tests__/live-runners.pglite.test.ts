@@ -27,7 +27,7 @@ import {
   pgliteTableDdl,
 } from "../../../__tests__/pglite-ddl.js";
 import { db } from "@synap/database";
-import { loadLiveRunners } from "../session-runners.js";
+import { loadLiveRunners, loadSeenWriting } from "../session-runners.js";
 import { focusSessionsRouter } from "../../../routers/focus-sessions.js";
 
 const OWNER = randomUUID();
@@ -107,6 +107,60 @@ describe("loadLiveRunners", () => {
     expect(shown).not.toContain("theirs");
     expect(shown).not.toContain("on-their-session");
     expect(shown).not.toContain("their-row");
+  });
+});
+
+describe("seen writing: derived from the write receipts, never a runner", () => {
+  const COMPUTER = randomUUID();
+  const HOOKLESS = randomUUID();
+  const HOSTED = randomUUID();
+  const HOOKED = randomUUID();
+
+  const agent = (id: string, type: string, host: string | null) =>
+    q(
+      `insert into users (id, email, name, user_type, agent_type, host_user_id) values ($1, $2, $3, 'agent', $4, $5)`,
+      [id, `${id}@x.test`, type, type, host]
+    );
+  const wrote = (agentId: string, sessionId: string, secondsAgo: number) =>
+    q(
+      `insert into proposals (id, target_type, target_id, proposal_type, status, data, agent_user_id, session_id, created_at, updated_at)
+       values (gen_random_uuid(), 'entity', 'e', 'entity.create', 'auto_approved', '{}'::jsonb, $1, $2, now() - make_interval(secs => $3), now())`,
+      [agentId, sessionId, secondsAgo]
+    );
+
+  beforeAll(async () => {
+    await agent(COMPUTER, "machine", null);
+    await q(`update users set name = 'devbox' where id = $1`, [COMPUTER]);
+    await agent(HOOKLESS, "opencode", COMPUTER);
+    await agent(HOSTED, "chatgpt", null);
+    await agent(HOOKED, "claude-code", COMPUTER);
+    await wrote(HOOKLESS, ONE, 100);
+    await wrote(HOOKLESS, TWO, 20);
+    await wrote(HOOKLESS, THEIRS, 5);
+    await wrote(HOSTED, ONE, 5);
+    await wrote(HOOKED, ONE, 5);
+  });
+
+  it("an agent on a computer that wrote lately, with its own sessions only", async () => {
+    const seen = await loadSeenWriting(OWNER, { without: new Set([HOOKED]) });
+    expect(seen).toEqual([
+      {
+        agentUserId: HOOKLESS,
+        harness: "opencode",
+        computer: "devbox",
+        machineUserId: COMPUTER,
+        lastSeenAt: expect.any(String),
+        sessions: [
+          { id: TWO, title: "Second" },
+          { id: ONE, title: "First" },
+        ],
+      },
+    ]);
+  });
+
+  it("a write older than the window is not seen", async () => {
+    const later = new Date(Date.now() + 10 * 60_000);
+    expect(await loadSeenWriting(OWNER, { now: later })).toEqual([]);
   });
 });
 
