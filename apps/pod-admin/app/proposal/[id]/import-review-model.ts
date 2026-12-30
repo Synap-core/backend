@@ -101,6 +101,11 @@ export interface ImportLeftOutItem {
    * filed before passages were kept.
    */
   text: string | null;
+  /**
+   * The item filed for the passage, dropped until someone makes it a record
+   * (`restoreItem`). Null when the pod filed none.
+   */
+  ref: string | null;
 }
 
 /**
@@ -115,7 +120,7 @@ export function readImportLeftOut(
   if (!Array.isArray(raw)) return null;
   const items = raw.flatMap<ImportLeftOutItem>((r) => {
     if (!isRecord(r) || typeof r.unit !== "number") return [];
-    const { title, reason, file, text } = r;
+    const { title, reason, file, text, ref } = r;
     if (
       typeof title !== "string" ||
       typeof reason !== "string" ||
@@ -132,6 +137,7 @@ export function readImportLeftOut(
           typeof text === "string" && text && said(text) !== said(title)
             ? text
             : null,
+        ref: typeof ref === "string" && ref ? ref : null,
       },
     ];
   });

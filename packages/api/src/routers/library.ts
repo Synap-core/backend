@@ -301,12 +301,49 @@ function readerBitFor(ctx: Context, userId: string) {
 
 // ─── Router ─────────────────────────────────────────────────────────────────
 
+/**
+ * The framed view asking `library.add` (frame contract 69: the command bar
+ * keeps a pasted link, `keep_link`), as pod admin's frame host stamps it: an
+ * IDENTITY, never a trust claim (the pattern of `capture.submit`). Only on the
+ * tRPC door: Hub REST keeps `LibraryAddInputSchema` as it was.
+ */
+const LibraryAddViewContextSchema = z.object({
+  viewContext: z
+    .object({
+      viewId: z.string().uuid().optional(),
+      typeKey: z.string().max(200).optional(),
+    })
+    .optional(),
+});
+
+/** Why an untrusted framed view's `keep_link` is refused (frame contract 69). */
+export const UNTRUSTED_VIEW_KEEP_LINK =
+  "This view is not trusted to keep a link for you: keep it from the Library.";
+
 export const libraryRouter = router({
   /** Keep items. `proposed` / staged is success; a refused item names its index. */
   add: personProcedure
-    .input(LibraryAddInputSchema)
-    .mutation(async ({ ctx, input }): Promise<LibraryAddResult> => {
+    .input(LibraryAddInputSchema.and(LibraryAddViewContextSchema))
+    .mutation(async ({ ctx, input: stamped }): Promise<LibraryAddResult> => {
       const userId = requireUserId(ctx.userId);
+      const { viewContext, ...input } = stamped;
+      // An untrusted view writes nothing: refused BEFORE a run is opened or
+      // anything is staged (the same check as `capture.submit`).
+      if (viewContext) {
+        const { resolveViewTrust } =
+          await import("../services/view-trust-service.js");
+        const trust = await resolveViewTrust(
+          viewContext,
+          userId,
+          ctx.workspaceId ?? null
+        );
+        if (!trust.trusted) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: UNTRUSTED_VIEW_KEEP_LINK,
+          });
+        }
+      }
       const result = await addToLibrary({
         userId,
         request: input,

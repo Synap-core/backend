@@ -40,6 +40,10 @@ import {
   type CsvTablePlan,
 } from "../../import/import-adapters.js";
 import type { CsvProfileCatalogEntry } from "../../import/csv-table-refine.js";
+import {
+  fileLeftOutPassages,
+  type LeftOutPassages,
+} from "../../import/left-out-records.js";
 import { resolveIntelligenceService } from "../../utils/intelligence-routing.js";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import {
@@ -237,10 +241,16 @@ export function buildImportGraphProposalData(input: {
    * `restoreItem`. Read by the approval like a reviewer's dispositions.
    */
   dispositions?: Record<string, unknown>;
+  /**
+   * The passages the run left out: each with its text is filed as a dropped
+   * item (`fileLeftOutPassages`). Not part of the dedup key.
+   */
+  leftOut?: LeftOutPassages;
 }): Record<string, unknown> {
   const idempotencyKey = importGraphIdempotencyKey(input);
+  const filed = fileLeftOutPassages(input);
   return {
-    operations: input.operations,
+    operations: filed.operations,
     source: input.source,
     sourceId: input.sourceId,
     // An import files into a project only when its caller named one
@@ -253,7 +263,7 @@ export function buildImportGraphProposalData(input: {
       : {}),
     ...(input.contentRef ? { contentRef: input.contentRef } : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
-    ...(input.quality ? { quality: input.quality } : {}),
+    ...(filed.quality ? { quality: filed.quality } : {}),
     ...(input.homes ? { homes: input.homes } : {}),
     ...(input.corpusMap ? { corpusMap: input.corpusMap } : {}),
     ...(input.identities ? { identities: input.identities } : {}),
@@ -268,8 +278,8 @@ export function buildImportGraphProposalData(input: {
     ...(input.changedBy && Object.keys(input.changedBy).length > 0
       ? { changedBy: input.changedBy }
       : {}),
-    ...(input.dispositions && Object.keys(input.dispositions).length > 0
-      ? { dispositions: input.dispositions }
+    ...(Object.keys(filed.dispositions).length > 0
+      ? { dispositions: filed.dispositions }
       : {}),
   };
 }

@@ -70,6 +70,9 @@ export const RECONCILER_WAIT_ORIGIN = "reconciler";
 /** The `origin` of the Wait on an event's end, while a session is bound to it. */
 export const EVENT_END_WAIT_ORIGIN = "event_end";
 
+/** The `origin` of the Wait on a record's declared date (`record_date`). */
+export const DATE_REACHED_WAIT_ORIGIN = "date_reached";
+
 /**
  * The rollout mode of an open-thing kind: `off` for one declared without a
  * Wait. `coverage` is a seam for tests; production reads {@link WAIT_COVERAGE}.
