@@ -585,16 +585,12 @@ describe("the record card", () => {
     expect(html).not.toContain('data-record-field="profileSlug"');
   });
 
-  it("says in one sentence what approving does, and folds the rest", () => {
+  it("says in one sentence what approving does", () => {
     state.proposal = personCreate(null);
     const html = render();
     const said = html.slice(html.indexOf("data-change-sentence"));
     expect(text(said.slice(0, said.indexOf("</p>")))).toContain(
       "Adds the person “Ada Lovelace”"
-    );
-    // What the card leaves out is listed, after the decision.
-    expect(html.indexOf("data-other-details")).toBeGreaterThan(
-      html.indexOf("data-review-decision")
     );
   });
 

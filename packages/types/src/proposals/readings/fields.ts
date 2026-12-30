@@ -11,7 +11,8 @@
  *   shown     a fact in words, before and after;
  *   other     "other details": a machine field, one with no reader's word, one
  *             that stays the same, and what the pod itself left out of its list
- *             (`bookkeeping`: how the request travels, not what it changes);
+ *             (`bookkeeping`: how the request travels, not what it changes: a
+ *             surface never draws it);
  *   withheld  a secret: that it changes, never its value.
  * A value the pod never stored reads "not recorded", never "empty" (the pod
  * tells them apart: `null` is empty, absent is unknown). A record the pod did
@@ -39,6 +40,8 @@ import {
 import { isSecretFieldValue } from "../../vault/index.js";
 import { ambientCatalogLocale } from "../../i18n/ambient.js";
 import {
+  STATUS_LABELS,
+  hasVocabularyNoun,
   resolveNoun,
   resolveRecordKind,
   resolveStatusLabel,
@@ -122,6 +125,18 @@ const ID_KEY = /^id$|[a-z0-9]Ids?$|_ids?$/;
 /** Which write an envelope asks its door for: an address, not a field. */
 const ADDRESS_KEYS: ReadonlySet<string> = new Set(["op", "operation"]);
 const NAMES_SHOWN = 5;
+/**
+ * Fields the pod leaves out of its list that change something all the same: a
+ * new text, a record given to the whole pod, where a new record is put. Said
+ * among the other details, never taken for how the request travels.
+ */
+const CAN_CHANGE: ReadonlySet<string> = new Set([
+  "content",
+  "global",
+  "projectId",
+  "homeWorkspaceId",
+  "targetWorkspaceId",
+]);
 
 const str = (v: unknown): string | null =>
   typeof v === "string" && v.trim() ? v.trim() : null;
@@ -172,6 +187,29 @@ const said = (text: string, sayable = false): Said => ({ text, sayable });
 /** One word of a list of options, never a sentence somebody wrote. */
 const OPTION = /^[a-z][a-z_-]{0,31}$/i;
 
+/** A machine's token, whole: `share_view`, `cell-instance`, `market.install`. */
+const TOKEN = /^[a-z][a-z0-9]*(?:[._-][a-z][a-z0-9]*)+$/;
+/** A name, a text or an address: its dots and dashes are how it is written. */
+const WRITTEN_KEY =
+  /(name|title|label|text|description|content|body|file|path|url|uri|website|host|domain|email|branch|repo|slug|key|version|tag|tags)$/i;
+
+/**
+ * A machine's token in words, or null when the text is somebody's own. In a
+ * record's own field only `snake_case` is a token: a person writes "x-ray".
+ */
+function tokenWords(path: string, value: string): string | null {
+  const key = lastKey(path);
+  if (WRITTEN_KEY.test(key)) return null;
+  if (/(type|kind)$/i.test(key) && hasVocabularyNoun(value))
+    return resolveNoun(value).one;
+  if (!TOKEN.test(value)) return null;
+  if (path !== key && !/^[a-z0-9_]+$/.test(value)) return null;
+  // The label door keeps a dotted token whole ("Market install").
+  return Object.hasOwn(STATUS_LABELS, value)
+    ? resolveStatusLabel(value)
+    : formatFieldLabel(value);
+}
+
 /** Records named by id: those the pod named, and how many it did not. */
 function namesOf(ids: readonly string[], refs: Refs): Said {
   const t = changeT();
@@ -198,7 +236,8 @@ function dayOrTime(value: string): string {
 }
 
 /** One value in words, or null when it is empty. Never called on a secret. */
-function say(key: string, value: unknown, refs: Refs): Said | null {
+function say(path: string, value: unknown, refs: Refs): Said | null {
+  const key = lastKey(path);
   if (isEmpty(value)) return null;
   const t = changeT();
   if (holdsLeftOut(value)) return said(t("field.leftOut"));
@@ -213,7 +252,11 @@ function say(key: string, value: unknown, refs: Refs): Said | null {
     // With no definition a status is known by its name alone.
     if (key === "status" || kind === "priority")
       return said(resolveStatusLabel(value), OPTION.test(value));
+    const words = tokenWords(path, value);
+    if (words) return said(words);
   }
+  if (Array.isArray(value) && value.every((v) => typeof v === "string"))
+    return said(value.map((v) => tokenWords(path, v) ?? v).join(", "));
   const shape = describeValue(value);
   switch (shape.kind) {
     case "text":
@@ -307,11 +350,13 @@ function split(
       });
       continue;
     }
-    const before = say(key, change.before, opts.refs);
-    const after = say(key, change.after, opts.refs);
-    // The id of the very thing the request is about says nothing new.
+    const before = say(change.path, change.before, opts.refs);
+    const after = say(change.path, change.after, opts.refs);
+    // The id of the very thing the request is about says nothing new, nor does
+    // "not for the whole pod": nearly every record is made so.
     const address =
       ADDRESS_KEYS.has(change.path) ||
+      (change.path === "global" && change.after === false) ||
       (!!opts.targetId && change.after === opts.targetId);
     const machine =
       key !== "profileSlug" &&
@@ -325,7 +370,8 @@ function split(
       after: after?.text ?? null,
       sayable: after?.sayable ?? false,
       movedSince: change.drift === "changed_since",
-      bookkeeping: opts.bookkeeping === true || address,
+      bookkeeping:
+        (opts.bookkeeping === true && !CAN_CHANGE.has(change.path)) || address,
     };
     const says =
       state !== "same" &&
@@ -436,7 +482,7 @@ function operationRecord(
   const id = str(op.entityId) ?? str(op.existingEntityId);
   return {
     shown: own.shown,
-    other: [...own.other, ...rest.other],
+    other: [...own.other, ...rest.shown, ...rest.other],
     withheld: [...own.withheld, ...rest.withheld],
     ref,
     id,
@@ -553,7 +599,7 @@ export function fieldsView(
   });
   return {
     shown: own.shown,
-    other: [...own.other, ...rest.other],
+    other: [...own.other, ...rest.shown, ...rest.other],
     withheld: [...own.withheld, ...rest.withheld],
     records: [],
     unreadable: listed.length - changes.length,

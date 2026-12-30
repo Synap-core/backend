@@ -435,6 +435,49 @@ describe("what is never said", () => {
     expect(view.shown[0]!.after).toBe("2 items");
   });
 
+  it.each([
+    ["resourceKind", "view", "View"],
+    ["visibility", "share_view", "Share view"],
+    ["surface", "cell-instance", "Cell instance"],
+    ["verb", "market.install", "Market install"],
+    ["properties.stage_of_work", "in_review", "In review"],
+    ["scopes", ["read_notes", "Plain words"], "Read notes, Plain words"],
+  ])("a machine's token is put in words: %s", (path, after, words) => {
+    expect(update([{ path, operation: "update", after }]).shown[0]!.after).toBe(
+      words
+    );
+  });
+
+  it.each([
+    ["title", "share_view"],
+    ["properties.shape", "x-ray"],
+    ["properties.website", "acme.example"],
+    ["fileName", "notes.md"],
+    ["properties.note", "a_b is a variable"],
+  ])("what a person wrote is left as it is: %s", (path, after) => {
+    expect(update([{ path, operation: "update", after }]).shown[0]!.after).toBe(
+      after
+    );
+  });
+
+  it("how the request travels is no change; a new text left off the list is", () => {
+    const view = fieldsView(
+      { proposalType: "update", targetId: id(1), review: { changes: [] } },
+      {
+        id: id(1),
+        op: "share_view",
+        resourceType: "view",
+        resourceId: id(7),
+        global: false,
+        content: "New text",
+      }
+    )!;
+    expect(view.other.filter((r) => !r.bookkeeping).map((r) => r.path)).toEqual(
+      ["content"]
+    );
+    expect(groupLines(view)).toEqual(["Content: New text"]);
+  });
+
   it("no list from the pod: no reading made from the raw request", () => {
     expect(fieldsView({ proposalType: "update" }, { title: "X" })).toBeNull();
   });

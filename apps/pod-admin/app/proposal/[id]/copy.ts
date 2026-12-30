@@ -354,7 +354,6 @@ export const en = {
   "record.noDocument": "No document",
   // On the object, a request whose change draws nothing: its rows by name,
   // and its own page, never the verbs over an empty view.
-  "fields.other": "{n, plural, one {# other detail} other {# other details}}",
   "emptyChange.text": "The details can’t be shown here.",
   "emptyChange.fields": "It changes: {fields}",
   "emptyChange.door": "See the request",
@@ -809,8 +808,6 @@ export const fr: Catalog<typeof en> = {
   "record.filedIn": "Rangé dans",
   "record.noSpace": "Aucun espace",
   "record.noDocument": "Aucun document",
-  "fields.other":
-    "{n, plural, one {# autre détail} many {# d’autres détails} other {# autres détails}}",
   "emptyChange.text": "Les détails ne peuvent pas être affichés ici.",
   "emptyChange.fields": "Il modifie : {fields}",
   "emptyChange.door": "Voir la demande",
