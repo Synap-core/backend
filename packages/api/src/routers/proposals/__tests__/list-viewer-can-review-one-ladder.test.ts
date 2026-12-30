@@ -62,6 +62,11 @@ vi.mock("../../../services/proposals/record-gate.js", (importOriginal) =>
     m.openRecordGate(importOriginal)
   )
 );
+// Team roles are not under test here: no role says anything about approving,
+// so the ladder decides (pinned: role-may-approve.pglite.test.ts).
+vi.mock("../../../services/proposals/role-may-approve.js", () => ({
+  roleMayApprove: async () => undefined,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   // The resolvers' `where` clauses are opaque here, so capture the operand the

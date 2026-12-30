@@ -42,6 +42,8 @@ vi.mock("@synap/database", (importOriginal) =>
     sql: sqlMock,
     resolveDefaultIntelligenceEndpoint: resolveEndpointMock,
     readPodEmbeddingModel: async () => podEmbeddingModel.value,
+    // No role of the pod hides a field here (pinned: hidden-fields tests).
+    fieldsHiddenByAnyRole: async () => new Set<string>(),
     // Like the real reader: the stored text, turned to prose by the caller's
     // `markdownText` (the fixtures here are markdown bodies).
     loadDocumentBodyTexts: vi.fn(

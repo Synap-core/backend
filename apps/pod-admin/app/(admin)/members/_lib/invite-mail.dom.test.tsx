@@ -21,6 +21,8 @@ vi.mock("../../../../lib/trpc", () => {
       useUtils: () => ({
         workspaces: { ownerChange: idle, listInvites: idle },
       }),
+      // The invite's role picker (the one table, 0597): no roles listed here.
+      grantRoles: { list: query([]) },
       workspaces: {
         adminListAll: query([]),
         podInviteSpaces: query([{ name: "Research" }]),

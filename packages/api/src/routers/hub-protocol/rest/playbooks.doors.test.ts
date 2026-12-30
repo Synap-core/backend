@@ -30,6 +30,13 @@ vi.mock("../../../utils/role-interaction.js", async (importOriginal) => ({
   assertRoleMayPostToChannel: async () => undefined,
   assertRoleMayAnswerSession: async () => undefined,
 }));
+// A person's team role (write acts) is not under test here either: the check
+// is pinned in team-role-writes.real-gate.pglite.test.ts.
+vi.mock("../../../utils/team-role-write-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertTeamRoleMayWrite: async () => undefined,
+  teamRoleWriteDenial: async () => null,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   const chain = {

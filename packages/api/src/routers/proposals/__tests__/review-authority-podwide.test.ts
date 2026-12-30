@@ -49,6 +49,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// Team roles are not under test here: no role says anything about approving,
+// so the ladder decides (pinned: role-may-approve.pglite.test.ts).
+vi.mock("../../../services/proposals/role-may-approve.js", () => ({
+  roleMayApprove: async () => undefined,
+}));
+
 vi.mock("../../../utils/workspace-role.js", () => ({
   isPodAdmin: async () => podAdmin,
 }));
