@@ -13,6 +13,7 @@ import {
   documentVersions,
   eq,
 } from "@synap/database";
+import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import {
   renderPage,
@@ -25,10 +26,26 @@ import { auditLog } from "../../utils/audit-log.js";
 import type { DocumentRow } from "../../utils/document-edit-access.js";
 import { isPageEdited, readMadeFrom } from "./make-page.js";
 
-/** What a document's structure is, with the revision it stands at; null when it has none. */
-export async function readStructure(
-  documentId: string
-): Promise<{ structure: unknown; revision: number } | null> {
+const logger = createLogger({ module: "page-structure" });
+
+/** What tells one structure from another: a deck says "slides", a page "page". */
+export type StructureKind = "slides" | "page";
+
+/**
+ * What a document's structure is, as the reader of its kind gives it back,
+ * with the revision it stands at; null when it has none. `unreadable`: it is
+ * another kind's, or no reader of this pod knows it. The document still reads
+ * as a page, and nothing is written over it.
+ */
+export async function readStructure<T>(
+  documentId: string,
+  kind: StructureKind,
+  reader: (raw: unknown) => { value: T } | { problem: string }
+): Promise<
+  | { state: "read"; value: T; revision: number }
+  | { state: "unreadable"; revision: number }
+  | null
+> {
   const [row] = await db
     .select({
       structure: documents.structure,
@@ -36,9 +53,18 @@ export async function readStructure(
     })
     .from(documents)
     .where(eq(documents.id, documentId));
-  return row?.structure
-    ? { structure: row.structure, revision: row.revision }
-    : null;
+  if (!row?.structure) return null;
+  const { structure, revision } = row;
+  const read =
+    structure.kind === kind
+      ? reader(structure)
+      : { problem: `It is a ${String(structure.kind)}, not a ${kind}.` };
+  if ("value" in read) return { state: "read", value: read.value, revision };
+  logger.error(
+    { documentId, kind, problem: read.problem },
+    "A document's structure cannot be read; it opens as a page"
+  );
+  return { state: "unreadable", revision };
 }
 
 /** A page's own style, which says how it looks beyond its words. */

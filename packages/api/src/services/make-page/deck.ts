@@ -48,14 +48,15 @@ export type DeckRead =
 export async function readDeckOf(page: DocumentRow): Promise<DeckRead> {
   if (!isDeckPage(page)) return { state: "not_slides" };
   const revision = page.contentRevision;
-  const saved = await readStructure(page.id);
-  if (saved) {
-    const read = readDeck(saved.structure);
-    // Its own revision, not the page's as it was read a moment before.
-    if (read.ok)
-      return { state: "ready", deck: read.deck, revision: saved.revision };
-    throw new Error(`The deck of ${page.id} cannot be read: ${read.problem}`);
-  }
+  const saved = await readStructure(page.id, "slides", (raw) => {
+    const read = readDeck(raw);
+    return read.ok ? { value: read.deck } : read;
+  });
+  // Its own revision, not the page's as it was read a moment before.
+  if (saved)
+    return saved.state === "read"
+      ? { state: "ready", deck: saved.value, revision: saved.revision }
+      : { state: "page_changed", revision: saved.revision };
   const body = await readMadeBody(page);
   const deck = body && deckFromMade(body);
   if (!deck) return { state: "page_changed", revision };

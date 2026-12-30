@@ -90,7 +90,7 @@ export class DocumentRevisionConflictError extends Error {
 
 /** Why a body written from a structure takes no words on its own. */
 export const STRUCTURE_WRITES_BODY =
-  "This page is edited by hand: its HTML is written from what the person placed, so it cannot be changed on its own. Edit the page or its slides, or restore a version from before.";
+  "This page is arranged by hand, so its words cannot be changed from here. Open it and press Edit, or go back to an earlier version.";
 
 export class DocumentWriteTargetError extends Error {
   readonly statusCode: number;

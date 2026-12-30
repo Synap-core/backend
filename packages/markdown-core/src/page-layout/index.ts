@@ -5,6 +5,7 @@
 export * from "./model.js";
 export * from "./ops.js";
 export * from "./render.js";
+export { cleanPicture } from "./picture.js";
 export { pageFromMade } from "./from-made.js";
 export * from "../structure/text.js";
 export { safeHref } from "../made-page/escape.js";

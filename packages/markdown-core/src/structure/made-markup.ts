@@ -108,14 +108,16 @@ export const isTag = (node: Node | undefined): node is Tag =>
 // Words
 // ---------------------------------------------------------------------------
 
-const MARKS: Record<string, TextMark> = {
-  strong: "bold",
-  em: "italic",
-  u: "underline",
-  del: "strike",
-  mark: "highlight",
-  code: "code",
-};
+const MARKS = new Map<string, TextMark>(
+  Object.entries({
+    strong: "bold",
+    em: "italic",
+    u: "underline",
+    del: "strike",
+    mark: "highlight",
+    code: "code",
+  } as const)
+);
 
 /** A break in the page's source, and the space around it, shows as one space. */
 function unbroken(text: string): string {
@@ -142,12 +144,12 @@ export function runs(
     if (node.tag === "br") return [{ text: "\n", ...marks }];
     if (node.tag === "a")
       return runs(node.children, { ...marks, href: node.attrs.href ?? "" });
-    const mark = MARKS[node.tag];
+    const mark = MARKS.get(node.tag);
     return mark ? runs(node.children, { ...marks, [mark]: true }) : notOurs();
   });
 }
 
-const INLINE = new Set([...Object.keys(MARKS), "a", "br"]);
+const INLINE = new Set([...MARKS.keys(), "a", "br"]);
 const isInline = (node: Node) => !isTag(node) || INLINE.has(node.tag);
 
 /** What a body holds, in order. A `rule` is a line across it. */

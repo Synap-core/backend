@@ -1428,7 +1428,8 @@ describe("Share, on the page", () => {
   const who = () => panel().querySelector("[data-share-who]")!;
   const openPageShare = async (
     recipe = defaultRecipe("page"),
-    paper: PageSettings | null = null
+    paper: PageSettings | null = null,
+    views?: string[]
   ) => {
     mount(
       <WithShare documentId={PAGE} madePage>
@@ -1439,6 +1440,7 @@ describe("Share, on the page", () => {
               share={share}
               pageId={PAGE}
               sourceId={DOC}
+              views={views}
               recipe={recipe}
               paper={paper}
               workspaceId={SPACE}
@@ -1459,6 +1461,15 @@ describe("Share, on the page", () => {
     expect(h.asked.at(-1)).toBe(PAGE);
     expect(who().textContent).toContain("People in Menteo");
     expect(h.published).toEqual([]);
+  });
+
+  it("says which titles a reader sees of the page's Synap views, and nothing without any", async () => {
+    await openPageShare();
+    expect(panel().querySelector("[data-shown-views]")).toBeNull();
+    await openPageShare(undefined, null, ["Bookings", "Staff"]);
+    expect(panel().querySelector("[data-shown-views]")!.textContent).toContain(
+      "titles only: Bookings, Staff"
+    );
   });
 
   it("everything the panel's Share step did: link, one person, end date, public copy, PDF and the other files", async () => {

@@ -559,6 +559,7 @@ export function newBlock(what: NewBlock, id: string): PageBlock {
         kind: "view",
         viewId: what.viewId,
         name: what.name,
+        caption: "",
         height: 360,
       };
   }

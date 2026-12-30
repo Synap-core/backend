@@ -522,6 +522,20 @@ export {
   type SessionOpenAsk,
   type SessionOpenAsksAnswer,
 } from "./session-open-asks.js";
+export {
+  DOCUMENT_THREADS_REPLIES_MAX,
+  documentThreadsAnswer,
+  documentThreadsAuthorIds,
+  type DocumentThread,
+  type DocumentThreadAnchor,
+  type DocumentThreadAsk,
+  type DocumentThreadAuthor,
+  type DocumentThreadReply,
+  type DocumentThreadsAnswer,
+  type DocumentThreadsListingRow,
+  type DocumentThreadsMessageRow,
+  type DocumentThreadsThreadRow,
+} from "./document-threads.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   ROOM_SURFACE_CHANNEL_READS,
@@ -970,6 +984,7 @@ export {
   CHAT_SLASHABLE_SCHEMA_MAX_CHARS,
   CHAT_SLASHABLE_SOURCES,
   FILE_IMAGE_FRAME_ANSWER_MAX_CHARS,
+  FILE_IMAGE_FRAME_LARGE_MAX_BYTES,
   FILE_IMAGE_FRAME_MAX_BYTES,
   FILE_IMAGE_FRAME_MIME_TYPES,
   chatSlashablesAnswer,

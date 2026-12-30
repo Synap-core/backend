@@ -498,6 +498,8 @@ describe("the read allowlist", () => {
         "lifecycle.moving",
         "lens.page",
         "documents.get",
+        // Frame contract 68.
+        "comments.threads",
         "flow.of",
         "sessions.get",
         "sessions.ask",
@@ -574,7 +576,7 @@ describe("the read allowlist", () => {
         "slides.get",
         // Frame contract 67: the picture of an HTML page.
         "documents.picture",
-        // Frame contract 68: a page edited by hand.
+        // Frame contract 69: a page edited by hand.
         "pageLayout.get",
       ].sort()
     );

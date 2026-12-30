@@ -9,9 +9,12 @@
  */
 
 import {
+  blocksOf,
+  cleanPicture,
   pageFromMade,
   readPage,
   renderLayout,
+  updateBlocks,
   type PageLayout,
 } from "@synap-core/markdown-core/page-layout";
 import type { DocumentRow } from "../../utils/document-edit-access.js";
@@ -42,14 +45,15 @@ export async function readPageLayoutOf(
 ): Promise<PageLayoutRead> {
   if (!isLayoutPage(page)) return { state: "not_a_page" };
   const revision = page.contentRevision;
-  const saved = await readStructure(page.id);
-  if (saved) {
-    const read = readPage(saved.structure);
-    // Its own revision, not the page's as it was read a moment before.
-    if (read.ok)
-      return { state: "ready", page: read.page, revision: saved.revision };
-    throw new Error(`The layout of ${page.id} cannot be read: ${read.problem}`);
-  }
+  const saved = await readStructure(page.id, "page", (raw) => {
+    const read = readPage(raw);
+    return read.ok ? { value: read.page } : read;
+  });
+  // Its own revision, not the page's as it was read a moment before.
+  if (saved)
+    return saved.state === "read"
+      ? { state: "ready", page: saved.value, revision: saved.revision }
+      : { state: "page_changed", revision: saved.revision };
   const body = await readMadeBody(page);
   const layout = body && pageFromMade(body);
   if (!layout) return { state: "page_changed", revision };
@@ -58,6 +62,24 @@ export async function readPageLayoutOf(
   return read.ok
     ? { state: "ready", page: read.page, revision }
     : { state: "too_large", revision };
+}
+
+/** Every picture with nothing in it but the picture; one that is not what it says is refused. */
+function withCleanPictures(page: PageLayout): PageLayout {
+  const pictures = blocksOf(page).filter((b) => b.kind === "picture" && b.src);
+  return updateBlocks(
+    page,
+    pictures.map((b) => b.id),
+    (b) => {
+      if (b.kind !== "picture") return b;
+      const src = cleanPicture(b.src);
+      if (src === null)
+        throw new StructureRefusedError(
+          "A picture on this page is not a PNG, JPEG or WebP picture. Replace it."
+        );
+      return src === b.src ? b : { ...b, src };
+    }
+  );
 }
 
 export async function savePageLayout(input: {
@@ -70,8 +92,12 @@ export async function savePageLayout(input: {
   const { layout, ...rest } = input;
   const read = readPage(layout);
   if (!read.ok) throw new StructureRefusedError(read.problem);
-  // The page is named by the document, never by what the editor sent.
-  const page: PageLayout = { ...read.page, title: input.page.title };
+  // The page is named by the document, never by what the editor sent. Its
+  // pictures are cleaned again: a caller may be no editor of ours.
+  const page: PageLayout = withCleanPictures({
+    ...read.page,
+    title: input.page.title,
+  });
   return saveStructure({
     ...rest,
     structure: page,

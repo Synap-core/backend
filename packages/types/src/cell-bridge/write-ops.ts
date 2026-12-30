@@ -112,7 +112,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
     baseRevision: "posint!",
     deck: "structure!",
   },
-  // A PAGE edited by hand, saved whole (frame contract 68; `pageLayout.get`
+  // A PAGE edited by hand, saved whole (frame contract 69; `pageLayout.get`
   // reads it): a deck's own rules, for its sections, columns and blocks.
   save_page: {
     documentId: "uuid!",

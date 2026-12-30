@@ -64,6 +64,7 @@ import { cellBridgeErrorCode } from "./error-codes.js";
 import { CELL_FRAME_MAX_BYTES } from "./frame-size.js";
 import { GRAPH_SKELETON_ANSWER_MAX_CHARS } from "./graph-skeleton.js";
 import { FILE_IMAGE_FRAME_ANSWER_MAX_CHARS } from "./room-doors.js";
+import { CELL_BRIDGE_MAX_STRUCTURE_CHARS } from "./write-ops.js";
 import {
   cellFrameReviewRead,
   type CellFrameReview,
@@ -146,6 +147,7 @@ export async function cellBridgeContextAnswer(
 
 /** The largest answer handed to a page: 1 M characters of JSON. */
 export const CELL_BRIDGE_MAX_ANSWER_CHARS = 1_000_000;
+const STRUCTURE_ANSWER_MAX_CHARS = CELL_BRIDGE_MAX_STRUCTURE_CHARS + 64 * 1024;
 /** The answer cap of `documents.get`: the largest page, escaped, and its fields. */
 const DOCUMENT_ANSWER_MAX_CHARS = CELL_FRAME_MAX_BYTES * 2 + 64 * 1024;
 /**
@@ -162,6 +164,9 @@ export const CELL_BRIDGE_ANSWER_MAX_CHARS_BY_OP: Readonly<
 > = {
   "graph.skeleton": GRAPH_SKELETON_ANSWER_MAX_CHARS,
   "files.image": FILE_IMAGE_FRAME_ANSWER_MAX_CHARS,
+  // As large as they may be saved (`structure!`), and what is said around them.
+  "slides.get": STRUCTURE_ANSWER_MAX_CHARS,
+  "pageLayout.get": STRUCTURE_ANSWER_MAX_CHARS,
   "documents.get": DOCUMENT_ANSWER_MAX_CHARS,
 };
 

@@ -550,14 +550,23 @@
  *      with why (`page-picture.ts`), on the document's own read floor. A
  *      bundle that reads it needs 67; a pod on 66 refuses it, so it holds
  *      the bundle.
- *  68  a page edited by hand, as slides are: the read `pageLayout.get`
+ *  68  `comments.threads`: the comment threads of the document the frame is
+ *      drawn for, lean (`document-threads.ts`; `state`: open or resolved),
+ *      each with its place, author, replies and the question it asks. The
+ *      document is the surface's, never a param: an html page's own id, or
+ *      the document the host draws a cell for (the door's `documentId`,
+ *      stamped by the host as the one whose room it relays). Read only by
+ *      Synap's own cells. A bundle that reads it needs 68; a pod on 67
+ *      refuses it, so it holds the bundle.
+ *  69  a page edited by hand, as slides are: the read `pageLayout.get`
  *      (`documentId`: its sections, columns and blocks, and the revision to
  *      save against, for who may edit it; Synap-only) and the person-gesture
  *      write `save_page` (`documentId`, `baseRevision`, `page`), sent only
  *      for the document the frame was opened on, answered `{ revision }`, or
  *      denied with `data.result: "conflict"` when the page changed since. A
  *      bundle's `defaults.page` names the cell a page opens in. A bundle that
- *      declares `save_page` needs 68: an older pod refuses the op and the
- *      default, so it holds the bundle.
+ *      declares `save_page` needs 69: an older pod refuses the op and the
+ *      default, so it holds the bundle. And `files.image` takes `large`: a
+ *      picture up to 10 MB, for a frame that makes it smaller itself.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 68;
+export const CELL_BRIDGE_CONTRACT_VERSION = 69;

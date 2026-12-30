@@ -141,11 +141,18 @@ export interface CardBlock extends Block {
   align: TextAlign;
   href: string;
 }
-/** A view of the pod: live where it is edited, its name and a door on the page. */
+/**
+ * A view of the pod: live where it is edited, its title alone on the page
+ * (`../made-page/shown-views.ts`). A copy of its rows is not kept here: it
+ * belongs to the share that sent it, and finds its place by the block's id.
+ */
 export interface ViewBlock extends Block {
   kind: "view";
   viewId: string;
+  /** The view's own name, for the person who edits. */
   name: string;
+  /** What readers see instead of its name; empty = its name. */
+  caption: string;
   height: number;
 }
 
@@ -249,7 +256,7 @@ const FIELDS: Record<BlockKind, readonly string[]> = {
   divider: ["look", "weight"],
   quote: ["lines", "by", "look", "align", "size", "source"],
   card: ["title", "lines", "look", "align", "href"],
-  view: ["viewId", "name", "height"],
+  view: ["viewId", "name", "caption", "height"],
 };
 export const BLOCK_KINDS = Object.keys(FIELDS) as BlockKind[];
 
@@ -355,6 +362,7 @@ function readBlock(raw: unknown, taken: Set<string>): PageBlock {
             ? b.viewId.toLowerCase()
             : fail("A view has no usable id."),
         name: words(b.name, "A view's name", 500),
+        caption: words(b.caption, "A view's title", 500),
         height: number(b.height, "A view's height", 120, 2_000),
       };
   }
@@ -462,6 +470,10 @@ export const blocksIn = (section: PageSection): PageBlock[] =>
 export const blocksOf = (page: Pick<PageLayout, "sections">): PageBlock[] =>
   page.sections.flatMap(blocksIn);
 
+/** What readers see of a view. */
+export const viewTitle = (b: Pick<ViewBlock, "name" | "caption">): string =>
+  b.caption.trim() || b.name;
+
 /** A block's own words, to call it by; empty when it has none. */
 export function blockName(b: PageBlock): string {
   const said = (() => {
@@ -478,7 +490,7 @@ export function blockName(b: PageBlock): string {
       case "card":
         return b.title;
       case "view":
-        return b.name;
+        return viewTitle(b);
       case "divider":
         return "";
     }

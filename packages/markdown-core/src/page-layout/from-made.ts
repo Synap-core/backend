@@ -50,17 +50,19 @@ import {
   type TextSource,
 } from "../structure/text.js";
 
-const CLASSES: Readonly<Record<string, readonly string[]>> = {
-  header: ["cover", "memo"],
-  p: ["eyebrow", "byline"],
-  nav: ["contents"],
-  section: ["part", "opening"],
-  div: ["columns"],
-};
+const CLASSES = new Map<string, readonly string[]>(
+  Object.entries({
+    header: ["cover", "memo"],
+    p: ["eyebrow", "byline"],
+    nav: ["contents"],
+    section: ["part", "opening"],
+    div: ["columns"],
+  })
+);
 const ours: Ours = (tag, name, value) => {
   switch (name) {
     case "class":
-      return CLASSES[tag]?.includes(value) || oursInWords(tag, name, value);
+      return CLASSES.get(tag)?.includes(value) || oursInWords(tag, name, value);
     case "data-block-id":
       return tag === "section" && SECTION_ID.test(value);
     case "id":

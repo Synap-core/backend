@@ -98,6 +98,14 @@ export const CELL_BRIDGE_READ_OPS = {
   "lifecycle.home": [],
   "lifecycle.moving": ["limit"],
   "documents.get": ["documentId", "format"],
+  // The comment threads of THE document the frame is drawn for (frame
+  // contract 68, `document-threads.ts`): the viewer's own `comments.list`,
+  // LEAN (`documentThreadsAnswer`): each thread's place, author, text,
+  // replies and the question it asks. The document is the surface's (an html
+  // page's own id, or the one the host draws a cell for), never a param: a
+  // frame does not read another object's comments. `state`: `open` (the
+  // default) or `resolved`.
+  "comments.threads": ["state"],
   // A lens page, WHOLE (`signals.list({ lens: "page" })`, the read every lens
   // host makes): a space package's overview. The page may only bound
   // Happened (`since`, an ISO instant); the host stamps the space and project.
@@ -430,7 +438,9 @@ export const CELL_BRIDGE_READ_OPS = {
   "chat.proposals": ["channelId", "status", "limit"],
   "chat.slashables": ["limit"],
   "users.me": [],
-  "files.image": ["id"],
+  // `large` (frame contract 69): one up to `FILE_IMAGE_FRAME_LARGE_MAX_BYTES`,
+  // for a frame that makes it smaller itself.
+  "files.image": ["id", "large"],
   // What a session's room made (`focusSessions.outputs`: its deliverables
   // and their outcomes, on the viewer's floor of the session) and who may
   // join a room (`chat.listRoomMemberCandidates`: the room's space members
@@ -472,7 +482,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // on the document's own read floor. `theme`: `light` or `dark`, the
   // reader's mode (absent: dark, the console's default).
   "documents.picture": ["documentId", "theme"],
-  // A page a person edits by hand (frame contract 68; `documents.pageLayout`):
+  // A page a person edits by hand (frame contract 69; `documents.pageLayout`):
   // `{ state: "ready", page, revision }`, or why it only reads. Answered to
   // who may EDIT the document alone. `revision` goes back in `save_page`.
   "pageLayout.get": ["documentId"],
@@ -611,7 +621,10 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     "sessions.openAsks",
     // Frame contract 66: a deck's structure and its notes, for the editor.
     "slides.get",
-    // Frame contract 68: a page's structure, for the editor.
+    // Frame contract 68: what was said about a document is the person's
+    // conversation, read only by Synap's own document page.
+    "comments.threads",
+    // Frame contract 69: a page's structure, for the editor.
     "pageLayout.get",
   ]);
 
@@ -842,6 +855,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "entities.get": "unaffected",
   "profiles.list": "unaffected",
   "documents.get": "unaffected",
+  // One document's threads, by the surface's document (frame contract 68).
+  "comments.threads": "unaffected",
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).
   "sessions.ask": "unaffected",

@@ -2,6 +2,7 @@
  * The typed writes a module frame may ask for (`write-ops.ts`): the table,
  * the payload check, and who may write at all.
  */
+import { cellBridgeAnswerCap } from "./host.js";
 import { describe, expect, it } from "vitest";
 import {
   CELL_BRIDGE_ACT_OP,
@@ -45,13 +46,13 @@ describe("the write table", () => {
         "run_command",
         // Frame contract 50: a file attached in a room.
         "attach_file",
-        // Frame contract 66: a deck edited by hand; 68: a page.
+        // Frame contract 66: a deck edited by hand; 69: a page.
         "save_slides",
         "save_page",
       ].sort()
     );
     // The person-gesture ops: the block action and, from frame contract 50,
-    // a room's attachment, from 66 a deck's save, from 68 a page's.
+    // a room's attachment, from 66 a deck's save, from 69 a page's.
     expect([...CELL_BRIDGE_PERSON_WRITE_OPS]).toEqual([
       CELL_BRIDGE_ACT_OP,
       "attach_file",
@@ -560,7 +561,7 @@ describe("a deck's save (save_slides, frame contract 66)", () => {
     ).toMatchObject({ ok: false, error: expect.stringContaining("nested") });
   });
 
-  it("a page is saved under the same rules (save_page, frame contract 68)", () => {
+  it("a page is saved under the same rules (save_page, frame contract 69)", () => {
     const page = { words: "x".repeat(CELL_BRIDGE_MAX_PROPERTIES_CHARS * 2) };
     const base = { documentId: ID, baseRevision: 3 };
     expect(
@@ -570,5 +571,26 @@ describe("a deck's save (save_slides, frame contract 66)", () => {
       expect(
         pickBridgeWritePayload("save_page", { ...base, page: bad }).ok
       ).toBe(false);
+  });
+});
+
+describe("what may be saved can be read again", () => {
+  it("a page or a deck as large as a save takes is answered whole", () => {
+    const largest = { words: "" };
+    largest.words = "x".repeat(
+      CELL_BRIDGE_MAX_STRUCTURE_CHARS - JSON.stringify(largest).length
+    );
+    expect(
+      pickBridgeWritePayload("save_page", {
+        documentId: ID,
+        baseRevision: 1,
+        page: largest,
+      }).ok
+    ).toBe(true);
+    const answer = { state: "ready", page: largest, revision: 123_456_789 };
+    for (const op of ["pageLayout.get", "slides.get"] as const)
+      expect(cellBridgeAnswerCap(op)).toBeGreaterThan(
+        JSON.stringify(answer).length
+      );
   });
 });

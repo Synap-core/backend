@@ -99,9 +99,11 @@ import {
   type Deck,
 } from "@synap-core/markdown-core/slides";
 import {
+  addBlock,
   blocksOf,
   moveBlock,
   setWords,
+  updateBlocks,
   type PageLayout,
 } from "@synap-core/markdown-core/page-layout";
 import { defaultRecipe } from "@synap-core/markdown-core/made-page";
@@ -675,6 +677,78 @@ describe("documents.pageLayout and documents.savePageLayout", () => {
     await expect(
       caller().savePageLayout({ documentId: pageId, baseRevision: 2, page })
     ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("what another kind of editor left there opens as a page, never a failure asked again and again", async () => {
+    const made = await makePage();
+    const slides = await makeSlides();
+    const put = (id: string, structure: unknown) =>
+      q(`update documents set structure = $2::jsonb where id = $1`, [
+        id,
+        JSON.stringify(structure),
+      ]);
+    for (const wrong of [slides.deck, { kind: "page", version: 9 }, {}]) {
+      await put(made.pageId, wrong);
+      expect(await caller().pageLayout({ documentId: made.pageId })).toEqual({
+        state: "page_changed",
+        revision: 1,
+      });
+      await expect(
+        caller().savePageLayout({
+          documentId: made.pageId,
+          baseRevision: 1,
+          page: made.page,
+        })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect((await row(made.pageId)).structure).toEqual(wrong);
+    }
+    await put(slides.pageId, made.page);
+    expect(await caller().slides({ documentId: slides.pageId })).toEqual({
+      state: "page_changed",
+      revision: 1,
+    });
+  });
+
+  it("keeps a picture without where it was taken, and refuses what is no picture", async () => {
+    const { pageId, page, revision } = await makePage();
+    const chunk = (name: string, body: string) => {
+      const size = Buffer.alloc(4);
+      size.writeUInt32BE(body.length);
+      return Buffer.concat([size, Buffer.from(name + body), Buffer.alloc(4)]);
+    };
+    const png = (...chunks: Buffer[]) =>
+      `data:image/png;base64,${Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        ...chunks,
+      ]).toString("base64")}`;
+    const drawn = [chunk("IDAT", "drawn"), chunk("IEND", "")];
+    const save = (src: string, baseRevision: number) => {
+      const added = addBlock(
+        page,
+        { kind: "picture" },
+        { at: "section", id: page.sections[0]!.id, end: "end" }
+      )!;
+      return caller().savePageLayout({
+        documentId: pageId,
+        baseRevision,
+        page: updateBlocks(added.page, [added.id], (b) =>
+          b.kind === "picture" ? { ...b, src } : b
+        ),
+      });
+    };
+    await save(
+      png(chunk("IHDR", "size"), chunk("eXIf", "GPS 48.8 2.2"), ...drawn),
+      revision
+    );
+    const clean = png(chunk("IHDR", "size"), ...drawn);
+    expect(JSON.stringify((await row(pageId)).structure)).toContain(clean);
+    const body = await html(pageId);
+    expect(body).toContain(clean);
+    const fake = `data:image/png;base64,${Buffer.from("<svg onload=x>").toString("base64")}`;
+    await expect(save(fake, revision + 1)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(await html(pageId)).toBe(body);
   });
 
   it("refuses an agent and who may only read, at both doors", async () => {

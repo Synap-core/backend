@@ -40,6 +40,7 @@ export function MadePageShare({
   share,
   pageId,
   sourceId,
+  views = [],
   recipe,
   paper,
   workspaceId,
@@ -49,6 +50,8 @@ export function MadePageShare({
   pageId: string;
   /** The document it was made from. */
   sourceId: string;
+  /** The titles of the Synap views on it: all a reader sees of them. */
+  views?: readonly string[];
   recipe: PageRecipe;
   /** The paper to offer first for its PDF; null for the usual one. */
   paper: PageSettings | null;
@@ -120,6 +123,13 @@ export function MadePageShare({
             workspaceId={workspaceId}
             spaceName={spaceName}
           />
+          {views.length > 0 && (
+            <p className="type-meta text-foreground/65" data-shown-views="">
+              {t(views.length === 1 ? "share.views.one" : "share.views.many", {
+                names: views.join(", "),
+              })}
+            </p>
+          )}
           <ShareSections
             link={currentShareLink(`/open/document/${pageId}`)}
             audience="page"

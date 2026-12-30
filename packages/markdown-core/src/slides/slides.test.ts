@@ -427,6 +427,8 @@ describe("deckFromMade", () => {
       changed('<div class="stage">', '<div class="stage"><img src="x">')
     ).toBeNull();
     expect(changed("</section>", "")).toBeNull();
+    // A tag named as something every object has is a tag nobody knows.
+    expect(changed("<p>", "<p><constructor>x</constructor>")).toBeNull();
     expect(
       deckFromMade({ ...input, recipe: defaultRecipe("page") })
     ).toBeNull();

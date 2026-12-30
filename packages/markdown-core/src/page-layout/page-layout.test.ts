@@ -8,6 +8,7 @@ import {
   defaultRecipe,
   renderPage,
   type PageRecipe,
+  shownViews,
 } from "../made-page/index.js";
 import {
   MAX_BLOCKS,
@@ -16,6 +17,7 @@ import {
   addSection,
   blocksOf,
   canDrop,
+  cleanPicture,
   duplicateBlock,
   duplicateSection,
   evenColumns,
@@ -411,6 +413,27 @@ describe("renderLayout", () => {
     expect(html).not.toContain(' id="synap"');
   });
 
+  it("a view shows its title and a place to fill, never its id nor a way in", () => {
+    const view = newBlock(
+      {
+        kind: "view",
+        viewId: "11111111-2222-4333-8444-555555555555",
+        name: 'Salaries "2027" & <b>',
+      },
+      "v"
+    );
+    const said = (caption: string) =>
+      renderLayout(page([[[{ ...view, caption } as PageBlock]]]));
+    const html = said("");
+    expect(shownViews(html)).toEqual(['Salaries "2027" & <b>']);
+    expect(html).toContain('data-view-slot="v"');
+    expect(html).not.toMatch(/11111111|\/open\//);
+    // Its own title, when the person gave one, and its name nowhere.
+    expect(shownViews(said("Opening hours"))).toEqual(["Opening hours"]);
+    expect(said("Opening hours")).not.toContain("Salaries");
+    expect(shownViews(renderLayout(page([[[text("a")]]])))).toEqual([]);
+  });
+
   it("leaves out what was never filled in", () => {
     const html = renderLayout(
       page([
@@ -566,6 +589,14 @@ describe("pageFromMade", () => {
     expect(changed("</main>", "</main><p>after</p>")).toBeNull();
     expect(changed("</section>", "")).toBeNull();
     expect(changed('class="part"', 'class="mine"')).toBeNull();
+    // A tag named as something every object has is a tag nobody knows.
+    for (const tag of ["constructor", "toString"]) {
+      const words = `<p>x<${tag.toLowerCase()} class="a">y</${tag.toLowerCase()}></p>`;
+      expect(changed("</main>", `${words}</main>`)).toBeNull();
+      expect(
+        changed("<p>", `<p><${tag.toLowerCase()}>y</${tag.toLowerCase()}>`)
+      ).toBeNull();
+    }
     expect(
       pageFromMade({ ...input, recipe: defaultRecipe("slides") })
     ).toBeNull();
@@ -616,5 +647,114 @@ describe("pageFromMade", () => {
       false
     );
     expect(performance.now() - started).toBeLessThan(500);
+  });
+});
+
+describe("cleanPicture", () => {
+  const bytes = (...parts: (string | number[])[]) =>
+    parts.flatMap((p) =>
+      typeof p === "string" ? [...p].map((c) => c.charCodeAt(0)) : p
+    );
+  const url = (type: string, b: number[]) =>
+    `data:image/${type};base64,${btoa(String.fromCharCode(...b))}`;
+  const u32 = (n: number) => [
+    n >>> 24,
+    (n >> 16) & 255,
+    (n >> 8) & 255,
+    n & 255,
+  ];
+  const le32 = (n: number) => u32(n).reverse();
+  const WHERE = "GPS 48.8584 2.2945";
+
+  const chunk = (name: string, body: string) =>
+    bytes(u32(body.length), name, body, [0, 0, 0, 0]);
+  const png = (...chunks: number[][]) =>
+    bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], ...chunks);
+  const segment = (marker: number, body: string) =>
+    bytes(
+      [0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255],
+      body
+    );
+  const scan = [...segment(0xda, "scan"), 1, 2, 0xff, 0, 3, 0xff, 0xd0, 4];
+  const jpeg = (...parts: number[][]) =>
+    bytes([0xff, 0xd8], ...parts, [0xff, 0xd9]);
+  const part = (name: string, body: string) =>
+    bytes(name, le32(body.length), body, body.length % 2 ? [0] : []);
+  const webp = (...parts: number[][]) => {
+    const inside = bytes("WEBP", ...parts);
+    return bytes("RIFF", le32(inside.length), inside);
+  };
+  const flags = (n: number) => String.fromCharCode(n) + "\0".repeat(9);
+
+  const kept = [
+    [
+      "png",
+      png(chunk("IHDR", "size"), chunk("IDAT", "drawn"), chunk("IEND", "")),
+      png(
+        chunk("IHDR", "size"),
+        chunk("eXIf", WHERE),
+        chunk("iTXt", WHERE),
+        chunk("IDAT", "drawn"),
+        chunk("IEND", "")
+      ),
+    ],
+    [
+      "jpeg",
+      jpeg(segment(0xe0, "JFIF"), segment(0xdb, "table"), scan),
+      jpeg(
+        segment(0xe0, "JFIF"),
+        segment(0xe1, `Exif ${WHERE}`),
+        segment(0xdb, "table"),
+        segment(0xfe, WHERE),
+        scan,
+        segment(0xed, WHERE)
+      ),
+    ],
+    [
+      "webp",
+      webp(part("VP8X", flags(0x10)), part("VP8 ", "drawn")),
+      webp(
+        part("VP8X", flags(0x1c)),
+        part("VP8 ", "drawn"),
+        part("EXIF", WHERE),
+        part("XMP ", WHERE)
+      ),
+    ],
+  ] as const;
+
+  it.each(kept)(
+    "%s: keeps the picture, and not where it was taken",
+    (type, clean, photo) => {
+      expect(cleanPicture(url(type, photo))).toBe(url(type, clean));
+      // What a script hides after the end of a picture is not part of it.
+      expect(cleanPicture(url(type, [...clean, ...bytes("<script>")]))).toBe(
+        url(type, clean)
+      );
+      // Cleaned once, it stays as it is: the pod and the editor hold one page.
+      expect(cleanPicture(url(type, clean))).toBe(url(type, clean));
+    }
+  );
+
+  it("is refused when it is not what it says it is", () => {
+    const [[, aPng], [, aJpeg]] = kept;
+    expect(cleanPicture(url("jpeg", [...aPng]))).toBeNull();
+    expect(cleanPicture(url("png", [...aJpeg]))).toBeNull();
+    expect(cleanPicture(url("webp", bytes("<html>")))).toBeNull();
+    expect(cleanPicture(url("png", aPng.slice(0, 20)))).toBeNull();
+    expect(cleanPicture(PNG)).toBeNull();
+    expect(cleanPicture("data:image/svg+xml;base64,PHN2Zz4=")).toBeNull();
+  });
+
+  it("a picture of nothing but marks takes no time", () => {
+    const started = performance.now();
+    const ff = Array.from({ length: 280_000 }, () => 0xff);
+    let said = "";
+    for (let i = 0; i < ff.length; i += 10_000)
+      said += String.fromCharCode(...ff.slice(i, i + 10_000));
+    cleanPicture(`data:image/jpeg;base64,${btoa("\xff\xd8" + said)}`);
+    cleanPicture(
+      `data:image/png;base64,${btoa("\x89PNG\r\n\x1a\n" + "\0".repeat(280_000))}`
+    );
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });

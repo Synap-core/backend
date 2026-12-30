@@ -44,6 +44,7 @@ export {
   recipeKey,
   settingsOf,
   sheetSize,
+  shownViews,
   templatesOf,
   type PageLanguage,
   type PageRecipe,

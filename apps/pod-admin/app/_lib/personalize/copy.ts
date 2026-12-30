@@ -147,6 +147,10 @@ export const en = {
     "{n, plural, one {1 person is invited} other {{n} people are invited}}, and can open it after joining.",
   "share.named.on": "A public copy shows the writer’s name and the date.",
   "share.named.off": "The writer’s name and the date are left out.",
+  "share.views.one":
+    "Whoever opens this page or its PDF sees a Synap view by its title only: {names}. Change the title in Edit.",
+  "share.views.many":
+    "Whoever opens this page or its PDF sees the Synap views by their titles only: {names}. Change the titles in Edit.",
   "share.pages.failed": "Couldn’t check the pages made from this document.",
   "share.others": "Also open to anyone with the link",
   "share.others.more": "and {n} more",
@@ -305,6 +309,10 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {1 personne est invitée et pourra l’ouvrir} other {{n} personnes sont invitées et pourront l’ouvrir}} après avoir accepté.",
   "share.named.on": "Une copie publique montre le nom de l’auteur et la date.",
   "share.named.off": "Le nom de l’auteur et la date ne sont pas affichés.",
+  "share.views.one":
+    "Qui ouvre cette page ou son PDF voit une vue Synap par son titre seulement : {names}. Le titre se change dans Modifier.",
+  "share.views.many":
+    "Qui ouvre cette page ou son PDF voit les vues Synap par leurs titres seulement : {names}. Les titres se changent dans Modifier.",
   "share.pages.failed":
     "Impossible de vérifier les pages créées à partir de ce document.",
   "share.others": "Aussi ouvert à toute personne qui a le lien",

@@ -174,7 +174,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 68. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 69. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -191,6 +191,7 @@ Frame contract 68. Every op a frame may declare in `reads` and ask with `window.
 - `lifecycle.home`: no params
 - `lifecycle.moving`: `limit`
 - `documents.get`: `documentId`, `format`
+- `comments.threads`: `state`
 - `lens.page`: `since`
 - `sessions.get`: `id`
 - `sessions.ask`: `id`, `slot`
@@ -249,7 +250,7 @@ Frame contract 68. Every op a frame may declare in `reads` and ask with `window.
 - `chat.proposals`: `channelId`, `status`, `limit`
 - `chat.slashables`: `limit`
 - `users.me`: no params
-- `files.image`: `id`
+- `files.image`: `id`, `large`
 - `sessions.outputs`: `id`
 - `chat.memberCandidates`: `channelId`
 - `attention.needsYouCount`: no params

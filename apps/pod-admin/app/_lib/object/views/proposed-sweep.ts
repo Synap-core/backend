@@ -32,6 +32,7 @@
  */
 
 import { PresenceDeclined } from "../../presence/presence-model";
+import type { InvitationAnswer } from "../../receipt/decision-receipt";
 import {
   proposalHeading,
   proposalSubjectName,
@@ -194,6 +195,8 @@ export interface SweepItemResult {
   proposalId: string;
   success: boolean;
   error?: string;
+  /** A share's new invitation: did its email go (`unmailedIn`). */
+  invitation?: InvitationAnswer;
 }
 
 /**
