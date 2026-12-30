@@ -252,7 +252,7 @@ export function defaultRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
         ? "asks_first"
         : "goes_ahead";
     case "viewer":
-      return isInteractionRoleAct(act) || isViewerNeverAct(act)
+      return isInteractionRoleAct(act) || act === APPROVE_ACT
         ? "never"
         : "asks_first";
   }
@@ -284,7 +284,7 @@ function isViewerNeverAct(act: RoleAct): boolean {
  * (`VIEWER_NEVER_ACTS`: at most "never").
  */
 export function maxRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
-  if (base === "viewer" && isViewerNeverAct(act)) return "never";
+  if (base === "viewer" && act === APPROVE_ACT) return "never";
   if (base === "viewer" && !isInteractionRoleAct(act)) return "asks_first";
   return "goes_ahead";
 }
