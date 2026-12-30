@@ -281,6 +281,7 @@ import {
   readProjectFindThings,
   readProjectMentionables,
   readProjectPaletteSearch,
+  readProjectPaletteRoute,
   readProjectSearchRecords,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
@@ -1668,6 +1669,16 @@ export async function frameRead(
     }
     if (op === "palette.search") {
       return readProjectPaletteSearch(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        surface.workspaceId ?? projectSpaces.ids[0] ?? null,
+        params
+      );
+    }
+    if (op === "palette.route") {
+      return readProjectPaletteRoute(
         ctx,
         input.projectId,
         projectSpaces.ids,

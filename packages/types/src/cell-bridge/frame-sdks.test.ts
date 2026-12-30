@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SYNAP_VIEW_SDK, SYNAP_WIDGET_SDK } from "./frame-sdks.js";
+import { CELL_BRIDGE_WRITE_WAIT_OVER } from "./write-ops.js";
 
 const ENTITY_ID = "b25e9b3e-0000-4000-8000-000000000001";
 
@@ -211,6 +212,48 @@ describe("a call's own time limit (window.__synap)", () => {
     expect(ended).toEqual(["usual", "nonsense", "own"]);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(ended).toHaveLength(4);
+  });
+});
+
+describe("capture_text's own wait (window.__synap)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("waits the host's 90 s (30 s for a link) whatever the cell asks, the others keep the usual, and a timeout never says 'not saved'", async () => {
+    vi.useFakeTimers();
+    const win: Record<string, unknown> = {
+      parent: { postMessage: () => {} },
+      addEventListener: () => {},
+    };
+    new Function("window", "document", SYNAP_VIEW_SDK)(win, {});
+    const { mutate } = win.__synap as {
+      mutate: (op: string, p: object, o?: object) => Promise<unknown>;
+    };
+    const ended: Record<string, string> = {};
+    const ask = (name: string, op: string, options?: object) =>
+      void mutate(op, {}, options).catch((e: Error) => {
+        ended[name] = e.message;
+      });
+    ask("usual", "run_command");
+    ask("keep", "keep_link");
+    ask("capture", "capture_text");
+    ask("capture-short", "capture_text", { timeoutMs: 1000 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(Object.keys(ended)).toEqual(["usual"]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(Object.keys(ended)).toEqual(["usual", "keep"]);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(Object.keys(ended)).toEqual(["usual", "keep"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Object.keys(ended).sort()).toEqual([
+      "capture",
+      "capture-short",
+      "keep",
+      "usual",
+    ]);
+    for (const message of Object.values(ended)) {
+      expect(message).toBe(CELL_BRIDGE_WRITE_WAIT_OVER);
+      expect(message).toMatch(/not known whether/i);
+    }
   });
 });
 
