@@ -44,6 +44,9 @@ const h = vi.hoisted(() => ({
   place: undefined as unknown,
   /** The page's address query. */
   search: "",
+  pushed: [] as string[],
+  /** What the chosen page draws. */
+  inside: null as unknown,
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -81,7 +84,10 @@ vi.mock("../../../../lib/trpc", () => {
   return { trpc: door("") };
 });
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({
+    push: (href: string) => void h.pushed.push(href),
+    replace: vi.fn(),
+  }),
   usePathname: () => "/processes/x",
   useSearchParams: () => new URLSearchParams(h.search),
 }));
@@ -115,7 +121,7 @@ vi.mock("../content/rendered-object", async (importOriginal) => {
       return h.pageFails ? (
         <>{p.fallback}</>
       ) : (
-        <div data-own-cell={p.cellKey} />
+        <div data-own-cell={p.cellKey}>{h.inside as ReactNode}</div>
       );
     },
   };
@@ -265,6 +271,8 @@ beforeEach(() => {
   h.identity = undefined;
   h.place = undefined;
   h.search = "";
+  h.pushed = [];
+  h.inside = null;
   h.answers = {
     "playbooks.process": playbookRead(),
     "workspaces.list": [{ id: SPACE, name: "Builder" }],
@@ -364,6 +372,25 @@ describe("a playbook a page was chosen for", () => {
     h.answers[LOOKS] = looks(null, "entity-detail-task");
     await open();
     expect(words()).not.toContain("page chosen");
+  });
+
+  it("a link of the page to this same playbook goes to the normal version, any other as it is", async () => {
+    const went = vi.fn((e: Event) => e.preventDefault());
+    host.addEventListener("click", went);
+    h.inside = (
+      <>
+        <a href={`/open/playbook/${PLAYBOOK}`}>itself</a>
+        <a href={`/open/playbook/${SPACE}`}>another</a>
+      </>
+    );
+    await open();
+    const [itself, another] = page()!.querySelectorAll("a");
+    act(() => itself!.click());
+    expect(h.pushed).toEqual(["/processes/x?version=normal"]);
+    expect(went).not.toHaveBeenCalled();
+    act(() => another!.click());
+    expect(h.pushed).toHaveLength(1);
+    expect(went).toHaveBeenCalledTimes(1);
   });
 
   it("a cell made in its space and attached to it opens, though no list names it", async () => {

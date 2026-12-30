@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { openRedirect, parseOpenParams } from "../../../open/open-params";
-import { opensNormal, versionHref, type Landing } from "./versions-address";
+import {
+  isOwnPage,
+  opensNormal,
+  versionHref,
+  type Landing,
+} from "./versions-address";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 
@@ -37,6 +42,27 @@ describe("which version an address opens", () => {
     );
     const normal = versionHref("/open/run/1", from, "normal");
     expect(at(new URL(normal, "http://x").search)).toBe(true);
+  });
+  it("an object's own page is named by its bare address, wherever it opens", () => {
+    for (const page of [
+      `/open/playbook/${ID}`,
+      `/open/${ID}`,
+      `/processes/${ID}`,
+      `/projects/p1/goals/${ID}`,
+      `https://pod.example/open/run/${ID.toUpperCase()}?flowType=automation`,
+    ])
+      expect(isOwnPage(page, ID), page).toBe(true);
+    for (const other of [
+      `/open/playbook/${ID}?tab=runs`,
+      `/open/playbook/${ID}?surface=s1`,
+      `/processes/${ID}?version=normal`,
+      `/processes/${ID}#runs`,
+      `/projects/${ID}/goals/g1`,
+      // A space as one project sees it is another page than the space's.
+      `/projects/p1/spaces/${ID}`,
+      "/open/playbook/other",
+    ])
+      expect(isOwnPage(other, ID), other).toBe(false);
   });
   it("survives the way of a pod admin's link to the console page", () => {
     const link = parseOpenParams("playbook", ID);
