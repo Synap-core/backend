@@ -308,6 +308,7 @@ export async function proposeEntityDeletions(
   if (items.length === 0) return { status: "nothing_to_remove", ...answer };
 
   const batchId = randomUUID();
+  const names = await kindNames(items);
   const synced = await syncedOf(items.map((item) => item.ref));
   const onlyKind = kinds.length === 1 ? kinds[0]!.kind : null;
   const data: DeletePackData & { id: string; type?: string } = {
@@ -318,7 +319,10 @@ export async function proposeEntityDeletions(
     batchId,
     filedAt,
     total: items.length,
-    kinds,
+    kinds: kinds.map((k) => {
+      const name = k.kind ? names.get(k.kind) : undefined;
+      return name ? { ...k, name } : k;
+    }),
     ...(homes.size > 1
       ? {
           spaces: [...homes]
@@ -361,6 +365,31 @@ export async function proposeEntityDeletions(
     ...(perm.reviewUrl ? { reviewUrl: perm.reviewUrl } : {}),
     ...answer,
   };
+}
+
+/**
+ * Each kind's own display name, read off one of its records: what the review
+ * calls them. A kind may share its slug with one of the pod's own objects
+ * (`track` is also a goal's token), so the slug alone does not say.
+ */
+async function kindNames(
+  items: readonly DeletePackItem[]
+): Promise<ReadonlyMap<string, string>> {
+  const sample = new Map<string, string>();
+  for (const { kind, ref } of items)
+    if (kind && !sample.has(kind)) sample.set(kind, ref);
+  const rows = await db
+    .select({ id: entities.id, name: profiles.displayName })
+    .from(entities)
+    .innerJoin(profiles, eq(entities.profileId, profiles.id))
+    .where(inArray(entities.id, [...sample.values()]));
+  const nameOf = new Map(rows.map((row) => [row.id, row.name]));
+  return new Map(
+    [...sample].flatMap(([kind, ref]) => {
+      const name = nameOf.get(ref)?.trim();
+      return name ? [[kind, name] as const] : [];
+    })
+  );
 }
 
 /**

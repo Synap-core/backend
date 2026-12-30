@@ -86,6 +86,7 @@ export function describeEntityVerbRun(
   return buildObjectActionTitle({
     action,
     objectKind: kind ?? "entity",
+    ofRecord: true,
     objectName: name,
   });
 }

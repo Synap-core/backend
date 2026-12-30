@@ -78,6 +78,11 @@ export const templateItemKey = {
   path: (kind: string) => `path:${kind}`,
   view: (name: string) => `view:${name}`,
   document: (slug: string) => `document:${slug}`,
+  /**
+   * A template document's body, while it is the template's; its value is
+   * `documentBodyPrint` of the body as the installer stores it.
+   */
+  body: (slug: string) => `body:${slug}`,
   link: (link: string) => `link:${link}`,
   relation: (slug: string) => `relation:${slug}`,
   /**
