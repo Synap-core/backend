@@ -185,7 +185,7 @@ export async function applyTemplateTeamRoles(input: {
             name: overlay ? existing.name : want.name,
             permissions: union(existing.permissions, want.permissions),
             acts: overlay ? ((existing.acts ?? {}) as TeamRoleActs) : want.acts,
-            cannotSee: union(existing.cannotSee ?? [], want.cannotSee),
+            cannotSee: want.cannotSee,
           }
         : want;
       const changed = overlay ? "merged" : "updated";
