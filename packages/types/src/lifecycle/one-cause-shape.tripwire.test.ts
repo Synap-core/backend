@@ -100,9 +100,14 @@ describe("one cause shape (reactions plan R1)", () => {
 
   it("only the cause record declares chainDepth", () => {
     const declaring = files
-      .filter((f) =>
-        DECLARES_CHAIN_DEPTH.test(stripComments(readFileSync(f, "utf8"), "ts"))
-      )
+      .filter((f) => {
+        const src = readFileSync(f, "utf8");
+        // The declaration names the field: only those files are worth stripping.
+        return (
+          src.includes("chainDepth") &&
+          DECLARES_CHAIN_DEPTH.test(stripComments(src, "ts"))
+        );
+      })
       .map((f) => relative(ROOT, f));
     expect(
       declaring,
