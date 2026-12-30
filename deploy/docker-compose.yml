@@ -588,6 +588,10 @@ services:
       # Which host may be framed on the connect page of a person who came from
       # an app (apps/pod-admin/lib/connect-frame.ts): the broker's Connect UI.
       # Same values the backend uses; empty = nothing framed (a tab instead).
+      # ONE origin is framed: NANGO_CONNECT_URL when set, else by convention
+      # https://connect.<domain> for a CONTROL_PLANE_URL of api.<domain>
+      # (api.synap.live -> https://connect.synap.live). Any other Control Plane
+      # host frames nothing unless NANGO_CONNECT_URL is set.
       CONTROL_PLANE_URL: ${CONTROL_PLANE_URL:-}
       NANGO_CONNECT_URL: ${NANGO_CONNECT_URL:-}
     # The console never takes more than this from the pod's host; above it the

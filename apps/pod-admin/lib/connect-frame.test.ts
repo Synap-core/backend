@@ -15,7 +15,7 @@ import {
   connectFrameSources,
   connectFrameTrust,
   isConnectFrameRequest,
-  parentDomainOf,
+  conventionConnectOrigin,
   parseConnectFrameTrust,
   readConnectFrameMessage,
   trustedFrameOrigin,
@@ -30,28 +30,35 @@ import {
 const cp = connectFrameTrust({ CONTROL_PLANE_URL: "https://api.synap.live" });
 
 describe("the origin the pod trusts", () => {
-  it("a Control Plane trusts its parent domain: connect.synap.live", () => {
-    expect(cp).toEqual({ exact: [], parent: "synap.live" });
+  it("a Control Plane api.<domain> trusts exactly https://connect.<domain>", () => {
+    expect(cp).toEqual({ exact: ["https://connect.synap.live"] });
     expect(trustedFrameOrigin("https://connect.synap.live/?t=1", cp)).toBe(
       "https://connect.synap.live"
     );
   });
-  it("a pod's own broker trusts that exact origin only", () => {
+  it("a pod's own broker trusts that exact origin, and it wins over the convention", () => {
     const own = connectFrameTrust({
       NANGO_CONNECT_URL: "https://connect.example.org/",
+      CONTROL_PLANE_URL: "https://api.synap.live",
     });
     expect(own.exact).toEqual(["https://connect.example.org"]);
     expect(trustedFrameOrigin("https://connect.example.org/x", own)).toBe(
       "https://connect.example.org"
     );
-    expect(trustedFrameOrigin("https://other.example.org/x", own)).toBeNull();
+    expect(trustedFrameOrigin("https://connect.synap.live/x", own)).toBeNull();
   });
-  it("refuses http, other domains, lookalikes, ports, credentials, IPs, junk", () => {
+  it("refuses a client pod, a sibling host, http, lookalikes, ports, credentials, IPs, junk", () => {
     for (const link of [
+      "https://x.pod.synap.live/",
+      "https://admin.x.pod.synap.live/",
+      "https://api.synap.live/",
+      "https://app.synap.live/",
+      "https://nango.synap.live/",
+      "https://connect.pod.synap.live/",
       "http://connect.synap.live/",
       "https://connect.evil.example/",
       "https://connect.synap.live.evil.example/",
-      "https://evilsynap.live/",
+      "https://evilconnect.synap.live/",
       "https://connect.synap.live:8443/",
       "https://user:pw@connect.synap.live/",
       "https://synap.live/",
@@ -65,39 +72,50 @@ describe("the origin the pod trusts", () => {
       expect(trustedFrameOrigin(link, cp), String(link)).toBeNull();
     }
   });
-  it("trusts nothing without a deploy that says so, or with an http or IP one", () => {
-    expect(connectFrameTrust({})).toEqual({ exact: [], parent: null });
-    expect(connectFrameTrust({ CONTROL_PLANE_URL: "http://cp.test" })).toEqual({
-      exact: [],
-      parent: null,
-    });
+  it("a Control Plane host that does not fit the convention frames nothing", () => {
+    for (const url of [
+      "https://cp.example.com",
+      "https://synap.live",
+      "https://api.localhost",
+      "https://apis.example.com",
+      "http://api.synap.live",
+      "https://api.synap.live:8443",
+      "https://10.0.0.1",
+      "https://api.10.0.0.1",
+    ]) {
+      expect(connectFrameTrust({ CONTROL_PLANE_URL: url }), url).toEqual({
+        exact: [],
+      });
+    }
+    expect(connectFrameTrust({})).toEqual({ exact: [] });
     expect(
-      connectFrameTrust({ CONTROL_PLANE_URL: "https://10.0.0.1" })
-    ).toEqual({ exact: [], parent: null });
+      connectFrameTrust({ NANGO_CONNECT_URL: "http://connect.example.org" })
+    ).toEqual({ exact: [] });
   });
-  it("one label up, never a whole public suffix", () => {
-    expect(parentDomainOf("api.synap.live")).toBe("synap.live");
-    expect(parentDomainOf("synap.live")).toBe("synap.live");
-    expect(parentDomainOf("cp.example.co.uk")).toBe("cp.example.co.uk");
-    expect(parentDomainOf("co.uk")).toBeNull();
-    expect(parentDomainOf("localhost")).toBeNull();
+  it("conventionConnectOrigin: api.<domain> only", () => {
+    expect(conventionConnectOrigin("api.synap.live")).toBe(
+      "https://connect.synap.live"
+    );
+    expect(conventionConnectOrigin("api.example.co.uk")).toBe(
+      "https://connect.example.co.uk"
+    );
+    expect(conventionConnectOrigin("cp.synap.live")).toBeNull();
   });
   it("reads back what the route sends, anything odd as none", () => {
     expect(parseConnectFrameTrust(cp)).toEqual(cp);
-    expect(parseConnectFrameTrust(null)).toEqual({ exact: [], parent: null });
-    expect(
-      parseConnectFrameTrust({ exact: ["http://x.test", 1], parent: "com" })
-    ).toEqual({ exact: [], parent: null });
+    expect(parseConnectFrameTrust(null)).toEqual({ exact: [] });
+    expect(parseConnectFrameTrust({ exact: ["http://x.test", 1] })).toEqual({
+      exact: [],
+    });
   });
 });
 
 describe("the frame policy", () => {
-  it("names the trusted sources; 'none' when there are none", () => {
-    expect(connectFrameSources(cp)).toEqual(["https://*.synap.live"]);
-    expect(connectFramePolicy(cp)).toBe("frame-src https://*.synap.live");
-    expect(connectFramePolicy({ exact: [], parent: null })).toBe(
-      "frame-src 'none'"
-    );
+  it("names the one trusted origin, never a wildcard; 'none' when there is none", () => {
+    expect(connectFrameSources(cp)).toEqual(["https://connect.synap.live"]);
+    expect(connectFramePolicy(cp)).toBe("frame-src https://connect.synap.live");
+    expect(connectFramePolicy(cp)).not.toContain("*");
+    expect(connectFramePolicy({ exact: [] })).toBe("frame-src 'none'");
   });
   it("only the connect page of a person from an app", () => {
     const q = (s: string) => new URLSearchParams(s);
@@ -116,11 +134,16 @@ describe("the frame policy", () => {
   it("frameCspHeaders puts it in the enforced header; the default stays 'none'", () => {
     const anc = frameAncestorsRule(undefined);
     expect(
-      frameCspHeaders("enforce", false, anc, "frame-src https://*.synap.live")
+      frameCspHeaders(
+        "enforce",
+        false,
+        anc,
+        "frame-src https://connect.synap.live"
+      )
     ).toEqual([
       {
         name: "Content-Security-Policy",
-        value: `frame-src https://*.synap.live; ${anc}`,
+        value: `frame-src https://connect.synap.live; ${anc}`,
       },
     ]);
     expect(frameCspHeaders("enforce", false, anc)).toEqual([
@@ -174,7 +197,7 @@ describe("the proxy", () => {
     process.env.CONTROL_PLANE_URL = "https://api.synap.live";
     const res = await run(fromApp);
     expect(res.headers.get("content-security-policy")).toBe(
-      `frame-src https://*.synap.live; ${ancestors}`
+      `frame-src https://connect.synap.live; ${ancestors}`
     );
   });
 
@@ -218,6 +241,19 @@ describe("readConnectFrameMessage", () => {
       expect(readConnectFrameMessage(ev({ data: { type } }), expected)).toEqual(
         { type }
       );
+    }
+  });
+  it("drops a client pod and a sibling host of the same domain", () => {
+    for (const origin of [
+      "https://x.pod.synap.live",
+      "https://admin.x.pod.synap.live",
+      "https://api.synap.live",
+      "https://nango.synap.live",
+    ]) {
+      expect(
+        readConnectFrameMessage(ev({ origin }), expected),
+        origin
+      ).toBeNull();
     }
   });
   it("drops a foreign origin, another window, no window, junk", () => {

@@ -9,18 +9,18 @@
  * it only says "close this tab", so a person returning to an app by a phone's
  * secure sign-in window never came back by themselves.
  *
- * WHICH ORIGIN THE POD TRUSTS, with no hardcoded host. The link the Control
- * Plane (or the pod's own broker) returns names the Connect UI's host, and the
- * pod admits it only from what the deploy already says:
- *   - `NANGO_CONNECT_URL` (a pod with its own broker): that exact origin;
- *   - `CONTROL_PLANE_URL` (a pod brokered by a Control Plane): a host under the
- *     Control Plane's parent domain (`api.synap.live` trusts `*.synap.live`,
- *     so `connect.synap.live`). The Control Plane runs the Connect UI beside
- *     its own API; the pod already trusts that domain with its relay key.
- * Anything else (http, an IP, another domain, a port, credentials in the
- * address) is not framed: the page keeps today's flow (a tab).
- * Limit: the parent is "one label up", with a short list of two-label public
- * suffixes (`co.uk`...) kept out. It is not the Public Suffix List.
+ * WHICH ORIGIN THE POD TRUSTS: exactly ONE, from what the deploy already says,
+ * with no hardcoded host:
+ *   - `NANGO_CONNECT_URL` (a pod with its own broker), when set: that origin;
+ *   - else, for a pod brokered by a Control Plane, the CONVENTION: the Control
+ *     Plane's API host is `api.<domain>` and its Connect UI is
+ *     `https://connect.<domain>` (`api.synap.live` -> `https://connect.synap.live`).
+ *     A Control Plane host that does not start with `api.` frames nothing
+ *     unless `NANGO_CONNECT_URL` is set.
+ * The link the broker returned must have exactly that origin (https, no port,
+ * no credentials). Never a wildcard: `*.synap.live` would also match every
+ * client pod (`x.pod.synap.live`) and sibling services. Anything else is not
+ * framed: the page keeps today's flow (a tab).
  *
  * Read from the console's own environment, per request (the proxy builds the
  * frame policy with it; `GET /api/connect-frame` hands the same answer to the
@@ -33,34 +33,16 @@ export interface ConnectFrameEnv {
   NANGO_CONNECT_URL?: string;
 }
 
-/** What the pod trusts: exact origins, and the parent of its Control Plane. */
+/** What the pod trusts: the exact origin(s) that may be framed (at most one). */
 export interface ConnectFrameTrust {
   exact: string[];
-  parent: string | null;
 }
 
-export const NO_CONNECT_FRAME_TRUST: ConnectFrameTrust = {
-  exact: [],
-  parent: null,
-};
-
-/** Two-label public suffixes where "one label up" would be a whole registry. */
-const TWO_LABEL_SUFFIXES = new Set([
-  "co.uk",
-  "org.uk",
-  "ac.uk",
-  "gov.uk",
-  "com.au",
-  "co.nz",
-  "co.jp",
-  "co.in",
-  "co.za",
-  "com.br",
-]);
+export const NO_CONNECT_FRAME_TRUST: ConnectFrameTrust = { exact: [] };
 
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 
-/** A hostname fit for a wildcard: letters, digits, dashes, dots; no IP. */
+/** A hostname fit to trust: letters, digits, dashes, dots; no IP. */
 function nameHost(host: string): boolean {
   return (
     /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(
@@ -81,62 +63,47 @@ function parseHttps(raw: string | undefined | null): URL | null {
   }
 }
 
-/** The parent domain a Control Plane host's siblings live under, or null. */
-export function parentDomainOf(host: string): string | null {
-  if (!nameHost(host)) return null;
-  const labels = host.split(".");
-  if (labels.length === 2) return TWO_LABEL_SUFFIXES.has(host) ? null : host;
-  const parent = labels.slice(1).join(".");
-  return TWO_LABEL_SUFFIXES.has(parent) ? host : parent;
+/**
+ * The Connect UI origin a Control Plane host names by convention
+ * (`api.<domain>` -> `https://connect.<domain>`), or null when it does not fit.
+ */
+export function conventionConnectOrigin(cpHost: string): string | null {
+  if (!nameHost(cpHost) || !cpHost.startsWith("api.")) return null;
+  const domain = cpHost.slice("api.".length);
+  return nameHost(domain) ? `https://connect.${domain}` : null;
 }
 
 /** The trust read back from `GET /api/connect-frame`; anything odd is none. */
 export function parseConnectFrameTrust(raw: unknown): ConnectFrameTrust {
-  if (typeof raw !== "object" || raw === null) return NO_CONNECT_FRAME_TRUST;
-  const { exact, parent } = raw as { exact?: unknown; parent?: unknown };
-  return {
-    exact: Array.isArray(exact)
-      ? exact.filter(
-          (o): o is string => typeof o === "string" && parseHttps(o) !== null
-        )
-      : [],
-    parent:
-      typeof parent === "string" && parentDomainOf(parent) === parent
-        ? parent
-        : null,
-  };
+  const exact = (raw as { exact?: unknown } | null)?.exact;
+  const origin =
+    Array.isArray(exact) && typeof exact[0] === "string"
+      ? parseHttps(exact[0])?.origin
+      : undefined;
+  return origin ? { exact: [origin] } : NO_CONNECT_FRAME_TRUST;
 }
 
 export function connectFrameTrust(env: ConnectFrameEnv): ConnectFrameTrust {
-  const exact = parseHttps(env.NANGO_CONNECT_URL)?.origin;
+  const own = parseHttps(env.NANGO_CONNECT_URL)?.origin;
+  if (own) return { exact: [own] };
   const cp = parseHttps(env.CONTROL_PLANE_URL);
-  return {
-    exact: exact ? [exact] : [],
-    parent: cp ? parentDomainOf(cp.hostname) : null,
-  };
+  const byConvention = cp ? conventionConnectOrigin(cp.hostname) : null;
+  return byConvention ? { exact: [byConvention] } : NO_CONNECT_FRAME_TRUST;
 }
 
-/** The Connect UI's origin when the link is one the pod trusts, else null. */
+/** The Connect UI's origin when the link has exactly the trusted one, else null. */
 export function trustedFrameOrigin(
   link: unknown,
   trust: ConnectFrameTrust
 ): string | null {
   if (typeof link !== "string") return null;
   const url = parseHttps(link);
-  if (!url) return null;
-  if (trust.exact.includes(url.origin)) return url.origin;
-  if (trust.parent && url.hostname.endsWith(`.${trust.parent}`)) {
-    return url.origin;
-  }
-  return null;
+  return url && trust.exact.includes(url.origin) ? url.origin : null;
 }
 
 /** The CSP source list for the trust; empty = nothing may be framed. */
 export function connectFrameSources(trust: ConnectFrameTrust): string[] {
-  return [
-    ...trust.exact,
-    ...(trust.parent ? [`https://*.${trust.parent}`] : []),
-  ];
+  return [...trust.exact];
 }
 
 const APP_ID = /^[A-Za-z0-9_-]{1,200}$/;

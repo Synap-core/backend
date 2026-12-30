@@ -104,7 +104,9 @@ const stateOf = () =>
 const frameEl = () =>
   document.querySelector<HTMLIFrameElement>("iframe[data-connect-frame]");
 
-async function mount(trust: unknown = { exact: [], parent: "synap.live" }) {
+async function mount(
+  trust: unknown = { exact: ["https://connect.synap.live"] }
+) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => ({ ok: true, json: async () => trust }))
@@ -172,15 +174,23 @@ describe("the frame", () => {
   });
 
   it("a link from a host the pod does not trust is a link to open by hand, never a frame", async () => {
-    h.state.sessionAnswer = { connectLink: "https://connect.evil.example/x" };
-    await mount();
-    await press();
-    expect(frameEl()).toBeNull();
-    expect(document.body.textContent).toContain("Open the Gmail sign-in");
+    for (const link of [
+      "https://connect.evil.example/x",
+      "https://x.pod.synap.live/x",
+      "https://api.synap.live/x",
+    ]) {
+      h.state.sessionAnswer = { connectLink: link };
+      await mount();
+      await press();
+      expect(frameEl(), link).toBeNull();
+      expect(document.body.textContent).toContain("Open the Gmail sign-in");
+      act(() => root?.unmount());
+      document.body.innerHTML = "";
+    }
   });
 
   it("a pod that trusts nothing keeps today's tab", async () => {
-    await mount({ exact: [], parent: null });
+    await mount({ exact: [] });
     await press();
     expect(frameEl()).toBeNull();
     expect(window.open).toHaveBeenCalled();
@@ -193,6 +203,8 @@ describe("messages", () => {
     await press();
     await post({ type: "close" }, { origin: "https://evil.example" });
     await post({ type: "connect" }, { origin: "https://evil.example" });
+    await post({ type: "close" }, { origin: "https://x.pod.synap.live" });
+    await post({ type: "close" }, { origin: "https://api.synap.live" });
     expect(stateOf()).toBe("waiting");
     expect(changed).toBe(0);
   });
