@@ -146,6 +146,12 @@ export interface GrantScope {
 	 */
 	clientId?: string | null;
 }
+declare const SUPPORTED_LOCALES: readonly [
+	"en",
+	"fr"
+];
+/** A language Synap's chrome can be shown in. */
+export type Locale = (typeof SUPPORTED_LOCALES)[number];
 /** One of the four verbs a grant UI offers. */
 export type GrantAction = (typeof GRANT_ACTIONS)[number];
 export interface GrantDraft {
@@ -42735,6 +42741,12 @@ export interface HoldResumeEvaluationState {
 	/** The last change through this door; null when never changed here. */
 	lastChange: HoldResumeEvaluationChange | null;
 }
+export interface PodContentLanguageChange {
+	by: string;
+	at: string;
+	from: Locale;
+	to: Locale;
+}
 declare const BACKUP_EVERY_MINUTES: readonly [
 	15,
 	60,
@@ -45869,6 +45881,11 @@ export interface StartableGoalRow extends StartableRow {
 	params: PlaybookParam[];
 	/** True when starting it opens a sub-project of its own. */
 	opensHome: boolean;
+	/**
+	 * The params a counted check's calendar period reads (`period: { param }`):
+	 * the form offers their options as periods, in the person's words.
+	 */
+	periodParams: string[];
 }
 /**
  * What a preview never looks at. What it counted and this reader cannot open
@@ -59571,9 +59588,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				dateField?: string | undefined;
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
-				field: string;
+				field?: string | undefined;
 				filters?: unknown[] | undefined;
-				fn: "avg" | "latest" | "max" | "min" | "sum";
+				fn: "avg" | "count" | "latest" | "max" | "min" | "sum";
 				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;
@@ -75210,6 +75227,60 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				proposalId: string | null;
 				status: "updated";
 				warnings?: undefined;
+			};
+		}>;
+	}>>;
+	podContentLanguage: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				chosen: boolean;
+				language: Locale;
+				lastChange: PodContentLanguageChange | null;
+			};
+		}>;
+		set: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				language: "en" | "fr";
+			};
+			meta: object;
+			output: {
+				canManage: boolean;
+				chosen: boolean;
+				language: Locale;
+				lastChange: PodContentLanguageChange | null;
 			};
 		}>;
 	}>>;

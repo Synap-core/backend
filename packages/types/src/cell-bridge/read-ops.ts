@@ -48,7 +48,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // `latest` read. `trackId` reads the goal's project across every space the
   // reader may read. The answer: `{ value, counted, skipped }`, `skipped`
   // the records it reads that hold no number (or, where the date is read, no
-  // date).
+  // date). `fn: "count"` reads no field: how many records match, each once.
   "entities.aggregate": [
     "profileSlug",
     "field",
@@ -357,7 +357,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // a relation. No params. The host's space lens.
   "relations.types": [],
   // The MEMBERS of one record, in the order a service lists them (frame
-  // contract 70: a playlist's songs): `relations.members`' answer, one page of
+  // contract 71: a playlist's songs): `relations.members`' answer, one page of
   // at most `RELATIONS_MEMBERS_PAGE_MAX` rows (`limit`, `offset`; each row
   // carries up to three of its own fields), the total counting only what the
   // viewer may read. `id`: the record. The host's space lens.
@@ -548,7 +548,9 @@ export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
 /**
  * What `entities.aggregate` makes of the numbers it reads (frame contract
  * 65): their sum, their mean, the least, the most, or the one of the record
- * dated last (`dateField`, else when it was made).
+ * dated last (`dateField`, else when it was made). `count` reads no number:
+ * how many records match (its statuses, filters, and the dates read), each
+ * once, so `field` is not needed with it.
  */
 export const ENTITY_AGGREGATE_FNS = [
   "sum",
@@ -556,6 +558,7 @@ export const ENTITY_AGGREGATE_FNS = [
   "min",
   "max",
   "latest",
+  "count",
 ] as const;
 export type EntityAggregateFn = (typeof ENTITY_AGGREGATE_FNS)[number];
 
@@ -959,7 +962,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "relations.from": "unaffected",
   // Frame contract 61: the vocabulary of links, not a set of records.
   "relations.types": "unaffected",
-  // Frame contract 70: one record's members, not a set of the space's records.
+  // Frame contract 71: one record's members, not a set of the space's records.
   "relations.members": "unaffected",
   // Frame contract 33: events carry no project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
   // what is dated narrows to the project inside the space, as the list does.
