@@ -19230,7 +19230,8 @@ export type ApplyStatusMoveResult = {
 };
 declare const OBJECT_ROOM_CONTEXT_TYPES: readonly [
 	"document",
-	"entity"
+	"entity",
+	"track"
 ];
 export type ObjectRoomType = (typeof OBJECT_ROOM_CONTEXT_TYPES)[number];
 /**
@@ -28740,6 +28741,8 @@ export interface PostChannelMessageResult {
 	updated?: true;
 	/** With `triggerAI`: whether an agent turn started, or why not. */
 	aiTurn?: PostAiTurn;
+	/** What of `answers` was not recorded, in words. */
+	warnings?: string[];
 	/**
 	 * An agent's `question` naming a `slotLabel`: what filing it ON the slot did
 	 * (`fileRoomQuestionOnSlot`) — `blocked` when the slot now carries the
@@ -57319,7 +57322,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity" | "session";
+					type: "document" | "entity" | "session" | "track";
 				};
 				state?: "open" | "resolved" | undefined;
 			};
@@ -57330,7 +57333,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity";
+					type: "document" | "entity" | "track";
 				};
 			};
 			meta: object;
@@ -57342,7 +57345,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				object: {
 					id: string;
-					type: "document" | "entity";
+					type: "document" | "entity" | "track";
 				};
 			};
 			meta: object;
@@ -84548,7 +84551,49 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				id: string;
 			};
 			meta: object;
-			output: TrackView;
+			output: {
+				checkGate: TrackCheckGate | null;
+				conversationId?: string | null | undefined;
+				createdAt: string;
+				criteria: GoalCriterionView[];
+				currentStage: string | null;
+				declaredParams: unknown[];
+				direction: string | null;
+				dropConditions: string[];
+				endState: string | null;
+				id: string;
+				inReview: boolean | null;
+				kindConfirmedAt: string | null;
+				kindConfirmedBy: string | null;
+				kpi: TrackKpi | null;
+				lead?: {
+					channelId: string | null;
+					sessionId: string;
+					status: string;
+					title: string;
+				} | null | undefined;
+				loop: GoalLoopSettings;
+				methodVersion: string;
+				movedAt?: string | null;
+				name: string;
+				params: Record<string, unknown>;
+				participants?: TrackParticipant[];
+				pausedBy: TrackPausedBy;
+				periodReading: OperationPeriodReading | null;
+				playbookId: string | null;
+				projectId: string;
+				stageHistory: TrackViewStageHistoryEntry[];
+				stages: TrackStage[];
+				status: TrackStatus;
+				uncertainty: TrackUncertainty | null;
+				updatedAt: string;
+				verdict: TrackVerdict | null;
+				verdictAt: string | null;
+				verdictBy: string | null;
+				verdictReason: string | null;
+				waitingOn: WaitingOnMark[] | null;
+				workKind: TrackWorkKind | null;
+			};
 		}>;
 		history: import("@trpc/server").TRPCQueryProcedure<{
 			input: {

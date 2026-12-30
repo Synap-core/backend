@@ -29,7 +29,12 @@ import {
   sql as drizzleSql,
   type SQL,
 } from "drizzle-orm";
-import { documents, entities, views } from "@synap/database/schema";
+import {
+  documents,
+  entities,
+  projectTracks,
+  views,
+} from "@synap/database/schema";
 import { registerObjectRoomFloor } from "@synap/database/channel-visibility";
 // The access index (not its leaf modules): importing it runs the registry, so
 // the `documents` / `views` / `entities` rules exist whenever a floor runs.
@@ -99,9 +104,25 @@ export function entityReadableWhere(
   );
 }
 
+/** The goal read floor (the `project_tracks` rule), correlated to `trackId`. */
+export function goalReadableWhere(
+  userId: string,
+  trackId: AnyPgColumn | SQL
+): SQL {
+  return exists(
+    qb
+      .select({ one: drizzleSql`1` })
+      .from(projectTracks)
+      .where(and(eq(projectTracks.id, trackId), ruleFor(projectTracks, userId)))
+  );
+}
+
 registerObjectRoomFloor("document", (userId, objectId) =>
   documentReadableWhere(userId, objectId as AnyPgColumn)
 );
 registerObjectRoomFloor("entity", (userId, objectId) =>
   entityReadableWhere(userId, objectId as AnyPgColumn)
+);
+registerObjectRoomFloor("track", (userId, objectId) =>
+  goalReadableWhere(userId, objectId as AnyPgColumn)
 );
