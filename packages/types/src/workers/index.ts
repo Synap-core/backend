@@ -430,8 +430,8 @@ export const WORKER_SKIP_REASONS = {
    * {@link LINK_CHAIN_MAX}.
    */
   linkLoop: "link_loop",
-  /** A `created` start met a record that is already finished (`done` / `lost`): the work is done. */
-  alreadyFinished: "already_finished",
+  /** A `created` start met a record the playbook has no work left on (finished, or past its stages): `workLeft`. */
+  noWorkLeft: "no_work_left_on_it",
   /** The thing it fired for cannot be used in the playbook's space. */
   subjectNotUsable: "subject_not_usable",
 } as const;

@@ -9,6 +9,7 @@ import {
   isNull,
   entities,
   entityFacets,
+  playbooks,
   events,
   focusSessions,
   countWorkerPendingApprovals,
@@ -44,10 +45,8 @@ import {
   type PlaybookRunMode,
 } from "@synap-core/types/automations";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
-import {
-  isTerminalLifecycleCategory,
-  type LifecycleCategory,
-} from "@synap-core/types/lifecycle";
+import { workLeft, type SubjectPath } from "@synap/playbooks";
+import { readSubjectLifecycleDeclaration } from "../../utils/subject-profile.js";
 import { parseContextPath } from "../context-path.js";
 import { resolveInputMapping, resolveTemplate } from "../template-resolve.js";
 import { findInFlightRunSession } from "../../utils/run-in-flight.js";
@@ -132,7 +131,7 @@ async function subjectOfAnotherSpace(
       usable: {
         id: string;
         properties: unknown;
-        statusCategory: string | null;
+        status: string | null;
       };
     }
   | { why: string }
@@ -146,7 +145,7 @@ async function subjectOfAnotherSpace(
       profileId: entities.profileId,
       workspaceId: entities.workspaceId,
       properties: entities.properties,
-      statusCategory: entities.statusCategory,
+      status: entities.status,
     })
     .from(entities)
     .where(and(eq(entities.id, id), isNull(entities.deletedAt)))
@@ -395,10 +394,10 @@ export async function executePlaybookRun(
   // person (write-side IDOR guard; the column has no FK).
   let resolvedSubjectId: string | undefined;
   let subjectProperties: Record<string, unknown> | null = null;
-  let subjectStatusCategory: string | null = null;
+  let subjectStatus: string | null = null;
   if (candidateSubjectId) {
     const here = await db.query.entities.findFirst({
-      columns: { id: true, properties: true, statusCategory: true },
+      columns: { id: true, properties: true, status: true },
       where: and(
         eq(entities.id, candidateSubjectId),
         runEntityVisibilityWhere(workspaceId, ownerId)
@@ -433,7 +432,7 @@ export async function executePlaybookRun(
       resolvedSubjectId = subj.id;
       subjectProperties =
         (subj.properties as Record<string, unknown> | null) ?? null;
-      subjectStatusCategory = subj.statusCategory ?? null;
+      subjectStatus = subj.status ?? null;
     } else {
       logger.warn(
         { candidateSubjectId, workspaceId },
@@ -477,30 +476,31 @@ export async function executePlaybookRun(
     };
   }
 
-  // ── ALREADY FINISHED: a `created` start leaves out a finished record. ─────
+  // ── NO WORK LEFT: a `created` start leaves out a record the playbook is past. ─
   // A paid invoice added to the books files no "Bill a client"; one moved to a
-  // finished status (`done` / `lost`) before this check is left out too: the work
-  // is done. The STORED `entity.create.completed` event carries `status` and
-  // `statusCategory` (the entity row, `BaseRepository.emitCompleted`), but the
-  // payload DISPATCHED to automations does not: the create door owes it with
-  // `data: { profileSlug, title, source }` (`routers/entities/create.ts`, `oweEvent`)
-  // and `owedSideEffect` (`events/src/owed-events.ts`) hands the matcher that
-  // `data` only. So the category is read off the record here: its own column for a
-  // record, the role row's for a role attach (the fact carries the facet id). No
-  // lifecycle, or an unknown category, starts as before. `enters_status` is a
-  // different start and is not judged here.
+  // finished status before this check, or an open one past every status the
+  // stages carry, is left out too. The rule is `workLeft` (`@synap/playbooks`),
+  // the one the session binding asks. The STORED `entity.create.completed` event
+  // carries `status` and `statusCategory` (the entity row,
+  // `BaseRepository.emitCompleted`), but the payload DISPATCHED to automations
+  // does not: the create door owes it with `data: { profileSlug, title, source }`
+  // (`routers/entities/create.ts`, `oweEvent`) and `owedSideEffect`
+  // (`events/src/owed-events.ts`) hands the matcher that `data` only. So the
+  // status is read off the record here (a role attach: off the role row, by the
+  // facet id in its fact). No lifecycle, or no status: not judged, it starts as
+  // before. `enters_status` is a different start and is not judged here.
   if (
     isCreatedActivatorKey(data.worker?.key) &&
-    isTerminalLifecycleCategory(
-      (await finishedCheckCategory(
-        context,
-        subjectStatusCategory
-      )) as LifecycleCategory | null
-    )
+    !(await createdStartHasWork(
+      data.playbookId,
+      context,
+      subjectStatus,
+      workspaceId
+    ))
   ) {
     return {
       status: "skipped",
-      reason: WORKER_SKIP_REASONS.alreadyFinished,
+      reason: WORKER_SKIP_REASONS.noWorkLeft,
     };
   }
 
@@ -966,30 +966,52 @@ function batchOf(payload: Record<string, unknown>): {
 }
 
 /**
- * The status category a `created` start's record has now: the record's
- * own column for `entity.create.completed`, the role row's for
- * `entity_facet.attach.completed` (its fact carries the facet id, and only the
- * status key, not its category). Anything else: unknown (`null`).
+ * Does a `created` start have work left on its record? The record's status is
+ * its own column for `entity.create.completed`, the role row's for
+ * `entity_facet.attach.completed` (its fact carries the facet id). Any other
+ * event, a playbook that is not read, a kind with no declared lifecycle or a
+ * record with no status: not judged (true). Reads: the playbook row, the kind's
+ * statuses (`readSubjectLifecycleDeclaration`), and for a role the facet row.
  */
-async function finishedCheckCategory(
+async function createdStartHasWork(
+  playbookId: string | undefined,
   context: StepContext,
-  recordCategory: string | null
-): Promise<string | null> {
+  recordStatus: string | null,
+  workspaceId: string | null
+): Promise<boolean> {
   const { eventType, data } = context.trigger.payload as {
     eventType?: unknown;
     data?: { facetId?: unknown };
   };
-  if (eventType === "entity.create.completed") return recordCategory;
-  if (
+  let current: string | null;
+  if (eventType === "entity.create.completed") {
+    current = recordStatus;
+  } else if (
     eventType === "entity_facet.attach.completed" &&
     typeof data?.facetId === "string" &&
     isUuid(data.facetId)
   ) {
     const facet = await db.query.entityFacets.findFirst({
-      columns: { statusCategory: true },
+      columns: { status: true },
       where: eq(entityFacets.id, data.facetId),
     });
-    return facet?.statusCategory ?? null;
+    current = facet?.status ?? null;
+  } else {
+    return true;
   }
-  return null;
+  if (current === null || !playbookId || !isUuid(playbookId)) return true;
+  const playbook = await db.query.playbooks.findFirst({
+    columns: { subjectProfile: true, stages: true },
+    where: eq(playbooks.id, playbookId),
+  });
+  const kind = (playbook?.subjectProfile as { profileSlug?: unknown } | null)
+    ?.profileSlug;
+  if (!playbook || typeof kind !== "string") return true;
+  const { lifecycle } = await readSubjectLifecycleDeclaration(
+    kind,
+    workspaceId
+  );
+  if (!lifecycle) return true;
+  const path: SubjectPath = { current, options: lifecycle.options };
+  return workLeft(playbook, path);
 }
