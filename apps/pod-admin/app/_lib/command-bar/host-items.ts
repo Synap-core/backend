@@ -10,6 +10,7 @@
  *     page of its own (a saved view, a document). Listed with nothing typed,
  *     their pins first, at most `COMMAND_BAR_HOST_REST_MAX`. A person with
  *     none gets no section: nothing is made up for them.
+ *   - The cells kept on the pod, by name; each opens on its own page.
  *   - On `/desktop/palette`, what the computer offers (its open windows, tile,
  *     settings), first, and at rest in part of the same room.
  */
@@ -43,6 +44,7 @@ export interface HostItemsWords {
   themeKeywords: string[];
   apps: string;
   pinned: string;
+  cells: string;
 }
 
 /** The fields of a `preferences.yourApps` row read here. */
@@ -58,6 +60,13 @@ export interface ExternalRow {
   kind: "app" | "website";
   name: string;
   url: string;
+}
+
+/** A `widgetDefinitions.listMeta` row; no space: Synap's own. */
+export interface CellMeta {
+  typeKey: string;
+  name: string;
+  workspaceId: string | null;
 }
 
 export interface HostItems {
@@ -99,6 +108,7 @@ export function hostItems({
   theme,
   pinned,
   external,
+  cells = [],
   words,
 }: {
   /** What the desktop app offers (`lib/desktop-app.ts`); none in a browser. */
@@ -107,6 +117,7 @@ export function hostItems({
   theme: string | undefined;
   pinned: readonly PinnedRow[];
   external: readonly ExternalRow[];
+  cells?: readonly CellMeta[];
   words: HostItemsWords;
 }): HostItems {
   const items: CommandBarHostItem[] = [];
@@ -184,6 +195,23 @@ export function hostItems({
         ...rest(),
       },
       { kind: "external", url: row.url }
+    );
+  }
+  // Last: what does not fit is the end of this list, never a row above.
+  for (const cell of cells) {
+    if (!cell.workspaceId) continue;
+    add(
+      {
+        id: `cell:${cell.typeKey}`,
+        kind: "place",
+        label: cut(cell.name, L.label),
+        group: cut(words.cells, L.group),
+        icon: "box",
+      },
+      {
+        kind: "page",
+        href: `/open/cell/${encodeURIComponent(cell.typeKey)}`,
+      }
     );
   }
   return { items, targets };
