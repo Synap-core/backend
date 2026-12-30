@@ -409,6 +409,15 @@ export function registerShareExecutors(): void {
         ) {
           throw refuse("the stored publish request is malformed.");
         }
+        const { versionId, publicationFingerprint } = inner;
+        if (
+          typeof publicationFingerprint !== "string" ||
+          (versionId !== null && typeof versionId !== "string")
+        ) {
+          throw refuse(
+            "it does not say what was to be published. Reject it and ask to publish it again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose publication this is cannot be established."
@@ -420,6 +429,7 @@ export function registerShareExecutors(): void {
           resourceId: inner.resourceId,
         });
         const published = await applyPublish(database, plan, {
+          held: { versionId, fingerprint: publicationFingerprint },
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           // The key the agent filed it with: its grant bounds the page's

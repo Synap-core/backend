@@ -43,7 +43,9 @@
  * dedicated `share/publish` door would need a new gate pair in
  * governance-policy + its dist rebuilt; publishing IS sharing with the public
  * audience, so the one floored door is the honest home.) Approval replays
- * {@link planPublish} on the proposal's subject and publishes WITHOUT a token;
+ * {@link planPublish} on the proposal's subject and publishes WITHOUT a token,
+ * the VERSION the request names, and only while the record still says what it
+ * said then ({@link publicationAsAsked});
  * the signed-in owner then calls publish again, which mints the missing token.
  *
  * UNPUBLISH narrows, so it is DIRECT for everyone (agents included), like
@@ -57,7 +59,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   getDb,
   getRequestApiKeyId,
@@ -88,6 +90,8 @@ import { projectPublishedProperties } from "./public-read.js";
 import { isPublicationLive } from "./publication-live.js";
 import { isFramePage } from "../surfaces/frame-read.js";
 import { isPublicCopyDrawn } from "@synap-core/types/documents";
+import { storedDeclaredReads } from "@synap-core/types/cell-bridge";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   PUBLISHED_PAGE_KEY,
   buildPublishedPage,
@@ -406,6 +410,106 @@ export async function latestCheckpointId(
   return v?.id ?? null;
 }
 
+/** What an approved request asked to publish. */
+export interface PublicationHeld {
+  /** The version it named; null when the record had no text to pin. */
+  versionId: string | null;
+  fingerprint: string;
+}
+
+/**
+ * Everything a publication of this plan holds beside its version, as one value:
+ * the space, the record and its document, its name, the public fields with
+ * their values, and the reads its page declares. `snapshot` is the one about to
+ * be stored, so what is compared is what is published.
+ */
+async function publicationHolds(
+  database: Db,
+  plan: PublishPlan,
+  snapshot: Record<string, string | number | boolean>
+): Promise<{ title: string | null; fingerprint: string }> {
+  const [doc] = plan.documentId
+    ? await database
+        .select({
+          title: documents.title,
+          type: documents.type,
+          mimeType: documents.mimeType,
+          metadata: documents.metadata,
+        })
+        .from(documents)
+        .where(eq(documents.id, plan.documentId))
+        .limit(1)
+    : [];
+  const [record] =
+    plan.resourceType === "document"
+      ? [doc]
+      : await database
+          .select({ title: entities.title })
+          .from(entities)
+          .where(eq(entities.id, plan.resourceId))
+          .limit(1);
+  const title = record?.title ?? null;
+  const page = !!doc && isFramePage(doc);
+  const fingerprint = createHash("sha256")
+    .update(
+      stableStringify({
+        space: plan.workspaceId,
+        record: [plan.resourceType, plan.resourceId, plan.documentId],
+        title,
+        snapshot,
+        page,
+        reads: page
+          ? storedDeclaredReads(
+              (doc.metadata as Record<string, unknown> | null)?.reads
+            )
+          : null,
+      })
+    )
+    .digest("hex");
+  return { title, fingerprint };
+}
+
+/** A version of this record's document, or undefined. */
+async function versionOf(
+  database: Db,
+  plan: PublishPlan,
+  versionId: string | null
+): Promise<{ number: number; released: boolean } | undefined> {
+  if (!versionId || !plan.documentId) return undefined;
+  const [v] = await database
+    .select({ number: documentVersions.version, kind: documentVersions.kind })
+    .from(documentVersions)
+    .where(
+      and(
+        eq(documentVersions.id, versionId),
+        eq(documentVersions.documentId, plan.documentId)
+      )
+    )
+    .limit(1);
+  return v && { number: v.number, released: v.kind === "release" };
+}
+
+/** What a request to publish shows, and what holds its approval to it. */
+async function publicationAsAsked(database: Db, plan: PublishPlan) {
+  const snapshot = await buildPublishedSnapshot(database, plan);
+  const versionId = await publishPinId(database, plan.documentId);
+  const version = await versionOf(database, plan, versionId);
+  const { title, fingerprint } = await publicationHolds(
+    database,
+    plan,
+    snapshot
+  );
+  return {
+    publicTitle: title,
+    versionId,
+    versionNumber: version?.number ?? null,
+    versionReleased: version?.released ?? false,
+    // Names only: a value goes public once, when it is approved.
+    publicFields: Object.keys(snapshot).sort(),
+    publicationFingerprint: fingerprint,
+  };
+}
+
 export type PublishResult =
   | { status: "proposed"; proposalId: string }
   | {
@@ -468,6 +572,7 @@ export async function publishResource(
       resolvedResourceType: plan.resourceType,
       resolvedResourceId: plan.resourceId,
       workspaceId: plan.workspaceId,
+      ...(await publicationAsAsked(database, plan)),
       ...(pageReads ? { pageReads } : {}),
     },
   });
@@ -501,11 +606,15 @@ export async function applyPublish(
     /** The key the agent's publish proposal was filed with (its grant bounds the page's reads). */
     agentApiKeyId?: string | null;
     sourceProposalId?: string;
+    /** An approved request: what it asked, no more and no newer. */
+    held?: PublicationHeld;
     mintToken: boolean;
   }
 ): Promise<Extract<PublishResult, { status: "published" | "republished" }>> {
   const snapshot = await buildPublishedSnapshot(database, plan);
-  const pin = await publishPinId(database, plan.documentId);
+  const pin = opts.held
+    ? opts.held.versionId
+    : await publishPinId(database, plan.documentId);
   // An HTML page also keeps what its published mode answers from.
   const page = (await isPageDocument(database, plan.documentId))
     ? await buildPublishedPage(database, {
@@ -519,6 +628,18 @@ export async function applyPublish(
           : null,
       })
     : null;
+  // Last, over the very snapshot that is stored: nothing is written before it.
+  if (opts.held) {
+    const current = await publicationHolds(database, plan, snapshot);
+    const versionGone = pin !== null && !(await versionOf(database, plan, pin));
+    if (versionGone || current.fingerprint !== opts.held.fingerprint) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "This changed since it was asked to be published (its name, its space, its public fields, its text or what it reads), so nothing was published. Reject this request and ask to publish it again as it is now.",
+      });
+    }
+  }
   const stored: Record<string, unknown> = page
     ? { ...snapshot, [PUBLISHED_PAGE_KEY]: page }
     : snapshot;
