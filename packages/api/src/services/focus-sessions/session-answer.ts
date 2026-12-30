@@ -131,7 +131,7 @@ import {
   type RoomPostMeta,
 } from "../messaging/room-post-kind.js";
 import { resolveRoomSession } from "../messaging/room-session.js";
-import { holderSessionOf } from "./object-hold.js";
+import { holderSessionOf } from "./conversation-holder.js";
 import {
   postChannelMessage,
   postedMessageIdFor,
