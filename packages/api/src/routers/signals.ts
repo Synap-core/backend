@@ -495,7 +495,6 @@ function requestReadFacts(): Record<string, unknown> {
     grant: getRequestGrant(),
     // The person's team-role grant narrows every scoped read: two readers of
     // one person whose roles differ never share an answer.
-    personGrant: getRequestPersonGrant(),
     actingAgentUserId: getActingAgentUserId(),
     apiKeyId: getRequestApiKeyId(),
     probe: isProbeWriteContext(),
