@@ -276,6 +276,13 @@ export const vocabularySentencesEn = {
   "vocabulary.processHealth.latest_failed.label": "Latest run failed",
   "vocabulary.processHealth.latest_failed.reason":
     "No newer successful outcome resolves the latest failure.",
+  // A record gone quiet (the status watcher's `quiet` signal).
+  "vocabulary.signal.quiet.headline":
+    "No contact recorded with {name} for {n, plural, one {# day} other {# days}}",
+  "vocabulary.signal.quiet.last":
+    "The last meeting, conversation or message on record is from {date}. Get in touch, or move it on.",
+  "vocabulary.signal.quiet.never":
+    "No meeting, conversation or message is on record, counting from {date}. Get in touch, or move it on.",
   "vocabulary.processHealth.draft.label": "Draft",
   "vocabulary.processHealth.draft.reason":
     "The definition still needs to be completed or activated.",

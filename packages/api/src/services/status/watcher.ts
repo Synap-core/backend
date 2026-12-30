@@ -12,6 +12,8 @@
  * and its review date. The episode is claimed in `status_signal_raised`
  * before it is raised, so two racing ticks raise it once; a raise that fails
  * gives its claim back. Residual: a crash between claim and raise loses it.
+ * A QUIET episode's anchor is the last exchange alone, never the step: a
+ * status move is not an exchange, so it neither ends nor repeats a silence.
  *
  * DEV WORK (plan 5513a09a P4.1): a PR left green and unmerged, a PR left red
  * with no push, a red main nobody owns — each a signal for the session that
@@ -86,6 +88,7 @@ import { goalOwner } from "@synap-core/types/units";
 import {
   humanizeToken,
   resolveObjectNoun,
+  resolveQuietSignalWords,
   resolveStatusLabel,
   resolveTrackStatusLabel,
 } from "@synap-core/types/vocabulary";
@@ -119,6 +122,7 @@ import { syncWaitEpisodesTick } from "./wait-episodes.js";
 import {
   dateBindingsOf,
   pageThingsInColumn,
+  quietAfterDaysOf,
   stuckAfterDaysOf,
   stuckForDays,
   type StatusGroupSubject,
@@ -189,7 +193,7 @@ export interface SignalCandidate {
 
 // ── Noticing ────────────────────────────────────────────────────────────────
 
-/** Stuck, late and nearly-due things of every declared lifecycle. */
+/** Stuck, late, nearly-due and quiet things of every declared lifecycle. */
 async function lifecycleCandidates(now: Date): Promise<SignalCandidate[]> {
   const res = (await db.execute(declaredLifecycleProfilesStatement())) as
     Array<{ profile_id: string }> | { rows: Array<{ profile_id: string }> };
@@ -230,7 +234,8 @@ async function profileCandidates(
   if (!lifecycle) return [];
   const stuck = stuckAfterDaysOf(lifecycle.options);
   const dated = dateBindingsOf(lifecycle.options);
-  if (stuck.size === 0 && dated.size === 0) return [];
+  const quiet = quietAfterDaysOf(lifecycle.options);
+  if (stuck.size === 0 && dated.size === 0 && quiet.size === 0) return [];
   const isRole = p.profileKind === "role";
   const subject: StatusGroupSubject = isRole
     ? { kind: "role", profileIds: [p.id], roleSlug: p.slug }
@@ -319,7 +324,89 @@ async function profileCandidates(
       });
     }
   }
+
+  if (quiet.size > 0) {
+    for (const i of await newlyQuietThings(p.id, isRole, quiet, now)) {
+      const afterDays = i.status ? quiet.get(i.status) : undefined;
+      const forDays = stuckForDays(i.since, afterDays, now.getTime());
+      if (!i.status || afterDays === undefined || forDays === null) continue;
+      out.push({
+        ...base({ ...i, status: i.status }),
+        signal: "quiet",
+        episodeKey: i.since,
+        beganAt: new Date(
+          Date.parse(i.since) + afterDays * DAY_MS
+        ).toISOString(),
+        facts: {
+          since: i.since,
+          afterDays,
+          forDays,
+          // What the silence is counted from: the last exchange, or (none on
+          // record) when the thing was created or took the role.
+          measuredOn: i.spoken ? "lastInteractionAt" : "createdAt",
+        },
+      });
+    }
+  }
   return out;
+}
+
+/**
+ * The things of a kind (or wearers of a role) in a step with a quiet rule
+ * that nobody spoke to for longer than its days, and whose silence was not
+ * raised yet. Its own read, not `allThings`: most of an old pod is silent for
+ * good, so the silences already told are left out in SQL (the claim's key)
+ * instead of being paged again every hour. Served by the profile + status and
+ * profile + last-interaction indexes, and the claims' primary key.
+ */
+async function newlyQuietThings(
+  profileId: string,
+  isRole: boolean,
+  rules: Map<string, number>,
+  now: Date
+) {
+  const status = isRole ? entityFacets.status : entities.status;
+  const startedAt = isRole ? entityFacets.createdAt : entities.createdAt;
+  // The episode key, written once, here: ISO to the millisecond, as a `Date`
+  // prints it (`status-read.ts` compares it with the row's own date).
+  const since = drizzleSql<string>`to_char(coalesce(${entities.lastInteractionAt}, ${startedAt}) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+  const silent = [...rules].map(([step, days]) => {
+    const cutoff = drizzleSql`${new Date(now.getTime() - days * DAY_MS).toISOString()}::timestamptz`;
+    return drizzleSql`(${status} = ${step} AND (${entities.lastInteractionAt} < ${cutoff} OR (${entities.lastInteractionAt} IS NULL AND ${startedAt} < ${cutoff})))`;
+  });
+  const where = and(
+    isNull(entities.deletedAt),
+    listableEntityWhere({}),
+    drizzleSql`(${drizzleSql.join(silent, drizzleSql` OR `)})`,
+    drizzleSql`NOT EXISTS (SELECT 1 FROM ${statusSignalRaised} WHERE ${and(
+      eq(statusSignalRaised.subjectType, "entity"),
+      drizzleSql`${statusSignalRaised.subjectId} = ${isRole ? entityFacets.id : entities.id}::text`,
+      eq(statusSignalRaised.signal, "quiet"),
+      drizzleSql`${statusSignalRaised.episodeKey} = ${since}`
+    )})`
+  );
+  const from = db
+    .select({
+      id: entities.id,
+      facetId: isRole
+        ? drizzleSql<string | null>`${entityFacets.id}`
+        : drizzleSql<string | null>`NULL::uuid`,
+      status: drizzleSql<string | null>`${status}`,
+      since,
+      spoken: drizzleSql<boolean>`${entities.lastInteractionAt} IS NOT NULL`,
+    })
+    .from(entities);
+  return isRole
+    ? from
+        .innerJoin(entityFacets, eq(entityFacets.entityId, entities.id))
+        .where(
+          and(
+            eq(entityFacets.profileId, profileId),
+            isNull(entityFacets.deletedAt),
+            where
+          )
+        )
+    : from.where(and(eq(entities.profileId, profileId), where));
 }
 
 /** Every thing of `subject` in `statuses` that passes the filters, paged. */
@@ -1151,6 +1238,13 @@ export function signalWords(
         headline: `${name} has been in ${c.statusLabel} for ${days(Number(f.forDays))}`,
         detail: `This step usually moves on within ${days(Number(f.afterDays))}. Move it on, or pause it with a reason.`,
       };
+    case "quiet":
+      return resolveQuietSignalWords({
+        name,
+        days: Number(f.forDays),
+        date: dateWords(f.since, zone),
+        never: f.measuredOn !== "lastInteractionAt",
+      });
     case "hold_review_due":
       return {
         headline: `${name} has been paused longer than planned`,
@@ -1212,7 +1306,7 @@ const SIGNAL_NOTIFICATION = {
 >;
 
 export interface StatusWatcherResult {
-  /** Open episodes seen this tick, new or not. */
+  /** Open episodes seen this tick, new or not (a `quiet` one: only when new). */
   noticed: number;
   /** Episodes raised this tick. */
   raised: number;
@@ -1245,11 +1339,14 @@ export async function runStatusWatcher(
   // Wait episodes first: a failure there is logged, never the signals'.
   const waitEpisodes = await syncWaitEpisodesTick(
     now,
-    noticed.map((c) => ({
-      subjectType: c.subjectType,
-      subjectId: c.subjectId,
-      facetId: c.facetId,
-    }))
+    // A silence is not a wait: it opens no episode.
+    noticed
+      .filter((c) => c.signal !== "quiet")
+      .map((c) => ({
+        subjectType: c.subjectType,
+        subjectId: c.subjectId,
+        facetId: c.facetId,
+      }))
   ).catch((err) => {
     logger.error(
       { err },

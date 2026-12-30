@@ -3396,6 +3396,27 @@ export function resolveProcessHealthReason(
   );
 }
 
+/**
+ * A record gone QUIET (the status watcher's `quiet` signal), in words. `date`
+ * is already in words: the last exchange on record or, when `never`, the day
+ * the count starts (the record was created, or took its role).
+ */
+export function resolveQuietSignalWords(
+  p: { name: string; days: number; date: string; never: boolean },
+  opts?: { locale?: Locale }
+): { headline: string; detail: string } {
+  const t = sentences(catalogLocaleOf(opts?.locale));
+  return {
+    headline: t("vocabulary.signal.quiet.headline", {
+      name: p.name,
+      n: p.days,
+    }),
+    detail: p.never
+      ? t("vocabulary.signal.quiet.never", { date: p.date })
+      : t("vocabulary.signal.quiet.last", { date: p.date }),
+  };
+}
+
 type ProcessHealthLabelKey = `vocabulary.processHealth.${Exclude<
   ProcessHealthReason,
   "waiting_on_you"

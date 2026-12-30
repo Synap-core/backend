@@ -188,7 +188,14 @@ const OWN_PENDING_PIECES =
 
 const ASK_ABOUT =
   "synap_ask_person gained `about` (a question about a passage is filed like a question in a comment: one ask plus a thread there), after the manifest was frozen";
+
+const QUIET_RULE =
+  "a lifecycle option declares after how many days with no contact a record is quiet (the status watcher's `quiet` signal), after the manifest was frozen";
 const ACCEPTED: Record<string, string> = {
+  "synap_declare_lifecycle.properties.options.items.properties.quietAfterDays":
+    QUIET_RULE,
+  "synap_change_lifecycle_options.properties.options.items.properties.quietAfterDays":
+    QUIET_RULE,
   "synap_ask_person.properties.about": ASK_ABOUT,
   "synap_start_track.properties.newProject": GOAL_IN_A_NEW_PROJECT,
   "synap_start_track.properties.projectId.description": GOAL_IN_A_NEW_PROJECT,
