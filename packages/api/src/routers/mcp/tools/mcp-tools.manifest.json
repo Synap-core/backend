@@ -3471,7 +3471,7 @@
             "description": "Closes it when this happens (system/synap/asks)."
           },
           "about": {
-            "description": "The passage it is about (a comment.anchor): also shown there. system/synap/asks",
+            "description": "A comment.anchor: shown there too (system/synap/asks)",
             "type": "object"
           },
           "sessionId": {
