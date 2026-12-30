@@ -1,9 +1,8 @@
 /**
  * TRIPWIRE: the harness registry (`AGENT_HARNESSES`) is the FLOOR of what the
  * official agent templates say (founder decision 99fec634: launch facts live
- * in templates). Its source is the catalog's yaml as copied in
- * `../agent-template/official-agents.ts`; each row reads its label, launch and
- * reopen from there.
+ * in templates). Its source is `../agent-template/official-agents.ts`, written
+ * from the catalog's yaml; each row reads its label, launch and reopen there.
  *
  *  - the row set: one row per official template (`spec.harness`), no other;
  *  - `doors`: written in the registry (the control plane parses its source),
@@ -14,10 +13,9 @@
  * The floor's `wake` and `run` are read from the official templates
  * themselves (`officialAgentTemplateOf`).
  *
- * WHAT IT DOES NOT SEE: whether `official-agents.ts` still equals the
- * catalog's yaml (a template added or changed after the copy). No test holds
- * that half, in this repo or in synap-app: the copy is re-made by hand when a
- * catalog agent yaml changes (`official-agents.ts`).
+ * WHAT IT DOES NOT SEE: whether the generated list still equals the catalog's
+ * yaml. CI's "Dependent repos typecheck" compares them
+ * (`scripts/ci/official-agents.mjs`).
  */
 import { describe, expect, it } from "vitest";
 import { OFFICIAL_AGENT_TEMPLATES } from "../agent-template/official-agents.js";
