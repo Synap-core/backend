@@ -7299,7 +7299,8 @@
             "type": "string",
             "enum": ["connected", "not_connected", "expired"]
           },
-          "connectUrl": { "type": ["string", "null"] }
+          "connectUrl": { "type": ["string", "null"] },
+          "awaitingAdmin": { "type": "boolean", "enum": [true] }
         },
         "required": ["id", "name", "state", "connectUrl"]
       },
@@ -65002,7 +65003,7 @@
       "get": {
         "tags": ["Attention"],
         "summary": "A lens page, whole: what needs you, what is happening, what was produced",
-        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope. A key bounded by a grant needs `session.read` (403 otherwise) and reads only what its grant reads: Needs you and Proposed as `GET /needs-you`, Happening, Produced and Happened's ledger through the floors that AND its grant; `withheld` names the halves it did not read (the person's notifications, captures and invites, and Happened's data `events`). `withheld` is absent for the whole read.",
+        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope. A key bounded by a grant needs `session.read` (403 otherwise) and reads only what its grant reads: Needs you and Proposed as `GET /needs-you`, Happening, Produced and Happened's ledger through the floors that AND its grant; `withheld` names the halves it did not read (the person's notifications, captures and invites, and Happened's data `events`). `withheld` is absent for the whole read. `classes` (comma-separated: `blocking`, `proposed`, `happening`, `produced`, `happened`; absent = all; any other name is a 400) reads only those: a class left out comes back `notAsked: true` with no rows. `blocking` and `proposed` share one read, so asking either reads both; asking neither skips it (the status banner is still read).",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -65033,6 +65034,12 @@
             "schema": { "type": "string", "format": "date-time" },
             "required": false,
             "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "classes",
             "in": "query"
           }
         ],

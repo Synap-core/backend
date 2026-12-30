@@ -687,6 +687,7 @@ export {
   settleObservationKey,
   supersedeObservationKey,
   findObservationCopy,
+  hasActingObservation,
   lockLegacyObservationKey,
   observationCopiesOfUser,
   recordObservationCopy,

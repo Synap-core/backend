@@ -397,6 +397,7 @@ export {
   mergeEngineMaps,
   parseMapSelection,
   RELATIONS_FROM_PAGE_MAX,
+  RELATIONS_MEMBERS_PAGE_MAX,
   relationsFromAnswer,
   type RelationsFromAnswer,
   type RelationsFromEdge,
