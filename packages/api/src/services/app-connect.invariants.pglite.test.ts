@@ -421,6 +421,11 @@ describe("invariant 1 — an owner grants an app only what they can do themselve
       `insert into workspaces (id, name, owner_id, settings) values ($1, 'Commons', $2, $3)`,
       [COMMONS, OTHER, JSON.stringify({ workspaceVisibility: "pod_visible" })]
     );
+    // The owner reads it as a member of the pod.
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+      [randomUUID(), OWNER]
+    );
     // Someone else's; the owner is a VIEWER member.
     for (const [id, name] of [
       [SHARED, "Shared"],

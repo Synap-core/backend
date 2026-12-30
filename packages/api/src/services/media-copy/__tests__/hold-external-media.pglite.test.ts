@@ -14,6 +14,9 @@
  * real door's idempotency is `relations.create`'s). The logger is captured.
  *
  * Rows rule out:
+ *  - a file of a conversation with somebody outside kept anywhere but with its
+ *    owner and its message, or kept twice; a server room's file kept anywhere
+ *    but in its space;
  *  - a URL held as a bookmark instead of a pod file a publishing verb accepts;
  *  - the same bytes from two URLs minting two files (the ledger);
  *  - an expired URL leaving an entity or a document behind, or no item;
@@ -127,6 +130,7 @@ import {
 } from "../../intake/known-source-hashes.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
+import { accessScopeWhere } from "../../../utils/project-scope.js";
 import { checkPodFilesAtAsk } from "../../capabilities/file-parameters.js";
 import {
   CONNECTOR_ATTACHMENT_POLICY,
@@ -947,6 +951,110 @@ describe("holdExternalMedia on PGlite", () => {
         expect.objectContaining({ relation: "channel", state: "linked" }),
       ]);
       expect(linked).toEqual([expect.objectContaining({ workspaceId: WS_B })]);
+    });
+
+    // Founder decision eff3f76e: a file belongs to the conversation it came in.
+    const channelOf = async (source: string, metadata = {}) => {
+      const id = randomUUID();
+      await q(
+        `insert into channels (id, user_id, workspace_id, channel_type, status, external_source, external_id, metadata)
+         values ($1,$2,$3,'external','active',$4,$5,$6::jsonb)`,
+        [id, OWNER, WS, source, id, JSON.stringify(metadata)]
+      );
+      return id;
+    };
+    /** One attachment, as a connector hands it to the door. */
+    const arrives = (channelId: string, url: string, over = {}) =>
+      holdExternalMedia(
+        {
+          sources: [{ url, name: "contract.png" }],
+          actor: { userId: OWNER, workspaceId: WS },
+          origin: { kind: "connector", provider: "telegram" },
+          policy: CONNECTOR_ATTACHMENT_POLICY,
+          links: { channel: { channelId, messageId: randomUUID() } },
+        },
+        { ...deps(), ...over }
+      );
+    const readBy = async (userId: string, fileId: string) =>
+      (
+        await db
+          .select({ id: schema.entities.id })
+          .from(schema.entities)
+          .where(
+            and(
+              eq(schema.entities.id, fileId),
+              accessScopeWhere({
+                workspaceIdColumn: schema.entities.workspaceId,
+                entityIdColumn: schema.entities.id,
+                ownerColumn: schema.entities.userId,
+                userId,
+                facetLens: true,
+              })
+            )
+          )
+      ).length === 1;
+
+    it("a private conversation's file: no space on it or its document, linked to its message, one file however often it comes, its person's alone", async () => {
+      const mate = randomUUID();
+      await q(
+        `insert into users (id, email, user_type) values ($1,$2,'human')`,
+        [mate, `${mate}@example.test`]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'admin')`,
+        [randomUUID(), WS, mate]
+      );
+      const chat = await channelOf("telegram");
+      const url = "https://cdn.example.test/private.png";
+      web[url] = serve(Buffer.from(png(91, 30)));
+      const item = (await arrives(chat, url)).items[0]!;
+      expect(item).toMatchObject({
+        status: "held",
+        links: [{ target: chat, relation: "channel", state: "linked" }],
+      });
+      const where = await homes(item.fileEntityId!, item.documentId!);
+      expect(where.entity).toEqual({ ws: null, home: null });
+      expect(where.doc).toEqual({ ws: null });
+      const link = await q(
+        `select channel_id from channel_context_items where object_id = $1`,
+        [item.fileEntityId]
+      );
+      expect(link.rows).toEqual([{ channel_id: chat }]);
+      const again = (await arrives(chat, url)).items[0]!;
+      expect(again).toMatchObject({
+        status: "reused",
+        fileEntityId: item.fileEntityId,
+      });
+      expect(await readBy(OWNER, item.fileEntityId!)).toBe(true);
+      expect(await readBy(mate, item.fileEntityId!)).toBe(false);
+
+      // A server room is its space's, and so is what is posted there: the same
+      // bytes are a second file, never the private one handed over.
+      const room = await channelOf("discord", { external: { guildId: "g" } });
+      const posted = (await arrives(room, url)).items[0]!;
+      expect(posted.status).toBe("held");
+      expect(posted.fileEntityId).not.toBe(item.fileEntityId);
+      const open = await homes(posted.fileEntityId!, posted.documentId!);
+      expect([open.entity!.home, open.doc!.ws]).toEqual([WS, WS]);
+      expect(await readBy(mate, posted.fileEntityId!)).toBe(true);
+    });
+
+    it("a conversation whose treatment cannot be read: nothing is stored, and it is said", async () => {
+      const before = await count("documents");
+      const report = await arrives(
+        randomUUID(),
+        "https://cdn.example.test/unread.png",
+        {
+          keepsToWhoHasIt: async () => {
+            throw new Error("the read failed");
+          },
+        }
+      );
+      expect(report.items[0]).toMatchObject({
+        status: "failed",
+        reason: "store_failed",
+      });
+      expect(await count("documents")).toBe(before);
     });
 
     it("owner-only under a strict policy: proposed, the default space never asked, the channel link not pending", async () => {

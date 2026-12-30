@@ -1601,6 +1601,12 @@ export interface PlaybookStageEndAsk {
   ask: SlotAsk;
   /** A `choose` ask's options read from the pod at raise time. */
   optionsFrom?: PlaybookStageEndAskOptionsFrom;
+  /**
+   * The "go" answer: a `choose` option's value (its label when it has none), or
+   * `"yes"` for a `confirm`. Answering with it moves the run to the next stage;
+   * any other answer leaves the stage as it is. Absent: no answer moves it.
+   */
+  advanceOn?: string;
 }
 
 /**

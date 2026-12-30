@@ -13,6 +13,7 @@ import type { FieldErrors } from "@synap-core/types/errors";
 import { createLogger } from "@synap-core/core";
 import { isSetupRequiredLike } from "./services/proposals/setup-required-error.js";
 import { readWeakDedupWire } from "./utils/weak-dedup-wire.js";
+import { readCellSitesWire } from "./services/cells/cell-sites-wire.js";
 import {
   zodFieldErrors,
   zodIssuesOf,
@@ -89,6 +90,8 @@ export const t = initTRPC.context<Context>().create({
     // so a revision-guard CONFLICT (no such cause) does not pick this up.
     // Candidates are projected to {id,title,type}; other cause fields stay off the wire.
     const weakDedup = readWeakDedupWire(cause);
+    // A cell save that needs a person's yes names the websites to ask about.
+    const cellSites = readCellSitesWire(cause);
     // A STALE status move (`moveStatus` compare-and-set, `LifecycleConflictError`)
     // names the status the thing is in NOW, so the mover can say "moved
     // meanwhile to X" without parsing the message. Duck-typed on `code`.
@@ -177,6 +180,7 @@ export const t = initTRPC.context<Context>().create({
         ...(typeof cause?.pendingProposalId === "string"
           ? { pendingProposalId: cause.pendingProposalId }
           : {}),
+        ...(cellSites ? { cellSites } : {}),
         ...(weakDedup
           ? {
               reasonCode: weakDedup.reasonCode,

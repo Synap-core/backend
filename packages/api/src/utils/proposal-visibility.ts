@@ -39,6 +39,7 @@ import {
   workspaceMembers,
   users,
 } from "@synap/database/schema";
+import { isPersonalTarget } from "@synap/database";
 import { isPodAdmin } from "./workspace-role.js";
 import { sessionReadableWhere } from "../access/session-visibility.js";
 import { recordOwnerDecides } from "../services/proposals/record-gate.js";
@@ -52,6 +53,11 @@ type Database = typeof defaultDb;
  * pod admins included, is told it does not exist (NOT_FOUND): it names their
  * groups and kept items. The SAME rule `proposals.list` applies
  * (`scope-conditions.ts`); every by-id read and decision door checks it.
+ *
+ * A message waiting to go out (`messaging`, filed only by the external send
+ * door) is the same: it carries what the person is about to write to somebody,
+ * and a conversation is private to whoever has it (founder decision eff3f76e,
+ * 2026-12-26). Only they could ever send it.
  */
 export function isForeignLibraryProposal(
   // Both keys REQUIRED: a row loaded without them would read as "not a
@@ -59,10 +65,12 @@ export function isForeignLibraryProposal(
   proposal: { targetType: string | null; subjectUserId: string | null },
   userId: string
 ): boolean {
-  return proposal.targetType === "library" && proposal.subjectUserId !== userId;
+  return (
+    isPersonalTarget(proposal.targetType) && proposal.subjectUserId !== userId
+  );
 }
 
-/** Throw NOT_FOUND for a Library proposal that is not `userId`'s (see above). */
+/** Throw NOT_FOUND for a personal proposal that is not `userId`'s (see above). */
 export function assertNotForeignLibraryProposal(
   proposal: { targetType: string | null; subjectUserId: string | null },
   userId: string

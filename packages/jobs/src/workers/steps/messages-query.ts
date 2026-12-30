@@ -19,12 +19,15 @@ import {
   drizzleSql,
   EntityBodyService,
   eventRepository,
+  personOfOwner,
 } from "@synap/database";
-import { ChannelType } from "@synap/database/schema";
 import {
   channelVisibilityWhere,
+  channelsEverybodyReads,
   readableObjectIds,
 } from "@synap/database/channel-visibility";
+import { leftOut } from "../../utils/left-out-conversations.js";
+import { ChannelType } from "@synap/database/schema";
 import { resolveTemplate } from "../template-resolve.js";
 import { logger } from "../automation-executor-logger.js";
 import type { StepContext } from "../automation-executor-types.js";
@@ -194,6 +197,16 @@ async function gatherLinkedDocuments(
  * one member another member's conversation that is in no space. (jobs cannot
  * import @synap/api, so both rules are reached through @synap/database.)
  *
+ * AND THE PERSON'S: a channel must also be one the automation's own person
+ * reads (`channelVisibilityWhere`, the one channel floor). An automation filed
+ * in a space does not open a colleague's correspondence, or their chat with
+ * their AI, to whoever wrote it. `ownerId` is the automation's owner; an
+ * agent's is the person it acts for, and one nobody owns reads as itself.
+ *
+ * AND EVERYBODY'S WHO READS WHAT IT WRITES (`channelsEverybodyReads`): in a
+ * space with other people, a conversation of its person that is not shared with
+ * them is left out, and `leftOut` says how many. Alone in the space, nothing is.
+ *
  * DEFAULT output (single channel):
  * `{ messages: [{ role, content, authorName, createdAt }], channelId, count }`.
  * FAN-OUT output is a SUPERSET (see MessagesQueryNodeDef doc). `includeDocuments`
@@ -214,6 +227,27 @@ export async function executeMessagesQueryStep(
   ownerId: string
 ): Promise<Record<string, unknown>> {
   const limit = Math.min(Math.max(Number(data.limit ?? 40), 1), 200);
+  const person = (await personOfOwner(db, ownerId)) ?? ownerId;
+  // Both floors: what its owner reads AND what its person reads. For a person
+  // (or an owner that stands for nobody) the two are one; an agent's
+  // automation never reads its person's own conversations the agent cannot.
+  const personReads = and(
+    channelVisibilityWhere(ownerId),
+    channelVisibilityWhere(person)
+  )!;
+  /** Of the channels its person reads, those its other readers do too. */
+  const shared = async <T extends { id: string }>(found: T[]) => {
+    const everybody = await channelsEverybodyReads(
+      db,
+      found.map((c) => c.id),
+      { workspaceId: workspaceId ?? null, knownReader: person }
+    );
+    const kept = found.filter((c) => everybody.has(c.id));
+    return {
+      kept,
+      ...leftOut(found.length - kept.length, workspaceId ?? null),
+    };
+  };
 
   // The id fields may reference trigger payload / prior step outputs.
   const subjectEntityId = data.subjectEntityId
@@ -240,7 +274,7 @@ export async function executeMessagesQueryStep(
           )
         )
       : undefined;
-    const chans = await db.query.channels.findMany({
+    const found = await db.query.channels.findMany({
       where: and(
         eq(channels.contextObjectType, "entity"),
         eq(channels.contextObjectId, subjectEntityId),
@@ -250,7 +284,7 @@ export async function executeMessagesQueryStep(
         typeFilter,
         // SAME FLOOR as the single-channel path.
         inRunSpace(channels.workspaceId, workspaceId),
-        channelVisibilityWhere(ownerId)
+        personReads
       ),
       columns: {
         id: true,
@@ -262,8 +296,10 @@ export async function executeMessagesQueryStep(
       limit: 50,
     });
 
+    const { kept: chans, ...left } = await shared(found);
     if (chans.length === 0) {
       return withDocs({
+        ...left,
         messages: [],
         channelId: null,
         count: 0,
@@ -321,6 +357,7 @@ export async function executeMessagesQueryStep(
     }
 
     return withDocs({
+      ...left,
       messages: capped,
       channelId: null,
       count: capped.length,
@@ -335,43 +372,49 @@ export async function executeMessagesQueryStep(
   }
 
   // ---- DEFAULT: single channel (explicit channelId, or single-external subject) ----
+  let left: Awaited<ReturnType<typeof shared>> | undefined;
   if (channelId) {
     const ch = await db.query.channels.findFirst({
       where: and(
         eq(channels.id, channelId),
         inRunSpace(channels.workspaceId, workspaceId),
-        channelVisibilityWhere(ownerId)
+        personReads
       ),
       columns: { id: true },
     });
     if (!ch) {
       throw new Error(
-        `messages_query: channel ${channelId} not visible in workspace ${workspaceId} to the automation's owner`
+        `messages_query: channel ${channelId} not visible in workspace ${workspaceId} to the person this automation runs for`
       );
     }
+    left = await shared([ch]);
+    channelId = left.kept[0]?.id;
   } else if (subjectEntityId) {
     // Resolve the client's CLIENT-COMMS channel (where the client's messages are
     // ingested) — channelType EXTERNAL. An entity often has BOTH a team THREAD
     // and an EXTERNAL client-comms channel bound to the same contextObjectId; we
     // must read the EXTERNAL one, never the team thread (which carries team
     // chatter, not the client's messages).
-    const ch = await db.query.channels.findFirst({
+    const found = await db.query.channels.findMany({
       where: and(
         eq(channels.contextObjectType, "entity"),
         eq(channels.contextObjectId, subjectEntityId),
         eq(channels.channelType, ChannelType.EXTERNAL),
         inRunSpace(channels.workspaceId, workspaceId),
-        channelVisibilityWhere(ownerId)
+        personReads
       ),
       columns: { id: true },
       orderBy: [desc(channels.updatedAt)],
+      limit: 50,
     });
-    channelId = ch?.id;
+    left = await shared(found);
+    channelId = left.kept[0]?.id;
   }
+  const said = left?.leftOut ? { leftOut: left.leftOut } : {};
 
   if (!channelId) {
     // No channel given and none bound to the entity — empty set (additive).
-    return withDocs({ messages: [], channelId: null, count: 0 });
+    return withDocs({ ...said, messages: [], channelId: null, count: 0 });
   }
 
   const rows = await db
@@ -398,5 +441,10 @@ export async function executeMessagesQueryStep(
   // Re-order oldest → newest for downstream iteration.
   const ordered = rows.reverse().map(projectMessage);
 
-  return withDocs({ messages: ordered, channelId, count: ordered.length });
+  return withDocs({
+    ...said,
+    messages: ordered,
+    channelId,
+    count: ordered.length,
+  });
 }
