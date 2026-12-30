@@ -87,7 +87,7 @@ export type RecordValue =
    */
   | {
       kind: "unnamed";
-      /** This reader may not open it: the pod names every one they may. */
+      /** It can't be opened (gone): the pod names every one this reader may. */
       closed?: true;
     }
   | { kind: "tags"; items: string[] }

@@ -26,7 +26,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { enrichProposalsForDisplay } from "./display.js";
-import { collectIdRefs, resolveObjectRefs } from "./object-refs.js";
+import { resolveObjectRefs } from "./object-refs.js";
 import { SITE_PUBLISH_MAX_RECORDS } from "../../services/sharing/site-service.js";
 
 const VIEWER = "viewer-1";
@@ -159,7 +159,7 @@ describe("objectRefs — the payload's ids, as doors", () => {
     });
   });
 
-  it("records going onto a site: every one the viewer may open, whatever its space, and no other", async () => {
+  it("records going onto a site: every one the viewer may open, whatever its space", async () => {
     const elsewhere = randomUUID();
     await q(
       `insert into workspaces (id, name, owner_id) values ($1,'Two',$2)`,
@@ -178,30 +178,31 @@ describe("objectRefs — the payload's ids, as doors", () => {
         [id, VIEWER, elsewhere, `Lead ${id}`]
       );
     }
-    const asked = [HIDDEN_LEAD, ...ids.slice(1)];
-    const payload = {
-      entityIds: asked,
-      records: asked.map((entityId) => ({ entityId, versionId: null })),
-    };
-    const site = { op: "publish_records", ...payload };
-    const collected = collectIdRefs(site);
-    expect(collected.map((r) => r.id)).toEqual(asked);
-    const [direct] = await resolveObjectRefs(
-      [{ workspaceId: WS_SEEN, payload: site }],
-      { userId: VIEWER, roster: false }
-    );
-    expect(Object.keys(direct ?? {})).toHaveLength(ids.length - 1);
-    const refs = (await refsOf(site))!;
-    expect(refs["entityIds.0"]).toBeUndefined();
+    const site = (entityIds: string[]) => ({
+      op: "publish_records",
+      entityIds,
+      records: entityIds.map((entityId) => ({ entityId, versionId: null })),
+    });
+    const refs = (await refsOf(site(ids)))!;
+    expect(Object.keys(refs)).toHaveLength(SITE_PUBLISH_MAX_RECORDS);
     expect(refs[`entityIds.${ids.length - 1}`]).toEqual({
       id: ids.at(-1),
       kind: "entity",
       name: `Lead ${ids.at(-1)}`,
     });
-    expect(Object.keys(refs)).toHaveLength(ids.length - 1);
-    expect(JSON.stringify(refs)).not.toContain(HIDDEN_LEAD_NAME);
     // Any other request keeps to its own space.
-    expect(await refsOf(payload)).toBeUndefined();
+    expect(await refsOf({ entityIds: ids })).toBeUndefined();
+
+    // One they may not open: this read leaves it out, and the request, which
+    // nobody decides unseen, is not shown to them at all (`record-gate.ts`).
+    const oneHidden = site([HIDDEN_LEAD, ...ids.slice(1)]);
+    const [direct] = await resolveObjectRefs(
+      [{ workspaceId: WS_SEEN, payload: oneHidden }],
+      { userId: VIEWER, roster: false }
+    );
+    expect(direct!["entityIds.0"]).toBeUndefined();
+    expect(Object.keys(direct!)).toHaveLength(ids.length - 1);
+    expect(await refsOf(oneHidden)).toBeUndefined();
   });
 
   it("never resolves an id the viewer may not read", async () => {

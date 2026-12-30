@@ -345,8 +345,8 @@ export const en = {
   // A field the request sets to another item the pod did not name (a bare
   // reference): the row is still drawn, so nothing is approved unseen.
   "record.otherItem": "Another item (not named here)",
-  // One of the records a request puts on a site: named whenever this reader
-  // may open it, so with no name it is one they may not.
+  // One of the records a request puts on a site, gone since: every one this
+  // reader may open is named, and a request with one they may not is not shown.
   "record.closedItem": "An item you can’t open",
   // The space a pod-wide record is filed for, and its two empty readings.
   "record.filedIn": "Filed in",
