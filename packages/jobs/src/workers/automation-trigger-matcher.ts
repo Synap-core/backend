@@ -38,7 +38,6 @@ import {
   podWideAutomationAnswersTo,
   membershipHolderIds,
   observationTrustClass,
-  isNull,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";

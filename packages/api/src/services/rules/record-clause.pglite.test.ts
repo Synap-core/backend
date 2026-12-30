@@ -429,11 +429,7 @@ describe("the live matcher", () => {
       await automation({
         profileSlug: "deal",
         filters: [
-          {
-            field: "relation",
-            operator: "is_not_empty",
-            relation: { type: "works_at", direction: "out" },
-          },
+          { field: "a_field_of_a_newer_version", operator: "is_empty" },
         ],
       }),
       // Dropping the key would leave "amount > 1000" alone: a wider clause.
@@ -465,6 +461,32 @@ describe("the live matcher", () => {
     expect(row(newer[1]!).why).toMatch(/"unlessNewer".*does not understand/);
     expect(row(newer[2]!).why).toMatch(/filters\.0\.operator/);
     expect(row(good)).toMatchObject({ status: "active", why: null });
+  });
+
+  it("a link filter starts only on a record that has the link, as the list reads it", async () => {
+    const linkedTo = (direction: "in" | "out") => [
+      {
+        field: "relation",
+        operator: "is_not_empty",
+        relation: { type: "works_at", direction, kind: "company" },
+      },
+    ];
+    const [has, inverse] = [linkedTo("out"), linkedTo("in")];
+    const linked = await record({ amount: 1 });
+    const alone = await record({ amount: 1 });
+    const company = await record({}, { type: "company" });
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, source_kind, target_kind, type)
+       values ($1, $2, $3, $4, $5, 'entity', 'entity', 'works_at')`,
+      [randomUUID(), PERSON, WS, linked, company]
+    );
+    const auto = await automation({ profileSlug: "deal", filters: has });
+    const other = await automation({ profileSlug: "deal", filters: inverse });
+    expect(await listed("deal", has)).toEqual([linked]);
+    await changed(alone);
+    expect(fired(auto)).toBe(0);
+    await changed(linked);
+    expect([fired(auto), fired(other)]).toEqual([1, 0]);
   });
 
   it("a failed read throws before anything starts, so the event is retried", async () => {
