@@ -209,7 +209,7 @@ export async function teamRoleAllows(
     if (!held) return { allowed: false, reason: WORKSPACE_MEMBERSHIP_MISS };
     answer = asAgent
       ? stricterAnswer(held.answer, defaultRoleAnswer("editor", act))
-      : held.answer;
+      : defaultRoleAnswer(seatRole, act);
   }
   return answer === "goes_ahead"
     ? { allowed: true, role, answer }
