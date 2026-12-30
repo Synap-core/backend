@@ -1311,7 +1311,9 @@ export function registerCaptureRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
-        sessionId: body.sessionId ?? null,
+        sessionId:
+          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
+          null,
         projectId: body.projectId ?? null,
       });
       const result = await orchestrator.analyze({
@@ -1429,7 +1431,9 @@ export function registerCaptureRoutes(app: HubHono): void {
         workspaceId: workspaceId ?? null,
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
-        sessionId: body.sessionId ?? null,
+        sessionId:
+          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
+          null,
         projectId: body.projectId ?? null,
       });
       const result = await orchestrator.apply({
@@ -1779,10 +1783,15 @@ export function registerCaptureRoutes(app: HubHono): void {
     const { userId, workspaceId } = acting;
     const entities = body.entities;
     const relations = Array.isArray(body.relations) ? body.relations : [];
+    const graphSessionId = await resolveVerifiedSessionId(
+      userId,
+      null,
+      body.sessionId
+    );
     const dryRunScope = {
       workspaceId: workspaceId ?? null,
       projectId: body.projectId ?? null,
-      sessionId: body.sessionId ?? null,
+      sessionId: graphSessionId ?? null,
     };
     // A problem with the call itself: a 400 on a real send, the dry run's own
     // `invalid` answer when the caller asked for one.
@@ -1919,11 +1928,9 @@ export function registerCaptureRoutes(app: HubHono): void {
             userId,
             workspaceId: workspaceId ?? null,
             sessionId:
-              (await resolveVerifiedSessionId(
-                userId,
-                c.get("sessionId"),
-                body.sessionId
-              )) ?? null,
+              (c.get("sessionId") as string | undefined) ??
+              graphSessionId ??
+              null,
             door: "capture.graph",
             source: {
               ...(graphRawText ? { text: graphRawText } : {}),
@@ -1948,7 +1955,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         ...(body.sourceMessageId
           ? { sourceMessageId: body.sourceMessageId }
           : {}),
-        ...(body.sessionId ? { sessionId: body.sessionId } : {}),
+        ...(graphSessionId ? { sessionId: graphSessionId } : {}),
         ...(rawSource?.success ? { rawSource: rawSource.data } : {}),
         entities: body.entities,
         relations,

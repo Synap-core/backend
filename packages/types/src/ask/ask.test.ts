@@ -6,6 +6,7 @@ import {
   ASK_INVALID_PREFIX,
   ASK_MODES,
   askAnswersInline,
+  confirmTakesOwnAnswer,
   askFingerprint,
   askRefusalIsStale,
   SLOT_MOVED_ON_PHRASES,
@@ -15,11 +16,14 @@ import {
   type Ask,
   type AskAnswerValue,
 } from "./index.js";
+import { playbookParamAsk } from "./param.js";
 import { REDACTED_SECRET } from "../vault/index.js";
 import { isHttpUrl } from "../navigation/index.js";
 
 const VAULT_REF = "vault://123e4567-e89b-42d3-a456-426614174000";
 const FILE_ID = "0b7f5f7e-7c1a-4f59-9d35-3f1f3d2f8a01";
+
+type ConfirmAsk = Extract<Ask, { mode: "confirm" }>;
 
 const choose: Ask = AskSchema.parse({
   mode: "choose",
@@ -209,13 +213,52 @@ describe("validateAnswerAgainstAsk", () => {
     });
   });
 
-  it("confirm takes a confirm value only", () => {
+  it("confirm takes a confirm value, and a chip is not one", () => {
     expect(
       ok({ mode: "confirm" }, { type: "confirm", confirmed: false }).ok
     ).toBe(true);
-    expect(ok({ mode: "confirm" }, { type: "text" }, "maybe")).toMatchObject({
+    expect(
+      ok(
+        { mode: "confirm" },
+        { type: "chip", chip: { label: "Maybe" } },
+        undefined
+      )
+    ).toMatchObject({ ok: false, code: "type_mismatch" });
+  });
+
+  it("an open confirm takes the person's own words", () => {
+    const open = AskSchema.parse({ mode: "confirm", prompt: "Ship it?" });
+    expect(confirmTakesOwnAnswer(open as ConfirmAsk)).toBe(true);
+    expect(ok(open, { type: "text" }, "Ship it after lunch")).toEqual({
+      ok: true,
+      value: { type: "text" },
+    });
+    // The text is still required.
+    expect(ok(open, { type: "text" }, " ")).toMatchObject({
       ok: false,
-      code: "type_mismatch",
+      code: "text_required",
+    });
+    const explicit = AskSchema.parse({ mode: "confirm", allowOther: true });
+    expect(ok(explicit, { type: "text" }, "later").ok).toBe(true);
+  });
+
+  it("a closed confirm refuses words, and still takes its yes / no", () => {
+    const closed = AskSchema.parse({ mode: "confirm", allowOther: false });
+    expect(confirmTakesOwnAnswer(closed as ConfirmAsk)).toBe(false);
+    expect(ok(closed, { type: "text" }, "maybe")).toMatchObject({
+      ok: false,
+      code: "other_not_allowed",
+    });
+    expect(ok(closed, { type: "confirm", confirmed: true }).ok).toBe(true);
+  });
+
+  it("asks whose yes / no drives something are filed closed", () => {
+    // A plan approval, a boolean param and a decision's Accept / Reject map
+    // the confirm onto an effect: words there would be neither answer.
+    const param = playbookParamAsk({ name: "dryRun", type: "boolean" });
+    expect(ok(param as Ask, { type: "text" }, "sometimes")).toMatchObject({
+      ok: false,
+      code: "other_not_allowed",
     });
   });
 

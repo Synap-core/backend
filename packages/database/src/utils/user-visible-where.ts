@@ -48,6 +48,7 @@ import {
   isNull,
   or,
   sql as drizzleSql,
+  type AnyColumn,
   type SQL,
   type Table,
 } from "drizzle-orm";
@@ -56,9 +57,10 @@ import { db } from "../client-pg.js";
 import { proposals } from "../schema/proposals.js";
 import { users } from "../schema/users.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
-import { podReaderWhere } from "./pod-membership.js";
+import { podMemberPersonWhere, podReaderWhere } from "./pod-membership.js";
 import { podAdminWhere } from "./pod-role.js";
 import { membershipHolderIds } from "./owner-person.js";
+import { ownsSpaceWhere } from "./space-owner.js";
 
 /**
  * The workspace lens, as a composable scope dimension:
@@ -75,9 +77,10 @@ export type WorkspaceLens = string | string[] | null | undefined;
  *   - rows whose `workspaceId` is in any workspace the user is a member of or
  *     owns, OR
  *   - for a pod READER only (`podReaderWhere`: never a guest, never an unknown
- *     principal): rows where `workspaceIdColumn IS NULL` (pod-wide globals) and
- *     rows in a pod-visible / pod-joinable workspace. A REQUEST in no space is
- *     not such a global: `unplacedRequestVisibleWhere` says who it is for.
+ *     principal): rows where `workspaceIdColumn IS NULL` (pod-wide globals). A
+ *     REQUEST in no space is not such a global: `unplacedRequestVisibleWhere`
+ *     says who it is for;
+ *   - for a MEMBER of the pod: rows in a pod-visible / pod-joinable workspace.
  *
  * The subquery is correlated at the database level — Postgres can optimise
  * it as a semi-join, so one round-trip serves arbitrarily many workspaces
@@ -120,35 +123,43 @@ export function memberWorkspaceIds(userId: string) {
 /**
  * OWNED is separate from membership on purpose: `workspaces.owner_id` is a
  * first-class column and a sovereign/single-user pod's owner may have no member
- * row at all. Membership alone would hide their own data.
+ * row at all. Membership alone would hide their own data. Who owns one:
+ * `ownsSpaceWhere`.
  */
 export function ownedWorkspaceIds(userId: string) {
   return db
     .select({ id: workspaces.id })
     .from(workspaces)
-    .where(eq(workspaces.ownerId, userId));
+    .where(ownsSpaceWhere(userId));
 }
 
 /**
  * The ONE spelling of "this workspace is pod-visible by setting" (open to the
- * pod). A READ wants `podVisibleWorkspaceWhere(userId)`, which also applies the
- * reader gate; `userVisibleWhere` composes it bare because there the reader
- * gate is hoisted once over both reader-only branches. The other bare caller is
- * no read: which spaces a pod invite seats a person in
- * (`listPodInviteSpaces`, services/pod-invite-scope.ts).
+ * pod). A READ wants `podVisibleWorkspaceWhere(userId)`, which also asks who
+ * reads. The other bare caller is no read: which spaces a pod invite seats a
+ * person in (`listPodInviteSpaces`, services/pod-invite-scope.ts).
  */
 export function podVisibleSettingWhere(): SQL {
   return drizzleSql`${workspaces.settings}->>'workspaceVisibility' IN ('pod_visible','pod_joinable')`;
 }
 
 /**
- * Workspaces readable by every pod READER (`podReaderWhere`): a participant, a
- * project-only non-guest member, or an agent. NEVER by a guest (Sites W2), a
- * person with no seat, or an unknown principal. A predicate
- * over `workspaces`, usable in any query/transaction.
+ * WHO WHAT IS MEANT FOR THE WHOLE POD IS FOR: the pod's members, and its owner
+ * and admins, whose seat in the Pod Admin space says so. A seat in one space or
+ * in a project opens that space or project. `userId` may be an outer query's
+ * column (an audience read).
  */
-export function podVisibleWorkspaceWhere(userId: string): SQL {
-  return and(podVisibleSettingWhere(), podReaderWhere(userId))!;
+export function wholePodReaderWhere(userId: string | AnyColumn): SQL {
+  return or(podMemberPersonWhere(userId), podAdminWhere(userId))!;
+}
+
+/**
+ * The spaces open to the pod, for somebody they are open to
+ * ({@link wholePodReaderWhere}). A predicate over `workspaces`, usable in any
+ * query/transaction.
+ */
+export function podVisibleWorkspaceWhere(userId: string | AnyColumn): SQL {
+  return and(podVisibleSettingWhere(), wholePodReaderWhere(userId))!;
 }
 
 /** The pod-visible workspace ids `userId` may read, as a subquery. */
@@ -192,12 +203,12 @@ export function userVisibleWhere(
   // alone would hide their own data), or it is POD-VISIBLE. This mirrors
   // getUserAccessibleWorkspaceIds so reads are consistent.
   //
-  // The two POD-LEVEL branches — pod-wide globals (NULL workspace) and
-  // pod-visible workspaces — are admitted only to a pod READER
-  // (`podReaderWhere`): never to a GUEST (Sites W2: a guest's floor is the
-  // exposure branch only) and never to an unknown principal. The gate is
-  // hoisted over both branches so it is emitted once. A guest holds no member
-  // or owned workspace by definition, so those two branches need no gate.
+  // The two POD-LEVEL branches have one question each. Pod-wide globals (NULL
+  // workspace) are a pod READER's (`podReaderWhere`): never a GUEST's (Sites W2:
+  // a guest's floor is the exposure branch only), never an unknown principal's.
+  // Pod-visible workspaces are the pod's members' (`wholePodReaderWhere`): a
+  // seat in one space opens that space. The member and owned branches need no
+  // gate.
   const memberWs = memberWorkspaceIds(userId);
   const ownedWs = ownedWorkspaceIds(userId);
   const podVisibleWs = db
@@ -217,7 +228,7 @@ export function userVisibleWhere(
     return or(
       inArray(col, memberWs),
       inArray(col, ownedWs),
-      and(podReaderWhere(userId), inArray(col, podVisibleWs)),
+      and(wholePodReaderWhere(userId), inArray(col, podVisibleWs)),
       and(isNull(workspaceIdColumn), unplacedRequestVisibleWhere(userId))
     )!;
   }
@@ -225,10 +236,8 @@ export function userVisibleWhere(
   return or(
     inArray(col, memberWs),
     inArray(col, ownedWs),
-    and(
-      podReaderWhere(userId),
-      or(isNull(workspaceIdColumn), inArray(col, podVisibleWs))
-    )
+    and(podReaderWhere(userId), isNull(workspaceIdColumn)),
+    and(wholePodReaderWhere(userId), inArray(col, podVisibleWs))
   )!;
 }
 
