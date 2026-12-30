@@ -337,6 +337,8 @@ export interface KeyProof {
  */
 export interface FeedProof {
   kind: "feed";
+  /** The followed source (`source_configs` id): what the setup offers are read for. */
+  sourceId: string;
   /** The address WITHOUT credentials (`addressWithoutKeyOf`); null shows no line. */
   address: string | null;
   /** The address could not be read back: a row with a retry. */
@@ -780,11 +782,25 @@ function SuccessFrame({
   const feed = proof?.kind === "feed" ? proof : null;
   const hook = proof?.kind === "hook" ? proof : null;
   const delivery = useFirstDelivery(hook ? hook.sourceId : null);
-  // Offers and verbs are an account's or a package's: a feed and a webhook have none.
-  const hasOffers = !feed && !hook;
-  const live = view.state === "success" && hasOffers;
-  const offers = useSetupOffers(service, key ? key.capabilityId : null, live);
-  const switched = useVerbs(key ? key.name : service, key?.capabilityId, live);
+  // Verbs are an account's or a package's: a feed and a webhook have none. Their
+  // offers are what ARRIVES from them triggers (the same read, by source id).
+  const hasVerbs = !feed && !hook;
+  const live = view.state === "success";
+  const offers = useSetupOffers(
+    service,
+    key ? key.capabilityId : null,
+    live,
+    feed
+      ? { kind: "feed", id: feed.sourceId }
+      : hook
+        ? { kind: "hook", id: hook.sourceId }
+        : null
+  );
+  const switched = useVerbs(
+    key ? key.name : service,
+    key?.capabilityId,
+    live && hasVerbs
+  );
   // The primary waits for both reads: it must not say Done, then Turn on N.
   const settling = live && (offers.read.isLoading || switched.read.isLoading);
   const codeHost = !proof && isCodeHostProvider(service);
@@ -913,12 +929,8 @@ function SuccessFrame({
           )}
           {feed && <FeedArrival proof={feed} href={href} />}
           {hook && <HookArrival delivery={delivery} href={href} />}
-          {hasOffers && (
-            <>
-              <SwitchedOn switched={switched} />
-              <SetupOffersSection offers={offers} />
-            </>
-          )}
+          {hasVerbs && <SwitchedOn switched={switched} />}
+          <SetupOffersSection offers={offers} />
           <div className="flex flex-wrap items-center gap-2">
             <Button
               color="primary"

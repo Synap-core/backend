@@ -16,14 +16,22 @@
  * the match.
  */
 
-import { and, db, drizzleSql, ne, or } from "@synap/database";
+import { and, db, drizzleSql, eq, ne, or } from "@synap/database";
 import { automations, playbooks } from "@synap/database/schema";
+import {
+  matchFilters,
+  matchPattern,
+} from "@synap/jobs/workers/automation-trigger-matcher.js";
 
 type Sql = ReturnType<typeof drizzleSql>;
 
-/** What linked a user to the tool: a verb it calls, or a capability key it requires. */
+/**
+ * What linked a user to the tool: a verb it calls, a capability key it
+ * requires, or (a source rather than a tool) the arrival it is triggered by:
+ * `feed` or `webhook`.
+ */
 export interface ProcessUserVia {
-  type: "verb" | "requires";
+  type: "verb" | "requires" | "arrival";
   value: string;
 }
 
@@ -192,4 +200,106 @@ export async function findProcessUsers(input: {
       });
   }
   return out;
+}
+
+/** A source whose arrivals trigger automations: a followed feed, or an incoming webhook. */
+export type ArrivalSource =
+  | {
+      kind: "feed";
+      /** The caller's subscriptions to the source (what a feed event names). */
+      subscriptions: ReadonlyArray<{ id: string; feedId: string }>;
+    }
+  | { kind: "webhook"; webhookSourceId: string };
+
+/** The event a fetched feed item writes (`entity-extract-worker`). */
+const FEED_ARRIVAL_EVENT = "feed.new_item.completed";
+
+/** The filter keys that say WHICH feed an arrival came from. */
+const FEED_SOURCE_FILTER_KEYS = ["subscriptionId", "feedId"] as const;
+
+/**
+ * Whether an event automation's filters admit an arrival from THIS feed. Only
+ * the keys that name a feed are judged against the source's own subscriptions
+ * (the matcher's own `matchFilters`): a filter on the item (its topic, its
+ * score) narrows the arrivals but leaves them this source's. No such key = a
+ * rule for any feed, which this source's arrivals trigger too.
+ */
+function feedFiltersAdmit(
+  filters: Record<string, unknown> | undefined,
+  subscriptions: ReadonlyArray<{ id: string; feedId: string }>
+): boolean {
+  const named = Object.fromEntries(
+    Object.entries(filters ?? {}).filter(([k]) =>
+      (FEED_SOURCE_FILTER_KEYS as readonly string[]).includes(k)
+    )
+  );
+  if (Object.keys(named).length === 0) return true;
+  return subscriptions.some((s) =>
+    matchFilters({ subscriptionId: s.id, feedId: s.feedId }, named)
+  );
+}
+
+/**
+ * WHAT IS TRIGGERED BY a source's arrivals: the automations (not archived)
+ * whose trigger is an arrival from THIS source or from this kind of source.
+ * The sibling of {@link findProcessUsers} (same `ProcessUser` shape, same
+ * `floor`), so the setup offers read both through one derivation.
+ *
+ *   webhook  a `webhook` trigger bound to the source (`webhookSubscriptionId`,
+ *            what the doors set from a declared `webhookSource` name);
+ *   feed     an `event` trigger whose pattern covers `feed.new_item.completed`
+ *            and names the `feed` family (a bare `*` is not a feed rule), whose
+ *            filters do not exclude this source's subscriptions.
+ *
+ * A playbook has no trigger of its own: only automations are found here.
+ */
+export async function findArrivalUsers(input: {
+  source: ArrivalSource;
+  floor?: ProcessUsersFloor;
+}): Promise<ProcessUser[]> {
+  const { source } = input;
+  const bySource =
+    source.kind === "webhook"
+      ? and(
+          eq(automations.triggerType, "webhook"),
+          drizzleSql`${automations.triggerConfig}->>'webhookSubscriptionId' = ${source.webhookSourceId}`
+        )
+      : and(
+          eq(automations.triggerType, "event"),
+          drizzleSql`${automations.triggerConfig}->>'eventPattern' like 'feed.%'`
+        );
+  const rows = await db
+    .select({
+      id: automations.id,
+      name: automations.name,
+      description: automations.description,
+      status: automations.status,
+      flow: automations.flowDefinition,
+      triggerConfig: automations.triggerConfig,
+    })
+    .from(automations)
+    .where(
+      and(
+        ne(automations.status, "archived"),
+        input.floor?.automations,
+        bySource
+      )
+    );
+  const value = source.kind === "webhook" ? "webhook" : "feed";
+  return rows
+    .filter(
+      (a) =>
+        source.kind === "webhook" ||
+        (matchPattern(FEED_ARRIVAL_EVENT, a.triggerConfig?.eventPattern) &&
+          feedFiltersAdmit(a.triggerConfig?.filters, source.subscriptions))
+    )
+    .map((a): ProcessUser => ({
+      kind: "automation",
+      id: a.id,
+      name: a.name,
+      description: a.description ?? null,
+      status: a.status,
+      via: [{ type: "arrival", value }],
+      calls: automationCalls(a.flow),
+    }));
 }

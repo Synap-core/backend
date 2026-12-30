@@ -1968,6 +1968,7 @@ function SyncedStep({ sourceId }: { sourceId: string }) {
       head={(title) => <StepHead step="synced" title={title} />}
       proof={{
         kind: "feed",
+        sourceId,
         address: addressWithoutKeyOf(
           typeof endpoint === "string" ? endpoint : null
         ),

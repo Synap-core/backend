@@ -1759,6 +1759,13 @@ export const connectorsRouter = router({
    * is `{ ok: false, reason }` when its read failed, never an empty list;
    * `catalog.unmatchable` counts catalog rows that carry no definition.
    * NOT_FOUND for a tool the caller cannot see.
+   *
+   * Also by `{ sourceConfigId }` (a followed feed or API) or `{ webhookSourceId }`
+   * (an incoming webhook): the automations whose trigger is an arrival from
+   * that source or that kind of source, and the catalog automations that
+   * declare it by tag (`arrives:feed`; `arrives:webhook` + `source:<name>`).
+   * `source` names what was read; `tool` is empty. NOT_FOUND for a source the
+   * caller cannot see.
    */
   setupOffers: protectedProcedure
     .input(SetupOffersInputSchema)
