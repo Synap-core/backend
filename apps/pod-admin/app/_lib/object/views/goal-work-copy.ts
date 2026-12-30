@@ -43,10 +43,8 @@ export const en = {
   "goal.done.reopened": "A new version is open.",
   "goal.done.move": "{label}: done.",
   "goal.work.failed": "Its jobs couldn’t be loaded.",
-  "goal.work.retry": "Try again",
   "goal.work.truncated":
     "This goal holds more open jobs than the {n} read here.",
-  "goal.work.group": "{label} ({n})",
   "goal.produced.title": "Produced",
   "goal.produced.group": "{label} ({n})",
   "goal.produced.more": "{n} more",
@@ -154,10 +152,8 @@ export const fr: Catalog<typeof en> = {
   "goal.done.reopened": "Une nouvelle version est ouverte.",
   "goal.done.move": "{label} : fait.",
   "goal.work.failed": "Ses travaux n’ont pas pu être chargés.",
-  "goal.work.retry": "Réessayer",
   "goal.work.truncated":
     "Cet objectif compte plus de travaux ouverts que les {n} lus ici.",
-  "goal.work.group": "{label} ({n})",
   "goal.produced.title": "Produit",
   "goal.produced.group": "{label} ({n})",
   "goal.produced.more": "{n} de plus",
