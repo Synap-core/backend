@@ -119,6 +119,9 @@ export function nameInSource(source: string): string | null {
   );
 }
 
+/** Writing a cell takes minutes, not a chat answer's seconds. */
+const CELL_CODEGEN_WITHIN_MS = 290_000;
+
 /** Compact system brief telling the IS how to author a frame cell. */
 export function buildCellCodegenPrompt(
   description: string,
@@ -475,6 +478,7 @@ export const widgetDefinitionsRouter = router({
           billingChannel: "browser",
           // Stop on the page drops the request, and the model stops with it.
           signal,
+          onceWithinMs: CELL_CODEGEN_WITHIN_MS,
         });
         const source = extractCodeBlock(res.content ?? "");
         if (!source) {

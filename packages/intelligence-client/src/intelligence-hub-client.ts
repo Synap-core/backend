@@ -225,6 +225,13 @@ export interface IntelligenceHubRequest {
   /** Abort the in-flight Pod → Intelligence Service request (never serialized). */
   signal?: AbortSignal;
   /**
+   * `sendMessage` only (never serialized): one long answer the person pays for.
+   * It gets this long, and is never asked for twice: only a connection that was
+   * never made is tried again. Keep it under 300 000: `fetch` itself gives up
+   * on an answer that has not started by then.
+   */
+  onceWithinMs?: number;
+  /**
    * Timing only (never serialized): called with `"sent"` right before the streaming request leaves and with
    * `"headers"` when the service's response headers are back, answered or refused. An error it throws is ignored.
    */
@@ -626,6 +633,20 @@ async function fetchWithTimeout(
   }
 }
 
+/** The connection was never made, so nothing was asked of anyone. */
+function neverConnected(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
+  return (
+    typeof cause?.code === "string" &&
+    [
+      "ECONNREFUSED",
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "UND_ERR_CONNECT_TIMEOUT",
+    ].includes(cause.code)
+  );
+}
+
 /** Tells a request's timing hook where the call is; the hook never affects the call. */
 function notifyPhase(
   request: IntelligenceHubRequest,
@@ -844,7 +865,7 @@ export class IntelligenceHubClient {
           },
           // Chat (non-streaming fallback) can run a slow conversational LLM —
           // use the longer chat timeout, not the generic 30s.
-          CHAT_FETCH_TIMEOUT_MS,
+          request.onceWithinMs ?? CHAT_FETCH_TIMEOUT_MS,
           request.signal
         );
 
@@ -901,6 +922,11 @@ export class IntelligenceHubClient {
             (lastError as Error & { failure?: IsFailureEnvelope }).failure
           )
         ) {
+          break;
+        }
+        // The model may have begun: a second try would be paid for again. One
+        // slow answer says nothing about the service, so no failure is counted.
+        if (request.onceWithinMs !== undefined && !neverConnected(error)) {
           break;
         }
         // Log network-level errors (connection refused, DNS failure, timeout)

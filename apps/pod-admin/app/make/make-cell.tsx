@@ -25,7 +25,10 @@ import {
 } from "@heroui/react";
 import type { CellFrameReview } from "@synap-core/types/cell-bridge";
 import { aiAvailabilityCopy } from "@synap-core/types/ai-availability";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import {
+  resolveActionLabel,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 import { ArrowUp, ChevronDown, Globe } from "lucide-react";
 import Link from "next/link";
 import {
@@ -88,6 +91,8 @@ interface Ask {
   contentSha256: string;
 }
 
+type SignedOut = Parameters<typeof redirectToLoginIfUnauthorized>[0];
+
 type Step =
   | { at: "ask" }
   | { at: "making" }
@@ -98,7 +103,8 @@ type Step =
 /** What the last act left to say: nothing goes on by itself after it. */
 type Note =
   | { kind: "said"; words: string }
-  | { kind: "failed"; words: string }
+  /** `again`: the making failed, so the same words can be tried again. */
+  | { kind: "failed"; words: string; again?: true }
   | { kind: "conflict" };
 
 export function MakeCell({
@@ -243,9 +249,7 @@ function Maker({
   const hold = (next: Draft | null) => holdDraft(store, viewer, next);
 
   function failed(err: unknown, words?: string) {
-    redirectToLoginIfUnauthorized(
-      err as Parameters<typeof redirectToLoginIfUnauthorized>[0]
-    );
+    redirectToLoginIfUnauthorized(err as SignedOut);
     setNote({ kind: "failed", words: personError(err, words) });
   }
 
@@ -267,7 +271,11 @@ function Maker({
       );
       if (stop.signal.aborted) return;
       if (!isCell(made.source)) {
-        setNote({ kind: "failed", words: t("making.notACell") });
+        setNote({
+          kind: "failed",
+          words: t("making.notACell"),
+          again: true,
+        });
         setStep(from);
         return;
       }
@@ -290,7 +298,15 @@ function Maker({
       setStep({ at: "cell" });
     } catch (err) {
       if (stop.signal.aborted) return;
-      failed(err, t("making.failed"));
+      redirectToLoginIfUnauthorized(err as SignedOut);
+      setNote({
+        kind: "failed",
+        words:
+          reasonCodeOf(err) === "timeout"
+            ? t("making.tooLong")
+            : personError(err, t("making.failed")),
+        again: true,
+      });
       setStep(from);
     } finally {
       if (making.current === stop) making.current = null;
@@ -390,7 +406,14 @@ function Maker({
       failed(err);
     }
   }
-  const said = note && <NoteLine note={note} onSettle={settle} busy={saving} />;
+  const said = note && (
+    <NoteLine
+      note={note}
+      onSettle={settle}
+      busy={saving}
+      onAgain={step.at === "cell" ? () => void make() : undefined}
+    />
+  );
   const submit = (e: FormEvent) => {
     e.preventDefault();
     void make();
@@ -698,7 +721,9 @@ function Maker({
               radius="full"
               isDisabled={!words.trim() || !spaceId}
             >
-              {t("ask.make")}
+              {note?.kind === "failed" && note.again
+                ? resolveActionLabel("retry", "imperative")
+                : t("ask.make")}
             </Button>
           </form>
         </>
@@ -840,10 +865,13 @@ function CellStage({
 function NoteLine({
   note,
   onSettle,
+  onAgain,
   busy,
 }: {
   note: Note;
   onSettle: (whose: "mine" | "theirs") => Promise<void>;
+  /** Absent where the page's own button tries again. */
+  onAgain?: () => void;
   busy: boolean;
 }) {
   const t = useT(CATALOGS);
@@ -857,7 +885,10 @@ function NoteLine({
   if (note.kind === "failed") {
     return (
       <div className="w-full text-left">
-        <ResourceRowError message={note.words} />
+        <ResourceRowError
+          message={note.words}
+          onRetry={note.again ? onAgain : undefined}
+        />
       </div>
     );
   }

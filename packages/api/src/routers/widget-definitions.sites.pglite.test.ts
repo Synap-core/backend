@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   fault: null as unknown,
   /** The signal the model call was given. */
   signal: undefined as AbortSignal | undefined,
+  /** How long it was given, for one paid try. */
+  onceWithinMs: undefined as number | undefined,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -44,8 +46,12 @@ vi.mock("../utils/intelligence-routing.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   resolveIntelligenceService: async () => ({
     client: {
-      sendMessage: async (request: { signal?: AbortSignal }) => {
+      sendMessage: async (request: {
+        signal?: AbortSignal;
+        onceWithinMs?: number;
+      }) => {
         h.signal = request.signal;
+        h.onceWithinMs = request.onceWithinMs;
         if (h.fault) throw h.fault;
         return { content: h.model };
       },
@@ -640,11 +646,16 @@ describe("generateSource", () => {
       failure: { code: "rate_limit", retryable: true },
     });
     const busy = await ask();
+    h.fault = new DOMException("This operation was aborted", "AbortError");
+    const late = await ask();
     h.fault = null;
     expect(empty.error).toMatchObject({
       code: "PRECONDITION_FAILED",
       reasonCode: "credits_empty",
     });
+    // It was given minutes, and one paid try; the page says it may have cost.
+    expect(h.onceWithinMs).toBeGreaterThan(240_000);
+    expect(late.error).toMatchObject({ reasonCode: "timeout" });
     expect(empty.error!.message).not.toContain("402");
     expect(busy.error).toMatchObject({
       code: "SERVICE_UNAVAILABLE",

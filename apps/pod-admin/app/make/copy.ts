@@ -25,6 +25,8 @@ export const en = {
   "making.stop": "Stop",
   "making.stopped": "Stopped. What was being written is thrown away.",
   "making.failed": "It couldn’t be made. Try again.",
+  "making.tooLong":
+    "It took too long, so it was stopped. It may have used credits.",
   "making.notACell":
     "What came back can’t run as a cell. Try again, or say it another way.",
   "cell.sites": "No data yet: it comes from {sites}, once you allow it.",
@@ -82,6 +84,8 @@ export const fr: Catalog<typeof en> = {
   "making.stop": "Arrêter",
   "making.stopped": "Arrêté. Ce qui était en cours d’écriture est jeté.",
   "making.failed": "La création a échoué. Réessayez.",
+  "making.tooLong":
+    "C’était trop long : arrêté. Des crédits ont pu être utilisés.",
   "making.notACell":
     "Le résultat ne peut pas fonctionner comme cellule. Réessayez, ou dites-le autrement.",
   "cell.sites":

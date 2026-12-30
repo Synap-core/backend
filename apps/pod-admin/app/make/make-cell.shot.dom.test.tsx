@@ -268,6 +268,23 @@ describe("while it is made", () => {
     expect(field().value).toBe("a timer");
   });
 
+  it("one that took too long is not started again: it says so, and the person may", async () => {
+    const late = refusal({
+      code: "SERVICE_UNAVAILABLE",
+      reasonCode: "timeout",
+    });
+    h.generate.mockRejectedValueOnce(late);
+    await open(page({ wish: "a timer" }));
+    await press("Make it");
+    expect(h.generate).toHaveBeenCalledTimes(1);
+    expect(text()).toContain("It may have used credits.");
+    expect(field().value).toBe("a timer");
+    h.generate.mockResolvedValueOnce(made());
+    await press("Try again");
+    expect(h.generate).toHaveBeenCalledTimes(2);
+    expect(frame()).toBe("review");
+  });
+
   it("what cannot run as a cell is never shown as one", async () => {
     await makeOne({ source: "<!doctype html><html></html>" });
     expect(frame()).toBeUndefined();
@@ -534,7 +551,14 @@ describe("every state, as a person sees it", () => {
     h.generate.mockRejectedValue(
       refusal({}, "The AI provider is rate-limiting us right now.")
     );
-    await shot("2-failed", ["rate-limiting", "Make it"], making);
+    await shot("2-failed", ["rate-limiting", "Try again"], making);
+    h.generate.mockReset();
+    h.generate.mockRejectedValue(refusal({ reasonCode: "timeout" }));
+    await shot(
+      "2-too-long",
+      ["It took too long", "It may have used credits", "Try again"],
+      making
+    );
 
     await shot("3-cell", ["Keep it", "api.tvmaze.com"], resumed());
 
