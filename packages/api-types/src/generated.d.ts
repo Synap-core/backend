@@ -559,7 +559,8 @@ declare const ROLE_ACTS: readonly [
 	"comment.create",
 	"session.start",
 	"ask.answer",
-	"proposal.approve"
+	"proposal.approve",
+	"space.manage"
 ];
 export type RoleAct = (typeof ROLE_ACTS)[number];
 /** A role's answers, by act. An act it does not name takes its base's. */
@@ -88341,6 +88342,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resourceId: string | null;
 				resourceType: "document" | "entity" | "view" | null;
 				role: string;
+				teamRoleId: string | null;
 				type: InviteType;
 				workspaceId: string | null;
 			}[];
@@ -88381,6 +88383,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resourceId: string | null;
 				resourceType: "document" | "entity" | "view" | null;
 				role: string;
+				teamRoleId: string | null;
 				token: string;
 				type: InviteType;
 				workspace: {
