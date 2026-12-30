@@ -47648,7 +47648,8 @@ export type MarketInstallOutcome = {
 /**
  * Where the install lands:
  *   creates  — it builds (or converges onto) its own space (template).
- *   required — it is added INTO a space the installer names (automation, view).
+ *   required — it is added INTO a space the installer names (automation, view,
+ *              a capability that brings a process).
  *   optional — pod-wide unless a space is named (capability, skill, cell).
  */
 export type MarketWorkspaceNeed = "creates" | "optional" | "required";
