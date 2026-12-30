@@ -59,6 +59,7 @@ const pod = (over: {
   html?: string;
   sending?: FixtureData<"shares.pageSending">;
   publicCopy?: FixtureData<"shares.publicCopy">;
+  people?: FixtureData<"shares.listPageShares">["people"];
 }): Reads => {
   const html = over.html ?? writtenPage();
   return reads()
@@ -76,13 +77,15 @@ const pod = (over: {
     .ok("shares.listPageShares", {
       latestVersion: { id: "v2", number: 2, createdAt: SAVED },
       allowed: true,
-      people: [],
+      people: over.people ?? [],
       truncated: false,
     })
     .ok("shares.pageSending", {
       partOf: null,
       reads: [],
+      pageFingerprint: "f1",
       versions: {
+        revision: 1,
         newest: { id: "v2", number: 2, createdAt: SAVED, isCurrent: true },
         released: null,
       },
@@ -121,6 +124,46 @@ const Panel = () => (
     {(share) => <Opened share={share} />}
   </WithShare>
 );
+/** A moment of a press, which the drawing cannot wait for. */
+const InState = ({
+  saving,
+  inviting,
+  changed,
+}: {
+  saving?: "person";
+  inviting?: boolean;
+  changed?: boolean;
+}) => (
+  <WithShare documentId={PAGE} webPage>
+    {(share) => (
+      <Opened
+        share={{
+          ...share,
+          sending: share.sending && {
+            ...share.sending,
+            saving: saving ?? null,
+          },
+          people: share.people && {
+            ...share.people,
+            email: "ana@example.com",
+            pending: saving || inviting ? { act: "invite" } : null,
+            failure: changed ? "pageChanged" : null,
+          },
+        }}
+      />
+    )}
+  </WithShare>
+);
+const ANA = [
+  {
+    shareId: "s1",
+    email: "ana@example.com",
+    name: "Ana Example",
+    status: "joined" as const,
+    behind: false,
+    expiresAt: null,
+  },
+];
 
 const OFF = { availability: "policy_denies" as const };
 const LIVE = {
@@ -161,6 +204,45 @@ const STATES: {
     fr: ["Ines Marin peut les autoriser."],
   },
   {
+    state: "allowed-owner",
+    answers: pod({ publicCopy: { canTurnOffInSpace: true } }),
+    shows: ["Public copies stay on in Operations", "Turn them off"],
+    fr: ["restent activées dans Operations", "Les désactiver"],
+  },
+  {
+    state: "not-known-but-out",
+    answers: pod({ publicCopy: { publication: LIVE }, people: ANA }).failed(
+      "shares.pageSending"
+    ),
+    shows: [
+      "Couldn’t check what sharing this page sends.",
+      "Ana Example",
+      "Stop sharing",
+    ],
+    fr: ["Impossible de vérifier", "Ana Example", "Arrêter le partage"],
+  },
+  {
+    state: "saving",
+    answers: pod({}),
+    element: <InState saving="person" />,
+    shows: ["Saving a version…"],
+    fr: ["Enregistrement d’une version…"],
+  },
+  {
+    state: "inviting",
+    answers: pod({}),
+    element: <InState inviting />,
+    shows: ["Sending the invitation…"],
+    fr: ["Envoi de l’invitation…"],
+  },
+  {
+    state: "changed",
+    answers: pod({}),
+    element: <InState changed />,
+    shows: ["The page just changed, so nothing was sent."],
+    fr: ["La page vient de changer : rien n’a été envoyé."],
+  },
+  {
     state: "live",
     answers: pod({ publicCopy: { publication: LIVE } }),
     shows: ["Published 30 Dec", "Update the copy", "Stop sharing"],
@@ -179,14 +261,28 @@ const STATES: {
     answers: pod({
       sending: {
         reads: [
-          { op: "entities.list", kind: "deal", goesOut: true },
+          {
+            op: "entities.list",
+            kind: "deal",
+            kindName: "Deal",
+            role: "client",
+            limit: "20",
+            goesOut: true,
+          },
           { op: "views.execute", kind: null, goesOut: true },
-          { op: "graph.around", kind: null, goesOut: false },
+          { op: "entities.list", kind: null, goesOut: false },
+          { op: "graph.of", kind: null, goesOut: false },
         ],
       },
     }),
-    shows: ["records of the kind “deal”, views", "Left out of a copy"],
-    fr: ["les fiches du type « deal », des vues", "Absent de la copie"],
+    shows: [
+      "records of the kind “Deal”, with the role “client”, 20 at most, views",
+      "records of every kind, links between records",
+    ],
+    fr: [
+      "les fiches du type « Deal », avec le rôle « client », 20 au plus, des vues",
+      "les fiches de tous les types, les liens entre les fiches",
+    ],
   },
   {
     state: "with-limits",

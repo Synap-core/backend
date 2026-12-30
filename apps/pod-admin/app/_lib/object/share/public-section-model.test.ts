@@ -121,11 +121,11 @@ describe("publicSectionView", () => {
   });
 
   it("allowed and nothing live: off (Publish)", () => {
-    expect(publicSectionView(base)).toEqual({ kind: "off" });
+    expect(publicSectionView(base)).toEqual({ kind: "off", canTurnOff: false });
     // A drafted (unpublished) row is not live either.
     expect(
       publicSectionView(withStatus({ publication: { ...LIVE, live: false } }))
-    ).toEqual({ kind: "off" });
+    ).toEqual({ kind: "off", canTurnOff: false });
   });
 
   it("a live copy under a policy that now denies: still live, can't be updated", () => {
@@ -184,7 +184,7 @@ describe("publicSectionView", () => {
         ...withStatus({ publication: LIVE }),
         confirmingStop: true,
       })
-    ).toEqual({ kind: "confirmStop" });
+    ).toEqual({ kind: "confirmStop", mayPublishAgain: true });
   });
 });
 

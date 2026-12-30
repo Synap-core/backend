@@ -195,6 +195,11 @@ beforeAll(async () => {
       [randomUUID(), name, ws]
     );
   }
+  // Somebody's own kind of the same key: its name is theirs.
+  await q(
+    `insert into profiles (id, slug, display_name, scope, user_id) values ($1,'secret-kind','Private name','user',$2)`,
+    [randomUUID(), R]
+  );
   for (const [user, role] of [
     [A, "owner"],
     [E, "editor"],
@@ -331,6 +336,18 @@ describe("which data goes out: what is said is what is frozen", () => {
     const { reads } = await as(A).pageSending({ documentId: p.id });
     expect(reads!.map((r) => r.goesOut)).toEqual([false, false, false, false]);
     expect(await frozen(p.id)).toEqual([false, false, false, false]);
+  });
+
+  it("a kind of somebody's own is not named to anybody else", async () => {
+    const p = await page(["<p>x</p>"], {
+      metadata: {
+        reads: [
+          { op: "entities.list", params: { profileSlug: "secret-kind" } },
+        ],
+      },
+    });
+    const { reads } = await as(A).pageSending({ documentId: p.id });
+    expect(reads).toMatchObject([{ kind: "secret-kind", kindName: null }]);
   });
 
   it("a page that reads nothing, and one that never said", async () => {

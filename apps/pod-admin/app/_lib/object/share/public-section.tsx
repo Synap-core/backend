@@ -37,6 +37,7 @@ import { CopyButton } from "../../copy-button";
 import { exportT, type ExportCopyKey } from "../export/copy";
 import {
   allowPublicDocumentCopies,
+  denyPublicDocumentCopies,
   offersPublicCopy,
   publicSectionView,
   type PublicCopyAction,
@@ -48,7 +49,13 @@ import {
   type PublicSectionView,
 } from "./public-section-model";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
-import { PageNotSaved, SentVersion, type PageSending } from "./page-sending";
+import {
+  PageChanged,
+  PageNotSaved,
+  SentVersion,
+  type PageSending,
+} from "./page-sending";
+import { isShownChanged } from "./page-sending-model";
 
 /** What the section needs from its page: its state and its acts. */
 export interface PublicCopy {
@@ -63,6 +70,7 @@ export interface PublicCopy {
   onCancelStop: () => void;
   onStop: () => void;
   onAllow: () => void;
+  onTurnOff: () => void;
   onCopyResult: (ok: boolean) => void;
 }
 
@@ -73,6 +81,8 @@ const FAILED_WORDS = {
   allow: "share.public.failed.allow",
   refresh: "share.public.failed.refresh",
   save: "share.public.failed.save",
+  changed: "share.public.failed.changed",
+  disallow: "share.public.failed.disallow",
 } as const satisfies Record<PublicCopyFailure, ExportCopyKey>;
 
 /** Why a copy is refused, and its one next step. */
@@ -88,6 +98,7 @@ export function PublicSection({
   copy,
   sending = null,
   opensAbove = false,
+  maySend = true,
   spaceName = null,
 }: {
   copy: PublicCopy;
@@ -95,6 +106,8 @@ export function PublicSection({
   sending?: PageSending | null;
   /** The same version can be opened from the section above (`SentVersion`). */
   opensAbove?: boolean;
+  /** False: the copy there is, and Stop, but nothing new goes. */
+  maySend?: boolean;
   spaceName?: string | null;
 }) {
   const t = exportT();
@@ -113,6 +126,7 @@ export function PublicSection({
       <PublicBody
         copy={copy}
         t={t}
+        maySend={maySend}
         version={
           sending && (
             <SentVersion
@@ -142,11 +156,13 @@ const LINE = "type-meta leading-relaxed text-foreground/65";
 function PublicBody({
   copy,
   t,
+  maySend,
   version,
   spaceName,
 }: {
   copy: PublicCopy;
   t: ReturnType<typeof exportT>;
+  maySend: boolean;
   /** Which version Publish or Update sends. */
   version: ReactNode;
   spaceName: string | null;
@@ -221,6 +237,25 @@ function PublicBody({
           >
             {t("share.public.publish")}
           </Button>
+          {/* What was allowed stays so: said, and undone, where it is done. */}
+          {view.canTurnOff && (
+            <>
+              <p className={LINE} data-public-on="">
+                {spaceName
+                  ? t("share.public.on", { space: spaceName })
+                  : t("share.public.on.unnamed")}
+              </p>
+              <Button
+                size="sm"
+                variant="light"
+                radius="md"
+                isLoading={pending === "disallow"}
+                onPress={copy.onTurnOff}
+              >
+                {t("share.public.turnOff")}
+              </Button>
+            </>
+          )}
         </>
       );
     case "confirmStop":
@@ -229,7 +264,13 @@ function PublicBody({
           <p className="type-meta font-medium text-foreground">
             {t("share.public.stop.question")}
           </p>
-          <p className={LINE}>{t("share.public.stop.consequence")}</p>
+          <p className={LINE}>
+            {t(
+              view.mayPublishAgain
+                ? "share.public.stop.consequence"
+                : "share.public.stop.consequence.closed"
+            )}
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
@@ -268,7 +309,15 @@ function PublicBody({
               label={t("share.public.published", { date: day })}
             />
           )}
-          <p className={LINE}>{t("share.public.explain")}</p>
+          {/* Publishing again is refused while the rule is closed: no line
+              sends anybody to it. */}
+          <p className={LINE}>
+            {t(
+              view.canUpdate
+                ? "share.public.explain"
+                : "share.public.explain.closed"
+            )}
+          </p>
           {view.pagesOff && (
             <p className={LINE} data-public-pages-off="">
               {t("share.public.pagesOff")}
@@ -292,16 +341,18 @@ function PublicBody({
               {t(
                 view.noAddress
                   ? "share.public.link.noAddress"
-                  : "share.public.link.notHeld"
+                  : view.canUpdate
+                    ? "share.public.link.notHeld"
+                    : "share.public.link.notHeld.closed"
               )}
             </p>
           )}
           {!view.canUpdate && (
             <p className={LINE}>{t("share.public.update.off")}</p>
           )}
-          {view.canUpdate && version}
+          {view.canUpdate && maySend && version}
           <div className="flex flex-wrap gap-2">
-            {view.canUpdate && (
+            {view.canUpdate && maySend && (
               <Button
                 size="sm"
                 variant="bordered"
@@ -364,11 +415,11 @@ export function usePublicCopy(
   say: (words: string) => void,
   {
     webPage = false,
-    saveFirst,
+    sending = null,
   }: {
     webPage?: boolean;
-    /** Make sure what is published is the page as it is now. */
-    saveFirst?: () => Promise<void>;
+    /** Holds what is published to what was shown. */
+    sending?: PageSending | null;
   } = {}
 ): PublicCopy {
   const t = exportT();
@@ -379,7 +430,7 @@ export function usePublicCopy(
   // Asked only for a document the section can offer: one it may share, of
   // a type the public page draws.
   const askable =
-    document.state === "read" && offersPublicCopy(document, webPage);
+    webPage || (document.state === "read" && offersPublicCopy(document));
   const input = { resourceType: "document" as const, resourceId: documentId };
   const statusQuery = trpc.shares.publicCopy.useQuery(input, {
     enabled: opened && askable,
@@ -435,7 +486,13 @@ export function usePublicCopy(
     try {
       await act();
     } catch (error) {
-      failed = error instanceof PageNotSaved ? "save" : action;
+      const changed = error instanceof PageChanged || isShownChanged(error);
+      if (changed) await sending?.readAgain();
+      failed = changed
+        ? "changed"
+        : error instanceof PageNotSaved
+          ? "save"
+          : action;
     }
     try {
       await utils.shares.publicCopy.invalidate(input);
@@ -447,6 +504,22 @@ export function usePublicCopy(
       setFailure(failed);
       say(t(FAILED_WORDS[failed]));
     }
+  };
+
+  type Policy = Awaited<ReturnType<typeof utils.shares.getPolicy.fetch>>;
+  /** The space's rule, one cell changed. */
+  const writeRule = async (
+    change: (policy: Policy) => { version: 1; kinds: Policy }
+  ) => {
+    const workspaceId =
+      status.state === "read" ? status.data.workspaceId : null;
+    if (!workspaceId) throw new Error("no space");
+    // Read fresh: the round trip sends back every other cell as it is now.
+    const policy = await utils.shares.getPolicy.fetch(
+      { workspaceId },
+      { staleTime: 0 }
+    );
+    await setPolicy.mutateAsync({ workspaceId, policy: change(policy) });
   };
 
   // The popover opened: the pod is asked, and a confirm or a failure left
@@ -471,8 +544,11 @@ export function usePublicCopy(
     onPublish: () =>
       void run("publish", async () => {
         const wasLive = view.kind === "live";
-        await saveFirst?.();
-        const out = await publish.mutateAsync(input);
+        const shown = await sending?.hold("public");
+        const out = await publish.mutateAsync({
+          ...input,
+          ...(shown ? { shown } : {}),
+        });
         if (out.status === "proposed") {
           say(t("share.public.done.proposed"));
           return;
@@ -504,19 +580,13 @@ export function usePublicCopy(
       }),
     onAllow: () =>
       void run("allow", async () => {
-        const workspaceId =
-          status.state === "read" ? status.data.workspaceId : null;
-        if (!workspaceId) throw new Error("no space");
-        // Read fresh: the round trip sends back every other cell as it is now.
-        const policy = await utils.shares.getPolicy.fetch(
-          { workspaceId },
-          { staleTime: 0 }
-        );
-        await setPolicy.mutateAsync({
-          workspaceId,
-          policy: allowPublicDocumentCopies(policy),
-        });
+        await writeRule(allowPublicDocumentCopies);
         say(t("share.public.done.allowed"));
+      }),
+    onTurnOff: () =>
+      void run("disallow", async () => {
+        await writeRule(denyPublicDocumentCopies);
+        say(t("share.public.done.turnedOff"));
       }),
     onCopyResult: (ok) =>
       say(t(ok ? "share.public.link.copied" : "share.link.copyFailed")),

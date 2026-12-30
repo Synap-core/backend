@@ -9,6 +9,7 @@
 
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
+import { isShownChanged } from "./page-sending-model";
 
 type Out = inferRouterOutputs<AppRouter>["shares"];
 export type PageShareListing = Out["listPageShares"];
@@ -159,6 +160,8 @@ const earliest = (...ends: (Date | string | null)[]): Date | null => {
 export type PeopleFailure =
   /** The page could not be read first, or has no version: nothing was asked. */
   | "notRead"
+  /** The page is not what was shown any more: nothing was sent. */
+  | "pageChanged"
   /** The page has changes no version holds, and they could not be saved. */
   | "notSaved"
   | "noVersion"
@@ -196,6 +199,7 @@ export function peopleFailureOf(error: unknown): PeopleFailure {
   switch (e?.data?.code) {
     // The list moved under it.
     case "CONFLICT":
+      return isShownChanged(error) ? "pageChanged" : "changed";
     case "NOT_FOUND":
       return "changed";
     case "FORBIDDEN":

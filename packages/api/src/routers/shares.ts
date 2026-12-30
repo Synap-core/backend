@@ -152,6 +152,7 @@ registerShareExecutors();
 
 const Uuid = z.string().uuid();
 const CopyColumns = z.array(z.string().min(1).max(200)).min(1).max(200);
+const PageFingerprint = z.string().min(1).max(128);
 const Kind = z.enum(SHARE_KINDS);
 const SiteRecordIds = z.array(Uuid).min(1).max(SITE_PUBLISH_MAX_RECORDS);
 // One page of a status read's `members` (the service clamps `limit`).
@@ -264,13 +265,21 @@ export const sharesRouter = router({
       z.object({
         resourceType: Kind,
         resourceId: Uuid,
+        // A web page: what was shown (`pageSending`), refused when it moved.
+        shown: z
+          .object({ versionId: Uuid, pageFingerprint: PageFingerprint })
+          .optional(),
         reasoning: z.string().max(2000).optional(),
       })
     )
     .mutation(({ input, ctx }) =>
       publishResource(
         { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
-        { resourceType: input.resourceType, resourceId: input.resourceId }
+        {
+          resourceType: input.resourceType,
+          resourceId: input.resourceId,
+          shown: input.shown,
+        }
       )
     ),
 
@@ -297,6 +306,8 @@ export const sharesRouter = router({
         // The version previewed (`listPageShares.latestVersion.id`).
         versionId: Uuid,
         email: z.string().trim().email().max(320),
+        // What was shown (`pageSending`): refused when it moved since.
+        pageFingerprint: PageFingerprint.optional(),
         // Absent = no expiry (it clears one set before).
         expiresAt: z.coerce.date().nullable().optional(),
         reasoning: z.string().max(2000).optional(),
@@ -308,6 +319,7 @@ export const sharesRouter = router({
         {
           documentId: input.documentId,
           versionId: input.versionId,
+          pageFingerprint: input.pageFingerprint,
           email: input.email,
           expiresAt: input.expiresAt ?? null,
         }
@@ -319,13 +331,18 @@ export const sharesRouter = router({
       z.object({
         shareId: Uuid,
         versionId: Uuid,
+        pageFingerprint: PageFingerprint.optional(),
         reasoning: z.string().max(2000).optional(),
       })
     )
     .mutation(({ input, ctx }) =>
       updatePageShare(
         { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
-        { shareId: input.shareId, versionId: input.versionId }
+        {
+          shareId: input.shareId,
+          versionId: input.versionId,
+          pageFingerprint: input.pageFingerprint,
+        }
       )
     ),
 
@@ -385,7 +402,9 @@ export const sharesRouter = router({
   /** What sending or publishing a web page would send, said before it is. */
   pageSending: protectedProcedure
     .input(z.object({ documentId: Uuid }))
-    .query(({ input, ctx }) => pageSending(ctx.userId, input.documentId)),
+    .query(({ input, ctx }) =>
+      pageSending(shareActorFromCtx(ctx), input.documentId)
+    ),
 
   listLooseViewCopies: protectedProcedure.query(({ ctx }) =>
     listLooseViewCopies(shareActorFromCtx(ctx))

@@ -18,7 +18,9 @@
 export const PLAIN_PAGE_SENDING = {
   partOf: null,
   reads: [],
+  pageFingerprint: "f1",
   versions: {
+    revision: 1,
     newest: {
       id: "v1",
       number: 1,

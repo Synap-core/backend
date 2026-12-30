@@ -187,11 +187,11 @@ function DocumentShare({
   const link = useLinkShare();
   const publicCopy = usePublicCopy(documentId, link.say, {
     webPage,
-    saveFirst: sending ? () => sending.saveFirst("public") : undefined,
+    sending,
   });
   const people = usePagePeople(documentId, link.say, {
     enabled: webPage,
-    saveFirst: sending ? () => sending.saveFirst("person") : undefined,
+    sending,
   });
   return children({
     ...link,
@@ -279,6 +279,17 @@ export function openShare(share: ShareState) {
   share.sending?.onOpen();
 }
 
+/** Somebody has the page, or whether anybody does could not be read. */
+const hasPeople = ({ read, failure, stopped }: PagePeople): boolean =>
+  read.state === "failed" ||
+  (read.state === "read" && read.data.people.length > 0) ||
+  failure !== null ||
+  stopped;
+
+/** A copy is public, or whether one is could not be read. */
+const hasPublicCopy = ({ view, failure }: PublicCopy): boolean =>
+  ["live", "confirmStop", "unread"].includes(view.kind) || failure !== null;
+
 /** Share's sections, one under the other: the popover's body, and the Page panel's. */
 export function ShareSections({
   link,
@@ -309,19 +320,32 @@ export function ShareSections({
   const offered = sending
     ? offeredFor(sending, made)
     : { send: true, pdf: true };
-  const people = offered.send ? share.people : null;
-  const publicCopy = offered.send ? share.publicCopy : null;
+  // Who has it, and Stop, are always there: only what is new waits.
+  const people =
+    offered.send || (share.people && hasPeople(share.people))
+      ? share.people
+      : null;
+  const publicCopy =
+    offered.send || (share.publicCopy && hasPublicCopy(share.publicCopy))
+      ? share.publicCopy
+      : null;
   const download = offered.pdf ? share.download : null;
   // The next move is the one filled action: Copy link, until there is a copy
   // to send or somebody to add.
   const inviteFilled =
-    person?.hasNextMove ?? (people !== null && people.email.trim() !== "");
+    person?.hasNextMove ??
+    (offered.send && people !== null && people.email.trim() !== "");
   return (
     <div className="flex w-full flex-col gap-4">
       {/* A web page: a person first, then what else there is. */}
       {sending && <NotSendable sending={sending} />}
       {people && (
-        <PagePeopleSection people={people} sending={sending} made={made} />
+        <PagePeopleSection
+          people={people}
+          sending={sending}
+          made={made}
+          maySend={offered.send}
+        />
       )}
       {sending && offered.send && <WhatGoesOut sending={sending} />}
       <section
@@ -368,6 +392,7 @@ export function ShareSections({
           <PublicSection
             copy={publicCopy}
             sending={sending}
+            maySend={offered.send}
             opensAbove={
               people?.read.state === "read" && people.read.data.allowed
             }

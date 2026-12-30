@@ -59,6 +59,21 @@ export const en = {
   "share.public.allow": "Allow public copies in this space",
   "share.public.allow.desc":
     "Anyone who can edit a document in this space will be able to publish a copy of it, with its title, that anyone with the link can read.",
+  "share.public.on":
+    "Public copies stay on in {space} until you turn them off here. Copies already published stay readable.",
+  "share.public.on.unnamed":
+    "Public copies stay on in this space until you turn them off here. Copies already published stay readable.",
+  "share.public.turnOff": "Turn them off",
+  "share.public.explain.closed": "A copy anyone with the link can read.",
+  "share.public.link.notHeld.closed":
+    "The link was shown when you published, and can’t be shown again.",
+  "share.public.stop.consequence.closed":
+    "The link stops working for everyone. Public copies are off in this space, so no new one can be made until they are allowed.",
+  "share.public.done.turnedOff": "Public copies turned off in this space",
+  "share.public.failed.disallow":
+    "Public copies couldn’t be turned off in this space.",
+  "share.public.failed.changed":
+    "The page just changed, so nothing was published. What you see is up to date now: check it, then publish.",
   "share.public.publish": "Publish a copy",
   "share.public.published": "Published {date}",
   "share.public.link.copy": "Copy public link",
@@ -216,6 +231,8 @@ export const en = {
     "The page has no saved version to send. Make it again, then invite them.",
   "share.page.failed.notRead":
     "Couldn’t check the page’s newest version, so nothing was sent. Try again.",
+  "share.page.failed.pageChanged":
+    "The page just changed, so nothing was sent. What you see is up to date now: check it, then send it.",
   "share.page.failed.notSaved":
     "The page as it is now couldn’t be saved as a version, so nothing was sent. Try again.",
   "share.page.failed.version":
@@ -234,16 +251,33 @@ export const en = {
   "share.sends.now":
     "Sends the page as it is now: it is saved as a version first.",
   "share.sends.open": "Open it",
+  "share.sends.saving": "Saving a version…",
+  "share.sends.inviting": "Sending the invitation…",
   "share.sends.data":
     "A copy also holds data read here when you send it, never more than you can see: {what}.",
   "share.sends.left":
     "Left out of a copy, so the page shows nothing there: {what}.",
   "share.sends.data.records": "records of the kind “{kind}”",
-  "share.sends.data.record": "a record",
-  "share.sends.data.document": "a document",
+  "share.sends.data.role": "with the role “{role}”",
+  "share.sends.data.limit": "{n} at most",
+  "share.sends.data.everyRecord": "records of every kind",
+  "share.sends.data.record": "single records",
+  "share.sends.data.counts": "counts of records",
+  "share.sends.data.document": "documents",
   "share.sends.data.view": "views",
   "share.sends.data.kinds": "the kinds of records",
-  "share.sends.data.other": "other data",
+  "share.sends.data.boards": "boards and their stages",
+  "share.sends.data.links": "links between records",
+  "share.sends.data.work": "work under way and what waits on you",
+  "share.sends.data.tools": "automations and tools",
+  "share.sends.data.messages": "messages and comments",
+  "share.sends.data.figures": "figures about this space",
+  "share.sends.data.searches": "searches",
+  "share.sends.data.activity": "recent activity",
+  "share.sends.data.sources": "connected services",
+  "share.sends.data.pictures": "pictures",
+  "share.sends.data.people": "who is looking at it",
+  "share.sends.data.op": "what it reads as “{op}”",
   "share.sends.limit.code":
     "This page needs code from {hosts}, which never loads here, so it doesn’t run in a copy.",
   "share.sends.limit.assets":
@@ -377,6 +411,22 @@ export const fr: Catalog<typeof en> = {
   "share.public.allow": "Autoriser les copies publiques dans cet espace",
   "share.public.allow.desc":
     "Toute personne qui peut modifier un document de cet espace pourra en publier une copie, avec son titre, que toute personne ayant le lien peut lire.",
+  "share.public.on":
+    "Les copies publiques restent activées dans {space} jusqu’à ce que vous les désactiviez ici. Les copies déjà publiées restent lisibles.",
+  "share.public.on.unnamed":
+    "Les copies publiques restent activées dans cet espace jusqu’à ce que vous les désactiviez ici. Les copies déjà publiées restent lisibles.",
+  "share.public.turnOff": "Les désactiver",
+  "share.public.explain.closed":
+    "Une copie que toute personne ayant le lien peut lire.",
+  "share.public.link.notHeld.closed":
+    "Le lien a été affiché lors de la publication et ne peut plus l’être.",
+  "share.public.stop.consequence.closed":
+    "Le lien ne fonctionnera plus pour personne. Les copies publiques sont désactivées dans cet espace : aucune autre ne pourra être faite tant qu’elles ne sont pas autorisées.",
+  "share.public.done.turnedOff": "Copies publiques désactivées dans cet espace",
+  "share.public.failed.disallow":
+    "Les copies publiques n’ont pas pu être désactivées dans cet espace.",
+  "share.public.failed.changed":
+    "La page vient de changer : rien n’a été publié. Ce que vous voyez est à jour, vérifiez puis publiez.",
   "share.public.publish": "Publier une copie",
   "share.public.published": "Publiée le {date}",
   "share.public.link.copy": "Copier le lien public",
@@ -544,6 +594,8 @@ export const fr: Catalog<typeof en> = {
     "La page n’a aucune version enregistrée à envoyer. Créez-la à nouveau, puis invitez.",
   "share.page.failed.notRead":
     "Impossible de vérifier la dernière version de la page : rien n’a été envoyé. Réessayez.",
+  "share.page.failed.pageChanged":
+    "La page vient de changer : rien n’a été envoyé. Ce que vous voyez est à jour, vérifiez puis envoyez.",
   "share.page.failed.notSaved":
     "La page dans son état actuel n’a pas pu être enregistrée comme version : rien n’a été envoyé. Réessayez.",
   "share.page.failed.version":
@@ -563,16 +615,33 @@ export const fr: Catalog<typeof en> = {
   "share.sends.now":
     "Envoie la page dans son état actuel : elle est d’abord enregistrée comme version.",
   "share.sends.open": "L’ouvrir",
+  "share.sends.saving": "Enregistrement d’une version…",
+  "share.sends.inviting": "Envoi de l’invitation…",
   "share.sends.data":
     "Une copie contient aussi des données lues ici au moment de l’envoi, jamais plus que ce que vous pouvez voir : {what}.",
   "share.sends.left":
     "Absent de la copie, la page n’y affiche donc rien : {what}.",
   "share.sends.data.records": "les fiches du type « {kind} »",
-  "share.sends.data.record": "une fiche",
-  "share.sends.data.document": "un document",
+  "share.sends.data.role": "avec le rôle « {role} »",
+  "share.sends.data.limit": "{n} au plus",
+  "share.sends.data.everyRecord": "les fiches de tous les types",
+  "share.sends.data.record": "des fiches précises",
+  "share.sends.data.counts": "des nombres de fiches",
+  "share.sends.data.document": "des documents",
   "share.sends.data.view": "des vues",
   "share.sends.data.kinds": "les types de fiches",
-  "share.sends.data.other": "d’autres données",
+  "share.sends.data.boards": "des tableaux et leurs étapes",
+  "share.sends.data.links": "les liens entre les fiches",
+  "share.sends.data.work": "le travail en cours et ce qui vous attend",
+  "share.sends.data.tools": "les automatisations et les outils",
+  "share.sends.data.messages": "des messages et des commentaires",
+  "share.sends.data.figures": "des chiffres sur cet espace",
+  "share.sends.data.searches": "des recherches",
+  "share.sends.data.activity": "l’activité récente",
+  "share.sends.data.sources": "des services connectés",
+  "share.sends.data.pictures": "des images",
+  "share.sends.data.people": "la personne qui la regarde",
+  "share.sends.data.op": "ce qu’elle lit sous le nom « {op} »",
   "share.sends.limit.code":
     "Cette page a besoin de code venant de {hosts}, qui n’est jamais chargé ici : elle ne fonctionne donc pas dans une copie.",
   "share.sends.limit.assets":

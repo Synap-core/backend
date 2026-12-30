@@ -80,6 +80,8 @@ export interface PublicCopyStatus {
    * (its owner, signed in)? False for every other availability.
    */
   canAllowInSpace: boolean;
+  /** `allowed`: may this person turn public copies off again in that space? */
+  canTurnOffInSpace: boolean;
   /** `policy_denies` for anybody else: the owner's name, who can allow them. */
   askWho: string | null;
   /**
@@ -104,6 +106,7 @@ const refused = (refusal: PublicCopyRefusal): PublicCopyStatus => ({
   refusal,
   workspaceId: null,
   canAllowInSpace: false,
+  canTurnOffInSpace: false,
   askWho: null,
   publicPagesOn: null,
   publication: null,
@@ -199,7 +202,7 @@ export async function publicCopyStatus(
       .orderBy(desc(resourceShares.createdAt))
       .limit(1),
     publicDoorsOpenFor(record.workspaceId),
-    availability === "policy_denies" && isHumanSession(actor)
+    isHumanSession(actor)
       ? ownsWorkspace(database, actor.userId, record.workspaceId)
       : Promise.resolve(false),
   ]);
@@ -213,7 +216,8 @@ export async function publicCopyStatus(
     availability,
     refusal: null,
     workspaceId: record.workspaceId,
-    canAllowInSpace: owns,
+    canAllowInSpace: availability === "policy_denies" && owns,
+    canTurnOffInSpace: availability === "allowed" && owns,
     askWho,
     publicPagesOn,
     publication: row

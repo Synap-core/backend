@@ -429,6 +429,14 @@ const publicationChanged = () =>
       "This changed since it was asked to be published (its name, its space, its public fields, its text or what it reads), so nothing was published. Reject this request and ask to publish it again as it is now.",
   });
 
+/** The page is not the one its publisher was shown: nothing goes public. */
+const shownChanged = () =>
+  new TRPCError({
+    code: "CONFLICT",
+    message:
+      "This page changed since it was shown (its text, its name, its space or what it reads), so nothing was published. Read it again, then publish it.",
+  });
+
 /**
  * What a publication of this plan holds beside its version and its page, as one
  * value: the space, the record and its document, its name, and the public
@@ -537,7 +545,11 @@ export type PublishResult =
  */
 export async function publishResource(
   actor: ShareActor,
-  req: PublishRequest & { reasoning?: string }
+  req: PublishRequest & {
+    reasoning?: string;
+    /** A web page as its publisher was shown it (`pageSending`). */
+    shown?: { versionId: string; pageFingerprint: string };
+  }
 ): Promise<PublishResult> {
   // ATTRIBUTION FLOOR — the one rule of every share door.
   const agentUserId = attributedShareCaller(
@@ -552,6 +564,14 @@ export async function publishResource(
   const page = (await isPageDocument(database, plan.documentId))
     ? await pageAsAsked(database, plan.documentId!)
     : null;
+  const asked = await publicationAsAsked(database, plan);
+  if (
+    req.shown &&
+    (req.shown.versionId !== asked.versionId ||
+      req.shown.pageFingerprint !== page?.pageFingerprint)
+  ) {
+    throw shownChanged();
+  }
 
   const perm = await checkPermissionOrPropose({
     userId: actor.userId,
@@ -570,7 +590,7 @@ export async function publishResource(
       resolvedResourceType: plan.resourceType,
       resolvedResourceId: plan.resourceId,
       workspaceId: plan.workspaceId,
-      ...(await publicationAsAsked(database, plan)),
+      ...asked,
       ...(page
         ? { pageReads: page.pageReads, pageFingerprint: page.pageFingerprint }
         : {}),
@@ -586,6 +606,16 @@ export async function publishResource(
     userId: actor.userId,
     agentUserId,
     agentApiKeyId: agentUserId ? (getRequestApiKeyId() ?? null) : null,
+    // Held to what was shown, by the rule an approved request is held to.
+    ...(req.shown
+      ? {
+          held: {
+            versionId: asked.versionId,
+            fingerprint: asked.publicationFingerprint,
+            pageFingerprint: req.shown.pageFingerprint,
+          },
+        }
+      : {}),
     // Belt and braces: an agent is never granted here (ADMIN floor); if it
     // ever were, it still gets no token; nor does a key.
     mintToken: mayReceiveShareSecret(actor, agentUserId),
@@ -606,11 +636,13 @@ export async function applyPublish(
     /** The key the agent's publish proposal was filed with (its grant bounds the page's reads). */
     agentApiKeyId?: string | null;
     sourceProposalId?: string;
-    /** An approved request: what it asked, no more and no newer. */
+    /** What was asked, or shown to who publishes: no more and no newer. */
     held?: PublicationHeld;
     mintToken: boolean;
   }
 ): Promise<Extract<PublishResult, { status: "published" | "republished" }>> {
+  // A request says "ask again"; a person's own press, "read it again".
+  const changed = opts.sourceProposalId ? publicationChanged : shownChanged;
   const snapshot = await buildPublishedSnapshot(database, plan);
   const pin = opts.held
     ? opts.held.versionId
@@ -630,7 +662,7 @@ export async function applyPublish(
           ? {
               asked: {
                 fingerprint: opts.held.pageFingerprint,
-                changed: publicationChanged,
+                changed,
               },
             }
           : {}),
@@ -646,7 +678,7 @@ export async function applyPublish(
       // A page the request does not hold, or one that is no page any more.
       !!page !== !!opts.held.pageFingerprint
     ) {
-      throw publicationChanged();
+      throw changed();
     }
   }
   const stored: Record<string, unknown> = page

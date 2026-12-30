@@ -132,7 +132,9 @@ const answers = () =>
     .ok("shares.pageSending", {
       partOf: null,
       reads: [],
+      pageFingerprint: "f1",
       versions: {
+        revision: 1,
         newest: {
           id: "v1",
           number: 1,

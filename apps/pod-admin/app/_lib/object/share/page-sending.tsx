@@ -7,14 +7,18 @@
  * only when one applies; and, in each section, the version it sends, with a
  * door to open it.
  *
- * Never older text than the screen shows without a word: `saveFirst` makes
- * the page as it is now a version (`documents.saveVersion`, the pod's own
- * door, which answers before the version is there) and waits until it is.
+ * A press sends what was shown, or nothing (`hold`). The page is read again
+ * first: when its text, its name, its space, its reads or its release moved, by
+ * anybody's hand, nothing goes, what is shown is read again and one line says
+ * so. When its text is in no version yet, it is made one first
+ * (`documents.saveVersion`, the pod's own door, which answers before the
+ * version is there). What is sent carries the version and the page's
+ * fingerprint, and the pod refuses it when either moved in between.
  *
  * ONE state per page, held outside the popover by `WithShare`.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
 import { formatRelative } from "@synap-core/types/value-format";
 import { trpc } from "../../../../lib/trpc";
@@ -26,6 +30,7 @@ import {
   isUnknownDoor,
   pageLimits,
   personVersion,
+  sameShown,
   publicVersion,
   type PageLimit,
   type PageSendingAnswer,
@@ -45,12 +50,27 @@ export interface PageSending {
   read: PageSendingRead;
   onOpen: () => void;
   onRetry: () => void;
+  /** A version is being saved, for a press in that section. */
+  saving: Door | null;
   /**
-   * Make the page as it is now a version, unless one holds it. Throws
-   * `PageNotRead` or `PageNotSaved` when it could not.
+   * What a press sends, held to what is shown; null on an older pod, which
+   * cannot be held. Throws `PageChanged`, `PageNotRead` or `PageNotSaved` when
+   * nothing may go.
    */
-  saveFirst: (door: "person" | "public") => Promise<void>;
+  hold: (door: Door) => Promise<Held | null>;
+  /** The pod refused what was shown: read it all again. */
+  readAgain: () => Promise<void>;
 }
+
+type Door = "person" | "public";
+/** The version sent, and the page's name, space and reads, as one value. */
+export interface Held {
+  versionId: string;
+  pageFingerprint: string;
+}
+
+/** The page is not what was shown any more: nothing was sent. */
+export class PageChanged extends Error {}
 
 /** The page has changes that could not be made a version: nothing was sent. */
 export class PageNotSaved extends Error {}
@@ -87,7 +107,7 @@ export function usePageSending(documentId: string): PageSending {
           : { state: "loading" },
     [data, error, html, page.error]
   );
-  const saving = useRef<Promise<void> | null>(null);
+  const [saving, setSaving] = useState<Door | null>(null);
 
   const now = async () => {
     const answer = await query.refetch();
@@ -95,18 +115,58 @@ export function usePageSending(documentId: string): PageSending {
     if (answer.error || !answer.data) throw new PageNotRead();
     return answer.data;
   };
-  const saveNow = async () => {
+  const readAgain = async () => {
+    await Promise.all([query.refetch(), page.refetch()]);
+  };
+  /** A version of the page as it is now, waited for. */
+  const saveNow = async (still: (answer: PageSendingAnswer) => boolean) => {
     await save.mutateAsync({ documentId });
     for (let i = 0; i < WAIT_TIMES; i++) {
-      if ((await now())?.versions?.newest?.isCurrent) return;
+      const answer = await now();
+      if (answer && !still(answer)) throw new PageChanged();
+      if (answer?.versions?.newest?.isCurrent) return answer;
       await new Promise((r) => setTimeout(r, WAIT_MS));
     }
     throw new PageNotSaved();
+  };
+  const hold = async (door: Door): Promise<Held | null> => {
+    if (read.state === "unknown") return null;
+    if (read.state !== "read" || !read.data.versions) throw new PageNotRead();
+    const shown = read.data;
+    const onScreen = page.data?.document.contentRevision;
+    let answer = await now();
+    if (!answer) return null;
+    // What is on screen, what was said of it, and what the pod has now.
+    if (onScreen !== shown.versions?.revision || !sameShown(shown, answer)) {
+      throw new PageChanged();
+    }
+    const line =
+      door === "person" ? personVersion(answer) : publicVersion(answer);
+    if (line?.kind === "now") {
+      setSaving(door);
+      try {
+        answer = await saveNow((a) => sameShown(shown, a));
+      } catch (error) {
+        throw error instanceof PageChanged ? error : new PageNotSaved();
+      } finally {
+        setSaving(null);
+      }
+    }
+    const { versions, pageFingerprint } = answer;
+    const sent =
+      door === "public"
+        ? (versions?.released ?? versions?.newest)
+        : versions?.newest;
+    if (!sent || !pageFingerprint) throw new PageNotRead();
+    return { versionId: sent.id, pageFingerprint };
   };
 
   return {
     documentId,
     read,
+    saving,
+    hold,
+    readAgain,
     onOpen: () => {
       // Asked once already: read again, since the page may have changed.
       if (asked) void query.refetch();
@@ -115,21 +175,6 @@ export function usePageSending(documentId: string): PageSending {
     onRetry: () => {
       if (error) void query.refetch();
       if (page.error) void page.refetch();
-    },
-    saveFirst: async (door) => {
-      const answer = await now();
-      if (!answer) return;
-      const line =
-        door === "person" ? personVersion(answer) : publicVersion(answer);
-      if (line?.kind !== "now") return;
-      saving.current ??= saveNow().finally(() => {
-        saving.current = null;
-      });
-      try {
-        await saving.current;
-      } catch {
-        throw new PageNotSaved();
-      }
     },
   };
 }
@@ -151,6 +196,13 @@ export function SentVersion({
   const t = exportT();
   const { read, documentId } = sending;
   if (read.state !== "read") return null;
+  if (sending.saving === door) {
+    return (
+      <p className={LINE} role="status" data-sent-version="saving">
+        {t("share.sends.saving")}
+      </p>
+    );
+  }
   const line: VersionLine | null =
     door === "person" ? personVersion(read.data) : publicVersion(read.data);
   if (!line) return null;
@@ -192,11 +244,16 @@ export function SentVersion({
   );
 }
 
-function readWords(word: ReadWord): string {
+function readWords(read: ReadWord): string {
   const t = exportT();
-  return word.word === "records"
-    ? t("share.sends.data.records", { kind: word.kind })
-    : t(`share.sends.data.${word.word}`);
+  if (read.word === "op")
+    return t("share.sends.data.op", { op: read.op ?? "" });
+  if (read.word !== "records") return t(`share.sends.data.${read.word}`);
+  return [
+    t("share.sends.data.records", { kind: read.kind ?? "" }),
+    ...(read.role ? [t("share.sends.data.role", { role: read.role })] : []),
+    ...(read.limit ? [t("share.sends.data.limit", { n: read.limit })] : []),
+  ].join(", ");
 }
 
 function limitWords(limit: PageLimit): string {

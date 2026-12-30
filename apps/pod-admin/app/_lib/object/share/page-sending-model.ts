@@ -89,26 +89,69 @@ export function isUnknownDoor(error: unknown): boolean {
   );
 }
 
-/** What a read brings, as a word a member knows. */
-export type ReadWord =
-  | { word: "records"; kind: string }
-  | { word: "record" | "document" | "view" | "kinds" | "other" };
+/** A read's words: a catalog key's last part, and what goes in it. */
+export interface ReadWord {
+  word: keyof typeof READ_WORDS | "records" | "everyRecord" | "op";
+  kind?: string;
+  role?: string;
+  limit?: string;
+  op?: string;
+}
 
-function readWord({ op, kind }: SentRead): ReadWord {
-  if (op === "entities.list" && kind) return { word: "records", kind };
-  const of = op.split(".")[0];
-  return {
-    word:
-      of === "entities"
-        ? "record"
-        : of === "documents"
-          ? "document"
-          : of === "views"
-            ? "view"
-            : of === "profiles"
-              ? "kinds"
-              : "other",
-  };
+/**
+ * What each frame read brings, by the first part of its name (or its whole
+ * name, first), in a member's words. A read in no list is said by its name, so
+ * nothing is ever left out as just "data" (the test holds every read of the
+ * pod's list to a word here).
+ */
+export const READ_WORDS = {
+  counts: ["entities.count", "entities.aggregate"],
+  record: ["entities"],
+  document: ["documents", "page", "slides"],
+  view: ["views", "cellInstances"],
+  kinds: ["profiles", "propertyDefs", "kinds", "relations.types"],
+  boards: ["lifecycle", "flow", "project"],
+  links: ["graph", "relations"],
+  work: ["work", "sessions", "proposals", "attention", "lens"],
+  tools: [
+    "automations",
+    "playbook",
+    "playbooks",
+    "capabilities",
+    "connections",
+    "engine",
+    "intelligence",
+    "commands",
+    "surfaces",
+    "launcher",
+  ],
+  messages: ["chat", "comments"],
+  figures: ["space", "pod", "data"],
+  searches: ["find", "search", "palette", "query", "ask"],
+  activity: ["events", "resources", "entities.window", "entities.recent"],
+  sources: ["source"],
+  pictures: ["files", "documents.picture"],
+  people: ["users"],
+} as const satisfies Record<string, readonly string[]>;
+
+export function readWord(read: SentRead): ReadWord {
+  const { op } = read;
+  if (op === "entities.list") {
+    return read.kind
+      ? {
+          word: "records",
+          kind: read.kindName ?? read.kind,
+          ...(read.role ? { role: read.role } : {}),
+          ...(read.limit ? { limit: read.limit } : {}),
+        }
+      : { word: "everyRecord" };
+  }
+  const named = (name: string) =>
+    (Object.keys(READ_WORDS) as (keyof typeof READ_WORDS)[]).find((word) =>
+      (READ_WORDS[word] as readonly string[]).includes(name)
+    );
+  const word = named(op) ?? named(op.split(".")[0]!);
+  return word ? { word } : { word: "op", op };
 }
 
 /** The data that goes out and what is left out, each said once. */
@@ -126,4 +169,28 @@ export function dataSent(reads: PageSendingAnswer["reads"]): {
     return [...seen.values()];
   };
   return { goes: words(true), left: words(false) };
+}
+
+/** Two answers about one page: is it the same text, name, space and reads? */
+export function sameShown(
+  shown: PageSendingAnswer,
+  now: PageSendingAnswer
+): boolean {
+  return (
+    shown.pageFingerprint === now.pageFingerprint &&
+    shown.versions?.revision === now.versions?.revision &&
+    shown.versions?.released?.id === now.versions?.released?.id
+  );
+}
+
+/** The pod refused at the last moment: the page is not what was shown. */
+export function isShownChanged(error: unknown): boolean {
+  const e = error as {
+    message?: string;
+    data?: { code?: string } | null;
+  } | null;
+  return (
+    e?.data?.code === "CONFLICT" &&
+    (e.message ?? "").includes("page changed since")
+  );
 }

@@ -12,8 +12,13 @@
  *              the rules the copy is made with (`publishedReadsPlan`).
  *   versions   which text each door sends (a person: the newest version; the
  *              public: the release, else the newest) and whether that is the
- *              page as it is now. Only for who may edit the page: nobody else
- *              sends it, and a guest reads releases only.
+ *              page as it is now.
+ *   pageFingerprint  its name, its space and its reads as one value: the press
+ *              hands it back with the version, and the door refuses when either
+ *              moved (`sharePage`, `publish`).
+ *
+ * Told only to a signed-in person who may edit the page: nobody else sends it,
+ * a guest reads releases only, and an agent asks by a request of its own.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -42,9 +47,11 @@ import { readCurrentDocumentBody } from "../document-patch/read-document-at.js";
 import { isFramePage } from "../surfaces/frame-read.js";
 import { publishPinId } from "./publish-service.js";
 import {
+  pageFingerprint,
   publishedReadsPlan,
   type PublishedReadPlan,
 } from "./published-page.js";
+import { isHumanSession, type ShareActor } from "./share-service.js";
 
 type Db = Awaited<ReturnType<typeof getDb>>;
 
@@ -62,13 +69,16 @@ export interface PageSending {
   partOf: "look" | null;
   /** Null: the page never said what it reads, so a copy of it holds no data. */
   reads: PublishedReadPlan[] | null;
-  /** Null for whoever may not edit the page. */
+  /** Null, like the rest, for whoever does not send the page. */
   versions: {
+    /** The page's text as it is now, counted by its writes. */
+    revision: number;
     /** What a person is sent. Null: the page has no version yet. */
     newest: PageSendingVersion | null;
     /** What the public is sent instead, when the page has a release. */
     released: (PageSendingVersion & { releaseNumber: number }) | null;
   } | null;
+  pageFingerprint: string | null;
 }
 
 async function partOf(
@@ -107,9 +117,10 @@ async function partOf(
 }
 
 export async function pageSending(
-  userId: string,
+  actor: ShareActor,
   documentId: string
 ): Promise<PageSending> {
+  const { userId } = actor;
   const page = await loadReadableDocument(userId, documentId);
   if (!isFramePage(page)) {
     throw new TRPCError({
@@ -118,15 +129,22 @@ export async function pageSending(
     });
   }
   const database = await getDb();
-  const [part, reads, { allowed }] = await Promise.all([
+  if (
+    !isHumanSession(actor) ||
+    !(await canEditDocument(userId, page)).allowed
+  ) {
+    return { partOf: null, reads: null, versions: null, pageFingerprint: null };
+  }
+  const [part, reads, versions] = await Promise.all([
     partOf(database, page.id),
     publishedReadsPlan(database, page),
-    canEditDocument(userId, page),
+    versionsSent(database, page),
   ]);
   return {
     partOf: part,
     reads,
-    versions: allowed ? await versionsSent(database, page) : null,
+    versions,
+    pageFingerprint: pageFingerprint(page.title, page),
   };
 }
 
@@ -144,7 +162,8 @@ async function versionsSent(
     publishPinId(database, page.id),
     readCurrentDocumentBody(page),
   ]);
-  if (!newest) return { newest: null, released: null };
+  const revision = page.contentRevision;
+  if (!newest) return { revision, newest: null, released: null };
   const sent = async (row: typeof newest): Promise<PageSendingVersion> => ({
     id: row.id,
     number: row.version,
@@ -162,6 +181,7 @@ async function versionsSent(
           .limit(1)
       : [];
   return {
+    revision,
     newest: await sent(newest),
     released:
       pinned?.releaseNumber != null

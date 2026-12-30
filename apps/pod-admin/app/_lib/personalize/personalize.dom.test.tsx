@@ -213,6 +213,7 @@ vi.mock("../../../lib/trpc", async () => {
                 document: {
                   type: documentId === PAGE ? "html" : "markdown",
                   title: "Launch plan",
+                  contentRevision: 1,
                 },
                 content: h.body,
                 canShare: true,
@@ -1614,7 +1615,11 @@ describe("Share, on the page", () => {
     h.publicCopy = { ...h.publicCopy, publication: LIVE };
     await click(named("Publish a copy"));
     expect(h.published).toEqual([
-      { resourceType: "document", resourceId: PAGE },
+      {
+        resourceType: "document",
+        resourceId: PAGE,
+        shown: { versionId: "v1", pageFingerprint: "f1" },
+      },
     ]);
     expect(who().getAttribute("data-share-who")).toBe("anyone");
     expect(named("Copy public link")).toBeTruthy();

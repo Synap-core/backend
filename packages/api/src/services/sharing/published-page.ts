@@ -35,9 +35,24 @@
 
 import { createHash } from "node:crypto";
 import type { TRPCError } from "@trpc/server";
-import { and, eq, GrantRepository, runWithGrant } from "@synap/database";
+import {
+  and,
+  eq,
+  GrantRepository,
+  inArray,
+  isNull,
+  ne,
+  or,
+  runWithGrant,
+} from "@synap/database";
 import type { getDb, KeyGrant } from "@synap/database";
-import { apiKeys, documents, links, proposals } from "@synap/database/schema";
+import {
+  apiKeys,
+  documents,
+  links,
+  profiles,
+  proposals,
+} from "@synap/database/schema";
 import {
   buildCellFrameCsp,
   describeDeclaredRead,
@@ -188,7 +203,7 @@ const declaredReadsOf = (metadata: unknown) =>
  * is refused when it moved. What the reads ANSWER is not in it: they run at
  * approval on purpose.
  */
-function pageFingerprint(
+export function pageFingerprint(
   title: string | null,
   page: { workspaceId: string | null; metadata: unknown } | undefined
 ): string {
@@ -429,6 +444,12 @@ export interface PublishedReadPlan {
   op: string;
   /** The kind of record it lists, when it names one. */
   kind: string | null;
+  /** That kind as the page's space calls it. */
+  kindName: string | null;
+  /** The role it keeps to, when it names one. */
+  role: string | null;
+  /** The most it lists, when it says. */
+  limit: string | null;
   /** A copy made now would hold its answer; false = left out of every copy. */
   goesOut: boolean;
 }
@@ -442,6 +463,7 @@ export interface PublishedReadPlan {
 export async function publishedReadsPlan(
   database: Db,
   page: {
+    workspaceId: string | null;
     metadata: unknown;
     agentUserId: string | null;
     sourceProposalId: string | null;
@@ -453,11 +475,56 @@ export async function publishedReadsPlan(
   const agent = await publishAgentOf(database, null, page);
   const unknownAgent =
     agent !== null && !(await agentKeyReach(database, agent.apiKeyId));
-  return declared.map((entry) => ({
-    op: entry.op,
-    kind: pinnedParams(entry).profileSlug ?? null,
-    goesOut: !unknownAgent && !publishedReadRefusal(entry) && !namesAnId(entry),
-  }));
+  const names = await kindNamesIn(
+    database,
+    page.workspaceId,
+    declared.flatMap((entry) => pinnedParams(entry).profileSlug ?? [])
+  );
+  return declared.map((entry) => {
+    const { profileSlug, facetSlug, limit } = pinnedParams(entry);
+    return {
+      op: entry.op,
+      kind: profileSlug ?? null,
+      kindName: (profileSlug && names.get(profileSlug)) || null,
+      role: facetSlug ?? null,
+      limit: limit ?? null,
+      goesOut:
+        !unknownAgent && !publishedReadRefusal(entry) && !namesAnId(entry),
+    };
+  });
+}
+
+/** What kinds are called in a space: its own name first, else the pod's. */
+async function kindNamesIn(
+  database: Db,
+  workspaceId: string | null,
+  slugs: string[]
+): Promise<Map<string, string>> {
+  if (slugs.length === 0) return new Map();
+  const rows = await database
+    .select({
+      slug: profiles.slug,
+      name: profiles.displayName,
+      workspaceId: profiles.workspaceId,
+    })
+    .from(profiles)
+    .where(
+      and(
+        inArray(profiles.slug, slugs),
+        // A kind of somebody's own is theirs to name.
+        ne(profiles.scope, "user"),
+        workspaceId
+          ? or(
+              isNull(profiles.workspaceId),
+              eq(profiles.workspaceId, workspaceId)
+            )
+          : isNull(profiles.workspaceId)
+      )
+    );
+  const own = (r: (typeof rows)[number]) => (r.workspaceId ? 1 : 0);
+  return new Map(
+    rows.sort((a, b) => own(a) - own(b)).map((r) => [r.slug, r.name])
+  );
 }
 
 /** Decode a stored payload, fail-closed: anything unreadable is null (the page then has no data). */
