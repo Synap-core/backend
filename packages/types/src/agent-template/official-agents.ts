@@ -22,7 +22,7 @@
 import type { AgentSpec } from "./index.js";
 
 export const OFFICIAL_AGENT_TEMPLATES_SOURCE =
-  "synap-app@01bf3eec2 packages/workspace-templates/agents/*.agent.yaml";
+  "synap-app@f9519fa21 packages/workspace-templates/agents/*.agent.yaml";
 
 export interface OfficialAgentTemplate {
   /** The catalog package slug (`meta.slug`). */
@@ -237,7 +237,7 @@ export const OFFICIAL_AGENT_TEMPLATES: readonly OfficialAgentTemplate[] = [
         checked: "2026-12-23",
         rank: 5,
       },
-      accepts: ["code", "work-folder"],
+      accepts: ["work-folder"],
       run: {
         output: "text",
         verdict: "worker-result-line",
