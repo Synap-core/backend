@@ -94,8 +94,17 @@ const logger = createLogger({ module: "setup-offers" });
 const SUBJECT_MESSAGE =
   "Give exactly one of toolId, provider, capabilityId, sourceConfigId or webhookSourceId";
 
+/** The fields that name a subject; typed apart from the schema, whose refine calls countSubjects. */
+interface SubjectFields {
+  toolId?: string;
+  provider?: string;
+  capabilityId?: string;
+  sourceConfigId?: string;
+  webhookSourceId?: string;
+}
+
 /** How many subjects an input names; the doors accept exactly one. */
-export function countSubjects(v: Partial<SetupOffersInput>): number {
+export function countSubjects(v: SubjectFields): number {
   return [
     v.toolId,
     v.provider,
