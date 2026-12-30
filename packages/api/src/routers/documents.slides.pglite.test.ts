@@ -951,6 +951,17 @@ describe("what a page was made from", () => {
   });
 
   const ONE = { type: "page", template: "report" } as const;
+  /** The page as it was first made, back again as its newest version. */
+  const restoreFirst = async (pageId: string) =>
+    handleDocumentRestore({
+      id: randomUUID(),
+      name: "document-restore",
+      data: {
+        documentId: pageId,
+        versionId: (await versionsOf(pageId))[0]!.id,
+        userId: USER,
+      },
+    } as never);
   it("made again, then the older one restored: it finds its own text and look", async () => {
     const { sourceId, pageId } = await makeFrom(ONE);
     const newer = "# Plan\n\n## Later\n\nAnother text.\n";
@@ -965,15 +976,7 @@ describe("what a page was made from", () => {
       text: newer,
       recipe: { settings: { theme: "ink" } },
     });
-    await handleDocumentRestore({
-      id: randomUUID(),
-      name: "document-restore",
-      data: {
-        documentId: pageId,
-        versionId: (await versionsOf(pageId))[0]!.id,
-        userId: USER,
-      },
-    } as never);
+    await restoreFirst(pageId);
     expect(await html(pageId)).toContain("The terrace is ready.");
     const base = await baseOf(sourceId, pageId);
     expect(base).toMatchObject({
@@ -988,5 +991,64 @@ describe("what a page was made from", () => {
     expect(pageFromMade({ ...made, recipe: base.recipe })).not.toBeNull();
     const latest = (await madeFromOf(pageId)).recipe;
     expect(pageFromMade({ ...made, recipe: latest })).toBeNull();
+  });
+
+  it("restored after another look, a page opens in the editor with its own", async () => {
+    const { sourceId, pageId } = await makeFrom(ONE);
+    const again = (settings: Record<string, string>) =>
+      caller().makePage({ documentId: sourceId, ...ONE, settings });
+    await again({ theme: "ink" });
+    await again({ theme: "ink", width: "wide" });
+    await restoreFirst(pageId);
+    const read = await caller().pageLayout({ documentId: pageId });
+    if (read.state !== "ready") throw new Error(read.state);
+    expect((read.page as PageLayout).theme).toBe("paper");
+    expect(JSON.stringify(read.page)).toContain("The terrace is ready.");
+    // Saved, it stays in that look.
+    await caller().savePageLayout({
+      documentId: pageId,
+      baseRevision: read.revision,
+      page: read.page,
+    });
+    const saved = await caller().pageLayout({ documentId: pageId });
+    expect(saved).toMatchObject({ state: "ready", page: { theme: "paper" } });
+  });
+
+  it("and slides", async () => {
+    const { sourceId, pageId, deck } = await makeSlides();
+    const { recipe } = await madeFromOf(pageId);
+    await caller().makePage({
+      documentId: sourceId,
+      type: "slides",
+      template: recipe.template,
+      settings: { theme: "ink" },
+    });
+    const dark = await caller().slides({ documentId: pageId });
+    expect(dark).toMatchObject({ state: "ready", deck: { theme: "ink" } });
+    await restoreFirst(pageId);
+    const read = await caller().slides({ documentId: pageId });
+    expect(read).toMatchObject({
+      state: "ready",
+      deck: { theme: deck.theme },
+    });
+    expect(deck.theme).toBe("paper");
+  });
+
+  it("a style no recipe of the page gives is still left alone", async () => {
+    const { sourceId, pageId } = await makeFrom(ONE);
+    await caller().makePage({
+      documentId: sourceId,
+      ...ONE,
+      settings: { theme: "ink" },
+    });
+    const { storage_key } = (await versionsOf(pageId))[0]!;
+    h.blobs.set(
+      storage_key,
+      h.blobs.get(storage_key)!.replace("<style>", "<style>p{color:red}")
+    );
+    await restoreFirst(pageId);
+    expect(await caller().pageLayout({ documentId: pageId })).toMatchObject({
+      state: "page_changed",
+    });
   });
 });

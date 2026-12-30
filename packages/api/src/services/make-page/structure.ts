@@ -16,6 +16,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import {
+  recipeKey,
   renderPage,
   type PageLanguage,
   type PageRecipe,
@@ -24,7 +25,7 @@ import { assertHtmlPage } from "../document-patch/html-page-check.js";
 import { readCurrentDocumentBody } from "../document-patch/read-document-at.js";
 import { auditLog } from "../../utils/audit-log.js";
 import type { DocumentRow } from "../../utils/document-edit-access.js";
-import { isPageEdited, readMadeFrom } from "./make-page.js";
+import { isPageEdited, readMadeFrom, type MadeFrom } from "./make-page.js";
 
 const logger = createLogger({ module: "page-structure" });
 
@@ -79,27 +80,50 @@ export interface MadeBody {
 }
 
 /**
+ * The recipe a page's body was drawn from: the latest one, or, when an earlier
+ * version was restored, the last one before it that gives this very style.
+ * Null when none does: the page was changed by something else.
+ */
+function recipeOfBody(
+  { recipe, bases, lang }: MadeFrom,
+  page: { title: string; html: string }
+): PageRecipe | null {
+  const style = styleOf(page.html);
+  const tried = new Set<string>();
+  for (const one of [recipe, ...bases.map((b) => b.recipe).reverse()]) {
+    if (!one || one.type !== recipe.type || tried.has(recipeKey(one))) continue;
+    tried.add(recipeKey(one));
+    const drawn = renderPage({
+      title: page.title,
+      markdown: "",
+      recipe: one,
+      lang,
+    });
+    if (styleOf(drawn) === style) return one;
+  }
+  return null;
+}
+
+/**
  * The body of a page made from a document, to be read as a structure; null
  * when it cannot be. Written since it was made (an earlier version restored, a
- * word replaced), it still can while its style is the template's, and the
- * reader knows every tag in it. Anything else would be lost, so it is left
- * alone.
+ * word replaced), it still can while its style is that of a recipe it was made
+ * with, and the reader knows every tag in it. Anything else would be lost, so
+ * it is left alone.
  */
 export async function readMadeBody(
   page: DocumentRow
 ): Promise<MadeBody | null> {
   const madeFrom = readMadeFrom(page.metadata);
   if (!madeFrom) return null;
-  const { recipe, lang } = madeFrom;
+  const { title } = page;
   const body = await readCurrentDocumentBody(page);
   if (body.omitted) return null;
-  if (
-    isPageEdited(madeFrom, page.contentRevision) &&
-    styleOf(body.content) !==
-      styleOf(renderPage({ title: page.title, markdown: "", recipe, lang }))
-  )
-    return null;
-  return { html: body.content, title: page.title, recipe, lang };
+  const html = body.content;
+  const recipe = isPageEdited(madeFrom, page.contentRevision)
+    ? recipeOfBody(madeFrom, { title, html })
+    : madeFrom.recipe;
+  return recipe && { html, title, recipe, lang: madeFrom.lang };
 }
 
 /** At most one step of the history in this time, for one person's edits. */
