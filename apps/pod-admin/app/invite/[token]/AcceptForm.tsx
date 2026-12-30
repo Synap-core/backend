@@ -744,6 +744,14 @@ function CloudPanel({
     email: preview.email,
   }).split(preview.email);
 
+  // Asked from the pod's server while the person reads: no wait at the press.
+  // Only an answer already in hand is used; a slow, failed or unknown one is
+  // no prompt (the person lands on sign-in). Never shown on the page.
+  const accountStatus = trpc.workspaces.inviteAccountStatus.useQuery(
+    { token },
+    { retry: false, staleTime: Infinity }
+  );
+
   const go = async () => {
     setError(null);
     setLeaving(true);
@@ -754,6 +762,9 @@ function CloudPanel({
           token,
           returnTo: joinReturnTo(token, "synap_cloud"),
           email: preview.email,
+          ...(accountStatus.data?.hasAccount === false
+            ? { prompt: "create" as const }
+            : {}),
         },
         JOIN_DEPS
       );

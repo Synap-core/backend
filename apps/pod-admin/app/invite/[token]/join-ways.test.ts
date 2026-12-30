@@ -196,6 +196,43 @@ describe("joinWithSynapCloud", () => {
     );
   });
 
+  it("adds prompt=create only with a clean hint and exactly that value", async () => {
+    const d = withCloud();
+    await joinWithSynapCloud(
+      {
+        token: "t",
+        returnTo: PASSKEY.returnTo,
+        email: "ada@example.com",
+        prompt: "create",
+      },
+      d
+    );
+    expect(vi.mocked(d.submit).mock.calls[0]![1]).toMatchObject({
+      upstream_parameters: { login_hint: "ada@example.com", prompt: "create" },
+    });
+    const d2 = withCloud();
+    await joinWithSynapCloud(
+      { token: "t", returnTo: PASSKEY.returnTo, email: "ada@example.com" },
+      d2
+    );
+    expect(vi.mocked(d2.submit).mock.calls[0]![1].upstream_parameters).toEqual({
+      login_hint: "ada@example.com",
+    });
+    const d3 = withCloud();
+    await joinWithSynapCloud(
+      {
+        token: "t",
+        returnTo: PASSKEY.returnTo,
+        email: "ada\n@example.com",
+        prompt: "create",
+      },
+      d3
+    );
+    expect(vi.mocked(d3.submit).mock.calls[0]![1]).not.toHaveProperty(
+      "upstream_parameters"
+    );
+  });
+
   it("a failed submit is a refusal with a way out", async () => {
     const d = withCloud({
       submit: vi.fn(async () => ({

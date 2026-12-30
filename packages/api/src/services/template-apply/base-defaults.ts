@@ -24,6 +24,7 @@
  * clobber a domain space's stamp. No
  * packageSlug either: base is no space's template identity.
  */
+import "./write-template-document-body.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { createHash } from "node:crypto";
 import {
