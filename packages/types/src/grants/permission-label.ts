@@ -294,7 +294,7 @@ function permissionLabelFr(
   }
   // One activity family; a family the French does not name keeps English.
   if (subject === "event" && action) {
-    const english = resolveEventFamilyPermissionLabel(permission);
+    const english = resolveEventFamilyPermissionLabel(permission, "en");
     if (english) {
       const family = own(
         FR_EVENT_FAMILIES,

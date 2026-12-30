@@ -28,6 +28,7 @@ import {
 import {
   apps,
   oauthClients,
+  ProfileScope,
   profiles,
   workspaces,
 } from "@synap/database/schema";
@@ -768,12 +769,18 @@ export async function kindNamesOf(
   ];
   if (kinds.length === 0) return {};
   const visible = [
-    eq(profiles.scope, "system"),
-    and(eq(profiles.scope, "user"), eq(profiles.userId, viewerUserId)),
+    eq(profiles.scope, ProfileScope.SYSTEM),
+    and(
+      eq(profiles.scope, ProfileScope.USER),
+      eq(profiles.userId, viewerUserId)
+    ),
     ...(spaceIds.length > 0
       ? [
           and(
-            inArray(profiles.scope, ["workspace", "shared"]),
+            inArray(profiles.scope, [
+              ProfileScope.WORKSPACE,
+              ProfileScope.SHARED,
+            ]),
             inArray(profiles.workspaceId, [...spaceIds])
           ),
         ]
@@ -789,7 +796,7 @@ export async function kindNamesOf(
     .from(profiles)
     .where(and(inArray(profiles.slug, kinds), or(...visible)))
     .limit(200);
-  const rank: Record<string, number> = {
+  const rank: Record<ProfileScope, number> = {
     system: 0,
     shared: 1,
     workspace: 2,
@@ -798,7 +805,7 @@ export async function kindNamesOf(
   const out: Record<string, string> = {};
   for (const r of [...rows].sort(
     (a, b) =>
-      (rank[a.scope] ?? 9) - (rank[b.scope] ?? 9) ||
+      rank[a.scope] - rank[b.scope] ||
       a.slug.localeCompare(b.slug) ||
       String(a.id).localeCompare(String(b.id))
   )) {

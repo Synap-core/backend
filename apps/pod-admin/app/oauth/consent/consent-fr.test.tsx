@@ -130,11 +130,13 @@ describe("the consent in French", () => {
       <PodCredentialNotice name="Synap Desktop" onContinue={() => {}} />,
       <PodApprovedNotice name="Menteo" />
     );
-    expect(out).toContain("Synap Desktop agira comme vous.");
+    expect(out).toContain("Synap Desktop agira en votre nom.");
     expect(out).toContain("Cet ordinateur");
     expect(out).toContain(fr["act.confirm"]);
     for (const word of englishOnly()) expect(holdsWords(out, word)).toBe(false);
-    expect(out).not.toMatch(/\b(Allow|Decline|Cancel|Sign in|act as you)\b/);
+    expect(out).not.toMatch(
+      /\b(Allow|Decline|Cancel|Sign in|act as you|comme vous)\b/
+    );
   });
 
   it("the access model's own sentences are French", () => {

@@ -46,7 +46,6 @@ import {
   withoutDormantPermissions,
   pairsOfAccess,
   parseSynapAsk,
-  permissionParts,
   type AppAccess,
   type NamedAppAccess,
   type ReconsentView,

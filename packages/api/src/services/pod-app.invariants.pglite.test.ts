@@ -153,6 +153,7 @@ import {
 import { REVERSIBLE_CLASS_PATTERN } from "@synap/governance-policy";
 import { computeS256Challenge } from "../routers/oauth/protocol.js";
 import { oauthApp } from "../routers/oauth/routes.js";
+import { kindNamesOf } from "../routers/oauth/app-client.js";
 import {
   decideOAuthAuthorization,
   getOAuthConsentContext,
@@ -556,6 +557,48 @@ describe("the consent screen shows the app as its domain, and what it may be giv
         "document.read",
       ])
     ).toEqual(["post"]);
+  });
+
+  it("names only a kind with no vocabulary noun, only from what this person may see", async () => {
+    const insert = (slug: string, scope: string, name: string, extra = "") =>
+      q(
+        `insert into profiles (id, slug, scope, is_active, origin, display_name${
+          extra ? ", " + extra.split("=")[0] : ""
+        }) values ($1, $2, $3, true, 'system', $4${extra ? ", $5" : ""})`,
+        extra
+          ? [randomUUID(), slug, scope, name, extra.split("=")[1]]
+          : [randomUUID(), slug, scope, name]
+      );
+    // A system kind the vocabulary names: a profile never renames it.
+    await insert("person", "system", "Hacked");
+    // A kind a person defined, named by the pod.
+    await insert("gizmo", "system", "Gad\u0007gets\n rares");
+    // Another member's private kind, and a kind homed in a space the viewer
+    // is not offered: neither may supply a word.
+    await insert("spoof", "user", "Spoofed", "user_id=" + OTHER);
+    await insert("hidden", "workspace", "Hidden", "workspace_id=" + BRAND);
+    // The viewer's own, and one in a space they are offered.
+    await insert("mine", "user", "Mon type", "user_id=" + OWNER);
+    await insert("shared-here", "workspace", "Ici", "workspace_id=" + VIEWING);
+    expect(
+      await kindNamesOf(
+        [
+          "entity.person.read",
+          "entity.gizmo.read",
+          "entity.spoof.read",
+          "entity.hidden.read",
+          "entity.mine.read",
+          "entity.shared-here.read",
+          "entity.read",
+        ],
+        OWNER,
+        [VIEWING]
+      )
+    ).toEqual({
+      gizmo: "Gad gets rares",
+      mine: "Mon type",
+      "shared-here": "Ici",
+    });
   });
 
   it("a person with no space to give a write sees an empty offer for it (the screen states it)", async () => {
