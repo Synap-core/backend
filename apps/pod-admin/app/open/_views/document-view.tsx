@@ -379,15 +379,14 @@ export function DocumentView({
       : null;
   // The document and what is made from it, one press apart, from each of them.
   const madeOf = madeFrom.data?.madeFrom ? madeFrom.data.source : null;
-  const switcher =
-    Date.now() > 0 ? undefined : pageDoor ? (
-      <DocumentSwitch
-        document={{ id, title }}
-        onMake={frame ? undefined : () => setAsked((n) => n + 1)}
-      />
-    ) : from && madeOf ? (
-      <DocumentSwitch document={madeOf} page={{ id, recipe: from.recipe }} />
-    ) : undefined;
+  const switcher = pageDoor ? (
+    <DocumentSwitch
+      document={{ id, title }}
+      onMake={frame ? undefined : () => setAsked((n) => n + 1)}
+    />
+  ) : from && madeOf ? (
+    <DocumentSwitch document={madeOf} page={{ id, recipe: from.recipe }} />
+  ) : undefined;
   // The body bare: no section, no "Content" row, no Full size or Page /
   // Source inside it (they are the page's: its fill and its bar's switch).
   const readBody = (

@@ -143,7 +143,7 @@ function ReaderFrame({
         {header.secondaryActions}
       </>
     ) : null;
-  const edit = modes?.options.find((o) => o.key === "taken-out");
+  const edit = modes?.options.find((o) => o.key === "edit");
   const editing = modes?.active === "edit";
   const looks = (className: string) =>
     modes && !editing ? (
@@ -226,7 +226,7 @@ function ReaderFrame({
               technology (truncation is visual) and on hover. */}
           <h1
             title={header.title}
-            className={`${nounDoor ? "max-sm:flex-1" : ""} min-w-16 truncate type-row-title font-medium text-foreground`}
+            className={`min-w-16 truncate type-row-title font-medium text-foreground ${nounDoor ? "max-sm:flex-1" : ""}`}
           >
             {header.title}
           </h1>

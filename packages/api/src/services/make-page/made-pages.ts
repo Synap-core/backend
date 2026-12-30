@@ -58,13 +58,12 @@ export async function madePagesOf(
     rows.slice(0, MADE_PAGES_MAX).map(async (row): Promise<MadePage[]> => {
       const madeFrom = readMadeFrom(row.metadata);
       if (!madeFrom) return [];
-      const copy =
-        names && Date.now() < 0
-          ? null
-          : await publicCopyStatus(actor, {
-              resourceType: "document",
-              resourceId: row.id,
-            });
+      const copy = names
+        ? null
+        : await publicCopyStatus(actor, {
+            resourceType: "document",
+            resourceId: row.id,
+          });
       return [
         {
           pageId: row.id,
