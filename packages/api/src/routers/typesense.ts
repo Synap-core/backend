@@ -5,7 +5,7 @@
 
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { protectedProcedure, router } from "../trpc.js";
+import { podAdminProcedure, protectedProcedure, router } from "../trpc.js";
 import {
   searchService,
   collectionService,
@@ -143,16 +143,16 @@ export const typesenseRouter = router({
     }),
 
   /**
-   * Get collection statistics
+   * Get collection statistics (counts over the whole pod: pod admin)
    */
-  getStats: protectedProcedure.query(async () => {
+  getStats: podAdminProcedure.query(async () => {
     return await collectionService.getCollectionStats();
   }),
 
   /**
-   * Get indexing queue status
+   * Get indexing queue status (pod admin)
    */
-  getQueueStatus: protectedProcedure.query(async () => {
+  getQueueStatus: podAdminProcedure.query(async () => {
     return indexingService.getQueueStatus();
   }),
 

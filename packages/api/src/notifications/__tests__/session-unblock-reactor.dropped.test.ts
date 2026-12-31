@@ -81,6 +81,8 @@ function feed(blockerStatus: string) {
   ]);
   // the idempotency lookup (no earlier notification)
   h.queue.push([]);
+  // the blocker is visible to the person waiting
+  h.queue.push([{ id: CLOSED }]);
 }
 
 const payload = {
