@@ -264,7 +264,11 @@ async function buildPrivateMatching(
         and(
           ne(users.id, owner),
           ne(users.id, ctx.owner),
-          drizzleSql`NOT (COALESCE(${users.userType}, '') = 'agent' AND ${users.createdByUserId} IS NOT DISTINCT FROM ${owner} AND ${notAnAppAgent(users.id)})`
+          // The owner's own agents, apps' agents included, read a record only
+          // through the owner's floor: they add no reader. (A seat an app's
+          // agent holds in a SPACE is a grant of its own: `othersReadSpace`
+          // counts it.)
+          drizzleSql`NOT (COALESCE(${users.userType}, '') = 'agent' AND ${users.createdByUserId} IS NOT DISTINCT FROM ${owner})`
         )
       )
       .then((rows) => rows.map((r) => r.id)));
