@@ -9,11 +9,17 @@
  * on every run, for every kind:
  *  - the owner CHOSE a space for this connection's kind (`intake.space`): the
  *    records land there, as chosen;
- *  - else, when anybody but the owner reads the space picked (another member,
- *    another person who owns it, or the space is open to the pod), the records
- *    land in no space and filed for no space: only their owner reads them
- *    (`ownerPrivateVisibleWhere`), and their saved views and calendar still
- *    show them (founder, 31 Dec 2026: "keep today's");
+ *  - else a kind that has never landed anything (its first import, no cursor
+ *    yet) lands in no space and filed for no space, whoever reads the space
+ *    today: a space read by its owner alone may be opened tomorrow, and what
+ *    it holds would go with it. Only their owner reads them
+ *    (`ownerPrivateVisibleWhere`); their saved views and calendar still show
+ *    them (founder, 31 Dec 2026: "keep today's");
+ *  - a kind that once landed privately keeps doing so (`landedPrivate`), until
+ *    its owner chooses a space;
+ *  - else (a connection that landed records before this rule) the same, when
+ *    anybody but the owner reads the space picked (another member, another
+ *    person who owns it, or the space is open to the pod);
  *  - else (a space only the owner reads, or no space at all) nothing changes.
  *
  * Computed each run, never stored: opening the space or adding a member
@@ -80,18 +86,29 @@ export async function othersReadSpace(
 
 /**
  * Apply the rule to a kind's run context, in place, after its space was
- * picked. Returns true when the records now land privately.
+ * picked. Returns true when the records land privately on this run (the
+ * caller records it as `landedPrivate`, so later runs keep it). A failed read
+ * throws: the run fails and lands nowhere.
  */
 export async function keepConnectionRecordsPrivate(
   ctx: Pick<
     SyncKindContext,
     "owner" | "workspaceId" | "landing" | "connectionSync"
-  >
+  >,
+  run: {
+    /** The kind has never landed anything for this connection (no cursor). */
+    firstLanding: boolean;
+    /** An earlier run landed them privately (`landedPrivate`): it stays so. */
+    landedPrivate: boolean;
+  }
 ): Promise<boolean> {
   if (chosenSpaceOf(ctx.connectionSync?.intake) !== null) return false;
   const picked = ctx.workspaceId ?? ctx.landing?.homeWorkspaceId ?? null;
-  if (picked === null) return false;
-  if (!(await othersReadSpace(picked, ctx.owner))) return false;
+  const keep =
+    run.firstLanding ||
+    run.landedPrivate ||
+    (picked !== null && (await othersReadSpace(picked, ctx.owner)));
+  if (!keep) return false;
   ctx.workspaceId = null;
   if (ctx.landing) {
     ctx.landing = { ...ctx.landing, workspaceId: null, homeWorkspaceId: null };

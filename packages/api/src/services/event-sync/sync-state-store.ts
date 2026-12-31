@@ -132,6 +132,12 @@ export interface KindSyncState {
    */
   landedIn?: string | null;
   /**
+   * This connection's records of the kind land privately, in no space
+   * (`private-landing.ts`): set by the run that first landed them so, and kept
+   * until the owner chooses a space for the kind. Absent = the rule decides.
+   */
+  landedPrivate?: boolean;
+  /**
    * The person paused this connection's sync of the kind
    * (`connectors.setPaused`): the scheduled run reads nothing and writes
    * nothing, the cursor and the page token stay where they are. Set apart

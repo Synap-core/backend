@@ -25,10 +25,12 @@
  *      source changes, the next run updates;
  *   c) both again with a person's edit in between: the edited field stays,
  *      the other updates;
- *   d) one person's connection lands privately where anybody else reads the
- *      space it would land in (another member, the space open to the pod),
- *      for a space kind and for a pod-level kind's home; a space the owner
- *      chose keeps it; a space only the owner reads is unchanged (a) to c)).
+ *   d) one person's connection lands privately: its first import always
+ *      (unless the owner chose a space), and later runs where anybody else
+ *      reads the space (another member, another owner, the space open to the
+ *      pod), for a space kind and for a pod-level kind's home; a space the
+ *      owner chose keeps it; a later run into a space only the owner reads is
+ *      unchanged (a), c)).
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -699,12 +701,12 @@ describe("a pod-level kind: records stay pod-wide and are filed for the kind's h
     });
   });
 
-  it("one declaring space: the approved first import files it for the space too", async () => {
+  it("one declaring space: a first import is filed for no space, even one only its owner reads", async () => {
     h.items = [track()];
     await firstRunApproved();
     expect(await homeOf()).toEqual({
       workspace_id: null,
-      home_workspace_id: WS,
+      home_workspace_id: null,
     });
   });
 
@@ -861,6 +863,46 @@ describe("d) one person's connection lands privately where others read the space
     await steadyRun();
     expect((await landed()).workspace_id).toBe(WS);
     await q(`delete from workspace_members where user_id = $1`, [AGENT]);
+  });
+
+  it("a first import into a space only its owner reads still lands in no space", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a first import's later runs stay private, in a space only its owner reads", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    expect(h.state[KEY]).toMatchObject({ landedPrivate: true });
+    // The connection now has a cursor: later runs are steady ones.
+    h.state[KEY] = {
+      ...h.state[KEY],
+      phase: "synced",
+      cursor: "2026-09-10T00:00:00.000Z",
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.findApproved.mockResolvedValue({ id: "approved-import" });
+    h.items = [track(), track({ id: "t2", name: "Song B" })];
+    await runConnectionSync({ provider: PROVIDER });
+    const rows = await q<{
+      workspace_id: string | null;
+      home_workspace_id: string | null;
+    }>(
+      `select workspace_id, home_workspace_id from entities where type = 'track' and deleted_at is null`
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual([
+      { workspace_id: null, home_workspace_id: null },
+      { workspace_id: null, home_workspace_id: null },
+    ]);
   });
 
   it("the owner chose the space: the record lands there, shared as chosen", async () => {

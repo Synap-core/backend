@@ -2439,10 +2439,19 @@ export async function runConnectionSync(opts: {
         }
       }
       // One person's connection lands privately unless its owner chose a
-      // space, or nobody else reads the space picked (`private-landing.ts`).
+      // space; a connection that landed records before this rule keeps a
+      // space only its owner reads (`private-landing.ts`).
       try {
-        if ((await keepConnectionRecordsPrivate(ctx)) && handler.landing) {
-          await patchKindState(ctx, { landedIn: null });
+        if (
+          await keepConnectionRecordsPrivate(ctx, {
+            firstLanding: !state.cursor,
+            landedPrivate: state.landedPrivate === true,
+          })
+        ) {
+          await patchKindState(ctx, {
+            landedPrivate: true,
+            ...(handler.landing ? { landedIn: null } : {}),
+          });
         }
       } catch (err) {
         await run.fail(err);
