@@ -1,0 +1,545 @@
+/**
+ * NOBODY GIVES MORE THAN THEY HOLD (team roles, 0597), at every door that
+ * gives a role, driven through the REAL routers on PGlite with every
+ * @synap/database table and the real 0505 + 0597 + 0607 migrations.
+ *
+ *  - A member role given by itself (`updateMemberRole`, `addMember`, a project
+ *    seat, a renewed invite, an account seated for a key's owner) is measured
+ *    as its default row, one's own seat included.
+ *  - An edit that makes a role wider asks the same at every place it is held:
+ *    `update`, `setActs`, a template's update.
+ *  - An invite gives what its inviter may give when it is accepted.
+ *
+ * Each refusal reads the row back (nothing written) and has a control beside
+ * it: the same door, for somebody who holds enough.
+ *
+ * Stubbed: the governance gate (granted: the door's own check runs after it),
+ * the event log and its delivery, the audit line, the CP (`fetch`).
+ */
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  db: null as unknown,
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  h.db = drizzle(client, { schema });
+  return {
+    ...actual,
+    db: h.db,
+    getDb: async () => h.db,
+    eventRepository: { append: async () => undefined },
+    ensureTeamPersonForMember: async () => undefined,
+    recordInviteAcceptance: (invite: unknown, userId: string) =>
+      (actual.recordInviteAcceptance as (...a: unknown[]) => Promise<void>)(
+        invite,
+        userId,
+        h.db
+      ),
+  };
+});
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+  getBoss: () => ({ send: async () => null }),
+}));
+vi.mock("../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
+}));
+vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn(async () => null) }));
+vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodReadOnly: vi.fn(async () => false),
+}));
+vi.mock("./synap-ai-ceiling.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  grantSynapAiDefaultReach: vi.fn(async () => undefined),
+}));
+
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { grantRolesRouter } from "../routers/grant-roles.js";
+import { relationsRouter } from "../routers/relations.js";
+import { workspacesRouter } from "../routers/workspaces.js";
+import { resolveExternalUserMapping } from "./external-user-mapping.js";
+import { applyTemplateTeamRoles } from "./template-team-roles.js";
+
+const OLGA = randomUUID(); // the pod's owner
+const ADA = randomUUID(); // a pod admin on the plain Admin role
+const LIM = randomUUID(); // a pod admin whose pod seat holds "Lead"
+const LEO = randomUUID(); // admin of JOBS_SPACE, holding "Lead" there
+const ED = randomUUID(); // an editor of JOBS_SPACE
+const PAT = randomUUID(); // owns PRIVATE, where no pod admin sits
+const PIA = randomUUID(); // a viewer of PRIVATE
+
+const POD_ADMIN = randomUUID();
+const JOBS_SPACE = randomUUID();
+const PRIVATE = randomUUID();
+const SITE = randomUUID(); // a project of JOBS_SPACE
+
+const JOBS = ["entity.job.read", "entity.job.create", "entity.job.update"];
+const PRICE = "job.price";
+const PHONE = "job.phone";
+
+const migration = (file: string) =>
+  readFileSync(
+    resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      `../../../database/migrations/${file}`
+    ),
+    "utf8"
+  );
+const q = async <T = Record<string, unknown>>(
+  sql: string,
+  params?: unknown[]
+) => (await h.client!.query<T>(sql, params)).rows;
+
+const ctx = (userId: string) =>
+  ({
+    db: h.db,
+    authenticated: true,
+    userId,
+    workspaceId: JOBS_SPACE,
+    session: { id: "s" },
+  }) as never;
+const roles = (userId: string) => grantRolesRouter.createCaller(ctx(userId));
+const spaces = (userId: string) => workspacesRouter.createCaller(ctx(userId));
+
+async function person(id: string = randomUUID()): Promise<string> {
+  await q(
+    `insert into users (id, email, name, user_type) values ($1, $2, 'P', 'human')`,
+    [id, `${id}@x.test`]
+  );
+  return id;
+}
+async function seat(
+  space: string,
+  userId: string,
+  role: string,
+  teamRoleId: string | null = null
+) {
+  // Invited by somebody: a seat of its own, never a copied admin seat.
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role, team_role_id, invited_by)
+     values (gen_random_uuid(), $1, $2, $3, $4, $5)`,
+    [space, userId, role, teamRoleId, OLGA]
+  );
+}
+const seatOf = async (space: string, userId: string) =>
+  (
+    await q<{ role: string; team_role_id: string | null }>(
+      `select role, team_role_id from workspace_members where workspace_id = $1 and user_id = $2`,
+      [space, userId]
+    )
+  )[0];
+const stored = async (id: string) =>
+  (
+    await q<{
+      permissions: string[];
+      acts: Record<string, string>;
+      cannot_see: string[] | null;
+    }>(`select permissions, acts, cannot_see from grant_roles where id = $1`, [
+      id,
+    ])
+  )[0]!;
+
+let n = 0;
+/** A role the owner made, hiding what it is told to. */
+async function role(
+  permissions: string[],
+  opts: { hides?: string[]; acts?: Record<string, string> } = {}
+): Promise<string> {
+  const { id } = await roles(OLGA).create({
+    name: `Role ${++n}`,
+    grant: { permissions },
+    forPeople: true,
+    ...(opts.acts ? { acts: opts.acts as never } : {}),
+  });
+  if (opts.hides?.length)
+    await roles(OLGA).setHiddenFields({ id, cannotSee: opts.hides });
+  return id;
+}
+const edit = (id: string, permissions: string[], name?: string) => ({
+  id,
+  name: name ?? `Role ${id}`,
+  grant: { permissions },
+});
+
+const WIDER = {
+  code: "FORBIDDEN",
+  cause: { reasonCode: "ROLE_WIDER_THAN_GIVER" },
+};
+const ELSEWHERE = {
+  code: "FORBIDDEN",
+  cause: { reasonCode: "ROLE_HELD_ELSEWHERE" },
+};
+
+let LEAD = "";
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  for (const file of [
+    "0505_grant_roles_pod_wide.sql",
+    "0597_team_roles.sql",
+    "0607_default_role_edits.sql",
+  ])
+    await h.client!.exec(migration(file));
+  for (const id of [OLGA, ADA, LIM, LEO, ED, PAT, PIA]) await person(id);
+  for (const [id, name, slug, owner] of [
+    [POD_ADMIN, "Pod admin", "pod-admin", OLGA],
+    [JOBS_SPACE, "Jobs", null, OLGA],
+    [PRIVATE, "Private", null, PAT],
+  ])
+    await q(
+      `insert into workspaces (id, name, system_slug, owner_id, settings) values ($1, $2, $3, $4, '{}'::jsonb)`,
+      [id, name, slug, owner]
+    );
+  // The kind the hidden fields name.
+  const job = randomUUID();
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, origin)
+     values ($1, 'job', 'Job', 'kind', 'system', 'workspace', true, '{}'::jsonb, 'user')`,
+    [job]
+  );
+  for (const slug of ["price", "phone"]) {
+    const def = randomUUID();
+    await q(
+      `insert into property_defs (id, slug, value_type) values ($1, $2, 'string')`,
+      [def, slug]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id) values ($1, $2)`,
+      [job, def]
+    );
+  }
+  await seat(POD_ADMIN, OLGA, "owner");
+  await seat(POD_ADMIN, ADA, "admin");
+  await seat(POD_ADMIN, LIM, "admin");
+  // Lead: jobs only, never the price; deleting documents sits it on Admin.
+  LEAD = await role([...JOBS, "entity.job.delete", "document.delete"], {
+    hides: [PRICE],
+  });
+  await seat(JOBS_SPACE, OLGA, "owner");
+  await seat(JOBS_SPACE, ADA, "admin");
+  await seat(JOBS_SPACE, LEO, "admin", LEAD);
+  await seat(JOBS_SPACE, ED, "editor");
+  await seat(PRIVATE, PAT, "owner");
+  await seat(PRIVATE, PIA, "viewer");
+  for (const [id, podRole, teamRole] of [
+    [OLGA, "owner", null],
+    [ADA, "admin", null],
+    [LIM, "admin", LEAD],
+  ])
+    await q(
+      `insert into pod_members (id, user_id, pod_role, team_role_id) values (gen_random_uuid(), $1, $2, $3)`,
+      [id, podRole, teamRole]
+    );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site A')`,
+    [SITE, OLGA, JOBS_SPACE]
+  );
+}, 120_000);
+
+beforeEach(async () => {
+  // Each test stands alone: a door that wrongly wrote in one never decides
+  // the next.
+  for (const [userId, role, teamRole] of [
+    [LEO, "admin", LEAD],
+    [ED, "editor", null],
+  ])
+    await q(
+      `update workspace_members set role = $3, team_role_id = $4 where workspace_id = $1 and user_id = $2`,
+      [JOBS_SPACE, userId, role, teamRole]
+    );
+  await q(`update grant_roles set cannot_see = $2::text[] where id = $1`, [
+    LEAD,
+    [PRICE],
+  ]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("{}", { status: 200 }))
+  );
+});
+
+describe("a member role given by itself is measured as its default row", () => {
+  it.each(["admin", "editor", "viewer"] as const)(
+    "a manager on a narrower role does not take %s for themself",
+    async (to) => {
+      await expect(
+        spaces(LEO).updateMemberRole({
+          workspaceId: JOBS_SPACE,
+          userId: LEO,
+          role: to,
+        })
+      ).rejects.toMatchObject(WIDER);
+      expect(await seatOf(JOBS_SPACE, LEO)).toEqual({
+        role: "admin",
+        team_role_id: LEAD,
+      });
+    }
+  );
+
+  it("nor gives it to a member, nor adds one with it", async () => {
+    await expect(
+      spaces(LEO).updateMemberRole({
+        workspaceId: JOBS_SPACE,
+        userId: ED,
+        role: "admin",
+      })
+    ).rejects.toMatchObject(WIDER);
+    expect((await seatOf(JOBS_SPACE, ED))?.role).toBe("editor");
+    const added = await person();
+    await expect(
+      spaces(LEO).addMember({
+        workspaceId: JOBS_SPACE,
+        userId: added,
+        role: "editor",
+      })
+    ).rejects.toMatchObject(WIDER);
+    expect(await seatOf(JOBS_SPACE, added)).toBeUndefined();
+  });
+
+  it("CONTROL: an admin on the plain role and the space's owner do both", async () => {
+    for (const actor of [ADA, OLGA]) {
+      const added = await person();
+      await spaces(actor).addMember({
+        workspaceId: JOBS_SPACE,
+        userId: added,
+        role: "editor",
+      });
+      expect((await seatOf(JOBS_SPACE, added))?.role).toBe("editor");
+      await spaces(actor).updateMemberRole({
+        workspaceId: JOBS_SPACE,
+        userId: added,
+        role: "admin",
+      });
+      expect((await seatOf(JOBS_SPACE, added))?.role).toBe("admin");
+    }
+  });
+
+  it("CONTROL: a manager on a narrower role still gives a role within their own", async () => {
+    const crew = await role(JOBS, { hides: [PRICE] });
+    const member = await person();
+    await seat(JOBS_SPACE, member, "viewer");
+    await expect(
+      roles(LEO).give({
+        roleId: crew,
+        userId: member,
+        at: { kind: "space", workspaceId: JOBS_SPACE },
+      })
+    ).resolves.toMatchObject({ given: true });
+  });
+
+  it("a project seat: the same, an owner's seat of the project included", async () => {
+    const seats = async (userId: string) =>
+      q(`select role from project_members where user_id = $1`, [userId]);
+    const grant = (actor: string, userId: string, to: "owner" | "editor") =>
+      relationsRouter
+        .createCaller(ctx(actor))
+        .grantAnchorMembership({ anchorId: SITE, userId, role: to });
+    const added = await person();
+    await expect(grant(LEO, added, "editor")).rejects.toMatchObject(WIDER);
+    await expect(grant(ADA, added, "owner")).rejects.toMatchObject(WIDER);
+    expect(await seats(added)).toEqual([]);
+    await grant(ADA, added, "editor");
+    expect(await seats(added)).toEqual([{ role: "editor" }]);
+    const second = await person();
+    await grant(OLGA, second, "owner");
+    expect(await seats(second)).toEqual([{ role: "owner" }]);
+  });
+
+  it("an account seated for a key's owner: only where they hold as much", async () => {
+    const seated = async (owner: string) =>
+      (
+        await resolveExternalUserMapping(randomUUID(), randomUUID(), {
+          parentOwnerUserId: owner,
+          seatWorkspaceId: JOBS_SPACE,
+        })
+      )?.seatedIn;
+    expect(await seated(LEO)).toEqual([]);
+    expect(await seated(ADA)).toEqual([JOBS_SPACE]);
+  });
+});
+
+describe("an edit that makes a role wider asks every place it is held", () => {
+  /** Held by one person in a space no pod admin manages. */
+  async function heldInPrivate(
+    ...args: Parameters<typeof role>
+  ): Promise<{ id: string; holder: string }> {
+    const id = await role(...args);
+    const holder = await person();
+    await seat(PRIVATE, holder, "editor", id);
+    return { id, holder };
+  }
+
+  it("its permissions: refused, the role and the seat stay; the pod's owner may", async () => {
+    const { id, holder } = await heldInPrivate(JOBS);
+    const wider = [...JOBS, "document.delete", "entity.deal.delete"];
+    await expect(roles(ADA).update(edit(id, wider))).rejects.toMatchObject(
+      ELSEWHERE
+    );
+    expect((await stored(id)).permissions).toEqual(JOBS);
+    expect((await seatOf(PRIVATE, holder))?.role).toBe("editor");
+    await roles(OLGA).update(edit(id, wider));
+    expect((await stored(id)).permissions).toEqual(wider);
+  });
+
+  it("its answers", async () => {
+    const { id } = await heldInPrivate(JOBS, {
+      hides: [PRICE],
+      acts: { "record.delete": "never" },
+    });
+    await expect(
+      roles(ADA).setActs({ id, acts: { "record.delete": "asks_first" } })
+    ).rejects.toMatchObject(ELSEWHERE);
+    expect((await stored(id)).acts).toEqual({ "record.delete": "never" });
+  });
+
+  it("dropping a resource it narrowed: that resource then follows its base", async () => {
+    const { id } = await heldInPrivate([...JOBS, "document.read"]);
+    await expect(roles(ADA).update(edit(id, JOBS))).rejects.toMatchObject(
+      ELSEWHERE
+    );
+  });
+
+  it("CONTROL: narrowing it, and widening a role held only where they manage", async () => {
+    const { id } = await heldInPrivate(JOBS);
+    await roles(ADA).update(edit(id, ["entity.job.read", "entity.job.update"]));
+    await roles(ADA).setHiddenFields({ id, cannotSee: [PHONE] });
+    expect(await stored(id)).toMatchObject({
+      permissions: ["entity.job.read", "entity.job.update"],
+      cannot_see: [PHONE],
+    });
+    const here = await role(JOBS);
+    const holder = await person();
+    await seat(JOBS_SPACE, holder, "editor", here);
+    await roles(ADA).update(edit(here, [...JOBS, "entity.deal.read"]));
+    expect((await stored(here)).permissions).toContain("entity.deal.read");
+  });
+
+  it("a default row, held by every seat of its member role", async () => {
+    const row = (await roles(OLGA).list()).find(
+      (r) => r.systemKey === "viewer"
+    )!;
+    const all = row.grant.permissions;
+    await roles(OLGA).update(edit(row.id, ["entity.job.read"], "Viewer"));
+    await expect(
+      roles(ADA).update(edit(row.id, all, "Viewer"))
+    ).rejects.toMatchObject(ELSEWHERE);
+    expect((await stored(row.id)).permissions).toEqual(["entity.job.read"]);
+    await roles(OLGA).update(edit(row.id, all, "Viewer"));
+  });
+
+  it("nobody makes wider the role of their own seat, in a space they manage", async () => {
+    const local = await role([...JOBS, "document.delete"]);
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Local', $2, '{}'::jsonb)`,
+      [space, OLGA]
+    );
+    await seat(space, ADA, "admin", local);
+    await expect(roles(ADA).update(edit(local, ["*"]))).rejects.toMatchObject(
+      WIDER
+    );
+    expect((await stored(local)).permissions).not.toContain("*");
+  });
+
+  it("a template's update: not applied, and said; the pod's owner applies it", async () => {
+    const install = (userId: string, verbs: string[]) =>
+      applyTemplateTeamRoles({
+        userId,
+        templateSlug: "field-ops",
+        teamRoles: [
+          { key: "tech", label: { en: "Tech" }, can: { job: verbs } },
+        ],
+      });
+    const [made] = await install(OLGA, ["read"]);
+    const holder = await person();
+    await seat(PRIVATE, holder, "viewer", made!.roleId!);
+    const [refused] = await install(ADA, ["read", "update"]);
+    expect(refused!.status).toBe("failed");
+    expect(refused!.message).toContain("a place you do not manage");
+    expect((await stored(made!.roleId!)).permissions).toEqual([
+      "entity.job.read",
+    ]);
+    expect((await seatOf(PRIVATE, holder))?.role).toBe("viewer");
+    const [applied] = await install(OLGA, ["read", "update"]);
+    expect(applied!.status).toBe("updated");
+    expect((await seatOf(PRIVATE, holder))?.role).toBe("editor");
+  });
+});
+
+describe("an invite gives what may be given when it is accepted", () => {
+  const invite = async (
+    actor: string,
+    who: string,
+    pick: { teamRoleId?: string; role?: "editor" }
+  ) =>
+    spaces(actor).createInvite({
+      type: "workspace",
+      workspaceId: JOBS_SPACE,
+      email: `${who}@x.test`,
+      ...pick,
+    });
+
+  it("a new link for it is not made by somebody who holds less", async () => {
+    const who = await person();
+    const sent = await invite(OLGA, who, { role: "editor" });
+    await expect(
+      spaces(LEO).regenerateInvite({ id: sent.id })
+    ).rejects.toMatchObject(WIDER);
+    // CONTROL: an admin on the plain role makes a new one, and it seats.
+    const renewed = await spaces(ADA).regenerateInvite({ id: sent.id });
+    await spaces(who).acceptInvite({ token: renewed.token });
+    expect((await seatOf(JOBS_SPACE, who))?.role).toBe("editor");
+  });
+
+  it("its inviter's role was narrowed since: refused, no seat, the invite kept", async () => {
+    const inviter = await person();
+    await seat(JOBS_SPACE, inviter, "admin");
+    const who = await person();
+    const sent = await invite(inviter, who, { role: "editor" });
+    await roles(OLGA).give({
+      roleId: LEAD,
+      userId: inviter,
+      at: { kind: "space", workspaceId: JOBS_SPACE },
+    });
+    await expect(
+      spaces(who).acceptInvite({ token: sent.token })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await seatOf(JOBS_SPACE, who)).toBeUndefined();
+    // CONTROL: given Admin back, the same link seats the person.
+    await spaces(OLGA).updateMemberRole({
+      workspaceId: JOBS_SPACE,
+      userId: inviter,
+      role: "admin",
+    });
+    await spaces(who).acceptInvite({ token: sent.token });
+    expect((await seatOf(JOBS_SPACE, who))?.role).toBe("editor");
+  });
+
+  it("the role it names was deleted since: refused, never its plain base", async () => {
+    const crew = await role(JOBS);
+    const who = await person();
+    const sent = await invite(OLGA, who, { teamRoleId: crew });
+    await roles(OLGA).archive({ id: crew });
+    await expect(
+      spaces(who).acceptInvite({ token: sent.token })
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(await seatOf(JOBS_SPACE, who)).toBeUndefined();
+  });
+});

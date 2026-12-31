@@ -15,36 +15,52 @@
  *    by the pod's owner: no team role is given there.
  *  - NOBODY makes or gives a role wider than their own at that place: every
  *    permission within theirs (`permissionWithin`), every answer no looser
- *    than theirs (`answerWithin`), its base not above their seat
- *    (`podAdminRoleOutranks`). An owner is never limited.
+ *    than theirs (`answerWithin`), its base not above their seat (`podAdminRoleOutranks`). A member
+ *    role given by itself (Admin, Editor, Viewer) is measured as its default
+ *    row (`assertMayGiveSeatRole`), one's own seat like any other. An owner
+ *    (of the pod, or of the space) is never limited.
+ *  - An edit that makes a role WIDER changes every seat that holds it, so it
+ *    asks the same at every place the role is held (`assertMayWidenHeld`).
  */
 import {
   db,
   eq,
+  getWorkspaceMembership,
   GrantRoleRepository,
+  isNull,
+  namesSubject,
   isPodAdminSpace,
   podRoleOf,
+  rolesOfSeats,
   systemTeamRole,
   teamRoleOf,
   TeamRoleRefusal,
   type TeamRolePlace,
   type TeamRoleSeat,
+  type TeamRoleView,
 } from "@synap/database";
 import {
+  podMembers,
+  projectMembers,
   projects,
   users,
+  workspaceMembers,
   workspaces,
   type GrantRoleRecord,
 } from "@synap/database/schema";
 import {
   ANSWERED_ROLE_ACTS,
   answerWithin,
+  MEMBER_ROLES,
+  memberRolePermissions,
   permissionWithin,
   roleAnswer,
   seatRoleOfBase,
+  systemKeyOfSeatRole,
   type MemberRole,
   type TeamRoleActs,
 } from "@synap-core/types/grants";
+import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { TRPCError } from "@trpc/server";
 import { assertPodAdmin } from "../trpc.js";
 import {
@@ -89,26 +105,34 @@ interface Own {
   owner: boolean;
   seatRole: string | null;
   permissions: string[];
-  role: { base: MemberRole; acts: TeamRoleActs; systemKey: string | null };
+  role: Pick<TeamRoleView, "id" | "base" | "acts" | "systemKey">;
 }
+
+const OWNER: Own = {
+  owner: true,
+  seatRole: "owner",
+  permissions: ["*"],
+  role: { id: null, base: "owner", acts: {}, systemKey: "owner" },
+};
 
 async function ownAt(
   actorId: string,
-  place: TeamRolePlace,
-  atPod: boolean
+  at: TeamRoleGivenAt
 ): Promise<Own | null> {
-  // At the pod, owner and admin are read from THE reader (the pod-admin
-  // space); `pod_members` is its shadow.
-  const podRole = atPod ? await podRoleOf(actorId, db) : null;
-  if (podRole === "owner")
-    return {
-      owner: true,
-      seatRole: "owner",
-      permissions: ["*"],
-      role: { base: "owner", acts: {}, systemKey: "owner" },
-    };
+  const place = placeOf(at);
+  // Owner and admin of the pod are read from THE reader (the pod-admin
+  // space); `pod_members` is its shadow. An owner, of the pod or of the
+  // space, is never limited, whatever a nearer seat says.
+  const podRole = await podRoleOf(actorId, db);
+  if (podRole === "owner") return OWNER;
+  if (
+    place.workspaceId &&
+    (await getWorkspaceMembership(db, place.workspaceId, actorId))?.role ===
+      "owner"
+  )
+    return OWNER;
   const held = await teamRoleOf(db, actorId, place);
-  if (podRole === "admin" && held?.seatRole !== "admin") {
+  if (at.kind === "pod" && podRole === "admin" && held?.seatRole !== "admin") {
     const admin = await systemTeamRole(db, "admin");
     return {
       owner: false,
@@ -137,39 +161,233 @@ export interface RoleWidth {
   systemKey?: string | null;
 }
 
+/** A stored role for people, as the width check reads it. */
+export function widthOf(role: GrantRoleRecord): RoleWidth {
+  return {
+    permissions: role.permissions,
+    base: role.base as MemberRole,
+    acts: role.acts ?? {},
+    systemKey: role.systemKey,
+  };
+}
+
+/** Why a role is wider than what the person holds, or null when it is not. */
+function widerThan(own: Own | null, role: RoleWidth): string | null {
+  if (!own) return "you hold no role here.";
+  if (own.owner) return null;
+  const wider = role.permissions.filter(
+    (p) => !permissionWithin(p, own.permissions)
+  );
+  if (wider.length > 0)
+    return `your role does not allow ${wider.slice(0, 3).join(", ")}.`;
+  for (const act of ANSWERED_ROLE_ACTS)
+    if (!answerWithin(roleAnswer(role, act), roleAnswer(own.role, act)))
+      return `it answers "${act}" more loosely than your role does.`;
+  if (podAdminRoleOutranks(role.base, own.seatRole))
+    return "it sits above your own seat.";
+  return null;
+}
+
+function refuseWider(why: string): never {
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: `You cannot make or give a role wider than your own: ${why}`,
+    // The machine code a client matches on (tRPC carries it as
+    // `data.reasonCode`, as the step-up refusal's does), never the words.
+    cause: { reasonCode: ROLE_WIDER_THAN_GIVER },
+  });
+}
+
 /**
  * Refuse a role wider than the actor's own at the place: a permission theirs
- * does not cover, an answer looser than theirs, or a base above their seat.
- * An owner is never limited.
+ * does not cover, an answer looser than theirs, or a base above their seat. An owner is never limited.
  */
 export async function assertNotWider(
   actorId: string,
   at: TeamRoleGivenAt,
   role: RoleWidth
 ): Promise<void> {
-  const place = placeOf(at);
-  const own = await ownAt(actorId, place, at.kind === "pod");
-  if (own?.owner) return;
-  const refuse = (why: string): never => {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: `You cannot make or give a role wider than your own: ${why}`,
-      // The machine code a client matches on (tRPC carries it as
-      // `data.reasonCode`, as the step-up refusal's does), never the words.
-      cause: { reasonCode: ROLE_WIDER_THAN_GIVER },
-    });
-  };
-  if (!own) refuse("you hold no role here.");
-  const wider = role.permissions.filter(
-    (p) => !permissionWithin(p, own!.permissions)
+  const why = widerThan(await ownAt(actorId, at), role);
+  if (why) refuseWider(why);
+}
+
+/** The default row a member role gives at a place, as the width check reads it. */
+async function widthOfSeatRole(
+  seatRole: string,
+  at: TeamRoleGivenAt
+): Promise<RoleWidth> {
+  return systemTeamRole(db, systemKeyOfSeatRole(seatRole, at.kind));
+}
+
+/**
+ * The same check for a door that gives a MEMBER role by itself (add a member,
+ * change a member's role, a project seat): what it gives is that role's
+ * default row. The actor's own seat is no exception.
+ */
+export async function assertMayGiveSeatRole(
+  actorId: string,
+  at: TeamRoleGivenAt,
+  seatRole: string
+): Promise<void> {
+  await assertNotWider(actorId, at, await widthOfSeatRole(seatRole, at));
+}
+
+/**
+ * May `giverId` still give this at the place, for a door that acts later or
+ * for somebody else (an invite accepted, an account seated on a key owner's
+ * behalf)? `null`: they hold no role there any more.
+ */
+export async function stillWithin(
+  giverId: string,
+  at: TeamRoleGivenAt,
+  role: RoleWidth | { seatRole: string }
+): Promise<boolean | null> {
+  const own = await ownAt(giverId, at);
+  if (!own) return null;
+  const width =
+    "seatRole" in role ? await widthOfSeatRole(role.seatRole, at) : role;
+  return widerThan(own, width) === null;
+}
+
+/** Does `after` let its holders do or see anything `before` did not? */
+function widens(before: RoleWidth, after: RoleWidth): boolean {
+  if (after.permissions.some((p) => !permissionWithin(p, before.permissions)))
+    return true;
+  if (
+    ANSWERED_ROLE_ACTS.some(
+      (act) => !answerWithin(roleAnswer(after, act), roleAnswer(before, act))
+    )
+  )
+    return true;
+  // Highest first: a lower index is a higher base.
+  if (MEMBER_ROLES.indexOf(after.base) < MEMBER_ROLES.indexOf(before.base))
+    return true;
+  // A resource a role no longer names follows its base (`teamRoleWriteRefusal`).
+  const byBase = memberRolePermissions(after.base);
+  return before.permissions.some((p) => {
+    const subject = p.split(".")[0]!;
+    if (subject === "*" || namesSubject(after.permissions, subject))
+      return false;
+    return byBase.some(
+      (b) =>
+        (b === "*" || b.split(".")[0] === subject) &&
+        !permissionWithin(b === "*" ? `${subject}.*` : b, before.permissions)
+    );
+  });
+}
+
+/** Every place a role is held, a default row's included. */
+async function placesHolding(roleId: string): Promise<TeamRoleGivenAt[]> {
+  const [onSpaces, onProjects, onPod] = await Promise.all([
+    db
+      .select({
+        workspaceId: workspaceMembers.workspaceId,
+        role: workspaceMembers.role,
+        teamRoleId: workspaceMembers.teamRoleId,
+      })
+      .from(workspaceMembers),
+    db
+      .select({
+        projectId: projectMembers.projectId,
+        workspaceId: projects.workspaceId,
+        role: projectMembers.role,
+        teamRoleId: projectMembers.teamRoleId,
+      })
+      .from(projectMembers)
+      .innerJoin(projects, eq(projects.id, projectMembers.projectId)),
+    db
+      .select({ role: podMembers.podRole, teamRoleId: podMembers.teamRoleId })
+      .from(podMembers)
+      .where(isNull(podMembers.removedAt)),
+  ]);
+  const seats: Array<{
+    at: TeamRoleGivenAt;
+    role: string;
+    teamRoleId: string | null;
+  }> = [
+    ...onSpaces.map(({ workspaceId, ...seat }) => ({
+      at: { kind: "space" as const, workspaceId },
+      ...seat,
+    })),
+    ...onProjects.map(({ projectId, workspaceId, ...seat }) => ({
+      at: { kind: "project" as const, projectId, workspaceId },
+      ...seat,
+    })),
+    ...onPod.map((seat) => ({ at: { kind: "pod" as const }, ...seat })),
+  ];
+  // The role each seat HOLDS, as every check reads it (`rolesOfSeats`), and a
+  // seat that only points at it: a change of base rewrites that one too.
+  const held = await rolesOfSeats(
+    db,
+    seats.map(({ at, role, teamRoleId }) => ({
+      kind: at.kind,
+      role,
+      teamRoleId,
+    }))
   );
-  if (wider.length > 0)
-    refuse(`your role does not allow ${wider.slice(0, 3).join(", ")}.`);
-  for (const act of ANSWERED_ROLE_ACTS)
-    if (!answerWithin(roleAnswer(role, act), roleAnswer(own!.role, act)))
-      refuse(`it answers "${act}" more loosely than your role does.`);
-  if (podAdminRoleOutranks(role.base, own!.seatRole))
-    refuse("it sits above your own seat.");
+  const places = new Map<string, TeamRoleGivenAt>();
+  seats.forEach(({ at, teamRoleId }, i) => {
+    if (held[i]!.role.id === roleId || teamRoleId === roleId)
+      places.set(JSON.stringify(at), at);
+  });
+  return [...places.values()];
+}
+
+/** Does the person manage the place, as the doors that give a role there ask? */
+async function manages(actorId: string, at: TeamRoleGivenAt): Promise<boolean> {
+  if (at.kind === "pod") return (await podRoleOf(actorId, db)) !== null;
+  if (at.kind === "space")
+    return isSpaceManageRole(
+      (await getWorkspaceMembership(db, at.workspaceId, actorId))?.role
+    );
+  const [project] = await db
+    .select({ workspaceId: projects.workspaceId, userId: projects.userId })
+    .from(projects)
+    .where(eq(projects.id, at.projectId))
+    .limit(1);
+  if (!project) return false;
+  try {
+    await assertAnchorAdmin(db, actorId, project);
+    return true;
+  } catch (err) {
+    // Its one refusal; a failed read is not a "no".
+    if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
+    throw err;
+  }
+}
+
+/** `data.reasonCode`: the role is held where the editor does not manage. */
+export const ROLE_HELD_ELSEWHERE = "ROLE_HELD_ELSEWHERE";
+
+/**
+ * An edit of a role changes every seat that holds it. One that makes the role
+ * WIDER is therefore a gift at each of those places: the editor must manage
+ * the place, hold there at least what the role becomes, and not hold the role
+ * itself there (nobody raises their own seat). An edit that only narrows, or a
+ * role nobody holds, asks nothing here. The pod's owner is never limited.
+ */
+export async function assertMayWidenHeld(
+  actorId: string,
+  current: GrantRoleRecord,
+  after: RoleWidth
+): Promise<void> {
+  if (!widens(widthOf(current), after)) return;
+  if ((await podRoleOf(actorId, db)) === "owner") return;
+  for (const at of await placesHolding(current.id)) {
+    if (!(await manages(actorId, at)))
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "People hold this role in a place you do not manage, so you cannot make it wider. Ask the pod's owner, or make a new role.",
+        cause: { reasonCode: ROLE_HELD_ELSEWHERE },
+      });
+    const own = await ownAt(actorId, at);
+    const why =
+      own && !own.owner && own.role.id === current.id
+        ? "it is the role you hold."
+        : widerThan(own, after);
+    if (why) refuseWider(why);
+  }
 }
 
 function placeOf(at: TeamRoleGivenAt): TeamRolePlace {
@@ -255,12 +473,7 @@ export async function giveTeamRole(args: {
     await assertPodAdmin(actorId);
     seat = { kind: "pod", userId };
   }
-  await assertNotWider(actorId, wherePlaced, {
-    permissions: role.permissions,
-    base,
-    acts: role.acts ?? {},
-    systemKey: role.systemKey,
-  });
+  await assertNotWider(actorId, wherePlaced, widthOf(role));
   let given: { seatRole: string } | null;
   try {
     given = await new GrantRoleRepository(db).assignToSeat(seat, role);

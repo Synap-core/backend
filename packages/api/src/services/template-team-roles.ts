@@ -4,7 +4,8 @@
  * the pod's Roles list through the same repository door a person's role is
  * made by (`GrantRoleRepository`, behind `grantRoles.create`), with the same
  * width check (`assertNotWider`): an installer never ships a role wider than
- * their own.
+ * their own, nor makes one wider that people hold where they do not manage
+ * (`assertMayWidenHeld`).
  *
  * Per role, keyed by its key, ONE role per key in the pod (founder's layer
  * rule: an overlay adds to the base, never removes): a pack that ships the
@@ -27,7 +28,11 @@ import { db, GrantRoleRepository, isUniqueViolation } from "@synap/database";
 import type { GrantRoleRecord } from "@synap/database/schema";
 import { teamRoleBase, type TeamRoleActs } from "@synap-core/types/grants";
 import { isPodAdmin } from "../utils/workspace-role.js";
-import { assertNotWider } from "./team-roles.js";
+import {
+  assertMayWidenHeld,
+  assertNotWider,
+  type RoleWidth,
+} from "./team-roles.js";
 import {
   changedHiddenFields,
   queueReindexForHiddenFields,
@@ -217,15 +222,13 @@ export async function applyTemplateTeamRoles(input: {
         });
         continue;
       }
-      await assertNotWider(
-        input.userId,
-        { kind: "pod" },
-        {
-          permissions: target.permissions,
-          base: teamRoleBase(target.permissions),
-          acts: target.acts,
-        }
-      );
+      const after: RoleWidth = {
+        permissions: target.permissions,
+        base: teamRoleBase(target.permissions),
+        acts: target.acts,
+      };
+      await assertNotWider(input.userId, { kind: "pod" }, after);
+      if (existing) await assertMayWidenHeld(input.userId, existing, after);
       const content = {
         name: target.name,
         description: existing?.description ?? "",

@@ -15,6 +15,9 @@
  *    base in a space's words (Member: a viewer's seat that interacts). The pod
  *    seat holds it too, except a role on Admin: an invite never makes a pod
  *    admin, that is the pod owner's own door.
+ *  - IN BETWEEN, the role or the inviter may have changed: an invite gives
+ *    what its inviter may give when it is accepted (`assertInviteStillGives`),
+ *    and a new link for it is given by whoever asks (`assertMayRenewInvite`).
  */
 import {
   and,
@@ -31,9 +34,16 @@ import {
   type MemberRole,
   type TeamRoleSystemKey,
 } from "@synap-core/types/grants";
+import { isOwnershipInvite } from "@synap-core/types/console";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
-import { assertNotWider, type TeamRoleGivenAt } from "./team-roles.js";
+import {
+  assertMayGiveSeatRole,
+  assertNotWider,
+  stillWithin,
+  widthOf,
+  type TeamRoleGivenAt,
+} from "./team-roles.js";
 
 const logger = createLogger({ module: "invite-team-role" });
 
@@ -90,13 +100,77 @@ export async function chooseInviteTeamRole(args: {
       message:
         "An invite never makes an owner: Change the owner has its own door.",
     });
-  await assertNotWider(args.actorId, args.at, {
-    permissions: picked.permissions,
-    base: picked.base,
-    acts: picked.acts ?? {},
-    systemKey: picked.systemKey,
-  });
+  await assertNotWider(args.actorId, args.at, widthOf(picked));
+  // A role on Admin leaves the pod seat a plain Member's (`giveInviteTeamRole`).
+  if (args.at.kind === "pod" && picked.base === "admin")
+    await assertMayGiveSeatRole(args.actorId, args.at, "member");
   return picked;
+}
+
+type InviteGift = {
+  type: string;
+  role: string;
+  teamRoleId: string | null;
+  workspaceId: string | null;
+  invitedBy: string;
+};
+
+/** What an invite gives and where, or null for one that seats nobody here. */
+async function giftOf(invite: InviteGift) {
+  const at: TeamRoleGivenAt | null =
+    invite.type === "pod"
+      ? { kind: "pod" }
+      : invite.type === "workspace" && invite.workspaceId
+        ? { kind: "space", workspaceId: invite.workspaceId }
+        : null;
+  // An ownership invite is the owner's own door, checked at its hand-over.
+  if (!at || isOwnershipInvite(invite)) return null;
+  if (!invite.teamRoleId) return { at, role: { seatRole: invite.role } };
+  const role = await inviteTeamRoleOf(invite);
+  // Its `role` alone would be the default row: more than what was given.
+  if (!role)
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "The role this invitation gives no longer exists. Ask for a new invitation.",
+      cause: { reasonCode: INVITE_ROLE_NOT_GIVEN },
+    });
+  return { at, role: widthOf(role) };
+}
+
+/** `data.reasonCode`: the invite can no longer give its role. */
+export const INVITE_ROLE_NOT_GIVEN = "INVITE_ROLE_NOT_GIVEN";
+
+/**
+ * Refuse an invite that would give more than its inviter may give now: the
+ * role was made wider, or the inviter's own narrower, since it was sent. An
+ * inviter who holds no role there any more changes nothing: the invite stands
+ * as sent until it expires or is revoked.
+ */
+export async function assertInviteStillGives(
+  invite: InviteGift
+): Promise<void> {
+  const gift = await giftOf(invite);
+  if (!gift || !invite.invitedBy) return;
+  if ((await stillWithin(invite.invitedBy, gift.at, gift.role)) === false)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "The person who invited you can no longer give this role. Ask for a new invitation.",
+      cause: { reasonCode: INVITE_ROLE_NOT_GIVEN },
+    });
+}
+
+/** A new link for an invite: never for more than the person asking holds. */
+export async function assertMayRenewInvite(
+  actorId: string,
+  invite: InviteGift
+): Promise<void> {
+  const gift = await giftOf(invite);
+  if (!gift) return;
+  if ("seatRole" in gift.role)
+    await assertMayGiveSeatRole(actorId, gift.at, gift.role.seatRole);
+  else await assertNotWider(actorId, gift.at, gift.role);
 }
 
 /** The seat role a space seat takes for an invite's role (`invites.role`). */
@@ -106,8 +180,9 @@ export function inviteSpaceSeatRole(role: InviteRole): LegacyInviteRole {
 
 /**
  * The role an invite names, as it is now (a role changes after the invite is
- * sent): null for an invite from before 0608, or a role since archived or
- * made unfit; then the invite gives its `role` alone.
+ * sent): null for an invite from before 0608, which gives its `role` alone,
+ * and for a role since archived or made unfit, which gives nothing
+ * (`assertInviteStillGives` refuses it first).
  */
 export async function inviteTeamRoleOf(invite: {
   teamRoleId: string | null;

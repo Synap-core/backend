@@ -86,6 +86,7 @@ import {
 import { unknownInviteTypeError } from "./invite-type.js";
 import { acceptPageInvite } from "../../services/sharing/page-share-rows.js";
 import {
+  assertInviteStillGives,
   giveInviteTeamRole,
   inviteSpaceSeatRole,
   inviteTeamRoleOf,
@@ -168,14 +169,16 @@ export async function acceptInviteFor(
     });
     return { status: "accepted", type: "page", shareId };
   }
+  // Before anything is written: what the inviter may still give.
+  await assertInviteStillGives(invite);
   const dbConn = await getDb();
   // Shared singleton — a fresh EventRepository has no registered hooks, so
   // its emitCompleted() append would silently never reach the
   // realtime/materialization/sync hooks.
   const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepository);
   // The team role the invite gives (0608), as it is now: every seat this
-  // accept makes holds it (`invite-team-role.ts`). None (an older invite, or
-  // its role archived since): the invite's `role` alone, as before.
+  // accept makes holds it (`invite-team-role.ts`). None (an older invite): the
+  // invite's `role` alone, as before.
   const teamRole = await inviteTeamRoleOf(invite);
   const role = (
     teamRole ? inviteSpaceSeatRole(teamRole) : invite.role

@@ -44,6 +44,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import { isSpaceManageRole } from "@synap-core/types/workspaces";
 import { getWorkspaceRole } from "../utils/workspace-role.js";
+import { stillWithin } from "./team-roles.js";
 
 const logger = createLogger({ module: "external-user-mapping" });
 
@@ -178,8 +179,9 @@ if (typeof lastUsedAtGcInterval.unref === "function") {
  *   - "first" (DEFAULT) — a seat in ONE space: the one the key is bound to, or
  *     the one an admin names (`seatWorkspaceId`). See {@link mayGiveSeatIn}.
  *     None named: no seat.
- *   - "all" — a seat in every space the parent owner is in, members-only ones
- *     included; never a system space or an archived one. Opt-in.
+ *   - "all" — a seat in every space the parent owner is in and holds at least
+ *     an editor's role in, members-only ones included; never a system space or
+ *     an archived one. Opt-in.
  *   - "none" — never a seat; people are invited to a space by hand.
  */
 export type WorkspaceStrategy = "first" | "all" | "none";
@@ -270,7 +272,44 @@ async function mayGiveSeatIn(
     columns: { systemSlug: true, settings: true, archivedAt: true },
   });
   if (!space || isSystemWorkspace(space) || space.archivedAt) return false;
-  return isSpaceManageRole(await getWorkspaceRole(byUserId, workspaceId));
+  return (
+    isSpaceManageRole(await getWorkspaceRole(byUserId, workspaceId)) &&
+    (await holdsEditorIn(workspaceId, byUserId))
+  );
+}
+
+/** The seat given is an editor's: only where the key's owner holds as much. */
+async function holdsEditorIn(
+  workspaceId: string,
+  byUserId: string
+): Promise<boolean> {
+  return (
+    (await stillWithin(
+      byUserId,
+      { kind: "space", workspaceId },
+      { seatRole: "editor" }
+    )) === true
+  );
+}
+
+/** Strategy "all": every space the key's owner is in and may seat an editor in. */
+async function everySeatSpace(byUserId: string): Promise<string[]> {
+  const rows = await db
+    .select({
+      id: workspaces.id,
+      systemSlug: workspaces.systemSlug,
+      settings: workspaces.settings,
+    })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+    .where(
+      and(eq(workspaceMembers.userId, byUserId), isNull(workspaces.archivedAt))
+    );
+  const spaces: string[] = [];
+  for (const space of rows)
+    if (!isSystemWorkspace(space) && (await holdsEditorIn(space.id, byUserId)))
+      spaces.push(space.id);
+  return spaces;
 }
 
 async function provisionMapping(
@@ -304,6 +343,18 @@ async function provisionMapping(
       (await mayGiveSeatIn(opts.seatWorkspaceId, opts.parentOwnerUserId))
         ? opts.seatWorkspaceId
         : null;
+    const strategy = getWorkspaceStrategy();
+    let spaces = seatSpace ? [seatSpace] : [];
+    if (strategy === "all")
+      try {
+        spaces = await everySeatSpace(opts.parentOwnerUserId);
+      } catch (err) {
+        spaces = [];
+        logger.warn(
+          { err, newUserId, parentKeyId, strategy },
+          "external-user-mapping: the spaces to seat in could not be read; no seat is given (non-fatal)"
+        );
+      }
     const seatedIn: string[] = [];
     const result = await db.transaction(async (tx) => {
       // 1. Create the Synap user.
@@ -320,35 +371,8 @@ async function provisionMapping(
 
       // 2. Its seat, as `getWorkspaceStrategy()` says. Best-effort — failures
       //    here don't block the mapping.
-      const strategy = getWorkspaceStrategy();
       if (strategy !== "none") {
         try {
-          const spaces =
-            strategy === "all"
-              ? (
-                  await tx
-                    .select({
-                      id: workspaces.id,
-                      systemSlug: workspaces.systemSlug,
-                      settings: workspaces.settings,
-                    })
-                    .from(workspaceMembers)
-                    .innerJoin(
-                      workspaces,
-                      eq(workspaces.id, workspaceMembers.workspaceId)
-                    )
-                    .where(
-                      and(
-                        eq(workspaceMembers.userId, opts.parentOwnerUserId),
-                        isNull(workspaces.archivedAt)
-                      )
-                    )
-                )
-                  .filter((space) => !isSystemWorkspace(space))
-                  .map((space) => space.id)
-              : seatSpace
-                ? [seatSpace]
-                : [];
           for (const workspaceId of spaces) {
             await tx.insert(workspaceMembers).values({
               id: randomUUID(),

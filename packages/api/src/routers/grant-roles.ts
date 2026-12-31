@@ -25,6 +25,9 @@
  *  - `create` / `update` of a team role: a pod admin, never wider than their
  *    own role at the pod; a default row too, within its member role, Owner
  *    never;
+ *  - any edit that makes a role wider (`update`, `setActs`) changes every
+ *    seat that holds it: the editor must
+ *    manage each of those places (`assertMayWidenHeld`);
  *  - `setActs`: a team role's answers (a default row's too; never Owner's);
  *  - `give`: a team role on a person's seat in a space, a project or the pod,
  *    by whoever manages that place, never wider than their own role there;
@@ -83,9 +86,12 @@ import {
 } from "../services/hidden-fields-reindex.js";
 import {
   asTrpcError,
+  assertMayWidenHeld,
   assertNotWider,
   assertPersonActs,
   giveTeamRole,
+  widthOf,
+  type RoleWidth,
 } from "../services/team-roles.js";
 
 /**
@@ -333,18 +339,16 @@ export const grantRolesRouter = router({
       if (!current) throw new TRPCError({ code: "NOT_FOUND" });
       if (current.forPeople) {
         assertTeamRoleShape(input);
-        await assertNotWider(
-          ctx.userId,
-          { kind: "pod" },
-          {
-            permissions: input.grant.permissions,
-            // A default row keeps its base (it is its member role).
-            base: current.systemKey
-              ? (current.base as MemberRole)
-              : teamRoleBase(input.grant.permissions),
-            acts: input.acts ?? current.acts ?? {},
-          }
-        );
+        const after: RoleWidth = {
+          permissions: input.grant.permissions,
+          // A default row keeps its base (it is its member role).
+          base: current.systemKey
+            ? (current.base as MemberRole)
+            : teamRoleBase(input.grant.permissions),
+          acts: input.acts ?? current.acts ?? {},
+        };
+        await assertNotWider(ctx.userId, { kind: "pod" }, after);
+        await assertMayWidenHeld(ctx.userId, current, after);
       }
       const { expiresInDays, ...grant } = input.grant;
       // Read BEFORE the write: afterwards every holder differs from the role.
@@ -398,6 +402,10 @@ export const grantRolesRouter = router({
           systemKey: current.systemKey,
         }
       );
+      await assertMayWidenHeld(ctx.userId, current, {
+        ...widthOf(current),
+        acts: input.acts,
+      });
       const row = await door(() => repo().setActs(input.id, input.acts));
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
       await repo().markEditedByPerson(input.id);
