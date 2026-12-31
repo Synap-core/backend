@@ -1043,9 +1043,9 @@ async function placedSeatsOf(
  *    and in every space where the person holds no seat of their own;
  *  - a project seat → its role's permissions in that project.
  * A system row reads `*` at its place (the floor decides there, as before).
- * Scopes are OR'd (`keyGrantReadClause`), so a project role reaches what is
- * in its project beside what the space role reads; a project role that NARROWS
- * inside a wider space role is a later step (plan step 8).
+ * How the scopes combine is the read clause's (`personKeyReadClause`, api
+ * `access/grant-read.ts`): the nearest place answers for a row, as it does for
+ * a write on it (`teamRoleWriteRefusal`).
  *
  * Read once at a request's entry door; a read that fails THROWS.
  */
@@ -1163,6 +1163,9 @@ export async function personGrantOf(
     personId,
     grant: { scopes, clientId: null },
     podPermissions,
+    ownedSpaceIds: spaceSeats
+      .filter((s) => s.role === "owner")
+      .map((s) => s.placeId!),
   };
 }
 

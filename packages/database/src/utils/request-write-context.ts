@@ -493,6 +493,8 @@ export interface PersonGrant {
   readonly personId: string;
   readonly grant: KeyGrant;
   readonly podPermissions: readonly string[];
+  /** The spaces they own: no role limits them on what sits there. */
+  readonly ownedSpaceIds?: readonly string[];
 }
 
 /**

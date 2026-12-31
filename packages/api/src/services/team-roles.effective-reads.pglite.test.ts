@@ -5,6 +5,8 @@
  *  - For each pair of roles: where the check says "no wider than the giver's",
  *    every row the new role reads, the giver reads, through the REAL read
  *    clause (`personGrantReadClause` under `personGrantOf`), table by table.
+ *  - A role limits reads at the place it is given: a role that names no record
+ *    in one space takes nothing from the limit of another.
  *  - A guest seat answers only for somebody no other seat reaches there.
  *
  * Asked: the clause itself, below which the floors decide who reads a space.
@@ -189,6 +191,19 @@ describe("a role no wider than the giver's reads no row the giver does not", () 
     // Neither answer is the only one.
     expect(within).toBeGreaterThan(LISTS.length);
     expect(refused).toBeGreaterThan(LISTS.length);
+  });
+});
+
+describe("a role limits reads at its own place", () => {
+  it("a role naming no record in one space leaves the other space's limit", async () => {
+    const me = await person();
+    await seat(S, me, await role(["entity.task.read"]));
+    await seat(S2, me, await role(["document.read"]));
+    const seen = await reads(me);
+    expect(seen.has(`entities:${rows.taskS}`)).toBe(true);
+    expect(seen.has(`entities:${rows.dealS}`)).toBe(false);
+    // Where nothing names records, nothing limits them.
+    expect(seen.has(`entities:${rows.dealS2}`)).toBe(true);
   });
 });
 

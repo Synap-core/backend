@@ -78,6 +78,18 @@ const RECORDS_ONLY: PersonGrant = {
   },
   podPermissions: ["entity.engagement.read"],
 };
+/** The same role in one space, a default role everywhere else (`personGrantOf`). */
+const RECORDS_IN_ONE_SPACE: PersonGrant = {
+  personId: PERSON,
+  grant: {
+    scopes: [
+      { permissions: ["*"], workspaceIds: [NO_SPACE_ID] },
+      ...RECORDS_ONLY.grant.scopes!,
+    ],
+    clientId: null,
+  },
+  podPermissions: ["*"],
+};
 
 const tables = () => registeredTables();
 /**
@@ -122,26 +134,32 @@ describe("person grant read coverage", () => {
     expectNoneFound(lifted, "scoped tables follow the key alone");
   });
 
-  it("a role that names records only adds no clause to a table of another subject", () => {
-    const narrowed = placed()
-      .filter(
-        (t) =>
-          GRANT_READ_SPECS.get(t)!.subject !== "entity" &&
-          runWithPersonGrant(PERSON, RECORDS_ONLY, () =>
-            grantReadPredicate(t, PERSON)
-          ) !== undefined
-      )
-      .map(name)
-      .sort();
-    // The record-following reads keep their own clause: a record's events,
-    // and a record's body document, read as the record does.
-    const follow = ["documents", "events"];
-    expect(follow.every((t) => narrowed.includes(t))).toBe(true);
-    expectNoneFound(
-      narrowed.filter((t) => !follow.includes(t)),
-      "other tables carry a clause"
-    );
-  });
+  it.each([
+    ["everywhere", RECORDS_ONLY],
+    ["in one space, a default role elsewhere", RECORDS_IN_ONE_SPACE],
+  ])(
+    "a role that names records only adds no clause to a table of another subject (%s)",
+    (_where, person) => {
+      const narrowed = tables()
+        .filter(
+          (t) =>
+            GRANT_READ_SPECS.get(t)!.subject !== "entity" &&
+            runWithPersonGrant(PERSON, person, () =>
+              grantReadPredicate(t, PERSON)
+            ) !== undefined
+        )
+        .map(name)
+        .sort();
+      // The record-following reads keep their own clause: a record's events,
+      // and a record's body document, read as the record does.
+      const follow = ["documents", "events"];
+      expect(follow.every((t) => narrowed.includes(t))).toBe(true);
+      expectNoneFound(
+        narrowed.filter((t) => !follow.includes(t)),
+        "other tables carry a clause"
+      );
+    }
+  );
 
   it("only system roles (no person grant): no clause on any table", () => {
     const narrowed = tables()
