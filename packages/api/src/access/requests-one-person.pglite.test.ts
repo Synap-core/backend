@@ -568,7 +568,22 @@ describe("moving a request on somebody's own account to another space", () => {
   );
 
   it("she moves it only to a space she may file in", async () => {
-    for (const file of Object.values(filed)) {
+    // An ordinary request she made, too.
+    const ordinary = async () => {
+      const id = await request(false);
+      await q(
+        `update proposals set proposal_type = 'create', data = $2::jsonb where id = $1`,
+        [
+          id,
+          JSON.stringify({
+            ...JSON.parse(newNote("Plan", null)),
+            sourceId: ANA,
+          }),
+        ]
+      );
+      return id;
+    };
+    for (const file of [filed.message, filed.record, ordinary]) {
       const id = await file();
       await q(`update proposals set session_id = null where id = $1`, [id]);
       const before = await spaceOf(id);

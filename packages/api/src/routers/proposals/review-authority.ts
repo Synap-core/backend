@@ -1220,15 +1220,9 @@ export async function assertCanRetargetProposalDestination(args: {
         "Not authorized to move this proposal into the destination workspace",
     });
   }
-  // Its own person decides a personal request wherever it is, which says
-  // nothing of the destination: they move it only where they may file one.
-  if (
-    personalOwnerOf({
-      ...proposal,
-      workspaceId: destWorkspaceId,
-    }) === userId &&
-    !(await isPodAdmin(userId))
-  ) {
+  // Deciding a request because it is one's own says nothing of the
+  // destination: it moves only where its mover may file one.
+  if (!(await isPodAdmin(userId))) {
     await assertWorkspaceWrite(db, userId, { workspaceId: destWorkspaceId });
   }
 }
