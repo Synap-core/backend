@@ -49,6 +49,17 @@ vi.mock("@synap/database", async (importOriginal) => {
     dispatchMessageEvent: async () => undefined,
   };
 });
+const role = vi.hoisted(() => ({ denial: null as string | null }));
+vi.mock("../utils/team-role-write-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  teamRoleWriteDenial: async (
+    _personId: string,
+    write: { subjectType: string; action: string }
+  ) =>
+    role.denial && write.subjectType === "track" && write.action === "update"
+      ? role.denial
+      : null,
+}));
 vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: async () => ({ granted: true }),
@@ -206,5 +217,23 @@ describe("tracks.setLead", () => {
       cause: { reasonCode: "GRANT_DOOR_UNSUPPORTED" },
     });
     expect(await leadOf(g)).toBeNull();
+  });
+
+  it("asks the person's team role, which may name goals: refused in its words, nothing held", async () => {
+    const g = await goal();
+    const s = await session();
+    role.denial = "Your role does not let you change goals.";
+    try {
+      expect(await as().setLead({ id: g, sessionId: s, lead: true })).toEqual({
+        status: "refused",
+        error: "Your role does not let you change goals.",
+      });
+      expect(await leadOf(g)).toBeNull();
+    } finally {
+      role.denial = null;
+    }
+    expect(
+      await as().setLead({ id: g, sessionId: s, lead: true })
+    ).toMatchObject({ status: "held" });
   });
 });

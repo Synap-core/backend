@@ -24,6 +24,7 @@ import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { isObjectRoomType } from "../../utils/channel-visibility.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { teamRoleWriteDenial } from "../../utils/team-role-write-check.js";
 import {
   assertObjectReadable,
   ensureObjectChannelFor,
@@ -220,6 +221,14 @@ export async function setSessionHold(p: {
       data: { id: p.holds.id },
     });
     if (denial) return refused(denial);
+    // The person's team role names what it lets them change, a goal included.
+    const roleDenial = await teamRoleWriteDenial(p.userId, {
+      subjectType: p.holds.type,
+      action: "update",
+      workspaceId,
+      data: { id: p.holds.id },
+    });
+    if (roleDenial) return refused(roleDenial);
     // Said before a proposal is filed for something that cannot apply.
     const existing = await findObjectChannel(p.holds);
     const live = existing ? await conversationHolder(db, existing.id) : null;
