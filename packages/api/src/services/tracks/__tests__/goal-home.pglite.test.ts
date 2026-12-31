@@ -678,6 +678,89 @@ describe("a person who may only ask", () => {
     ).toHaveLength(1);
   });
 
+  it("a reopening that changes what runs by itself takes its person's own yes", async () => {
+    const synap = await project("Checked");
+    const paid = (trackId: string, threshold = 2) => ({
+      key: "paid",
+      statement: "Invoices are paid",
+      check: {
+        kind: "capability",
+        capability: "measure.check",
+        params: {
+          op: "lifecycle.board",
+          params: { profileSlug: "invoice", column: "paid", trackId },
+          threshold,
+          comparator: "gte",
+        },
+      },
+    });
+    const clear = (statement = "It is clear.") => ({
+      key: "clear",
+      statement,
+      check: { kind: "human" },
+    });
+    const ask = async (
+      name: string,
+      asked: (old: string) => Record<string, unknown>
+    ) => {
+      const old = randomUUID();
+      await q(
+        `insert into project_tracks (id, project_id, user_id, name, status, criteria) values ($1,$2,$3,$4,'archived',$5::jsonb)`,
+        [old, synap, U, name, JSON.stringify([paid(old), clear()])]
+      );
+      await q(
+        `insert into track_participants (id, track_id, principal_kind, principal_id, role, decided_by) values ($1,$2,'person',$3,'judge',$4)`,
+        [randomUUID(), old, X, U]
+      );
+      return stored(M, {
+        id: randomUUID(),
+        projectId: synap,
+        name,
+        replacesTrackId: old,
+        ...asked(old),
+      });
+    };
+    const opened = async (name: string) =>
+      (await goalsIn(synap)).filter((g) => g.name === name).length === 2;
+
+    // As they were, or only what a person answers reworded: the judge's yes.
+    await approve(
+      X,
+      await ask("As it was", (o) => ({ criteria: [paid(o), clear()] }))
+    );
+    expect(await opened("As it was")).toBe(true);
+    await approve(
+      X,
+      await ask("Reworded", (o) => ({
+        criteria: [paid(o), clear("It is plain.")],
+      }))
+    );
+    expect(await opened("Reworded")).toBe(true);
+
+    for (const [name, asked] of [
+      ["Changed", (o: string) => ({ criteria: [paid(o, 1), clear()] })],
+      [
+        "Added",
+        (o: string) => ({
+          criteria: [paid(o), clear(), { ...paid(o), key: "again" }],
+        }),
+      ],
+      ["Taken off", () => ({})],
+      [
+        "Looped",
+        (o: string) => ({ criteria: [paid(o), clear()], loop: { on: true } }),
+      ],
+    ] as const) {
+      const request = await ask(name, asked);
+      await expect(approve(X, request), name).rejects.toThrow(
+        "Only its person can approve new automatic checks."
+      );
+      expect(await opened(name), name).toBe(false);
+      await approve(U, request);
+      expect(await opened(name), name).toBe(true);
+    }
+  });
+
   it("somebody who cannot open the project, or a space the home uses: nothing, whoever says yes", async () => {
     const synap = await project("Outside");
     await start(synap, "Pricing", {}, caller(U, true));
