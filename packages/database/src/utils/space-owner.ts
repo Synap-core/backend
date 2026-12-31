@@ -12,10 +12,19 @@
  * and by `removeFromPod` for the spaces that name the person without seating
  * them.
  */
-import { and, asc, eq, ne, sql, type AnyColumn, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  ne,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from "drizzle-orm";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { users } from "../schema/users.js";
-import { personOfOwner } from "./owner-person.js";
+import { membershipHolderIds, personOfOwner } from "./owner-person.js";
 import { seatRoleWrite } from "./seat-role-write.js";
 
 /**
@@ -35,6 +44,14 @@ export function namedOwnerStandsWhere(): SQL {
  */
 export function ownsSpaceWhere(userId: string | AnyColumn): SQL {
   return and(eq(workspaces.ownerId, userId), namedOwnerStandsWhere())!;
+}
+
+/** {@link ownsSpaceWhere}, an agent standing for the persons it acts for. */
+export function personOwnsSpaceWhere(userId: string | AnyColumn): SQL {
+  return and(
+    inArray(workspaces.ownerId, membershipHolderIds(userId)),
+    namedOwnerStandsWhere()
+  )!;
 }
 
 /** The space's named owner, while the name counts; else null. */
