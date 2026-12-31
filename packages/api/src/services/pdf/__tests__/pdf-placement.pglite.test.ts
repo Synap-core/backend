@@ -27,6 +27,9 @@
  *  - a person who only READS the document's space is refused
  *    (`PDF_RESULT_NOT_KEPT`) before the engine converts anything, and the
  *    Export menu's read (`pdfOfDocumentKeep`) says so before any run;
+ *  - a person who reads released versions only: a document never released is
+ *    refused before anything is sent (and by the Export menu's read), and a
+ *    released one prints its release;
  *  - the engine off returns `PDF_ENGINE_OFF` and writes nothing;
  *  - the `.md` the engine receives has no `:::synap` directive: embeds are
  *    their prose, section fences are gone, a code fence keeps its text;
@@ -141,7 +144,12 @@ const OWNER = randomUUID();
 const MEMBER = randomUUID(); // an editor of TEAM, never the owner of the sources
 const STRANGER = randomUUID(); // owns a private document OWNER cannot read
 const VIEWER = randomUUID(); // reads TEAM, may not add to it
+// Reads PROJECT's shared documents, as released; has a seat in ELSEWHERE, so a
+// PDF they make is theirs to keep.
+const GUEST = randomUUID();
+const ELSEWHERE = randomUUID();
 const AGENT = randomUUID();
+const PROJECT = randomUUID();
 const TEAM = randomUUID();
 const ENGINE = "http://stirling.test:8080";
 const PDF = Buffer.from("%PDF-1.7\nprinted\n%%EOF");
@@ -321,6 +329,19 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner'),($4,$2,$5,'editor'),($6,$2,$7,'viewer')`,
     [randomUUID(), TEAM, OWNER, randomUUID(), MEMBER, randomUUID(), VIEWER]
+  );
+  await q(`insert into users (id, email) values ($1,'guest@x.test')`, [GUEST]);
+  await q(
+    `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest')`,
+    [randomUUID(), PROJECT, GUEST]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, workspace_type, settings) values ($1,'Elsewhere',$2,'personal','{}'::jsonb)`,
+    [ELSEWHERE, GUEST]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), ELSEWHERE, GUEST]
   );
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
@@ -543,6 +564,61 @@ describe("pdf.from_document: who runs it and what it sends", () => {
     expect(await pdfOfDocumentKeep(MEMBER, team.documentId)).toBe("ok");
     expect(await pdfOfDocumentKeep(OWNER, mine.documentId)).toBe("ok");
     expect(engine.fetch).not.toHaveBeenCalled();
+  });
+
+  describe("a person who reads released versions only", () => {
+    const shared = async (title: string, content: string) => {
+      const src = await documentWithEntity({
+        title,
+        content,
+        workspaceId: null,
+      });
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'visible_to')`,
+        [randomUUID(), OWNER, src.entityId, PROJECT]
+      );
+      return src;
+    };
+    const print = (documentId: string, userId: string) =>
+      runPdfFromDocument(
+        { documentId },
+        ctx({ userId, workspaceId: null }),
+        { caller },
+        { fetch: engine.fetch }
+      );
+
+    it("never released: refused, nothing is sent and nothing is written; the Export menu's read says so too", async () => {
+      const src = await shared("Unreleased", "WORKING DRAFT");
+      const before = await counts();
+      const err = await refusalOf(print(src.documentId, GUEST));
+      expect(engine.converts).toEqual([]);
+      expect(err.code).toBe("DOCUMENT_NOT_READABLE");
+      expect(err.errorClass).toBe("permission");
+      expect(await counts()).toEqual(before);
+      expect(
+        (await refusalOf(pdfOfDocumentKeep(GUEST, src.documentId))).code
+      ).toBe("DOCUMENT_NOT_READABLE");
+      // The owner of the same document still prints it.
+      await print(src.documentId, OWNER);
+      expect(engine.converts[0]!.body).toContain("WORKING DRAFT");
+    });
+
+    it("released: the release is printed, never the newer draft", async () => {
+      const src = await shared("Released", "NEWER DRAFT");
+      const release = randomUUID();
+      await q(
+        `insert into document_versions (id, document_id, version, content, size, author, author_id, kind, release_number, released_by, released_at)
+         values ($1,$2,2,'AGREED TEXT',11,'user',$3,'release',1,$3,now())`,
+        [release, src.documentId, OWNER]
+      );
+      await q(`update documents set released_version_id = $2 where id = $1`, [
+        src.documentId,
+        release,
+      ]);
+      await print(src.documentId, GUEST);
+      expect(engine.converts[0]!.body).toContain("AGREED TEXT");
+      expect(engine.converts[0]!.body).not.toContain("NEWER DRAFT");
+    });
   });
 
   it("the Export menu's read never says ok for a trashed document (the run would refuse it)", async () => {

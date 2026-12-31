@@ -18,6 +18,8 @@
  *  - a built-in cell type alone: reads and lint `unavailable`, never `ok`
  *    with nothing in it;
  *  - render is always `unavailable` (no browser on the pod);
+ *  - a reader of released versions only: the release is what is checked, and
+ *    a page never released is a 404 (rules out "the check reads the draft");
  *  - another person's page: 404; a markdown document: 400 (not a page);
  *  - a key bound to one space: a page of another space its person reads is
  *    a 403 (rules out "inspect floors on the person only"), and a cell's
@@ -450,6 +452,62 @@ describe("GET /surfaces/inspect", () => {
     expect(body.reads.status).toBe("unavailable");
     expect(body.tokens.status).toBe("unavailable");
     expect(body.a11y.status).toBe("unavailable");
+  });
+
+  it("a reader of released versions only: the release is checked, never the draft; none is a 404", async () => {
+    const guest = randomUUID();
+    const project = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [guest, `${guest}@x.test`]
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest')`,
+      [randomUUID(), project, guest]
+    );
+    const share = async (draft: string) => {
+      const id = randomUUID();
+      const entity = randomUUID();
+      h.bodies.set(`k/${id}`, draft);
+      await q(
+        `insert into documents (id, user_id, workspace_id, title, type, storage_url, storage_key, size, mime_type, metadata)
+         values ($1,$2,$3,'Shared','html','',$4,$5,'text/html','{}'::jsonb)`,
+        [id, A, WA, `k/${id}`, Buffer.byteLength(draft)]
+      );
+      await q(
+        `insert into entities (id, user_id, workspace_id, title, document_id) values ($1,$2,$3,'e',$4)`,
+        [entity, A, WA, id]
+      );
+      await q(
+        `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, state)
+         values ($1,$2,$3,$4,$5,'visible_to','active')`,
+        [randomUUID(), A, WA, entity, project]
+      );
+      return id;
+    };
+    const draft = '<p style="color:#ff0000">draft</p>';
+    const never = await share(draft);
+    const released = await share(draft);
+    const release = randomUUID();
+    await q(
+      `insert into document_versions (id, document_id, version, content, mime_type, size, author, author_id, kind, release_number, released_by, released_at)
+       values ($1,$2,1,'<p style="color:#00ff00">agreed</p>','text/html',35,'user',$3,'release',1,$3,now())`,
+      [release, released, A]
+    );
+    await q(`update documents set released_version_id = $2 where id = $1`, [
+      released,
+      release,
+    ]);
+
+    expect((await inspect({ kind: "document", id: never }, guest)).status).toBe(
+      404
+    );
+    const found = async (user: typeof A) =>
+      (
+        await inspect({ kind: "document", id: released }, user)
+      ).body.tokens.findings.map((f: { found: string }) => f.found);
+    expect(await found(guest)).toEqual(["#00ff00"]);
+    expect(await found(A)).toEqual(["#ff0000"]);
   });
 
   it("another person's page is a 404; a markdown document is a 400; no id is a 400", async () => {

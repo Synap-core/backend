@@ -79,6 +79,7 @@ import {
   messagingAccounts,
   profiles,
   users,
+  liveRelationWhere,
   personOfOwner,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
@@ -1401,7 +1402,7 @@ const graphRelationsHandler: BuiltinVerbHandler = async (params, ctx) => {
     metadata: unknown;
     createdAt: Date;
   }>(relations, {
-    where: and(...conditions),
+    where: and(...conditions, liveRelationWhere()),
     columns: {
       id: true,
       sourceEntityId: true,

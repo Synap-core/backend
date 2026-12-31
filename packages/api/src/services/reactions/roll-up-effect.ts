@@ -40,6 +40,7 @@ import {
   isNull,
   relations,
   resolveStatusMoveTarget,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   findLifecycleOption,
@@ -102,6 +103,7 @@ async function parentsOf(
     .where(
       and(
         eq(relations.type, via.relation),
+        liveRelationWhere(),
         eq(childCol, childId),
         eq(entities.profileId, parentProfile),
         isNull(entities.deletedAt),

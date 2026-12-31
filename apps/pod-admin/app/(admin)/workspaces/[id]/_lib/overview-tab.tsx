@@ -11,6 +11,7 @@ import { SectionCard } from "../../../components/section-card";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { formatRelative, formatTimestamp } from "../../../../../lib/format";
 import { ApprovalSettings } from "./approval-settings";
+import { OpenToPod } from "./open-to-pod";
 
 interface Workspace {
   id: string;
@@ -112,6 +113,8 @@ export function OverviewTab({ ws }: { ws: Workspace }) {
           </p>
         )}
       </SectionCard>
+
+      <OpenToPod ws={ws} />
 
       <ApprovalSettings ws={ws} />
     </div>

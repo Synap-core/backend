@@ -632,6 +632,7 @@ declare const CommentDoorAnchorSchema: z.ZodDiscriminatedUnion<[
 				}, z.core.$strict>
 			], "source">;
 			route: z.ZodString;
+			screenshot: z.ZodOptional<z.ZodString>;
 			selection: z.ZodOptional<z.ZodObject<{
 				text: z.ZodString;
 			}, z.core.$strict>>;
@@ -39071,6 +39072,8 @@ export interface AdminSpaceSettings {
 	identity?: unknown;
 	/** The pod's own space is not offered for an invitation. */
 	systemSlug?: unknown;
+	/** Who may read it: "members", or open to the pod ("pod_visible"). */
+	workspaceVisibility?: unknown;
 }
 export interface AdminSpaceLinkedProject {
 	id: string;
@@ -57620,6 +57623,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							tag: string;
 						};
 						route: string;
+						screenshot?: string | undefined;
 						selection?: {
 							text: string;
 						} | undefined;
@@ -59256,6 +59260,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		madePages: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
+				names?: boolean | undefined;
 			};
 			meta: object;
 			output: {
@@ -78828,6 +78833,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						title: string | null;
 						type: string;
 					}>;
+					effect?: {
+						applied: "none";
+						reason: string;
+					};
 					error?: string;
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
@@ -78935,6 +78944,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						title: string | null;
 						type: string;
 					}>;
+					effect?: {
+						applied: "none";
+						reason: string;
+					};
 					error?: string;
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
@@ -80330,7 +80343,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: RendererPackChoices;
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
+			input: {
+				workspaceId?: string | null | undefined;
+			} | undefined;
 			meta: object;
 			output: RendererStatus;
 		}>;
@@ -88489,6 +88504,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: McpServerConfig[];
 		}>;
+		inviteAccountStatus: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				token: string;
+			};
+			meta: object;
+			output: {
+				hasAccount: boolean | null;
+			};
+		}>;
 		isPodMember: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -89024,6 +89048,22 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				status: "unchanged";
 			} | {
+				status: "updated";
+			};
+		}>;
+		setPodVisibility: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				open: boolean;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
 				status: "updated";
 			};
 		}>;

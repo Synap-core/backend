@@ -970,6 +970,10 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         // An unverified fact no verified copy settled in time: the person is
         // asked once. Unfilled, the Wait stays waiting (never an act).
         registerWaitEffect("ask_about_fact", api.askAboutFactWaitEffect);
+        // ... and the requests filed before the pod could ask GitHub itself.
+        registerWaitCoveragePass("unverified_fact", (now) =>
+          api.coverPendingAsks(now)
+        );
         // A record's declared date owes `entity.date_reached`; the
         // `date_reached` pass gives each date within a day its Wait.
         registerWaitEffect("record_date", api.dateReachedWaitEffect);

@@ -99,7 +99,7 @@ export function LocalPackBanner() {
     // the acts.
     <div
       role={alert ? "alert" : "status"}
-      className="fixed inset-x-2 bottom-24 z-50 mx-auto flex w-fit max-w-2xl flex-col gap-1 rounded-large border border-divider bg-content1 px-3 py-1 text-small"
+      className="fixed inset-x-2 bottom-24 z-50 mx-auto flex w-fit max-w-[min(42rem,calc(100vw-1rem))] flex-col gap-1 rounded-large border border-divider bg-content1 px-3 py-1 text-small"
       data-local-pack-state={state}
     >
       <div className="flex min-w-0 items-center gap-3">

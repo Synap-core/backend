@@ -119,6 +119,8 @@ export interface PackagePlaybook {
   expectedOutputs?: Array<Record<string, unknown>>;
   /** Free-form → `playbooks.metadata` (never a `marketSource` link). */
   metadata?: Record<string, unknown>;
+  /** Its own page: `cell:<slug>:<key>` of one of this package's `cells[]`. */
+  page?: string;
 }
 
 // ─── Loop seeding ──────────────────────────────────────────────────────────

@@ -713,6 +713,7 @@ export {
 // @synap/jobs slot the matcher, a playbook start and a find step compile with.
 export { recordClauseWhere } from "./utils/record-clause-where.js";
 export { askAboutFactWaitEffect } from "./services/dev-loop/ask-after-wait.js";
+export { coverPendingAsks } from "./services/dev-loop/cover-pending-asks.js";
 export {
   coverDateReachedWaits,
   dateReachedWaitEffect,

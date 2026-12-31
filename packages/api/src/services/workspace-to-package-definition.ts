@@ -73,6 +73,8 @@ import type { StoredBentoBlock } from "@synap-core/types";
 import { readLegacyBlock } from "@synap-core/types/blocks";
 import { AccessContext } from "../access/context.js";
 import { detachMarketSource } from "./capabilities/market-source.js";
+import { readPlaybookPages } from "./playbooks/playbook-page.js";
+import { packageCellTypeKey } from "./cells/install-cell-from-definition.js";
 import { readScopeHome } from "./surfaces/scope-home.js";
 import { startPageDefinitionOfHome } from "./workspace-start-page.js";
 
@@ -589,18 +591,25 @@ export async function workspaceToPackageDefinition(opts: {
   // executable `native` renderer any more; see `NATIVE_RENDERER_REJECTED`).
   // Only `isActive` rows are emitted — a soft-deleted Card should not be
   // resurrected by a re-export.
+  //
+  // One exception: a cell a playbook opens on. A cell an AI made here
+  // (`synap_create_cell`) is stored under `category: "installed"` too, so the
+  // category alone would leave a playbook's page behind. For those the
+  // `cell:` prefix decides: only a package install writes it.
+  const pageOf = await readPlaybookPages(playbookRows.map((p) => p.id));
+  const pageCells = new Set(pageOf.values());
   const cellRows = await db
     .select()
     .from(widgetDefinitionsTable)
     .where(
       and(
         eq(widgetDefinitionsTable.workspaceId, workspaceId),
-        eq(widgetDefinitionsTable.isActive, true),
-        ne(widgetDefinitionsTable.category, "installed")
+        eq(widgetDefinitionsTable.isActive, true)
       )
     );
   const emittedCells: PackageCellDef[] = [];
   for (const c of cellRows) {
+    if (c.category === "installed" && !pageCells.has(c.typeKey)) continue;
     if (c.typeKey.startsWith("cell:")) continue; // belt-and-suspenders — see above
     if (!c.rendererSource) continue; // nothing to emit as `code` (required)
     // A `builtin` row's "renderer" is HOST code keyed by name — there is nothing
@@ -661,6 +670,15 @@ export async function workspaceToPackageDefinition(opts: {
     emittedCells.push(cell);
   }
   if (emittedCells.length > 0) def.cells = emittedCells;
+
+  // A playbook's own page, when the cell it opens on travels too: a cell of
+  // another package stays that package's, and so does the page.
+  const travels = new Set(emittedCells.map((c) => c.key));
+  playbookRows.forEach((p, i) => {
+    const page = pageOf.get(p.id);
+    if (page && travels.has(page))
+      def.playbooks![i]!.page = packageCellTypeKey(meta.slug!, page);
+  });
 
   // ── Workspace layout ────────────────────────────────────────────────────
   // The start page is the space's HOME (the surface attached in its `detail`
@@ -766,7 +784,8 @@ export function playbookRowToPackagePlaybook(
     (g) => podLocalGuidanceProblem(g) === null
   );
   // Likewise the one record a playbook is dedicated to.
-  let subjectProfile = p.subjectProfile;
+  // None is left out: the install door refuses a null.
+  let subjectProfile = p.subjectProfile ?? undefined;
   if (subjectProfile && typeof subjectProfile === "object") {
     const { entityId: _record, ...portable } = subjectProfile as Record<
       string,
