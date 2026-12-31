@@ -110,10 +110,10 @@ const search = {
 
 const resolveAs = (user: string) =>
   runWithPersonGrantOf(user, () =>
-    // The punctuation differs from the stored title: only the index matches.
+    // The spacing differs from the stored title: only the index matches.
     makeGraphResolver(search, { userId: user, workspaceId: W })(
       "deal",
-      "Acme Inc."
+      "Acme  Inc"
     )
   );
 
