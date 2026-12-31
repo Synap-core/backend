@@ -44,6 +44,7 @@ import { filingRefusalOf } from "../../../services/proposals/can-apply.js";
 import { getRequestGrant } from "@synap/database";
 import { isFencedGrant } from "../../../access/grant-door-fence.js";
 import { fencedProposalVerdict } from "../../../access/fenced-proposal.js";
+import { proposalTargetSpace } from "../../../access/proposal-target-space.js";
 import {
   createDevApprovalProposal,
   DEV_APPROVAL_SCHEMAS,
@@ -581,7 +582,7 @@ export function registerProposalsRoutes(app: HubHono): void {
     tags: ["Proposals"],
     summary: "Create a proposal",
     description:
-      "Creates a pending proposal on behalf of an agent. Returns the new proposal id with status `pending`.",
+      "Creates a pending proposal on behalf of an agent. Returns the new proposal id with status `pending`. It is filed in the space its target is kept in, returned as `workspaceId`; the `workspaceId` sent places only a target that does not exist yet.",
     request: {
       body: CreateProposalRequestSchema,
     },
@@ -592,6 +593,10 @@ export function registerProposalsRoutes(app: HubHono): void {
       },
       400: { description: "Missing required fields", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
+      404: {
+        description: "The target does not exist, or the caller may not read it",
+        schema: ErrorSchema,
+      },
       500: { description: "Internal error", schema: ErrorSchema },
     },
   });
@@ -1580,6 +1585,34 @@ export function registerProposalsRoutes(app: HubHono): void {
       workspaceId = verdict.workspaceId;
     }
     try {
+      // A request is filed where its target is kept, whatever space the body
+      // names. (A key limited to spaces was placed by its verdict above.)
+      if (!isFencedGrant(grant)) {
+        const place = await proposalTargetSpace({
+          targetType: body.targetType,
+          targetId: body.targetId,
+          action: inferProposalAction(body.proposalType),
+          data: body.data,
+          workspaceId,
+          userId: c.get("userId") as string,
+        });
+        if (!place.ok) {
+          return c.json({ error: place.error, code: place.code }, place.status);
+        }
+        // A key bound to one space files nothing outside it.
+        const bound = c.get("keyWorkspaceId");
+        if (bound && place.workspaceId !== bound) {
+          return c.json(
+            {
+              error:
+                "This key does not reach the space this target is kept in.",
+              code: "PROPOSAL_TARGET_OUTSIDE_KEY",
+            },
+            403
+          );
+        }
+        workspaceId = place.workspaceId;
+      }
       const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
       // TWO principals, never one. `userId` is the HUMAN the proposal is filed
       // for — the recipient of the `proposal.created` notification and the
@@ -1627,7 +1660,11 @@ export function registerProposalsRoutes(app: HubHono): void {
               ...(body.summary ? { summary: body.summary } : {}),
             },
       });
-      return c.json({ id: proposal.id, status: "pending" });
+      return c.json({
+        id: proposal.id,
+        status: "pending",
+        workspaceId: proposal.workspaceId ?? null,
+      });
     } catch (err) {
       // A proposal its approval would refuse (the one filing check): the
       // caller's error, answered with its sentence and code, not a failure.

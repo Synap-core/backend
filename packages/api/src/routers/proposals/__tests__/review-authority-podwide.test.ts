@@ -73,6 +73,8 @@ const podWide = (data: Record<string, unknown>, agentUserId?: string) => ({
   targetType: "entity",
   targetId: null,
   sessionId: null,
+  subjectUserId: null,
+  createdBy: null,
   projectId: null,
   ...(agentUserId ? { agentUserId } : {}),
 });
@@ -162,6 +164,8 @@ describe("workspace-scoped review is unchanged (same ladder as approve)", () => 
           targetType: "entity",
           targetId: null,
           sessionId: null,
+          subjectUserId: null,
+          createdBy: null,
           projectId: null,
         },
         userId: STRANGER,
@@ -182,6 +186,8 @@ describe("workspace-scoped review is unchanged (same ladder as approve)", () => 
           targetType: "entity",
           targetId: null,
           sessionId: null,
+          subjectUserId: null,
+          createdBy: null,
           projectId: null,
         },
         userId: STRANGER,
@@ -199,6 +205,8 @@ describe("a pod admin decides a member's SPACE proposal (G1, single-proposal pat
     targetType: "entity",
     targetId: null,
     sessionId: null,
+    subjectUserId: null,
+    createdBy: null,
     projectId: null,
   };
 

@@ -1360,6 +1360,9 @@ export async function mergeProposalRevision(
               // The install rung reads it (finding 15f4851e): without it the
               // revise bar of an install was the owner rung's.
               proposalType: existing.proposalType,
+              // Whose it is: its own person revises it.
+              subjectUserId: existing.subjectUserId,
+              createdBy: existing.createdBy,
             },
             roster: params.roster ?? false,
             userId: params.actorId,

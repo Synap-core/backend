@@ -6,8 +6,11 @@
  * where the proposal originated (`threadId`, else its source message's
  * channel) when that is another one, so agents waiting there for approval can
  * continue their work. One line per channel. The standing Pod care session's
- * room gets none: there the proposal's card is the record. A message sent
- * from a person's own account gets none anywhere: its person's notice says it.
+ * room gets none: there the proposal's card is the record.
+ *
+ * A personal request (`personal-proposal-targets.ts`, @synap/database) is its
+ * person's alone, whatever its type: its line goes only to a room nobody
+ * else reads.
  */
 
 import type PgBoss from "pg-boss";
@@ -20,8 +23,14 @@ import {
   MessageRole,
   MessageAuthorType,
   MessageCategory,
+  and,
   eq,
+  inArray,
+  users,
+  personalRequestDataSql,
+  personalRequestOwner,
 } from "@synap/database";
+import { listChannelAudienceUserIds } from "@synap/database/channel-visibility";
 import { EventNames } from "@synap-core/types/events";
 import { deterministicUuidV5 } from "../utils/deterministic-uuid.js";
 import { createLogger } from "@synap-core/core";
@@ -74,11 +83,23 @@ export function proposalReviewedLine(kind: string, status: string): string {
   return `${kind} ${status.replace(/_/g, " ")}. You may continue your work.`;
 }
 
-/** Does this request send a message from a person's own account? */
-export function sendsFromAPersonsAccount(p: {
-  proposalType: string | null | undefined;
-}): boolean {
-  return p.proposalType === "messaging.external.send";
+/** Is `userId` the only one who reads this channel? Their own agents read as them. */
+async function readByOnly(channelId: string, userId: string): Promise<boolean> {
+  const readers = await listChannelAudienceUserIds(db, channelId);
+  if (!readers.includes(userId)) return false;
+  const others = readers.filter((id) => id !== userId);
+  if (others.length === 0) return true;
+  const own = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        inArray(users.id, others),
+        eq(users.userType, "agent"),
+        eq(users.createdByUserId, userId)
+      )
+    );
+  return own.length === others.length;
 }
 
 /** Fire-and-forget realtime emit via the bridge (as `proactive-post`). */
@@ -121,6 +142,9 @@ export async function handleProposalReviewedNotify(
         targetId: proposals.targetId,
         proposalType: proposals.proposalType,
         sessionId: proposals.sessionId,
+        subjectUserId: proposals.subjectUserId,
+        workspaceId: proposals.workspaceId,
+        data: personalRequestDataSql(),
       })
       .from(proposals)
       .where(eq(proposals.id, proposalId))
@@ -130,10 +154,6 @@ export async function handleProposalReviewedNotify(
       logger.warn({ proposalId }, "Proposal not found — skipping notify");
       return;
     }
-
-    // A message sent from a person's own account is between them and their
-    // notice: no room carries a line about it.
-    if (sendsFromAPersonsAccount(proposal)) return;
 
     // The origin channel: threadId IS the channelId, fall back to sourceMessageId lookup
     let originId: string | null = proposal.threadId ?? null;
@@ -165,9 +185,16 @@ export async function handleProposalReviewedNotify(
       else roomId = session?.channelId ?? null;
     }
 
-    const channelIds = [...new Set([originId, roomId])].filter(
+    const candidateIds = [...new Set([originId, roomId])].filter(
       (id): id is string => !!id && id !== podCareRoomId
     );
+
+    const owner = personalRequestOwner(proposal);
+    const channelIds: string[] = [];
+    for (const id of candidateIds) {
+      if (owner === undefined || (owner && (await readByOnly(id, owner))))
+        channelIds.push(id);
+    }
 
     if (channelIds.length === 0) {
       logger.info(

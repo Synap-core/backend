@@ -106,6 +106,16 @@ describe("the purge rung: a member's delete-for-good request is an admin's to de
     }
   });
 
+  it("one's own record: its person refuses the request, a pod admin among them approves it", () => {
+    const proposal = { workspaceId: null, data: {} };
+    const own = facts({ personalOwner: VIEWER });
+    expect(decide(UPDATE, proposal, own)).toBe(true);
+    expect(decide(PURGE, proposal, own)).toBe(false);
+    expect(decide(PURGE, proposal, own, "reject")).toBe(true);
+    const admin = facts({ personalOwner: VIEWER, viewerIsPodAdmin: true });
+    expect(decide(PURGE, proposal, admin)).toBe(true);
+  });
+
   it("recognises a purge and nothing else; the requirement it names is admin", () => {
     expect(proposalPurgesRecord(PURGE)).toBe(true);
     expect(proposalPurgesRecord(UPDATE)).toBe(false);

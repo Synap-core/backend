@@ -90,6 +90,8 @@ const devApprovalProposal = {
   targetType: "entity",
   targetId: null,
   sessionId: null,
+  subjectUserId: null,
+  createdBy: null,
   proposalType: "deploy_approval",
 };
 
@@ -194,6 +196,8 @@ describe("(3) NO LOCKOUT — the floor never denies a legitimate human", () => {
         targetType: "entity",
         targetId: null,
         sessionId: null,
+        subjectUserId: null,
+        createdBy: null,
         proposalType: "create",
       },
       userId: HUMAN,
@@ -355,6 +359,8 @@ describe("(5) REVERT is a decision — the same floor as approve", () => {
         targetType: "entity",
         targetId: null,
         sessionId: null,
+        subjectUserId: null,
+        createdBy: null,
         proposalType: "create",
       },
       userId: HUMAN,

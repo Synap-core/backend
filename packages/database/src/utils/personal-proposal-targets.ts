@@ -431,6 +431,19 @@ export function personalRequestHasNoPersonSql(): SQL {
  */
 export function personalRequestVisibleWhere(userId: string): SQL {
   return sql`(
+    ${personalRequestReadableWhere(userId)}
+    OR (${podAdminWhere(userId)} AND ${personalRequestHasNoPersonSql()})
+  )`;
+}
+
+/**
+ * SQL: the `proposals` rows whose WORDS `userId` may read as far as this rule
+ * goes: every row that is not personal, and their own personal ones, with no
+ * exception. For a reader that shows what a request says or did. Never NULL.
+ */
+export function personalRequestReadableWhere(userId: string): SQL {
+  // The viewer and their agents, read once as a set.
+  return sql`(
     NOT ${personalRequestSql()}
     OR coalesce(${personalRequestNamedOwnerSql()} IN (
       SELECT ${userId}::text
@@ -438,7 +451,6 @@ export function personalRequestVisibleWhere(userId: string): SQL {
       SELECT u.id FROM users u
       WHERE u.user_type = 'agent' AND u.created_by_user_id = ${userId}
     ), false)
-    OR (${podAdminWhere(userId)} AND ${personalRequestHasNoPersonSql()})
   )`;
 }
 

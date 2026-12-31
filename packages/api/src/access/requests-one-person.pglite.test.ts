@@ -5,7 +5,9 @@
  *
  * Real, on PGlite: the status door and its lines, the event floor, the
  * reaction log, the hold check, a room's frame check, a pod count, a source's
- * status.
+ * status, a conversation's proposed messages, a session's room, what an agent
+ * is shown of a request, the revision door, the settling of a request's
+ * person with the bell rows it moves. Captured: the queue.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -26,6 +28,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+const queued = vi.hoisted(() => [] as Array<{ queue: string; job: object }>);
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({
+    send: async (queue: string, job: object) => {
+      queued.push({ queue, job });
+      return "job";
+    },
+  }),
+}));
+
 import * as database from "@synap/database";
 import {
   and,
@@ -45,6 +58,12 @@ import { requestsNotShown } from "../services/event-sync/sync-phase.js";
 import { MEASURE_CHECK_VERB } from "../services/capabilities/measure-check.js";
 import { readOpenWithoutWait } from "../services/health/metrics/work/open-without-wait.js";
 import { countGoalReactionEffect } from "../services/reactions/count-goal-effect.js";
+import { listProposedMessages } from "../services/channels/person-channels.js";
+import { readSessionRoom } from "../services/focus-sessions/session-room-read.js";
+import { reviseProposal } from "../services/proposals/proposals-service.js";
+import { writePodSettingsKey } from "../services/media-copy/backfill-media-copy.js";
+import { settlePersonalRequests } from "../services/proposals/settle-personal-requests.js";
+import { renderProposalForPrompt } from "../routers/proposals/render-for-prompt.js";
 import { judgeRoomRead } from "../services/surfaces/frame-room-grant.js";
 import { eventVisibleWhere } from "./event-visibility.js";
 
@@ -206,33 +225,63 @@ describe("a request that is decided", () => {
     expect(await listed(BEN)).toEqual([`proposal:${plain}`]);
   });
 
-  it("asks nothing of the goal its session works for", async () => {
-    const [track, session] = [randomUUID(), randomUUID()];
-    await q(
-      `insert into project_tracks (id, name, status, criteria) values ($1,'Goal','active',$2::jsonb)`,
-      [
-        track,
-        JSON.stringify([
-          {
-            key: "sent",
-            statement: "Sent",
-            check: {
-              kind: "capability",
-              capability: MEASURE_CHECK_VERB,
-              params: {
-                op: "x",
-                params: { trackId: track, profileSlug: "note" },
+  it("a line that names its subject otherwise than the request is still its person's", async () => {
+    for (const personal of [true, false]) {
+      const [event, correlation] = [randomUUID(), randomUUID()];
+      const id = await request(personal);
+      await q(
+        `update proposals set requested_event_id = $2, correlation_id = $3 where id = $1`,
+        [id, event, correlation]
+      );
+      await q(
+        `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp, correlation_id)
+         values ($1,'entity_facet.create.requested',$2,'entity_facet','{}'::jsonb,$3,$4,'api',now(),$5)`,
+        [event, randomUUID(), ANA, SPACE, correlation]
+      );
+      expect(await reads(ANA, event)).toBe(true);
+      expect(await reads(BEN, event)).toBe(!personal);
+    }
+  });
+
+  it("asks nothing of the goal its session works for when others read it", async () => {
+    const goal = async (space: string | null) => {
+      const [track, session, project] = [
+        randomUUID(),
+        randomUUID(),
+        randomUUID(),
+      ];
+      await q(
+        `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,$3,'Project','active')`,
+        [project, ANA, space]
+      );
+      await q(
+        `insert into project_tracks (id, name, status, project_id, criteria) values ($1,'Goal','active',$3,$2::jsonb)`,
+        [
+          track,
+          JSON.stringify([
+            {
+              key: "sent",
+              statement: "Sent",
+              check: {
+                kind: "capability",
+                capability: MEASURE_CHECK_VERB,
+                params: {
+                  op: "x",
+                  params: { trackId: track, profileSlug: "note" },
+                },
               },
             },
-          },
-        ]),
-      ]
-    );
-    await q(
-      `insert into focus_sessions (id, user_id, goal, status, track_id) values ($1,$2,'Work','active',$3)`,
-      [session, BEN, track]
-    );
-    const planned = async (personal: boolean) => {
+          ]),
+          project,
+        ]
+      );
+      await q(
+        `insert into focus_sessions (id, user_id, goal, status, track_id) values ($1,$2,'Work','active',$3)`,
+        [session, BEN, track]
+      );
+      return session;
+    };
+    const planned = async (personal: boolean, session: string) => {
       const id = await request(personal);
       await q(`update proposals set session_id = $2 where id = $1`, [
         id,
@@ -245,8 +294,11 @@ describe("a request that is decided", () => {
         )
       ).length;
     };
-    expect(await planned(false)).toBe(1);
-    expect(await planned(true)).toBe(0);
+    const [shared, hers] = [await goal(SPACE), await goal(null)];
+    expect(await planned(false, shared)).toBe(1);
+    expect(await planned(true, shared)).toBe(0);
+    // A goal only Ana reads moves on her own request too.
+    expect(await planned(true, hers)).toBe(1);
   });
 });
 
@@ -312,5 +364,246 @@ describe("what is counted and shown to others", () => {
     expect(await hidden(ANA)).toEqual([]);
     expect(await hidden(BEN)).toEqual([own]);
     expect(await hidden(null)).toEqual([own]);
+  });
+});
+
+describe("a request nobody is left to decide", () => {
+  const [ADMIN, LONE_AGENT, CHAT] = [randomUUID(), randomUUID(), randomUUID()];
+  const SECRET = "The flat in Bacalan";
+
+  beforeAll(async () => {
+    const podAdmin = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1,$2,'human'), ($3,$4,'agent')`,
+      [ADMIN, `${ADMIN}@test.test`, LONE_AGENT, `${LONE_AGENT}@test.test`]
+    );
+    await q(
+      `insert into workspaces (id, owner_id, name, system_slug) values ($1,$2,'Pod admin','pod-admin')`,
+      [podAdmin, ADMIN]
+    );
+    for (const space of [podAdmin, SPACE])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+        [randomUUID(), space, ADMIN]
+      );
+    await q(
+      `insert into channels (id, user_id, workspace_id, title) values ($1,$2,$3,'Chat')`,
+      [CHAT, ADMIN, SPACE]
+    );
+  });
+
+  /** A session of the admin's whose room is a channel of theirs. */
+  const sessionWithRoom = async () => {
+    const [session, room] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into channels (id, user_id, workspace_id, title, context_object_type, context_object_id) values ($1,$2,$3,'Room','focus_session',$4)`,
+      [room, ADMIN, SPACE, session]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, channel_id) values ($1,$2,$3,'Work','active',$4)`,
+      [session, ADMIN, SPACE, room]
+    );
+    return { session, room };
+  };
+
+  /** A message to send, or a plan, of `person`'s own, or nobody's (null). */
+  const file = async (
+    type: "messaging.external.send" | "capture.graph",
+    person: string | null,
+    session: string
+  ) => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id)
+       values ($1,$2,'entity',$3,$4,$5::jsonb,'pending',$6,$6,$7)`,
+      [
+        id,
+        SPACE,
+        randomUUID(),
+        type,
+        JSON.stringify({
+          channelId: CHAT,
+          body: SECRET,
+          title: SECRET,
+          summary: SECRET,
+          reasoning: SECRET,
+          operations:
+            type === "capture.graph"
+              ? [
+                  {
+                    op: "create_entity",
+                    ref: "a",
+                    title: SECRET,
+                    profileSlug: "note",
+                    targetWorkspaceId: SPACE,
+                  },
+                ]
+              : undefined,
+          actsWithAccountOf: person,
+        }),
+        person ?? LONE_AGENT,
+        session,
+      ]
+    );
+    return id;
+  };
+
+  it("a pod admin finds that it exists and none of its words, in a conversation, a room or an agent's reading", async () => {
+    const { session, room } = await sessionWithRoom();
+    const shown = async (id: string) => ({
+      conversation: JSON.stringify(
+        await listProposedMessages({ userId: ADMIN, channelId: CHAT })
+      ),
+      room: JSON.stringify(
+        await readSessionRoom({ userId: ADMIN, roster: true }, room)
+      ),
+      agent: JSON.stringify(
+        await renderProposalForPrompt(id, { readerUserId: ADMIN })
+      ),
+    });
+    const nobodys = {
+      message: await file("messaging.external.send", LONE_AGENT, session),
+      plan: await file("capture.graph", LONE_AGENT, session),
+    };
+    for (const id of Object.values(nobodys)) {
+      const seen = await shown(id);
+      for (const [door, text] of Object.entries(seen))
+        expect(text, door).not.toContain(SECRET);
+      expect(seen.room).toContain(id);
+    }
+    expect((await shown(nobodys.message)).conversation).toContain(
+      nobodys.message
+    );
+    // The admin's own message, and a plan that is the space's, read in full.
+    const own = await shown(
+      await file("messaging.external.send", ADMIN, session)
+    );
+    expect(own.conversation).toContain(SECRET);
+    expect(own.room).toContain(SECRET);
+    expect(own.agent).toContain(SECRET);
+    const plan = await shown(await file("capture.graph", null, session));
+    expect(plan.room).toContain(SECRET);
+    expect(plan.agent).toContain(SECRET);
+  });
+
+  it("a line that tells of it is not the pod admin's to read", async () => {
+    const { session } = await sessionWithRoom();
+    const line = async (person: string | null) => {
+      const event = randomUUID();
+      await q(
+        `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
+         values ($1,'x.completed',$2,'proposal','{}'::jsonb,$3,$4,'api',now())`,
+        [event, await file("capture.graph", person, session), ANA, SPACE]
+      );
+      return (
+        await db
+          .select({ id: events.id })
+          .from(events)
+          .where(
+            and(
+              eq(events.id, event),
+              eventVisibleWhere({ userId: ADMIN, roster: true })
+            )
+          )
+      ).length;
+    };
+    expect(await line(LONE_AGENT)).toBe(0);
+    expect(await line(ADMIN)).toBe(1);
+    expect(await line(null)).toBe(1);
+  });
+});
+
+describe("a request whose reading is not written yet", () => {
+  const RECORD = randomUUID();
+  beforeAll(async () => {
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'note','Ana alone','{}'::jsonb)`,
+      [RECORD, ANA]
+    );
+  });
+  /** Ana's agentless ask about her private record, with no person stamped. */
+  const unread = async (space: string | null) => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id)
+       values ($1,$2,'entity',$3,'update',$4::jsonb,'pending',$5,$5,$6)`,
+      [
+        id,
+        space,
+        RECORD,
+        JSON.stringify({
+          changeType: "update",
+          data: { id: RECORD, title: "Renamed" },
+        }),
+        ANA,
+        SESSION,
+      ]
+    );
+    return id;
+  };
+
+  it("is revised by its own person, and is not there for anybody else", async () => {
+    const id = await unread(null);
+    const revise = (actorId: string) =>
+      reviseProposal({ proposalId: id, summary: "In short", actorId });
+    await expect(revise(BEN)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(revise(ANA)).resolves.toBeNull();
+    const [row] = await db
+      .select({ data: proposals.data })
+      .from(proposals)
+      .where(eq(proposals.id, id));
+    expect(row!.data).toMatchObject({ summary: "In short" });
+  });
+
+  it("once written, its bell rows leave everybody else, and the cards of all of them are drawn again", async () => {
+    await writePodSettingsKey("needsYouProjection", true);
+    const id = await unread(SPACE);
+    for (const person of [ANA, BEN])
+      await q(
+        `insert into notifications (id, user_id, workspace_id, type, title, body, source_type, source_id, status) values ($1,$2,$3,'proposal.created','To decide','','proposal',$4,'unread')`,
+        [randomUUID(), person, SPACE, id]
+      );
+    queued.length = 0;
+    await settlePersonalRequests();
+    const { rows } = (await q(
+      `select user_id, status from notifications where source_id = $1`,
+      [id]
+    )) as { rows: Array<{ user_id: string; status: string }> };
+    expect(Object.fromEntries(rows.map((r) => [r.user_id, r.status]))).toEqual({
+      [ANA]: "unread",
+      [BEN]: "actioned",
+    });
+    const cards = JSON.stringify(
+      queued.filter((s) => s.queue.includes("needs-you")).map((s) => s.job)
+    );
+    for (const who of [ANA, BEN, SESSION]) expect(cards).toContain(who);
+  });
+});
+
+describe("a pod whose only admin is the person", () => {
+  it("counts their own requests, and nobody else's", async () => {
+    const count = async () =>
+      Number((await readOpenWithoutWait({} as never)).value);
+    await q(`update workspaces set system_slug = null`);
+    await q(
+      `delete from workspace_members where workspace_id in (select id from workspaces where name = 'Pod admin')`
+    );
+    const home = randomUUID();
+    await q(
+      `insert into workspaces (id, owner_id, name, system_slug) values ($1,$2,'Pod admin','pod-admin')`,
+      [home, ANA]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), home, ANA]
+    );
+    const before = await count();
+    const own = await request(true);
+    expect(await count()).toBe(before + 1);
+    await q(
+      `update proposals set subject_user_id = $2, created_by = $2 where id = $1`,
+      [own, BEN]
+    );
+    expect(await count()).toBe(before);
   });
 });

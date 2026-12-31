@@ -20,8 +20,10 @@ import {
   inArray,
   drizzleSql,
   not,
+  personalRequestReadableWhere,
   personalRequestSql,
 } from "@synap/database";
+import { podAdminRolesOf } from "../../../../utils/workspace-role.js";
 import { GATE_PROPOSAL_TYPES } from "@synap-core/types/proposals/fate";
 import { WAIT_COVERAGE, type OpenThingKind } from "@synap-core/types/waits";
 import {
@@ -90,6 +92,9 @@ export function shapeOpenWithoutWait(input: {
 export async function readOpenWithoutWait(
   _ctx: MetricContext
 ): Promise<MetricValue> {
+  // Pod admins read this: a personal request is its person's alone, so it is
+  // counted only on a pod whose one admin is that person.
+  const admins = [...(await podAdminRolesOf()).keys()];
   const open = await db
     .select({
       id: proposals.id,
@@ -99,8 +104,14 @@ export async function readOpenWithoutWait(
       data: drizzleSql<unknown>`jsonb_build_object('verbId', ${proposals.data} -> 'verbId')`,
     })
     .from(proposals)
-    // Pod admins read this: a personal request is its person's alone.
-    .where(and(eq(proposals.status, "pending"), not(personalRequestSql())));
+    .where(
+      and(
+        eq(proposals.status, "pending"),
+        admins.length === 1
+          ? personalRequestReadableWhere(admins[0]!)
+          : not(personalRequestSql())
+      )
+    );
   const ids = open.map((p) => p.id);
   const rows = ids.length
     ? await db

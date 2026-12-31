@@ -448,7 +448,7 @@ export async function channelsEverybodyReads(
   channelIds: readonly string[],
   where: { workspaceId: string | null; knownReader: string }
 ): Promise<Set<string>> {
-  const others = (await peopleOf(database, where.workspaceId)).filter(
+  const others = (await peopleReadingSpace(database, where.workspaceId)).filter(
     (id) => id !== where.knownReader
   );
   const ids = [...new Set(channelIds)];
@@ -461,8 +461,11 @@ export async function channelsEverybodyReads(
   return read;
 }
 
-/** The people who read what is written in a space, or in none. */
-async function peopleOf(
+/**
+ * The people who read what is written in a space, or in none: "everybody", as
+ * {@link channelsEverybodyReads} means it. Agents are not counted.
+ */
+export async function peopleReadingSpace(
   database: SelectDb,
   workspaceId: string | null
 ): Promise<string[]> {

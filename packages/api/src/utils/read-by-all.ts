@@ -34,6 +34,7 @@ import {
   sessionReadableWhere,
   sessionReportReadableWhere,
 } from "../access/session-visibility.js";
+import { peopleReadingSpace } from "@synap/database/channel-visibility";
 import { listChannelAudienceUserIds } from "./channel-visibility.js";
 import { loadReadableDocumentTitles } from "./document-edit-access.js";
 import { documentReadableWhere } from "./object-room-floors.js";
@@ -153,6 +154,22 @@ export async function readersAmong(
     }
   }
   return out;
+}
+
+/**
+ * May anybody but `person` read this thing now? Every other person of the pod
+ * is asked, guests included ({@link readersAmong}). False when it is not there.
+ */
+export async function readBySomebodyElse(
+  kind: keyof typeof TABLES,
+  id: string,
+  person: string
+): Promise<boolean> {
+  const others = (await peopleReadingSpace(db, null)).filter(
+    (other) => other !== person
+  );
+  if (others.length === 0) return false;
+  return ((await readersAmong(kind, [id], others)).get(id)?.size ?? 0) > 0;
 }
 
 /** A body follows its record, a canvas its view, a report its session. */

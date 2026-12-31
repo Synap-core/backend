@@ -60,7 +60,7 @@ import {
   proposals,
 } from "@synap/database/schema";
 import {
-  personalRequestVisibleWhere,
+  personalRequestReadableWhere,
   reactionRequestVisibleWhere,
   REACTION_LOG_SUBJECT_TYPE,
   uuidFromTextSql,
@@ -188,14 +188,16 @@ function eventProjectLinkFloor(userId: string): SQL {
  * payload, what its approval sent) or tells of one (its subject is the
  * request, or what a rule did when it moved, `reactionRequestVisibleWhere`)
  * is read by the request's person alone when
- * the request is one person's (`personalRequestVisibleWhere`), whenever the
- * line was written. A reviewer's correction (`ai_correction`) holds their
+ * the request is one person's (`personalRequestReadableWhere`: a line says
+ * what a request is, so no exception), whenever the line was written. A
+ * request names the line it was filed with (`requested_event_id`), whatever
+ * the two call their subject. A reviewer's correction (`ai_correction`) holds their
  * words and names the request only as `data.correlationId` (the request's
  * correlation id, or its own id). Every other event passes on its own columns,
  * with no probe.
  */
 function eventPersonalRequestFloor(userId: string): SQL {
-  const another = not(personalRequestVisibleWhere(userId));
+  const another = not(personalRequestReadableWhere(userId));
   const hidden = (...link: SQL[]) =>
     exists(
       qb
@@ -235,6 +237,11 @@ function eventPersonalRequestFloor(userId: string): SQL {
         hidden(
           sql`${events.subjectType} = ${AI_CORRECTION}`,
           eq(proposals.id, correction)
+        ),
+        hidden(
+          // On the correlation index; the id says it is this very line.
+          eq(proposals.correlationId, events.correlationId),
+          eq(proposals.requestedEventId, events.id)
         ),
         hidden(
           eq(proposals.correlationId, events.correlationId),

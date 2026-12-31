@@ -7,6 +7,8 @@
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { is } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -83,13 +85,8 @@ const lines = async (proposalId: string) =>
   ).rows;
 
 beforeAll(async () => {
-  for (const table of [
-    schema.proposals,
-    schema.messages,
-    schema.focusSessions,
-  ]) {
-    await h.client!.exec(pgliteTableDdl(table));
-  }
+  for (const table of Object.values(schema))
+    if (is(table, PgTable)) await h.client!.exec(pgliteTableDdl(table));
   await h.client!.query(
     `insert into focus_sessions (id, user_id, goal, status, channel_id) values ($1, 'user-owner', 'Ship', 'active', $2)`,
     [SESSION, ROOM]
@@ -207,5 +204,87 @@ describe("the proposal decision line", () => {
     await notify(id, "approved");
     expect(await lines(id)).toEqual([]);
     expect(emit).not.toHaveBeenCalled();
+  });
+});
+
+describe("a personal request's decision line", () => {
+  const [ANA, BEN, AGENT] = ["user-ana", "user-ben", "agent-of-ana"];
+  const room = async (members: string[]) => {
+    const id = randomUUID();
+    await h.client!.query(
+      `insert into channels (id, user_id, channel_type) values ($1, $2, 'thread')`,
+      [id, ANA]
+    );
+    for (const member of members)
+      await h.client!.query(
+        `insert into channel_members (channel_id, member_id, member_kind) values ($1, $2, 'human')`,
+        [id, member]
+      );
+    return id;
+  };
+  /** Ana's, by its target, its type or the account it uses; or nobody's own. */
+  const REQUESTS = {
+    message: ["messaging", "messaging.external.send", {}],
+    "provider action": ["capability", "provider.action", {}],
+    run: ["capability", "capability.run", { actsWithAccountOf: ANA }],
+    record: ["entity", "update", { actsWithAccountOf: ANA }],
+    ordinary: ["entity", "update", { actsWithAccountOf: null }],
+  } as const;
+  const request = async (threadId: string, kind: keyof typeof REQUESTS) => {
+    const id = randomUUID();
+    const [target, type, data] = REQUESTS[kind];
+    await h.client!.query(
+      `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, thread_id)
+       values ($1, $2, 'target', $3, $4::jsonb, 'approved', $5, $5, $6)`,
+      [id, target, type, JSON.stringify(data), ANA, threadId]
+    );
+    return id;
+  };
+  const said = async (channelId: string) =>
+    (
+      await h.client!.query<{ content: string; metadata: unknown }>(
+        `select content, metadata from messages where channel_id = $1`,
+        [channelId]
+      )
+    ).rows;
+
+  beforeAll(async () => {
+    for (const [id, type, by] of [
+      [ANA, "human", null],
+      [BEN, "human", null],
+      [AGENT, "agent", ANA],
+    ])
+      await h.client!.query(
+        `insert into users (id, email, user_type, created_by_user_id) values ($1, $2, $3, $4)`,
+        [id, `${id}@test.test`, type, by]
+      );
+  });
+
+  it.each(["message", "provider action", "run", "record"] as const)(
+    "a %s: in no room somebody else reads, and in the person's own",
+    async (kind) => {
+      const shared = await room([BEN]);
+      await notify(await request(shared, kind), "approved");
+      expect(await said(shared)).toEqual([]);
+      expect(emit).not.toHaveBeenCalled();
+
+      const own = await room([AGENT]);
+      const id = await request(own, kind);
+      await notify(id, "approved");
+      expect(await said(own)).toEqual([
+        {
+          content: expect.stringMatching(/ approved\. You may continue/),
+          metadata: {
+            proposalDecision: { proposalId: id, outcome: "approved" },
+          },
+        },
+      ]);
+    }
+  );
+
+  it("an ordinary one is said in the room others read", async () => {
+    const shared = await room([BEN]);
+    await notify(await request(shared, "ordinary"), "approved");
+    expect(await said(shared)).toHaveLength(1);
   });
 });

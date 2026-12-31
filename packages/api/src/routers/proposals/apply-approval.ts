@@ -886,6 +886,9 @@ async function requestAsShown<
       data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), '{${drizzleSql.raw(ACTS_WITH_ACCOUNT_OF_KEY)}}', 'null'::jsonb, true)`,
     })
     .where(eq(proposals.id, proposal.id));
+  const { requestChangedPerson } =
+    await import("../../services/proposals/request-changed-person.js");
+  await requestChangedPerson(proposal.id, proposal.subjectUserId);
   const stamped = {
     ...proposal,
     data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: null },

@@ -46,6 +46,8 @@ import {
   isFullAccessGrant,
   not,
   or,
+  personalRequestDataSql,
+  personalRequestOwner,
   podAdminWhere,
   proposals,
   users,
@@ -338,6 +340,11 @@ async function namedIdRows(proposalIds: readonly string[]) {
       targetId: proposals.targetId,
       proposalType: proposals.proposalType,
       data: namedIdsSql(),
+      // Whose it is (`personal-proposal-targets.ts`, @synap/database).
+      workspaceId: proposals.workspaceId,
+      subjectUserId: proposals.subjectUserId,
+      createdBy: proposals.createdBy,
+      reading: personalRequestDataSql(),
       // As `operationsOf`: a set has at least one operation.
       hasOperations: drizzleSql<boolean>`coalesce(jsonb_typeof(${proposals.data} -> 'operations') = 'array'
         and jsonb_array_length(case when jsonb_typeof(${proposals.data} -> 'operations') = 'array' then ${proposals.data} -> 'operations' else '[]'::jsonb end) > 0, false)`,
@@ -355,12 +362,15 @@ const EMPTIED = {
   nameData: {},
   operations: null,
   summary: null,
+  revisionHistory: null,
 } as const;
 
 /**
  * Request rows with the words left out that the reader may not be told: all of
  * them for a request about a record they may not read, only that record's for
- * one that points at it. For a list that shows a name or a one-line summary,
+ * one that points at it. All of them too for one person's own request
+ * (`personalRequestOwner`) read by anybody else, whoever may see that it
+ * exists. For a list that shows a name or a one-line summary,
  * and for what an AI is given. The records are read from the stored request
  * by its id, so a row carries only what it shows.
  *
@@ -378,9 +388,15 @@ export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
       ? await recordGate(named, reader.userId)
       : await gateBy(named, readBySpaceWhere(reader.spaceId));
   const hidden = new Set([...withheld].map((r) => r.id));
+  for (const r of named) {
+    const owner = personalRequestOwner({ ...r, data: r.reading });
+    // A text everybody in a space reads holds nobody's own request.
+    const own = "userId" in reader && owner === reader.userId;
+    if (owner !== undefined && !own) hidden.add(r.id);
+  }
   const partlyHidden = new Map([...partly].map(([r, what]) => [r.id, what]));
   return rows.map((row) => {
-    const ids = partlyHidden.get(row.id);
+    const ids = hidden.has(row.id) ? undefined : partlyHidden.get(row.id);
     if (!ids && !hidden.has(row.id)) return row;
     const words = row as Partial<Record<keyof typeof EMPTIED, unknown>>;
     const shown = (key: keyof typeof EMPTIED): unknown => {
@@ -401,6 +417,8 @@ export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
         }
         case "summary":
           return POINTS_AT_HIDDEN;
+        case "revisionHistory":
+          return words.revisionHistory;
       }
     };
     return {

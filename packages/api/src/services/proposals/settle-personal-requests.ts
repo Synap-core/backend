@@ -48,6 +48,7 @@ import {
   type PersonalRequestRow,
 } from "@synap/database";
 import { personWhoseAccountRequestUses } from "./request-account.js";
+import { requestChangedPerson } from "./request-changed-person.js";
 
 const logger = createLogger({ module: "settle-personal-requests" });
 
@@ -108,6 +109,7 @@ export async function settleRunRequest<R extends RunRow>(row: R): Promise<R> {
     if (owner === undefined) return row;
     const person = owner === null ? null : await asPerson(owner);
     await writeAccountOf(row.id, person);
+    await requestChangedPerson(row.id, named);
     return { ...row, data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: person } };
   }
   // A personal request named for an agent is its person's.
@@ -121,6 +123,7 @@ export async function settleRunRequest<R extends RunRow>(row: R): Promise<R> {
       data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), ${`{${ACTS_WITH_ACCOUNT_OF_KEY}}`}::text[], ${JSON.stringify(person)}::jsonb, true)`,
     })
     .where(eq(proposals.id, row.id));
+  await requestChangedPerson(row.id, named);
   return { ...row, data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: person } };
 }
 
@@ -205,7 +208,11 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
   // existing, to refuse it (`personalRequestVisibleWhere`), and the
   // unanswered sweep ends what nobody decides.
   const agents = await db
-    .select({ id: proposals.id, person: users.createdByUserId })
+    .select({
+      id: proposals.id,
+      agent: users.id,
+      person: users.createdByUserId,
+    })
     .from(proposals)
     .innerJoin(
       users,
@@ -224,7 +231,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
     .orderBy(proposals.createdAt)
     .limit(PER_SWEEP);
   let handedToPerson = 0;
-  for (const { id, person } of agents) {
+  for (const { id, agent, person } of agents) {
     if (!person) continue;
     await db
       .update(proposals)
@@ -232,6 +239,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
         data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), ${`{${ACTS_WITH_ACCOUNT_OF_KEY}}`}::text[], ${JSON.stringify(person)}::jsonb, true)`,
       })
       .where(eq(proposals.id, id));
+    await requestChangedPerson(id, agent);
     handedToPerson++;
   }
   return { read, handedToPerson };

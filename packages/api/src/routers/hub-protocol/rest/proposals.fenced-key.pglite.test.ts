@@ -33,6 +33,8 @@ const h = vi.hoisted(() => ({
   db: null as unknown,
   getApiKeyStatus: vi.fn(),
   runResolvedSkill: vi.fn(),
+  /** File through the real proposal writer (its event line included). */
+  realWriter: false,
   /** A no-op event log (it appends over its own connection). Never thenable. */
   noopEvents: () =>
     new Proxy(
@@ -75,34 +77,69 @@ vi.mock("../../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => ({ id: globalThis.crypto.randomUUID() })),
 }));
 // The proposal ROW, in the columns the review reads; the door's verdict is real.
-vi.mock("../../../utils/event-backed-proposal.js", () => ({
-  createEventBackedProposal: async (input: {
+vi.mock("../../../utils/event-backed-proposal.js", async (importOriginal) => {
+  const real =
+    await importOriginal<
+      typeof import("../../../utils/event-backed-proposal.js")
+    >();
+  return {
+    createEventBackedProposal: async (input: {
+      userId: string;
+      workspaceId?: string | null;
+      targetType: string;
+      targetId: string;
+      proposalType: string;
+      data: Record<string, unknown>;
+      agentUserId?: string | null;
+      createdBy?: string | null;
+    }) => {
+      if (h.realWriter) return real.createEventBackedProposal(input as never);
+      const id = globalThis.crypto.randomUUID();
+      await h.client!.query(
+        `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, agent_user_id)
+       values ($1,$2,$3,$4,$5,($6::jsonb || '{"actsWithAccountOf":null}'::jsonb),'pending',$7,$8,$9)`,
+        [
+          id,
+          input.workspaceId ?? null,
+          input.targetType,
+          input.targetId,
+          input.proposalType,
+          JSON.stringify(input.data),
+          input.createdBy ?? input.userId,
+          input.userId,
+          input.agentUserId ?? null,
+        ]
+      );
+      return { proposal: { id, workspaceId: input.workspaceId ?? null } };
+    },
+  };
+});
+// With the real writer, only the row's insert is stood in for.
+vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  createPendingProposal: async (input: {
     userId: string;
-    workspaceId?: string | null;
+    workspaceId: string | null;
     targetType: string;
     targetId: string;
     proposalType: string;
-    data: Record<string, unknown>;
-    agentUserId?: string | null;
-    createdBy?: string | null;
+    data: object;
   }) => {
     const id = globalThis.crypto.randomUUID();
     await h.client!.query(
-      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id, agent_user_id)
-       values ($1,$2,$3,$4,$5,($6::jsonb || '{"actsWithAccountOf":null}'::jsonb),'pending',$7,$8,$9)`,
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, subject_user_id)
+       values ($1,$2,$3,$4,$5,($6::jsonb || '{"actsWithAccountOf":null}'::jsonb),'pending',$7,$7)`,
       [
         id,
-        input.workspaceId ?? null,
+        input.workspaceId,
         input.targetType,
         input.targetId,
         input.proposalType,
         JSON.stringify(input.data),
-        input.createdBy ?? input.userId,
         input.userId,
-        input.agentUserId ?? null,
       ]
     );
-    return { proposal: { id } };
+    return { id, workspaceId: input.workspaceId };
   },
 }));
 vi.mock(
@@ -143,6 +180,8 @@ import { registerProposalsRoutes } from "./proposals.js";
 import { registerCapabilityExecutors } from "../../proposals/executors/capability.js";
 import { proposalExecRegistry } from "../../proposals/execution-registry.js";
 import type { HubHono, HubVariables } from "./_shared.js";
+import { auditLog } from "../../../utils/audit-log.js";
+import { proposalUserFloor } from "../../proposals/scope-conditions.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -543,6 +582,168 @@ describe("unchanged for a key that is not limited to spaces", () => {
         expect(res.status, `${key}: ${JSON.stringify(out)}`).toBe(200);
         expect(out.status).toBe("pending");
       }
+    }
+  });
+});
+
+// ─── Every key: a request belongs to its target's own space ─────────────────
+
+describe("a request is filed in the space its target is kept in", () => {
+  const post = async (key: KeyName, body: Record<string, unknown>) => {
+    const res = await file(key, body);
+    return { status: res.status, body: await json(res) };
+  };
+  /** The requests a person who is only in CRM finds. */
+  const listedTo = async (userId: string) =>
+    (
+      await (h.db as typeof import("@synap/database").db)
+        .select({ id: schema.proposals.id })
+        .from(schema.proposals)
+        .where(proposalUserFloor(userId))
+    ).map((r) => r.id);
+
+  it("whatever space it names; the named space reads nothing of it, its event line included", async () => {
+    const reader = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      reader,
+      "reader@example.test",
+    ]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+      [randomUUID(), CRM, reader]
+    );
+    h.realWriter = true;
+    try {
+      vi.mocked(auditLog).mockClear();
+      const away = await post(
+        "full",
+        update(IN_BRAND, { title: "x" }, { workspaceId: CRM })
+      );
+      expect(away.status, JSON.stringify(away.body)).toBe(200);
+      expect(away.body.workspaceId).toBe(BRAND);
+      expect(
+        vi.mocked(auditLog).mock.calls.map(([line]) => line.workspaceId)
+      ).toEqual([BRAND]);
+      const here = await post(
+        "full",
+        update(IN_CRM, { title: "x" }, { workspaceId: CRM })
+      );
+      expect(here.body.workspaceId).toBe(CRM);
+      const seen = await listedTo(reader);
+      expect(seen).toContain(here.body.id);
+      expect(seen).not.toContain(away.body.id);
+    } finally {
+      h.realWriter = false;
+    }
+  });
+
+  it("a record in no space is filed in none; a new one, in the space named", async () => {
+    const inNone = await post(
+      "full",
+      update(POD_WIDE, { title: "x" }, { workspaceId: CRM })
+    );
+    expect(inNone.status).toBe(200);
+    expect(inNone.body.workspaceId).toBeNull();
+    const made = await post("full", {
+      targetType: "entity",
+      targetId: randomUUID(),
+      proposalType: "entity.create",
+      workspaceId: CRM,
+      data: { title: "x", profileSlug: "person" },
+    });
+    expect(made.status).toBe(200);
+    expect(made.body.workspaceId).toBe(CRM);
+  });
+
+  it("one the caller may not read is answered as one that is not there, and files nothing", async () => {
+    const [theirs, record] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Theirs',$2,'{}'::jsonb)`,
+      [theirs, TEAMMATE]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data) values ($1,$2,$3,$4,'person','e','{}'::jsonb,'{}'::jsonb)`,
+      [record, TEAMMATE, theirs, PERSON_KIND]
+    );
+    const before = await proposalCount();
+    for (const workspaceId of [CRM, theirs, null]) {
+      const ask = (id: string) =>
+        post("full", update(id, { title: "x" }, { workspaceId }));
+      const hidden = await ask(record);
+      expect(hidden.status).toBe(404);
+      expect(hidden).toEqual(await ask(randomUUID()));
+    }
+    // Named by the change instead of the target: the same.
+    expect(
+      (await post("full", update(IN_CRM, { data: { id: record } }))).status
+    ).toBe(404);
+    expect(await proposalCount()).toBe(before);
+  });
+
+  it("one that cannot be resolved is refused as such", async () => {
+    for (const body of [
+      update("not-an-id", { title: "x" }, { workspaceId: CRM }),
+      update(IN_CRM, { data: { id: IN_BRAND } }, { workspaceId: CRM }),
+    ]) {
+      const res = await post("full", body);
+      expect(res.status, JSON.stringify(res.body)).toBe(400);
+      expect(res.body.code).toBe("PROPOSAL_TARGET_UNRESOLVED");
+    }
+  });
+
+  it("a key bound to one space files nothing about a target outside it", async () => {
+    const boundTo = (workspaceId: string) =>
+      h.getApiKeyStatus.mockImplementation(async () => ({
+        status: "valid",
+        record: {
+          id: KEYS.full.id,
+          userId: AGENT,
+          linkedUserId: OWNER,
+          parentKeyId: null,
+          scope: ["hub-protocol.read", "hub-protocol.write"],
+          keyType: "hub_inbound",
+          workspaceId,
+          expiresAt: null,
+        },
+      }));
+    boundTo(CRM);
+    const before = await proposalCount();
+    for (const target of [IN_BRAND, POD_WIDE])
+      expect((await post("full", update(target))).status).toBe(403);
+    expect(await proposalCount()).toBe(before);
+    const own = await post("full", update(IN_CRM));
+    expect(own.status, JSON.stringify(own.body)).toBe(200);
+    expect(own.body.workspaceId).toBe(CRM);
+  });
+
+  it("a conversation, a document and a session are placed by their own row", async () => {
+    const [chat, doc, session] = [randomUUID(), randomUUID(), randomUUID()];
+    await q(
+      `insert into channels (id, user_id, workspace_id, title) values ($1,$2,$3,'c')`,
+      [chat, OWNER, BRAND]
+    );
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,$3,'d','markdown')`,
+      [doc, OWNER, BRAND]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status) values ($1,$2,$3,'g','active')`,
+      [session, OWNER, BRAND]
+    );
+    for (const [targetType, targetId, proposalType] of [
+      ["channel", chat, "channel.mcp.add"],
+      ["document", doc, "update"],
+      ["focus_session", session, "update"],
+    ]) {
+      const res = await post("full", {
+        targetType,
+        targetId,
+        proposalType,
+        workspaceId: CRM,
+        data: { note: "x" },
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.workspaceId, targetType).toBe(BRAND);
     }
   });
 });
