@@ -451,3 +451,136 @@ describe("closing report — the pod writes it, never the closing agent (finding
     expect(after.content).not.toContain("All done, trust me.");
   });
 });
+
+describe("closing report: what it names, for everybody who reads the session", () => {
+  const OTHER = "user-2";
+  const [SPACE, ROOM] = [randomUUID(), randomUUID()];
+  const JUDGE = "user-3";
+  const [OWN, SHARED] = [randomUUID(), randomUUID()];
+  const [OWN_RECORD, SPACE_RECORD] = [randomUUID(), randomUUID()];
+
+  async function reportOf(
+    seated: boolean,
+    /** In the space, for a goal somebody outside it judges. */
+    judgedFromOutside?: boolean
+  ): Promise<string> {
+    const id = await newSession({ criteria: CRITERIA });
+    if (judgedFromOutside !== undefined) {
+      const goal = randomUUID();
+      await q(
+        `insert into project_tracks (id, user_id, name) values ($1, $2, 'The goal')`,
+        [goal, USER]
+      );
+      if (judgedFromOutside)
+        await q(
+          `insert into track_participants (track_id, principal_kind, principal_id, role) values ($1, 'person', $2, 'judge')`,
+          [goal, JUDGE]
+        );
+      await q(
+        `update focus_sessions set workspace_id = $1, track_id = $2 where id = $3`,
+        [SPACE, goal, id]
+      );
+    }
+    for (const [record, title] of [
+      [OWN_RECORD, "The private client"],
+      [SPACE_RECORD, "The shared client"],
+    ])
+      await q(
+        `insert into proposals (id, target_type, target_id, proposal_type, status, data, session_id, reviewed_at)
+         values ($1, 'entity', $2, 'update', 'approved', $3::jsonb, $4, now())`,
+        [
+          randomUUID(),
+          record,
+          JSON.stringify({ targetName: title, data: { id: record, title } }),
+          id,
+        ]
+      );
+    for (const [ref, title] of [
+      [OWN, "The private plan"],
+      [SHARED, "The shared plan"],
+    ])
+      await q(
+        `insert into artifacts (id, session_id, user_id, kind, ref_id, title, origin_kind, state, created_at)
+         values ($1, $2, $3, 'document', $4, $5, 'agent', 'working', now())`,
+        [randomUUID(), id, USER, ref, title]
+      );
+    if (seated) {
+      await q(
+        `insert into channels (id, user_id, channel_type, scope, status, title, context_object_type, context_object_id)
+         values ($1, $2, 'group', 'pod', 'active', 'room', 'focus_session', $3)`,
+        [ROOM, USER, id]
+      );
+      await q(
+        `insert into channel_members (id, channel_id, member_id, member_kind, role) values ($1, $2, $3, 'human', 'member')`,
+        [randomUUID(), ROOM, OTHER]
+      );
+      await q(`update focus_sessions set channel_id = $1 where id = $2`, [
+        ROOM,
+        id,
+      ]);
+    }
+    await close(id);
+    // Named or not, both decisions are counted.
+    expect((await doc(id)).content).toContain("2 proposals decided.");
+    return (await doc(id)).content!;
+  }
+
+  beforeAll(async () => {
+    for (const person of [USER, OTHER, JUDGE])
+      await q(
+        `insert into users (id, email, name, user_type) values ($1, $1, 'P', 'human')`,
+        [person]
+      );
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Team', $2)`,
+      [SPACE, USER]
+    );
+    for (const person of [USER, OTHER])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+        [randomUUID(), SPACE, person]
+      );
+    for (const [ref, title, space] of [
+      [OWN, "The private plan", null],
+      [SHARED, "The shared plan", SPACE],
+    ])
+      await q(
+        `insert into documents (id, title, type, storage_key, user_id, workspace_id) values ($1, $2, 'markdown', 'k', $3, $4)`,
+        [ref, title, USER, space]
+      );
+    for (const [record, title, space] of [
+      [OWN_RECORD, "The private client", null],
+      [SPACE_RECORD, "The shared client", SPACE],
+    ])
+      await q(
+        `insert into entities (id, user_id, workspace_id, type, title, properties, system_data) values ($1, $2, $3, 'note', $4, '{}'::jsonb, '{}'::jsonb)`,
+        [record, USER, space, title]
+      );
+  });
+
+  it("its owner alone: every title", async () => {
+    const content = await reportOf(false);
+    expect(content).toContain("- Document: The private plan");
+    expect(content).toContain("- Document: The shared plan");
+    expect(content).toContain("The private client");
+    expect(content).toContain("The shared client");
+  });
+
+  it("somebody else on it: what both may open, the rest by its kind", async () => {
+    const content = await reportOf(true);
+    expect(content).toContain("- Document: The shared plan");
+    expect(content).toMatch(/^- Document$/m);
+    expect(content).not.toContain("private plan");
+    expect(content).toContain("The shared client");
+    expect(content).not.toContain("private client");
+  });
+
+  it("in a space: what the space reads, and whoever reads it from outside may open", async () => {
+    const inside = await reportOf(false, false);
+    expect(inside).toContain("The shared client");
+    expect(inside).not.toContain("private client");
+    const judged = await reportOf(false, true);
+    expect(judged).not.toContain("The shared client");
+    expect(judged).not.toContain("private client");
+  });
+});

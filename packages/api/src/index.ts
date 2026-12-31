@@ -730,6 +730,9 @@ export {
   type RunSessionRecapInput,
   type RunSessionRecapResult,
 } from "./services/session-recap/run-session-recap.js";
+// A change told in the other rooms: apps/api fills the @synap/jobs
+// `registerTellOtherRoomsRunner` slot with it at boot.
+export { tellOtherRooms } from "./services/reactions/tell-other-rooms.js";
 export {
   executeCapability,
   type ExecuteCapabilityResult,
