@@ -352,8 +352,18 @@ describe("the same table answers for reading and for changing", () => {
     expect(await reads(c, person, id)).toBe(c.allowed);
   });
 
+  it("no case lets a person change what they do not read", () => {
+    const wrong = PLACE_CASES.filter(
+      (c) => (c.mayChange ?? c.allowed) && !c.allowed
+    );
+    expect(wrong.map((c) => c.name)).toEqual([]);
+  });
+
   it.each(CASES)("changes: %s", async (_title, c) => {
     const { person, ...row } = await world(c);
+    // As the code answers it, not as the case says it.
+    if (await changes(c, person, row))
+      expect(await reads(c, person, row.id)).toBe(true);
     expect(await changes(c, person, row)).toBe(c.mayChange ?? c.allowed);
     // Whatever space the door names, the stored row's place answers.
     for (const named of Object.values(SPACES))
@@ -523,6 +533,57 @@ describe("a stored row is judged where it sits, whatever space the door names", 
         move(SPACES.B)
       )
     ).toBeNull();
+  });
+});
+
+describe("nobody changes what they cannot read, where another row decides", () => {
+  const setUp = async (kind: "task" | "deal") => {
+    const { person, id } = await world({
+      name: "follows",
+      seats: { A: "tasks" },
+      record: { kind, space: "A", filed: [] },
+      allowed: true,
+    });
+    const body = randomUUID();
+    await q(
+      `insert into documents (id, user_id, title, type, workspace_id, current_version, content_revision) values ($1, $2, 'B', 'markdown', $3, 1, 1)`,
+      [body, AUTHOR, SPACES.A]
+    );
+    await q(`update entities set document_id = $2 where id = $1`, [id, body]);
+    const facet = randomUUID();
+    await q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties, metadata) values ($1, $2, $3, $4, $5, '{}'::jsonb, '{}'::jsonb)`,
+      [facet, id, WORN, AUTHOR, SPACES.A]
+    );
+    const may = async (subjectType: string, action: string, data: object) =>
+      (await teamRoleWriteDenial(person, {
+        subjectType,
+        action,
+        workspaceId: SPACES.A,
+        data: data as Record<string, unknown>,
+      })) === null;
+    return {
+      body: await may("document", "update", { id: body }),
+      role: await may("facet", "update", { facetId: facet }),
+      added: await may("facet", "attach", { entityId: id }),
+      removed: await may("facet", "detach", { facetId: facet, entityId: id }),
+    };
+  };
+
+  it("a record's body, and the roles it wears, follow the record", async () => {
+    expect(await setUp("deal")).toEqual({
+      body: false,
+      role: false,
+      added: false,
+      removed: false,
+    });
+    // CONTROL: the same rows of a record they read.
+    expect(await setUp("task")).toEqual({
+      body: true,
+      role: true,
+      added: true,
+      removed: true,
+    });
   });
 });
 

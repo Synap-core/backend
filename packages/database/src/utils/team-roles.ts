@@ -888,8 +888,19 @@ export async function teamRoleWriteRefusal(
       if (!namesSubject(held.role.permissions, req.subject)) continue;
       const scope = { permissions: held.role.permissions };
       const actions = args.actions?.length ? args.actions : [req.action];
-      if (actions.some((action) => permits(scope, { ...req, action })))
-        continue;
+      if (actions.some((action) => permits(scope, { ...req, action }))) {
+        // Nobody changes what they do not read.
+        if (
+          !CHANGED_ONCE_READ.has(req.subject) ||
+          !isChange(req.action) ||
+          permits(scope, { ...req, action: "read" })
+        )
+          continue;
+        return {
+          role: held.role.name,
+          key: [req.subject, req.qualifier, "read"].filter(Boolean).join("."),
+        };
+      }
       return {
         role: held.role.name,
         key: [req.subject, req.qualifier, req.action].filter(Boolean).join("."),
@@ -897,6 +908,23 @@ export async function teamRoleWriteRefusal(
     }
   }
   return null;
+}
+
+/** The rows a person changes only when they read them. */
+const CHANGED_ONCE_READ: ReadonlySet<string> = new Set([
+  "entity",
+  "facet",
+  "document",
+  "view",
+  "session",
+  "automation",
+  "playbook",
+  "project",
+]);
+
+/** Does this action change a stored row? Making one, or running one, does not. */
+export function isChange(action: string): boolean {
+  return action !== "create" && action !== "run" && action !== "read";
 }
 
 /** What somebody whose team role does not allow a write is told. */

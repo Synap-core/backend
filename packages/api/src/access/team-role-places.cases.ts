@@ -21,6 +21,15 @@ export const PLACE_ROLES = {
   noSessions: ["session.create"],
   /** Names documents and views, and neither reads nor changes one. */
   noPages: ["document.create", "view.create"],
+  /** Changes deals, documents, views and sessions, and reads none of them. */
+  unread: [
+    "entity.task.read",
+    "entity.deal.update",
+    "entity.deal.delete",
+    "document.update",
+    "view.update",
+    "session.update",
+  ],
   /** Names every kind of row, and changes none. */
   nothing: [
     "entity.*.read",
@@ -263,6 +272,16 @@ export const PLACE_CASES: readonly PlaceCase[] = [
       session(null, "P"),
       false,
     ],
+  ]),
+  ...when({ A: "unread", B: "default" }, [
+    ["a deal it may change and not read", deal("A"), false],
+    ["a document it may change and not read", page("document", "A"), false],
+    ["a view it may change and not read", page("view", "A"), false],
+    ["a session it may change and not read", session("A"), false],
+  ]),
+  ...when({ A: "default", P: "unread" }, [
+    ["the same on a project: a deal", deal("A", "P"), false],
+    ["the same on a project: a session", session("A", "P"), false],
   ]),
   ...when({ A: "noPages", B: "default" }, [
     ["a document of A, limited there", page("document", "A"), false],
