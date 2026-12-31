@@ -84,6 +84,7 @@ import {
   workspaceMembers,
   workspaces,
   projectMembers,
+  projects,
 } from "@synap/database/schema";
 import {
   addCredential,
@@ -134,6 +135,7 @@ const TABLES = [
   workspaceMembers,
   workspaces,
   projectMembers,
+  projects,
 ] as const;
 
 let client: PGlite;

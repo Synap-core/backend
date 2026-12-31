@@ -32,12 +32,12 @@ import {
   isNotNull,
   desc,
   drizzleSql,
-  exists,
-  or,
-  podParticipantWhere,
+  hasActivePodAccess,
+  personOfOwner,
+  readPodUserAccess,
   type SQL,
 } from "@synap/database";
-import { connectionSyncState, projectMembers } from "@synap/database/schema";
+import { connectionSyncState } from "@synap/database/schema";
 import { resolveTool } from "../tools/resolve-tool.js";
 import { rowsOf } from "../../utils/execute-rows.js";
 import { SYNC_LEASE_MS } from "./sync-phase.js";
@@ -652,7 +652,7 @@ export async function resolveSyncConnections(
     )
     .limit(1);
   if (!edge) return [];
-  return db
+  const rows = await db
     .select({ id: secrets.id, userId: secrets.userId })
     .from(secrets)
     .where(
@@ -662,32 +662,41 @@ export async function resolveSyncConnections(
         ...(pinnedConnectionId ? [eq(secrets.id, pinnedConnectionId)] : [])
       )
     );
+  const owners = [...new Set(rows.map((r) => r.userId))];
+  const holding = new Set<string>();
+  for (const owner of owners) {
+    if (await ownerHoldsPodAccess(owner)) holding.add(owner);
+  }
+  return rows.filter((r) => holding.has(r.userId));
+}
+
+/**
+ * A sync writes as its owner, so it runs only while that owner still holds
+ * access to the pod: a person removed from it (their identity kept for what
+ * they authored) stops syncing. Read through the ONE access reading
+ * (`readPodUserAccess` + `hasActivePodAccess`): a removed person's owned
+ * spaces do not count, a seat given after the removal does. An agent's
+ * connection follows its person; an agent nobody owns keeps running, as
+ * before. A failed read throws: nothing runs on a guess.
+ */
+export async function ownerHoldsPodAccess(owner: string): Promise<boolean> {
+  const person = await personOfOwner(db, owner);
+  if (!person) return true;
+  return hasActivePodAccess(await readPodUserAccess(person, db));
 }
 
 /**
  * A registry row a sync may run: a live, connected pointer whose owner still
- * exists and still holds access to the pod. A sync writes as its owner, so a
- * person removed from the pod (their identity kept for what they authored)
- * stops syncing with them. "Holds access" is `hasActivePodAccess` read in SQL:
- * a pod participant (`podParticipantWhere`: a live pod membership, a seat, or
- * a space they own while the name counts) or a project member. Every
- * connection resolver reads this ONE predicate.
+ * exists. Every connection resolver reads this ONE predicate; the runner then
+ * keeps only owners who still hold access to the pod
+ * ({@link ownerHoldsPodAccess}).
  */
 function runnableConnection() {
   return and(
     isNotNull(secrets.accountHint),
     isNull(secrets.deletedAt),
     drizzleSql`COALESCE(${secrets.connectionState}, 'connected') <> 'disconnected'`,
-    drizzleSql`EXISTS (SELECT 1 FROM ${users} WHERE ${users.id} = ${secrets.userId})`,
-    or(
-      podParticipantWhere(secrets.userId),
-      exists(
-        db
-          .select({ one: drizzleSql`1` })
-          .from(projectMembers)
-          .where(eq(projectMembers.userId, secrets.userId))
-      )
-    )
+    drizzleSql`EXISTS (SELECT 1 FROM ${users} WHERE ${users.id} = ${secrets.userId})`
   );
 }
 

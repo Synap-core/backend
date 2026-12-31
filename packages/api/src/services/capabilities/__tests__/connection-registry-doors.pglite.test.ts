@@ -12,8 +12,9 @@
  *  3. A SERVER-SIDE reconcile (no live list supplied) reads the list through the
  *     broker; a broker fault is `ok:false` and reconciles nothing.
  *  4. THE SYNC RUNNER resolves a connection only while its owner exists and
- *     still holds access to the pod (a live pod membership, a seat, or a
- *     project membership); a person removed from the pod stops syncing.
+ *     still holds access to the pod, read through `readPodUserAccess` (a live
+ *     pod membership, a seat, a project membership; a space a removed person
+ *     owns does not count); an agent's connection follows its person.
  *
  * Tables are created FROM THEIR DRIZZLE DEFINITIONS (enums → text, constraints
  * dropped). Stubbed: `encryptServerSide` (needs VAULT_SERVER_KEY), the sync
@@ -107,6 +108,7 @@ import {
   workspaceMembers,
   workspaces,
   projectMembers,
+  projects,
 } from "@synap/database/schema";
 import {
   detachNangoConnectionRegistry,
@@ -151,6 +153,7 @@ const TABLES = [
   workspaceMembers,
   workspaces,
   projectMembers,
+  projects,
 ] as const;
 
 // ONE PGlite for the file, emptied before every case: a fresh instance per case
@@ -517,18 +520,38 @@ describe("deleting a user removes every connection they hold", () => {
       `insert into workspaces (id, name) values ($1, 'Clients')`,
       [ws]
     );
-    for (const id of ["member", "seat", "project", "removed", "removed-seat"]) {
+    const PEOPLE = [
+      "member",
+      "seat",
+      "project",
+      "removed",
+      "removed-seat",
+      "removed-owner",
+    ];
+    for (const id of PEOPLE) {
       await client.query(`insert into users (id, email) values ($1, $2)`, [
         id,
         `${id}@example.com`,
       ]);
     }
+    // Agents act for a person: one for a member, one for a removed person.
+    await client.query(
+      `insert into users (id, email, user_type, created_by_user_id) values
+         ('agent-of-member', 'am@example.com', 'agent', 'member'),
+         ('agent-of-removed', 'ar@example.com', 'agent', 'removed')`
+    );
+    // A space a removed person still owns by name: no access for them.
+    await client.query(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Theirs', 'removed-owner')`,
+      [randomUUID()]
+    );
     await client.query(
       `insert into pod_members (id, user_id, pod_role, removed_at) values
          ($1, 'member', 'member', null),
          ($2, 'removed', 'member', now()),
-         ($3, 'removed-seat', 'member', now())`,
-      [randomUUID(), randomUUID(), randomUUID()]
+         ($3, 'removed-seat', 'member', now()),
+         ($4, 'removed-owner', 'member', now())`,
+      [randomUUID(), randomUUID(), randomUUID(), randomUUID()]
     );
     // A seat is access, even after a removal stamp (a space owner gave it).
     await client.query(
@@ -537,12 +560,17 @@ describe("deleting a user removes every connection they hold", () => {
          ($2, $3, 'removed-seat', 'editor')`,
       [randomUUID(), randomUUID(), ws]
     );
+    const project = randomUUID();
+    await client.query(
+      `insert into projects (id, user_id, name, status) values ($1, 'member', 'Launch', 'active')`,
+      [project]
+    );
     await client.query(
       `insert into project_members (id, project_id, user_id, role) values ($1, $2, 'project', 'editor')`,
-      [randomUUID(), randomUUID()]
+      [randomUUID(), project]
     );
     const rows: Record<string, string> = {};
-    for (const id of ["member", "seat", "project", "removed", "removed-seat"]) {
+    for (const id of [...PEOPLE, "agent-of-member", "agent-of-removed"]) {
       rows[id] = await pointerRow({
         userId: id,
         accountHint: `h-${id}`,
@@ -553,9 +581,8 @@ describe("deleting a user removes every connection they hold", () => {
     const resolved = await resolveSyncConnections(toolId, undefined);
 
     expect(resolved.map((r) => r.userId).sort()).toEqual(
-      ["member", "project", "removed-seat", "seat"].sort()
+      ["agent-of-member", "member", "project", "removed-seat", "seat"].sort()
     );
-    expect(resolved.find((r) => r.userId === "removed")).toBeUndefined();
   });
 });
 
