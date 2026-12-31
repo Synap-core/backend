@@ -17,9 +17,12 @@
  *  - a thing that exists and cannot be judged (a missing or foreign id): the
  *    asker's, in a space too;
  *  - a new thing: its space's when it is made in one, else the asker's;
- *  - configuration inside a plan (a kind, a lifecycle, a skill, a rule…,
- *    named one by one in {@link CONFIG_OPS}) is the space's; any other
- *    operation names what it touches, or is the asker's.
+ *  - configuration (a skill, a kind, a personality, a rule…, in a plan the
+ *    operations named in {@link CONFIG_OPS}) is NOT a private thing: one a
+ *    person owns (their own skill, kind or personality, read from its row)
+ *    is theirs; any other, a new one, or one that cannot be read is the
+ *    space's, in no space the admins' to decide, never the asker's alone.
+ *    Any other operation names what it touches, or is the asker's.
  *
  * One person's own things make the whole request theirs. The own things of
  * more than one person make it nobody's to approve (`SEVERAL_PEOPLE`): only
@@ -47,7 +50,11 @@ import {
   inArray,
   mayTouchOwnRecords,
   ne,
+  personalities,
   personsOfOwners,
+  profiles,
+  skills,
+  drizzleSql,
   projects,
   projectTracks,
   relations,
@@ -143,6 +150,36 @@ const KINDS = {
   },
 } as const;
 
+/**
+ * Configuration that may be one person's own, with its owner and when it is
+ * theirs. A setting is never a private thing: one that is not a person's own,
+ * or cannot be read, is the admins' to decide, never the asker's alone.
+ */
+const SETTINGS = {
+  skill: {
+    table: skills,
+    owner: skills.userId,
+    ownersOnly: drizzleSql<boolean>`${skills.scope} = 'user'`,
+  },
+  profile: {
+    table: profiles,
+    owner: profiles.userId,
+    ownersOnly: drizzleSql<boolean>`${profiles.scope} = 'user'`,
+  },
+  personality: {
+    table: personalities,
+    owner: personalities.ownerUserId,
+    ownersOnly: drizzleSql<boolean>`${personalities.scope} = 'person'`,
+  },
+} as const;
+type SettingKind = keyof typeof SETTINGS;
+
+/** A setting a request names. */
+interface SettingRef {
+  kind: SettingKind;
+  id: string;
+}
+
 /** A kind of thing a request can name; a track is read through its project. */
 export type NamedKind = keyof typeof KINDS | "track";
 
@@ -164,9 +201,10 @@ export type ThingReading = "shared" | "unread" | { own: string };
  * new thing filed for a space), or a thing that cannot be judged (the
  * asker's).
  */
-type Part = { ref: ThingRef } | "new" | "space" | "unread";
+type Part =
+  { ref: ThingRef } | { setting: SettingRef } | "new" | "space" | "unread";
 
-const keyOf = (r: ThingRef) => `${r.kind}:${r.id}`;
+const keyOf = (r: ThingRef | SettingRef) => `${r.kind}:${r.id}`;
 
 /** The request kinds that name a thing of their own kind. */
 const TARGET_KINDS: Record<string, NamedKind> = {
@@ -228,6 +266,50 @@ function obj(v: unknown): Record<string, unknown> | null {
 function named(kind: NamedKind, id: unknown): Part {
   const v = str(id);
   return v && isUuid(v) ? { ref: { kind, id: v } } : "unread";
+}
+
+/** A named setting, or the space's when the id is not one. */
+function setting(kind: SettingKind, id: unknown): Part {
+  const v = str(id);
+  return v && isUuid(v) ? { setting: { kind, id: v } } : "space";
+}
+
+/**
+ * Whose each setting is: `{ own }` for a person's own (an agent owner stands
+ * for its person), `"space"` for any other or one not found.
+ */
+export async function settingOwners(
+  refs: readonly SettingRef[],
+  reader: Reader = db
+): Promise<Map<string, { own: string } | "space">> {
+  const out = new Map<string, { own: string } | "space">();
+  const owned = new Map<string, string>();
+  for (const kind of Object.keys(SETTINGS) as SettingKind[]) {
+    const ids = [
+      ...new Set(refs.filter((r) => r.kind === kind).map((r) => r.id)),
+    ];
+    const t = SETTINGS[kind];
+    for (let i = 0; i < ids.length; i += 500) {
+      const rows = (await reader
+        .select({ id: t.table.id, owner: t.owner, mine: t.ownersOnly })
+        .from(t.table)
+        .where(inArray(t.table.id, ids.slice(i, i + 500)))) as Array<{
+        id: string;
+        owner: string | null;
+        mine: boolean;
+      }>;
+      for (const row of rows)
+        if (row.mine && row.owner)
+          owned.set(keyOf({ kind, id: row.id }), row.owner);
+    }
+  }
+  const personOf = await personsOfOwners(reader, [...owned.values()]);
+  for (const r of refs) {
+    const owner = owned.get(keyOf(r));
+    const person = owner ? personOf.get(owner) : undefined;
+    out.set(keyOf(r), person ? { own: person } : "space");
+  }
+  return out;
 }
 
 /** Every existing thing an object names in {@link ID_FIELDS}. */
@@ -383,6 +465,11 @@ function opParts(op: Record<string, unknown>): Part[] {
       ? [named("view", target.id)]
       : ["space"];
   }
+  // An existing setting is judged by its own row; the rest is the space's.
+  if (kind === "update_skill") return [setting("skill", op.skillId)];
+  if (kind === "declare_lifecycle" && str(op.profileId)) {
+    return [setting("profile", op.profileId)];
+  }
   if (CONFIG_OPS.has(kind)) return ["space"];
   const names = namedIn(op);
   if (CREATE_OPS.has(kind)) {
@@ -467,6 +554,11 @@ async function partsOf(
         : [named("project", p.projectId ?? target), ...listed];
     case "whiteboard":
       return [named("view", p.viewId ?? target)];
+    case "skill":
+    case "profile":
+    case "personality":
+      // A new setting is the space's; an existing one is judged by its row.
+      return create ? ["space"] : [setting(request.targetType, target)];
     default: {
       const kind = TARGET_KINDS[request.targetType ?? ""];
       if (!kind) return ["unread"];
@@ -490,7 +582,13 @@ export async function personWhoseOwnRecordsRequestTouches(
   const inNoSpace = request.workspaceId === null;
   const parts = await partsOf(request, reader);
   const readings = await ownerAloneNow(
-    parts.flatMap((p) => (typeof p === "object" ? [p.ref] : [])),
+    parts.flatMap((p) => (typeof p === "object" && "ref" in p ? [p.ref] : [])),
+    reader
+  );
+  const settings = await settingOwners(
+    parts.flatMap((p) =>
+      typeof p === "object" && "setting" in p ? [p.setting] : []
+    ),
     reader
   );
   const owners = new Set<string>();
@@ -500,6 +598,12 @@ export async function personWhoseOwnRecordsRequestTouches(
     if (part === "new") {
       // Made in a space, it is the space's.
       if (inNoSpace) askers = true;
+      continue;
+    }
+    if (typeof part === "object" && "setting" in part) {
+      // A setting is a person's own or the admins': never the asker's alone.
+      const owner = settings.get(keyOf(part.setting));
+      if (owner && owner !== "space") owners.add(owner.own);
       continue;
     }
     // A thing that cannot be judged is its asker's, in a space too.

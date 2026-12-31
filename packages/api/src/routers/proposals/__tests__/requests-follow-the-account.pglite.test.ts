@@ -730,6 +730,45 @@ describe("a request whose type runs with its person's account", () => {
       });
     }
   });
+
+  it("filed on the older name of its target, a send is taken, stored on the current one, and is its person's alone", async () => {
+    const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    hub.use("*", async (c, next) => {
+      c.set("userId", ANA);
+      c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      await next();
+    });
+    registerProposalsRoutes(hub);
+    const res = await hub.request("/proposals", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        targetType: "messaging_conversation",
+        targetId: randomUUID(),
+        proposalType: "messaging.external.send",
+        workspaceId: SHARED,
+        data: { threadId: randomUUID(), body: "hello" },
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      id?: string;
+      code?: string;
+    };
+    expect({ status: res.status, code: json.code }).toEqual({
+      status: 200,
+      code: undefined,
+    });
+    const [stored] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, json.id!));
+    expect(stored!.targetType).toBe("messaging");
+    expect(await whoSees(json.id!)).toEqual({
+      ADMIN: [false, false, false, false],
+      ANA: [true, true, true, true],
+      BEN: [false, false, false, false],
+    });
+  });
 });
 
 describe("whose account a run uses, once it is revised", () => {

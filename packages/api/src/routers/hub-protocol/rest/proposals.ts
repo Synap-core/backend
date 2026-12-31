@@ -87,6 +87,17 @@ const REQUEST_TYPE_TARGET: Readonly<Record<string, string>> = {
   "provider.action": "provider",
 };
 
+/**
+ * Older names of those targets, read as the one each type is filed on (an
+ * intelligence service of an earlier release files an external send on
+ * `messaging_conversation`). The row is stored under the current name.
+ */
+const REQUEST_TYPE_TARGET_ALIASES: Readonly<
+  Record<string, Readonly<Record<string, string>>>
+> = {
+  "messaging.external.send": { messaging_conversation: "messaging" },
+};
+
 /** The refusal of an `expectedRevision` that is not one. */
 const EXPECTED_REVISION_INVALID =
   "Invalid expectedRevision (non-negative integer)";
@@ -1538,6 +1549,9 @@ export function registerProposalsRoutes(app: HubHono): void {
     // provider call, a capability run) is filed only on the target that
     // executor reads: filed on another, its card would say one thing and its
     // approval run another.
+    body.targetType =
+      REQUEST_TYPE_TARGET_ALIASES[body.proposalType]?.[body.targetType] ??
+      body.targetType;
     const typeTarget = REQUEST_TYPE_TARGET[body.proposalType];
     if (typeTarget !== undefined && body.targetType !== typeTarget) {
       return c.json(

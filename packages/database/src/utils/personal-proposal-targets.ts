@@ -107,6 +107,13 @@ export const OWN_RECORD_TARGET_TYPES = [
  */
 const RECORD_TAKING_TARGET_TYPES = ["link"] as const;
 
+/**
+ * Configuration that may be one person's own (their skill, kind or
+ * personality): judged by its own row (`own-records.ts`, @synap/api). One
+ * that is not a person's own, or cannot be read, stays the admins' to decide.
+ */
+const OWN_SETTING_TARGET_TYPES = ["skill", "profile", "personality"] as const;
+
 /** The request types a connection's import is filed as (`isConnectionSyncProposal`). */
 const CONNECTION_IMPORT_TYPES = ["import.graph", "capture.graph"] as const;
 
@@ -182,6 +189,9 @@ export function mayTouchOwnRecords(row: {
       row.targetType ?? ""
     ) ||
     (RECORD_TAKING_TARGET_TYPES as readonly string[]).includes(
+      row.targetType ?? ""
+    ) ||
+    (OWN_SETTING_TARGET_TYPES as readonly string[]).includes(
       row.targetType ?? ""
     )
   );

@@ -1135,4 +1135,70 @@ describe("a request in no space about records only their owner reads", () => {
     });
     expect(stampOf(proposal as typeof proposals.$inferSelect)).toBe(BEN);
   });
+
+  // ── Configuration: a person's own is theirs, any other the admins' ───────
+  const [BENS_SKILL, PODS_SKILL] = [randomUUID(), randomUUID()];
+  const placeSkills = () =>
+    q(
+      `insert into skills (id, user_id, name, scope, kind) values ($1,$2,'His','user','code'), ($3,$4,'The pod''s','pod','code') on conflict do nothing`,
+      [BENS_SKILL, BEN, PODS_SKILL, ADMIN]
+    );
+
+  it("his own skill, edited by his agent, is his alone: the pod admin neither sees nor decides it, in a plan too", async () => {
+    await placeSkills();
+    const single = await fileByBensAgent({
+      targetType: "skill",
+      proposalType: "update",
+      targetId: BENS_SKILL,
+      data: { changeType: "update", data: { id: BENS_SKILL, name: WORDS } },
+    });
+    const plan = await fileByBensAgent({
+      proposalType: "capture.graph",
+      data: {
+        operations: [
+          {
+            op: "update_skill",
+            ref: "s",
+            skillId: BENS_SKILL,
+            patch: { name: WORDS },
+          },
+        ],
+      },
+    });
+    for (const row of [single, plan]) {
+      expect(stampOf(row), row.proposalType).toBe(BEN);
+      expect(await sees(ADMIN, row.id), row.proposalType).toEqual({
+        listed: false,
+        batch: false,
+        page: false,
+      });
+      expect(await decides(BEN, row), row.proposalType).toBe(true);
+    }
+  });
+
+  it("a skill of the pod, edited by his agent, is nobody's alone: the pod admin decides it", async () => {
+    await placeSkills();
+    const row = await fileByBensAgent({
+      targetType: "skill",
+      proposalType: "update",
+      targetId: PODS_SKILL,
+      data: { changeType: "update", data: { id: PODS_SKILL, name: WORDS } },
+    });
+    expect(stampOf(row)).toBeNull();
+    expect((await sees(ADMIN, row.id)).page).toBe(true);
+    expect(await decides(ADMIN, row)).toBe(true);
+  });
+
+  it("a setting that cannot be looked up (a webhook) is never its asker's alone: the pod admin decides it, she does not", async () => {
+    const row = await fileAsAna({
+      targetType: "webhook",
+      proposalType: "update",
+      targetId: randomUUID(),
+      data: { changeType: "update", data: { url: "https://example.test" } },
+    });
+    expect(Object.hasOwn(row.data as object, "actsWithAccountOf")).toBe(false);
+    expect((await sees(ADMIN, row.id)).page).toBe(true);
+    expect(await decides(ADMIN, row)).toBe(true);
+    expect(await decides(ANA, row)).toBe(false);
+  });
 });
