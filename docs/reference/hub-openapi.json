@@ -11493,7 +11493,7 @@
                 "description": "The chart's options as published (never an internal id)."
               },
               "data": {
-                "description": "The rows, in the shape the cellKey draws (e.g. [{x, y}] for chart-line). null only when `unavailable` says why there are none."
+                "description": "The rows, in the shape the cellKey draws (e.g. [{x, y}] for chart-line). Empty when `unavailable` says why there are none."
               },
               "unavailable": {
                 "type": "object",

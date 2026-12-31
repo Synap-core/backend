@@ -195,7 +195,7 @@ export const PublicChartSchema = PublicChartSummarySchema.extend({
   data: z
     .unknown()
     .describe(
-      "The rows, in the shape the cellKey draws (e.g. [{x, y}] for chart-line). null only when `unavailable` says why there are none."
+      "The rows, in the shape the cellKey draws (e.g. [{x, y}] for chart-line). Empty when `unavailable` says why there are none."
     ),
   unavailable: z
     .object({ code: z.enum(["publisher_left"]), message: z.string() })

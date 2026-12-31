@@ -26,8 +26,8 @@
  *
  * THE PUBLISHER'S ROLE bounds a live read as it bounds their own (team roles,
  * 0597), hidden fields included. A publisher who has LEFT the pod reads
- * nothing: the chart answers with no data and says why (`unavailable`), a
- * state of the chart, never a failure and never an empty result.
+ * nothing: the chart answers with an empty list (what a site built before this
+ * draws as an empty chart) and says why (`unavailable`), never a failure.
  */
 
 import { createHash } from "node:crypto";
@@ -100,7 +100,7 @@ const PUBLISHER_LEFT: PublicChartUnavailable = {
 
 export interface PublicChartView extends PublicChartSummary {
   props: Record<string, unknown>;
-  /** null only with `unavailable`. */
+  /** Empty with `unavailable`: a site that does not know it draws an empty chart. */
   data: unknown;
   unavailable?: PublicChartUnavailable;
   /** When the numbers were taken: the freeze (snapshot) or the read (live). */
@@ -296,7 +296,7 @@ export async function readSiteChart(
         const now = new Date(nowMs);
         if ((await podAccessOf(publisher)) !== "member") {
           return {
-            data: null,
+            data: [],
             capturedAt: now.toISOString(),
             unavailable: PUBLISHER_LEFT,
           };

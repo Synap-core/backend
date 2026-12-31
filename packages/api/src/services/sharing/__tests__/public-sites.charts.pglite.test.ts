@@ -428,7 +428,7 @@ describe("live charts", () => {
     try {
       const r = await publishedBy(gone);
       expect(r.status).toBe(200);
-      expect(r.json.data).toBeNull();
+      expect(r.json.data).toEqual([]);
       expect(r.json.unavailable.code).toBe("publisher_left");
       expect(r.json.unavailable.message).toMatch(/has left/);
       expect(r.text).not.toMatch(UUID_RE);
