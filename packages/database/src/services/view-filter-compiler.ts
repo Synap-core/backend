@@ -36,6 +36,7 @@ import {
   VIEW_FILTER_OPERATORS,
   VIEW_FILTER_CORE_FIELDS,
   VIEW_FILTER_RELATION_FIELD,
+  isRelativeDayValue,
   isViewFilterStatusField,
   type EntityFilter,
   type FilterOperator as ViewFilterOperator,
@@ -144,6 +145,14 @@ export class ViewFilterCompiler {
     // `workspaceId` is only used on the degenerate fallback path where a
     // caller invokes compileFilter directly without a pre-built map.
     const { field, operator, value } = filter;
+
+    // A day relative to today is the READER's day: the calling door resolves
+    // it in their zone (`resolveRelativeDays`). Never compiled as words.
+    if (isRelativeDayValue(value)) {
+      throw new Error(
+        `Filter value "${value}" is a day relative to today and was not resolved to the reader's day`
+      );
+    }
 
     // Check if this is a property field (starts with "properties.")
     const isPropertyField = field.startsWith("properties.");

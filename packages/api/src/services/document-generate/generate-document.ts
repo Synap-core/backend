@@ -88,6 +88,8 @@ import {
   loadPatchDocument,
   type ApplyDocumentPatchResult,
 } from "../document-patch/apply-document-patch.js";
+import { isNoReleaseMiss } from "../document-patch/document-at.js";
+import { releasedBodyFor } from "../document-patch/read-document-at.js";
 import { VerbRefusal } from "../capabilities/verb-refusal.js";
 
 /** The property a template record carries: its schema and bindings (JSON). */
@@ -108,6 +110,7 @@ export const DOCUMENT_GENERATE_REFUSALS = {
   template_not_pinned: "missing_field",
   template_ambiguous: "validation",
   template_no_body: "missing_field",
+  template_not_released: "permission",
   template_empty: "validation",
   template_config_invalid: "validation",
   reference_unreadable: "target_missing",
@@ -499,10 +502,22 @@ export async function generateDocument(
       "The pinned template's body has no stored text."
     );
   }
+  // The version this person gets, as `documents.get` decides it.
+  const released = await releasedBodyFor(input.userId, templateDoc).catch(
+    (err: unknown) => {
+      if (isNoReleaseMiss(err)) {
+        refuse(
+          "template_not_released",
+          "The pinned template has no released version yet, and released versions are what you can read. Ask its owner to release it."
+        );
+      }
+      throw err;
+    }
+  );
   // A failed download throws: a failed read is never an empty template.
-  const templateText = (
-    await storage.downloadBuffer(templateDoc.storageKey)
-  ).toString("utf-8");
+  const templateText =
+    released?.content ??
+    (await storage.downloadBuffer(templateDoc.storageKey)).toString("utf-8");
   if (templateText.trim() === "") {
     refuse("template_empty", "The pinned template's body is empty.");
   }

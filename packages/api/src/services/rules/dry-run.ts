@@ -104,10 +104,16 @@ import {
   eventTriggerPayload,
   // A creation's field values, read as the live matcher reads them.
   loadCreationJudgingData,
+  loadRecordClauseMatches,
+  hasRecordClause,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
 // THE dispatcher (reactions plan R2) and THE executor in its dry mode: the
 // automation dry run decides and walks through them, never a copy.
 import { decideDispatch } from "@synap/jobs/utils/reactions.js";
+import {
+  recordClauseRefusal,
+  recordClauseWhere,
+} from "../../utils/record-clause-where.js";
 import { deriveEventSubjectEntityId } from "@synap/jobs/utils/run-subject.js";
 import { previewAutomationRun } from "@synap/jobs/workers/automation-executor.js";
 import { noSpaceEventReachesEverySpace } from "@synap/jobs/workers/automation-trigger-matcher.js";
@@ -431,7 +437,57 @@ export async function matchStoredRows<
     }
     if (eventMatchesTrigger(read, config, projectIds)) admit(row);
   }
-  return { matched, unreadableCount, originSkippedCount, judged };
+  return {
+    matched: await keepRecordMatches(matched, config, owner),
+    unreadableCount,
+    originSkippedCount,
+    judged,
+  };
+}
+
+/**
+ * Last, as live: "...and the record matches", read as it is now. One read per
+ * space the rows happened in, never one per row (a replay holds up to
+ * {@link DRY_RUN_SCAN_LIMIT}).
+ */
+async function keepRecordMatches<
+  R extends {
+    type: string;
+    data: Record<string, unknown> | null;
+    subjectId?: string | null;
+    workspaceId?: string | null;
+  },
+>(
+  rows: R[],
+  config: AutomationTriggerConfig,
+  owner: { createdBy: string; workspaceId: string | null } | undefined
+): Promise<R[]> {
+  if (!hasRecordClause(config)) return rows;
+  if (!owner) return [];
+  const bySpace = new Map<string | null, R[]>();
+  for (const row of rows) {
+    const space = row.workspaceId ?? null;
+    const inSpace = bySpace.get(space);
+    if (inSpace) inSpace.push(row);
+    else bySpace.set(space, [row]);
+  }
+  const kept = new Set<R>();
+  for (const [workspaceId, inSpace] of bySpace) {
+    const met = await loadRecordClauseMatches({
+      events: inSpace.map((row) => ({
+        ...toPhysicalEvent(row),
+        subjectId: row.subjectId ?? "",
+      })),
+      workspaceId,
+      automations: [{ id: "replay", ...owner, triggerConfig: config }],
+      compile: recordClauseWhere,
+      onRefused: (_id, reason) => {
+        throw new Error(reason);
+      },
+    });
+    inSpace.forEach((row, i) => met[i]!.has("replay") && kept.add(row));
+  }
+  return rows.filter((row) => kept.has(row));
 }
 
 /**
@@ -983,6 +1039,10 @@ export async function runAutomationDryRun(
     };
   }
 
+  // As live, a clause that cannot be read is said, never counted as "none".
+  const unreadable = await recordClauseRefusal(config, automation.createdBy);
+  if (unreadable) return { status: "not_replayable", reason: unreadable };
+
   const since = new Date(Date.now() - windowDays * DAY_MS);
   // A space's automation answers only its space's events and pod-wide ones
   // (the matcher's workspace match): read those. A lens elsewhere reads none.
@@ -1057,6 +1117,8 @@ export async function runAutomationDryRun(
               messageEnvelope,
               scopeFacts,
               origin: originOfStoredRow(row),
+              // `matchStoredRows` kept only rows whose record meets it.
+              recordMet: true,
             });
             // As live: the run is handed the fact, never the record's fields.
             return view && judged.has(row)

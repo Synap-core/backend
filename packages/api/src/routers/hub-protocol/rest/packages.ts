@@ -91,6 +91,7 @@ import {
   workspaceKindPagesSchema,
 } from "../../../schemas/workspace-kind-pages.js";
 import { packagePlaybookDefinitionSchema } from "../../../schemas/playbook-definition.js";
+import { playbookPageProblems } from "../../../services/playbooks/playbook-page.js";
 import { templateDocumentsSchema } from "../../../schemas/template-document.js";
 import { appliedPackageVersion } from "../../../services/applied-package-version.js";
 import { layerTwoFailedSentence } from "../../../services/template-health.js";
@@ -268,6 +269,35 @@ const PackageApplyShape = z.object({
   overrides: z
     .array(z.object({ key: z.string().min(1).max(200), reason: z.string() }))
     .max(200)
+    .optional(),
+  // The template's items in other languages (contract "labels:",
+  // `template-labels.ts`), within the contract's bounds: at most 10
+  // languages, 2000 keys each, a key at most 300 characters, a label 1..200.
+  labels: z
+    .record(
+      z.string().min(1).max(20),
+      z
+        .record(
+          z.string().min(1).max(300),
+          z.union([
+            z.string().trim().min(1).max(200),
+            z
+              .object({
+                one: z.string().trim().min(1).max(200),
+                other: z.string().trim().min(1).max(200).optional(),
+                gender: z.enum(["m", "f"]).optional(),
+                elides: z.boolean().optional(),
+              })
+              .strict(),
+          ])
+        )
+        .refine((keys) => Object.keys(keys).length <= 2000, {
+          message: "at most 2000 label keys per language",
+        })
+    )
+    .refine((languages) => Object.keys(languages).length <= 10, {
+      message: "at most 10 label languages",
+    })
     .optional(),
   // What this template no longer ships (`template-apply/template-items.ts`).
   removedItems: z
@@ -579,6 +609,9 @@ export const PackageApplySchema = PackageApplyShape.superRefine((body, ctx) => {
       path: ["layoutConfig", "kindPages"],
       message: problem,
     });
+  // So does a playbook's own page.
+  for (const { at, message } of playbookPageProblems(body))
+    ctx.addIssue({ code: "custom", path: ["playbooks", at, "page"], message });
 });
 
 // ─── Template data changes (TEMPLATE-LIFECYCLE Contract C) ──────────────────

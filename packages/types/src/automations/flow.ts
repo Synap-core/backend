@@ -8,6 +8,7 @@
  * code, nothing from the database package.
  */
 
+import type { RecordClause } from "./record-clause.js";
 import type {
   WorkerOnly,
   WorkerSize,
@@ -67,6 +68,14 @@ export interface AutomationTriggerConfig {
    * REJECTED at the door — both compare by identity and can never match.
    */
   filters?: Record<string, unknown>;
+
+  /**
+   * "...and the RECORD matches": view filters read against the record the
+   * event is about, when the event is checked, under the owner's visibility.
+   * `filters` above says what just happened; this says what the record is.
+   * Grammar and reader: `readTriggerRecordClause` (./record-clause.ts).
+   */
+  record?: RecordClause;
 
   /**
    * Whose events a POD-WIDE automation answers to: `me` (default — its person's

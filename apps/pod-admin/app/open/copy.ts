@@ -124,6 +124,7 @@ export const en = {
   "surfaces.detach.failed": "Couldn’t detach {title}.",
   "reader.more.aria": "More about {title}",
   "reader.trail.aria": "Breadcrumb",
+  "reader.edit.done": "Done",
   "reader.signedInAs": "Signed in as {who}",
 } as const;
 
@@ -241,6 +242,7 @@ export const fr: Catalog<typeof en> = {
   "surfaces.detach.failed": "Impossible de détacher {title}.",
   "reader.more.aria": "Plus sur {title}",
   "reader.trail.aria": "Fil d’Ariane",
+  "reader.edit.done": "Terminé",
   "reader.signedInAs": "Connecté en tant que {who}",
 };
 

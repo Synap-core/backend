@@ -14,6 +14,7 @@
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { z } from "zod";
 import { validateTriggerFilters } from "@synap-core/types/automations/filter-operators";
+import { readTriggerRecordClause } from "@synap-core/types/automations";
 import { profilePresentationSchema } from "./profile-presentation-schema.js";
 import { protectedProcedure, credentialProcedure } from "../../trpc.js";
 import {
@@ -93,6 +94,11 @@ const flowAutomationTriggerConfigSchema = z
     const result = validateTriggerFilters(config.filters);
     if (!result.ok) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: result.error });
+    }
+    // Shape and event only: the kind it names may come with this definition.
+    const record = readTriggerRecordClause(config);
+    if (!record.ok) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: record.error });
     }
   });
 

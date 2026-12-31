@@ -144,6 +144,25 @@ describe("OpenObject: the card or the reader", () => {
     );
   });
 
+  it("beside a switch, a phone's title keeps its minimum and the first line; the switch stands on the next", () => {
+    const out = renderToStaticMarkup(
+      <OpenObject
+        reader="fill"
+        header={{ ...header, kind: "document" }}
+        nounDoor={<i data-switch="" />}
+      >
+        <p>page</p>
+      </OpenObject>
+    );
+    const bar = out.slice(0, out.indexOf("</header>"));
+    expect(bar).toMatch(/<h1 title="Roadmap board" class="min-w-16 truncate/);
+    // A break that only a phone draws, then the switch after it.
+    expect(bar).toContain('class="order-1 basis-full sm:hidden"');
+    expect(bar).toContain(
+      '<div class="max-sm:order-2 sm:contents"><i data-switch=""></i></div>'
+    );
+  });
+
   it("the page's modes sit on the title row as one radio group, after the title, before Share", () => {
     let chosen = "";
     const out = renderToStaticMarkup(

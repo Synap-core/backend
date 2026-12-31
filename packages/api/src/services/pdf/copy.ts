@@ -58,6 +58,8 @@ export const PDF_COPY_EN = {
     "“{file}” ({mime}) is not a file pdf.to_pdf can turn into a PDF: it takes an Office document, an image, HTML or Markdown.",
   "pdf.refusal.document_not_readable":
     "The document {documentId} was not found, or it is not one you can read, so nothing was sent.",
+  "pdf.refusal.document_not_released":
+    "“{document}” has no released version yet, and released versions are what you can read, so nothing was sent.",
   "pdf.refusal.not_a_text_document":
     "“{document}” is a {type} document, not text: pdf.from_document prints Markdown, plain text or a web page. A stored file goes through pdf.to_pdf with its file id.",
   "pdf.refusal.home_read_only":

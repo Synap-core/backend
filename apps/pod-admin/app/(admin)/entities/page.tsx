@@ -59,7 +59,9 @@ type EntityRow = {
   workspaceName: string | null;
   userId: string;
   createdAt: Date | string;
-  propertiesPreview: string;
+  propertiesPreview: string | null;
+  /** Someone else's record, not shared with you: its name and content stay theirs. */
+  contentWithheld: boolean;
 };
 
 /** `?focus=` must be a real entity id before we spend a query on it —
@@ -407,10 +409,16 @@ function EntitiesInner({
                 <div className="flex min-w-0 items-center gap-2">
                   <Database className="h-3.5 w-3.5 shrink-0 text-foreground/35" />
                   <span className="truncate type-meta text-foreground">
-                    {pinnedFocus.title ?? (
+                    {pinnedFocus.contentWithheld ? (
                       <span className="text-foreground/65 italic">
-                        Untitled
+                        Private record
                       </span>
+                    ) : (
+                      (pinnedFocus.title ?? (
+                        <span className="text-foreground/65 italic">
+                          Untitled
+                        </span>
+                      ))
                     )}
                   </span>
                   <span className="truncate font-mono type-label text-foreground/65">
@@ -557,8 +565,12 @@ function EntityTableRow({
             }
             className="truncate type-meta text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
           >
-            {item.title ?? (
-              <span className="text-foreground/65 italic">Untitled</span>
+            {item.contentWithheld ? (
+              <span className="text-foreground/65 italic">Private record</span>
+            ) : (
+              (item.title ?? (
+                <span className="text-foreground/65 italic">Untitled</span>
+              ))
             )}
           </Link>
         }

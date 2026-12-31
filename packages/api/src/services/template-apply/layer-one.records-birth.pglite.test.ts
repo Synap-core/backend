@@ -222,7 +222,11 @@ it("a birth records every item, by the names an update reads them under", async 
   });
   // Everything is there, and nothing of it reads as something to add.
   expect(items.added).toEqual({});
-  expect(Object.keys(items.held)).toHaveLength(7);
+  // Seven items, and the label the template gave the field "stage" (the
+  // record's `fieldLabel:` key, language packs W2b): what a later pass
+  // compares the field's label with, so a label the person gives stays theirs.
+  expect(items.held).toHaveProperty(["fieldLabel:shoot.stage"], "Stage");
+  expect(Object.keys(items.held)).toHaveLength(7 + 1);
   // And that its automations are listed: none is there to ask about.
   expect(rows[0]!.r).toEqual({
     given: { ...items.held, [AUTOMATIONS_LISTED]: AUTOMATIONS_TO_COME },

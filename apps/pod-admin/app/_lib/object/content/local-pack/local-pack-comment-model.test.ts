@@ -12,7 +12,9 @@ import { SessionAnchorSchema } from "@synap-core/types/comment-anchor";
 import {
   commentListView,
   commentTargetOf,
+  pastedPicture,
   sessionCommentInput,
+  storePicture,
   type CommentListFacts,
   type CommentTarget,
 } from "./local-pack-comment-model";
@@ -214,5 +216,85 @@ describe("commentListView: what the popover draws", () => {
     if (view.state !== "threads") throw new Error(view.state);
     expect(view.threads[0]!.author).toBe("you");
     expect(view.threads[0]!.replies[0]!.author).toBe("agent");
+  });
+});
+
+describe("a picture on the comment", () => {
+  const target: CommentTarget = {
+    sessionId: SESSION,
+    build: { source: "local-pack" },
+  };
+  const screen = { pathname: "/projects", search: "", width: 390, height: 844 };
+
+  it("is named by the anchor, and only when there is one", () => {
+    const sent = (screenshot?: string) =>
+      sessionCommentInput(target, { ...screen, screenshot }, "Look", "r1")
+        ?.anchor.screen;
+    expect(sent(DOC)?.screenshot).toBe(DOC);
+    expect(sent()).not.toHaveProperty("screenshot");
+  });
+
+  it("is read back on its thread; a thread without one has none", () => {
+    const thread = (id: string, screenshot?: string) => ({
+      id,
+      content: "Look",
+      userId: "me",
+      authorType: "human",
+      agentUserId: null,
+      timestamp: "2026-12-30T20:00:00.000Z",
+      anchor: sessionCommentInput(target, { ...screen, screenshot }, "x", "r")
+        ?.anchor,
+      replies: [],
+    });
+    const view = commentListView(
+      {
+        isError: false,
+        data: { counts: { open: 2 }, threads: [thread("a", DOC), thread("b")] },
+      },
+      "me"
+    );
+    expect(
+      view.state === "threads" && view.threads.map((t) => t.picture)
+    ).toEqual([DOC, null]);
+  });
+
+  it("pasted: an image is taken, words stay words", () => {
+    const png = new File(["x"], "image.png", { type: "image/png" });
+    const clip = (files: File[], text = "") =>
+      ({
+        files: files as unknown as FileList,
+        getData: () => text,
+      }) as Pick<DataTransfer, "files" | "getData">;
+    expect(pastedPicture(clip([png]))).toBe(png);
+    expect(pastedPicture(clip([png], "copied words"))).toBeNull();
+    expect(
+      pastedPicture(
+        clip([new File(["x"], "a.pdf", { type: "application/pdf" })])
+      )
+    ).toBeNull();
+  });
+
+  it("stored: in the session's space, and every refusal is said", async () => {
+    const uploads: string[] = [];
+    const store = (workspaceId: string | null, status = 200) =>
+      storePicture({
+        readSession: async () => ({ workspaceId }),
+        upload: async (ws) => {
+          uploads.push(ws);
+          return status === 200
+            ? { ok: true, fileId: DOC }
+            : { ok: false, status };
+        },
+      });
+    expect(await store("ws-1")).toEqual({ ok: true, fileId: DOC });
+    expect(await store("ws-1", 413)).toMatchObject({
+      ok: false,
+      words: { key: "attach.refused.size" },
+    });
+    expect(await store(null)).toEqual({
+      ok: false,
+      words: { key: "attach.noSpace" },
+    });
+    expect(uploads).toEqual(["ws-1", "ws-1"]);
   });
 });

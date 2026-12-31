@@ -2173,6 +2173,7 @@ describe("ci-changes: holds never read as passed", () => {
       ],
       ["ci.yml", [".github/workflows/ci.yml"], true],
       ["the person-doors check", ["scripts/ci/person-doors.mjs"], true],
+      ["the agent templates check", ["scripts/ci/official-agents.mjs"], true],
       [
         "the person-doors list",
         ["packages/api/src/routers/person-doors.json"],
@@ -2643,5 +2644,10 @@ describe("ci.yml: every required check runs, and passes a skipped tier only out 
     expect(doors).toContain(
       'git show "$1:packages/api-types/src/generated.d.ts"'
     );
+    // The built-in agent templates: on app-bases main, the copy read from git.
+    const agents = step("Built-in agent templates");
+    expect(agents).toContain("!cancelled()");
+    expect(agents).toContain("official-agents.mjs check --copy");
+    expect(agents).toContain('git show "HEAD:');
   });
 });

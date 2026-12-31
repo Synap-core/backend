@@ -164,6 +164,8 @@ const CreateSurfaceBodySchema = z.object({
     })
     .optional(),
   slot: z.string().max(40).optional(),
+  /** With `slot`: it becomes the ONE look there; the earlier ones come off. */
+  replaceSlot: z.boolean().optional(),
   label: z.string().max(ATTACHMENT_LABEL_MAX).optional(),
   ...WriteCommon,
 });
@@ -440,7 +442,8 @@ export function registerSurfacesRoutes(app: HubHono): void {
         bodyWorkspaceId: parsed.data.spec?.workspaceId,
       });
       if (offKey) return answer(c, offKey);
-      return answer(c, await createSurface(who.actor, parsed.data));
+      const { replaceSlot, ...input } = parsed.data;
+      return answer(c, await createSurface(who.actor, input, { replaceSlot }));
     } catch (err) {
       // A refusal the caller can act on (not found, forbidden, conflict)
       // keeps its status and words; only an unknown error is a 500.
