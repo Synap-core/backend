@@ -788,6 +788,82 @@ function clientUpdate(text: string): Uint8Array {
   return Y.encodeStateAsUpdate(d);
 }
 
+describe("an editor lowered to read while connected", () => {
+  function connected() {
+    const server = setupYjsServer({
+      io: new SocketIOServer(),
+    }) as unknown as {
+      initSyncListeners: (s: any, d: Y.Doc) => void;
+      startSynchronization: (s: any, d: Y.Doc) => void;
+    };
+    const doc = new Y.Doc();
+    const socket = fakeSocket("edit");
+    server.initSyncListeners(socket, doc);
+    server.startSynchronization(socket, doc);
+    const step1 = socket.emits.find(([e]) => e === "sync-step-1")!;
+    return {
+      doc,
+      socket,
+      ack: step1[2] as (u: Uint8Array) => void,
+      update: socket.handlers.get("sync-update")!,
+    };
+  }
+
+  it.each(["update", "ack"] as const)(
+    "writes before, and no longer after, through the %s path",
+    (path) => {
+      const c = connected();
+      c[path](clientUpdate("a"));
+      expect(c.doc.getText("t").toString()).toBe("a");
+      (c.socket.data as { yjsAccess: string }).yjsAccess = "read";
+      c[path](clientUpdate("b"));
+      expect(c.doc.getText("t").toString()).toBe("a");
+    }
+  );
+});
+
+describe("the room gate records who the sweep re-checks", () => {
+  it("a Kratos session is re-checked, a ticket is not", async () => {
+    const session = await connect(DOC, { userId: EDITOR, token: "tok-editor" });
+    expect(session.data.yjsAdmission).toEqual({
+      userId: EDITOR,
+      session: true,
+    });
+    mocks.tickets.set("synap_rt_sweep", {
+      userId: EDITOR,
+      documentId: DOC,
+      access: "edit",
+      apiKeyId: "key-1",
+      expiresAt: Date.now() + 60_000,
+      consumed: false,
+    });
+    const ticket = await connect(DOC, {
+      userId: EDITOR,
+      token: "synap_rt_sweep",
+    });
+    expect(ticket.data.yjsAdmission).toEqual({
+      userId: EDITOR,
+      session: false,
+    });
+  });
+
+  it("a connected socket is listed for the sweep until it disconnects", () => {
+    const server = setupYjsServer({ io: new SocketIOServer() });
+    // [0] is y-socket.io's own listener; [1] is ours.
+    const listeners = (server as any).nsp.listeners("connection");
+    let gone = () => {};
+    const socket = {
+      once: (_event: string, fn: () => void) => {
+        gone = fn;
+      },
+    };
+    listeners[1](socket);
+    expect([...server.openSockets()]).toEqual([socket]);
+    gone();
+    expect([...server.openSockets()]).toEqual([]);
+  });
+});
+
 describe("a read socket is served, but its updates are dropped", () => {
   function hooks() {
     const io = new SocketIOServer();
