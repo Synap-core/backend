@@ -634,7 +634,7 @@ html.light,
   --synap-paper: #fbfaf6; /* Menteo paper */
 
   --synap-color: #1d1c19; /* spatial ink */
-  --synap-color-secondary: #67635b; /* spatial ink-2 */
+  --synap-color-secondary: #57534c; /* spatial ink-2 */
   --synap-muted: #6b665c; /* spatial ink-3 */
   --synap-muted-foreground: var(--synap-muted); /* DEPRECATED alias of --synap-muted */
 
