@@ -13,7 +13,7 @@
  * are read from it. A proposal of a space is told by `fromProposal`, a decided
  * one is no news. A failed read or write throws, so the job is retried.
  */
-import { db, eq, isPersonalTarget, proposals } from "@synap/database";
+import { db, eq, personalRequestOwner, proposals } from "@synap/database";
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { notifyPodWideProposal } from "../../notifications/notify-pod-wide-proposal.js";
 
@@ -61,14 +61,15 @@ export const tellPodAdminsReactionEffect: ReactionEffect = {
     if (proposal.workspaceId !== null || proposal.status !== "pending") {
       return [];
     }
-    // A personal request with nobody recorded as its person is told to nobody:
-    // an admin could not open it.
-    const personal = isPersonalTarget(proposal.targetType);
-    if (personal && !proposal.subjectUserId) return [];
+    // A personal request is told to its person only; with nobody recorded as
+    // its person, to nobody: an admin could not open it.
+    const owner = personalRequestOwner(proposal);
+    const personal = owner !== undefined;
+    if (personal && !owner) return [];
     const label = labelOf(proposal.targetType, proposal.proposalType);
     const pattern = textIn(proposal.data, "targetPattern");
     const notice: Parameters<typeof notifyPodWideProposal>[0] = {
-      onlyFor: personal ? proposal.subjectUserId : null,
+      onlyFor: personal ? owner : null,
       proposalId: proposal.id,
       proposalType: label,
       description: pattern !== undefined ? `${label} — ${pattern}` : label,

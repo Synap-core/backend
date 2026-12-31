@@ -10,11 +10,10 @@ import {
   or,
   gte,
   inArray,
-  notInArray,
   desc,
   asc,
   personOfOwner,
-  PERSONAL_TARGET_TYPES,
+  personalRequestVisibleWhere,
   automations,
   automationRuns,
   automationStepRuns,
@@ -332,15 +331,13 @@ export async function executeProposalsQueryStep(
   const conditions: SQL[] = [
     proposalsQueryVisibilityWhere({ workspaceId, ownerId }),
   ];
-  // A message waiting to go out, or a Library's, is one person's whatever its
-  // space (its summary names who the message is for).
-  const personal = notInArray(proposals.targetType, [...PERSONAL_TARGET_TYPES]);
+  // A personal request (a message waiting to go out, a Library's, a
+  // connection's import, a run with one person's account) is that person's
+  // whatever its space: the owner's own pass, nobody else's.
   const person = ownerId
     ? ((await personOfOwner(db, ownerId)) ?? ownerId)
     : undefined;
-  conditions.push(
-    person ? or(personal, eq(proposals.subjectUserId, person))! : personal
-  );
+  conditions.push(personalRequestVisibleWhere(person ?? ""));
   if (statuses) conditions.push(inArray(proposals.status, statuses));
   if (ids) conditions.push(inArray(proposals.id, ids));
   if (targetType) conditions.push(eq(proposals.targetType, targetType));

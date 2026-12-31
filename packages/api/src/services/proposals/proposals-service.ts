@@ -608,6 +608,12 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // it (`proposals.reopen`), so no sweep ends it again. A revise that could
   // plant it would exempt an agent's own request from every sweep.
   "keptByPerson",
+  // `actsWithAccountOf` — whose account approving the request runs with, read
+  // by the insert door from the credential (`run-account.ts`). It decides who
+  // alone may read and decide the request (`personal-proposal-targets.ts`): a
+  // revise that could clear it would open another person's request to the
+  // space, one that could set it would take a request from its reviewers.
+  "actsWithAccountOf",
 ] as const;
 
 /**
@@ -780,6 +786,8 @@ const PROTECTED_FIELD_REASON: Record<
     "it is the question lives the door vetted when it filed the update (server-only); file the update again to change them",
   keptByPerson:
     "it records that a person reopened the request, not reviewable content",
+  actsWithAccountOf:
+    "it records whose account approving the request runs with, read by the pod when it was filed, not reviewable content",
   __editBase:
     "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };

@@ -42,7 +42,7 @@ import {
   waitsWithNoOwnerForAdminWhere,
 } from "../../services/proposals/record-gate.js";
 import { authoredByUser } from "../../services/agent-identity-service.js";
-import { PERSONAL_TARGET_TYPES } from "@synap/database";
+import { personalRequestVisibleWhere } from "@synap/database";
 
 /**
  * The DEFAULT population of the proposal review queue: **LENS ∪ OWNERSHIP**.
@@ -102,16 +102,14 @@ export function proposalUserFloor(userId: string): SQL {
 
 /**
  * SQL twin of `isForeignLibraryProposal` (`utils/proposal-visibility.ts`): a
- * Library proposal (`library/organize`), or a message waiting to go out
- * (`messaging`), is visible to its subject only — every other proposal passes.
- * In the user floor, so every list door built on
- * it (tRPC list/groups, Hub `listProposals`) carries it.
+ * personal request (`personalRequestVisibleWhere`, @synap/database: a
+ * Library's, a message waiting to go out, a connection's import, a run with
+ * one person's account) is visible to its person only — every other proposal
+ * passes. In the user floor, so every list door built on it (tRPC
+ * list/groups, Hub `listProposals`) carries it.
  */
 export function ownLibraryProposalWhere(userId: string): SQL {
-  return drizzleSql`(coalesce(${proposals.targetType}, '') NOT IN (${drizzleSql.join(
-    PERSONAL_TARGET_TYPES.map((t) => drizzleSql`${t}`),
-    drizzleSql`, `
-  )}) OR ${proposals.subjectUserId} = ${userId})`;
+  return personalRequestVisibleWhere(userId);
 }
 
 /** The subset of `list`/`groups` input both procedures scope identically on. */

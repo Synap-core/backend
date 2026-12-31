@@ -183,6 +183,7 @@ import {
 import { recordSessionArtifact } from "../../services/focus-sessions/record-session-artifact.js";
 import { readProposalExpectedKey } from "../../services/focus-sessions/slot-keys.js";
 import { displayLabelFromRecord } from "./helper-functions.js";
+import { assertNotForeignLibraryProposal } from "../../utils/proposal-visibility.js";
 import {
   normalizeObjectKind,
   resolveStatusLabel,
@@ -802,6 +803,11 @@ export async function completeProposalApproval(
   viaApp: { publicId: string; name: string } | null,
   options?: { onProgress?: MaterializeOptions["onProgress"] }
 ): Promise<ProposalExecutorResult> {
+  // A personal request runs only as its person: what it acts with is their
+  // account, so an approval by anyone else would act with the approver's
+  // (`personal-proposal-targets.ts`). Every door and the background job reach
+  // this, so none can apply it as another person.
+  assertNotForeignLibraryProposal(args.proposal, args.userId);
   // Read before it applies: a delete takes the record this right hangs on.
   const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
   const result = await applyProposalApprovalInner(args, options?.onProgress);

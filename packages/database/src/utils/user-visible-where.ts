@@ -61,6 +61,7 @@ import { podMemberPersonWhere, podReaderWhere } from "./pod-membership.js";
 import { podAdminWhere } from "./pod-role.js";
 import { membershipHolderIds } from "./owner-person.js";
 import { ownsSpaceWhere } from "./space-owner.js";
+import { personalRequestVisibleWhere } from "./personal-proposal-targets.js";
 
 /**
  * The workspace lens, as a composable scope dimension:
@@ -175,21 +176,26 @@ export function podVisibleWorkspaceIds(userId: string) {
  * for, and the person of the agent that made it. The page of a request opens to the same people
  * (`assertProposalVisibleTo`, @synap/api utils/proposal-visibility.ts); a
  * parity test holds the two together. Says nothing about a request in a space.
+ * A personal request is its person's only (`personalRequestVisibleWhere`):
+ * none of the other arms, the pod admin's included, opens it.
  */
 export function unplacedRequestVisibleWhere(userId: string): SQL {
   const ownAgents = db
     .select({ id: users.id })
     .from(users)
     .where(and(eq(users.createdByUserId, userId), eq(users.userType, "agent")));
-  return or(
-    podAdminWhere(userId),
-    eq(proposals.createdBy, userId),
-    eq(proposals.subjectUserId, userId),
-    // `created_by` holds the person or the agent, whichever door filed it.
-    inArray(proposals.agentUserId, ownAgents),
-    inArray(proposals.createdBy, ownAgents),
-    // Last: it unpacks the whole request.
-    drizzleSql`${proposals.data} ->> 'sourceId' = ${userId}`
+  return and(
+    or(
+      podAdminWhere(userId),
+      eq(proposals.createdBy, userId),
+      eq(proposals.subjectUserId, userId),
+      // `created_by` holds the person or the agent, whichever door filed it.
+      inArray(proposals.agentUserId, ownAgents),
+      inArray(proposals.createdBy, ownAgents),
+      // Last: it unpacks the whole request.
+      drizzleSql`${proposals.data} ->> 'sourceId' = ${userId}`
+    ),
+    personalRequestVisibleWhere(userId)
   )!;
 }
 
@@ -225,11 +231,17 @@ export function userVisibleWhere(
   // Requests have their own rule for "in no space", asked by every reader.
   const table = workspaceIdColumn.table as Table | undefined;
   if (table && getTableName(table) === getTableName(proposals)) {
-    return or(
-      inArray(col, memberWs),
-      inArray(col, ownedWs),
-      and(wholePodReaderWhere(userId), inArray(col, podVisibleWs)),
-      and(isNull(workspaceIdColumn), unplacedRequestVisibleWhere(userId))
+    // A personal request (`personal-proposal-targets.ts`) is its person's
+    // alone, in a space or in none: a seat or a pod admin role reads nothing
+    // of it.
+    return and(
+      or(
+        inArray(col, memberWs),
+        inArray(col, ownedWs),
+        and(wholePodReaderWhere(userId), inArray(col, podVisibleWs)),
+        and(isNull(workspaceIdColumn), unplacedRequestVisibleWhere(userId))
+      ),
+      personalRequestVisibleWhere(userId)
     )!;
   }
   // `or(...)` of non-null operands is non-null.

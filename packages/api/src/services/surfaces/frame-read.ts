@@ -210,6 +210,7 @@ import {
   inArray,
   isNull,
   or,
+  personalRequestDataSql,
 } from "@synap/database";
 import {
   channels,
@@ -751,6 +752,8 @@ async function loadProposalCandidate(
       subjectUserId: proposals.subjectUserId,
       createdBy: proposals.createdBy,
       sourceId: drizzleSql<string | null>`${proposals.data} ->> 'sourceId'`,
+      // What the personal rule reads of the payload, and nothing more.
+      data: personalRequestDataSql(),
       reads:
         drizzleSql<unknown>`${proposals.data} -> 'data' -> 'reads'`.mapWith(
           proposals.data

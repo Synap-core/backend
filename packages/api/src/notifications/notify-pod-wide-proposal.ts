@@ -87,7 +87,7 @@ export async function notifyPodWideProposal(opts: {
   /** The session the proposal was filed in: its notice's fact carries it. */
   sessionId?: string | null;
   /**
-   * The one person a personal request is for (`isPersonalTarget`: a message
+   * The one person a personal request is for (`personalRequestOwner`: a message
    * waiting to go out, a Library's): they are told, and no admin is. Its notice
    * names who the message is for, and nobody else can open it.
    */

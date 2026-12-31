@@ -141,6 +141,7 @@ import { NotificationService } from "../notifications/NotificationService.js";
 import { observationValidatedOnThisPod } from "../services/pod-purpose/pod-purpose.js";
 import { notifyProposalCreatedOrdered } from "../notifications/notify-proposal-created-ordered.js";
 import { settleSupersededProposals } from "../services/proposals/settle-superseded.js";
+import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../services/proposals/proposal-class.js";
 import {
   listAgentGovernanceOverrides,
   type AgentGovernanceOverride,
@@ -176,7 +177,10 @@ import { openLink, openPath } from "./deep-links.js";
 // TYPE-ONLY: the value import is deferred inside the cap refusal (that module
 // imports this one, so a runtime import here would be a cycle).
 import type { RaiseProposalCapRequest } from "../services/proposals/recommend-raise-proposal-cap.js";
-import { isPersonalTarget } from "@synap/database";
+import {
+  ACTS_WITH_ACCOUNT_OF_KEY,
+  personalRequestOwner,
+} from "@synap/database";
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
@@ -2953,6 +2957,8 @@ async function evaluatePermission(
           expectedKey: _callerSlotKey,
           // Only `proposals.reopen` stamps a keep.
           [PROPOSAL_KEPT_KEY]: _callerKeep,
+          // Only the insert door says whose account a request runs with.
+          [ACTS_WITH_ACCOUNT_OF_KEY]: _callerAccount,
           ...receiptData
         } = data ?? {};
         try {
@@ -3321,7 +3327,12 @@ async function evaluatePermission(
         // remains the event spine.
         let autoApprovedProposalId: string | undefined;
         // Only `proposals.reopen` stamps a keep.
-        const { [PROPOSAL_KEPT_KEY]: _callerKeep, ...filedData } = data ?? {};
+        const {
+          [PROPOSAL_KEPT_KEY]: _callerKeep,
+          // Only the insert door says whose account a request runs with.
+          [ACTS_WITH_ACCOUNT_OF_KEY]: _callerAccount,
+          ...filedData
+        } = data ?? {};
         const receiptProjectId = await deriveProposalProjectId({
           projectId,
           sessionId: sessionId ?? null,
@@ -4453,19 +4464,23 @@ export async function notifyProposalCreated(
   // fan-out race the idempotency SELECT and the human gets told twice. A
   // WORKSPACE proposal passes `podWide: null`: its attention is
   // `NotificationService.fromProposal` above, and the reactor bails on it.
+  // A personal request (`personalRequestOwner`) is told to its person only,
+  // and with nobody recorded as its person, to nobody.
+  const personalOwner = personalRequestOwner(proposal);
   await notifyProposalCreatedOrdered({
-    podWide: input.workspaceId
-      ? null
-      : {
-          proposalId: proposal.id,
-          proposalType: `${input.targetType}.${input.proposalType}`,
-          description:
-            input.notificationDescription ??
-            `${input.proposalType} ${input.targetType}`,
-          agentUserId: input.agentUserId ?? undefined,
-          sessionId: proposal.sessionId,
-          onlyFor: isPersonalTarget(input.targetType) ? input.userId : null,
-        },
+    podWide:
+      input.workspaceId || personalOwner === null
+        ? null
+        : {
+            proposalId: proposal.id,
+            proposalType: `${input.targetType}.${input.proposalType}`,
+            description:
+              input.notificationDescription ??
+              `${input.proposalType} ${input.targetType}`,
+            agentUserId: input.agentUserId ?? undefined,
+            sessionId: proposal.sessionId,
+            onlyFor: personalOwner ?? null,
+          },
     proposalId: proposal.id,
   });
 }
@@ -4648,6 +4663,28 @@ async function createPendingProposalRow(
   // Shared PENDING-proposal INSERT (SSOT in @synap/database) — the same row
   // shape the automation write path uses via proposeAutomationWrite. createdBy
   // keeps this path's fallback (explicit → agent → requesting user).
+  // WHOSE ACCOUNT IT RUNS WITH: a run that resolves the credential of the
+  // person it runs as is that person's request alone (`run-account.ts`,
+  // `personal-proposal-targets.ts`), read here once for every door that files
+  // one.
+  let actsWithAccountOf: string | null = null;
+  if (input.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE) {
+    const { runUsesAPersonsAccount } =
+      await import("../services/capabilities/run-account.js");
+    if (
+      await runUsesAPersonsAccount(
+        {
+          targetId: input.targetId,
+          data: input.data,
+          workspaceId: input.workspaceId ?? null,
+        },
+        tx ?? db
+      )
+    ) {
+      actsWithAccountOf = input.userId;
+    }
+  }
+
   const result = await insertPendingProposal(
     {
       workspaceId: input.workspaceId,
@@ -4655,6 +4692,7 @@ async function createPendingProposalRow(
       targetId: input.targetId,
       proposalType: input.proposalType,
       data: input.data,
+      actsWithAccountOf,
       createdBy: input.createdBy ?? input.agentUserId ?? input.userId,
       proposedByUserId: input.proposedByUserId,
       // OWNER FLOOR (0248): `input.userId` is the HUMAN this door already treats

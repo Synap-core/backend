@@ -25,6 +25,7 @@ import {
   type StoredProposalData,
 } from "@synap-core/types/proposals";
 import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
+import { ACTS_WITH_ACCOUNT_OF_KEY } from "./personal-proposal-targets.js";
 import { isUniqueViolation } from "./pg-errors.js";
 import {
   hasProposalFactDoor,
@@ -142,6 +143,13 @@ export interface InsertPendingProposalInput {
    * cannot determine a human leaves it NULL.
    */
   subjectUserId?: string | null;
+  /**
+   * The person whose account approving this request runs with, as the filing
+   * door read it from the credential the run will use. Makes the request
+   * theirs alone (`personal-proposal-targets.ts`). Stored as
+   * `data.actsWithAccountOf`; a value the caller put in `data` is dropped.
+   */
+  actsWithAccountOf?: string | null;
   agentUserId?: string | null;
   threadId?: string | null;
   commandRunId?: string | null;
@@ -998,6 +1006,13 @@ async function insertPendingProposalRow(
   // be ended by a sweep.
   const storedData = { ...markedData };
   delete (storedData as Record<string, unknown>)[PROPOSAL_KEPT_KEY];
+  // Whose account the request runs with is the filing door's reading, never
+  // the caller's: it decides who alone may read and approve the request.
+  delete (storedData as Record<string, unknown>)[ACTS_WITH_ACCOUNT_OF_KEY];
+  if (input.actsWithAccountOf) {
+    (storedData as Record<string, unknown>)[ACTS_WITH_ACCOUNT_OF_KEY] =
+      input.actsWithAccountOf;
+  }
   // Only this door says a row is still to bind.
   delete (storedData as Record<string, unknown>)[SESSION_BIND_PENDING_KEY];
   if (found && "pending" in found) {

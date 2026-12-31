@@ -212,6 +212,16 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
   const FILTERS = [
     join(API_SRC, "utils", "proposal-visibility.ts"),
     join(API_SRC, "routers", "proposals", "review-authority.ts"),
+    // The one rule of a personal request, which every floor above asks.
+    join(
+      API_SRC,
+      "..",
+      "..",
+      "database",
+      "src",
+      "utils",
+      "personal-proposal-targets.ts"
+    ),
   ].filter((p) => {
     try {
       readFileSync(p, "utf8");
@@ -223,30 +233,32 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
 
   it("finds the visibility/authority modules it claims to guard", () => {
     // A path typo would make every assertion below vacuously pass.
-    expect(FILTERS.length).toBe(2);
+    expect(FILTERS.length).toBe(3);
   });
 
   /**
-   * The first exception (bfff06584, 2026-10-18): a LIBRARY proposal
-   * (`targetType === "library"`) belongs to its subject alone, and so does
-   * a message waiting to go out (`"messaging"`):
-   * `isForeignLibraryProposal` reads `subjectUserId` — for those target types
-   * only (`PERSONAL_TARGET_TYPES`), never as a general floor. Every line of a
-   * filter module that names
-   * `subjectUserId` must be one of these exact forms; anything else (a general
-   * `subjectUserId === viewer` floor) fails here.
+   * The first exception (bfff06584, 2026-10-18; widened 31 Dec 2026): a
+   * PERSONAL request (a Library's, a message waiting to go out, a
+   * connection's import, a run with one person's account) belongs to its
+   * person alone. Its person is read in ONE place, `personalRequestOwner` and
+   * its SQL twin (@synap/database `personal-proposal-targets.ts`), and only
+   * for a request that rule calls personal, never as a general floor. Every
+   * line of a filter module that names `subjectUserId` must be one of these
+   * exact forms; anything else (a general `subjectUserId === viewer` floor)
+   * fails here.
    */
   const LIBRARY_SUBJECT_FORMS = [
-    /^\s*proposal: \{ targetType: string \| null; subjectUserId: string \| null \},$/,
-    /^\s*isPersonalTarget\(proposal\.targetType\) && proposal\.subjectUserId !== userId$/,
+    /^\s*subjectUserId: string \| null;$/,
+    /^\s*return stampedAccountOf\(row\.data\) \?\? row\.subjectUserId \?\? null;$/,
     /^\s*subjectUserId: true,$/,
     /^\s*subjectUserId: proposals\.subjectUserId,$/,
+    /^\s*const owner = sql`CASE WHEN \$\{stamped\} THEN \$\{proposals\.data\} ->> \$\{KEY\} ELSE \$\{proposals\.subjectUserId\} END`;$/,
   ];
 
-  it("the Library exception forms still recognise their own lines", () => {
+  it("the personal exception forms still recognise their own lines", () => {
     expect(
       LIBRARY_SUBJECT_FORMS[1].test(
-        "    isPersonalTarget(proposal.targetType) && proposal.subjectUserId !== userId"
+        "  return stampedAccountOf(row.data) ?? row.subjectUserId ?? null;"
       )
     ).toBe(true);
     expect(

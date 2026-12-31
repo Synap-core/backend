@@ -39,7 +39,10 @@ import {
   workspaceMembers,
   users,
 } from "@synap/database/schema";
-import { isPersonalTarget } from "@synap/database";
+import {
+  isAnothersPersonalRequest,
+  type PersonalRequestRow,
+} from "@synap/database";
 import { isPodAdmin } from "./workspace-role.js";
 import { sessionReadableWhere } from "../access/session-visibility.js";
 import { recordOwnerDecides } from "../services/proposals/record-gate.js";
@@ -48,31 +51,29 @@ import { proposalSessionIds } from "../services/proposals/session-content-redact
 type Database = typeof defaultDb;
 
 /**
- * A LIBRARY proposal (`library/organize`, an agent's idea for organising one
- * person's Library) belongs to that person alone — its subject. Anyone else,
- * pod admins included, is told it does not exist (NOT_FOUND): it names their
- * groups and kept items. The SAME rule `proposals.list` applies
- * (`scope-conditions.ts`); every by-id read and decision door checks it.
- *
- * A message waiting to go out (`messaging`, filed only by the external send
- * door) is the same: it carries what the person is about to write to somebody,
- * and a conversation is private to whoever has it (founder decision eff3f76e,
- * 2026-12-26). Only they could ever send it.
+ * A PERSONAL request (`isPersonalRequest`, @synap/database
+ * `personal-proposal-targets.ts`) belongs to its person alone: an agent's idea
+ * for organising their Library, a message waiting to go out from their
+ * account, the records a connection of theirs read, a run that would act with
+ * their account. Anyone else, pod admins included, is told it does not exist
+ * (NOT_FOUND): a conversation is private to whoever has it (founder decision
+ * eff3f76e, 2026-12-26), and what comes from one person's account is theirs
+ * (31 Dec 2026). The SAME rule `proposals.list` applies
+ * (`scope-conditions.ts`, `userVisibleWhere`); every by-id read and decision
+ * door checks it, and the apply door refuses to run it as anyone else.
  */
 export function isForeignLibraryProposal(
-  // Both keys REQUIRED: a row loaded without them would read as "not a
-  // Library proposal" and pass — a select that forgets one must not compile.
-  proposal: { targetType: string | null; subjectUserId: string | null },
+  // Every key REQUIRED: a row loaded without one would read as "not
+  // personal" and pass — a select that forgets one must not compile.
+  proposal: PersonalRequestRow,
   userId: string
 ): boolean {
-  return (
-    isPersonalTarget(proposal.targetType) && proposal.subjectUserId !== userId
-  );
+  return isAnothersPersonalRequest(proposal, userId);
 }
 
 /** Throw NOT_FOUND for a personal proposal that is not `userId`'s (see above). */
 export function assertNotForeignLibraryProposal(
-  proposal: { targetType: string | null; subjectUserId: string | null },
+  proposal: PersonalRequestRow,
   userId: string
 ): void {
   if (isForeignLibraryProposal(proposal, userId)) {
@@ -99,6 +100,7 @@ export async function assertProposalVisibleTo(
       data: true,
       agentUserId: true,
       targetType: true,
+      proposalType: true,
       subjectUserId: true,
       createdBy: true,
     },
@@ -201,7 +203,7 @@ export async function assertLoadedProposalVisibleTo(
   opts?: { db?: Database }
 ): Promise<void> {
   const database = opts?.db ?? defaultDb;
-  // Before the pod-admin bypass: a Library is one person's.
+  // Before the pod admin is let through below: a personal request is one person's.
   assertNotForeignLibraryProposal(proposal, userId);
 
   // Pod admins may view ANY proposal on their pod. The pod-admin surface is
@@ -297,6 +299,7 @@ export async function visibleProposalIds(
       data: proposals.data,
       agentUserId: proposals.agentUserId,
       targetType: proposals.targetType,
+      proposalType: proposals.proposalType,
       subjectUserId: proposals.subjectUserId,
       createdBy: proposals.createdBy,
     })
