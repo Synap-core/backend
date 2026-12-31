@@ -1,8 +1,7 @@
 /**
  * THE TEAM ROLE AN INVITE GIVES (0608; founder, 29 Dec 2026: "member can
- * interact"). A pod invite used to seat the person as a viewer in every open
- * space, and the Member row was held only on the pod seat, so an invited
- * member could not post or comment.
+ * interact"). A pod invite seats the person in every open space with the
+ * role it gives, so an invited member can post and comment there.
  *
  *  - CHOOSING (`createInvite`): the inviter picks a role for people; with no
  *    pick, the Member row. An older client's `role` (admin, editor, viewer)

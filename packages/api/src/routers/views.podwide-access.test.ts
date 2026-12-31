@@ -82,9 +82,8 @@ describe("every views door goes through the ONE predicate", () => {
   });
 
   it("no door hand-rolls its own view permission check any more", () => {
-    // `teamRoleAllows({ … workspaceId: view.workspaceId … })` used to
-    // be copy-pasted into seven procedures; it now exists exactly once, inside
-    // `assertViewAccess`.
+    // `teamRoleAllows({ … workspaceId: view.workspaceId … })` exists exactly
+    // once, inside `assertViewAccess`.
     expect(
       SRC.match(
         /teamRoleAllows\(\{\s*db,\s*userId: callerUserId,\s*workspaceId: view\.workspaceId,/g
