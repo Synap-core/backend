@@ -185,6 +185,7 @@ import {
  * 71 adds the ordered members of a record (`relations.members`).
  * 72 adds the line the bar sends into a conversation (`sendLine.preview`,
  * `send_line`).
+ * 73 adds what a run made, for its playbook's own page (`run.made`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -829,5 +830,17 @@ describe("the frame contract at 68", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(68);
     expect(CELL_BRIDGE_READ_OPS["comments.threads"]).toEqual(["state"]);
     expect(isCellBridgeSynapOnlyReadOp("comments.threads")).toBe(true);
+  });
+});
+
+describe("the frame contract at 73 (a playbook's page shows what its run made)", () => {
+  it("is at least 73 from what a run made on (run.made: the run alone, open to a cell that is not Synap's own)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(73);
+    // The run and nothing else: a playbook or a person the cell names has no
+    // place to go, the pod finds both from the run.
+    expect(CELL_BRIDGE_READ_OPS["run.made"]).toEqual(["id"]);
+    expect(isCellBridgeSynapOnlyReadOp("run.made")).toBe(false);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["run.made"]).toBe("unaffected");
+    expect(CELL_BRIDGE_POD_LENS_OPS.has("run.made")).toBe(false);
   });
 });

@@ -151,6 +151,7 @@ const ASKS: Record<string, Record<string, string | number | boolean>> = {
   "sessions.list": { status: "all", kind: "all" },
   "sessions.get": { id: SESSION },
   "sessions.ask": { id: SESSION, slot: "name" },
+  "run.made": { id: SESSION },
   "lens.page": {},
   "documents.get": { documentId: DOC },
   "documents.picture": { documentId: DOC },
@@ -196,6 +197,8 @@ const ASKS: Record<string, Record<string, string | number | boolean>> = {
 
 /** The ops that answer nothing in this test, and the status each gives. */
 const NOT_ANSWERED: Record<string, number> = {
+  // A playbook's own page's (`frame-read.run-made`): this cell is none.
+  "run.made": 404,
   // A pod admin's.
   "pod.forecasts": 403,
   "pod.health": 403,

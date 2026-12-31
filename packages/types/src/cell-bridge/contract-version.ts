@@ -631,5 +631,18 @@
  *
  *      A bundle that reads `sendLine.preview` or declares `send_line` needs
  *      72: a pod on 71 refuses the op, so it holds the bundle.
+ *
+ *  73  a playbook's own page shows what its run made. The read `run.made`
+ *      (`id` the run): `{ things: [{ kind, id, title }], total }`, the things
+ *      that run made that the viewer may open (`things` holds the first 50,
+ *      `total` counts them all), never their content nor the words of the
+ *      run's room. It is answered only to the cell that is the page of the
+ *      run's playbook at the time of the read, and only for the person who
+ *      owns the run. The pod finds the playbook, its page and the owner from
+ *      the run itself; any other cell, page, run or person gets one same
+ *      "not found". A thing that is only a link to another site is left out.
+ *
+ *      A bundle that reads `run.made` needs 73: a pod on 72 refuses it, so it
+ *      holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 72;
+export const CELL_BRIDGE_CONTRACT_VERSION = 73;
