@@ -135,6 +135,7 @@ import type {
   HubHono,
   HubVariables,
 } from "../routers/hub-protocol/rest/_shared.js";
+import { readableObjectIds } from "@synap/database/channel-visibility";
 import { hashToken } from "../utils/share-token.js";
 import { listChannelAudienceUserIds } from "../utils/channel-visibility.js";
 import { canJoinRoom, userPrincipal } from "./door.js";
@@ -447,6 +448,13 @@ describe("a record's own conversation is read as the record is", () => {
       );
       expect(readers.sort(), poster).toEqual([OWNER, ED].sort());
     }
+  });
+
+  it("a recap names a record there only to readers of it, asked outside any request", async () => {
+    const reads = (user: string) =>
+      readableObjectIds(db, "entity", user, [DEAL1]);
+    expect(await reads(FW)).toEqual(new Set());
+    expect(await reads(ED)).toEqual(new Set([DEAL1]));
   });
 
   it("nor does the key of whoever posts", async () => {

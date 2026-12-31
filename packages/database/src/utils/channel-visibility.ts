@@ -185,7 +185,8 @@ const OBJECT_ROOM_TABLES = {
 
 /**
  * Which of `ids` `userId` may read, by the registered floor of `type`: a
- * person's own rule for a reader below the API (an automation run). No floor
+ * person's own rule for a reader below the API (an automation run), under
+ * their own team roles (0597), whoever asks. No floor
  * registered in this process → none (fail closed).
  */
 export async function readableObjectIds(
@@ -201,10 +202,12 @@ export async function readableObjectIds(
   // Every table keys on a uuid `id`, the only column read here.
   const table = OBJECT_ROOM_TABLES[type] as typeof entities;
   const asked = alias(table, "asked");
-  const rows = await database
-    .select({ id: asked.id })
-    .from(asked)
-    .where(and(inArray(asked.id, [...ids]), floor(userId, asked.id)));
+  const rows = await withPersonGrantOf(database, userId, async () =>
+    database
+      .select({ id: asked.id })
+      .from(asked)
+      .where(and(inArray(asked.id, [...ids]), floor(userId, asked.id)))
+  );
   return new Set(rows.map((r) => r.id));
 }
 
