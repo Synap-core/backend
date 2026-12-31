@@ -3,7 +3,6 @@ import {
   db,
   eq,
   getDb,
-  getRequestGrant,
   proposals,
   transitionProposal,
 } from "@synap/database";
@@ -75,15 +74,16 @@ export async function approveProjectFiling(
   // a key's grant files only records that grant may write where they are now
   // (`assertGrantMayFile`). The decide fence already refuses a project pin
   // (`proposalIsFiling`); this holds even if a door forgets it.
-  if (getRequestGrant()) {
-    await assertGrantMayFile(
-      await loadProjectFilingPlan(await getDb(), {
-        userId: ownerUserId,
-        projectId,
-        entityIds,
-      })
-    );
-  }
+  // The owner's team role is asked on each record too: it may have narrowed
+  // since the request was filed.
+  await assertGrantMayFile(
+    await loadProjectFilingPlan(await getDb(), {
+      userId: ownerUserId,
+      projectId,
+      entityIds,
+    }),
+    ownerUserId
+  );
 
   const result = await applyProjectFiling({
     ownerUserId,

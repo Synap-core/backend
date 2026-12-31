@@ -57,6 +57,7 @@ import {
   liveRelationWhere,
 } from "@synap/database";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { teamRoleWriteDenial } from "../../utils/team-role-write-check.js";
 import {
   grantDeniedKey,
   grantWriteDenial,
@@ -358,23 +359,26 @@ async function filingGovernance(
  * person) checks nothing here.
  */
 export async function assertGrantMayFile(
-  plan: Pick<ProjectFilingPlan, "entities">
+  plan: Pick<ProjectFilingPlan, "entities">,
+  personId?: string
 ): Promise<void> {
   const grant = getRequestGrant();
-  if (!grant) return;
   const refused: string[] = [];
   let reason: string | null = null;
   for (const e of plan.entities) {
-    const denial = await grantWriteDenial(
-      {
-        subjectType: "entity",
-        action: "update",
-        workspaceId: e.workspaceId,
-        data: { id: e.id },
-        filesIntoProject: true,
-      },
-      grant
-    );
+    const write = {
+      subjectType: "entity",
+      action: "update",
+      workspaceId: e.workspaceId,
+      data: { id: e.id },
+      filesIntoProject: true,
+    } as const;
+    // The person's team role, asked on each record where it lives now: filing
+    // changes the record, so what the role does not let them change is not
+    // theirs to file. Their key's grant (below) is asked besides.
+    const denial =
+      (personId ? await teamRoleWriteDenial(personId, write) : null) ??
+      (grant ? await grantWriteDenial(write, grant) : null);
     if (denial) {
       refused.push(e.id);
       reason ??= denial;
@@ -438,7 +442,7 @@ export async function fileEntitiesGoverned(params: {
     entityIds: params.entityIds,
   });
 
-  await assertGrantMayFile(plan);
+  await assertGrantMayFile(plan, params.userId);
 
   const payload = filingPayload(plan);
   const common = {
