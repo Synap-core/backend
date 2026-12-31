@@ -100,6 +100,24 @@ describe("pod-admin-preview.yml", () => {
     for (const s of scripts) expect(s).not.toContain("${{");
   });
 
+  it("the preview image says its tag, commit and work session, alike in the smoked and the pushed build; a release says nothing", () => {
+    // Only a uuid of the PR's text ever leaves the resolve step.
+    expect(jobBlock("resolve")).toMatch(
+      /grep -oiE '\[0-9a-f\]\{8\}\(-\[0-9a-f\]\{4\}\)\{3\}-\[0-9a-f\]\{12\}'/
+    );
+    const args = jobBlock("build").match(
+      /POD_ADMIN_PREVIEW=\$\{\{ needs\.resolve\.outputs\.preview \}\}/g
+    );
+    expect(args).toHaveLength(2);
+    const read = (p: string) => readFileSync(join(REPO, p), "utf8");
+    expect(read("apps/pod-admin/Dockerfile")).toContain(
+      'ARG POD_ADMIN_PREVIEW=""'
+    );
+    expect(read(".github/workflows/docker-publish.yml")).not.toContain(
+      "POD_ADMIN_PREVIEW"
+    );
+  });
+
   it("the image goes to its own package, never the released pod-admin one", () => {
     const build = jobBlock("build");
     expect(build).toContain('/pod-admin-preview"');

@@ -69,6 +69,7 @@ jobs:
       number: ${{ steps.pr.outputs.number }}
       sha: ${{ steps.pr.outputs.sha }}
       sha7: ${{ steps.pr.outputs.sha7 }}
+      preview: ${{ steps.pr.outputs.preview }}
     steps:
       - name: Resolve the pull request (same repository, touches pod admin)
         id: pr
@@ -92,10 +93,15 @@ jobs:
             echo "::error::PR #${N} does not touch apps/pod-admin/**"
             exit 1
           fi
+          # The work session a comment on the preview goes to: the first uuid of
+          # the body's `Pod session:` line, and nothing else of that text. None:
+          # the preview has no Comment button.
+          SESSION="$(jq -r '.body // ""' <<<"$PR_JSON" | grep -i 'pod session' | grep -oiE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' | head -n1 | tr '[:upper:]' '[:lower:]' || true)"
           {
             echo "number=${N}"
             echo "sha=${SHA}"
             echo "sha7=${SHA:0:7}"
+            echo "preview=pr-${N}-${SHA:0:7} ${SHA} ${SESSION}"
           } >> "$GITHUB_OUTPUT"
 
   announce:
@@ -190,6 +196,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
+          build-args: |
+            POD_ADMIN_PREVIEW=${{ needs.resolve.outputs.preview }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -221,6 +229,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64
+          build-args: |
+            POD_ADMIN_PREVIEW=${{ needs.resolve.outputs.preview }}
 
       - name: Digest reference
         id: digest

@@ -66,6 +66,7 @@ import {
   type CommentListFacts,
   type CommentListView,
   type CommentTarget,
+  type ScreenNow,
 } from "./local-pack-comment-model";
 
 const CATALOGS = { en, fr };
@@ -109,11 +110,14 @@ function newRequestId(): string {
 
 type SendOutcome = { kind: "sent" } | { kind: "failed"; words: string } | null;
 
-function CommentPanel({
+export function CommentPanel({
   target,
+  screen,
   onViewerChange,
 }: {
   target: CommentTarget;
+  /** What was on screen elsewhere (a preview); absent = this window. */
+  screen?: ScreenNow;
   onViewerChange: (open: boolean) => void;
 }) {
   const t = useT(CATALOGS);
@@ -194,10 +198,12 @@ function CommentPanel({
     const input = sessionCommentInput(
       target,
       {
-        pathname: window.location.pathname,
-        search: window.location.search,
-        width: window.innerWidth,
-        height: window.innerHeight,
+        ...(screen ?? {
+          pathname: window.location.pathname,
+          search: window.location.search,
+          width: window.innerWidth,
+          height: window.innerHeight,
+        }),
         screenshot,
       },
       text,
