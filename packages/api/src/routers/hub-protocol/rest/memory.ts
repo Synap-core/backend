@@ -453,8 +453,6 @@ export function registerMemoryRoutes(app: HubHono): void {
     if (!userId) {
       return c.json({ error: "userId is required" }, 400);
     }
-    const held = await sessionHoldsMemoryWrite(c);
-    if (held) return c.json(held.body, held.status) as never;
     try {
       const created: (typeof knowledgeFacts.$inferSelect)[] = [];
 
@@ -563,8 +561,6 @@ export function registerMemoryRoutes(app: HubHono): void {
     if (!userId) {
       return c.json({ error: "userId is required" }, 400);
     }
-    const held = await sessionHoldsMemoryWrite(c);
-    if (held) return c.json(held.body, held.status) as never;
     try {
       const metadataJson = body.metadata ? JSON.stringify(body.metadata) : "";
       const tagsStr = body.tags ? body.tags.join(",") : "";
@@ -635,8 +631,6 @@ export function registerMemoryRoutes(app: HubHono): void {
     if (!userId) {
       return c.json({ error: "userId is required" }, 400);
     }
-    const held = await sessionHoldsMemoryWrite(c);
-    if (held) return c.json(held.body, held.status) as never;
     try {
       const created: (typeof knowledgeFacts.$inferSelect)[] = [];
 
