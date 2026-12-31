@@ -93,6 +93,19 @@ beforeAll(async () => {
     `insert into users (id, email) values ($1, 'a@x.test'), ($2, 'b@x.test')`,
     [OWNER, SECOND]
   );
+  // Both are people of the pod: a link with no space is read by one.
+  const space = randomUUID();
+  await q(`insert into workspaces (id, name, owner_id) values ($1,'A',$2)`, [
+    space,
+    OWNER,
+  ]);
+  for (const user of [OWNER, SECOND]) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'editor')`,
+      [space, user]
+    );
+  }
 });
 
 beforeEach(() => {

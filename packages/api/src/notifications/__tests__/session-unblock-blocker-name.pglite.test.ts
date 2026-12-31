@@ -96,6 +96,19 @@ beforeAll(async () => {
     `insert into users (id, email) values ($1, 'w@x.test'), ($2, 'o@x.test')`,
     [WAITER, OTHER]
   );
+  // Both are people of the pod: a session with no space is read by one.
+  const space = randomUUID();
+  await q(`insert into workspaces (id, name, owner_id) values ($1,'A',$2)`, [
+    space,
+    WAITER,
+  ]);
+  for (const user of [WAITER, OTHER]) {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values (gen_random_uuid(), $1, $2, 'editor')`,
+      [space, user]
+    );
+  }
 });
 
 beforeEach(() => {
