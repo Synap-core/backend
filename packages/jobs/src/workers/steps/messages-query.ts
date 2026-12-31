@@ -162,7 +162,7 @@ async function gatherLinkedDocuments(
       inRunSpace(documents.workspaceId, workspaceId),
       isNull(documents.deletedAt),
       people
-        ? everybodyReadsClause("document", documents.id, people)
+        ? await everybodyReadsClause(db, "document", documents.id, people)
         : undefined,
       // The owner's own team roles (0597), as every run read.
       grantReadClauseFor(documents.id, ownerId)

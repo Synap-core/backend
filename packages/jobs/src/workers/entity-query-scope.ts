@@ -215,7 +215,12 @@ export async function runReadWhere(args: {
     // Never empty: the space and its owner are always asked. Nobody to ask
     // would be no answer, so it reads nothing.
     if (!people || people.length === 0) return drizzleSql`false`;
-    const everyone = everybodyReadsClause("entity", entities.id, people);
+    const everyone = await everybodyReadsClause(
+      db,
+      "entity",
+      entities.id,
+      people
+    );
     return podOnly
       ? and(isNull(entities.workspaceId), everyone, ownerReads)!
       : and(everyone, ownerReads)!;
@@ -223,7 +228,7 @@ export async function runReadWhere(args: {
   return people
     ? and(
         looks,
-        everybodyReadsClause("entity", entities.id, people),
+        await everybodyReadsClause(db, "entity", entities.id, people),
         ownerReads
       )!
     : and(looks, ownerReads)!;

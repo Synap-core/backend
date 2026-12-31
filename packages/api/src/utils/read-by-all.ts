@@ -30,6 +30,7 @@ import {
   sessionReadableWhere,
   sessionReportReadableWhere,
 } from "../access/session-visibility.js";
+import { buildUnderEachOwnRole } from "@synap/database/channel-visibility";
 import { listChannelAudienceUserIds } from "./channel-visibility.js";
 import { loadReadableDocumentTitles } from "./document-edit-access.js";
 import { documentReadableWhere } from "./object-room-floors.js";
@@ -74,15 +75,15 @@ export async function readByAll(
   if (readers.length === 0 || ids.length === 0) return new Set(ids);
   if (kind === "document") return documentsReadByAll(ids, readers);
   const table = TABLES[kind];
+  // Each reader's floor is built under THEIR OWN team roles, then all go into
+  // the one statement.
+  const floors = await buildUnderEachOwnRole(db, readers, (r) =>
+    readableWhere(kind, r)
+  );
   const rows = await db
     .select({ id: table.id })
     .from(table)
-    .where(
-      and(
-        inArray(table.id, [...ids]),
-        ...readers.map((r) => readableWhere(kind, r))
-      )
-    );
+    .where(and(inArray(table.id, [...ids]), ...floors));
   return new Set(rows.map((r) => r.id));
 }
 
@@ -98,20 +99,17 @@ async function documentsReadByAll(
   }
   // Aliased: the floor reads `documents` itself, which would shadow the id.
   const asked = alias(documents, "asked");
+  const floors = await buildUnderEachOwnRole(db, readers, (userId) =>
+    or(
+      documentReadableWhere(userId, asked.id),
+      sessionReportReadableWhere(asked.id, { userId, roster: true })
+    )
+  );
   const rows = await db
     .select({ id: asked.id })
     .from(asked)
     .where(
-      and(
-        inArray(asked.id, [...ids]),
-        isNull(asked.deletedAt),
-        ...readers.map((userId) =>
-          or(
-            documentReadableWhere(userId, asked.id),
-            sessionReportReadableWhere(asked.id, { userId, roster: true })
-          )
-        )
-      )
+      and(inArray(asked.id, [...ids]), isNull(asked.deletedAt), ...floors)
     );
   return new Set(rows.map((r) => r.id));
 }

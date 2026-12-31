@@ -142,6 +142,11 @@ import {
 import { channels } from "@synap/database/schema";
 import { hashToken } from "../utils/share-token.js";
 import { listChannelAudienceUserIds } from "../utils/channel-visibility.js";
+import { readByAll } from "../utils/read-by-all.js";
+import {
+  countNotShared,
+  executeQueryStep,
+} from "@synap/jobs/workers/steps/query.js";
 import { canJoinRoom, userPrincipal } from "./door.js";
 import { runWithPersonGrantOf } from "./person-grant.js";
 import { statusAudience } from "../services/status/status-floor.js";
@@ -788,5 +793,82 @@ describe("a background run reads under its person's team role", () => {
     await again(ED);
     await again(FW);
     expect(h.approvedUnder).toEqual([null, FW]);
+  });
+});
+
+describe("what everybody reads is judged under each reader's own team role", () => {
+  const ids = (out: unknown) =>
+    ((out as { entities: Array<{ id: string }> }).entities ?? [])
+      .map((e) => e.id)
+      .sort();
+  const ctx = () =>
+    ({
+      trigger: { payload: {}, subject: null },
+      steps: {},
+      automation: { id: "auto-1", state: {} },
+    }) as never;
+  const kind = (slug: string, limit: number) =>
+    executeQueryStep(
+      { profileSlug: slug, limit },
+      ctx(),
+      W,
+      OWNER,
+      null,
+      undefined
+    );
+  const more: string[] = [];
+
+  beforeAll(async () => {
+    // Three more of each, so a page is smaller than what is kept.
+    for (const [kindId, slug] of [
+      [DEAL, "deal"],
+      [ENGAGEMENT, "engagement"],
+    ] as const)
+      for (let i = 0; i < 3; i++) {
+        const id = randomUUID();
+        more.push(id);
+        await q(
+          `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+           values ($1,$2,$3,$4,$5,$6,'{}'::jsonb,'{}'::jsonb)`,
+          [id, OWNER, W, kindId, slug, `${slug} ${i}`]
+        );
+      }
+  });
+
+  it("a record a seated colleague's role hides is not named for everybody, the owner having no role", async () => {
+    const hidden = DEAL1;
+    const shown = more[3]!; // an engagement
+    expect([
+      ...(await readByAll("entity", [hidden, shown], [OWNER, FW])),
+    ]).toEqual([shown]);
+    // CONTROL: the colleague whose seat has no role reads both.
+    expect(
+      [...(await readByAll("entity", [hidden, shown], [OWNER, ED]))].sort()
+    ).toEqual([hidden, shown].sort());
+  });
+
+  it("a run in the space lists nothing of a kind a seated colleague's role hides", async () => {
+    expect(ids(await kind("deal", 50))).toEqual([]);
+    // CONTROL: a kind the role reads is listed.
+    expect(ids(await kind("engagement", 50)).length).toBeGreaterThan(0);
+  });
+
+  it("a page stays full of what is read, and the count of the rest is right", async () => {
+    // Three of the kept engagements, a page of two: two, not fewer.
+    expect(ids(await kind("engagement", 2))).toHaveLength(2);
+    // Every deal the run looks at is left out, and counted.
+    const deals = await q(
+      `select count(*)::int as n from entities where workspace_id = $1 and type = 'deal' and deleted_at is null`,
+      [W]
+    );
+    expect(
+      await countNotShared(
+        { profileSlug: "deal", limit: 2 },
+        ctx(),
+        W,
+        OWNER,
+        null
+      )
+    ).toBe((deals.rows[0] as { n: number }).n);
   });
 });

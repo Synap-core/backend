@@ -120,6 +120,7 @@ import { ownsSpaceWhere, personOwnsSpaceWhere } from "./space-owner.js";
 import {
   getRequestPersonGrant,
   runOutsideRequestContext,
+  runWithPersonGrant,
 } from "./request-write-context.js";
 import { seatedWithARole, withPersonGrantOf } from "./team-roles.js";
 
@@ -238,7 +239,7 @@ export async function everybodyReadsWhere(
   );
   return others.length === 0
     ? undefined
-    : everybodyReadsClause(type, objectId, others);
+    : await everybodyReadsClause(database, type, objectId, others);
 }
 
 /**
@@ -259,16 +260,46 @@ export async function readersOf(
 }
 
 /**
+ * What each of `people` reads, built under THEIR OWN team roles (0597): the
+ * grant a read clause follows is the one entered when the SQL is built, so each
+ * person's clause is built with theirs entered, never the request's. A person
+ * holding a role has theirs read (one read for them all); the others build with
+ * none entered, so the roles of whoever is asking do not count for them. The
+ * key's grant is left as it is: it narrows on top. The clauses are returned to
+ * be ANDed into ONE statement, so a page, an order and a count stay right.
+ *
+ * `build` is the person's read as a clause: `(person) => floor(person, column)`.
+ */
+export async function buildUnderEachOwnRole<T>(
+  database: SelectDb,
+  people: readonly string[],
+  build: (person: string) => T
+): Promise<T[]> {
+  const roled = await seatedWithARole(database, people);
+  const built: T[] = [];
+  for (const person of people) {
+    built.push(
+      roled.has(person)
+        ? await withPersonGrantOf(database, person, async () => build(person))
+        : await runWithPersonGrant(person, null, async () => build(person))
+    );
+  }
+  return built;
+}
+
+/**
  * The object `objectId` names is read by every one of `people`, by the
  * registered floor of `type`: correlated to the row it is asked about, so a
  * query pays for its candidate rows only. `people` must not be empty (the
- * caller decides what nobody means). No floor registered THROWS.
+ * caller decides what nobody means). No floor registered THROWS. Each person's
+ * floor is built under their own team roles ({@link buildUnderEachOwnRole}).
  */
-export function everybodyReadsClause(
+export async function everybodyReadsClause(
+  database: SelectDb,
   type: ObjectRoomType,
   objectId: AnyColumn,
   people: readonly string[]
-): SQL {
+): Promise<SQL> {
   if (people.length === 0) {
     throw new Error("everybodyReadsClause: nobody to ask is no answer.");
   }
@@ -283,16 +314,14 @@ export function everybodyReadsClause(
   // only table of its level, so `objectId` reaches the outer row.
   const table = OBJECT_ROOM_TABLES[type] as typeof entities;
   const asked = alias(table, "everybody_reads");
+  const floors = await buildUnderEachOwnRole(database, people, (person) =>
+    floor(person, asked.id)
+  );
   return exists(
     qb
       .select({ one: drizzleSql`1` })
       .from(asked)
-      .where(
-        and(
-          eq(asked.id, objectId),
-          ...people.map((person) => floor(person, asked.id))
-        )
-      )
+      .where(and(eq(asked.id, objectId), ...floors))
   );
 }
 
