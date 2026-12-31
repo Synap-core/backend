@@ -269,7 +269,7 @@ const WidgetUpsertSchema = z.object({
    * Only from a person's own browser session, with `approvedContentSha256`:
    * the fingerprint the refusal of the first save named
    * (`error.data.cellSites`), sent back once the person said yes to that list.
-   * Omitted → unchanged; `[]` → none. Rules: `services/cells/cell-sites.ts`.
+   * Omitted → kept for the same code, none for other code; `[]` → none. Rules: `services/cells/cell-sites.ts`.
    */
   externalHosts: z.array(z.string().max(300)).max(100).optional(),
   approvedContentSha256: z.string().max(64).optional(),
@@ -598,15 +598,11 @@ export const widgetDefinitionsRouter = router({
           // Validated inside `defineCell` (`validateDeps`) — the whole point of
           // the consolidation.
           deps: input.deps,
-          // The list the person said yes to; or, saving from pod admin with no
-          // word on it, the one the cell has: the row returned below says it.
-          ...(byPerson
-            ? {
-                externalHosts: externalHosts ?? [
-                  ...(stored?.externalHosts ?? []),
-                ],
-                sitesAllowedBy: "person" as const,
-              }
+          // The list the person said yes to. With no word on it, the same code
+          // keeps what it has and other code starts with none (`defineCell`):
+          // the row returned below says what it may reach now.
+          ...(externalHosts !== undefined
+            ? { externalHosts, sitesAllowedBy: "person" as const }
             : {}),
           // `undefined` here is SILENCE, not "clear": `defineCell` leaves a
           // stored affinity untouched, and normalises `[]` → null, so the two

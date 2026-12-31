@@ -50,9 +50,10 @@ export function readAskedSites(
  * `[]` to take every site back, or undefined to leave the row as it is.
  * Throws {@link CellSitesError} when someone has to be asked, or may not be.
  *
- * Omitted `sites` means UNCHANGED: the stored list stays, and the answer of
- * the save says it. A source that needs more than the stored list is asked
- * about here, before `defineCell` would refuse it.
+ * Omitted `sites` says nothing: the same code keeps its list and other code
+ * starts with none (`defineCell`), and the answer of the save says it. A source
+ * that needs more than the stored list is asked about here, before
+ * `defineCell` would refuse it.
  */
 export function resolveCellSites(input: {
   /** The list as sent; undefined = the save says nothing about it. */

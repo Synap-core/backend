@@ -37,7 +37,7 @@ function walk(dir: string, out: string[] = []): string[] {
     const full = join(dir, name);
     if (statSync(full).isDirectory()) walk(full, out);
     else if (
-      name.endsWith(".ts") &&
+      /\.tsx?$/.test(name) &&
       !name.endsWith(".d.ts") &&
       !/\.(test|spec)\./.test(name) &&
       !full.includes(`${sep}__tests__${sep}`)
@@ -47,12 +47,15 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
+/** The table as SQL may name it: quoted or not, with its schema or not. */
+const SQL_TABLE = String.raw`(?:"?public"?\.)?"?widget_definitions\b"?`;
+
 /** An INSERT into widget_definitions: drizzle call or raw SQL. */
 export function insertsWidgetDefinitions(source: string): boolean {
   const code = stripComments(source, "ts");
   return (
     /\.insert\(\s*(?:\w+\.)*widgetDefinitions\s*\)/.test(code) ||
-    /insert\s+into\s+"?widget_definitions"?/i.test(code)
+    new RegExp(`insert\\s+into\\s+${SQL_TABLE}`, "i").test(code)
   );
 }
 
@@ -76,9 +79,11 @@ export function updatesWidgetDefinitionContent(source: string): boolean {
     const end = rest.search(/\.where\(|\.returning\(|;/);
     if (content.test(end === -1 ? rest : rest.slice(0, end))) return true;
   }
-  return /update\s+"?widget_definitions"?\s+set\s+[^;`]*\b(?:renderer_source|renderer_type|deps|reads|external_hosts|content_sha256)\b/i.test(
-    code
-  );
+  // An alias may sit between the table and SET (`widget_definitions w SET`).
+  return new RegExp(
+    String.raw`update\s+(?:only\s+)?${SQL_TABLE}(?:\s+(?:as\s+)?(?!set\b)\w+)?\s+set\s+[^;\x60]*\b(?:renderer_source|renderer_type|deps|reads|external_hosts|content_sha256)\b`,
+    "i"
+  ).test(code);
 }
 
 const scanned = [
@@ -106,6 +111,7 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
   it("is not vacuous: the scan is wide and sees the real writer", () => {
     expect(scanned.length).toBeGreaterThan(500);
     expect(scanned.map(rel)).toContain(THE_WRITER);
+    expect(scanned.some((f) => f.endsWith(".tsx"))).toBe(true);
     expect(
       insertsWidgetDefinitions(readFileSync(join(REPO, THE_WRITER), "utf8"))
     ).toBe(true);
@@ -122,6 +128,9 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
     ).toBe(true);
     expect(
       insertsWidgetDefinitions("sql`INSERT INTO widget_definitions (x)`")
+    ).toBe(true);
+    expect(
+      insertsWidgetDefinitions("sql`INSERT INTO public.widget_definitions (x)`")
     ).toBe(true);
     expect(
       insertsWidgetDefinitions(
@@ -197,6 +206,23 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
         "sql`UPDATE widget_definitions SET renderer_source = ${s}`"
       )
     ).toBe(true);
+    for (const table of [
+      "widget_definitions w",
+      "widget_definitions AS w",
+      "public.widget_definitions",
+      '"public"."widget_definitions" w',
+      "ONLY widget_definitions",
+    ]) {
+      const sql = `sql\`UPDATE ${table} SET external_hosts = null\``;
+      expect(updatesWidgetDefinitionContent(sql), table).toBe(true);
+    }
+    // Another table, and a retire under an alias.
+    for (const sql of [
+      "sql`UPDATE widget_definition_versions SET reads = null`",
+      "sql`UPDATE widget_definitions w SET is_active = false`",
+    ]) {
+      expect(updatesWidgetDefinitionContent(sql), sql).toBe(false);
+    }
     for (const shape of [
       "db.update(widgetDefinitions).set(patch).where(x)",
       "db.update(widgetDefinitions).set({ ...patch }).where(x)",
