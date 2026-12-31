@@ -2,8 +2,8 @@
  * A run opened through the intake door (a rerun, a capture, an import, a
  * structure-again) asks first when the session it comes from asks first.
  * A rerun's child is opened here with the rerun's session as its parent and no
- * `X-Session-Id` on the call: without the rule stamped at birth, every write
- * named into the child applied.
+ * `X-Session-Id` on the call: the child is born with the rule, so a write
+ * named into it is held.
  *
  * Real: `ensureIntakeSession` on PGlite, `bornAsksFirst`, the row's metadata.
  * Stubbed: `openRunSession` (it queries through its own connection, which a
