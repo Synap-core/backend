@@ -221,6 +221,10 @@ import { runSkill } from "../../../services/skills/run-skill.js";
 import { buildRuleLoopCallers } from "../../../utils/rule-loop-callers.js";
 import { toolsRouter } from "../../tools.js";
 import { completeProposalApproval } from "../apply-approval.js";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { registerProposalsRoutes } from "../../hub-protocol/rest/proposals.js";
+import type { HubHono, HubVariables } from "../../hub-protocol/rest/_shared.js";
+import { isAnothersPersonalRequest } from "@synap/database";
 import { resolveViewerReviewVerdicts } from "../review-authority.js";
 
 const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
@@ -528,6 +532,47 @@ describe("each account a run can use", () => {
     expect(await approve(await onChannelOf(BEN), BEN)).toEqual(REFUSED);
     expect(h.sent).toEqual([]);
     expect(await approve(await onChannelOf(ANA), ANA)).toBe("applied");
+    expect(h.sent).toEqual([`chat-${ANA}`]);
+  });
+
+  it("a send filed at the Hub's door on the older name of its target is taken as a send: its person's alone, approved by them, sent once", async () => {
+    const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    hub.use("*", async (c, next) => {
+      c.set("userId", ANA);
+      c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      await next();
+    });
+    registerProposalsRoutes(hub);
+    const res = await hub.request("/proposals", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        targetType: "messaging_conversation",
+        targetId: randomUUID(),
+        proposalType: "messaging.external.send",
+        workspaceId: SPACE,
+        data: { threadId: "t-1", body: "Hello", platform: "telegram" },
+      }),
+    });
+    const filed = (await res.json()) as { id?: string; code?: string };
+    expect({ status: res.status, code: filed.code }).toEqual({
+      status: 200,
+      code: undefined,
+    });
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, filed.id!));
+    expect(row!.targetType).toBe("messaging");
+    expect(isAnothersPersonalRequest(row!, BEN)).toBe(true);
+    expect(isAnothersPersonalRequest(row!, ANA)).toBe(false);
+    expect(await approve(row!, ANA)).toBe("applied");
+    expect(h.sent).toEqual([`chat-${ANA}`]);
+    const [after] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, filed.id!));
+    expect(await approve(after!, ANA)).not.toBe("applied");
     expect(h.sent).toEqual([`chat-${ANA}`]);
   });
 
