@@ -400,17 +400,19 @@ export function personalRequestOwnerSql(): SQL<string | null> {
  * not invited back. Read only for a row {@link personalRequestSql} holds.
  */
 export function personalRequestHasNoPersonSql(): SQL {
-  const owner = personalRequestOwnerSql();
+  const named = personalRequestNamedOwnerSql();
+  // Who the row names, an agent read as its person (one users read).
   return sql`(
-    ${owner} IS NULL
-    OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = ${owner})
-    OR EXISTS (
+    ${named} IS NULL
+    OR NOT EXISTS (
       SELECT 1 FROM users u
-      WHERE u.id = ${owner} AND u.user_type = 'agent' AND u.created_by_user_id IS NULL
+      WHERE u.id = ${named}
+        AND (u.user_type <> 'agent' OR u.created_by_user_id IS NOT NULL)
     )
     OR EXISTS (
-      SELECT 1 FROM pod_members pm
-      WHERE pm.user_id = ${owner} AND pm.removed_at IS NOT NULL
+      SELECT 1 FROM users u
+      JOIN pod_members pm ON pm.user_id = CASE WHEN u.user_type = 'agent' THEN u.created_by_user_id ELSE u.id END
+      WHERE u.id = ${named} AND pm.removed_at IS NOT NULL
         AND NOT EXISTS (
           SELECT 1 FROM workspace_members wm
           WHERE wm.user_id = pm.user_id AND wm.joined_at > pm.removed_at
@@ -430,7 +432,12 @@ export function personalRequestHasNoPersonSql(): SQL {
 export function personalRequestVisibleWhere(userId: string): SQL {
   return sql`(
     NOT ${personalRequestSql()}
-    OR coalesce(${personalRequestOwnerSql()} = ${userId}, false)
+    OR coalesce(${personalRequestNamedOwnerSql()} IN (
+      SELECT ${userId}::text
+      UNION ALL
+      SELECT u.id FROM users u
+      WHERE u.user_type = 'agent' AND u.created_by_user_id = ${userId}
+    ), false)
     OR (${podAdminWhere(userId)} AND ${personalRequestHasNoPersonSql()})
   )`;
 }
