@@ -223,6 +223,30 @@ describe("a key acts for its person only while they hold access to the pod", () 
     expect(await answers(secret)).toEqual(IN);
   });
 
+  it("at the next use, not when the 30 s memory of the key's lookup ends", async () => {
+    const secret = await key(PERSON);
+    const status = async () =>
+      (await apiKeyService.getApiKeyStatus(secret)).status;
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    try {
+      expect(await status()).toBe("valid");
+      // The lookup IS remembered: a row switched off by hand is not seen yet.
+      await q(`update api_keys set is_active = false`);
+      expect(await status()).toBe("valid");
+      await q(`update api_keys set is_active = true`);
+
+      await leaves(PERSON);
+      expect(await status()).toBe("no_access"); // still remembered
+      vi.setSystemTime(start + 31_000);
+      expect(await status()).toBe("no_access"); // looked up again
+      await joins(PERSON);
+      expect(await status()).toBe("valid");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("its holder is told why", async () => {
     const secret = await key(PERSON);
     const state = async () =>
