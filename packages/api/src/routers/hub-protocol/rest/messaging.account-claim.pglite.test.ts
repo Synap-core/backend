@@ -92,6 +92,11 @@ async function joinPod(userId: string) {
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The sync upserts on the account's identity; the schema-derived tables
+  // carry no unique index, so the one the route relies on is added here.
+  await h.client!.exec(
+    `create unique index if not exists messaging_accounts_identity on messaging_accounts (user_id, provider, external_id)`
+  );
   for (const u of [ALICE, BOB])
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,

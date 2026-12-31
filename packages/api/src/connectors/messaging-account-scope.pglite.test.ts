@@ -82,14 +82,15 @@ const ACCOUNT_A = "acct-of-a";
 const ACCOUNT_B = "acct-of-b";
 const SECRET = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
-const TOOL = {
+const TOOL_DEF = {
   id: "tool-unipile",
   name: "unipile_linkedin",
   config: {
     baseUrl: "https://api.unipile.com/v2",
     auth: { in: "header", name: "X-API-KEY", prefix: "" },
   },
-} as never;
+};
+const TOOL = TOOL_DEF as never;
 
 function call(
   userId: string,
@@ -224,17 +225,17 @@ describe("the check is made on the URL the request goes to", () => {
     config: { auth: key },
   };
   const upperHost = {
-    ...TOOL,
+    ...TOOL_DEF,
     id: "tool-upper",
     config: { baseUrl: "HTTPS://API.UNIPILE.COM/v2", auth: key },
   };
   const versionInPath = {
-    ...TOOL,
+    ...TOOL_DEF,
     id: "tool-versionless",
     config: { baseUrl: "https://api.unipile.com", auth: key },
   };
   const otherHost = {
-    ...TOOL,
+    ...TOOL_DEF,
     id: "tool-otherhost",
     config: { baseUrl: "https://api9.unipile.com:13443/api/v1", auth: key },
   };
