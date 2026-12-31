@@ -43,6 +43,7 @@ import {
   getActingAgentUserId,
   extractIdentitySignals,
   registerIdentitySignals,
+  withIdentityLock,
   resolveWorkspacePlacement,
   acceptEntityCreatePlacement,
   getWorkspaceMembership,
@@ -263,6 +264,16 @@ export const createProcs = {
          */
         heldMediaLinks: heldMediaLinksSchema.optional(),
       })
+    )
+    // Resolve-then-insert, one at a time per person and contact value.
+    .use(({ input, ctx, next }) =>
+      withIdentityLock(
+        ctx.userId ?? "",
+        extractIdentitySignals(input.properties ?? {}, {
+          kind: input.profileSlug,
+        }),
+        () => next()
+      )
     )
     .mutation(async ({ input, ctx }) => {
       // Some LLM agents XML-escape their own MCP/Hub-REST tool-call arguments,

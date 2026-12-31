@@ -886,7 +886,11 @@ export async function lookupImportIdentityCandidates(
     const values = [...set];
     for (let i = 0; i < values.length; i += LINK_TARGET_LOOKUP_CHUNK) {
       const found = await database
-        .select({ ...select, value: entityIdentitySignals.signalValue })
+        .select({
+          ...select,
+          value: entityIdentitySignals.signalValue,
+          userId: entities.userId,
+        })
         .from(entityIdentitySignals)
         .innerJoin(entities, eq(entities.id, entityIdentitySignals.entityId))
         .where(
@@ -900,11 +904,23 @@ export async function lookupImportIdentityCandidates(
             entityWriteVisibleWhere(userId)
           )
         );
+      const holders = new Map<string, typeof found>();
       for (const r of found) {
-        for (const ref of refsBySignal.get(`${type}|${r.value}`) ?? []) {
-          if (!signalHits.has(ref) && kindOf.get(ref) === r.type) {
-            signalHits.set(ref, toCandidate(r));
-          }
+        holders.set(r.value, [...(holders.get(r.value) ?? []), r]);
+      }
+      for (const [value, rows] of holders) {
+        for (const ref of refsBySignal.get(`${type}|${value}`) ?? []) {
+          if (signalHits.has(ref)) continue;
+          // Several records hold it: the person's own when exactly one is.
+          const sameKind = rows.filter((r) => kindOf.get(ref) === r.type);
+          const own = sameKind.filter((r) => r.userId === userId);
+          const one =
+            sameKind.length === 1
+              ? sameKind[0]
+              : own.length === 1
+                ? own[0]
+                : undefined;
+          if (one) signalHits.set(ref, toCandidate(one));
         }
       }
     }

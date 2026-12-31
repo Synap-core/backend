@@ -11,8 +11,8 @@
  * FROZEN IDENTITY POLICY (user decision, 2026-07):
  *   STRONG atoms — email, phone, url (linkedin/website), handle, external-id —
  *     are GLOBALLY UNIQUE per subject. A match on any of them AUTO-RESOLVES
- *     (link, don't create). Tracked in `entity_identity_signals` (one row owns
- *     each (type, value) pair). This makes the old "email is too risky to merge
+ *     (link, don't create). Tracked in `entity_identity_signals` (one row per
+ *     record and signal: several records may hold one value). This makes the old "email is too risky to merge
  *     on" exclusion obsolete: email is strong EVERYWHERE now.
  *     A strong match never crosses kinds: when the caller names the kind it is
  *     resolving, an owner of ANOTHER kind is not the same subject (a person
@@ -60,6 +60,19 @@ type Db = PostgresJsDatabase<typeof schema>;
 
 const logger = createLogger({ module: "identity-resolution" });
 let warnedNoFloor = false;
+
+/**
+ * Of the records holding ONE signal, the one it names: the only one, else the
+ * person's own when exactly one is, else none (no automatic pick).
+ */
+function namedBy<T extends { userId: string }>(
+  holders: readonly T[],
+  person: string
+): T | undefined {
+  if (holders.length === 1) return holders[0];
+  const own = holders.filter((h) => h.userId === person);
+  return own.length === 1 ? own[0] : undefined;
+}
 
 /**
  * Which signal holders the person behind `userId` may read. An agent stands for
@@ -653,6 +666,8 @@ export async function resolveIdentity(
   }
 ): Promise<IdentityResolution> {
   const limit = params.limit ?? 25;
+  /** Same-kind holders of a signal that names none of them: suggestions only. */
+  let ambiguous: ResolvedIdentityEntity[] = [];
   /** Strong-signal owners of another kind, already floored by `userScope`. */
   let signalCrossKind: ResolvedIdentityEntity[] = [];
 
@@ -684,13 +699,11 @@ export async function resolveIdentity(
           )
         )
       ),
-      columns: { entityId: true },
+      columns: { entityId: true, signalType: true, signalValue: true },
     });
+    const legacyIds = await legacyUrlAtOwners(db, normalizedSignals);
     const holderIds = [
-      ...new Set([
-        ...signalRows.map((r) => r.entityId),
-        ...(await legacyUrlAtOwners(db, normalizedSignals)),
-      ]),
+      ...new Set([...signalRows.map((r) => r.entityId), ...legacyIds]),
     ];
     const ownerIds =
       params.podWideBecause || holderIds.length === 0
@@ -700,28 +713,57 @@ export async function resolveIdentity(
     if (ownerIds.length > 0) {
       // A signal pointing at a deleted/missing row is ignored (falls through).
       // Earliest-created first → deterministic when several owners qualify.
-      const owners: ResolvedIdentityEntity[] = await db.query.entities.findMany(
-        {
-          where: and(
-            inArray(entities.id, ownerIds),
-            isNull(entities.deletedAt)
-          ),
-          columns: { id: true, title: true, type: true, workspaceId: true },
-          orderBy: (e, { asc }) => [asc(e.createdAt)],
-        }
-      );
+      const rows = await db.query.entities.findMany({
+        where: and(inArray(entities.id, ownerIds), isNull(entities.deletedAt)),
+        columns: {
+          id: true,
+          title: true,
+          type: true,
+          workspaceId: true,
+          userId: true,
+        },
+        orderBy: (e, { asc }) => [asc(e.createdAt)],
+      });
       const sameKind = new SameKindCheck(db, params.kindSlug, params.alsoKinds);
       const otherKind: ResolvedIdentityEntity[] = [];
-      for (const owner of owners) {
-        if (await sameKind.admits(owner.type)) {
-          return {
-            match: "strong",
-            entity: owner,
-            candidates: [],
-            crossKindCandidates: [],
-          };
+      const admitted: typeof rows = [];
+      for (const row of rows) {
+        if (await sameKind.admits(row.type)) admitted.push(row);
+        else otherKind.push(withoutOwner(row));
+      }
+
+      // A pod-wide caller gets the earliest holder, as before: it asks whether
+      // any record holds the value, not which one is this person's.
+      let named = admitted;
+      if (!params.podWideBecause) {
+        const person =
+          (await personOfOwner(db, params.userId)) ?? params.userId;
+        const holdersOf = new Map<string, Set<string>>();
+        for (const r of signalRows) {
+          const key = `${r.signalType} ${r.signalValue}`;
+          holdersOf.set(key, (holdersOf.get(key) ?? new Set()).add(r.entityId));
         }
-        otherKind.push(owner);
+        if (legacyIds.length > 0) holdersOf.set("url_at", new Set(legacyIds));
+        const picked = new Set<string>();
+        const unsure = new Set<string>();
+        for (const ids of holdersOf.values()) {
+          const group = admitted.filter((row) => ids.has(row.id));
+          const one = namedBy(group, person);
+          if (one) picked.add(one.id);
+          else for (const row of group) unsure.add(row.id);
+        }
+        named = admitted.filter((row) => picked.has(row.id));
+        ambiguous = admitted
+          .filter((row) => unsure.has(row.id))
+          .map(withoutOwner);
+      }
+      if (named.length > 0) {
+        return {
+          match: "strong",
+          entity: withoutOwner(named[0]!),
+          candidates: [],
+          crossKindCandidates: [],
+        };
       }
       // An owner of ANOTHER kind is not this subject: approving a capture that
       // linked a new person onto the company whose website they carry merged a
@@ -751,7 +793,7 @@ export async function resolveIdentity(
   if (!name || !params.userScope) {
     return {
       match: null,
-      candidates: [],
+      candidates: ambiguous,
       crossKindCandidates: signalCrossKind,
     };
   }
@@ -821,7 +863,10 @@ export async function resolveIdentity(
     limit,
   });
 
-  const candidates: ResolvedIdentityEntity[] = rows;
+  const candidates: ResolvedIdentityEntity[] = [
+    ...ambiguous.filter((a) => !rows.some((r) => r.id === a.id)),
+    ...rows,
+  ];
   // Pick the resolved entity subject to the kind filter (when given). Candidates
   // stay unfiltered so callers can do cross-profile facet partitioning.
   const entity = params.kindSlug
@@ -861,6 +906,13 @@ export async function resolveIdentity(
  * `publishedAt` give the same canonical pair — never on the address alone,
  * which is the merge the atom exists to stop. Writes store `url_at` only.
  */
+function withoutOwner({
+  userId: _owner,
+  ...row
+}: ResolvedIdentityEntity & { userId: string }): ResolvedIdentityEntity {
+  return row;
+}
+
 async function legacyUrlAtOwners(
   db: Db,
   normalizedSignals: ReadonlyArray<{ type: string; value: string }>

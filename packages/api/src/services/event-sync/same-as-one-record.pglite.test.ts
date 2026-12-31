@@ -237,7 +237,7 @@ beforeAll(async () => {
     }
     if (cfg.name === "entity_identity_signals") {
       await h.client!.exec(
-        `create unique index if not exists u_signals on entity_identity_signals (signal_type, signal_value)`
+        `create unique index if not exists u_signals on entity_identity_signals (signal_type, signal_value, entity_id)`
       );
     }
   }
@@ -563,13 +563,13 @@ describe("auto path: the second service's record joins the first's", () => {
     expect(done.counts?.sameAsHeld).toBe(1);
   });
 
-  it("a deleted record's code is free again", async () => {
+  it("a deleted record's code is no bar to mine", async () => {
     const id = await theirs(WS);
     await q(`update entities set deleted_at = now() where id = $1`, [id]);
     await steady(A, [rec()]);
     const [mine] = await tracks();
     expect(mine!.id).not.toBe(id);
-    expect((await codeSignals()).map((c) => c.entity_id)).toEqual([mine!.id]);
+    expect((await codeSignals()).map((c) => c.entity_id)).toContain(mine!.id);
   });
 });
 
@@ -584,7 +584,7 @@ describe("a record already known by its link", () => {
     expect(await tracks()).toHaveLength(1);
   });
 
-  it("whose code another record holds: neither changes, nothing merges, the run counts it", async () => {
+  it("whose code another record holds: both hold it, nothing merges, the run counts it", async () => {
     await steady(A, [rec({ id: "a1", isrc: "FRZ031400001" })]);
     // A second record, made before codes were declared, with its own code
     // later turning out to be the first's.
@@ -599,8 +599,12 @@ describe("a record already known by its link", () => {
     expect(done.counts?.sameAsHeld).toBe(1);
     const all = await tracks();
     expect(all.map((t) => t.title)).toEqual(["Song", "Other"]);
-    expect(await codeSignals()).toHaveLength(1);
+    expect(await codeSignals()).toHaveLength(2);
     for (const t of all) expect(await links(t.id)).toHaveLength(1);
+
+    // Two of my own hold the code now: a third service picks neither.
+    await steady(A, [rec({ id: "a3", name: "Third", isrc: "FRZ031400001" })]);
+    expect(await tracks()).toHaveLength(3);
   });
 });
 
