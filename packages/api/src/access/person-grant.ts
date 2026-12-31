@@ -72,10 +72,12 @@ export function runForPerson<T>(
  * person a key, an app token or an AI turn acts for).
  */
 export async function personGrantHubMiddleware(
-  c: { get: (key: "userId") => unknown; res: Response },
+  c: { get: (key: string) => unknown; res: Response },
   next: () => Promise<void>
 ): Promise<void> {
-  const userId = c.get("userId");
+  // A key that may name another user and did (`actingPersonMiddleware`) reads
+  // as the person it names: their team roles apply, never the key owner's.
+  const userId = c.get("actingPersonId") ?? c.get("userId");
   await runWithPersonGrantOf(typeof userId === "string" ? userId : null, () =>
     // Hidden fields (step 5): the answer leaves masked (`hidden-fields.ts`).
     runMaskedExit(next, async () => {

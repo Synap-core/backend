@@ -21,7 +21,7 @@ const HUMAN = "0aaaaaaa-0000-4000-8000-000000000001";
 const VICTIM = "0bbbbbbb-0000-4000-8000-000000000002";
 const AGENT = "0ccccccc-0000-4000-8000-000000000003";
 
-const state = { reads: 0, entered: [] as Array<string | null | undefined> };
+const state = { reads: 0 };
 
 function selectChain(): any {
   const chain: any = {
@@ -56,21 +56,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: fakeDb };
 });
 
-vi.mock("../../../access/person-grant.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../../access/person-grant.js")>();
-  return {
-    ...actual,
-    runWithPersonGrantOf: (
-      personId: string | null | undefined,
-      fn: () => unknown
-    ) => {
-      state.entered.push(personId);
-      return Promise.resolve(fn());
-    },
-  };
-});
-
 const { registerThreadsRoutes } = await import("./threads.js");
 
 function makeApp(vars: Record<string, unknown>) {
@@ -92,7 +77,6 @@ const readKey = {
 
 beforeEach(() => {
   state.reads = 0;
-  state.entered = [];
 });
 
 describe("GET /threads — ?userId bound by mayActAsUser", () => {
@@ -118,17 +102,5 @@ describe("GET /threads — ?userId bound by mayActAsUser", () => {
     );
     expect(res.status).not.toBe(403);
     expect(state.reads).toBeGreaterThan(0);
-  });
-
-  it("the listing reads under the person it names: a system key naming another user enters THEIR roles, not the key owner's", async () => {
-    await makeApp({ ...readKey, keyType: "system" }).request(
-      `/threads?userId=${VICTIM}`
-    );
-    expect(state.entered).toEqual([VICTIM]);
-    state.entered = [];
-    await makeApp({ ...readKey, keyType: "hub_inbound" }).request(
-      `/threads?userId=${HUMAN}`
-    );
-    expect(state.entered).toEqual([HUMAN]);
   });
 });

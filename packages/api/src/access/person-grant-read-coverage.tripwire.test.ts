@@ -267,6 +267,23 @@ describe("every key-grant entry also enters the person grant", () => {
     expect(hub.slice(auth, person)).not.toMatch(/\nregister\w+Routes\(app\)/);
   });
 
+  it("Hub REST names the person an override key acts for before it enters the grant", () => {
+    const hub = readFileSync(
+      join(root, "routers/hub-protocol-rest.ts"),
+      "utf8"
+    );
+    const auth = hub.indexOf('app.use("/*", hubAuthMiddleware);');
+    const naming = hub.indexOf('app.use("/*", actingPersonMiddleware');
+    const person = hub.indexOf('app.use("/*", personGrantHubMiddleware');
+    // A key naming somebody reads under THEIR roles: the naming step runs
+    // after auth and before the entry that reads it.
+    expect(naming).toBeGreaterThan(auth);
+    expect(naming).toBeLessThan(person);
+    expect(
+      readFileSync(join(root, "access/person-grant.ts"), "utf8")
+    ).toContain('c.get("actingPersonId")');
+  });
+
   it("an automation run (jobs) and its dry run read under their owner's team roles", () => {
     const jobs = join(root, "..", "..", "jobs", "src", "workers");
     const executor = readFileSync(join(jobs, "automation-executor.ts"), "utf8");

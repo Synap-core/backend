@@ -78,6 +78,12 @@ export const logger: any = createLogger({ module: "hub-protocol-rest" });
  */
 export type HubVariables = {
   userId: string;
+  /**
+   * The person an override key (`keyMayNameOthers`) named in the request's
+   * `userId`, when it is not the key's own: whose team roles the request
+   * reads under (`actingPersonMiddleware`).
+   */
+  actingPersonId?: string;
   scopes: string[];
   /**
    * The api_keys.id of the bearer that authenticated this request. Set ONLY
@@ -675,6 +681,14 @@ export function mayActAsUser(
   if (!authUserId) return false;
   if (!requestedUserId || requestedUserId === authUserId) return true;
   if (isOwnAgentPrincipal(c, requestedUserId)) return true;
+  return keyMayNameOthers(c);
+}
+
+/**
+ * Is the caller an OVERRIDE_KEY_TYPES bearer: a key that may name any pod
+ * user in a request `userId`? A bearer with no `keyType` fails CLOSED.
+ */
+export function keyMayNameOthers(c: { get: (k: string) => unknown }): boolean {
   if (!c.get("apiKeyId")) return false;
   const keyType = c.get("keyType");
   if (typeof keyType !== "string" || !keyType) return false;
