@@ -21,8 +21,11 @@ const logger = createLogger({ module: "left-out-conversations" });
 
 const TOLD_FOR_MS = windowMs("leftOutConversationTold");
 
-/** It read less; a message did not start it; or one naming no conversation. */
-export type LeftOutWhat = "read" | "start" | "unnamed";
+/**
+ * It read less; a message did not start it; one naming no conversation; or
+ * it read fewer records (`countNotShared`, the record twin of "read").
+ */
+export type LeftOutWhat = "read" | "start" | "unnamed" | "records";
 
 export interface LeftOut {
   conversations: number;

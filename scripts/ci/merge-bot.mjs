@@ -169,6 +169,10 @@
  *    pass, and no update while more than MAX_QUEUED_RUNS_FOR_UPDATES
  *    workflow runs are queued. Markers are read from the last 50 comments.
  *    A failure is a warning, never a red pass.
+ * H. DRAFTS WAIT FOR THE QUEUE (scripts/ci/queue-first.mjs, founder
+ *    2026-12-31). While the merge queue has an entry a draft's CI skips its
+ *    jobs; every enqueue pass that finds the queue empty (and enqueued
+ *    nothing) starts those runs again, with the job's GITHUB_TOKEN.
  *
  * ── IDENTITY ─────────────────────────────────────────────────────────────────
  * Events made with the Actions GITHUB_TOKEN start no workflow run (except
@@ -225,6 +229,7 @@ import {
   verdictOf,
 } from "../layout/layout.mjs";
 import { podSessionFromBody } from "../pod-observation.mjs";
+import { releaseHeldDrafts } from "./queue-first.mjs";
 import { sayFixNames } from "./fix-names.mjs";
 import { CI_WORKFLOW, REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 
@@ -1680,6 +1685,7 @@ export async function runBot({
   // Every open PR's commits, read with the list: a PR judged alone (its own
   // CI run) is still compared with all of them.
   const carriers = commitCarriers(prs);
+  const everyPr = prs; // `prs` narrows to one PR on a PR's own pass
   const live = liveRequiredChecks(gh, repo, readToken);
   const names = [...new Set([...REQUIRED_CHECKS, ...(live ?? [])])];
   const riding = Boolean(live?.includes(HOLD_CHECK));
@@ -1849,6 +1855,16 @@ export async function runBot({
     } else if (entered === "unmergeable") out.unmergeable.push(pr.number);
     else out.failures++;
   }
+  // H: once the queue is empty, the drafts that waited for it.
+  out.released = releaseHeldDrafts({
+    gh,
+    repo,
+    prs: everyPr,
+    queued: queued.size,
+    token: readToken,
+    dryRun,
+    log,
+  }).released;
   // F: the stale-PR sweep, on a real sweep only (never faster than every 15
   // min: it adds CI load). Its failure is a warning: it never turns the pass
   // red and never undoes what A-E did.

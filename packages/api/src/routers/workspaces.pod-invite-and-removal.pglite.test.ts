@@ -369,6 +369,8 @@ describe("removeFromPod ends pod access (0357)", () => {
     await podInvitedPerson(id);
     expect(await participant(id)).toBe(true);
     expect(await activeKeys(id)).toBe(2);
+    // What the invite page reads when their old link opens nothing.
+    expect(await as(id).isPodMember()).toBe(true);
 
     // A one-space admin: the identity is kept (the pod_members keeper).
     await as(WS_ADMIN).removeFromPod({ userId: id });
@@ -382,6 +384,7 @@ describe("removeFromPod ends pod access (0357)", () => {
     ).toHaveLength(1);
     expect(await participant(id)).toBe(false);
     expect(await holdsAccess(id)).toBe(false);
+    expect(await as(id).isPodMember()).toBe(false);
     expect(await activeKeys(id)).toBe(0);
     expect(h.deleteIdentitySessions).toHaveBeenCalledWith({ id });
   });

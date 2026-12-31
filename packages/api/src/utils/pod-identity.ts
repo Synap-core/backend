@@ -25,8 +25,12 @@ export {
   POD_PROOF_NONCE_MIN_BYTES,
   POD_PROOF_TTL_SECONDS,
   POD_PROOF_TYP,
+  POD_RECEIPT_TYP,
   signPodJwt,
   signPodProof,
+  signPodReceipt,
+  verifyOwnPodReceipt,
   type PodIdentityErrorCode,
+  type PodReceiptVerdict,
   type PodTokenBinding,
 } from "@synap/database";

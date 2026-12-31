@@ -10,13 +10,16 @@
  */
 
 import {
+  FRAME_NAVIGATE_TYPE,
   FRAME_OPEN_KINDS,
+  parseCellFrameMessage,
   parseFrameConnectSource,
   parseFrameNavigate,
   parseFrameOpen,
   resolveFrameLink,
   type FrameExternalLink,
   type FrameLinkAction,
+  type FrameNavigateMessage,
 } from "@synap-core/types/cell-bridge";
 import { podUrl } from "../../../../lib/pod-address";
 import { navHref } from "../../../../lib/console-nav";
@@ -118,6 +121,21 @@ export interface FrameOpenBeside {
 }
 
 /**
+ * The web address a frame asks for, or null. Two ways of asking, one answer:
+ * a clicked link, or the cell's own `SynapWidget.navigate({type: "url", url})`.
+ */
+function askedLink(data: unknown): FrameNavigateMessage | null {
+  const clicked = parseFrameNavigate(data);
+  if (clicked) return clicked;
+  const msg = parseCellFrameMessage(data);
+  if (msg?.type !== "synap:navigate" || msg.target.type !== "url") return null;
+  return parseFrameNavigate({
+    type: FRAME_NAVIGATE_TYPE,
+    href: msg.target.url,
+  });
+}
+
+/**
  * One window message → what was done with it, or null when it is not a link
  * message from THIS frame. Only a message whose source is the frame's own
  * window counts: another window, an extension or the page's own `postMessage`
@@ -129,7 +147,7 @@ export function handleFrameLink(
   env: FrameLinkEnv
 ): FrameLinkAction | FrameOpenBeside | null {
   if (!frameWindow || event.source !== frameWindow) return null;
-  const nav = parseFrameNavigate(event.data);
+  const nav = askedLink(event.data);
   if (!nav) return null;
   const action = resolveFrameLink(nav, {
     ownOrigins: env.ownOrigins(),
@@ -258,7 +276,7 @@ function consoleOrigins(): string[] {
 
 /** Whether a frame's message is a link to another site, which the reader is asked about first. */
 export function asksForAnotherSite(data: unknown): boolean {
-  const nav = parseFrameNavigate(data);
+  const nav = askedLink(data);
   if (!nav) return false;
   const env = { ownOrigins: consoleOrigins(), activated: true };
   return resolveFrameLink(nav, env).action === "external";

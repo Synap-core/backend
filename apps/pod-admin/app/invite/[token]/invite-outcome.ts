@@ -196,7 +196,11 @@ export function givenSpacesLine(
   const names = subject.type === "pod" ? spacesInWords(subject) : null;
   if (names === null) return null;
   const t = inviteT();
-  if (!names) return t("done.gaveNone", { inviter: subject.inviterName });
+  if (!names) {
+    return subject.inviterName
+      ? t("done.gaveNone", { inviter: subject.inviterName })
+      : t("done.gaveNoneYet");
+  }
   return subject.spaces?.some(isViewOnly)
     ? t("done.gaveOpen", { names })
     : t("done.gave", { names });

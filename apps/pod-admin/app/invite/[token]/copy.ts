@@ -22,10 +22,13 @@ export const en = {
     "Sign in to {where} as {email}{way, select, passkey { with your passkey.} password { with your company’s Synap password.} synap_cloud { with Synap Cloud.} other {.}}",
   "done.yourSynap": "your company’s Synap",
   "done.in": "You’re in {name}",
+  "done.already": "You’re already a member of {name}",
   "done.gave": "You can now work in {names}.",
   "done.gaveOpen": "You can now open {names}.",
   "done.gaveNone":
     "No space is shared with you yet. Ask {inviter}, who invited you, to add you to one.",
+  "done.gaveNoneYet":
+    "No space is shared with you yet. Ask the person who invited you to add you to one.",
   "done.apps.title": "The apps your team uses",
   "done.apps.lead":
     "Your team trusts these. Sign in to them with your account.",
@@ -117,6 +120,8 @@ export const en = {
   "state.notFound.title": "This invitation is no longer valid",
   "state.notFound.body":
     "It was already used or withdrawn. Ask the person who invited you to send a new one.",
+  "state.notFound.haveAccount": "Already have an account?",
+  "state.notFound.signIn": "Sign in",
   "state.expired.title": "This invitation has expired",
   "state.expired.body": "Ask the person who invited you to send a new one.",
   "wrong.title": "This invitation is for {email}",
@@ -140,10 +145,13 @@ export const fr: Catalog<typeof en> = {
     "Connectez-vous sur {where} avec l’adresse {email}{way, select, passkey { et votre clé d’accès.} password { et le mot de passe du Synap de votre entreprise.} synap_cloud { via Synap Cloud.} other {.}}",
   "done.yourSynap": "le Synap de votre entreprise",
   "done.in": "Vous êtes dans {name}",
+  "done.already": "Vous êtes déjà membre de {name}",
   "done.gave": "Vous pouvez maintenant travailler dans {names}.",
   "done.gaveOpen": "Vous pouvez maintenant ouvrir : {names}.",
   "done.gaveNone":
     "Aucun espace n’est encore partagé avec vous. Demandez à {inviter}, qui vous a invité, de vous en ouvrir un.",
+  "done.gaveNoneYet":
+    "Aucun espace n’est encore partagé avec vous. Demandez à la personne qui vous a invité de vous en ouvrir un.",
   "done.apps.title": "Les apps de votre équipe",
   "done.apps.lead":
     "Votre équipe leur fait confiance. Connectez-vous-y avec votre compte.",
@@ -231,6 +239,8 @@ export const fr: Catalog<typeof en> = {
   "state.notFound.title": "Cette invitation n’est plus valable",
   "state.notFound.body":
     "Elle a déjà été utilisée ou retirée. Demandez à la personne qui vous a invité de vous en envoyer une nouvelle.",
+  "state.notFound.haveAccount": "Vous avez déjà un compte ?",
+  "state.notFound.signIn": "Se connecter",
   "state.expired.title": "Cette invitation a expiré",
   "state.expired.body":
     "Demandez à la personne qui vous a invité de vous en envoyer une nouvelle.",
