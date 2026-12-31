@@ -112,10 +112,11 @@ describe.each([
   );
 
   it("still answers my own record, alone or beside such a signal", async () => {
-    for (const signals of [
+    const both: Record<string, string>[] = [
       { github: "robin" },
       { email: "held@example.com", github: "robin" },
-    ]) {
+    ];
+    for (const signals of both) {
       const { answer } = await ask({ signals });
       expect(answer).toMatchObject({
         match: "strong",
