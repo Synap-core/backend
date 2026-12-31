@@ -30,6 +30,7 @@ import {
 } from "@synap/database";
 import { links, secrets, tools } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import { usesToolCredential } from "@synap-core/types/capability-manifest";
 import { makeVaultReference, vaultSecretIdOf } from "@synap-core/types/vault";
 import { auditLog } from "../../utils/audit-log.js";
 
@@ -100,7 +101,7 @@ export async function repointStaleToolKeys(input: {
   const mine = members.filter(
     (t) =>
       t.createdBy === actorUserId &&
-      t.authBinding === "static" &&
+      usesToolCredential(t.authBinding) &&
       t.credentialRef !== newRef &&
       vaultSecretIdOf(t.credentialRef)
   );

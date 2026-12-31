@@ -99,6 +99,7 @@ import { humanizeToken } from "@synap-core/types/vocabulary";
 import {
   parseCredentialRef,
   type CredentialRefScheme,
+  usesToolCredential,
 } from "@synap-core/types/capability-manifest";
 import {
   hasConnectedAccount,
@@ -309,7 +310,7 @@ export { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { refuseWorkerSendPastCeiling } from "../services/playbooks/worker-send-ceiling.js";
 import { sourcesConnectUrl } from "../utils/pod-admin-origin.js";
 import {
-  doNotContactRefusal,
+  doNotContactRefusalFor,
   readRecipientDoNotContact,
 } from "../services/channels/do-not-contact.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
@@ -337,6 +338,11 @@ import {
 } from "./code-host-credential.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { credentialKind } from "../services/capabilities/credential-kind.js";
+import {
+  reviewedKeyChangedMessage,
+  reviewedKeyOf,
+  type ReviewedKeys,
+} from "./reviewed-keys.js";
 import {
   acceptedWays,
   describeWay,
@@ -641,6 +647,7 @@ export async function resolveNangoCall(
 /**
  * Resolve a tool's EFFECTIVE credentialRef per its `authBinding`.
  *   static     → the tool's own credentialRef (unchanged).
+ *   fixed      → the same, always (a company account).
  *   per_user   → the acting user's bound credential.
  *   per_agent  → the acting agent-user's bound credential.
  *   per_entity → the run's subject entity's bound credential (e.g. per client).
@@ -848,7 +855,7 @@ async function resolveBoundCredentialRef(
   }
 
   const binding = tool.authBinding ?? "static";
-  if (binding === "static") {
+  if (usesToolCredential(binding)) {
     if (!tool.credentialRef)
       throw new NoBoundCredential(`Tool "${tool.name}" has no credential.`);
     return { ref: tool.credentialRef };
@@ -1206,9 +1213,11 @@ export async function sendExternalMessage(
           columns: {
             id: true,
             externalSource: true,
+            externalId: true,
             workspaceId: true,
             contextObjectType: true,
             contextObjectId: true,
+            metadata: true,
           },
         })
       : undefined;
@@ -1260,17 +1269,21 @@ export async function sendExternalMessage(
     }
   }
 
-  // Do not contact (founder, 2026-11-09): the person the conversation is
-  // bound to may be flagged, and then NOTHING goes to them, whoever asks (a
-  // person, an app, an agent, an automation). Refused before the gate, so
-  // nothing is filed; and on an approved replay too, since the flag may have
-  // been set after the send was filed. A conversation bound to no person goes
-  // on as before (`services/channels/do-not-contact.ts`).
+  // Do not contact (founder, 2026-11-09): when a mark holds for the
+  // conversation's one recipient (the person it is bound to, or any marked
+  // record of their addresses: `services/channels/do-not-contact.ts`),
+  // NOTHING goes to them, whoever asks (a person, an app, an agent, an
+  // automation). Refused before the gate, so nothing is filed; and on an
+  // approved replay too, since the mark may have been set after the send was
+  // filed. The refusal names the person only to a sender who may read them.
   const doNotContact = await readRecipientDoNotContact(linkedChannel);
   if (doNotContact) {
     return {
       success: false,
-      error: doNotContactRefusal(doNotContact),
+      error: await doNotContactRefusalFor(doNotContact, {
+        userId,
+        agentUserId: input.agentUserId ?? null,
+      }),
       errorClass: "do_not_contact",
       providerRef: linkedChannel?.externalSource ?? undefined,
     };
@@ -2365,6 +2378,11 @@ export interface TriggerProviderActionInput {
    * tool ignores it.
    */
   authMethod?: string | null;
+  /**
+   * The keys an approved request was reviewed with (`reviewed-keys.ts`), set
+   * only by an approval's replay: the call uses that key or is refused.
+   */
+  reviewedKeys?: ReviewedKeys | null;
   /**
    * BYPASS CONTRACT (Wave 3a/3b): set ONLY by the `capability/run` proposal
    * executor (and the auto `run` decision re-entry), and by
@@ -4037,7 +4055,11 @@ export async function triggerProviderAction(
     const picked = await pickWayToConnect({
       anchor: ways.anchor,
       ways: ways.rows,
-      pinned: ways.pinnedByRow ?? input.authMethod ?? null,
+      pinned:
+        ways.pinnedByRow ??
+        input.authMethod ??
+        input.reviewedKeys?.[ways.anchor.id]?.way ??
+        null,
       verb,
       input,
     });
@@ -4065,7 +4087,7 @@ export async function triggerProviderAction(
   // included).
   if (
     !ways &&
-    ((tool.authBinding ?? "static") !== "static" || hasConnectionSelector)
+    (!usesToolCredential(tool.authBinding) || hasConnectionSelector)
   ) {
     try {
       const resolved = await resolveBoundCredentialRef(tool, {
@@ -4087,6 +4109,18 @@ export async function triggerProviderAction(
             : "Credential binding could not be resolved.",
       };
     }
+  }
+
+  // ── An approved request uses the key it was reviewed with, or none ─────────
+  const reviewed = input.reviewedKeys?.[govTool.id];
+  if (reviewed?.key && reviewed.key !== credentialRef) {
+    return {
+      success: false,
+      status: 409,
+      errorCode: "bad_request",
+      errorClass: "permission",
+      error: reviewedKeyChangedMessage(govTool.name),
+    };
   }
 
   // ── Capability-execution gate (Wave 3b chokepoint) ─────────────────────────
@@ -4270,6 +4304,8 @@ export async function triggerProviderAction(
           // identity that was reviewed (the bot, or the person). Null for a
           // plain tool.
           authMethod: usedWay,
+          // The key it is reviewed with: the replay uses that one or refuses.
+          reviewedKeys: { [govTool.id]: reviewedKeyOf(credentialRef, usedWay) },
           workspaceId: proposalWorkspaceId,
           agentUserId: input.agentUserId ?? null,
           sessionId: input.sessionId ?? null,
@@ -4552,6 +4588,74 @@ async function waysToConnectOf(
   return rows.length > 0 ? { anchor: tool, rows, pinnedByRow: null } : null;
 }
 
+/**
+ * The keys a verb's request is reviewed with: for each tool the verb declares,
+ * what a call by this person would use now, resolved as the call itself is. A
+ * tool that resolves to nothing now (not connected, or its connection could
+ * not be read) has no entry. A tool with one way, held by the broker or a code
+ * host, is not probed: there is no key to record.
+ */
+export async function reviewedKeysFor(
+  toolIds: readonly string[],
+  input: Pick<
+    TriggerProviderActionInput,
+    "userId" | "agentUserId" | "connectionSelector" | "verb"
+  >
+): Promise<ReviewedKeys> {
+  if (toolIds.length === 0) return {};
+  const call: TriggerProviderActionInput = {
+    ...input,
+    provider: "",
+    method: "",
+    path: "",
+  };
+  const selected =
+    !!input.connectionSelector?.connectionId ||
+    !!input.connectionSelector?.contextObjectId;
+  const out: ReviewedKeys = {};
+  const rows = await db
+    .select()
+    .from(tools)
+    .where(inArray(tools.id, [...toolIds]));
+  for (const tool of rows) {
+    const ref = tool.credentialRef ?? "";
+    const ways = await waysToConnectOf(tool, ref);
+    if (ways) {
+      const only = ways.rows.length === 1 ? ways.rows[0]! : null;
+      if (only?.credentialRef && !/^vault:\/\//i.test(only.credentialRef)) {
+        out[ways.anchor.id] = { way: wayKey(only), key: null };
+        continue;
+      }
+      const picked = await pickWayToConnect({
+        anchor: ways.anchor,
+        ways: ways.rows,
+        pinned: ways.pinnedByRow,
+        verb: input.verb ?? null,
+        input: call,
+      });
+      if (picked.ok) {
+        out[ways.anchor.id] = reviewedKeyOf(picked.ref, wayKey(picked.row));
+      }
+      continue;
+    }
+    if ((tool.authBinding ?? "static") === "static" && !selected) {
+      out[tool.id] = reviewedKeyOf(ref, null);
+      continue;
+    }
+    try {
+      const { ref: bound } = await resolveBoundCredentialRef(tool, {
+        userId: input.userId,
+        agentUserId: input.agentUserId ?? null,
+        connectionSelector: input.connectionSelector ?? null,
+      });
+      out[tool.id] = reviewedKeyOf(bound, null);
+    } catch (err) {
+      if (!(err instanceof NoBoundCredential)) throw err;
+    }
+  }
+  return out;
+}
+
 /** A skill's name by id (the verb a `verbAct` runs), or null. */
 async function skillNameOf(skillId: string): Promise<string | null> {
   if (!isUuid(skillId)) return null;
@@ -4773,7 +4877,7 @@ async function probeWay(
     !!input.connectionSelector &&
     (!!input.connectionSelector.connectionId ||
       !!input.connectionSelector.contextObjectId);
-  if ((row.authBinding ?? "static") !== "static" || selected) {
+  if (!usesToolCredential(row.authBinding) || selected) {
     try {
       const resolved = await resolveBoundCredentialRef(row, {
         userId: input.userId,

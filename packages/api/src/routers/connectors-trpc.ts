@@ -76,6 +76,7 @@ import {
 } from "@synap/database";
 import {
   capabilities,
+  entities,
   links,
   liveLinkWhere,
   playbooks as playbooksTable,
@@ -149,6 +150,7 @@ import {
   SOURCE_FEED_OUTCOMES,
 } from "../services/event-sync/source-feed.js";
 import { AccessContext } from "../access/index.js";
+import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import { loadProviderSyncKinds } from "../connectors/sync-kinds.js";
 import {
   IntakeOffersInputSchema,
@@ -2270,7 +2272,22 @@ export const connectorsRouter = router({
    */
   entitySources: protectedProcedure
     .input(z.object({ entityId: z.string().uuid() }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
+      // The record first, by the read floor: its sources are part of it.
+      const [record] = await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(
+          and(
+            eq(entities.id, input.entityId),
+            isNull(entities.deletedAt),
+            entityReadVisibleWhere(ctx.userId)
+          )
+        )
+        .limit(1);
+      if (!record) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Entity not found" });
+      }
       const links = await db
         .select({
           provider: entityExternalLinks.provider,

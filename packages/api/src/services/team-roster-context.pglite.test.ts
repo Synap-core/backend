@@ -82,3 +82,47 @@ it("somebody who does not read the space: nobody", async () => {
     members: [],
   });
 });
+
+// The roster names only records its reader may read: here another person's
+// record holding Milo's atoms (his user id and email) and one titled like
+// Olivia.
+it("a record the reader may not read names nothing: no id, title or alias", async () => {
+  const HELD = randomUUID();
+  const NAMESAKE = randomUUID();
+  for (const [id, title, props] of [
+    [HELD, "Milo Private", { aliases: ["Milo Hidden Alias"] }],
+    [NAMESAKE, "Olivia", { aliases: ["Olivia Hidden Alias"] }],
+  ] as const)
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties)
+       values ($1, 'elsewhere', null, 'person', $2, $3::jsonb)`,
+      [id, title, JSON.stringify(props)]
+    );
+  for (const [type, value] of [
+    ["external_id", "user:mate"],
+    ["email", "mate@x.test"],
+  ])
+    await q(
+      `insert into entity_identity_signals (id, entity_id, signal_type, signal_value, source)
+       values ($1, $2, $3, $4, 'test')`,
+      [randomUUID(), HELD, type, value]
+    );
+
+  for (const reader of ["owner", "mate"]) {
+    const out = await roster(reader);
+    expect(out.members.map((m) => m.personId)).toEqual([null, null, null]);
+    const text = JSON.stringify(out);
+    for (const hidden of [HELD, NAMESAKE, "Milo Private", "Hidden Alias"]) {
+      expect(text, `${reader}: ${hidden}`).not.toContain(hidden);
+    }
+  }
+  // The holder reads their own record: the floor, not a blanket refusal.
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, 'elsewhere', 'editor')`,
+    [randomUUID(), TEAM]
+  );
+  const theirs = await roster("elsewhere");
+  expect(theirs.members.find((m) => m.displayName === "Milo")?.personId).toBe(
+    HELD
+  );
+});
