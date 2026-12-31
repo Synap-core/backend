@@ -75,7 +75,7 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
     ).toBeUndefined();
   });
 
-  it("someone else's is named; a standing rule's says so", () => {
+  it("someone else's is named; an exception's says so", () => {
     expect(
       decidedLineOf({
         status: "approved",
@@ -91,11 +91,11 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
         who: { kind: "rule", name: null, text: "" },
         revertable: true,
       })?.words
-    ).toBe("Approved by a standing rule");
+    ).toBe("Approved by an exception");
   });
 
   // Design c38564eb §4: a request a rule decided names the rule, with its doors.
-  it("a request your rule decided names that rule", () => {
+  it("a request your exception decided names it", () => {
     const line = decidedLineOf({
       status: "auto_approved",
       who: { kind: "rule", name: null, text: "" },
@@ -103,7 +103,7 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
       rule: { id: "rule-1", name: "Claude Code may update changes" },
     });
     expect(line?.words).toBe(
-      "Approved by your rule “Claude Code may update changes”"
+      "Approved by your exception “Claude Code may update changes”"
     );
     expect(line?.rule).toEqual({
       id: "rule-1",
@@ -117,7 +117,7 @@ describe("decidedLineOf: who decided, and whether Undo is offered", () => {
         revertable: true,
         rule: { id: "rule-2", name: null },
       })
-    ).toMatchObject({ words: "Approved by a standing rule", rule: null });
+    ).toMatchObject({ words: "Approved by an exception", rule: null });
     // A person's own approval is theirs, whatever rule exists.
     expect(
       decidedLineOf({

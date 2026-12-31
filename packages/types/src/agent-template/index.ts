@@ -606,6 +606,11 @@ const agentSpecShape = {
     })
     .strict()
     .optional(),
+  /**
+   * The catalog tool package (a capability that runs on a computer) that
+   * installs this program, by slug; absent = the person gets it from its maker.
+   */
+  installPackage: kebab("installPackage").optional(),
   wake: agentWakeField.optional(),
   practices: z
     .object({ skills: z.array(z.string().min(1)) })
@@ -731,6 +736,8 @@ export interface AgentTemplateSpec {
   /** false = its wake was never run on a real computer (a stub). */
   tried: boolean;
   detect: AgentTemplateDetect | null;
+  /** The tool package that installs the program; null = none. */
+  installPackage: string | null;
   wake: AgentTemplateWake | null;
   /** Base practices: the skill slugs its agents get. */
   practices: { skills: string[] };
@@ -810,6 +817,7 @@ export function parseAgentTemplateSpec(raw: unknown): AgentTemplateParse {
       worker: s.worker,
       tried: s.tried,
       detect: s.detect ?? null,
+      installPackage: s.installPackage ?? null,
       wake: s.wake ?? null,
       practices: { skills: [...(s.practices?.skills ?? [])] },
       mcp: s.mcp ?? null,

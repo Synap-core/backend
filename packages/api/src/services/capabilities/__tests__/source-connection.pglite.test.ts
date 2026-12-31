@@ -80,6 +80,11 @@ import {
   links,
   users,
   connectionSyncState,
+  podMembers,
+  workspaceMembers,
+  workspaces,
+  projectMembers,
+  projects,
 } from "@synap/database/schema";
 import {
   addCredential,
@@ -125,6 +130,12 @@ const TABLES = [
   // A gone connection's run state is cleared here (`clearConnectionSyncState`,
   // migration 0547).
   connectionSyncState,
+  // The sync runner asks that the owner still holds access to the pod.
+  podMembers,
+  workspaceMembers,
+  workspaces,
+  projectMembers,
+  projects,
 ] as const;
 
 let client: PGlite;
@@ -211,6 +222,10 @@ describe("addSourceConnection", () => {
 
   it("is a connection the sync runner runs", async () => {
     await user();
+    await client.query(
+      `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
+      [randomUUID(), USER]
+    );
     const capabilityId = randomUUID();
     const toolId = randomUUID();
     await client.query(

@@ -7,12 +7,14 @@ import { describe, expect, it } from "vitest";
 import { runsOnPodAi } from "./index.js";
 import {
   activeToolsList,
+  isPodDataRunTool,
   isRunToolName,
   LONG_RUN_FLOOR,
   normalizeToolEntry,
   readToolsList,
   RUN_TOOL_FLOORS,
   RUN_TOOL_NAMES,
+  RUN_TOOLS_MAKING_UI,
   runClassOf,
   runTurnToolNames,
   SHORT_RUN_FLOOR,
@@ -84,6 +86,27 @@ describe("the floors and the vocabulary", () => {
     ])
       expect(RUN_TOOL_NAMES).not.toContain(t);
     expect(new Set(RUN_TOOL_NAMES).size).toBe(RUN_TOOL_NAMES.length);
+  });
+});
+
+describe("the tools that make a surface", () => {
+  const READS = ["find_surfaces", "list_cells", "inspect_surface"];
+  it("a playbook may declare them; no floor gives them", () => {
+    for (const t of [...READS, ...RUN_TOOLS_MAKING_UI]) {
+      expect(isRunToolName(t)).toBe(true);
+      expect(LONG_RUN_FLOOR).not.toContain(t);
+      expect(normalizeToolEntry(`synap_${t}`)).toBe(t);
+    }
+  });
+  it("the writes are not plain pod data (such a run waits for the person); the reads are", () => {
+    // Named, not read from the list: each of these can write a frame's code.
+    for (const t of ["create_surface", "create_cell", "place_on_whiteboard"])
+      expect(RUN_TOOLS_MAKING_UI).toContain(t);
+    for (const t of RUN_TOOLS_MAKING_UI)
+      expect(isPodDataRunTool(t)).toBe(false);
+    for (const t of [...READS, "update_entity"])
+      expect(isPodDataRunTool(t)).toBe(true);
+    expect(isPodDataRunTool("web_fetch")).toBe(false);
   });
 });
 

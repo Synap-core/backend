@@ -197,6 +197,10 @@ export const en = {
   "personality.default": "Default",
   "personality.defaultFor": "Default for {names}",
   "personality.noAgent": "No agent yet",
+  "personality.moreAgents":
+    "{n, plural, one {# more agent} other {# more agents}}",
+  "personality.nowDefault": "now {name}",
+  "personality.defaultChanged": "{agent}: {from} → {to}",
   "personality.addAgent": "Add an agent to {name}",
   "personality.removeAgent": "Remove {agent} from {name}",
   "personality.unnamedAgent": "An agent with no name",
@@ -439,6 +443,10 @@ export const fr: Catalog<typeof en> = {
   "personality.default": "Par défaut",
   "personality.defaultFor": "Par défaut pour {names}",
   "personality.noAgent": "Aucun agent pour l’instant",
+  "personality.moreAgents":
+    "{n, plural, one {# autre agent} other {# autres agents}}",
+  "personality.nowDefault": "actuellement {name}",
+  "personality.defaultChanged": "{agent} : {from} → {to}",
   "personality.addAgent": "Ajouter un agent à {name}",
   "personality.removeAgent": "Retirer {agent} de {name}",
   "personality.unnamedAgent": "Un agent sans nom",

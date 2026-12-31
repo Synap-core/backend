@@ -36,13 +36,19 @@ const SKIP = new Set([
   "generated",
 ]);
 /**
- * The registry (the harness floor) itself, the official templates it is
- * pinned to (`harness-floor.test.ts`), and the service-name registry that
+ * The registry (the harness floor) itself, the official templates it reads,
+ * written from the catalog (`scripts/ci/official-agents.mjs`), and the service-name registry that
  * names the same ids.
  */
 const OWNERS = [
   join("packages", "types", "src", "agents", "harnesses.ts"),
-  join("packages", "types", "src", "agent-template", "official-agents.ts"),
+  join(
+    "packages",
+    "types",
+    "src",
+    "agent-template",
+    "official-agents.generated.ts"
+  ),
   join("packages", "types", "src", "service-marks", "index.ts"),
 ];
 
