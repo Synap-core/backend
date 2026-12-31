@@ -142,9 +142,7 @@ import {
   desc,
   getDb,
   db,
-  entityVectors,
   entities as entitiesTable,
-  drizzleSql,
   ProfileResolutionService,
   PropertyDefRepository,
   EntityUpsertService,
@@ -177,8 +175,9 @@ import {
 } from "../utils/user-visible-where.js";
 import {
   embedQuery,
-  MAX_VECTOR_DISTANCE,
+  MIN_VECTOR_SIMILARITY,
 } from "../services/retrieval/hybrid-recall.js";
+import { nearestReadableRecords } from "../services/retrieval/nearest-readable-records.js";
 import {
   fetchRoutingMemory,
   fetchWorkspaceRoutingThreshold,
@@ -652,20 +651,16 @@ export async function buildDegradedCaptureWithIdentity(
 
 /**
  * Semantic dedup — cosine search over the SAME pgvector infra the retrieval
- * engine uses (`embedQuery` + `entity_vectors`, see hybrid-recall.ts), rather
- * than a second copy of it. Embeds the candidate title (+ a short content
- * snippet when available) and finds existing entities whose stored embedding
- * is close, so a paraphrase ("Q3 roadmap review" vs "Quarterly roadmap sync")
+ * engine uses (`embedQuery`), through THE search by meaning
+ * (`nearestReadableRecords`): only records the person may read. Embeds the
+ * candidate title (+ a short content snippet when available) and finds
+ * existing entities whose stored embedding is close, so a paraphrase ("Q3 roadmap review" vs "Quarterly roadmap sync")
  * can be caught even when the titles share no tokens.
  *
- * Workspace scoping mirrors hybridRecall's own limitation: `entity_vectors`
- * carries no `workspaceId` column, so the vector half is joined to `entities`
- * to apply the real workspace lens (hybridRecall's Typesense half is the one
- * that workspace-scopes today; its pgvector half is userId-only). Degrades to
- * an empty list — never throws — so a missing IS/embedding never blocks
- * capture.
+ * Narrowed to the workspace lens when one is given. Degrades to an empty
+ * list — never throws — so a missing IS/embedding never blocks capture.
  */
-async function semanticDedupCandidates(
+export async function semanticDedupCandidates(
   title: string,
   content: string | undefined,
   userId: string,
@@ -676,40 +671,26 @@ async function semanticDedupCandidates(
   const { embedding } = await embedQuery(text);
   if (!embedding) return [];
 
-  const vecLiteral = `[${embedding.join(",")}]`;
   try {
-    const rows = await db
-      .select({
-        entityId: entityVectors.entityId,
-        title: entityVectors.title,
-        entityType: entityVectors.entityType,
-        distance: drizzleSql<number>`${entityVectors.embedding} <=> ${vecLiteral}::vector`,
-      })
-      .from(entityVectors)
-      .innerJoin(entitiesTable, eq(entitiesTable.id, entityVectors.entityId))
-      .where(
-        and(
-          eq(entityVectors.userId, userId),
-          // Soft-deleted entities keep their vector rows (FK cascades only on
-          // hard delete) — never offer a deleted entity as a dedup/merge target.
-          isNull(entitiesTable.deletedAt),
-          drizzleSql`${entityVectors.embedding} <=> ${vecLiteral}::vector <= ${MAX_VECTOR_DISTANCE}`,
-          workspaceLensWhere(
-            entitiesTable.workspaceId,
-            userId,
-            workspaceId ?? undefined
-          )
-        )
-      )
-      .orderBy(drizzleSql`${entityVectors.embedding} <=> ${vecLiteral}::vector`)
-      .limit(limit);
-
-    return rows.map((r) => ({
-      entityId: r.entityId,
-      title: r.title ?? "",
-      profileSlug: r.entityType || FALLBACK_CAPTURE_KIND,
-      score: 1 - Number(r.distance),
-    }));
+    const rows = await nearestReadableRecords({
+      userId,
+      embedding,
+      limit,
+      where: workspaceLensWhere(
+        entitiesTable.workspaceId,
+        userId,
+        workspaceId ?? undefined
+      ),
+    });
+    // Nearest first: what is too far apart is cut from the end.
+    return rows
+      .filter((r) => r.similarity >= MIN_VECTOR_SIMILARITY)
+      .map((r) => ({
+        entityId: r.id,
+        title: r.title ?? "",
+        profileSlug: r.type || FALLBACK_CAPTURE_KIND,
+        score: r.similarity,
+      }));
   } catch (err) {
     logger.warn(
       { err, userId },
@@ -5674,7 +5655,8 @@ const captureBaseRouter = router({
             tempId: entity.tempId,
             entityId: result.entity.id,
             profileSlug: entity.profileSlug,
-            action: result.action,
+            // This door passes no match guard: a record is never held here.
+            action: result.action === "held" ? "matched" : result.action,
           });
         } catch (err) {
           logger.warn(

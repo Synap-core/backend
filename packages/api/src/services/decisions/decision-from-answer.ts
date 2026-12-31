@@ -184,6 +184,36 @@ export function decisionFromAnswer(
 }
 
 /**
+ * Was this decision filed from the person's answer to one of THIS session's
+ * asks (`file-answer-decision.ts`)? Its home is the session
+ * (`sourceSessionId`) and one of the session's slots holds it: by
+ * `decisionId` (stamped once filed), or by the answer it was filed from (its
+ * `decidedAt` is that answer's `answeredAt`: the record line is written
+ * inside the create, before the slot is stamped). The answered card in the
+ * room is then its record, and it gets no "Created decision" line beside it
+ * (`session-record-line.ts`; one record per thing). Pure.
+ */
+export function decisionFiledFromAnswerIn(p: {
+  decisionId: string;
+  properties: unknown;
+  sessionId: string;
+  slots: readonly ExpectedOutput[] | null | undefined;
+}): boolean {
+  const props = (p.properties ?? {}) as Record<string, unknown>;
+  if (props.sourceSessionId !== p.sessionId) return false;
+  const decidedAt =
+    typeof props.decidedAt === "string" ? props.decidedAt : null;
+  return (p.slots ?? []).some(
+    (slot) =>
+      slot?.decisionId === p.decisionId ||
+      (decidedAt !== null &&
+        [slot?.answer, ...(slot?.answerHistory ?? [])].some(
+          (a) => a?.answeredAt === decidedAt
+        ))
+  );
+}
+
+/**
  * The fields an answer DECIDES on a decision that already exists. Everything
  * else on it — summary, options, rationale, alternatives — is somebody's
  * record of the decision, and answering it must never rewrite it.

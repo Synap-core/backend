@@ -124,6 +124,18 @@ export interface EntityUpsertInput {
    * on the created row (materializeEntity invariant 3).
    */
   projectId?: string | null;
+  /**
+   * The ONE question asked of a record this upsert would match, inside the
+   * upsert's own transaction and before anything is written on it:
+   *  - `own`: match it and write, as always;
+   *  - `held`: write nothing on it (no signal, link or role); the result is
+   *    `action: "held"` with the record, for the caller to remember;
+   *  - `none`: not a match; matching goes on, and the item is created when
+   *    nothing else matches.
+   * Asked of the exact link match and of each strong identity match; absent =
+   * every record matches.
+   */
+  matchGuard?: (entityId: string) => Promise<"own" | "held" | "none">;
 }
 
 export interface EntityUpsertResult {
@@ -300,16 +312,37 @@ export class EntityUpsertService {
         : l.nangoConnectionId === DIRECT_IMPORT_CONNECTION_ID
           ? 1
           : 2;
-    const match = [...links]
-      .sort((a, b) => linkRank(a) - linkRank(b))
-      .map((link) => ({ link, entity: entityById.get(link.entityId) }))
-      .find(
-        ({ link, entity }) =>
-          !!entity &&
-          (entity.userId === input.userId ||
-            (!!input.connectionId &&
-              link.nangoConnectionId === input.connectionId))
-      );
+    let match:
+      | {
+          link: (typeof links)[number];
+          entity: (typeof linkedEntities)[number] | undefined;
+        }
+      | undefined;
+    for (const link of [...links].sort((a, b) => linkRank(a) - linkRank(b))) {
+      const entity = entityById.get(link.entityId);
+      if (
+        !entity ||
+        !(
+          entity.userId === input.userId ||
+          (!!input.connectionId &&
+            link.nangoConnectionId === input.connectionId)
+        )
+      )
+        continue;
+      if (input.matchGuard) {
+        const verdict = await input.matchGuard(entity.id);
+        if (verdict === "none") continue;
+        if (verdict === "held") {
+          return {
+            entity: entity as Entity,
+            action: "held",
+            changed: false,
+          };
+        }
+      }
+      match = { link, entity };
+      break;
+    }
 
     // The exact link's record, judged for the person: one they read but may
     // not change is held (nothing written), and so is one they may not
@@ -396,6 +429,22 @@ export class EntityUpsertService {
       return { entity: entity as Entity, action: "matched", changed: true };
     };
 
+    /**
+     * The person's verdict on the match and the caller's own rule
+     * (`matchGuard`): the narrower of the two holds. The rule is asked either
+     * way, so that it can remember what it holds.
+     */
+    const judged = async (found: {
+      entity: { id: string };
+      verdict?: string;
+    }): Promise<"own" | "held" | "none"> => {
+      const rule = input.matchGuard
+        ? await input.matchGuard(found.entity.id)
+        : "own";
+      if (rule === "none") return "none";
+      return found.verdict === "held" || rule === "held" ? "held" : "own";
+    };
+
     // The (source, externalId) pair as a strong `external_id` signal — the key
     // the external-link idempotency door registers writes under. It names the
     // same external record as Step 1, so it follows Step 1's owner rule.
@@ -404,18 +453,18 @@ export class EntityUpsertService {
         { type: "external_id", value: `${input.source}:${input.externalId}` },
       ]);
       if (byExternalId && byExternalId.entity.userId === input.userId) {
-        return byExternalId.verdict === "held"
-          ? held(byExternalId.entity as Entity)
-          : adoptMatch(byExternalId.entity);
+        const verdict = await judged(byExternalId);
+        if (verdict === "held") return held(byExternalId.entity as Entity);
+        if (verdict === "own") return adoptMatch(byExternalId.entity);
       }
     }
     // Person identity (email, phone, url, handle) is one subject pod-wide.
     if (normalizedSignals.length > 0) {
       const bySignal = await strongMatch(normalizedSignals);
       if (bySignal) {
-        return bySignal.verdict === "held"
-          ? held(bySignal.entity as Entity)
-          : adoptMatch(bySignal.entity);
+        const verdict = await judged(bySignal);
+        if (verdict === "held") return held(bySignal.entity as Entity);
+        if (verdict === "own") return adoptMatch(bySignal.entity);
       }
     }
 
@@ -612,9 +661,14 @@ export class EntityUpsertService {
  */
 export function extractSignalsFromProperties(
   properties: Record<string, unknown>,
-  source: string
+  source: string,
+  /** The record's kind: a page kind's `url` is its identity (`URL_IDENTITY_KINDS`). */
+  kind?: string
 ): IdentitySignal[] {
-  const signals = extractIdentitySignals(properties);
+  const signals = extractIdentitySignals(
+    properties,
+    kind ? { kind } : undefined
+  );
 
   // Telegram-specific: phone stored as telegramPhone property
   if (
