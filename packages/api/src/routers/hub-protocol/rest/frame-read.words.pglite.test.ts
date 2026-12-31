@@ -92,6 +92,7 @@ import {
   isCellBridgeSynapOnlyReadOp,
 } from "@synap-core/types/cell-bridge";
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { buildStoredConstraints } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { FRAME_READS_WITH_WORDS } from "../../../services/surfaces/frame-said.js";
@@ -112,6 +113,8 @@ const AUTOMATION = randomUUID();
 const RUN = randomUUID();
 const DOC = randomUUID();
 const VIEW = randomUUID();
+const STATUS = randomUUID();
+const CAPABILITY = randomUUID();
 
 /** Every marked word holds this. */
 const MARK = "zqwordz";
@@ -167,7 +170,7 @@ const ASKS: Record<string, Record<string, string | number | boolean>> = {
   "surfaces.of": { kind: "entity", id: TASK },
   "connections.list": {},
   "capabilities.list": {},
-  "capabilities.get": { id: randomUUID() },
+  "capabilities.get": { id: CAPABILITY },
   "space.health": {},
   "pod.forecasts": {},
   "pod.health": {},
@@ -191,7 +194,18 @@ const ASKS: Record<string, Record<string, string | number | boolean>> = {
 };
 
 /** The ops that answer nothing in this test, and the status each gives. */
-const NOT_ANSWERED: Record<string, number> = {};
+const NOT_ANSWERED: Record<string, number> = {
+  // A pod admin's.
+  "pod.forecasts": 403,
+  "pod.health": 403,
+  // A signed-in person's, never a key's.
+  "source.live": 403,
+  "source.image": 403,
+  // The search service. It refuses the `messages` collection by its input.
+  "search.records": 500,
+  // The raw SQL client. Its answer is an allowlist with no text.
+  "events.window": 500,
+};
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -257,8 +271,30 @@ beforeAll(async () => {
     [KIND]
   );
   await q(
+    `insert into property_defs (id, slug, value_type, constraints) values ($1,'status','string',$2::jsonb)`,
+    [
+      STATUS,
+      JSON.stringify(
+        buildStoredConstraints({
+          enumOptions: [
+            { key: "open", category: "open" },
+            { key: "closed", category: "done" },
+          ],
+        })
+      ),
+    ]
+  );
+  await q(
+    `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1,$2,true)`,
+    [KIND, STATUS]
+  );
+  await q(
+    `insert into capabilities (id, workspace_id, created_by, name) values ($1,$2,$3,'A capability')`,
+    [CAPABILITY, WS, ME]
+  );
+  await q(
     `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
-     values ($1,$2,$3,$4,'task','A task','{}'::jsonb,'{}'::jsonb)`,
+     values ($1,$2,$3,$4,'task','A task','{"status":"open"}'::jsonb,'{}'::jsonb)`,
     [TASK, ME, WS, KIND]
   );
   await q(
@@ -267,8 +303,8 @@ beforeAll(async () => {
     [DOC, ME, WS]
   );
   await q(
-    `insert into views (id, workspace_id, user_id, type, category, name) values ($1,$2,$3,'table','structured','A view')`,
-    [VIEW, WS, ME]
+    `insert into views (id, workspace_id, user_id, type, category, name, scope_profile_ids) values ($1,$2,$3,'table','structured','A view',$4)`,
+    [VIEW, WS, ME, [KIND]]
   );
   await q(
     `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, executor) values ($1,$2,$3,'A playbook','Do it','active','is-agent')`,
@@ -363,8 +399,8 @@ beforeAll(async () => {
       [ROOM, role, author, content, JSON.stringify(metadata), COLLEAGUE]
     );
   await q(
-    `insert into proposals (id, workspace_id, target_type, target_id, status, session_id, created_by, data, created_at, updated_at)
-     values (gen_random_uuid(),$1,'entity',$2,'pending',$3,$4,$5::jsonb,now(),now())`,
+    `insert into proposals (id, workspace_id, proposal_type, target_type, target_id, status, session_id, created_by, data, created_at, updated_at)
+     values (gen_random_uuid(),$1,'update','entity',$2,'pending',$3,$4,$5::jsonb,now(),now())`,
     [
       WS,
       TASK,
