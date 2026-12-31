@@ -19,6 +19,16 @@
  * (`template-overrides.ts`) owns that name. The base's name counts as one it
  * gave before, so a row that still holds it is renamed and a name the person
  * gave stays theirs; and the base's own updates leave that name alone.
+ *
+ * And by language: an item's name is its LABEL in the pod's content language
+ * (`template-labels.ts`, `readPodContentLanguage`), else the template's own
+ * word. A label rides this same path: offered on an update, given on a first
+ * install where the update would tick it, never written untaken; the
+ * template's word and the item's other labels count as names it gave before,
+ * so a name the person gave stays theirs. A view's and a playbook's stamp
+ * keeps the template's word (it is how the template finds the row); the label
+ * is stamped beside it (`template-item-name.ts`). An extension's pass also
+ * names the items of the layers beneath that its own labels name.
  */
 
 import { createLogger } from "@synap-core/core";
@@ -52,10 +62,13 @@ import {
   KIND_NAME_STAMP_KEY,
   KIND_PACKAGE_STAMP_KEY,
   TEMPLATE_ITEMS_MAX,
+  VIEW_LABEL_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
   decideTemplateName,
   pickTemplateItemRow,
+  playbookLabelStamp,
   readFormerNames,
+  viewLabelStamp,
   sureFormerNames,
   sureKeys,
   templateNameKey,
@@ -72,6 +85,16 @@ import {
   overriddenByPacks,
   overriddenKeys,
 } from "./template-overrides.js";
+import {
+  isLabelsOnly,
+  keysLabelledBy,
+  readLabels,
+  sameLabels,
+  labelLayers,
+  labelWords,
+  resolveLabel,
+} from "./template-labels.js";
+import { readPodContentLanguage } from "./pod-content-language.js";
 
 // Either the pod's client or a transaction of it.
 type Executor = any;
@@ -95,6 +118,11 @@ export interface TemplateNamesSource {
   formerBentoNames?: unknown;
   /** An overlay's `overrides` (`template-overrides.ts`). */
   overrides?: unknown;
+  /** Its labels (`template-labels.ts`). */
+  labels?: unknown;
+  /** Its menu and Home blocks: their own labels and titles take labels too. */
+  layoutConfig?: unknown;
+  bentoViewBlocks?: readonly unknown[];
 }
 
 interface NamedRow {
@@ -107,6 +135,8 @@ interface NamedRow {
   owned: boolean;
   /** A playbook's key in its template. */
   key?: string | null;
+  /** A view's or a playbook's label stamp (`template-item-name.ts`). */
+  label?: string | null;
 }
 
 /** A row that holds the template's name without the stamp that says so. */
@@ -114,6 +144,11 @@ export interface TemplateNameStamp {
   what: TemplateNameChange["what"];
   rowId: string;
   name: string;
+  /**
+   * A view or a playbook: the template's own word, which its stamp keeps;
+   * `name` is then stamped as its label when it differs.
+   */
+  templateName?: string;
 }
 
 export interface TemplateNames {
@@ -159,6 +194,88 @@ export function layoutAfterRename(
     ...(sidebarItems ? { sidebarItems } : {}),
     ...(opens ? { defaultView: view.to } : {}),
   };
+}
+
+/** Does `live` still show one of the template's `words`? */
+const showsOneOf = (live: unknown, words: readonly string[]): boolean =>
+  typeof live === "string" &&
+  words.some((w) => templateNameKey(w) === templateNameKey(live));
+
+/**
+ * The menu after a view takes its label: the item that opens it takes the
+ * menu label (`menu.<view>`) where its own label is still one the template
+ * gave. A label the person wrote stays. The same object when nothing moves.
+ * Pure.
+ */
+export function layoutWithMenuLabel(
+  layout: WorkspaceLayoutConfig | undefined,
+  view: { id: string; name: string },
+  menu: { to: string; words: readonly string[] }
+): WorkspaceLayoutConfig | undefined {
+  if (!layout?.sidebarItems) return layout;
+  let moved = false;
+  const sidebarItems = layout.sidebarItems.map((item) => {
+    if (item.kind !== "view") return item;
+    if (item.viewId ? item.viewId !== view.id : item.viewName !== view.name)
+      return item;
+    if (item.label === menu.to || !showsOneOf(item.label, menu.words))
+      return item;
+    moved = true;
+    return { ...item, label: menu.to };
+  });
+  return moved ? { ...layout, sidebarItems } : layout;
+}
+
+/**
+ * The Home's blocks after a view takes its label: the block that shows it
+ * takes the title label (`home.views.<view>`) where its title is none or one
+ * the template gave; `to: null` gives the view's own name back. A title the
+ * person wrote stays. The same array when nothing moves. Pure.
+ */
+export function blocksWithTitle(
+  blocks: readonly unknown[],
+  viewId: string,
+  title: { to: string | null; words: readonly string[] }
+): readonly unknown[] {
+  let moved = false;
+  const next = blocks.map((b) => {
+    const block = bag(b);
+    if (block.kind !== "view" || block.viewId !== viewId) return b;
+    const overrides = bag(block.overrides);
+    const live = str(overrides.title);
+    if ((live ?? null) === title.to) return b;
+    if (live !== null && !showsOneOf(live, title.words)) return b;
+    moved = true;
+    const { title: _old, ...rest } = overrides;
+    return {
+      ...block,
+      overrides: title.to === null ? rest : { ...rest, title: title.to },
+    };
+  });
+  return moved ? next : blocks;
+}
+
+/** Title the Home block of a view (`blocksWithTitle`), on the Home view row. */
+async function titleHomeBlock(
+  tx: Executor,
+  homeId: string | undefined,
+  viewId: string,
+  title: { to: string | null; words: readonly string[] }
+): Promise<void> {
+  if (!homeId) return;
+  const [home] = await tx
+    .select({ config: views.config })
+    .from(views)
+    .where(eq(views.id, homeId))
+    .for("update");
+  const config = bag(home?.config);
+  if (!Array.isArray(config.blocks)) return;
+  const blocks = blocksWithTitle(config.blocks, viewId, title);
+  if (blocks === config.blocks) return;
+  await tx
+    .update(views)
+    .set({ config: { ...config, blocks }, updatedAt: new Date() })
+    .where(eq(views.id, homeId));
 }
 
 export const templateNameId = (
@@ -240,6 +357,44 @@ export async function readTemplateNames(
   /** An overridden name's former names: the base's name, which the row holds. */
   const andBaseName = (formerNames: readonly string[], stamp: string | null) =>
     stamp ? [...formerNames, stamp] : formerNames;
+  // The words of the pod's content language, by every layer of the space.
+  const language = await readPodContentLanguage(db);
+  const layers = labelLayers({
+    own: state ? { slug: state.slug, labels: state.labels } : null,
+    packs: state?.packs,
+    applying: {
+      slug: packageSlug,
+      labels: template.labels,
+      own,
+      // Read off the template only when it carries its labels: a caller that
+      // passes part of it (its playbooks) keeps what the space recorded.
+      labelsOnly:
+        !own && template.labels !== undefined
+          ? isLabelsOnly(template)
+          : undefined,
+    },
+  });
+  const labelOf = (...keys: string[]) => {
+    for (const key of keys) {
+      const label = resolveLabel(layers, language, key);
+      if (label) return label;
+    }
+    return null;
+  };
+  /** The keys THIS extension labels: it names those items of the base too. */
+  const labelsHere = new Set(
+    own ? [] : keysLabelledBy(layers, packageSlug, language)
+  );
+  /** The names an item had besides `to`: the template's word and its labels. */
+  const otherWords = (
+    keys: readonly string[],
+    templateWord: string | null,
+    to: string
+  ): string[] =>
+    [
+      ...(templateWord ? [templateWord] : []),
+      ...keys.flatMap((key) => labelWords(layers, key)),
+    ].filter((w) => templateNameKey(w) !== templateNameKey(to));
 
   const decide = async (
     what: TemplateNameChange["what"],
@@ -251,21 +406,35 @@ export async function readTemplateNames(
       taken?: () => Promise<boolean>;
       otherSpaces?: () => Promise<number>;
       sameName?: () => Promise<boolean>;
+      /** A view or a playbook: the template's own word (its stamp). */
+      templateName?: string;
     } = {}
-  ) => {
+  ): Promise<TemplateNameChange | undefined> => {
     if (!row?.owned) return;
     const id = templateNameId(what, row.id);
+    const { templateName } = more;
     const decision = decideTemplateName({
       live: row.name,
       declared: to,
       formerNames,
       stamp: row.stamp,
+      label: row.label,
     });
     if (decision === "unasked") return;
     if (decision === "same") {
       out.settled.push(id);
-      if (row.stamp !== to)
-        out.unstamped.push({ what, rowId: row.id, name: to });
+      const stale =
+        templateName === undefined
+          ? row.stamp !== to
+          : row.stamp !== templateName ||
+            (row.label ?? null) !== (to === templateName ? null : to);
+      if (stale)
+        out.unstamped.push({
+          what,
+          rowId: row.id,
+          name: to,
+          ...(templateName === undefined ? {} : { templateName }),
+        });
       return;
     }
     const outcome =
@@ -278,7 +447,7 @@ export async function readTemplateNames(
       outcome === "offered" ? ((await more.otherSpaces?.()) ?? 0) : 0;
     const sameName =
       outcome === "offered" && ((await more.sameName?.()) ?? false);
-    out.changes.push({
+    const change: TemplateNameChange = {
       id,
       rowId: row.id,
       what,
@@ -296,18 +465,29 @@ export async function readTemplateNames(
       ...(outcome === "offered" && declined.has(id) ? { declined: true } : {}),
       ...(otherSpaces > 0 ? { otherSpaces } : {}),
       ...(sameName ? { sameName } : {}),
-    });
+      ...(templateName === undefined ? {} : { templateName }),
+    };
+    out.changes.push(change);
+    return change;
   };
 
   // ── The space ────────────────────────────────────────────────────────────
   const spaceNameTo = str(template.workspaceName);
   const overridesSpace = overrides.has(SPACE_NAME_OVERRIDE);
+  // An extension that labels the space names it in its words (its own
+  // workspace name is the base's, or one it does not override).
+  const labelsSpace = labelsHere.has(SPACE_NAME_OVERRIDE);
   const spaceStamp = state?.nameFromTemplate ?? null;
+  const spaceLabel = labelOf(SPACE_NAME_OVERRIDE);
   if (
     space &&
     spaceNameTo &&
-    (overridesSpace || (own && !takenByPack.has(SPACE_NAME_OVERRIDE)))
+    (overridesSpace ||
+      labelsSpace ||
+      (own && !takenByPack.has(SPACE_NAME_OVERRIDE)))
   ) {
+    const to = spaceLabel?.word ?? spaceNameTo;
+    const ownWord = own || overridesSpace ? spaceNameTo : null;
     await decide(
       "space",
       space.id,
@@ -315,20 +495,23 @@ export async function readTemplateNames(
         id: space.id,
         name: space.name,
         stamp: spaceStamp,
-        made: overridesSpace || state?.builtByTemplate === true,
+        made: overridesSpace || labelsSpace || state?.builtByTemplate === true,
         owned: true,
       },
-      spaceNameTo,
-      overridesSpace
-        ? andBaseName(
-            readFormerNames(template.formerWorkspaceNames),
-            spaceStamp
-          )
-        : readFormerNames(template.formerWorkspaceNames),
+      to,
+      [
+        ...(overridesSpace || labelsSpace
+          ? andBaseName(
+              readFormerNames(template.formerWorkspaceNames),
+              spaceStamp
+            )
+          : readFormerNames(template.formerWorkspaceNames)),
+        ...otherWords([SPACE_NAME_OVERRIDE], ownWord, to),
+      ],
       {
         taken: async () =>
           !!(await findWorkspaceIdentityConflict(db, {
-            name: spaceNameTo,
+            name: to,
             excludeId: space.id,
           })),
       }
@@ -336,14 +519,39 @@ export async function readTemplateNames(
   }
 
   // ── Its kinds: known by their slug, which never changes ──────────────────
-  const kinds = (template.profiles ?? []).flatMap((p) => {
+  const declaredKinds = (template.profiles ?? []).flatMap((p) => {
     const e = bag(p);
     const slug = str(e.slug);
     const name = str(e.displayName);
     return slug && name
-      ? [{ slug, name, formerNames: readFormerNames(e.formerNames) }]
+      ? [
+          {
+            slug,
+            name: name as string | null,
+            formerNames: readFormerNames(e.formerNames),
+            labelled: false,
+          },
+        ]
       : [];
   });
+  // The kinds of the layers beneath that this extension labels: their own
+  // word is the base's, unknown here; their stamp says what they show.
+  const kinds = [
+    ...declaredKinds,
+    ...[...labelsHere].flatMap((key) => {
+      const slug = /^profiles\.([^.\s]+)$/.exec(key)?.[1];
+      return slug && !declaredKinds.some((k) => k.slug === slug)
+        ? [
+            {
+              slug,
+              name: null as string | null,
+              formerNames: [] as string[],
+              labelled: true,
+            },
+          ]
+        : [];
+    }),
+  ];
   if (space && kinds.length > 0) {
     const rows = await db
       .select()
@@ -389,7 +597,7 @@ export async function readTemplateNames(
         // One this template renames too leaves the name free.
         const declared = kinds.find((k) => k.slug === o.slug);
         return !(
-          declared &&
+          declared?.name &&
           templateNameKey(declared.name) !== templateNameKey(to) &&
           str(bag(o.uiHints)[KIND_NAME_STAMP_KEY]) === o.displayName
         );
@@ -408,6 +616,9 @@ export async function readTemplateNames(
       const stamp = str(hints[KIND_NAME_STAMP_KEY]);
       const key = kindNameOverride(kind.slug);
       const overriding = overrides.has(key);
+      const labelKey = `profiles.${kind.slug}`;
+      const to = labelOf(labelKey)?.word ?? kind.name;
+      if (!to) continue;
       await decide(
         "kind",
         kind.slug,
@@ -415,15 +626,21 @@ export async function readTemplateNames(
           id: row.id,
           name: row.displayName,
           stamp,
-          made: overriding || madeBy === packageSlug,
+          made: overriding || kind.labelled || madeBy === packageSlug,
           owned:
             overriding ||
+            kind.labelled ||
             ((madeBy ? madeBy === packageSlug : own) && !takenByPack.has(key)),
         },
-        kind.name,
-        overriding ? andBaseName(kind.formerNames, stamp) : kind.formerNames,
+        to,
+        [
+          ...(overriding || kind.labelled
+            ? andBaseName(kind.formerNames, stamp)
+            : kind.formerNames),
+          ...otherWords([labelKey], kind.name, to),
+        ],
         {
-          sameName: () => sameName(row.id, kind.name),
+          sameName: () => sameName(row.id, to),
           otherSpaces: async () => {
             const [shared] = await db
               .select({ n: count() })
@@ -443,6 +660,8 @@ export async function readTemplateNames(
   }
 
   // ── Its views and playbooks: known by their stamp, then their names ──────
+  // Each takes its label in the pod's language, else the template's word; the
+  // stamp keeps the template's word and the label is stamped beside it.
   const named = (elements: readonly unknown[] | undefined) => {
     // Bounded: each item is compared with every row of the space.
     const read = (elements ?? []).slice(0, TEMPLATE_ITEMS_MAX);
@@ -466,21 +685,29 @@ export async function readTemplateNames(
       ...i,
       formerNames: sure[n]!,
       sureKey: keys[n] ?? null,
+      /** An item of a layer beneath, named here by this extension's labels. */
+      labelled: false,
     }));
   };
+  type Item = ReturnType<typeof named>[number];
   const each = async (
     what: "view" | "playbook",
-    items: ReturnType<typeof named>,
+    items: readonly Item[],
     rows: NamedRow[],
     unique: boolean,
+    /** The label keys of an item: the first one labelled gives its word. */
+    labelKeys: (item: Item) => string[],
     /** The rows a new name must not collide with (default: `rows`). */
     among: readonly NamedRow[] = rows
-  ) => {
+  ): Promise<Array<{ item: Item; change: TemplateNameChange }>> => {
     const claimed = new Set<string>();
+    const decided: Array<{ item: Item; change: TemplateNameChange }> = [];
     for (const item of items) {
-      const row = pickTemplateItemRow(
+      const keys = labelKeys(item);
+      const picked = pickTemplateItemRow(
         rows.filter((r) => !claimed.has(r.id)),
-        item,
+        // A row still showing one of its labels is the item too.
+        { ...item, labels: keys.flatMap((key) => labelWords(layers, key)) },
         // A view is only recognised here, never adopted: an old one that does
         // not say who made it still matches, so it gets no double.
         (r) =>
@@ -488,7 +715,11 @@ export async function readTemplateNames(
             ? { ...r, made: r.owned }
             : { ...r, made: undefined }
       );
-      if (!row) continue;
+      if (!picked) continue;
+      // This extension labels it: it names it, as an override would.
+      const row = item.labelled
+        ? { ...picked, made: true, owned: true }
+        : picked;
       claimed.add(row.id);
       // Another row still called what the item was: that one may be the item,
       // and this one an old playbook the template dropped. A key is for good.
@@ -507,40 +738,120 @@ export async function readTemplateNames(
         !rival
       )
         out.unkeyed.push({ rowId: row.id, key: item.sureKey });
-      await decide(what, item.name, row, item.name, item.formerNames, {
-        taken: async () =>
-          unique &&
-          among.some(
-            (r) =>
-              r.id !== row.id &&
-              templateNameKey(r.name) === templateNameKey(item.name)
-          ),
-      });
+      const to = labelOf(...keys)?.word ?? item.name;
+      const change = await decide(
+        what,
+        item.name,
+        row,
+        to,
+        [...item.formerNames, ...otherWords(keys, item.name, to)],
+        {
+          taken: async () =>
+            unique &&
+            among.some(
+              (r) =>
+                r.id !== row.id &&
+                templateNameKey(r.name) === templateNameKey(to)
+            ),
+          templateName: item.name,
+        }
+      );
+      if (change) decided.push({ item, change });
     }
+    return decided;
+  };
+  /** The items of the layers beneath this extension labels, by `prefix`. */
+  const labelledBeneath = (
+    prefix: string,
+    declared: readonly Item[]
+  ): string[] =>
+    [...labelsHere].flatMap((key) => {
+      const name = key.startsWith(prefix) ? key.slice(prefix.length) : "";
+      return name &&
+        !name.includes(".criteria.") &&
+        !declared.some((i) => i.name === name || i.key === name)
+        ? [name]
+        : [];
+    });
+  const beneath = (name: string, key: string | null = null): Item => ({
+    name,
+    formerNames: [],
+    key,
+    sureKey: null,
+    labelled: true,
+  });
+
+  /**
+   * What a view's menu item and Home block take with it: the label of
+   * `menu.<view>` / `home.views.<view>`, else the template's own.
+   */
+  const sidebar = bag(template.layoutConfig).sidebarItems;
+  const followsOf = (
+    viewName: string
+  ): TemplateNameChange["follows"] | undefined => {
+    const menuKey = `menu.${viewName}`;
+    const homeKey = `home.views.${viewName}`;
+    const item = (Array.isArray(sidebar) ? sidebar : [])
+      .map(bag)
+      .find((i) => i.kind === "view" && i.viewName === viewName);
+    const ownMenu = item ? str(item.label) : null;
+    const menuTo = labelOf(menuKey)?.word ?? ownMenu;
+    const menuWords = [
+      ...(ownMenu ? [ownMenu] : []),
+      ...labelWords(layers, menuKey),
+    ];
+    const block = (template.bentoViewBlocks ?? [])
+      .map(bag)
+      .find((b) => b.viewName === viewName);
+    const ownTitle = block ? str(bag(block.overrides).title) : null;
+    const homeTo = labelOf(homeKey)?.word ?? ownTitle;
+    const homeWords = [
+      ...(ownTitle ? [ownTitle] : []),
+      ...labelWords(layers, homeKey),
+    ];
+    const follows: NonNullable<TemplateNameChange["follows"]> = {
+      ...(menuTo && menuWords.length > 0
+        ? { menu: { to: menuTo, words: menuWords } }
+        : {}),
+      ...(homeWords.length > 0
+        ? { homeTitle: { to: homeTo, words: homeWords } }
+        : {}),
+    };
+    return follows.menu || follows.homeTitle ? follows : undefined;
   };
 
   const viewItems = named(template.views);
-  if (space && viewItems.length > 0) {
+  const viewsBeneath = labelledBeneath("views.", viewItems).map((n) =>
+    beneath(n)
+  );
+  if (space && viewItems.length + viewsBeneath.length > 0) {
     const rows = await db
       .select({ id: views.id, name: views.name, metadata: views.metadata })
       .from(views)
       .where(eq(views.workspaceId, space.id))
       .orderBy(asc(views.createdAt), asc(views.id));
-    await each(
+    const decided = await each(
       "view",
-      viewItems,
+      [...viewItems, ...viewsBeneath],
       rows.map((r: { id: string; name: string; metadata: unknown }) => {
         const madeBy = str(bag(r.metadata).installedByPackage);
         return {
           id: r.id,
           name: r.name,
           stamp: str(bag(r.metadata)[VIEW_NAME_STAMP_KEY]),
+          label: viewLabelStamp(r.metadata),
           made: madeBy === packageSlug,
           owned: madeBy ? madeBy === packageSlug : own,
         };
       }),
-      false
+      false,
+      (item) => [`views.${item.name}`]
     );
+    for (const { item, change } of decided) {
+      const follows =
+        change.outcome === "offered" ? followsOf(item.name) : undefined;
+      if (follows) change.follows = follows;
+    }
     const layout = (space.settings as WorkspaceSettings | null)?.layout;
     for (const c of out.changes)
       if (
@@ -553,7 +864,7 @@ export async function readTemplateNames(
 
   // ── Its Home bento: a view of type bento, known by its stamp, then its
   // names. Never adopted by a name alone, and never given a name another view
-  // of the space holds.
+  // of the space holds. Its label is `home`.
   const bentoTo = str(template.bentoViewName);
   if (space && bentoTo) {
     const all = await db
@@ -572,6 +883,7 @@ export async function readTemplateNames(
         id: r.id,
         name: r.name,
         stamp: str(bag(r.metadata)[VIEW_NAME_STAMP_KEY]),
+        label: viewLabelStamp(r.metadata),
         made: madeBy === packageSlug,
         owned: madeBy ? madeBy === packageSlug : own,
       };
@@ -591,11 +903,19 @@ export async function readTemplateNames(
       { name: bentoTo, formerNames: template.formerBentoNames },
     ]);
     if (item)
-      await each("view", [item], bentos.map(asRow), true, all.map(asRow));
+      await each(
+        "view",
+        [item],
+        bentos.map(asRow),
+        true,
+        () => ["home"],
+        all.map(asRow)
+      );
   }
 
   const playbookItems = named(template.playbooks);
-  if (playbookItems.length > 0) {
+  const playbooksBeneath = labelledBeneath("playbooks.", playbookItems);
+  if (playbookItems.length + playbooksBeneath.length > 0) {
     const rows = await db
       .select({
         id: playbooks.id,
@@ -612,23 +932,63 @@ export async function readTemplateNames(
         )
       )
       .orderBy(asc(playbooks.createdAt), asc(playbooks.id));
-    await each(
-      "playbook",
-      playbookItems,
-      rows.map((r: { id: string; name: string; metadata: unknown }) => {
+    /** A playbook of the space and what its source link says. */
+    interface PlaybookRead {
+      row: { id: string; name: string; metadata: unknown };
+      slug: string | null;
+      stamp: string | null;
+      key: string | null;
+      label: string | null;
+      created: boolean;
+    }
+    // `db` is untyped: the rows are typed here, once.
+    const read: PlaybookRead[] = rows.map(
+      (r: { id: string; name: string; metadata: unknown }): PlaybookRead => {
         const source = bag(bag(r.metadata).marketSource);
-        const mine = source.packageSlug === packageSlug;
         return {
-          id: r.id,
-          name: r.name,
-          stamp: mine ? str(bag(source.baseline).name) : null,
-          made: mine && source.created === true,
-          owned: mine,
-          key: mine ? str(source.key) : null,
+          row: r,
+          slug: str(source.packageSlug),
+          stamp: str(bag(source.baseline).name),
+          key: str(source.key),
+          label: playbookLabelStamp(r.metadata),
+          created: source.created === true,
         };
-      }),
-      true
+      }
     );
+    const asRow = (p: PlaybookRead, mine: boolean): NamedRow => ({
+      id: p.row.id,
+      name: p.row.name,
+      stamp: mine ? p.stamp : null,
+      made: mine && p.created,
+      owned: mine,
+      key: mine ? p.key : null,
+      label: mine ? p.label : null,
+    });
+    const allRows = read.map((p) => asRow(p, p.slug === packageSlug));
+    const keysOf = (item: Item) => [
+      ...(item.key ? [`playbooks.${item.key}`] : []),
+      `playbooks.${item.name}`,
+    ];
+    await each("playbook", playbookItems, allRows, true, keysOf);
+    // Another template's playbooks this extension labels, found by their key
+    // or the template's word their stamp keeps.
+    const others = read.filter(
+      (p) => p.slug && p.slug !== packageSlug && p.stamp
+    );
+    const items = playbooksBeneath.flatMap((n) => {
+      const p =
+        others.find((o) => o.key === n) ?? others.find((o) => o.stamp === n);
+      return p ? [beneath(p.stamp!, p.key)] : [];
+    });
+    if (items.length > 0)
+      await each(
+        "playbook",
+        items,
+        others.map((p) => asRow(p, true)),
+        true,
+        keysOf,
+        allRows
+      );
   }
   return out;
 }
@@ -690,11 +1050,17 @@ async function writeStamp(tx: Executor, s: TemplateNameStamp): Promise<void> {
     await markProfile(tx, s.rowId, { [KIND_NAME_STAMP_KEY]: s.name });
     return;
   }
+  // A view's and a playbook's stamp keeps the template's own word; a label
+  // is stamped beside it, and a word that is no label clears it.
+  const own = s.templateName ?? s.name;
+  const label = s.name === own ? null : s.name;
   if (s.what === "view") {
     await tx
       .update(views)
       .set({
-        metadata: drizzleSql`coalesce(${views.metadata}, '{}'::jsonb) || jsonb_build_object(${VIEW_NAME_STAMP_KEY}::text, ${s.name}::text)`,
+        metadata: label
+          ? drizzleSql`coalesce(${views.metadata}, '{}'::jsonb) || jsonb_build_object(${VIEW_NAME_STAMP_KEY}::text, ${own}::text, ${VIEW_LABEL_STAMP_KEY}::text, ${label}::text)`
+          : drizzleSql`(coalesce(${views.metadata}, '{}'::jsonb) - ${VIEW_LABEL_STAMP_KEY}::text) || jsonb_build_object(${VIEW_NAME_STAMP_KEY}::text, ${own}::text)`,
       })
       .where(eq(views.id, s.rowId));
     return;
@@ -702,7 +1068,9 @@ async function writeStamp(tx: Executor, s: TemplateNameStamp): Promise<void> {
   await tx
     .update(playbooks)
     .set({
-      metadata: drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,baseline,name}', to_jsonb(${s.name}::text), true)`,
+      metadata: label
+        ? drizzleSql`jsonb_set(jsonb_set(${playbooks.metadata}, '{marketSource,baseline,name}', to_jsonb(${own}::text), true), '{marketSource,label}', to_jsonb(${label}::text), true)`
+        : drizzleSql`jsonb_set(${playbooks.metadata} #- '{marketSource,label}', '{marketSource,baseline,name}', to_jsonb(${own}::text), true)`,
     })
     .where(eq(playbooks.id, s.rowId));
 }
@@ -762,6 +1130,12 @@ export async function applyTemplateNames<T = undefined>(
           (s.settings as WorkspaceSettings | null)?.layout,
         ])
       );
+      const homes = new Map(
+        spaces.map((s) => [
+          s.id,
+          str(bag(s.settings).homeDashboardViewId) ?? undefined,
+        ])
+      );
       // One order for every update, so two at once wait instead of deadlocking.
       for (const c of [...changes].sort((a, b) => (a.id < b.id ? -1 : 1))) {
         const row = await lockedName(tx, c.what, c.rowId);
@@ -800,11 +1174,26 @@ export async function applyTemplateNames<T = undefined>(
             )
             .limit(1);
           const layout = layouts.get(view.spaceId);
-          const next = layoutAfterRename(
+          const moved = layoutAfterRename(
             layout,
             { id: c.rowId, from: c.from, to: c.to },
             twin.length > 0
           );
+          // Its menu item's own label goes with it (label `menu.<view>`).
+          const next = c.follows?.menu
+            ? layoutWithMenuLabel(
+                moved,
+                { id: c.rowId, name: c.to },
+                c.follows.menu
+              )
+            : moved;
+          if (c.follows?.homeTitle)
+            await titleHomeBlock(
+              tx,
+              homes.get(view.spaceId),
+              c.rowId,
+              c.follows.homeTitle
+            );
           if (next && next !== layout) {
             layouts.set(view.spaceId, next);
             await new WorkspaceRepository(tx, eventRepository).mergeSettings(
@@ -819,7 +1208,14 @@ export async function applyTemplateNames<T = undefined>(
             .set({ name: c.to, updatedAt: new Date() })
             .where(eq(playbooks.id, c.rowId));
         }
-        await writeStamp(tx, { what: c.what, rowId: c.rowId, name: c.to });
+        await writeStamp(tx, {
+          what: c.what,
+          rowId: c.rowId,
+          name: c.to,
+          ...(c.templateName === undefined
+            ? {}
+            : { templateName: c.templateName }),
+        });
         wrote.push(c);
       }
       const owed = await opts.owe?.(tx, wrote);
@@ -852,6 +1248,25 @@ export async function rememberDeclinedItems(
       choices.ticked
     );
     return { declinedItems: next.length > 0 ? next : null };
+  });
+}
+
+/**
+ * Record the space's own template's labels on its state (`TemplateState.
+ * labels`), so an extension's pass knows the words the base gives. A
+ * version that labels nothing clears them: the words of an older version
+ * never outlive it. Nothing is written when they are already so.
+ */
+export async function recordTemplateLabels(
+  db: Executor,
+  workspaceId: string,
+  labels: unknown
+): Promise<void> {
+  const next = readLabels(labels) ?? null;
+  await writeTemplateState(db, workspaceId, (current) => {
+    if (!current) return null;
+    if (!next) return current.labels ? { labels: null } : null;
+    return sameLabels(current.labels, next) ? null : { labels: next };
   });
 }
 

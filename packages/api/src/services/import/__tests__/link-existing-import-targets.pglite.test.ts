@@ -1,7 +1,7 @@
 /**
  * An employer a CSV row names is LINKED to the pod's existing entity of that
  * kind and name — through the real `linkExistingImportTargets` SQL on PGlite
- * (tables generated from the Drizzle definitions, so the scope predicate's
+ * (every table from the shared schema helper, so the scope predicate's
  * subqueries — membership, ownership, pod readers — run for real).
  *
  * Why it matters: an exact same-kind title is what `entities.create`'s weak
@@ -16,43 +16,28 @@
  * path also reads (person-oriented; employers match on title).
  */
 
-import { describe, it, expect, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import {
-  entities,
-  users,
-  podMembers,
-  projectMembers,
-  workspaces,
-  workspaceMembers,
-  apiKeys,
-  profiles,
-  type db as DatabaseHandle,
-} from "@synap/database";
+import type { db as DatabaseHandle } from "@synap/database";
 import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { ImportItem } from "../../../import/import-items.js";
 import { linkExistingImportTargets } from "../structuring.js";
+import { makeGraphResolver } from "../../../import/import-deep.js";
+
+// `makeGraphResolver` reads the shared `db`: point it at PGlite.
+const h = vi.hoisted(() => ({ db: undefined as unknown as object }));
+vi.mock("@synap/database", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  db: new Proxy({}, { get: (_t, p) => Reflect.get(h.db, p) }),
+}));
 
 const ME = "user-me";
 const OTHER = "user-other";
 const MY_WS = randomUUID();
 const OTHER_WS = randomUUID();
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 let client: PGlite;
 let database: typeof DatabaseHandle;
 
@@ -93,20 +78,11 @@ const target = (title: string, typeHint = "company"): ImportItem => ({
 
 beforeAll(async () => {
   client = new PGlite();
-  for (const t of [
-    entities,
-    users,
-    podMembers,
-    projectMembers,
-    workspaces,
-    workspaceMembers,
-    apiKeys,
-    profiles,
-  ]) {
-    await client.exec(ddlFor(t as unknown as PgTable));
-  }
+  // Every table: the read floor joins access tables beyond the ones seeded.
+  await client.exec(pgliteAllTablesDdl());
   // With the schema: the kind match reads `profiles` through `db.query`.
   database = drizzle(client, { schema }) as unknown as typeof DatabaseHandle;
+  h.db = database as unknown as object;
 });
 
 beforeEach(async () => {
@@ -190,6 +166,31 @@ describe("linkExistingImportTargets", () => {
       database
     );
     expect(items[0]!.existingEntityId).toBe(older);
+  });
+
+  it("never matches another person's record in no space, under a space lens", async () => {
+    const mine = await entity({ type: "company", title: "Brindlewood Labs" });
+    await entity({
+      type: "company",
+      title: "Quillfeather Partners",
+      userId: OTHER,
+    });
+    const items = [target("Brindlewood Labs"), target("Quillfeather Partners")];
+    await linkExistingImportTargets(
+      { userId: ME, workspaceId: MY_WS },
+      items,
+      database
+    );
+    expect(items.map((i) => i.existingEntityId)).toEqual([mine, undefined]);
+
+    // The deep-import merge reads under the same floor. `mine` resolving is the
+    // control: a failed read also answers null.
+    const resolve = makeGraphResolver(
+      { searchCollection: async () => ({ results: [] }) },
+      { userId: ME, workspaceId: MY_WS }
+    );
+    expect(await resolve("company", "Brindlewood Labs")).toBe(mine);
+    expect(await resolve("company", "Quillfeather Partners")).toBeNull();
   });
 
   // Two reads: the kind's profiles (the slug door), then the entities.

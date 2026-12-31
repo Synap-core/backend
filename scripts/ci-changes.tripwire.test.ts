@@ -478,7 +478,7 @@ describe("ci-changes: the PR tier on the real graph", () => {
     expect(tests(d)).toEqual(
       expect.arrayContaining([
         "apps/pod-admin/app/(admin)/review/_lib/review-rows.test.ts",
-        "apps/pod-admin/app/(admin)/review/_lib/review-groups.test.tsx",
+        "apps/pod-admin/app/(admin)/review/_lib/review-jobs.test.ts",
         ...graph.tripwires,
       ])
     );

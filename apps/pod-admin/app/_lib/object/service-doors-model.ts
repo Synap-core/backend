@@ -1,7 +1,8 @@
 /**
  * The service doors of one record: each external link that carries a web
- * address is a door to the record where it lives (Spotify, SoundCloud…).
- * Pure. A link with no address is not a door; a list that was not read (the
+ * address is a door to the record where it lives (Spotify, SoundCloud…). The
+ * pod decides which address is a door (`places/external-target.ts`) and sends
+ * `host` when the door must name where it goes. Pure. A link with no address is not a door; a list that was not read (the
  * field absent) is not "none": it returns `null`, and the page draws nothing
  * either way, never a sentence that says there is nothing.
  */
@@ -13,12 +14,14 @@ export interface WireExternalLink {
   provider?: string;
   externalId?: string;
   url?: string | null;
+  host?: string;
 }
 
 export interface ServiceDoor {
   provider: string;
   service: string;
   href: string;
+  host?: string;
 }
 
 export function serviceDoorsOf(
@@ -35,6 +38,7 @@ export function serviceDoorsOf(
       provider,
       service: resolveServiceName(provider),
       href: link.url,
+      ...(link.host ? { host: link.host } : {}),
     });
   }
   return doors;

@@ -4,13 +4,13 @@
  * One Review row — the request's three lines (`reviewRowView` over the
  * shared `requestRow`: state, kind, the question and its age · what it holds ·
  * who and where, each name a door) and its one verb, with its batch checkbox.
- * Every grouping draws its rows with it, and so do the question cards and a
- * session's "Needs you" (`RequestRowLines`).
+ * Every list of the page draws its rows with it; a session's "Needs you"
+ * draws the same lines (`RequestRowLines`).
  *
  * A row that stands for one request about one object (`row.objectHref`)
  * opens on that object, the change drawn there: that is its main door
  * (founder, 7 Dec 2026). Its decision stays one press away beside it
- * ("Quick look", the dock), as do the batch and the inline Approve.
+ * ("Quick look", the drawer), as do the batch and the inline Approve.
  */
 
 import { Fragment } from "react";
@@ -64,11 +64,9 @@ export function ReviewListRow({
   approving,
   onAllow,
   allowing = false,
-  showPackage = false,
+  inJob = false,
 }: {
   row: ReviewRow;
-  /** Name the row's package in its secondary line (any grouping but Package). */
-  showPackage?: boolean;
   /** Its decision is the one open beside the list. */
   active: boolean;
   selectable: boolean;
@@ -80,11 +78,13 @@ export function ReviewListRow({
   /** Allow an access request from the row (Access P3, `inlineAllow`). */
   onAllow?: () => void;
   allowing?: boolean;
+  /** Listed under its own job, whose name is the line above: not said again. */
+  inJob?: boolean;
 }) {
   const t = useT(REQUEST_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
   const tv = objectViewsT();
-  const view = reviewRowView(row, { showPackage });
+  const view = reviewRowView(row);
   const exit = row.detail?.kind === "open" ? exitOf(row.detail) : null;
   const opensHere = view.action !== null && view.action.kind !== "exit";
   const isAsk = view.action?.kind === "answer";
@@ -101,7 +101,7 @@ export function ReviewListRow({
     <div
       data-row-id={row.key}
       className={[
-        "rq-row relative flex min-h-11 items-start gap-3 p-3",
+        "rq-row relative flex min-h-11 flex-wrap items-start gap-3 p-3 sm:flex-nowrap",
         selected ? "bg-primary/[0.06]" : "",
       ].join(" ")}
     >
@@ -142,7 +142,13 @@ export function ReviewListRow({
                 family={view.family}
                 what={view.what}
                 holds={holds}
-                who={view.who}
+                who={
+                  inJob
+                    ? view.who.filter(
+                        (p) => p.kind !== "door" || p.role !== "source"
+                      )
+                    : view.who
+                }
                 hero={view.hero}
                 detail={view.detail}
                 answerSlot={
@@ -153,15 +159,12 @@ export function ReviewListRow({
                     />
                   ) : undefined
                 }
-                lead={
-                  view.packageLabel ? (
-                    <span className="font-medium text-foreground/70">
-                      {view.packageLabel}
-                    </span>
-                  ) : undefined
-                }
                 trail={
-                  view.repeat || view.hold || view.mark || view.ends ? (
+                  view.repeat ||
+                  view.hold ||
+                  view.mark ||
+                  view.ends ||
+                  row.cut ? (
                     <span
                       data-row-notes=""
                       className="text-[length:var(--synap-text-xs)] text-foreground/70"
@@ -177,6 +180,7 @@ export function ReviewListRow({
                         // Taken, marked as the session page marks it.
                         view.mark ? tv(`sweep.hold.${view.mark}`) : null,
                         view.ends,
+                        row.cut ? t("row.cut") : null,
                       ]
                         .filter(Boolean)
                         .map((note, i) => (
@@ -235,7 +239,8 @@ export function ReviewListRow({
         exit ||
         doorAct ||
         objectHref) && (
-        <div className="relative z-10 flex shrink-0 items-center gap-1.5">
+        // On a phone under the words, on a line of their own.
+        <div className="relative z-10 flex w-full shrink-0 flex-wrap items-center justify-end gap-1.5 sm:w-auto sm:flex-nowrap">
           {/* The same size as the row's other verbs (Approve, Review): a
               row verb drawn smaller reads as another kind of control. */}
           {view.inlineAllow && onAllow && (
