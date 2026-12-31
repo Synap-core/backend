@@ -44,8 +44,8 @@ export type ProjectSeatLevel = "write" | "manage";
 
 // A project has no admin seat (`seatRoleOfBase`): no base "admin" here.
 const BASES_AT_LEVEL: Record<ProjectSeatLevel, readonly string[]> = {
-  write: ["owner", "editor"],
-  manage: ["owner"],
+  write: ["owner", "admin", "editor"],
+  manage: ["owner", "admin"],
 };
 
 /** The view columns that decide whether a row is a project's own board. */
