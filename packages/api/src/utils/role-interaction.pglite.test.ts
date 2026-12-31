@@ -85,10 +85,14 @@ const VIEWER = "vera-viewer"; // a space viewer, and a pod member
 const MEMBER = "pat-member"; // a pod member with no space seat
 const POSTER = "polly-poster"; // a space viewer whose role may post
 const STRANGER = "sam-no-seat";
+const LISTENER = "lou-listens"; // a space editor who never comments on one project
 const AGENT = "scout-for-vera";
 const WS = randomUUID();
 const SESSION = randomUUID();
 const SHARED_DOC = randomUUID();
+const PROJECT = randomUUID();
+const PROJECT_DOC = randomUUID();
+const PROJECT_RECORD = randomUUID();
 
 const migration = (file: string) =>
   readFileSync(
@@ -131,7 +135,7 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(migration("0505_grant_roles_pod_wide.sql"));
   await h.client!.exec(migration("0597_team_roles.sql"));
-  for (const id of [OWNER, EDITOR, VIEWER, MEMBER, POSTER, STRANGER])
+  for (const id of [OWNER, EDITOR, VIEWER, MEMBER, POSTER, STRANGER, LISTENER])
     await q(
       `insert into users (id, email, name, user_type) values ($1,$2,$1,'human')`,
       [id, `${id}@x.test`]
@@ -189,6 +193,38 @@ beforeAll(async () => {
     `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision)
      values ($1,$2,$3,'Shared','markdown',1,1)`,
     [SHARED_DOC, OWNER, WS]
+  );
+  // A project with a record and its document, and an editor of the space whose
+  // role on that project never comments.
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site A')`,
+    [PROJECT, OWNER, WS]
+  );
+  await q(
+    `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision)
+     values ($1,$2,$3,'Site notes','markdown',1,1)`,
+    [PROJECT_DOC, OWNER, WS]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, title, type, document_id) values ($1,$2,$3,'Site','note',$4)`,
+    [PROJECT_RECORD, OWNER, WS, PROJECT_DOC]
+  );
+  await q(
+    `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
+    [randomUUID(), OWNER, PROJECT_RECORD, PROJECT]
+  );
+  const { rows: listens } = await q<{ id: string }>(
+    `insert into grant_roles (scope, name, permissions, for_people, base, acts, came_from)
+     values ('pod', 'Listener', ARRAY['entity.*.read','entity.*.update']::text[], true, 'editor', '{"comment.create":"never"}'::jsonb, 'person')
+     returning id`
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+    [randomUUID(), WS, LISTENER]
+  );
+  await q(
+    `insert into project_members (id, project_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+    [randomUUID(), PROJECT, LISTENER, listens[0]!.id]
   );
   await q(
     `insert into focus_sessions (id, user_id, workspace_id, goal) values ($1,$2,$3,'Plan the jobs')`,
@@ -304,5 +340,31 @@ describe("session.start and ask.answer: the helper's answer per seat", () => {
     await assertRoleMayAnswerSession(EDITOR, SESSION);
     // A session that is not found is left to the door's own refusal.
     await assertRoleMayAnswerSession(VIEWER, randomUUID());
+  });
+});
+
+describe("a role on a project that never comments", () => {
+  it("is refused on the project's record and on its document, a reply too; elsewhere it comments", async () => {
+    const onRecord = (who: string) =>
+      postComment({
+        userId: who,
+        anchor: { kind: "entity", entityId: PROJECT_RECORD },
+        content: `about the site, ${who}`,
+      });
+    // Somebody else opens the threads.
+    const { rootId } = await comment(EDITOR, PROJECT_DOC);
+    expect(await codeOf(onRecord(EDITOR))).toBe("OK");
+    const before = await messageCount();
+    for (const refused of [
+      comment(LISTENER, PROJECT_DOC),
+      onRecord(LISTENER),
+      postComment({ userId: LISTENER, parentId: rootId, content: "me too" }),
+    ])
+      await expect(refused).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: roleMayNotInteract("comment.create"),
+      });
+    expect(await messageCount()).toBe(before);
+    expect(await codeOf(comment(LISTENER))).toBe("OK");
   });
 });

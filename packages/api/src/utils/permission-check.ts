@@ -199,6 +199,7 @@ import {
   type NamedGrantPermission,
 } from "./grant-write-check.js";
 import {
+  ROLE_NEVER_DOES,
   recordDeleteAnswer,
   ROLE_NEVER_DELETES,
 } from "./record-delete-answer.js";
@@ -5572,9 +5573,7 @@ async function createProposal(args: {
   };
 }
 
-/** What somebody whose role answers "never" for a write here is told. */
-export const ROLE_NEVER_DOES =
-  "Your role may not do this here. The pod's owners and admins can change what your role may do in Permissions.";
+export { ROLE_NEVER_DOES };
 
 /** `teamRoleAllows`'s reason for an actor that is not a member of the space. */
 export const WORKSPACE_MEMBERSHIP_MISS =
