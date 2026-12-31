@@ -146,10 +146,7 @@ function ctx(toolName: string, args: Record<string, unknown>): McpToolContext {
 }
 
 const body = (r: { content?: unknown[] }) =>
-  JSON.parse((r.content![0] as { text: string }).text) as Record<
-    string,
-    any
-  >;
+  JSON.parse((r.content![0] as { text: string }).text) as Record<string, any>;
 
 const chars = (o: unknown) => JSON.stringify(o).length;
 

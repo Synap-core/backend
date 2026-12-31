@@ -144,10 +144,7 @@ vi.mock("../../../utils/trigger-auto-respond.js", () => ({
 }));
 
 import { OpenAPIHono } from "@hono/zod-openapi";
-import {
-  createWait,
-  db,
-} from "@synap/database";
+import { createWait, db } from "@synap/database";
 import {
   ANSWER_WAKE_WAIT_ORIGIN,
   sessionWakeWaitInput,
