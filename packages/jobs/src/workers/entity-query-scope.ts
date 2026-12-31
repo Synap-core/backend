@@ -163,7 +163,8 @@ export async function runReaders(args: {
   /** Who reads each place, once for a caller that asks for many runs. */
   asked?: ReadersAsked;
 }): Promise<string[] | null> {
-  const { workspaceId, ownerId, asked = new Map() } = args;
+  const { workspaceId, ownerId } = args;
+  const asked: ReadersAsked = args.asked ?? new Map();
   const readersIn = (where: { space: string } | "pod") => {
     const key = where === "pod" ? where : where.space;
     const readers = asked.get(key) ?? readersOf(db, where);
