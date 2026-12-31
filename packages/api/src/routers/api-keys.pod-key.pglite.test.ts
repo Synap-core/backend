@@ -37,6 +37,10 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: vi.fn(async () => true),
 }));
+vi.mock("../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
+}));
 vi.mock("../services/presence/gate.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   passPresenceForAction: vi.fn(async () => ({
@@ -86,6 +90,29 @@ describe("the pod key", () => {
         sourceType: "system",
         sourceId: res.id,
         data: { keyName: "Nightly export" },
+      },
+    ]);
+  });
+
+  it("tells the owner again when one is rotated", async () => {
+    const api = apiKeysRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: ADMIN,
+    } as never);
+    const made = await api.createSystemKey({
+      keyName: "Sync job",
+      scope: ["hub-protocol.read"],
+    } as never);
+    h.notices.length = 0;
+    const next = await api.rotate({ keyId: made.id } as never);
+    expect(h.notices).toEqual([
+      {
+        type: "security.pod_key_created",
+        userId: OWNER,
+        sourceType: "system",
+        sourceId: next.id,
+        data: { keyName: "Sync job" },
       },
     ]);
   });

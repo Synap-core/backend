@@ -883,6 +883,13 @@ export const apiKeysRouter = router({
 
       // 4. Side-effects: the owed fact's delivery.
       await dispatchOwed(owed);
+      // A rotated pod key is a new pod key: the owner hears it too.
+      if (oldKey.keyType === "system") {
+        await notifyPodKeyCreated({
+          apiKeyId: newApiKey.id,
+          keyName: oldKey.keyName,
+        });
+      }
 
       return {
         id: newApiKey.id,
