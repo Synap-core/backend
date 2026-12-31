@@ -62,6 +62,7 @@ import {
   listPersonalConversationHistory,
 } from "../../utils/personal-channel.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
+import { seatableInSpace } from "./seatable-in-space.js";
 
 import { EventNames } from "@synap-core/types/events";
 import { shortenTitle } from "@synap-core/types/titles";
@@ -399,6 +400,11 @@ export const crudProcedures = {
         });
       }
 
+      const participantIds = Array.from(
+        new Set((input.participants ?? []).filter((id) => id !== ctx.userId))
+      );
+      const kinds = await seatableInSpace(workspaceId, participantIds);
+
       const channelId = randomUUID();
       await db.insert(channels).values({
         id: channelId,
@@ -417,10 +423,7 @@ export const crudProcedures = {
       // channel_members is the source of truth for A2AI membership too (unified
       // with GROUP channels) — the per-member capability flags here govern A2AI
       // agent writes via checkPermissionOrPropose. Creator = human owner; each
-      // declared participant = ai_agent member with default capability flags.
-      const a2aiParticipantIds = Array.from(
-        new Set((input.participants ?? []).filter((id) => id !== ctx.userId))
-      );
+      // declared participant = a member of its own kind, default capability flags.
       await db
         .insert(channelMembers)
         .values([
@@ -431,10 +434,10 @@ export const crudProcedures = {
             role: ChannelMemberRole.OWNER,
             addedBy: ctx.userId,
           },
-          ...a2aiParticipantIds.map((id) => ({
+          ...participantIds.map((id) => ({
             channelId,
             memberId: id,
-            memberKind: ChannelMemberKind.AI_AGENT,
+            memberKind: kinds.get(id)!,
             role: ChannelMemberRole.MEMBER,
             addedBy: ctx.userId,
           })),

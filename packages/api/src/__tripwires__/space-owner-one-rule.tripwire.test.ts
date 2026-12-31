@@ -23,8 +23,8 @@ const ASKS = new RegExp(
 
 const ALLOWED: Record<string, { count: number; why: string }> = {
   "packages/database/src/utils/space-owner.ts": {
-    count: 2,
-    why: "THE rule, and its writer that finds the spaces named after a person",
+    count: 3,
+    why: "THE rule, for a person and for who acts for them, and its writer that finds the spaces named after a person",
   },
   "packages/database/src/services/pod-ownership-handover.ts": {
     count: 1,
