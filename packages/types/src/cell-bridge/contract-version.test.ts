@@ -284,9 +284,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 73: this test's own shape code run in Node (the same script reproduces the
   // recorded 72 hash); CI checks it.
   73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
-  // 74: TODO(frame contract 74): record the sha256 this test's failure message
-  // prints ("the contract changed: bump ... and record <hash>") from CI's run;
-  // the Mac runs no tests. Until then the shape test below is red on purpose.
+  // 74: printed by this test in CI, on top of 73.
+  74: "f146fa13dc25b04bfeaa79fc2d9b83ae96554e9b1aa85d34f927d1dba1120aa9",
 };
 
 describe("the frame contract's version", () => {
