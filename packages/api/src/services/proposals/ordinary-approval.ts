@@ -78,6 +78,7 @@ import {
   inArray,
   isNull,
   links,
+  liveLinkWhere,
   ProfileResolutionService,
   resolveMaterializedEntityWorkspaceId,
   users,
@@ -469,7 +470,8 @@ async function isThisCapturesRaw(
       and(
         eq(links.fromType, "document"),
         inArray(links.fromId, ids),
-        eq(links.linkType, "produced")
+        eq(links.linkType, "produced"),
+        liveLinkWhere()
       )
     )
     .limit(1);
