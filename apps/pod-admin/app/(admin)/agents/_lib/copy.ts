@@ -13,6 +13,8 @@ export const en = {
     "{n, plural, one {# agent needs your OK} other {# agents need your OK}}",
   wakesFailed: "Couldn’t load whether these agents can start.",
   "list.failed": "Couldn’t load the other agents.",
+  "list.noneFiltered": "No agent matches these filters.",
+  "list.clearFilters": "Clear filters",
   "list.none":
     "No other agent yet. Run this once on a computer: it connects it and sets it up to start its agents.",
   "yourAi.title": "Your AI",
@@ -57,6 +59,8 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# agent attend votre accord} other {# agents attendent votre accord}}",
   wakesFailed: "Impossible de savoir si ces agents peuvent démarrer.",
   "list.failed": "Impossible de charger les autres agents.",
+  "list.noneFiltered": "Aucun agent ne correspond à ces filtres.",
+  "list.clearFilters": "Effacer les filtres",
   "list.none":
     "Aucun autre agent pour l’instant. Exécutez ceci une fois sur un ordinateur : cela le connecte et le configure pour démarrer ses agents.",
   "yourAi.title": "Votre IA",

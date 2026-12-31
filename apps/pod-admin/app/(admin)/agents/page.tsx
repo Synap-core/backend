@@ -25,6 +25,7 @@
  */
 
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Button } from "@heroui/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { AgentRunsOn } from "@synap-core/types/agents";
@@ -295,18 +296,15 @@ function AgentsInner() {
         }
         filters={
           <>
-            {/* On a phone the row keeps search, Status and the + (as the
-                preview's phone list); Works for joins from `sm` up. */}
+            {/* On a phone the row scrolls sideways (page grammar §9). */}
             {worksForOptions.length > 1 && (
-              <span className="hidden sm:contents">
-                <FilterChip
-                  label={t("filter.worksFor")}
-                  allLabel={t("filter.worksFor.all")}
-                  options={worksForOptions}
-                  value={worksFor}
-                  onChange={setWorksFor}
-                />
-              </span>
+              <FilterChip
+                label={t("filter.worksFor")}
+                allLabel={t("filter.worksFor.all")}
+                options={worksForOptions}
+                value={worksFor}
+                onChange={setWorksFor}
+              />
             )}
             {statusOptions.length > 0 && (
               <FilterChip
@@ -366,7 +364,26 @@ function AgentsInner() {
           </div>
         ) : found.length === 0 && filtered ? (
           <ResourceRowEmpty
-            message={ts("listSearch.none", { query: search.query })}
+            message={
+              search.query ? (
+                ts("listSearch.none", { query: search.query })
+              ) : (
+                <span className="flex flex-col items-center gap-2">
+                  {t("list.noneFiltered")}
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    radius="md"
+                    onPress={() => {
+                      setWorksFor(null);
+                      setStatus(null);
+                    }}
+                  >
+                    {t("list.clearFilters")}
+                  </Button>
+                </span>
+              )
+            }
           />
         ) : (
           // A group with no agent is omitted: the grouping is the lesson,
