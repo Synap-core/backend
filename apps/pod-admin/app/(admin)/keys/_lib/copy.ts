@@ -92,7 +92,7 @@ export const fr: Catalog<typeof en> = {
   "podKey.lead":
     "Cette clé peut agir comme n’importe quel membre de votre pod et lire ce qu’il peut lire.",
   "podKey.detail":
-    "Ne la donnez qu’à quelque chose que vous exploitez vous-même, et révoquez-la quand vous n’en avez plus besoin.",
+    "Ne la donnez qu’à quelque chose que vous faites tourner vous-même, et révoquez-la quand vous n’en avez plus besoin.",
   "space.none": "Aucune clé de cet espace ne correspond.",
 };
 
