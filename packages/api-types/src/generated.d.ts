@@ -60179,6 +60179,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				externalLinks?: {
 					createdAt: string;
 					externalId: string;
+					host?: string | undefined;
 					provider: string;
 					url?: string | undefined;
 				}[] | undefined;

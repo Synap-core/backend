@@ -33,6 +33,7 @@ const THEIRS = randomUUID();
 
 const link = (over: Partial<StoredLink>): StoredLink => ({
   id: randomUUID(),
+  provider: "acme",
   url: "https://music.example/track/1",
   status: "active",
   nangoConnectionId: MINE,
@@ -56,7 +57,7 @@ describe("ownLinkAddresses", () => {
   it("gives the address of the reader's own link", async () => {
     const mine = link({});
     expect(await ownLinkAddresses([mine], ME)).toEqual(
-      new Map([[mine.id, mine.url]])
+      new Map([[mine.id, { url: mine.url, host: "music.example" }]])
     );
   });
 
@@ -76,6 +77,9 @@ describe("ownLinkAddresses", () => {
           link({ status: "disconnected" }),
           link({ url: "javascript:alert(1)" }),
           link({ url: null }),
+          link({ url: "http://music.example/track/1" }),
+          // A provider we know, off its own hosts.
+          link({ provider: "spotify" }),
         ],
         ME
       )

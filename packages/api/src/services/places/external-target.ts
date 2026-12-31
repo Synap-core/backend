@@ -9,6 +9,13 @@
  * url has to assume things the pod does not know (which signed-in account,
  * which id format). A wrong link is worse than none.
  *
+ * TWO ANSWERS, ONE LIST. {@link externalTargetFor} is the pinned one: a place
+ * may be opened with NO click (`places.openTarget`), so only a provider whose
+ * hosts we know answers. {@link linkDoorFor} is what a person may CLICK: the
+ * same pin for a known provider, and for any other the stored https address
+ * with its host named, because the product knows no tool by name (a Marketplace
+ * tool's records must work with no change here).
+ *
  * The stored url is pinned to its provider's HOST. The column is written by
  * sync, but a row whose url pointed anywhere else would turn "Open in Google"
  * into a link to an arbitrary site, so it is refused rather than passed on.
@@ -35,6 +42,8 @@ interface WebLocation {
  *           (`https://www.google.com/calendar/event?eid=…`, sometimes
  *           calendar.google.com). Contacts store no url (People resources
  *           have no documented web url).
+ *   spotify tracks and playlists store `external_urls.spotify` verbatim
+ *           (`spotify.capability.json`).
  * Gmail is deliberately ABSENT: a mail thread lands as a channel, not an
  * entity with a link, and Gmail's web thread url is undocumented, so no
  * thread link is stored. Notion has no sync yet. Add a host here together with the mapper
@@ -45,6 +54,7 @@ const PROVIDER_WEB_LOCATIONS: Record<string, readonly WebLocation[]> = {
     { host: "calendar.google.com" },
     { host: "www.google.com", pathPrefix: "/calendar/" },
   ],
+  spotify: [{ host: "open.spotify.com" }],
 };
 
 function parseHttps(raw: string | null | undefined): URL | null {
@@ -82,4 +92,26 @@ export function externalTargetFor(
   if (!allowed) return null;
 
   return { webUrl: url.toString() };
+}
+
+/** An address a person may click, and the host to name when we cannot vouch for it. */
+export interface LinkDoor {
+  url: string;
+  /** Present only for a provider we do not know: the door says where it goes. */
+  host?: string;
+}
+
+export function linkDoorFor(
+  provider: string,
+  storedUrl: string | null | undefined
+): LinkDoor | null {
+  // A known provider is pinned: off its hosts there is no door at all.
+  if (Object.hasOwn(PROVIDER_WEB_LOCATIONS, provider.trim().toLowerCase())) {
+    const target = externalTargetFor(provider, storedUrl);
+    return target ? { url: target.webUrl } : null;
+  }
+  const url = parseHttps(storedUrl);
+  // A login inside an address reads as another site: never a door.
+  if (!url || url.username || url.password) return null;
+  return { url: url.toString(), host: url.host };
 }

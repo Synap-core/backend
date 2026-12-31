@@ -136,8 +136,10 @@ export const entitiesRouter = router({
               provider: z.string(),
               externalId: z.string(),
               createdAt: z.string(),
-              /** Where it lives in its service, from the reader's OWN connection: an http(s) address only. */
+              /** Where it lives in its service, from the reader's OWN connection: an https address only. */
               url: z.string().optional(),
+              /** The address's host, only for a service the pod does not know: the door names it. */
+              host: z.string().optional(),
             })
           )
           .optional(),
@@ -163,7 +165,7 @@ export const entitiesRouter = router({
       const linkRows = await db.query.entityExternalLinks.findMany({
         where: eq(entityExternalLinks.entityId, entity.id),
       });
-      const addresses = await ownLinkAddresses(linkRows, ctx.userId);
+      const doors = await ownLinkAddresses(linkRows, ctx.userId);
       const externalLinks = linkRows.map((l) => ({
         provider: l.provider,
         externalId: l.externalId,
@@ -171,7 +173,7 @@ export const entitiesRouter = router({
           l.createdAt instanceof Date
             ? l.createdAt.toISOString()
             : new Date(l.createdAt as unknown as string).toISOString(),
-        ...(addresses.has(l.id) ? { url: addresses.get(l.id)! } : {}),
+        ...doors.get(l.id),
       }));
 
       if (!input.includeProfile) {
