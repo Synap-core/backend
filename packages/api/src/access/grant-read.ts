@@ -842,9 +842,11 @@ function personKeyReadClause(
     names(scope) && !scope.permissions.includes("*");
   const filed = s?.filed;
   if (!filed) {
-    // Everything in the scope's place, or what its role reads there.
+    // Everything in the scope's place, or what its role reads there. Its space
+    // answers (else the pod): a role on a project adds nothing to it. Rows that
+    // sit in no space of their own are reached through a project alone.
     const places = scopes.filter(
-      (x) => !x.projectIds?.length || limitsReadsOf(x)
+      (x) => !x.projectIds?.length || (!s?.workspaceColumn && limitsReadsOf(x))
     );
     const clauses = places.map((scope) =>
       grantReadClause(

@@ -281,6 +281,13 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ["a document of A is no project's to answer", page("document", "A"), true],
     ["nor is a view of P", page("view", "A", "P"), true],
   ]),
+  ...when({ A: "noPages", P: "nothing" }, [
+    [
+      "a view of P, limited in A: P's role adds none",
+      page("view", "A", "P"),
+      false,
+    ],
+  ]),
   ...when({ A: "noPages", P: "default" }, [
     [
       "a view of P, limited in A: nothing lifts it",
