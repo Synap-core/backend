@@ -803,7 +803,9 @@ export const CELL_BRIDGE_PROJECT_REFUSED_OPS: ReadonlySet<CellBridgeReadOp> =
  * the page's space. A frame never picks its lens (founder default): only
  * the HOST of the command bar slot (`COMMAND_BAR_SLOT`) stamps it, and the
  * pod refuses it for any other surface, any other op, a project lens or
- * filter, and a key bound to one space (`FRAME_POD_LENS_REFUSED`).
+ * filter, and a key bound to one space (`FRAME_POD_LENS_REFUSED`). One of
+ * them is lent to Synap's page and slides editors too
+ * (`CELL_BRIDGE_EDITOR_POD_LENS_OPS`).
  */
 export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
   new Set<CellBridgeReadOp>([
@@ -812,6 +814,15 @@ export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
     "palette.search",
     "palette.route",
   ]);
+
+/**
+ * The reads the cells that edit a page or slides by hand
+ * (`cellEditsByHand`) may make pod-wide (frame contract 75): the palette
+ * search, from which a person places anything of the pod on what they edit.
+ * On the viewer's own floor, as the command bar's; each row says its space.
+ */
+export const CELL_BRIDGE_EDITOR_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["palette.search"]);
 
 /** True only for a read a command bar's host may stamp pod-wide. */
 export function isCellBridgePodLensOp(op: unknown): boolean {
@@ -822,7 +833,7 @@ export function isCellBridgePodLensOp(op: unknown): boolean {
  * How a frame ASKS for the pod-wide lens (frame contract 39): the param
  * `lens: "pod"` on a read of `CELL_BRIDGE_POD_LENS_OPS`. It is no door param
  * (in no op's list, so `pickBridgeParams` never forwards it): the frame host
- * reads it, and only a host the command bar slot runs in
+ * reads it, and only a host of the command bar slot or of an editor
  * (`CellFrameHostOptions.podLens`) turns it into the door's `podWide`; any
  * other host drops it. The frame asks; the host stamps; the pod checks.
  */

@@ -27,6 +27,7 @@ import {
   CELL_FRAME_PROPOSED_CONTENT_FORMATS,
   CELL_FRAME_PROPOSED_OPS,
   CELL_BRIDGE_LIVE_OPS,
+  CELL_BRIDGE_EDITOR_POD_LENS_OPS,
   CELL_BRIDGE_POD_LENS_OPS,
   CELL_BRIDGE_SPACE_NARROW_OPS,
   MAP_SELECTION_TYPES,
@@ -283,6 +284,9 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 73: this test's own shape code run in Node (the same script reproduces the
   // recorded 72 hash); CI checks it.
   73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
+  // 75: this test's own shape code run in Node, on top of 73 (74 is claimed by
+  // other open changes); without `editorPodLensOps` it gives back 73's hash.
+  75: "b0eb7c75ef0557b5038528f94d745784695ac7a5c39af97ef9f85cbc60a39c00",
 };
 
 describe("the frame contract's version", () => {
@@ -324,6 +328,7 @@ describe("the frame contract's version", () => {
           mentionableKinds: CHAT_MENTIONABLE_KINDS,
           commandBarMessage: COMMAND_BAR_MESSAGE_FIELDS,
           podLensOps: [...CELL_BRIDGE_POD_LENS_OPS].sort(),
+          editorPodLensOps: [...CELL_BRIDGE_EDITOR_POD_LENS_OPS].sort(),
           openSlugKinds: FRAME_OPEN_SLUG_KINDS,
           spaceNarrowOps: [...CELL_BRIDGE_SPACE_NARROW_OPS].sort(),
           mapSelectionTypes: MAP_SELECTION_TYPES,

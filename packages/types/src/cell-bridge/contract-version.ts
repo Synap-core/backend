@@ -642,5 +642,16 @@
  *      declares `save_page` needs 73: an older pod refuses the op and the
  *      default, so it holds the bundle. And `files.image` takes `large`: a
  *      picture up to 10 MB, for a frame that makes it smaller itself.
+ *
+ *  75  the page and slides editors search the whole pod. `palette.search` with
+ *      `lens: "pod"` (`CELL_BRIDGE_EDITOR_POD_LENS_OPS`) is answered on the
+ *      viewer's whole floor for a cell that edits by hand (`cellEditsByHand`:
+ *      an installed cell of a renderer bundle from Synap that declares
+ *      `save_page` or `save_slides`), as it is for the command bar; every
+ *      other cell is refused. Each row's `workspaceId` says where it lives,
+ *      so the editor can tell a person that something comes from another
+ *      space. An older pod answers for the page's space alone (its host drops
+ *      the ask), so a bundle needs no new pod for it: it must not say "the
+ *      whole pod" to a host under 75 (`hostContract`).
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 73;
+export const CELL_BRIDGE_CONTRACT_VERSION = 75;

@@ -174,11 +174,12 @@ export interface CellFrameHostOptions {
     lens?: { podWide: true }
   ) => Promise<unknown>;
   /**
-   * This host is the COMMAND BAR slot's (frame contract 39): a frame's
+   * This host is the COMMAND BAR slot's (frame contract 39), or that of a
+   * cell that edits a page or slides by hand (75): a frame's
    * `lens: "pod"` on `find.things` or `search.records` reaches `read` as
    * `{ podWide: true }`. Absent (every other host): the ask is dropped and
    * the read stays in the host's lens. The pod still refuses it for any
-   * cell but the command bar's.
+   * other cell, and for an editor on any read but `palette.search`.
    */
   podLens?: boolean;
   /**
@@ -394,7 +395,7 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
           return;
         }
         const params = pickBridgeParams(msg.operation, msg.params);
-        // The pod-wide ask is honoured only by the command bar's host.
+        // The pod-wide ask is honoured only by the command bar's host and an editor's.
         const podWide =
           options.podLens === true &&
           frameAsksPodLens(msg.operation, msg.params);
