@@ -10,7 +10,13 @@
  *
  * THE ANSWER writes the role on the seat, through the one seat writer
  * (`GrantRoleRepository.assignToSeat`), and on the invite. From then on nothing
- * is special about them. Their seat at the pod is not touched.
+ * is special about them. A role somebody gives at that same moment stays.
+ *
+ * THE POD SEAT answers wherever a person has no nearer one, in a space open to
+ * the pod too. "Only read" from the pod's owner is written there as well for
+ * somebody who then only views everywhere they sit; a person who does more in
+ * another place keeps it, and so does one a space's owner answered for (their
+ * answer reaches their space).
  */
 import {
   and,
@@ -37,6 +43,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "@synap/database/schema";
+import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
 import { TRPCError } from "@trpc/server";
 import { placesOpenTo } from "../../access/open-places.js";
 import { auditLog } from "../../utils/audit-log.js";
@@ -65,6 +72,8 @@ type Held = {
 
 /** Everything nobody chose, on the whole pod. */
 async function readAll(conn: Conn): Promise<Held[]> {
+  // Nobody is asked: the start gives them their role (`UNCHOSEN_VIEWERS`).
+  if (UNCHOSEN_VIEWERS.until === "members") return [];
   // A person removed from the pod is not asked about; nor is a seat in the Pod
   // Admin space, which says who administers the pod.
   const isHere = not(
@@ -196,6 +205,47 @@ async function theirsToAnswer(conn: Conn, personId: string): Promise<Held[]> {
 const spacesOf = (held: readonly Held[]) =>
   new Set(held.flatMap((h) => (h.spaceId ? [h.spaceId] : [])));
 
+/**
+ * Does this person only view wherever they sit: every seat of theirs, in a
+ * space or on a project, holds the Viewer row (`viewerId`), no space is theirs,
+ * and their pod seat is a plain member's?
+ */
+async function viewsEverywhere(
+  conn: Conn,
+  userId: string,
+  viewerId: string
+): Promise<boolean> {
+  const [pod] = await conn
+    .select({ role: podMembers.podRole })
+    .from(podMembers)
+    .where(and(eq(podMembers.userId, userId), isNull(podMembers.removedAt)))
+    .limit(1);
+  if (pod?.role !== "member") return false;
+  const [own] = await conn
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(and(eq(workspaces.ownerId, userId), isNull(workspaces.archivedAt)))
+    .limit(1);
+  if (own) return false;
+  const inSpaces = await conn
+    .select({ teamRoleId: workspaceMembers.teamRoleId })
+    .from(workspaceMembers)
+    .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
+    .where(
+      and(eq(workspaceMembers.userId, userId), isNull(workspaces.archivedAt))
+    );
+  const onProjects = await conn
+    .select({ teamRoleId: projectMembers.teamRoleId })
+    .from(projectMembers)
+    .where(
+      and(
+        eq(projectMembers.userId, userId),
+        not(eq(projectMembers.role, "guest"))
+      )
+    );
+  return [...inSpaces, ...onProjects].every((s) => s.teamRoleId === viewerId);
+}
+
 /** Every owner with somebody to answer for, and how many people that is. */
 export async function ownersToAsk(): Promise<Map<string, number>> {
   const all = await readAll(db);
@@ -309,21 +359,41 @@ export async function answerRoles(args: {
     const held = (await theirsToAnswer(tx, args.personId)).filter(
       (h) => !wanted || wanted.has(h.person)
     );
+    const answered: Held[] = [];
     for (const h of held) {
-      if (h.kind === "invite")
-        await tx
-          .update(invites)
-          .set({ teamRoleId: row.id })
-          .where(and(eq(invites.id, h.inviteId), isNull(invites.teamRoleId)));
-      else
-        await roles.assignToSeat(
-          h.kind === "space"
-            ? { kind: "space", workspaceId: h.workspaceId, userId: h.userId }
-            : { kind: "project", projectId: h.projectId, userId: h.userId },
-          row
-        );
+      const wrote =
+        h.kind === "invite"
+          ? (
+              await tx
+                .update(invites)
+                .set({ teamRoleId: row.id })
+                .where(
+                  and(eq(invites.id, h.inviteId), isNull(invites.teamRoleId))
+                )
+                .returning({ id: invites.id })
+            ).length > 0
+          : await roles.assignToSeat(
+              h.kind === "space"
+                ? {
+                    kind: "space",
+                    workspaceId: h.workspaceId,
+                    userId: h.userId,
+                  }
+                : { kind: "project", projectId: h.projectId, userId: h.userId },
+              row,
+              { ifUnchosen: true }
+            );
+      if (wrote) answered.push(h);
     }
-    return held;
+    if (args.role === "viewer" && (await podOwners(tx)).includes(args.personId))
+      for (const userId of new Set(
+        answered.flatMap((h) => (h.kind === "invite" ? [] : [h.userId]))
+      ))
+        if (await viewsEverywhere(tx, userId, row.id))
+          await roles.assignToSeat({ kind: "pod", userId }, row, {
+            ifUnchosen: true,
+          });
+    return answered;
   });
   if (done.length === 0) return { answered: 0 };
   await renewPersonGrants(db);

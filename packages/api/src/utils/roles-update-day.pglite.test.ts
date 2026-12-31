@@ -6,12 +6,14 @@
  * point to no role), then the REAL migrations 0505, 0597 and 0607, then the
  * real functions and the real permission gate.
  *
- *  - a viewer nobody chose does what they did before until an owner answers
- *    (`UNCHOSEN_VIEWERS`, the one line): in a space, a Member who posts, comments, starts a
- *    session, and their change to a record is filed for review;
+ *  - a viewer nobody chose is what the one line `UNCHOSEN_VIEWERS` says, run
+ *    here through its three answers: `as_before`, they post, comment and
+ *    answer in a space, and a change they make or a session they start is
+ *    filed for review; `views`, they only view; `members`, they are a Member,
+ *    whose session starts;
  *  - a Viewer chosen now only views: each of those is refused, nothing filed;
  *  - such a seat on a project limits nothing; a chosen one does;
- *  - the line turned over, each of them only views;
+ *  - a Viewer at the pod only views wherever no nearer seat answers;
  *  - every new seat says its role was chosen, through its real writer;
  *  - an open invite from before makes a seat nobody chose either;
  *  - one's own conversation with one's AI, and one's own record in no space,
@@ -100,6 +102,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  GrantRoleRepository,
   isUnchosenViewer,
   ProjectMemberRepository,
   roleAnswerOf,
@@ -256,13 +259,26 @@ describe("a viewer from before", () => {
     expect(await filed()).toBe(before + 1);
   });
 
-  it("starts a session through the real door, with nothing to approve", async () => {
-    const started = await createFocusSession({
-      userId: OLD,
-      workspaceId: SPACE,
-      goal: "Read the plan of the launch",
-    });
-    expect(started.status).toBe("created");
+  it("a session they start through the real door: filed, refused, or started, as the line says", async () => {
+    const start = (goal: string) =>
+      createFocusSession({ userId: OLD, workspaceId: SPACE, goal }).then(
+        (r) => r.status as string,
+        (err: { code?: string }) => err.code
+      );
+    const was = UNCHOSEN_VIEWERS.until;
+    try {
+      UNCHOSEN_VIEWERS.until = "as_before";
+      const before = await filed();
+      expect(await start("Read the plan of the launch")).toBe("proposed");
+      expect(await filed()).toBe(before + 1);
+      UNCHOSEN_VIEWERS.until = "views";
+      expect(await start("Read the plan of the review")).toBe("FORBIDDEN");
+      UNCHOSEN_VIEWERS.until = "members";
+      expect(await start("Read the plan of the party")).toBe("created");
+      expect(await filed()).toBe(before + 1);
+    } finally {
+      UNCHOSEN_VIEWERS.until = was;
+    }
   });
 });
 
@@ -376,7 +392,7 @@ describe("a seat says whether its role was chosen", () => {
     expect(isUnchosenViewer({ role: "editor", teamRoleId: null })).toBe(false);
   });
 
-  it("the one line turned over: a viewer nobody chose only views, in a space and on a project", async () => {
+  it("the one line, through its three answers, in a space and on a project", async () => {
     const onProject = await person();
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'editor')`,
@@ -404,9 +420,43 @@ describe("a seat says whether its role was chosen", () => {
       expect(await says()).toEqual(["goes_ahead", "goes_ahead", "never"]);
       UNCHOSEN_VIEWERS.until = "views";
       expect(await says()).toEqual(["never", "never", "never"]);
+      UNCHOSEN_VIEWERS.until = "members";
+      expect(await says()).toEqual(["goes_ahead", "goes_ahead", "never"]);
     } finally {
       UNCHOSEN_VIEWERS.until = was;
     }
+  });
+});
+
+describe("a Viewer at the pod", () => {
+  it("only views in a space they have no seat in; a Member takes part; a nearer seat answers first", async () => {
+    const [reads, takesPart] = [await person(), await person()];
+    for (const id of [reads, takesPart])
+      await q(
+        `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+        [id]
+      );
+    const roles = new GrantRoleRepository(h.db as never);
+    const viewer = (await roles.lock({ systemKey: "viewer" }, "share"))!;
+    expect(
+      await roles.assignToSeat({ kind: "pod", userId: reads }, viewer)
+    ).toEqual({ seatRole: "member" });
+    const says = async (id: string) =>
+      Promise.all(
+        INTERACTION_ROLE_ACTS.map((act) =>
+          assertRoleMayInteract(id, act, { workspaceId: SPACE }).then(
+            () => "goes_ahead",
+            () => "never"
+          )
+        )
+      );
+    expect(new Set(await says(reads))).toEqual(new Set(["never"]));
+    expect(new Set(await says(takesPart))).toEqual(new Set(["goes_ahead"]));
+    await new WorkspaceMemberRepository(h.db as never, events).add(
+      { workspaceId: SPACE, userId: reads, role: "editor" },
+      OWNER
+    );
+    expect(new Set(await says(reads))).toEqual(new Set(["goes_ahead"]));
   });
 });
 

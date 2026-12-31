@@ -64,6 +64,8 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { GrantRoleRepository } from "@synap/database";
+import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
 import { answerRoles, peopleToAnswer } from "./roles-to-answer.js";
 
 const MIGRATIONS = resolve(
@@ -285,5 +287,78 @@ describe("the answer", () => {
       answered: 0,
     });
     expect(await held(ANA)).toEqual([null, null]);
+  });
+
+  /** What the seat at the pod points to, by the row's key. */
+  const atPod = async (who: string) =>
+    (
+      await q<{ key: string | null }>(
+        `select r.system_key as key from pod_members p
+         left join grant_roles r on r.id = p.team_role_id where p.user_id = $1`,
+        [who]
+      )
+    ).map((r) => r.key);
+
+  it("only read, for somebody who only views everywhere, is written at the pod too; not for one who does more elsewhere, nor by a space's owner", async () => {
+    const podSeats = async () => {
+      await q(`delete from pod_members where user_id in ($1, $2)`, [ANA, BEN]);
+      for (const id of [ANA, BEN])
+        await q(
+          `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+          [randomUUID(), id]
+        );
+    };
+    await podSeats();
+    // Ben edits Research; he was a viewer in Sales alone.
+    await seat(SPACE, BEN, "editor");
+    await answerRoles({ personId: OWNER, role: "viewer" });
+    expect(await atPod(ANA)).toEqual(["viewer"]);
+    expect(await atPod(BEN)).toEqual([null]);
+
+    await nobodyChose();
+    await podSeats();
+    await answerRoles({ personId: SPACE_OWNER, role: "viewer" });
+    expect(await held(ANA)).toEqual(["viewer", "viewer"]);
+    expect(await atPod(ANA)).toEqual([null]);
+
+    await nobodyChose();
+    await answerRoles({ personId: OWNER, role: "member" });
+    expect(await atPod(ANA)).toEqual([null]);
+    await q(`delete from pod_members where user_id in ($1, $2)`, [ANA, BEN]);
+  });
+
+  it("a role somebody gives at that same moment stays", async () => {
+    const give = GrantRoleRepository.prototype.assignToSeat;
+    const spy = vi
+      .spyOn(GrantRoleRepository.prototype, "assignToSeat")
+      .mockImplementationOnce(async function (
+        this: GrantRoleRepository,
+        ...args: Parameters<typeof give>
+      ) {
+        await q(
+          `update workspace_members set role = 'editor', team_role_id = (select id from grant_roles where system_key = 'editor')
+           where user_id = $1 and workspace_id = $2`,
+          [BEN, OTHER]
+        );
+        return give.apply(this, args);
+      });
+    try {
+      expect(
+        await answerRoles({ personId: OWNER, role: "viewer", keys: [BEN] })
+      ).toEqual({ answered: 0 });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await held(BEN)).toEqual(["editor"]);
+  });
+
+  it("while everybody becomes a Member, nobody is asked about", async () => {
+    const was = UNCHOSEN_VIEWERS.until;
+    try {
+      UNCHOSEN_VIEWERS.until = "members";
+      expect(await peopleToAnswer(OWNER)).toEqual([]);
+    } finally {
+      UNCHOSEN_VIEWERS.until = was;
+    }
   });
 });

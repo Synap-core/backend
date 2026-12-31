@@ -18,7 +18,7 @@ import {
   type RoleAnswer,
 } from "@synap-core/types/grants";
 import { membershipHolderIds } from "./owner-person.js";
-import { roleAnswerOf } from "./team-roles.js";
+import { isAsBefore, roleAnswerOf } from "./team-roles.js";
 
 // ============================================================================
 // Types
@@ -59,7 +59,9 @@ async function workspaceSeat(
   db: any,
   workspaceId: string,
   userId: string
-): Promise<{ role: string; userId: string } | undefined> {
+): Promise<
+  { role: string; userId: string; teamRoleId: string | null } | undefined
+> {
   return db.query.workspaceMembers.findFirst({
     where: (members: any, { eq, and, inArray }: any) =>
       and(
@@ -188,7 +190,7 @@ export interface TeamRoleCheckResult {
 export async function teamRoleAllows(
   check: TeamRoleCheck
 ): Promise<TeamRoleCheckResult> {
-  const { db, userId, workspaceId, act } = check;
+  const { db, userId, workspaceId } = check;
   if (!workspaceId)
     return { allowed: false, reason: "No workspace context provided" };
   const seat = await workspaceSeat(db, workspaceId, userId);
@@ -197,6 +199,13 @@ export async function teamRoleAllows(
   const asAgent = !!check.asAgent || seat.userId !== userId;
   const seatRole = seat.role as UserRole;
   const role = asAgent ? agentRoleCap(seatRole) : seatRole;
+  // A viewer nobody chose, while the line says `as_before`: a session they
+  // start is filed for review, as any change of theirs (`UNCHOSEN_VIEWERS`).
+  const act =
+    check.act === "session.start" &&
+    isAsBefore({ kind: "space", role: seat.role, teamRoleId: seat.teamRoleId })
+      ? "record.change"
+      : check.act;
   if (act === null) return { allowed: true, role };
 
   let answer: RoleAnswer;
