@@ -35,6 +35,7 @@ import {
   sampleProjectIdsOfEntity,
   actorsOfSamePerson,
   personsOfOwners,
+  personalRequestOwner,
   podWideAutomationAnswersTo,
   membershipHolderIds,
   observationTrustClass,
@@ -1396,6 +1397,39 @@ export async function resolveEventSampleProjectIds(
   }
 }
 
+/**
+ * What a personal request's events may start: its own person's all-spaces
+ * automations. A space's rule never starts on one (`personalRequestOwner`).
+ */
+export async function onlyItsPersonsAutomations<
+  T extends { createdBy: string; workspaceId: string | null },
+>(candidates: T[], eventType: string, subjectId: string): Promise<T[]> {
+  if (!eventType.startsWith("proposal.") || !isUuid(subjectId))
+    return candidates;
+  if (candidates.length === 0) return candidates;
+  const row = await db.query.proposals.findFirst({
+    where: (p, { eq }) => eq(p.id, subjectId),
+    columns: {
+      targetType: true,
+      proposalType: true,
+      subjectUserId: true,
+      data: true,
+    },
+  });
+  const owner = row ? personalRequestOwner(row) : undefined;
+  if (owner === undefined) return candidates;
+  const persons = await personsOfOwners(
+    db,
+    candidates.map((a) => a.createdBy)
+  );
+  return candidates.filter(
+    (a) =>
+      owner !== null &&
+      a.workspaceId === null &&
+      persons.get(a.createdBy) === owner
+  );
+}
+
 export async function resolveEventProjectIds(input: {
   eventType: string;
   subjectId: string;
@@ -1924,6 +1958,12 @@ export async function handleAutomationTriggerMatch(job: {
     seenAutomationIds.add(automation.id);
     allAutomations.push(automation);
   }
+  const mayStart = await onlyItsPersonsAutomations(
+    [...allAutomations],
+    eventType,
+    subjectId
+  );
+  allAutomations.splice(0, allAutomations.length, ...mayStart);
 
   // ── Webhook-triggered automations ──────────────────────────────────────
   // An inbound webhook arrives here as `external_webhook.received.completed`,
