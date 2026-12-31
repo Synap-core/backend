@@ -150,14 +150,19 @@ async function historyFor(userId: string): Promise<string[]> {
 
 beforeEach(async () => {
   client = new PGlite();
-  for (const v of Object.values(schema) as unknown[]) {
-    if (
-      v &&
-      typeof v === "object" &&
-      Symbol.for("drizzle:IsDrizzleTable") in v
-    ) {
-      await client.exec(ddlFor(v as PgTable));
-    }
+  // EVERY table (the channel read rule reaches several floors), once by name.
+  const tables = new Map(
+    (Object.values(schema) as unknown[])
+      .filter(
+        (v): v is PgTable =>
+          !!v &&
+          typeof v === "object" &&
+          Symbol.for("drizzle:IsDrizzleTable") in v
+      )
+      .map((t) => [getTableConfig(t).name, t])
+  );
+  for (const t of tables.values()) {
+    await client.exec(ddlFor(t));
   }
   holder.db = drizzle(client, { schema });
   holder.webhooks.length = 0;
