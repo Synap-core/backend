@@ -95,7 +95,11 @@ const AGENTS = Array.from({ length: 52 }, (_, i) => ({
 // `connection/delete_account` (30 Dec 2026, an agent asks to disconnect an
 // account) did: the matrix with and without it differs in no verdict, rung or
 // reason, only in the ids of the rules after it.
-const ADDED_SINCE = ["entity/delete_pack", "connection/delete_account"];
+const ADDED_SINCE = [
+  "entity/delete_pack",
+  "connection/delete_account",
+  "cell/allow_sites",
+];
 const ACTIONS = Object.keys(REVERSIBILITY_DOOR_CLASS)
   .filter((door) => !ADDED_SINCE.includes(door))
   .sort()
@@ -293,8 +297,7 @@ describe("readAgentMatrix at the founder pod's size", () => {
     // inputs (28 Dec 2026): a cheaper key must not change one cell. A
     // deliberate change to the ladder's answers re-pins it (the cell-by-cell
     // case below says which cells moved).
-    // 31 Dec 2026: "send outside" gains one act, a cell's websites.
-    expect(answerHash).toBe("b66381f9bd769ada");
+    expect(answerHash).toBe("0afec80cbe6e70d6");
   }, 900_000);
 
   it("a sample of every agent shape is the one resolver's direct dry run, cell by cell", async () => {
