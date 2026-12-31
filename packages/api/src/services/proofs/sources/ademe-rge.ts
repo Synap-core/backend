@@ -1,7 +1,6 @@
 /**
  * The French RGE label: the public list ADEME publishes and updates daily.
- * https://data.ademe.fr/datasets/liste-des-entreprises-rge-2 (its API is
- * documented at `<dataset>/api-docs.json`; no key, 600 requests a minute).
+ * https://data.ademe.fr/datasets/liste-des-entreprises-rge-2
  *
  * One row per establishment (`siret`) and qualification, with its first and
  * last day (`lien_date_debut`, `lien_date_fin`, both always present). A SIREN
@@ -19,7 +18,9 @@ import { isFrenchCompanyId } from "./french-company-id.js";
 import type { FactSource, SourceAnswer } from "./types.js";
 
 const HOST = "data.ademe.fr";
-const LINES = `https://${HOST}/data-fair/api/v1/datasets/liste-des-entreprises-rge-2/lines`;
+/** ADEME has renamed it before: a 404 is "unavailable", never "not found". */
+const DATASET_ID = "liste-des-entreprises-rge-2";
+const LINES = `https://${HOST}/data-fair/api/v1/datasets/${DATASET_ID}/lines`;
 const TIME_ZONE = "Europe/Paris";
 const TIMEOUT_MS = 5_000;
 const MAX_BYTES = 64 * 1024;
@@ -65,7 +66,6 @@ export const ademeRge: FactSource = {
       maxBytes: MAX_BYTES,
       timeoutMs: TIMEOUT_MS,
       accept: "application/json",
-      // This host only, and no redirect.
       fetch: (url, init) =>
         safePublicFetch(url, init, 0, {
           httpsOnly: true,

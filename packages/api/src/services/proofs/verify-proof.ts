@@ -33,13 +33,11 @@ export const METHOD_TIMEOUT_MS = 5_000;
 const proofSchema = z.strictObject({
   method: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
   version: z.int().positive(),
-  /** The method's own; nothing about it is said beside it. */
   payload: z.unknown(),
 });
 export type Proof = z.infer<typeof proofSchema>;
 
 export interface VerifyProofInput {
-  /** As stored or received: both are parsed here. */
   statement: unknown;
   proof: unknown;
   now?: Date;
@@ -108,7 +106,6 @@ export async function verifyProof(
   };
 }
 
-/** The method's answer, in time and in the closed vocabulary, or "unknown". */
 async function ask(
   method: ProofMethod,
   request: Parameters<ProofMethod["verify"]>[0]

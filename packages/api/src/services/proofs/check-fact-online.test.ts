@@ -174,6 +174,12 @@ describe("the RGE source", () => {
     });
   });
 
+  it("the list has moved (404): unavailable, never not found", async () => {
+    // Even when the 404 carries what an empty list looks like.
+    sourceSays(page(), 404);
+    expect(await ask()).toEqual({ status: "unavailable", reason: "expired" });
+  });
+
   it("down, too large or too slow: unavailable, no receipt", async () => {
     sourceSays("oops", 503);
     expect(await ask()).toEqual({ status: "unavailable", reason: "http_5xx" });

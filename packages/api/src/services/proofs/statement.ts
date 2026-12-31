@@ -49,7 +49,6 @@ export function jsonCopy(value: unknown, maxBytes: number): unknown {
   }
 }
 
-/** The statement and its digest, or null when it is not a statement. */
 export function parseStatement(
   value: unknown
 ): { statement: Statement; digest: string } | null {

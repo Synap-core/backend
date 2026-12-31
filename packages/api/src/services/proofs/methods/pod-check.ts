@@ -13,10 +13,7 @@ const FAILURES = {
   bad_signature: { result: "invalid", reason: "bad_signature" },
 } as const satisfies Record<string, MethodAnswer>;
 
-/**
- * Checked online: the payload is the receipt this pod signed when it asked
- * the source (`checkFactOnline`).
- */
+/** Checked online: the payload is the receipt `checkFactOnline` signed. */
 export const podCheck: ProofMethod = {
   method: "pod_check",
   version: 1,

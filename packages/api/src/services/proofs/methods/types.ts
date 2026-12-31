@@ -1,4 +1,3 @@
-/** What a proof method is, and the closed list of words it may answer. */
 import { z } from "zod";
 
 export const INVALID_REASONS = [
@@ -8,7 +7,6 @@ export const INVALID_REASONS = [
 ] as const;
 
 export const UNKNOWN_REASONS = [
-  /** Someone said it; nothing proves it. */
   "declared",
   "malformed",
   "method_unknown",
@@ -29,7 +27,6 @@ export const methodAnswerSchema = z.discriminatedUnion("result", [
     /** The statement digest READ FROM THE PROOF. The door compares it. */
     digest: z.string(),
     checkedAt: z.iso.datetime().optional(),
-    /** The challenge and audience the proof is bound to, when it is. */
     challenge: z.string().optional(),
     audience: z.string().optional(),
   }),
