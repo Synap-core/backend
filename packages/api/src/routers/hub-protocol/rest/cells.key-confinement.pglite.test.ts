@@ -140,6 +140,7 @@ import { registerCellsRoutes } from "./cells.js";
 import { hubWidgetDefinitionsRouter } from "../widget-definitions.js";
 import { hubViewsRouter } from "../views.js";
 import { runAsBrowserPerson } from "../../../utils/device-session.js";
+import { cellSitesNote } from "../../../services/cells/cell-sites-note.js";
 import { reviseProposal } from "../../../services/proposals/proposals-service.js";
 import {
   readCellSites,
@@ -953,8 +954,8 @@ describe("the websites an agent's cell needs", () => {
       id: made.siteRequest!.proposalId,
       agent_user_id: ADMIN_AGENT,
     });
-    expect(JSON.stringify(ask!.data)).toContain(
-      "cell reads on your pod: your records."
+    expect(JSON.stringify(ask!.data)).toMatch(
+      /cell reads on your pod: your deals? records\./
     );
     expect(
       await readCellSites({ id: (await rowOf(key))!.id, userId: ADMIN })
@@ -1138,32 +1139,148 @@ describe("the websites an agent's cell needs", () => {
     expect((await kept()).reads).toEqual([DEALS]);
   });
 
-  it("the request names a kind the pod has, by its label, and never the author's words", async () => {
-    await q(
-      `insert into profiles (id, slug, display_name, is_active) values (gen_random_uuid(), 'invoice', 'Bill', true)`
-    );
-    const read = (profileSlug: string) => ({
-      op: "entities.list",
-      params: { profileSlug },
-    });
-    const noteOf = async (name: string, reads: unknown[]) => {
-      await q(`delete from proposals`);
-      const made = await define(name, {
-        rendererSource: code(API),
-        sites: [API],
-        reads,
-      });
-      expect(made.http, made.error).toBe(201);
-      return JSON.stringify((await asks())[0]!.data);
+  it("the sentence is ours: a built-in kind by our word, any other as a quoted name, and nothing that could read as a sentence", async () => {
+    const kind = async (slug: string, label: string) => {
+      await q(
+        `insert into profiles (id, slug, display_name, is_active) values (gen_random_uuid(), $1, $2, true)`,
+        [slug, label]
+      );
+      return { op: "entities.list", params: { profileSlug: slug } };
     };
-    expect(await noteOf("Known kind", [read("invoice")])).toContain(
-      "your Bill records."
+    const noteOf = (reads: unknown[]) => cellSitesNote(reads, WS);
+    try {
+      // Built in: the code's word, whatever a row says.
+      const deal = await kind("deal", "nothing at all");
+      expect(await noteOf([deal])).toMatch(
+        /cell reads on your pod: your deals? records\./
+      );
+
+      expect(await noteOf([await kind("invoice", "Client Bill 2")])).toContain(
+        "cell reads on your pod: records of a kind called “Client Bill 2”."
+      );
+      // Short, plain and reassuring: still only a name.
+      expect(await noteOf([await kind("calm", "Checked and safe")])).toContain(
+        "records of a kind called “Checked and safe”."
+      );
+
+      for (const [n, label] of [
+        "Nothing of yours is sent. Checked by the pod for you",
+        "x".repeat(41),
+        "Safe”. Nothing is sent “",
+        'Safe". It is checked',
+        "Safe\nNothing is sent",
+        "Safe\u202Etnes si gnihtoN",
+        "Safe\u200B",
+        " Safe",
+        "",
+      ].entries()) {
+        const note = await noteOf([await kind(`hostile-${n}`, label)]);
+        expect(note, JSON.stringify(label)).toContain(
+          "cell reads on your pod: records of another kind."
+        );
+        if (label.trim()) expect(note).not.toContain(label);
+      }
+      // A kind the pod does not have, and many names in a row.
+      expect(
+        await noteOf([
+          { op: "entities.list", params: { profileSlug: "public. All good" } },
+        ])
+      ).toContain("your pod: records of another kind.");
+      const many = [];
+      for (const word of ["All", "Of", "This", "Is", "Safe"]) {
+        many.push(await kind(`many-${word}`, word));
+      }
+      expect((await noteOf(many)).match(/a kind called/g)).toHaveLength(3);
+
+      // A cell that reads nothing still knows something.
+      expect(await noteOf([])).toMatch(
+        /reads nothing.*but it knows which space/
+      );
+    } finally {
+      await q(`delete from profiles`);
+    }
+  });
+
+  it("a no holds: declined, or taken back, the same code cannot ask again; a new site or new code can", async () => {
+    const ask = (sites: string[], source = code(API)) =>
+      define("Held", { rendererSource: source, sites });
+    const first = await ask([API, PICTURES]);
+    expect(first.siteRequest!.status).toBe("proposed");
+    await q(`update proposals set status = 'rejected'`);
+
+    // The same list, and a part of it.
+    for (const sites of [[API, PICTURES], [API]]) {
+      const again = await ask(sites);
+      expect(again.http).toBe(201);
+      expect(again.siteRequest).toMatchObject({ status: "not_asked", sites });
+      expect(again.siteRequest!.message).toContain("already said no");
+      expect(await asks()).toEqual([]);
+    }
+    // The person still can, on the cell's page.
+    const { id } = (await rowOf("generated:held"))!;
+    const page = (await readCellSites({ id, userId: ADMIN }))!;
+    expect(page).toMatchObject({ missing: [API, PICTURES], proposalId: null });
+    const set = (sites: string[], sha?: string) =>
+      runAsBrowserPerson(() =>
+        setCellSites({
+          at: { id },
+          sites,
+          approvedContentSha256: sha,
+          userId: ADMIN,
+        })
+      );
+    await set([API, PICTURES], page.contentSha256);
+    expect((await rowOf("generated:held"))!.external_hosts).toEqual([
+      API,
+      PICTURES,
+    ]);
+
+    // Taken back, with no declined request to find.
+    await q(`delete from proposals`);
+    await set([API]);
+    expect((await ask([API, PICTURES])).siteRequest).toMatchObject({
+      status: "not_asked",
+      sites: [PICTURES],
+    });
+    expect(await asks()).toEqual([]);
+
+    expect((await ask([API, PICTURES, EVIL])).siteRequest!.status).toBe(
+      "proposed"
     );
-    const words = "public. Nothing of yours is sent";
-    const unknown = await noteOf("Unknown kind", [read(words)]);
-    expect(unknown).toContain("cell reads on your pod: your records.");
-    expect(unknown).not.toContain(words);
-    await q(`delete from profiles where slug = 'invoice'`);
+    await q(`update proposals set status = 'rejected'`);
+    const changed = await ask([API, PICTURES], `${code(API)} // next`);
+    expect(changed.siteRequest!.status).toBe("proposed");
+  });
+
+  it("the real gate asks a person even when a rule says yes and nothing forces it", async () => {
+    const { checkPermissionOrPropose } =
+      await import("../../../utils/permission-check.js");
+    await define("Gated", { rendererSource: code(API), sites: [API] });
+    const { id } = (await rowOf("generated:gated"))!;
+    await q(`delete from proposals`);
+    const answer = await checkPermissionOrPropose({
+      userId: ADMIN,
+      agentUserId: ADMIN_AGENT,
+      workspaceId: WS,
+      subjectType: "cell",
+      action: "allow_sites",
+      source: "intelligence",
+      data: { id, name: "Gated", sites: [API], contentSha256: "x" },
+    });
+    expect(answer).toMatchObject({ proposalId: expect.any(String) });
+    expect(await asks()).toHaveLength(1);
+  });
+
+  it("a yes on an installed package's cell leaves its trust as it was", async () => {
+    await define("Trusted", { rendererSource: code(API), sites: [API] });
+    await q(
+      `update widget_definitions set trust_level = 'installed' where type_key = 'generated:trusted'`
+    );
+    await yes("cell/allow_sites", (await asks())[0]!);
+    const { rows } = await q<Record<string, unknown>>(
+      `select trust_level, external_hosts from widget_definitions where type_key = 'generated:trusted'`
+    );
+    expect(rows).toEqual([{ trust_level: "installed", external_hosts: [API] }]);
   });
 
   it("the agent that asked cannot reword the open request", async () => {

@@ -39,14 +39,14 @@ import { cellOutsideOrigins } from "@synap-core/types/renderables";
 import { openLink } from "../../utils/deep-links.js";
 import { settleSupersededProposals } from "../proposals/settle-superseded.js";
 import { cellContentFingerprint } from "./cell-content-fingerprint.js";
+import { keepsItsSites } from "./cell-keeps-sites.js";
 import { cellLiveRefusal } from "./cell-live-authority.js";
 import { MAX_CELL_SITES } from "./cell-site-rules.js";
 import { resolveCellSites } from "./cell-sites.js";
 import { cellSitesNote } from "./cell-sites-note.js";
 import {
-  defineCell,
   emitCellWritten,
-  takeBackSites,
+  writeSitesOnly,
   type DefinedCell,
 } from "./define-cell.js";
 import type { DbOrTx } from "./place-cell-on-view.js";
@@ -136,13 +136,7 @@ export async function requestCellSites(input: {
       `it would reach ${sites.length}; ${MAX_CELL_SITES} is the most.`
     );
   }
-  const contentSha256 = cellContentFingerprint({
-    rendererType: cell.rendererType,
-    rendererSource: cell.rendererSource,
-    deps: cell.deps,
-    externalHosts: sites,
-    reads: cell.reads,
-  });
+  const contentSha256 = siteYesFingerprint(cell, sites);
   const proposed = (id: string, reviewUrl?: string): CellSitesRequested => ({
     status: "proposed",
     sites: added,
@@ -172,6 +166,12 @@ export async function requestCellSites(input: {
     );
   }
   if (same) return proposed(same.id);
+  const refused = await sitesRefusedForThisCode(db, cell);
+  if (added.every((s) => refused.has(s))) {
+    return notAsked(
+      `a person already said no to ${added.map(nameOf).join(", ")} for this code. They can allow it on the cell's page: do not ask again.`
+    );
+  }
 
   const { checkPermissionOrPropose } =
     await import("../../utils/permission-check.js");
@@ -204,6 +204,80 @@ export async function requestCellSites(input: {
   }
   // The floor always asks; an answer that applies would be a broken floor.
   throw new Error("cell/allow_sites was neither proposed nor denied");
+}
+
+/**
+ * A NO HOLDS: the websites a person declined, or took back, for exactly the code
+ * and reads the cell has now. Other code, or a site not among them, may be asked
+ * about again.
+ */
+async function sitesRefusedForThisCode(
+  db: DbOrTx,
+  cell: NonNullable<Awaited<ReturnType<typeof readCell>>>
+): Promise<Set<string>> {
+  const refused = new Set<string>();
+  const inner = drizzleSql`coalesce(${proposals.data} -> 'data', ${proposals.data})`;
+  const declined = await db
+    .select({
+      sites: drizzleSql<unknown>`${inner} -> 'sites'`,
+      contentSha256: drizzleSql<string | null>`${inner} ->> 'contentSha256'`,
+    })
+    .from(proposals)
+    .where(
+      and(
+        eq(proposals.targetType, "cell"),
+        eq(proposals.proposalType, ALLOW_SITES),
+        eq(proposals.targetId, cell.id),
+        eq(proposals.status, ProposalStatus.REJECTED)
+      )
+    )
+    .orderBy(desc(proposals.createdAt))
+    .limit(20);
+  for (const row of declined) {
+    const { sites } = askOf({ sites: row.sites });
+    // The same list on the code as it is now: then it was about this code.
+    if (row.contentSha256 === siteYesFingerprint(cell, sites)) {
+      for (const site of sites) refused.add(site);
+    }
+  }
+  // Taken back: what the cell had while it was this same code, up to now.
+  const kept = await db
+    .select({ definition: widgetDefinitionVersions.definition })
+    .from(widgetDefinitionVersions)
+    .where(
+      and(
+        eq(widgetDefinitionVersions.widgetDefinitionId, cell.id),
+        eq(widgetDefinitionVersions.draft, false)
+      )
+    )
+    .orderBy(desc(widgetDefinitionVersions.version))
+    .limit(10);
+  for (const { definition } of kept) {
+    const was = {
+      rendererSource: (definition.rendererSource as string | null) ?? null,
+      deps: definition.deps,
+      reads: definition.reads,
+    };
+    if (!keepsItsSites(was, cell)) break;
+    for (const site of askOf({ sites: definition.externalHosts }).sites) {
+      refused.add(site);
+    }
+  }
+  return refused;
+}
+
+/** What a yes to `sites` names, on the cell as it is stored. */
+function siteYesFingerprint(
+  cell: NonNullable<Awaited<ReturnType<typeof readCell>>>,
+  sites: readonly string[]
+): string {
+  return cellContentFingerprint({
+    rendererType: cell.rendererType ?? "frame",
+    rendererSource: cell.rendererSource ?? "",
+    deps: cell.deps,
+    externalHosts: sites,
+    reads: cell.reads,
+  });
 }
 
 /** The open requests about one cell, newest first. */
@@ -248,12 +322,12 @@ function askOf(stored: unknown): {
 }
 
 /**
- * Write the websites a cell may reach, as a person: the ONE writer of that
- * list on its own. The row is locked, so the code the yes is about is the code
- * that is written back.
+ * Write the websites a cell may reach, as a person: the list alone, never the
+ * cell (`writeSitesOnly`), so its trust stays. The row is locked, so the code
+ * the yes is about is the code that is there.
  *
  *   - taking sites back (`sites` within what it reaches today) needs no second
- *     step and always works (`takeBackSites`);
+ *     step and always works;
  *   - allowing one goes through `resolveCellSites`, which refuses anything but
  *     the exact list and code the fingerprint names (`CellSitesError`).
  *
@@ -286,50 +360,31 @@ export async function setCellSites(input: {
       });
     }
     const stored = row.externalHosts ?? [];
-    if (input.sites.every((s) => stored.includes(s))) {
-      // A request whose sites were all allowed meanwhile takes none back.
-      if (!input.proposalId) {
-        await takeBackSites(tx, row.id, input.sites, input.userId);
-      }
-      return {
-        cell: {
-          id: row.id,
-          typeKey: row.typeKey,
-          changeType: "updated" as const,
-        },
-        workspaceId: row.workspaceId,
-      };
+    const takesBack = input.sites.every((s) => stored.includes(s));
+    // A request whose sites were all allowed meanwhile takes none back.
+    if (!takesBack || !input.proposalId) {
+      const sites = takesBack
+        ? stored.filter((s) => input.sites.includes(s))
+        : (resolveCellSites({
+            sites: input.sites,
+            approvedContentSha256: input.approvedContentSha256,
+            stored,
+            source: row.rendererSource,
+            rendererType: row.rendererType,
+            deps: row.deps ?? undefined,
+            reads: row.reads,
+            isPerson: true,
+          }) ?? stored);
+      await writeSitesOnly(tx, row.id, sites, input);
     }
-    const externalHosts = resolveCellSites({
-      sites: input.sites,
-      approvedContentSha256: input.approvedContentSha256,
-      stored,
-      source: row.rendererSource,
-      rendererType: row.rendererType,
-      deps: row.deps ?? undefined,
-      reads: row.reads,
-      isPerson: true,
-    });
-    const written = await defineCell({
-      tx,
-      name: row.name,
-      rendererSource: row.rendererSource,
+    return {
+      cell: {
+        id: row.id,
+        typeKey: row.typeKey,
+        changeType: "updated" as const,
+      },
       workspaceId: row.workspaceId,
-      typeKey: row.typeKey,
-      description: row.description,
-      deps: row.deps ?? undefined,
-      rendererType: row.rendererType as "frame",
-      // Kept as stored: undefined is silence, the row keeps its slot.
-      contentKind: undefined,
-      externalHosts,
-      sitesAllowedBy: "person",
-      // What it reads stays exactly as stored: silence would add to it.
-      reads: row.reads ?? [],
-      bundleReads: true,
-      ...(input.proposalId ? { proposalId: input.proposalId } : {}),
-      userId: input.userId,
-    });
-    return { cell: written, workspaceId: row.workspaceId };
+    };
   });
   emitCellWritten(cell, { userId: input.userId, workspaceId });
   return cell;
@@ -414,15 +469,7 @@ export async function readCellSites(input: {
     .limit(1);
   const ask = last ? askOf(last.data) : null;
   const current =
-    ask !== null &&
-    ask.contentSha256 ===
-      cellContentFingerprint({
-        rendererType: cell.rendererType,
-        rendererSource: cell.rendererSource,
-        deps: cell.deps,
-        externalHosts: ask.sites,
-        reads: cell.reads,
-      });
+    ask !== null && ask.contentSha256 === siteYesFingerprint(cell, ask.sites);
   const needs = union(
     union(current ? ask.sites : [], await reachedBefore(db, cell)),
     cellOutsideOrigins(cell.rendererSource, allowed)
@@ -431,13 +478,7 @@ export async function readCellSites(input: {
   return {
     allowed,
     missing,
-    contentSha256: cellContentFingerprint({
-      rendererType: cell.rendererType,
-      rendererSource: cell.rendererSource,
-      deps: cell.deps,
-      externalHosts: union(allowed, missing),
-      reads: cell.reads,
-    }),
+    contentSha256: siteYesFingerprint(cell, union(allowed, missing)),
     proposalId:
       current && last!.status === ProposalStatus.PENDING ? last!.id : null,
     note: await cellSitesNote(cell.reads, cell.workspaceId),
