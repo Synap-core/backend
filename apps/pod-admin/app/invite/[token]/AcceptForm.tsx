@@ -49,6 +49,7 @@ import {
 } from "../../../lib/open-in";
 import { ExitLink, useIsPhone } from "../../../lib/exit-link";
 import { inviteT } from "./copy";
+import { openableApps, TeamApps, useTeamApps } from "./team-apps";
 import {
   acceptInviteRefusal,
   acceptLabel,
@@ -1291,6 +1292,16 @@ function DoneBody({
   useEffect(() => {
     heading.current?.focus();
   }, []);
+  // The team's apps: a pod or space join, signed in on the pod (not a read).
+  const apps = openableApps(
+    useTeamApps(
+      signedIn &&
+        !isOwnershipSubject(subject) &&
+        (subject.type === "pod" || subject.type === "workspace")
+    )
+  );
+  const podDoor = consoleDoor && !consoleDoor.signIn ? consoleDoor.href : null;
+  const podFirst = apps.length === 0 && !finishHref;
   // How the person signs in next time; the email is drawn in bold.
   const [signInBefore, signInAfter = ""] = t("done.signInAs", {
     where: host ?? t("done.yourSynap"),
@@ -1308,8 +1319,11 @@ function DoneBody({
         >
           {isOwnershipSubject(subject)
             ? t("owner.joined", { where: host ?? t("owner.thisPod") })
-            : joinedHeadline(subject, host)}
+            : subject.type === "pod"
+              ? t("done.in", { name: host ?? t("owner.thisPod") })
+              : joinedHeadline(subject, host)}
         </h1>
+        <GivenLine subject={subject} />
         <p className="type-caption leading-relaxed text-foreground/65">
           {signInBefore}
           <span className="font-medium text-foreground/85">{email}</span>
@@ -1329,13 +1343,27 @@ function DoneBody({
           {t("done.finish")}
         </Button>
       ) : null}
+      <TeamApps apps={apps} />
+      {podDoor ? (
+        <Button
+          as="a"
+          href={podDoor}
+          color={podFirst ? "primary" : "default"}
+          variant={podFirst ? "solid" : "flat"}
+          radius="md"
+          size="lg"
+          className="min-h-11 w-full sm:w-auto sm:self-start"
+        >
+          {t("done.openPod", { name: host ?? t("owner.thisPod") })}
+        </Button>
+      ) : null}
       {relay ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button
             as="a"
             href={relay.href}
-            color={finishHref ? "default" : "primary"}
-            variant={finishHref ? "flat" : "solid"}
+            color="default"
+            variant="flat"
             radius="md"
             size="md"
           >
@@ -1354,15 +1382,29 @@ function DoneBody({
         </div>
       ) : null}
       {podUrlOrNull() ? <PodAddress origin={new URL(podUrl()).origin} /> : null}
-      {consoleDoor ? (
+      {consoleDoor?.signIn ? (
         <a
           href={consoleDoor.href}
           className="inline-flex min-h-10 items-center self-start type-caption text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
         >
-          {consoleDoor.signIn ? t("done.signIn") : t("done.home")}
+          {t("done.signIn")}
         </a>
       ) : null}
     </>
+  );
+}
+
+/** What the person was given, in plain words; a pod join with no space says so. */
+function GivenLine({ subject }: { subject: InviteSubject }) {
+  const t = inviteT();
+  if (subject.type !== "pod" || isOwnershipSubject(subject)) return null;
+  if (!subject.spaceNames) return null;
+  return (
+    <p className="type-caption leading-relaxed text-foreground/85">
+      {subject.spaceNames.length > 0
+        ? t("done.gave", { names: subject.spaceNames.join(", ") })
+        : t("done.gaveNone", { inviter: subject.inviterName })}
+    </p>
   );
 }
 
@@ -1374,6 +1416,14 @@ function DoneBody({
  */
 function LinkCloudStep() {
   const cloud = resolveSignInWayLabel("synap_cloud");
+  // The pod keeps it when the CP linked the person at the accept
+  // (`uiPreferences.cloudLinkRecordedAt`). Unknown (no answer, an error) keeps
+  // the button; while it loads the place stays quiet, never shown then removed.
+  const prefs = trpc.preferences.get.useQuery(undefined, { retry: false });
+  if (prefs.isLoading) return <div aria-hidden className="min-h-24" />;
+  const ui = prefs.data?.uiPreferences as
+    { cloudLinkRecordedAt?: string } | undefined;
+  if (ui?.cloudLinkRecordedAt) return null;
   return (
     <div className="flex flex-col items-start gap-2 rounded-medium p-3 ring-1 ring-inset ring-primary/30">
       <p className="flex items-start gap-2 type-caption leading-relaxed text-foreground/75">
@@ -1401,7 +1451,10 @@ function LinkCloudStep() {
  */
 function PodAddress({ origin }: { origin: string }) {
   return (
-    <div className="flex flex-col gap-1">
+    <details className="flex flex-col gap-1">
+      <summary className="flex min-h-11 cursor-pointer items-center type-meta text-foreground/65">
+        {inviteT()("done.address")}
+      </summary>
       <p className="type-meta text-foreground/65">
         {inviteT()("form.podAddressAsk")}
       </p>
@@ -1416,7 +1469,7 @@ function PodAddress({ origin }: { origin: string }) {
           ariaLabel={inviteT()("form.copyAddress")}
         />
       </div>
-    </div>
+    </details>
   );
 }
 

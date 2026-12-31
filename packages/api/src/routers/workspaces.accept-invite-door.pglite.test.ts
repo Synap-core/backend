@@ -85,7 +85,10 @@ import {
   grantRoles,
   inviteAcceptances,
   podMembers,
+  projectMembers,
+  projects,
   syncGeneration,
+  userPreferences,
 } from "@synap/database/schema";
 import { kratosAdmin } from "@synap/auth";
 import { registerSetupRoutes } from "./hub-protocol/rest/setup.js";
@@ -155,13 +158,17 @@ beforeAll(async () => {
     grantRoles,
     inviteAcceptances,
     podMembers,
+    projects,
+    projectMembers,
     syncGeneration,
+    userPreferences,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   await h.client!.exec(
     `create unique index on invite_acceptances (invite_id);`
   );
   await h.client!.exec(`create unique index on pod_members (user_id);`);
+  await h.client!.exec(`create unique index on user_preferences (user_id);`);
   for (const [id, name, slug, visibility] of [
     [STUDIO, "Studio", null, "pod_visible"],
     [PLAZA, "Plaza", null, "pod_visible"],
@@ -311,6 +318,82 @@ describe("Create account and join goes through the one accept door", () => {
         }),
       ])
     );
+  });
+
+  it("a pod invite sends the member's access and reports when the CP linked Synap Cloud", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ ok: true, cloudLinked: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+      )
+    );
+    await h.client!.query(
+      `insert into users (id, email, name) values ('gil-1', 'gil@example.com', 'Gil')`
+    );
+    const created = await owner().createInvite({
+      type: "pod",
+      email: "gil@example.com",
+      role: "editor",
+    });
+    const gil = workspacesRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: "gil-1",
+      workspaceId: STUDIO,
+    } as never);
+    await expect(
+      gil.acceptInvite({ token: created.token })
+    ).resolves.toMatchObject({
+      status: "accepted",
+      type: "pod",
+      cloudLinked: true,
+    });
+    expect(lifecycleCalls()).toEqual([
+      expect.objectContaining({
+        inviteToken: created.token,
+        access: expect.objectContaining({ podRole: "member" }),
+      }),
+    ]);
+    // Kept for the page the person comes back to after Synap Cloud.
+    expect(
+      await rowsOf(
+        `select ui_preferences ? 'cloudLinkRecordedAt' as kept from user_preferences where user_id = $1`,
+        ["gil-1"]
+      )
+    ).toEqual([{ kept: true }]);
+  });
+
+  it("a CP that fails or does not link leaves the join whole and no cloudLinked", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("down", { status: 500 }))
+    );
+    await h.client!.query(
+      `insert into users (id, email, name) values ('fay-1', 'fay@example.com', 'Fay')`
+    );
+    const created = await owner().createInvite({
+      type: "pod",
+      email: "fay@example.com",
+      role: "editor",
+    });
+    const fay = workspacesRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: "fay-1",
+      workspaceId: STUDIO,
+    } as never);
+    const result = await fay.acceptInvite({ token: created.token });
+    expect(result).toMatchObject({ status: "accepted", type: "pod" });
+    expect(result).not.toHaveProperty("cloudLinked");
+    expect(
+      await rowsOf(`select pod_role from pod_members where user_id = $1`, [
+        "fay-1",
+      ])
+    ).toEqual([{ pod_role: "member" }]);
   });
 });
 
