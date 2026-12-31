@@ -27,6 +27,7 @@
  *   DELETE /tools/:id                         — delete a tool (proposal-gated)
  */
 
+import { TOOL_AUTH_BINDINGS } from "@synap-core/types/capability-manifest";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { z } from "@hono/zod-openapi";
 
@@ -346,13 +347,13 @@ export function registerToolsRoutes(app: HubHono): void {
     tags: ["Tools"],
     summary: "Set a tool's dynamic auth binding",
     description:
-      "Sets the `authBinding` on a tool (static/per_user/per_agent/per_entity). " +
+      "Sets the `authBinding` on a tool (static/fixed/per_user/per_agent/per_entity). " +
       "Owner-gated: workspace owner, or pod-admin for pod-wide tools. " +
       "Changing the binding resets approval. Requires hub-protocol.write scope.",
     request: {
       params: z.object({ id: z.string().uuid() }),
       body: z.object({
-        authBinding: z.enum(["static", "per_user", "per_agent", "per_entity"]),
+        authBinding: z.enum(TOOL_AUTH_BINDINGS),
       }),
     },
     responses: {
@@ -817,7 +818,7 @@ export function registerToolsRoutes(app: HubHono): void {
 
     const parsed = z
       .object({
-        authBinding: z.enum(["static", "per_user", "per_agent", "per_entity"]),
+        authBinding: z.enum(TOOL_AUTH_BINDINGS),
       })
       .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {

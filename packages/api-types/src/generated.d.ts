@@ -13098,6 +13098,7 @@ export type ToolExecutorRef = "external-agent" | "hybrid" | "is-agent";
 /**
  * How a Tool's credential is resolved at execution time.
  *   static     — the tool's own `credentialRef` (one shared credential). DEFAULT.
+ *   fixed      — the tool's own `credentialRef`, always (a company account).
  *   per_user   — the acting human user's own credential (a
  *                `participant(userId) --provides_credential--> secret` link).
  *   per_agent  — the acting agent-user's own credential (same link, agent id).
@@ -13105,7 +13106,7 @@ export type ToolExecutorRef = "external-agent" | "hybrid" | "is-agent";
  *                `entity(subjectId) --provides_credential--> secret` link.
  * Dynamic bindings let ONE tool ("Email", "LinkedIn") run against many accounts.
  */
-export type ToolAuthBinding = "per_agent" | "per_entity" | "per_user" | "static";
+export type ToolAuthBinding = "fixed" | "per_agent" | "per_entity" | "per_user" | "static";
 /**
  * One verb in a Tool's structured capability catalog (the capability-matrix
  * axis). Kept in lock-step with `ToolVerb` in @synap/playbooks — re-declared here
@@ -13187,6 +13188,7 @@ declare const tools: import("drizzle-orm/pg-core").PgTableWithColumns<{
 			driverParam: string;
 			enumValues: [
 				"static",
+				"fixed",
 				"per_user",
 				"per_agent",
 				"per_entity"
@@ -84769,7 +84771,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				agentUserId?: string | undefined;
-				authBinding?: "per_agent" | "per_entity" | "per_user" | "static" | undefined;
+				authBinding?: "fixed" | "per_agent" | "per_entity" | "per_user" | "static" | undefined;
 				config?: Record<string, unknown> | undefined;
 				credentialRef?: string | undefined;
 				description?: string | undefined;
@@ -84779,7 +84781,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				metadata?: Record<string, unknown> | undefined;
 				methods?: {
 					acts?: "bot" | "person" | null | undefined;
-					authBinding?: "per_agent" | "per_entity" | "per_user" | "static" | undefined;
+					authBinding?: "fixed" | "per_agent" | "per_entity" | "per_user" | "static" | undefined;
 					config?: Record<string, unknown> | undefined;
 					credentialRef: string;
 					gives?: string[] | undefined;
@@ -85034,7 +85036,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		setAuthBinding: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				authBinding: "per_agent" | "per_entity" | "per_user" | "static";
+				authBinding: "fixed" | "per_agent" | "per_entity" | "per_user" | "static";
 				id: string;
 			};
 			meta: object;

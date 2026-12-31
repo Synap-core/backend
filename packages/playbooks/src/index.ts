@@ -2789,7 +2789,7 @@ export interface CapabilityToolDef {
    * package does not depend on: the applier hands it to `tools.create`, whose
    * input is that enum, so a value missing there does not compile.
    */
-  authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
+  authBinding?: "static" | "fixed" | "per_user" | "per_agent" | "per_entity";
   /** What the login will be allowed to do (display only). */
   scopes?: string[];
   /**
@@ -2821,7 +2821,7 @@ export interface CapabilityToolMethodDef {
   label: string;
   /** A `<scheme>://` ref or a template-local `vault[].ref`, like a tool's. */
   credentialRef: string;
-  authBinding?: "static" | "per_user" | "per_agent" | "per_entity";
+  authBinding?: "static" | "fixed" | "per_user" | "per_agent" | "per_entity";
   scopes?: string[];
   /** Who its calls act as. */
   acts: "bot" | "person";
