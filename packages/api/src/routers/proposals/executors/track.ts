@@ -303,7 +303,7 @@ export function registerTrackExecutors(): void {
           track,
           input.proposalId,
           userId,
-          personId ?? undefined
+          personId
         );
         const moved =
           done ??

@@ -83,7 +83,6 @@ import {
   parseWorkerEnablementKey,
   workerEnablementKey,
 } from "../playbooks/playbook-activators.js";
-import { requestOfNobody } from "../proposals/approved-request.js";
 import { listEnabledWorkers } from "../playbooks/workers.js";
 import { mayEditProject } from "../projects/project-parent.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
@@ -449,7 +448,7 @@ const stillPaused = (workers: MovedWorker[]): LeftPaused[] =>
 export async function rebuildWorkersOf(
   track: Pick<ProjectTrack, "id" | "projectId">,
   userId: string,
-  ownerUserId?: string
+  ownerUserId?: string | null
 ): Promise<PausedWorker[]> {
   const goals = await goalTree(db, track.projectId, [track.id]);
   return rebuildMovedWorkers({
@@ -467,11 +466,22 @@ export async function rebuildWorkersOf(
 async function rebuildMovedWorkers(p: {
   goalIds: string[];
   userId: string;
-  /** Whose what it makes is, when not `userId`'s: an approved move's person. */
-  ownerUserId?: string;
+  /**
+   * Whose what it makes is, when not `userId`'s: an approved move's person.
+   * `null` = the request records nobody: nothing is made, the workers wait.
+   */
+  ownerUserId?: string | null;
 }): Promise<PausedWorker[]> {
   const todo = stillPaused(await movedWorkers(db, p.goalIds));
   if (todo.length === 0) return [];
+
+  if (p.ownerUserId === null) {
+    const names = await workerNames(todo, p.userId);
+    return todo.map((w) => ({
+      name: names.get(w.ruleId) ?? null,
+      why: "this request does not say whose it is",
+    }));
+  }
 
   const left: Array<LeftPaused & { why: string }> = [];
   for (const playbookId of new Set(todo.map((w) => w.playbookId))) {
@@ -485,7 +495,7 @@ async function rebuildMovedWorkers(p: {
         await applyPlaybookActivators({
           playbookId,
           userId: p.userId,
-          ownerUserId: p.ownerUserId,
+          ...(p.ownerUserId ? { ownerUserId: p.ownerUserId } : {}),
         })
       ).outcomes;
     } catch (err) {
@@ -546,7 +556,7 @@ async function workerNames(
 async function rebuildAfter(
   plan: GoalMovePlan,
   userId: string,
-  ownerUserId?: string
+  ownerUserId?: string | null
 ): Promise<PausedWorker[]> {
   if (plan.workers.length === 0) return [];
   try {
@@ -628,7 +638,7 @@ export async function finishedMove(
   track: ProjectTrack,
   proposalId: string,
   userId: string,
-  ownerUserId?: string
+  ownerUserId?: string | null
 ): Promise<Pick<GoalMoved, "status" | "pausedWorkers"> | null> {
   const last = lastMoveOf(track);
   if (last?.proposalId !== proposalId || last.toId !== track.projectId)
@@ -664,8 +674,6 @@ export async function moveGoal(input: {
       `This goal cannot move: ${blockersInWords(preview.blockers, preview.to.name).join("; ")}.`
     );
   }
-  if (input.approval?.personId === null && preview.workers.total > 0)
-    throw requestOfNobody();
   const { track, project } = await loadTrackForWrite(trackId, actor);
 
   if (!input.approval) {
@@ -788,7 +796,7 @@ export async function moveGoal(input: {
     pausedWorkers: await rebuildAfter(
       done.plan,
       actor.userId,
-      input.approval?.personId ?? undefined
+      input.approval?.personId
     ),
     stayed: 0,
     leftEmpty: preview.leftEmpty,

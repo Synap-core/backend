@@ -33,8 +33,6 @@ const h = vi.hoisted(() => ({
   /** Deliver what is owed, as the outbox does after the commit. */
   deliver: async (_owed: unknown): Promise<number> => 0,
   rebuilds: [] as string[],
-  /** Whose the rebuilt workers were asked to be. */
-  owners: [] as Array<string | undefined>,
   outcome: "updated" as string,
   /** Rebuild the workers for real. */
   real: false,
@@ -76,7 +74,6 @@ vi.mock("../../playbooks/playbook-activators.js", async (importOriginal) => {
       p: Parameters<typeof actual.applyPlaybookActivators>[0]
     ) => {
       h.rebuilds.push(p.playbookId);
-      h.owners.push(p.ownerUserId);
       if (h.real) return actual.applyPlaybookActivators(p);
       const rows = await q<{ id: string; metadata: any }>(
         `select id, metadata from skills where metadata->'rule'->'seed'->>'template' = $1`,
@@ -866,24 +863,71 @@ describe("an agent's move", () => {
     } as never);
   };
 
-  it("rebuilds its workers for the request's person, and moves none for nobody", async () => {
-    const root = await goal("Asked for");
-    await worker(root);
+  /** The request of `person` to move `root`, approved by U. */
+  const movedFor = async (root: string, person: string | null) => {
     await move(root, caller(U, true));
     const id = await stored();
-    const setPerson = (person: string | null) =>
-      q(`update proposals set subject_user_id = $2 where id = $1`, [
-        id,
-        person,
-      ]);
-    h.owners.length = 0;
-    await setPerson(null);
-    await expect(approve(U, id)).rejects.toThrow("does not say whose it is");
-    expect(await projectOf("project_tracks", root)).toBe(FROM);
-    await setPerson(V);
-    await approve(U, id);
+    await q(`update proposals set subject_user_id = $2 where id = $1`, [
+      id,
+      person,
+    ]);
+    const out = await approve(U, id);
     expect(await projectOf("project_tracks", root)).toBe(TO);
-    expect(h.owners).toEqual([V]);
+    return out;
+  };
+
+  it("a rule its playbook was missing is made for the request's person, not the approver", async () => {
+    h.real = true;
+    const root = await goal("Asked for");
+    const playbookId = randomUUID();
+    const activatorKey = "schedule:0 9 * * 1";
+    await q(
+      `insert into playbooks (id, name, status, workspace_id, subject_profile, created_by, goal_template, stages, params) values ($1,'Weekly look','active',$2,$3::jsonb,$4,'Look at the week','[]'::jsonb,'[]'::jsonb)`,
+      [
+        playbookId,
+        OLD_SPACE,
+        JSON.stringify({
+          activators: [{ on: "schedule", cron: "0 9 * * 1", mode: "run" }],
+        }),
+        U,
+      ]
+    );
+    await enableWorker({ userId: U, playbookId, activatorKey, trackId: root });
+    const own = `playbook-activator:${playbookId}`;
+    const rules = () =>
+      q<{ id: string; user_id: string }>(
+        `select id, user_id from skills where metadata->'rule'->'seed'->>'template' = $1`,
+        [own]
+      );
+    // The playbook's own rule is missing.
+    await q(
+      `delete from skills where metadata->'rule'->'seed'->>'template' = $1`,
+      [own]
+    );
+    await q(`update playbooks set metadata = '{}'::jsonb where id = $1`, [
+      playbookId,
+    ]);
+    await movedFor(root, V);
+    const made = await rules();
+    expect(made.map((r) => r.user_id)).toEqual([V]);
+    expect(
+      await q(
+        `select created_by from automations where metadata->>'ruleId' = $1`,
+        [made[0]!.id]
+      )
+    ).toEqual([{ created_by: V }]);
+  });
+
+  it("for a request that records nobody, it moves and its worker waits", async () => {
+    const root = await goal("Nobody's");
+    const w = await worker(root);
+    expect(await movedFor(root, null)).toMatchObject({
+      refusals: [
+        expect.stringContaining("this request does not say whose it is"),
+      ],
+    });
+    expect(h.rebuilds).toEqual([]);
+    expect(await automationStatus(w.automationId)).toBe("paused");
   });
 
   it("is a request that says what would move, and moves once approved", async () => {
