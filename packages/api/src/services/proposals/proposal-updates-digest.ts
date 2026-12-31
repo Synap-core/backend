@@ -51,6 +51,7 @@ import {
   notInArray,
   proposals,
   isAnothersPersonalRequest,
+  personalRequestDataSql,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
@@ -160,7 +161,8 @@ export async function takeProposalUpdates(
         subjectUserId: proposals.subjectUserId,
         workspaceId: proposals.workspaceId,
         createdBy: proposals.createdBy,
-        data: proposals.data,
+        // Only what the rule on whose a request is reads.
+        data: personalRequestDataSql(),
       })
       .from(proposals)
       .where(

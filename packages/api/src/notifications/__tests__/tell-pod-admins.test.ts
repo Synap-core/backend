@@ -126,14 +126,16 @@ describe("its effect", () => {
   });
 
   it("composes ${targetType}.${proposalType} for a bare verb", async () => {
+    // A pod-wide automation: nobody's own. (A new record in no space with no
+    // reading is its person's, and pod admins are not told of it.)
     mockProposalFindFirst.mockResolvedValue(
-      podWideRow({ targetType: "entity", proposalType: "create", data: {} })
+      podWideRow({ targetType: "automation", proposalType: "create", data: {} })
     );
 
     await hear();
 
     expect(mockFromPodWideProposal.mock.calls[0][0].proposalType).toBe(
-      "entity.create"
+      "automation.create"
     );
   });
 

@@ -143,7 +143,7 @@ describe("insertPendingProposal — persisted sessionSource marker", () => {
     expect(inserted[0].projectId).toBe(PROJ_A);
   });
 
-  it("an agent row in no space about a record that cannot be read, with no person named: no twin hash", async () => {
+  it("an agent row in no space about a record that cannot be read: its twin is its filer's own", async () => {
     const { executor, inserted } = capturingExecutor();
     (executor as Record<string, unknown>).select = () => ({
       from: () => ({
@@ -157,8 +157,12 @@ describe("insertPendingProposal — persisted sessionSource marker", () => {
       { ...BASE, agentUserId: "agent-1", sessionSource: "derived" },
       executor as never
     );
-    // Its asker's until it is read, and nobody is named to tell its twin.
-    expect(inserted[0].dedupHash ?? null).toBeNull();
+    // Its asker's while it is unread: its twin is the same filer's, so its hash
+    // is not the one an ordinary request has.
+    expect(inserted[0].dedupHash).toBeTruthy();
+    expect(inserted[0].dedupHash).not.toBe(
+      computeProposalDedupHash({ ...BASE, data: { title: "x" } })
+    );
   });
 
   it("the marker never splits the dedup hash — an agent row stores the hash of the CALLER's data", async () => {

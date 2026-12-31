@@ -42,7 +42,13 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { proposals, users } from "@synap/database/schema";
+import {
+  podMembers,
+  proposals,
+  users,
+  workspaceMembers,
+  workspaces,
+} from "@synap/database/schema";
 import { readStoredProposalScope } from "./stored-capture-scope.js";
 
 type ColumnLike = {
@@ -117,6 +123,9 @@ async function seedProposal(row: {
 beforeAll(async () => {
   await h.client!.exec(ddlFor(users));
   await h.client!.exec(ddlFor(proposals));
+  // The personal rule reads who is a pod admin and who left the pod.
+  for (const t of [workspaces, workspaceMembers, podMembers])
+    await h.client!.exec(ddlFor(t as unknown as PgTable));
   await seedUser(HUMAN, "human", null);
   await seedUser(MY_AGENT, "agent", HUMAN);
   await seedUser(SEEDED_AGENT, "agent", null);

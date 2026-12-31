@@ -124,6 +124,13 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
 
 vi.mock("@synap/events", () => ({}));
 
+// One pod admin: the recommendation counts their requests and nobody else's
+// personal one (`personal-in-recommendations.ts`). The queued reads above are
+// the recommender's own.
+vi.mock("../capabilities/pod-owner.js", () => ({
+  resolvePodAdminUserIds: async () => ["admin-1"],
+}));
+
 vi.mock("../../notifications/notify-pod-wide-proposal.js", () => ({
   notifyPodWideProposal: mockNotifyPodWideProposal,
 }));

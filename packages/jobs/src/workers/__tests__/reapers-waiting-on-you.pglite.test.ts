@@ -49,6 +49,10 @@ import {
   links,
   tools,
   waits,
+  users,
+  workspaces,
+  workspaceMembers,
+  podMembers,
 } from "@synap/database/schema";
 import { db, setSessionStatus } from "@synap/database";
 import {
@@ -173,6 +177,11 @@ beforeAll(async () => {
     sessionRunners,
     links,
     tools,
+    // The personal rule reads who people are and who is a pod admin.
+    users,
+    workspaces,
+    workspaceMembers,
+    podMembers,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   registerStoppedSessionStaler(async ({ sessionId }) => {

@@ -53,6 +53,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// Whose the request is, read as its filing door reads it: its person's. The
+// row lock above is the only database this test has.
+vi.mock("./request-account.js", () => ({
+  personWhoseAccountRequestUses: async () => "human-user-id",
+}));
+
 vi.mock(
   "../../routers/proposals/review-authority.js",
   async (importOriginal) => ({

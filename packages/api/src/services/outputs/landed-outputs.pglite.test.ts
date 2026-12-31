@@ -98,8 +98,10 @@ function ddlFor(table: PgTable): string {
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
-const ago = (mins: number) =>
-  new Date(Date.now() - mins * 60_000).toISOString();
+// One clock for the whole file: the rows are written at the start and read
+// seconds later, and a time is compared within 5 s.
+const NOW = Date.now();
+const ago = (mins: number) => new Date(NOW - mins * 60_000).toISOString();
 
 const W1 = randomUUID();
 const W2 = randomUUID();

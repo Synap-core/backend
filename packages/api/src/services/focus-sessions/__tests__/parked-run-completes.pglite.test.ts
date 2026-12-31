@@ -84,6 +84,9 @@ import {
   notificationPreferences,
   users,
   sessionRunners,
+  workspaces,
+  workspaceMembers,
+  podMembers,
 } from "@synap/database";
 import { completeFocusSession } from "../complete-session.js";
 
@@ -118,6 +121,10 @@ beforeAll(async () => {
     notifications,
     notificationPreferences,
     users,
+    // The personal rule reads who people are and who is a pod admin.
+    workspaces,
+    workspaceMembers,
+    podMembers,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   await h.client!.query(

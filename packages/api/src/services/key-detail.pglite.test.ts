@@ -52,9 +52,11 @@ import {
   apiKeys,
   focusSessions,
   grants,
+  podMembers,
   proposals,
   sessionRunners,
   users,
+  workspaceMembers,
   workspaces,
 } from "@synap/database/schema";
 import { readKeyDetail } from "./key-detail.js";
@@ -88,6 +90,9 @@ beforeAll(async () => {
     focusSessions,
     users,
     workspaces,
+    // The personal rule reads who people are and who is a pod admin.
+    workspaceMembers,
+    podMembers,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }

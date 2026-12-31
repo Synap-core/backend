@@ -560,17 +560,19 @@ export type PendingDuplicateProbe = Pick<
 
 /**
  * Who a PERSONAL request is between: the person whose it is and the person it
- * is filed for. Two of them are the same request only when both are the same.
- * `undefined` = not personal; `null` = personal, and nobody is recorded (it is
- * then the same as no other).
+ * is filed for (its filer when nobody else is named, as the rule reads it).
+ * Two of them are the same request only when both are the same. `undefined` =
+ * not personal; `null` = personal, and nobody is recorded (it is then the
+ * same as no other).
  */
 export function personOfRequest(
   row: PersonalRequestRow
 ): string | null | undefined {
   const owner = personalRequestOwner(row);
   if (owner === undefined) return undefined;
-  if (owner === null || !row.subjectUserId) return null;
-  return JSON.stringify([owner, row.subjectUserId]);
+  const filedFor = row.subjectUserId ?? row.createdBy;
+  if (owner === null || !filedFor) return null;
+  return JSON.stringify([owner, filedFor]);
 }
 
 /** The row the door will judge: whose account it uses is its own reading. */
