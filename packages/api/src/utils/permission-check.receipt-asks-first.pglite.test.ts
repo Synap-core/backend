@@ -1,8 +1,6 @@
 /**
  * The receipt an agent's write is filed under (`resolveAgentRunReceipt`, the
  * one mint the gate uses) asks first when the request it opens in asks first.
- * A receipt born open inside such a request was a session of its own with no
- * rule: a write named into it applied.
  *
  * Real: `resolveAgentRunReceipt` (so `receiptSessionInput` and the strictest
  * rule of the request), the real `resolveOrCreateAgentProposalSession` and

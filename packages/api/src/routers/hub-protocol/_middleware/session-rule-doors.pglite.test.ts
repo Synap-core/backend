@@ -6,8 +6,8 @@
  * agent service names the run's session on every Hub write (`X-Session-Id`);
  * the session middleware verifies it is the caller's own and makes it the
  * request's named session; each write door's gate reads the session's rule
- * from it. Before, only the doors whose body carried `sessionId` were held:
- * an update, a role's fields, a document edit and a relation applied at once.
+ * from it, so an update, a role's fields, a document edit and a relation are
+ * each held by it with no `sessionId` in the body.
  *
  * Driven through the REAL session middleware, the REAL Hub routes
  * (`PATCH /entities/:id`, `PATCH /facets/:facetId`,
