@@ -174,7 +174,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 71. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 72. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -233,6 +233,7 @@ Frame contract 71. Every op a frame may declare in `reads` and ask with `window.
 - `query.understand`: `query`
 - `palette.search`: `query`, `kinds`, `viewTypes`, `limit`
 - `palette.route`: `query`, `anchorKind`, `anchorId`
+- `sendLine.preview`: `targetKind`, `targetId`
 - `intelligence.commands`: `limit`
 - `ask.answer`: `query`, `limit`
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`
@@ -343,6 +344,8 @@ A failed read returns `{ error }`. Show it as a failure, never as an empty board
 #### Work reads (a view per type of work)
 
 A view per type of work (its state and plan, the work running now, what finished and what it showed, how the week went against the intent) reads ONE object by its id, the same read that object's own page makes. Each answers what this viewer may read; an object they cannot see is an error, never an empty answer. The id is a param; the space is not (the host still stamps it on the other reads).
+
+Every cell reads what a session is, where it stands and how much it waits on. Its words (its room's messages, a question's answer, a request) are for Synap's own renderers: elsewhere `room` and `gates` read `unavailable`, `userMustDecide` and `openRoomQuestions` give their `total` with no items, and a slot comes without its `answer`.
 
 | Operation            | Params                     | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

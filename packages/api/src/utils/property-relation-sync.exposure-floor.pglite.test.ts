@@ -44,6 +44,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { syncPropertyToRelations } from "./property-relation-sync.js";
 import { EXPOSURE_RELATION_TYPES } from "./project-scope.js";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const USER = randomUUID();
 const PROFILE = randomUUID();
@@ -51,22 +52,6 @@ const ENTITY = randomUUID();
 const TARGET = randomUUID();
 const CONTROL_TYPE = "related_to";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? type === "uuid"
-        ? " primary key default gen_random_uuid()"
-        : " primary key"
-      : "";
-    return `"${c.name}" ${type}${pk}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -80,7 +65,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   for (const type of TYPES) {
     const relDefId = randomUUID();

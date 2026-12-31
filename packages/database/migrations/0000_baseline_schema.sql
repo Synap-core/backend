@@ -2503,6 +2503,9 @@ ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "intent" text;
 -- 0368: how this verb's parameters are read from its intent's input (NULL =
 -- not offered to apps for the intent). A RE_APPROVAL field.
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "input_map" jsonb;
+-- 0610: what this verb offers for something typed (NULL = nothing). Not a
+-- RE_APPROVAL field.
+ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "offer" jsonb;
 -- 0330: the URL patterns a READER verb declares (`urls` in the catalog; grammar
 -- in `@synap-core/types/url-read`). NULL = not a reader. A RE_APPROVAL field.
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "url_patterns" text[];

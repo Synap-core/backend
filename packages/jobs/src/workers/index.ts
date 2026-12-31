@@ -1373,7 +1373,7 @@ export async function registerAllWorkers(): Promise<void> {
   );
   logger.info("Registered worker: session-recap");
 
-  // Needs-you projection (on-demand): one job per fact that changes a row.
+  // Needs-you projection (on-demand): one job per session or person to redo.
   // One job at a time, so two facts of one session never recompute at once.
   await boss.work(NEEDS_YOU_PROJECTION_QUEUE, async ([job]: any[]) =>
     handleNeedsYouProjection(job)

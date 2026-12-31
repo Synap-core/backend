@@ -106,6 +106,7 @@ import { artifactsRouter } from "./routers/artifacts.js";
 import { projectsRouter } from "./routers/projects.js";
 import { outputsRouter } from "./routers/outputs.js";
 import { tracksRouter } from "./routers/tracks.js";
+import { sendLineRouter } from "./routers/send-line.js";
 import { lifecycleRouter } from "./routers/lifecycle.js";
 import { flowRouter } from "./routers/flow.js";
 import { workersRouter } from "./routers/workers.js";
@@ -270,6 +271,7 @@ export const coreRouter = router({
   projects: projectsRouter,
   outputs: outputsRouter,
   tracks: tracksRouter,
+  sendLine: sendLineRouter,
   lifecycle: lifecycleRouter,
   flow: flowRouter,
   workers: workersRouter,

@@ -52,6 +52,7 @@ import {
   postToFrame,
   FRAME_NAVIGATE_TYPE,
   FRAME_SURFACE_OPEN_TYPE,
+  cellMaySendPersonOp,
   type CellBridgeTarget,
   type CommandBarContext,
   type CommandBarDictatedReason,
@@ -316,6 +317,11 @@ export function CommandBarFrame({
     [source, ready, refusal]
   );
   const live = srcDoc !== "" && status !== "failed";
+  // The bar speaks for the person with ONE op (`send_line`, frame contract 72),
+  // and only when its INSTALLED row declares it, which only a renderer bundle
+  // from Synap may store. A local pack's cell never does: its code is not the
+  // pod's verified bundle. No other person-gesture op is ever allowed here.
+  const maySend = !query.local && cellMaySendPersonOp(query.data, "send_line");
   const lensKey = context.workspaceId ?? "";
   const projectKey = context.projectId ?? "";
 
@@ -362,6 +368,7 @@ export function CommandBarFrame({
       // The bar may search pod-wide ("Elsewhere in your pod", frame contract
       // 39): only this host honours the frame's ask; the pod checks the cell.
       podLens: true,
+      ...(maySend ? { acts: ["send_line"] as const } : {}),
       ...(localHost.readSurface ? { readSurface: localHost.readSurface } : {}),
       ...(localHost.readOnly ? { readOnly: true } : {}),
       theme: () => themeRef.current,
@@ -421,7 +428,7 @@ export function CommandBarFrame({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [live, client, cellKey, lensKey, projectKey, localHost]);
+  }, [live, client, cellKey, lensKey, projectKey, localHost, maySend]);
 
   // A cell that never says it is ready failed: the host's own bar opens.
   useEffect(() => {

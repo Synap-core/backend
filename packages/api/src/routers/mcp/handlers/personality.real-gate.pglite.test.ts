@@ -126,6 +126,7 @@ import {
   applyPersonalityUpsert,
   resolveTurnPersonality,
 } from "../../../services/personalities/personalities.js";
+import { PERSONALITY_CONTEXT_KINDS } from "@synap/database/schema";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = resolve(HERE, "../../../../../database/migrations");
@@ -362,6 +363,72 @@ describe("an agent proposes a personality; a person always decides (689e87e9)", 
     });
     expect((await proposalRow(row.id)).status).toBe("approved");
     expect(await wears("critic-plus")).toBe(true);
+  });
+
+  it("approving again after the mark failed settles it: no refusal, no second write", async () => {
+    // The row is written, the proposal still reads pending.
+    const unmark = (id: unknown) =>
+      q(`update proposals set status = 'pending' where id = $1`, [id]);
+    const stamp = async () =>
+      (
+        await q(
+          `select id, updated_at from personalities where slug = 'retried'`
+        )
+      ).rows;
+    for (const [tool, args, type] of [
+      [
+        "synap_create_personality",
+        { slug: "retried", name: "Retried", instructions: "v1" },
+        "create",
+      ],
+      [
+        "synap_update_personality",
+        { slug: "retried", instructions: "v2" },
+        "update",
+      ],
+    ] as const) {
+      const row = await expectPending(await call(tool, args), type);
+      await approve(row, OWNER);
+      const written = await stamp();
+      await unmark(row.id);
+      await approve(row, OWNER);
+      expect((await proposalRow(row.id)).status).toBe("approved");
+      expect(await stamp()).toEqual(written);
+    }
+  });
+
+  it("a taken slug and an edit that changes nothing are CONFLICT, whatever the context's key order", async () => {
+    await applyPersonalityUpsert(
+      {
+        slug: "with-context",
+        name: "With context",
+        instructions: "x",
+        skills: [],
+        contextRefs: [{ kind: PERSONALITY_CONTEXT_KINDS[0], id: randomUUID() }],
+        toolEmphasis: [],
+        modelTier: null,
+        scope: "person",
+        ownerUserId: OWNER,
+      },
+      OWNER
+    );
+    expect(
+      await call("synap_update_personality", {
+        slug: "with-context",
+        instructions: "x",
+      })
+    ).toMatchObject({
+      status: "refused",
+      code: "CONFLICT",
+      error: expect.stringContaining("changes nothing"),
+    });
+    expect(
+      await call("synap_create_personality", {
+        slug: "with-context",
+        name: "Again",
+        instructions: "y",
+      })
+    ).toMatchObject({ status: "refused", code: "CONFLICT" });
   });
 
   it("an edit is read whole, with what it was; a stale edit is refused and nothing is written", async () => {

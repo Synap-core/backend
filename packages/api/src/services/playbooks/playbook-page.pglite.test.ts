@@ -64,6 +64,10 @@ vi.mock("../../middleware/audit-log.js", async () => {
   const { t } = await import("../../init-trpc.js");
   return { auditLogMiddleware: t.middleware(({ next }) => next()) };
 });
+// No catalog here: the preview reads the filed body.
+vi.mock("../capabilities/resolve-workspace-template.js", () => ({
+  resolveWorkspaceTemplate: async () => null,
+}));
 
 import {
   allSchemaTables,
@@ -72,6 +76,7 @@ import {
 import { PackageApplySchema } from "../../routers/hub-protocol/rest/packages.js";
 import { findHomePlaybook } from "../focus-sessions/import-run-made.js";
 import { applyPackagePostWorkspace } from "../package-apply-post-workspace.js";
+import { previewSpaceTemplateUpdate } from "../package-updates/space-update-preview.js";
 import { replaceDetailCellLook } from "../surfaces/attach.js";
 import { workspaceToPackageDefinition } from "../workspace-to-package-definition.js";
 import { applyPlaybookPages } from "./playbook-page.js";
@@ -122,6 +127,9 @@ const V2 = {
   cells: [cell("start"), cell("second")],
 };
 
+/** A later version of V1, without the page. */
+const DROPPED = { ...V1, playbooks: [{ ...START, page: undefined }] };
+
 async function playbookIn(ws: string): Promise<string> {
   const rows = await q<{ id: string }>(
     `select id from playbooks where workspace_id = $1`,
@@ -142,6 +150,15 @@ async function pagesOf(playbookId: string): Promise<string[]> {
     )
   ).map((r) => r.cell_type);
 }
+
+/** The page the template is on record for having given. */
+const given = async (playbookId: string) =>
+  (
+    await q<{ page: string | null }>(
+      `select metadata #>> '{marketSource,page}' as page from playbooks where id = $1`,
+      [playbookId]
+    )
+  )[0]!.page;
 
 const attachedIds = (playbookId: string) =>
   q<{ to_id: string }>(
@@ -258,6 +275,46 @@ describe("a playbook's page travels", () => {
     expect(await pagesOf(id)).toEqual([]);
   });
 
+  it("a version that drops the page takes it back, the preview says so, and a later one brings it again", async () => {
+    const ws = await newSpace();
+    await install(ws, V1);
+    const id = await playbookIn(ws);
+    const { changes, unread } = await previewSpaceTemplateUpdate({
+      userId: PERSON,
+      workspaceId: ws,
+      slug: SLUG,
+      installedVersion: "1",
+      targetVersion: "2",
+      body: DROPPED,
+    });
+    expect(unread).toBeUndefined();
+    expect(changes!.playbooksUpdated).toEqual([
+      { name: START.name, fields: ["page"] },
+    ]);
+    expect((await install(ws, DROPPED)).playbookPages).toEqual([
+      { name: START.name, status: "taken-back" },
+    ]);
+    expect(await pagesOf(id)).toEqual([]);
+    expect(await given(id)).toBeNull();
+    expect(await install(ws, DROPPED)).not.toHaveProperty("playbookPages");
+    expect((await install(ws, V1)).playbookPages).toEqual([
+      { name: START.name, status: "set" },
+    ]);
+    expect(await pagesOf(id)).toEqual([`cell:${SLUG}:start`]);
+  });
+
+  it("a version that drops the page leaves the one a person chose, and forgets what it gave", async () => {
+    const ws = await newSpace();
+    await install(ws, V1);
+    const id = await playbookIn(ws);
+    await choose(ws, id, "theirs");
+    expect((await install(ws, DROPPED)).playbookPages).toEqual([
+      { name: START.name, status: "kept" },
+    ]);
+    expect(await pagesOf(id)).toEqual(["theirs"]);
+    expect(await given(id)).toBeNull();
+  });
+
   it("a playbook of theirs with the template's name: no second one, and no page on it", async () => {
     const ws = await newSpace();
     const id = randomUUID();
@@ -274,10 +331,9 @@ describe("a playbook's page travels", () => {
   it("an agent's own body attaches no page: a person's yes brings it", async () => {
     const ws = await newSpace();
     // The cell is installed and nothing is attached yet: only who asks decides.
-    const { page, ...noPage } = START;
-    await install(ws, { ...V1, playbooks: [noPage] });
+    await install(ws, DROPPED);
     const id = await playbookIn(ws);
-    const pages = (agentUserId?: string) =>
+    const pages = (page: string | undefined, agentUserId?: string) =>
       applyPlaybookPages({
         playbooks: [{ name: START.name, page, id }],
         packageSlug: SLUG,
@@ -285,11 +341,18 @@ describe("a playbook's page travels", () => {
         userId: PERSON,
         agentUserId,
       });
-    expect(await pages(randomUUID())).toEqual([
+    expect(await pages(START.page, randomUUID())).toEqual([
       expect.objectContaining({ status: "left" }),
     ]);
     expect(await pagesOf(id)).toEqual([]);
-    expect(await pages()).toEqual([{ name: START.name, status: "set" }]);
+    expect(await pages(START.page)).toEqual([
+      { name: START.name, status: "set" },
+    ]);
+    expect(await pagesOf(id)).toEqual([`cell:${SLUG}:start`]);
+    // Nor does it take one back.
+    expect(await pages(undefined, randomUUID())).toEqual([
+      expect.objectContaining({ status: "left" }),
+    ]);
     expect(await pagesOf(id)).toEqual([`cell:${SLUG}:start`]);
   });
 

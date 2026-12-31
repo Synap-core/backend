@@ -45,7 +45,8 @@ export interface SweepResult {
 /** true / false, or null when the check could not run. */
 type Verdict = boolean | null;
 
-async function stillAuthenticated(
+/** Is the socket's credential still the principal it was admitted as? */
+export async function stillAuthenticated(
   auth: Record<string, unknown>,
   principal: RealtimePrincipal
 ): Promise<Verdict> {
@@ -120,32 +121,43 @@ export async function sweepPresenceSocket(
   return { disconnected: false, left };
 }
 
-/** Start the periodic re-check of `sockets()`; returns its stop. */
-export function startPresenceSweep(
-  sockets: () => Iterable<SweptSocket>,
-  intervalMs: number = PRESENCE_SWEEP_INTERVAL_MS
+/**
+ * Run `sweep` every `intervalMs`, never two at once; returns its stop. Shared
+ * with the `/yjs` sweep (`yjs-sweep.ts`).
+ */
+export function startSweepLoop(
+  sweep: () => Promise<void>,
+  intervalMs: number
 ): () => void {
   let running = false;
   const timer = setInterval(() => {
     if (running) return; // a slow sweep never overlaps the next one
     running = true;
-    void (async () => {
-      for (const socket of [...sockets()]) {
-        try {
-          const r = await sweepPresenceSocket(socket);
-          if (r.disconnected || r.left.length > 0) {
-            console.log(
-              `[Presence] sweep ${socket.id}: ${r.disconnected ? "disconnected" : `left ${r.left.join(", ")}`}`
-            );
-          }
-        } catch (err) {
-          console.error(`[Presence] sweep of ${socket.id} failed:`, err);
-        }
-      }
-    })().finally(() => {
+    void sweep().finally(() => {
       running = false;
     });
   }, intervalMs);
   timer.unref?.();
   return () => clearInterval(timer);
+}
+
+/** Start the periodic re-check of `sockets()`; returns its stop. */
+export function startPresenceSweep(
+  sockets: () => Iterable<SweptSocket>,
+  intervalMs: number = PRESENCE_SWEEP_INTERVAL_MS
+): () => void {
+  return startSweepLoop(async () => {
+    for (const socket of [...sockets()]) {
+      try {
+        const r = await sweepPresenceSocket(socket);
+        if (r.disconnected || r.left.length > 0) {
+          console.log(
+            `[Presence] sweep ${socket.id}: ${r.disconnected ? "disconnected" : `left ${r.left.join(", ")}`}`
+          );
+        }
+      } catch (err) {
+        console.error(`[Presence] sweep of ${socket.id} failed:`, err);
+      }
+    }
+  }, intervalMs);
 }

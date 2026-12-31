@@ -210,7 +210,7 @@ function runVault(
 }
 
 const UNIPILE = {
-  baseUrl: "https://api1.unipile.com:13111/api/v1",
+  baseUrl: "https://api1.files.example.com:13111/api/v1",
   auth: { in: "header", name: "X-API-KEY", prefix: "" },
 };
 const headersOf = (c: FetchCall) => c.init.headers as Record<string, string>;
@@ -235,7 +235,7 @@ describe("vault:// with a multipart file body", () => {
     expect(r).toMatchObject({ success: true, status: 200 });
     expect(calls).toHaveLength(1);
     const c = calls[0]!;
-    expect(c.url).toBe("https://api1.unipile.com:13111/api/v1/posts");
+    expect(c.url).toBe("https://api1.files.example.com:13111/api/v1/posts");
     const ct = headersOf(c)["Content-Type"]!;
     const boundary = /^multipart\/form-data; boundary=(.+)$/.exec(ct)?.[1];
     expect(boundary).toMatch(/^----SynapFormBoundary[0-9a-f]{32}$/);
@@ -254,7 +254,7 @@ describe("vault:// with a multipart file body", () => {
     ).toBe("function");
     expect(h.door).toEqual([
       {
-        url: "https://api1.unipile.com:13111/api/v1/posts",
+        url: "https://api1.files.example.com:13111/api/v1/posts",
         maxRedirects: 0,
         deps: { allowedPorts: "any" },
       },
