@@ -137,10 +137,15 @@ const COPY = randomUUID();
 const CLERK_AGENT = randomUUID();
 const GUIDE = randomUUID();
 const GUIDE_AGENT = randomUUID();
+const ASKER = randomUUID(); // space editor, a role that asks first on Site C
+const ASKER_AGENT = randomUUID();
+const HELPER = randomUUID(); // space editor, the default Member role on Site C
+const HELPER_AGENT = randomUUID();
 const SEATED = randomUUID(); // space editor, project viewer: a plain seat on Site A, one pointing to the Viewer row on Site B
 const SPACE = randomUUID();
 const PROJECT = randomUUID();
 const QUIET_PROJECT = randomUUID();
+const ASKING_PROJECT = randomUUID();
 const OTHER_SPACE = randomUUID();
 const KIND_IDS: Record<string, string> = {};
 
@@ -290,6 +295,8 @@ beforeAll(async () => {
     [CLERK, "clerk@x.test"],
     [COPY, "copy@x.test"],
     [GUIDE, "guide@x.test"],
+    [ASKER, "asker@x.test"],
+    [HELPER, "helper@x.test"],
     [SEATED, "seated@x.test"],
   ] as const)
     await q(
@@ -301,6 +308,8 @@ beforeAll(async () => {
     [OFFICE_AGENT, OFFICE],
     [CLERK_AGENT, CLERK],
     [GUIDE_AGENT, GUIDE],
+    [ASKER_AGENT, ASKER],
+    [HELPER_AGENT, HELPER],
   ] as const)
     await q(
       `insert into users (id, email, user_type, created_by_user_id, agent_type)
@@ -390,6 +399,33 @@ beforeAll(async () => {
      values ($1, $2, 'viewer', null),
             ($3, $2, 'viewer', (select id from grant_roles where system_key = 'viewer'))`,
     [PROJECT, SEATED, QUIET_PROJECT]
+  );
+  const { rows: asks } = await q<{ id: string }>(
+    `insert into grant_roles (name, permissions, for_people, base, acts, came_from)
+     values ('Asks here', ARRAY['entity.*.read','entity.*.create','entity.*.update']::text[],
+             true, 'editor', '{"record.change":"asks_first"}'::jsonb, 'person') returning id`
+  );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site C')`,
+    [ASKING_PROJECT, OWNER, SPACE]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+    [SPACE, ASKER]
+  );
+  await q(
+    `insert into project_members (project_id, user_id, role, team_role_id) values ($1, $2, 'editor', $3)`,
+    [ASKING_PROJECT, ASKER, asks[0]!.id]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+    [SPACE, HELPER]
+  );
+  // The default Member row, as a project's seat holds it.
+  await q(
+    `insert into project_members (project_id, user_id, role, team_role_id)
+     values ($1, $2, 'viewer', (select id from grant_roles where system_key = 'member'))`,
+    [ASKING_PROJECT, HELPER]
   );
   // A role given at the pod: a member of no space.
   await q(
@@ -679,15 +715,48 @@ describe("where a write lands decides: a role on a project only limits further",
             ...(projectId ? { projectId } : {}),
           });
         expect(await at(QUIET_PROJECT), action).toEqual(never);
-        expect(await at(PROJECT), action).toEqual(
-          until === "views" ? never : granted
+        expect(await at(PROJECT), action).toMatchObject(
+          until === "views"
+            ? never
+            : until === "as_before"
+              ? granted
+              : // A Member there: the change is filed.
+                { granted: false, proposalId: expect.any(String) }
         );
         expect(await at(), action).toEqual(granted);
       }
-      expect(await filed()).toBe(0);
+      expect(await filed()).toBe(until === "members" ? 2 : 0);
     }));
 
-  it("nor a role on its record, nor the document of its record", async () => {
+  it.each([
+    ["a role somebody made", ASKER, ASKER_AGENT],
+    ["the default Member role", HELPER, HELPER_AGENT],
+  ])(
+    "%s on a project asks first for a change there, though the space's goes ahead: filed, neither done nor refused",
+    async (_role, person, ai) => {
+      let expected = 0;
+      for (const agent of [undefined, ai])
+        for (const action of ["create", "update"] as const) {
+          expect(
+            await gate({
+              person,
+              agent,
+              action,
+              kind: "deal",
+              projectId: ASKING_PROJECT,
+            }),
+            `${action} ${agent ? "by the AI" : "by the person"}`
+          ).toMatchObject({ granted: false, proposalId: expect.any(String) });
+          expect(await filed()).toBe(++expected);
+        }
+      // Elsewhere in the space it is done.
+      expect(await gate({ person, action: "update", kind: "deal" })).toEqual({
+        granted: true,
+      });
+    }
+  );
+
+  it("a role that never changes things there: nor a role on its record, nor the document of its record", async () => {
     const record = await seed("deal");
     const elsewhere = await seed("deal");
     await fileIn(record, QUIET_PROJECT);

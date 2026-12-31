@@ -11,13 +11,54 @@ import {
   teamRoleAllows,
 } from "@synap/database";
 import { users, workspaceMembers, workspaces } from "@synap/database/schema";
+import { readersOf } from "@synap/database/channel-visibility";
 import { requiredPermissionFor } from "@synap/governance-policy";
+import type { RoleWriteTold } from "../../utils/team-role-write-check.js";
 import { podAdminRolesOf } from "../../utils/workspace-role.js";
 import { approvalPolicyOf, approverSeatRoles } from "./who-may-approve.js";
 import { ACT_OF_PERMISSION } from "@synap-core/types/grants";
 
 /** The acts on a record: approving one replays its door as the approver. */
 const RECORD_TARGETS = ["entity", "facet", "relation"];
+/**
+ * What a person says yes to ALONE, whatever their role in the space answers for
+ * changing things: what is their own (their sessions, their AI, their accounts
+ * and secrets), a question put to them, a run of something that already exists,
+ * and what has a rule of its own (the pod's governance and settings). Anything
+ * else a request writes in a shared space is the space's: where their role asks
+ * first, somebody else says yes. A kind nobody listed here therefore asks.
+ */
+const OWN_TO_DECIDE: ReadonlySet<string> = new Set([
+  "agent",
+  "agent_user",
+  "apiKey",
+  "app",
+  "command",
+  "connection",
+  "focus_session",
+  "governance",
+  "message",
+  "messaging",
+  "observation",
+  "personality",
+  "pod_hygiene",
+  "proactive",
+  "secret",
+  "settings",
+  "trusted_issuer",
+  "vault",
+]);
+/** ...and these, of any kind: a run, an answer, the person's own accounts. */
+const RUNS_OR_ANSWERS: ReadonlySet<string> = new Set([
+  "add_credential",
+  "capability.run",
+  "delete_credential",
+  "execute",
+  "playbook.stage_gate",
+  "provider.action",
+  "run",
+  "update_credential",
+]);
 /** These two replay no door: their executors ask their own rule. */
 const OWN_RULE = ["merge", "purge"];
 
@@ -114,6 +155,73 @@ async function othersWhoDecide(
 }
 
 /**
+ * Is a yes of `userId` to this request, which they or their AI asked for, only
+ * their own opinion? In a space they share, where their role asks first for
+ * changing things and they could not do this directly.
+ */
+async function needsSomebodyElse(
+  proposal: AskedAct,
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  if (
+    OWN_TO_DECIDE.has(proposal.targetType) ||
+    RUNS_OR_ANSWERS.has(proposal.proposalType ?? "")
+  )
+    return false;
+  if (!(await askedBy(proposal, userId))) return false;
+  const own = await teamRoleAllows({
+    db,
+    userId,
+    workspaceId,
+    act: "record.change",
+  });
+  // With no seat in the space, the review ladder alone said they may.
+  if (own.allowed || !own.role) return false;
+  // Alone in the space, there is nobody else to ask.
+  const others = (await readersOf(db, { space: workspaceId })).filter(
+    (id) => id !== userId
+  );
+  if (others.length === 0) return false;
+  // A document they may edit directly, through a project, is theirs to edit.
+  if (
+    proposal.targetType === "document" &&
+    proposal.proposalType !== "create"
+  ) {
+    const { resolveDocumentRoomAccess } =
+      await import("../../utils/document-edit-access.js");
+    if ((await resolveDocumentRoomAccess(userId, proposal.targetId)) === "edit")
+      return false;
+  }
+  return true;
+}
+
+/** The refusal of a yes that is not enough: what stays open, and for whom. */
+async function staysOpen(
+  proposal: AskedAct,
+  workspaceId: string,
+  userId: string,
+  isMember: boolean
+): Promise<TRPCError> {
+  // People are named to a member of the space only: whoever asked may have
+  // left it since.
+  const others = isMember
+    ? await othersWhoDecide({ ...proposal, workspaceId }, userId)
+    : null;
+  const nothing = "Nothing was changed: the request stays open";
+  return new TRPCError({
+    code: "FORBIDDEN",
+    message: !isMember
+      ? `${nothing} for somebody who may decide it.`
+      : `You asked for this yourself, and your role here does not let you do it alone. ${
+          others
+            ? `${nothing} for ${others} to decide.`
+            : `${nothing}, but nobody else can decide it as it stands. Somebody whose role allows it can do it directly.`
+        }`,
+  });
+}
+
+/**
  * Run an approved act. Whoever may decide a request and did not ask for it
  * consents by saying yes: the act runs without being asked for a second time,
  * for exactly what was approved (its kind, its record, its space).
@@ -128,15 +236,15 @@ export async function runApprovedAct<T>(
   run: () => Promise<T>
 ): Promise<T> {
   const action = proposal.proposalType;
-  if (
-    !action ||
-    !proposal.workspaceId ||
-    !RECORD_TARGETS.includes(proposal.targetType) ||
-    OWN_RULE.includes(action)
-  )
+  if (!action || !proposal.workspaceId || OWN_RULE.includes(action))
     return run();
+  if (!RECORD_TARGETS.includes(proposal.targetType)) {
+    if (await needsSomebodyElse(proposal, proposal.workspaceId, userId))
+      throw await staysOpen(proposal, proposal.workspaceId, userId, true);
+    return run();
+  }
 
-  const own = await teamRoleAllows({
+  let own = await teamRoleAllows({
     db,
     userId,
     workspaceId: proposal.workspaceId,
@@ -145,6 +253,29 @@ export async function runApprovedAct<T>(
       requiredPermissionFor(action === "update_pack" ? "update" : action)
     ],
   });
+  // Their role on the record's project may ask first where the space's goes
+  // ahead: the stricter answer holds, as at the gate.
+  if (own.allowed && (await askedBy(proposal, userId))) {
+    const { teamRoleWriteDenial } =
+      await import("../../utils/team-role-write-check.js");
+    const inner = (proposal.data as { data?: unknown } | null)?.data;
+    const told: RoleWriteTold = {};
+    await teamRoleWriteDenial(
+      userId,
+      {
+        subjectType: proposal.targetType,
+        action,
+        workspaceId: proposal.workspaceId,
+        data: {
+          id: proposal.targetId,
+          ...(inner && typeof inner === "object" ? inner : {}),
+        },
+      },
+      undefined,
+      told
+    );
+    if (told.asksFirst) own = { ...own, allowed: false };
+  }
   // The record's owner decides by their own right, with no seat in the
   // request's space: the act replays outside it (`approverSeat`), and the door
   // that applies it asks what they may do themselves.
@@ -153,25 +284,7 @@ export async function runApprovedAct<T>(
     if (await decidesAsRecordOwner(proposal, userId)) return run();
   }
   if (!own.allowed && (await askedBy(proposal, userId))) {
-    // People are named to a member of the space only: whoever asked may have
-    // left it since.
-    const others = own.role
-      ? await othersWhoDecide(
-          { ...proposal, workspaceId: proposal.workspaceId },
-          userId
-        )
-      : null;
-    const nothing = "Nothing was changed: the request stays open";
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: !own.role
-        ? `${nothing} for somebody who may decide it.`
-        : `You asked for this yourself, and your role here does not let you do it alone. ${
-            others
-              ? `${nothing} for ${others} to decide.`
-              : `${nothing}, but nobody else can decide it as it stands. Somebody whose role allows it can do it directly.`
-          }`,
-    });
+    throw await staysOpen(proposal, proposal.workspaceId, userId, !!own.role);
   }
 
   const inner = (proposal.data as { data?: { id?: unknown } } | null)?.data;

@@ -120,6 +120,10 @@ import {
   assertMayGiveProjectSeat,
   ROLE_WIDER_THAN_GIVER,
 } from "../services/team-roles.js";
+import {
+  assertInviteStillGives,
+  INVITE_ROLE_NOT_GIVEN,
+} from "../services/invite-team-role.js";
 import { createFocusSession } from "../services/focus-sessions/create-session.js";
 import {
   checkPermissionOrPropose,
@@ -390,6 +394,36 @@ describe("a seat says whether its role was chosen", () => {
       false
     );
     expect(isUnchosenViewer({ role: "editor", teamRoleId: null })).toBe(false);
+  });
+
+  it("an open viewer invite from before is measured as what its seat will do", async () => {
+    const from = (invitedBy: string) =>
+      assertInviteStillGives({
+        type: "workspace",
+        role: "viewer",
+        teamRoleId: null,
+        workspaceId: SPACE,
+        invitedBy,
+      });
+    const was = UNCHOSEN_VIEWERS.until;
+    try {
+      // Its seat posts and comments: more than a Viewer may give.
+      UNCHOSEN_VIEWERS.until = "as_before";
+      await expect(from(CHOSEN)).rejects.toMatchObject({
+        cause: { reasonCode: INVITE_ROLE_NOT_GIVEN },
+      });
+      await expect(from(MAKER)).resolves.toBeUndefined();
+      // Its seat only views.
+      UNCHOSEN_VIEWERS.until = "views";
+      await expect(from(CHOSEN)).resolves.toBeUndefined();
+      // Its seat is a Member's.
+      UNCHOSEN_VIEWERS.until = "members";
+      await expect(from(CHOSEN)).rejects.toMatchObject({
+        cause: { reasonCode: INVITE_ROLE_NOT_GIVEN },
+      });
+    } finally {
+      UNCHOSEN_VIEWERS.until = was;
+    }
   });
 
   it("the one line, through its three answers, in a space and on a project", async () => {

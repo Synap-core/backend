@@ -20,7 +20,9 @@
  */
 import {
   db,
+  defaultKeyOfSeat,
   GrantRoleRepository,
+  isUnchosenViewer,
   TeamRoleRefusal,
   type TeamRoleSeat,
 } from "@synap/database";
@@ -119,8 +121,13 @@ async function giftOf(invite: InviteGift, conn: RoleTx) {
   if (!at) return null;
   const role = await inviteTeamRoleOf(invite, conn);
   if (!role && !invite.teamRoleId) {
-    await defaultRow(systemKeyOfSeatRole(invite.role, at.kind), conn);
-    return { at, role: { seatRole: invite.role } };
+    // A viewer's seat it makes is one nobody chose: measured as what such a seat
+    // does today (`UNCHOSEN_VIEWERS`), not as the Viewer row.
+    const gives = isUnchosenViewer(invite)
+      ? defaultKeyOfSeat({ kind: "space", role: invite.role, teamRoleId: null })
+      : null;
+    await defaultRow(gives ?? systemKeyOfSeatRole(invite.role, at.kind), conn);
+    return { at, role: { seatRole: gives ?? invite.role } };
   }
   // Its `role` alone would be the default row: more than what was given.
   if (!role)
