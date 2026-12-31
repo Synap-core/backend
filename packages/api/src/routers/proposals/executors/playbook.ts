@@ -197,6 +197,7 @@ export function registerPlaybookExecutors(): void {
         workspaceId,
         workspaceRole: ownerMembership.role,
         approvedAuthorAgentUserId: owner.agentUserId,
+        rulesOwnerUserId: (await approvedRequestOf(proposal, userId)).personId,
       } as unknown as Context);
       const createArgs = {
         ...(isLikelyUUID(proposal.targetId)
@@ -358,8 +359,8 @@ export function registerPlaybookExecutors(): void {
         userId,
         workspaceId,
         workspaceRole: membership.role,
-        // The rules this edit makes are the request's person's. One that records
-        // nobody (a scanner's) keeps the approver.
+        // The rules this edit makes are the request's person's. With nobody
+        // recorded, an edit that touches a rule is refused by the door.
         rulesOwnerUserId: (await approvedRequestOf(proposal, userId)).personId,
       } as unknown as Context);
 

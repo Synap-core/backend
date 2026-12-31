@@ -1488,7 +1488,7 @@ async function applyProposalApprovalInner(
           ...buildRuleLoopCallers({
             database: db,
             userId,
-            ownerUserId: proposal.subjectUserId,
+            ownerUserId: (await approvedRequestOf(proposal, userId)).personId,
             workspaceId: compositeCtx.workspaceId,
             auditSource: "rule_loop_approval",
             // The proposal's author (the actor `compositeCtx` already

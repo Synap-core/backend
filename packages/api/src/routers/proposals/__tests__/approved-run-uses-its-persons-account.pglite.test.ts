@@ -151,9 +151,12 @@ vi.mock("../../../services/capabilities/gate-capability-execution.js", () => ({
 vi.mock("../../playbooks.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   playbooksRouter: {
-    createCaller: (ctx: { userId: string; rulesOwnerUserId?: string }) => ({
+    createCaller: (ctx: {
+      userId: string;
+      rulesOwnerUserId?: string | null;
+    }) => ({
       update: async () => {
-        h.started.push(ctx.rulesOwnerUserId ?? ctx.userId);
+        h.started.push(String(ctx.rulesOwnerUserId));
         return { status: "updated" };
       },
       run: async () => {
@@ -1122,6 +1125,96 @@ describe("what an approval starts is its person's", () => {
       null
     );
     expect(await approve(nobodys, BEN)).toMatch(/does not say whose it is/);
+  });
+
+  const NOBODYS = /does not say whose it is/;
+
+  it("a rule or an automation is not made for nobody", async () => {
+    const rule = await start(
+      "rule",
+      "create",
+      { intent: "Nobody's rule", scope, sentence: SENTENCE },
+      null
+    );
+    expect(await approve(rule, BEN)).toMatch(NOBODYS);
+    const automation = await ask(
+      "create",
+      {
+        data: {
+          name: "Nobody's",
+          triggerType: "manual",
+          flowDefinition: { nodes: [], edges: [] },
+        },
+      },
+      null,
+      { target: "automation" }
+    );
+    expect(await approve(automation, BEN)).toMatch(NOBODYS);
+    const { ruleCaller } = buildRuleLoopCallers({
+      database: db,
+      userId: BEN,
+      ownerUserId: null,
+      workspaceId: SPACE,
+      auditSource: "test",
+      skillAuthor: { agentUserId: null, personApproved: true },
+    } as Parameters<typeof buildRuleLoopCallers>[0]);
+    await expect(
+      ruleCaller.create({
+        op: "create_rule",
+        intent: "Nobody's rule",
+        scope,
+        automationIds: [],
+      } as never)
+    ).rejects.toThrow(NOBODYS);
+    expect(await q(`select 1 from skills where body='Nobody''s rule'`)).toEqual(
+      []
+    );
+    expect(await q(`select 1 from automations where name='Nobody''s'`)).toEqual(
+      []
+    );
+  });
+
+  it("a playbook edited for nobody: its text changes, its rules do not", async () => {
+    const edit = await start(
+      "playbook",
+      "update",
+      { id: PLAYBOOK, description: "Words" },
+      null
+    );
+    await approve(edit, BEN);
+    expect(h.started).toEqual(["null"]);
+
+    // The door itself.
+    const { playbooksRouter } =
+      await vi.importActual<typeof import("../../playbooks.js")>(
+        "../../playbooks.js"
+      );
+    const door = playbooksRouter.createCaller({
+      db,
+      authenticated: true,
+      userId: BEN,
+      workspaceId: SPACE,
+      workspaceRole: "owner",
+      rulesOwnerUserId: null,
+    } as never);
+    const id = randomUUID();
+    await q(
+      `insert into playbooks (id, name, created_by, workspace_id, status, goal_template) values ($1,'Weekly look',$2,$3,'active','Look')`,
+      [id, BEN, SPACE]
+    );
+    await door.update({ id, description: "Words" });
+    await expect(
+      door.update({
+        id,
+        activators: [{ on: "schedule", cron: "0 9 * * *", mode: "propose" }],
+      } as never)
+    ).rejects.toThrow(NOBODYS);
+    expect(
+      await q(
+        `select description, subject_profile from playbooks where id=$1`,
+        [id]
+      )
+    ).toEqual([{ description: "Words", subject_profile: null }]);
   });
 });
 
