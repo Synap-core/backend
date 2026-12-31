@@ -208,6 +208,87 @@ export async function readableObjectIds(
 }
 
 /**
+ * The objects of `type` EVERYBODY reads who reads what a run writes, as SQL
+ * over `objectId`: by the registered floor of `type`, the one
+ * {@link readableObjectIds} asks, for each of them. What an automation run
+ * in a space reads is what everybody in that space may read (the record
+ * twin of {@link channelsEverybodyReads}, founder decision eff3f76e).
+ *
+ * Everybody is {@link readersOf}. `knownReader`, whose own floor the caller
+ * already applies, is not asked again. Undefined: nobody else, nothing to
+ * narrow. No floor registered in this process THROWS: an unread rule is
+ * never an empty answer.
+ */
+export async function everybodyReadsWhere(
+  database: SelectDb,
+  type: ObjectRoomType,
+  objectId: AnyColumn,
+  where: { readers: { space: string } | "pod"; knownReader: string | null }
+): Promise<SQL | undefined> {
+  const others = (await readersOf(database, where.readers)).filter(
+    (id) => id !== where.knownReader
+  );
+  return others.length === 0
+    ? undefined
+    : everybodyReadsClause(type, objectId, others);
+}
+
+/**
+ * WHO reads what a run writes: in a space, its people ({@link peopleReadingSpace}); on
+ * the pod, the pod's members (`wholePodReaderWhere`). Agents are not counted,
+ * each reads as its person.
+ */
+export async function readersOf(
+  database: SelectDb,
+  readers: { space: string } | "pod"
+): Promise<string[]> {
+  if (readers !== "pod") return peopleReadingSpace(database, readers.space);
+  const rows = await database
+    .select({ id: users.id })
+    .from(users)
+    .where(and(ne(users.userType, "agent"), wholePodReaderWhere(users.id)));
+  return rows.map((r) => r.id);
+}
+
+/**
+ * The object `objectId` names is read by every one of `people`, by the
+ * registered floor of `type`: correlated to the row it is asked about, so a
+ * query pays for its candidate rows only. `people` must not be empty (the
+ * caller decides what nobody means). No floor registered THROWS.
+ */
+export function everybodyReadsClause(
+  type: ObjectRoomType,
+  objectId: AnyColumn,
+  people: readonly string[]
+): SQL {
+  if (people.length === 0) {
+    throw new Error("everybodyReadsClause: nobody to ask is no answer.");
+  }
+  const floor = objectRoomFloors.get(type);
+  if (!floor) {
+    throw new Error(
+      `No read floor is registered for ${type} in this process: what everybody reads cannot be judged.`
+    );
+  }
+  // Aliased, as in `readableObjectIds`: the floor queries the object's own
+  // table, which would otherwise shadow the id it is handed. The alias is the
+  // only table of its level, so `objectId` reaches the outer row.
+  const table = OBJECT_ROOM_TABLES[type] as typeof entities;
+  const asked = alias(table, "everybody_reads");
+  return exists(
+    qb
+      .select({ one: drizzleSql`1` })
+      .from(asked)
+      .where(
+        and(
+          eq(asked.id, objectId),
+          ...people.map((person) => floor(person, asked.id))
+        )
+      )
+  );
+}
+
+/**
  * The LENS of an object room (founder decision 2026-09-27): absent → the
  * object's SHARED room (comments, pod-wide recaps); a workspace id → a
  * workspace-scoped recap room, readable only through that workspace. Written
@@ -494,8 +575,12 @@ export async function channelsEverybodyReads(
 }
 
 /**
- * The people who read what is written in a space, or in none: "everybody", as
- * {@link channelsEverybodyReads} means it. Agents are not counted.
+ * The people who read what is written in a space, or in none. In a space,
+ * people with a seat on one of its projects only are not among them: what an
+ * automation run writes there is filed in the space, never in a project (its
+ * records carry no project edge, its session opens with the space alone, and
+ * the rule's project only chooses which sample records a query lists), so
+ * they do not read it.
  */
 export async function peopleReadingSpace(
   database: SelectDb,
