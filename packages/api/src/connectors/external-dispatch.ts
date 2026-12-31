@@ -44,6 +44,7 @@ import {
   skills,
 } from "@synap/database/schema";
 import { ownerPrivateVisibleWhere } from "../utils/user-visible-where.js";
+import { canManageMcpServer } from "../utils/workspace-role.js";
 import { getMessagingConnector } from "./index.js";
 import { resolveBroker } from "./index.js";
 import type { SyncConnectorConnection } from "./SyncConnector.js";
@@ -2842,7 +2843,10 @@ export async function resolveMcpServerAuthHeader(
     agentUserId?: string | null;
     workspaceId?: string | null;
   },
-  /** The space the server is placed in: its key was given to that space. */
+  /**
+   * Where the server is placed (a space, or `null` for the pod). Its key was
+   * given to that place when the key's owner manages it.
+   */
   serverWorkspaceId?: string | null
 ): Promise<
   { ok: true; headers: Record<string, string> } | { ok: false; error: string }
@@ -2867,8 +2871,9 @@ export async function resolveMcpServerAuthHeader(
     userId: actor.userId,
     agentUserId: actor.agentUserId,
     workspaceId: actor.workspaceId,
-    ...(serverWorkspaceId &&
-    getApprovedRequest()?.workspaceId === serverWorkspaceId
+    ...(serverWorkspaceId !== undefined &&
+    isPlacedForRequest(serverWorkspaceId) &&
+    (await canManageMcpServer(secretRow.userId, serverWorkspaceId))
       ? { shared: true }
       : {}),
   });
@@ -2912,22 +2917,26 @@ async function isOwnCapabilityKey(
   return capEdge?.capabilityId === secretRow.capabilityId;
 }
 
+/** Is a row placed here (a space, or the whole pod) there for this request? */
+function isPlacedForRequest(placedIn: string | null): boolean {
+  const request = getApprovedRequest();
+  return !!request && (placedIn === null || placedIn === request.workspaceId);
+}
+
 /**
  * Is this the key of a tool PLACED in the space of the approved request being
- * applied? Whoever put it there gave it to that space: the tool's own static
- * key, set by the key's owner (they made the tool, or the key is their
- * connection of the tool's capability). Never a key picked for the call, nor
- * one resolved per person.
+ * applied, or for the whole pod? Whoever put it there gave it to them: the
+ * tool's own static key, set by the key's owner (they made the tool, or the
+ * key is their connection of the tool's capability). Never a key picked for
+ * the call, nor one resolved per person.
  */
-async function isKeyOfToolInRequestSpace(
+async function isKeyOfPlacedTool(
   secretRow: { userId: string; capabilityId: string | null },
   vaultId: string,
   tool: ToolRow,
   input: TriggerProviderActionInput
 ): Promise<boolean> {
-  const request = getApprovedRequest();
-  if (!request?.workspaceId || tool.workspaceId !== request.workspaceId)
-    return false;
+  if (!isPlacedForRequest(tool.workspaceId)) return false;
   if (
     (tool.authBinding ?? "static") !== "static" ||
     tool.credentialRef !== `vault://${vaultId}` ||
@@ -3045,7 +3054,7 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
       userId
     ),
     ...(onProviderHost ||
-    (await isKeyOfToolInRequestSpace(secretRow, vaultId, tool, input))
+    (await isKeyOfPlacedTool(secretRow, vaultId, tool, input))
       ? { shared: true }
       : {}),
   });

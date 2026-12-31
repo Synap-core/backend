@@ -202,6 +202,7 @@ import {
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import {
+  resolveMcpServerAuthHeader,
   sendExternalMessage,
   triggerProviderAction,
 } from "../../../connectors/external-dispatch.js";
@@ -223,6 +224,8 @@ const BEN = randomUUID();
 const CARL = randomUUID();
 /** Works for Ben. */
 const BENS_AGENT = randomUUID();
+/** Made the tools nobody here placed. */
+const SOMEBODY = randomUUID();
 const SPACE = randomUUID();
 const OTHER_SPACE = randomUUID();
 const PLAYBOOK = randomUUID();
@@ -295,11 +298,11 @@ beforeEach(() => {
   h.needsAccount = true;
 });
 
-/** A saved key of `owner`, used by a tool of its own; the tool's ref. */
+/** A saved key of `owner`, used by a tool somebody else made; the tool's ref. */
 async function keyOf(
   owner: string,
   podWide = false,
-  placed?: { space: string; by: string; tool: string }
+  placed?: { space: string | null; by: string; tool: string }
 ): Promise<string> {
   const id = randomUUID();
   const blob = encryptServerSide("sk-1", {
@@ -314,7 +317,7 @@ async function keyOf(
     `insert into tools (id, created_by, name, kind, executor, approved, credential_ref, auth_binding, config, workspace_id) values ($1,$2,$3,'provider','is-agent',true,$4,'static',$5::jsonb,$6)`,
     [
       placed?.tool ?? randomUUID(),
-      placed?.by ?? owner,
+      placed?.by ?? SOMEBODY,
       `key-${id}`,
       `vault://${id}`,
       JSON.stringify({ baseUrl: "https://api.key.test" }),
@@ -589,6 +592,36 @@ describe("a key somebody else holds", () => {
     await keyOf(BEN, false, { space: SPACE, by: ANA, tool: notTheirs });
     expect(await approve(await call(notTheirs), BEN)).toEqual(REFUSED);
     expect(h.sent).toEqual([]);
+  });
+
+  it("serves every request when its owner placed the tool for the whole pod", async () => {
+    const [placed, notTheirs] = [randomUUID(), randomUUID()];
+    await keyOf(BEN, false, { space: null, by: BEN, tool: placed });
+    expect(await approve(await call(placed), BEN)).toBe("applied");
+    expect(h.sent).toEqual(["api.key.test"]);
+    h.sent.length = 0;
+    await keyOf(BEN, false, { space: null, by: ANA, tool: notTheirs });
+    expect(await approve(await call(notTheirs), BEN)).toEqual(REFUSED);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("serves the MCP server of a space its owner manages, no other's", async () => {
+    // Ben manages the space, Carl does not; each approves with their own key.
+    const headerFor = async (owner: string, server: string) => {
+      const ref = await keyOf(owner);
+      return runAsApprovedRequest(
+        { approvedBy: owner, personId: ANA, workspaceId: SPACE },
+        () =>
+          resolveMcpServerAuthHeader(
+            { credentialRef: ref, header: "X-Key" },
+            { userId: owner },
+            server
+          )
+      );
+    };
+    expect((await headerFor(BEN, SPACE)).ok).toBe(true);
+    expect((await headerFor(CARL, SPACE)).ok).toBe(false);
+    expect((await headerFor(BEN, OTHER_SPACE)).ok).toBe(false);
   });
 
   it("is asked of the request's person: nobody else answers with theirs", async () => {
