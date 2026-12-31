@@ -83,6 +83,7 @@ import { runWithGrant, type KeyGrant } from "@synap/database";
 import {
   documents,
   entities,
+  links,
   profileProperties,
   profiles,
   ProposalStatus,
@@ -95,6 +96,7 @@ import {
   planProposalRevert,
   revertableForRow,
 } from "../../routers/proposals/revert.js";
+import { capturePlanKey } from "../intake/record-structure-intake.js";
 import { trustHolds } from "../pod-app-policy.js";
 import {
   isOrdinaryShape,
@@ -574,6 +576,7 @@ const verdictOfRow = async (id: string) => {
         data: r.data,
         sessionId: r.session_id,
         projectId: null,
+        subjectUserId: r.subject_user_id,
       },
       userId: PERSON,
       ctx: { agentUserId: null },
@@ -772,33 +775,49 @@ describe("what is judged is what the approval reads: beside the change", () => {
   });
 });
 
-describe("a document the approval links is the capture's own source", () => {
+describe("a document the approval links is this capture's own raw", () => {
   const SESSION = randomUUID();
+  /** The plan of {@link batch}, as `capture.execute` keys the raw it keeps. */
+  const planKey = () =>
+    capturePlanKey(
+      [{ tempId: "a", profileSlug: "person", properties: {} }],
+      []
+    )!;
 
-  async function source(
+  /** A raw text as the capture door stores it, with what a case changes. */
+  async function raw(
     over: {
       userId?: string;
-      sessionId?: string | null;
+      intake?: Record<string, unknown> | null;
       deletedAt?: Date;
     } = {}
   ): Promise<string> {
     const id = randomUUID();
-    const sessionId = over.sessionId === undefined ? SESSION : over.sessionId;
     await (h.db as any).insert(documents).values({
       id,
       userId: over.userId ?? PERSON,
       title: "What was said",
       type: "markdown",
-      metadata: sessionId ? { intakeSource: { sessionId } } : {},
+      metadata:
+        over.intake === null
+          ? {}
+          : {
+              intakeSource: {
+                kind: "text",
+                sessionId: SESSION,
+                planKeys: [planKey()],
+                ...over.intake,
+              },
+            },
       ...(over.deletedAt ? { deletedAt: over.deletedAt } : {}),
     });
     return id;
   }
 
-  /** A batch filed in `session`, as the capture door files one. */
+  /** A batch filed in `session` for `subject`, as the capture door files one. */
   async function capture(
     ids: string[],
-    session: string | null = SESSION
+    over: { session?: string | null; subject?: string } = {}
   ): Promise<string> {
     const id = await file({
       data: batch(
@@ -809,32 +828,61 @@ describe("a document the approval links is the capture's own source", () => {
         }
       ),
     });
-    await q(`update proposals set session_id = $2 where id = $1`, [
-      id,
-      session,
-    ]);
+    await q(
+      `update proposals set session_id = $2, subject_user_id = $3 where id = $1`,
+      [
+        id,
+        over.session === undefined ? SESSION : over.session,
+        over.subject ?? PERSON,
+      ]
+    );
     return id;
   }
 
-  it("the raw this capture kept is ordinary", async () => {
-    const id = await capture([await source(), await source()]);
+  it("this capture's raw: one tap", async () => {
+    const decidedLater = `plan:2020-01-01:${planKey().split(":")[2]}`;
+    const id = await capture([
+      await raw(),
+      await raw({ intake: { planKeys: [decidedLater] } }),
+    ]);
     expect((await verdictOfRow(id)).ok).toBe(true);
   });
 
   it.each<[string, () => Promise<string>]>([
-    ["another person's", () => source({ userId: randomUUID() })],
-    ["another session's", () => source({ sessionId: randomUUID() })],
-    ["not a capture's source", () => source({ sessionId: null })],
-    ["deleted", () => source({ deletedAt: new Date() })],
+    ["the same person's other document", () => raw({ intake: null })],
+    [
+      "another capture's raw in the same session",
+      () => raw({ intake: { planKeys: ["plan:2020-01-01:other"] } }),
+    ],
+    ["another session's", () => raw({ intake: { sessionId: randomUUID() } })],
+    ["not a raw text", () => raw({ intake: { kind: "file" } })],
+    ["another person's", () => raw({ userId: randomUUID() })],
+    ["deleted", () => raw({ deletedAt: new Date() })],
     ["unknown to the pod", async () => randomUUID()],
+    [
+      "already the source of a record",
+      async () => {
+        const id = await raw();
+        await (h.db as any).insert(links).values({
+          fromType: "document",
+          fromId: id,
+          toType: "entity",
+          toId: await record("note"),
+          linkType: "produced",
+        });
+        return id;
+      },
+    ],
   ])("a document that is %s opens the sheet", async (_what, make) => {
-    const id = await capture([await source(), await make()]);
+    const id = await capture([await raw(), await make()]);
     expect(await verdictOfRow(id)).toEqual(NOT_ORDINARY);
   });
 
-  it("a request filed in no session links none", async () => {
-    const id = await capture([await source()], null);
-    expect(await verdictOfRow(id)).toEqual(NOT_ORDINARY);
+  it("a request in no session, or for another person, links none", async () => {
+    for (const over of [{ session: null }, { subject: randomUUID() }]) {
+      const id = await capture([await raw()], over);
+      expect(await verdictOfRow(id)).toEqual(NOT_ORDINARY);
+    }
   });
 });
 

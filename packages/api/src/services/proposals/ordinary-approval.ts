@@ -27,7 +27,7 @@
  *             nothing beside the change that the approval would also read
  *             (no claim on a session's expected output); a batch of new
  *             records only under {@link ORDINARY_BATCH_DOORS}; a document
- *             the approval links only when it is this capture's own source
+ *             the approval links only when it is this capture's own raw text
  *   fields    {@link changesOnlyWhatWasJudged}: every property name is a field
  *             of the record's kind, so the approval writes it under that name;
  *             a create names no existing record
@@ -70,7 +70,6 @@
 import {
   and,
   documents,
-  drizzleSql,
   entities,
   eq,
   extractIdentitySignals,
@@ -78,6 +77,7 @@ import {
   getRequestGrant,
   inArray,
   isNull,
+  links,
   ProfileResolutionService,
   resolveMaterializedEntityWorkspaceId,
   users,
@@ -99,6 +99,7 @@ import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
 
 import { withProposalTargetPlace } from "../../access/proposal-target-place.js";
 import { stagedSourceBlobFrom } from "../../utils/store-entity-source-blob.js";
+import { capturePlanKey } from "../intake/record-structure-intake.js";
 import { GOVERNANCE_DECISION_KEY } from "../../utils/proposal-governance-decision.js";
 import { appSignInPublicId } from "../app-sign-in-policy.js";
 import { isSynapApp } from "../../routers/oauth/config.js";
@@ -337,6 +338,7 @@ export interface OrdinaryProposalRow {
   agentUserId?: string | null;
   sessionId: string | null;
   projectId?: string | null;
+  subjectUserId?: string | null;
 }
 
 const asBag = (v: unknown): Record<string, unknown> | null =>
@@ -417,6 +419,64 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
 }
 
 /**
+ * Is every one of these the raw text THIS capture stored? Read on the
+ * documents' own rows, where the capture door marks them
+ * (`intakeSource`): the session the request is filed in, and the key of the
+ * very plan this request applies (`capturePlanKey`, the tie
+ * `stageExecuteSources` itself uses; its day is not compared, a request may be
+ * decided later). Owned by the person the request is for, who is the approver,
+ * and not yet the source of any record.
+ */
+async function isThisCapturesRaw(
+  p: OrdinaryProposalRow,
+  userId: string,
+  ids: string[]
+): Promise<boolean> {
+  if (!p.sessionId || p.subjectUserId !== userId) return false;
+  const ops = asBag(p.data)?.operations;
+  if (!Array.isArray(ops)) return false;
+  const plan = capturePlanKey(ops, [])?.split(":")[2];
+  if (!plan) return false;
+
+  const db = await getDb();
+  const rows = await db
+    .select({ metadata: documents.metadata })
+    .from(documents)
+    .where(
+      and(
+        inArray(documents.id, ids),
+        eq(documents.userId, userId),
+        isNull(documents.deletedAt)
+      )
+    );
+  const isRaw = (metadata: unknown) => {
+    const source = asBag(asBag(metadata)?.intakeSource);
+    const keys = source?.planKeys;
+    return (
+      source?.kind === "text" &&
+      source.sessionId === p.sessionId &&
+      Array.isArray(keys) &&
+      keys.some((key) => String(key).split(":")[2] === plan)
+    );
+  };
+  if (rows.length !== ids.length || !rows.every((r) => isRaw(r.metadata))) {
+    return false;
+  }
+  const [already] = await db
+    .select({ id: links.id })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "document"),
+        inArray(links.fromId, ids),
+        eq(links.linkType, "produced")
+      )
+    )
+    .limit(1);
+  return !already;
+}
+
+/**
  * The half of the shape that needs the pod: does the approval write exactly
  * the names judged, and does a create leave every existing record alone?
  *
@@ -426,8 +486,7 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
  * A create under an id that names a record lands on that record.
  *
  * And a document the approval links to what it creates is one this request's
- * own capture kept: the approver's, stored as a capture's source in the
- * session the request is filed in.
+ * own capture kept ({@link isThisCapturesRaw}).
  */
 async function changesOnlyWhatWasJudged(
   p: OrdinaryProposalRow,
@@ -443,20 +502,8 @@ async function changesOnlyWhatWasJudged(
       )
     ),
   ];
-  if (linked.length > 0) {
-    if (!p.sessionId) return false;
-    const own = await db
-      .select({ id: documents.id })
-      .from(documents)
-      .where(
-        and(
-          inArray(documents.id, linked),
-          eq(documents.userId, userId),
-          isNull(documents.deletedAt),
-          drizzleSql`${documents.metadata} #>> '{intakeSource,sessionId}' = ${p.sessionId}`
-        )
-      );
-    if (own.length !== linked.length) return false;
+  if (linked.length > 0 && !(await isThisCapturesRaw(p, userId, linked))) {
+    return false;
   }
 
   const profiles = new ProfileResolutionService(db);
