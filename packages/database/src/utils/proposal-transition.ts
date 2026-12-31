@@ -66,6 +66,7 @@ import {
   isInsideAutomationRun,
   isProbeWriteContext,
 } from "./request-write-context.js";
+import { personalRequestSql } from "./personal-proposal-targets.js";
 import { uuidFromTextSql } from "./uuid-from-text.js";
 
 type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -370,7 +371,8 @@ export function transitionProposal(
   const actor = args.actor ?? defaultActor(args.set);
   const stamp = transitionStamp(actor.kind, null);
   const setReason = args.set?.rejectionReason;
-  // A refusal's or a failure's sentence is its reason; never a stale one.
+  // A refusal's or a failure's sentence is its reason; never a stale one. A
+  // personal request's stays on its row: the line of its move holds no words.
   const reason =
     args.reason ??
     ((args.to === ProposalStatus.REJECTED ||
@@ -397,7 +399,9 @@ export function transitionProposal(
                              p.subject_user_id, p.created_by, p.agent_user_id, 'system'),
           'agentUserId', ${actor.agentUserId ?? null}::text,
           'sessionId', p.session_id,
-          'reason', ${reason}::text,
+          'reason', CASE WHEN ${reason}::text IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM ${proposals} WHERE ${proposals.id} = p.id AND ${personalRequestSql()}
+          ) THEN ${reason}::text END,
           'staleExpected', false,
           'proposalId', p.id,
           'workspaceId', p.workspace_id,

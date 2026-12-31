@@ -852,7 +852,8 @@ app.get("/open/:id", async (c) => {
 
   let type: "proposal" | "entity" | "view" | undefined;
   try {
-    const { getDb, eq, and, isNull } = await import("@synap/database");
+    const { getDb, eq, and, isNull, not, personalRequestSql } =
+      await import("@synap/database");
     const { proposals, projects, entities, views } =
       await import("@synap/database/schema");
     const database = await getDb();
@@ -863,7 +864,9 @@ app.get("/open/:id", async (c) => {
         database
           .select({ id: proposals.id })
           .from(proposals)
-          .where(eq(proposals.id, id))
+          // Nobody is signed in here: a personal request goes on untyped, as
+          // an id that names nothing, and the page it opens decides.
+          .where(and(eq(proposals.id, id), not(personalRequestSql())))
           .limit(1)
       )
     ) {

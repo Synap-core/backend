@@ -19,6 +19,8 @@ import {
   eq,
   inArray,
   drizzleSql,
+  not,
+  personalRequestSql,
 } from "@synap/database";
 import { GATE_PROPOSAL_TYPES } from "@synap-core/types/proposals/fate";
 import { WAIT_COVERAGE, type OpenThingKind } from "@synap-core/types/waits";
@@ -97,7 +99,8 @@ export async function readOpenWithoutWait(
       data: drizzleSql<unknown>`jsonb_build_object('verbId', ${proposals.data} -> 'verbId')`,
     })
     .from(proposals)
-    .where(eq(proposals.status, "pending"));
+    // Pod admins read this: a personal request is its person's alone.
+    .where(and(eq(proposals.status, "pending"), not(personalRequestSql())));
   const ids = open.map((p) => p.id);
   const rows = ids.length
     ? await db

@@ -12,6 +12,7 @@
  */
 
 import { and, eq, gte, inArray, or, sql } from "drizzle-orm";
+import { personalRequestVisibleWhere } from "./personal-proposal-targets.js";
 import { db } from "../client-pg.js";
 import { proposals } from "../schema/proposals.js";
 import { focusSessions, FocusSessionStatus } from "../schema/focus-sessions.js";
@@ -93,10 +94,12 @@ export async function countWorkerPendingApprovals(
  * worker list, backend F13). Same population: a pending proposal filed inside
  * one of the enablement's sessions, or a propose-mode `playbook/run` naming
  * it — one proposal counted once per enablement it belongs to. Every asked id
- * is in the result (0 when none).
+ * is in the result (0 when none). `userId` reads it: another person's own
+ * request is not counted (`personalRequestVisibleWhere`).
  */
 export async function countWorkerPendingApprovalsBulk(
-  automationIds: readonly string[]
+  automationIds: readonly string[],
+  userId: string
 ): Promise<Map<string, number>> {
   const out = new Map<string, number>(automationIds.map((id) => [id, 0]));
   if (automationIds.length === 0) return out;
@@ -112,6 +115,7 @@ export async function countWorkerPendingApprovalsBulk(
     .where(
       and(
         eq(proposals.status, "pending"),
+        personalRequestVisibleWhere(userId),
         or(inArray(viaSession, ids), inArray(viaData, ids))
       )
     );

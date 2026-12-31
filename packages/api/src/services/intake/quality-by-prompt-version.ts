@@ -62,6 +62,9 @@ import {
   focusSessions,
   proposals,
   ProposalStatus,
+  not,
+  personalRequestSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   proposalReasonBucket,
@@ -375,9 +378,15 @@ export async function gatherQualityByPromptVersion(params: {
           })
           .from(proposals)
           .where(
-            inArray(
-              proposals.sessionId,
-              sessions.map((s) => s.id)
+            and(
+              inArray(
+                proposals.sessionId,
+                sessions.map((s) => s.id)
+              ),
+              // A personal request is its person's alone: pod-wide, none.
+              params.userId
+                ? personalRequestVisibleWhere(params.userId)
+                : not(personalRequestSql())
             )
           )
           .orderBy(desc(proposals.createdAt))

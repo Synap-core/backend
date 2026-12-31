@@ -188,6 +188,11 @@ async function requestRaiseProposalCapForAgentRow(
   }
   if (await hasCoveringCapCeiling(agent.id, proposedLimit)) return null;
 
+  // Pod admins read this request too. The limit counts a person's own requests;
+  // how many wait is said only when none of them is.
+  const countIsShown =
+    (await countPendingAgentProposals(agent.id, null)) === pendingCount;
+
   // `store`/`op`/`axis`/`limitValue`/`agentUserId` are what the APPLIER reads
   // (`applyGovConfigChange`). `agentName`/`currentLimit`/`pendingCount` are
   // DISPLAY-ONLY evidence the applier ignores: they exist so the review card can
@@ -203,7 +208,7 @@ async function requestRaiseProposalCapForAgentRow(
     agentUserId: agent.id,
     agentName: agent.name,
     currentLimit: cap,
-    pendingCount,
+    ...(countIsShown ? { pendingCount } : {}),
   };
 
   const { proposal, deduped } = await insertPendingProposal({
@@ -226,7 +231,7 @@ async function requestRaiseProposalCapForAgentRow(
       : {
           proposalId: proposal.id,
           proposalType: "settings.update",
-          description: `${agent.name ?? "An agent"} is blocked at its ${cap}-proposal limit (${pendingCount} pending) — raise it to ${proposedLimit}?`,
+          description: `${agent.name ?? "An agent"} is blocked at its ${cap}-proposal limit${countIsShown ? ` (${pendingCount} pending)` : ""} — raise it to ${proposedLimit}?`,
           agentUserId: agent.id,
         },
     proposalId: proposal.id,

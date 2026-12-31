@@ -50,6 +50,7 @@ import {
   ProposalStatus,
   owedSlotWhere,
   personTouchedSubjectIds,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   LIVE_RUN_SESSION_STATUSES,
@@ -436,6 +437,7 @@ async function readOldProposals(
     const where = and(
       eq(proposals.agentUserId, agentUserId),
       eq(proposals.status, ProposalStatus.PENDING),
+      personalRequestVisibleWhere(userId),
       lt(proposals.createdAt, cutoff)
     );
     const [[total], rows] = await Promise.all([

@@ -24,6 +24,9 @@ import {
   users,
   focusSessions,
   messages,
+  not,
+  personalRequestSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { MessageAuthorType, ProposalStatus } from "@synap/database/schema";
 import { EXTERNAL_AGENT_QUIET_AFTER_MS } from "@synap-core/types/agents";
@@ -95,10 +98,11 @@ const CALLED_OFF_PROPOSAL = new Set<string>([
  */
 export async function readSessionExternalAgent(
   sessionId: string,
-  database: typeof defaultDb = defaultDb
+  database: typeof defaultDb = defaultDb,
+  readerId?: string
 ): Promise<SessionExternalAgent | null> {
   return (
-    (await readSessionExternalAgentsFor([sessionId], database)).get(
+    (await readSessionExternalAgentsFor([sessionId], database, readerId)).get(
       sessionId
     ) ?? null
   );
@@ -110,10 +114,15 @@ export async function readSessionExternalAgent(
  * each for the agents' names, the start proposals and the newest agent post,
  * and one binding read per distinct agent. Every asked id is in the map
  * (`null` = never handed to an external agent). THROWS on a failed read.
+ *
+ * A start that waits as a personal request (`personal-proposal-targets.ts`) is
+ * shown to that request's person alone: `readerId` names who reads. To anybody
+ * else, and to a caller that names no reader, the start reads `unknown`.
  */
 export async function readSessionExternalAgentsFor(
   sessionIds: readonly string[],
-  database: typeof defaultDb = defaultDb
+  database: typeof defaultDb = defaultDb,
+  readerId?: string
 ): Promise<Map<string, SessionExternalAgent | null>> {
   const ids = [...new Set(sessionIds)];
   const out = new Map<string, SessionExternalAgent | null>(
@@ -175,7 +184,14 @@ export async function readSessionExternalAgentsFor(
       ? database
           .select({ id: proposals.id, status: proposals.status })
           .from(proposals)
-          .where(inArray(proposals.id, proposalIds))
+          .where(
+            and(
+              inArray(proposals.id, proposalIds),
+              readerId
+                ? personalRequestVisibleWhere(readerId)
+                : not(personalRequestSql())
+            )
+          )
       : Promise.resolve(
           [] as Array<{
             id: string;

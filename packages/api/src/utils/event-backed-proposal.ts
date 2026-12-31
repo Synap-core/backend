@@ -101,6 +101,7 @@ export async function createEventBackedProposal(
       proposalType: input.proposalType,
       data: input.data,
       agentUserId: input.agentUserId,
+      subjectUserId: input.userId,
     });
     if (existing) {
       const correlationId =

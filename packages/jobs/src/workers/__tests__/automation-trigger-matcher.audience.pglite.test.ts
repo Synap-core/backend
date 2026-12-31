@@ -517,3 +517,43 @@ describe("a run in no space", () => {
     });
   });
 });
+
+describe("a decided personal request", () => {
+  const decided = async (targetType: string) => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, subject_user_id, created_by)
+       values ($1, $2, $3, $4, 'x.send', 'approved', '{}'::jsonb, $5, $5)`,
+      [id, WS, targetType, randomUUID(), PERSON]
+    );
+    await handleAutomationTriggerMatch({
+      data: {
+        eventType: "proposal.approved.completed",
+        subjectId: id,
+        userId: PERSON,
+        workspaceId: WS,
+        eventId: randomUUID(),
+        data: { proposalStatus: "approved" },
+      } as never,
+    });
+  };
+  const rule = (workspaceId: string | null, createdBy: string) =>
+    eventAutomation({
+      eventPattern: "proposal.approved.completed",
+      workspaceId,
+      createdBy,
+      config: { audience: "everyone" },
+    });
+
+  it("starts its person's own automations, never a space's or a colleague's", async () => {
+    const spaces = await rule(WS, PERSON);
+    const colleagues = await rule(null, OTHER);
+    const own = await rule(null, AUTHOR_AGENT);
+    const count = () => [spaces, colleagues, own].map(fired);
+    await decided("messaging");
+    expect(count()).toEqual([0, 0, 1]);
+    // CONTROL: an ordinary request starts all three.
+    await decided("entity");
+    expect(count()).toEqual([1, 1, 2]);
+  });
+});

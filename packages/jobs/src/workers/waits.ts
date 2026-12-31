@@ -126,6 +126,10 @@ import {
   type WaitsExecutor,
 } from "@synap/database";
 import {
+  isPersonalRequestRef,
+  withoutPersonalRefs,
+} from "../utils/personal-request-ref.js";
+import {
   getBoss,
   registerReactor,
   wakeQueueWhenNextDue,
@@ -840,7 +844,14 @@ const BUILT_IN_EFFECTS: ReadonlyMap<WaitEffectKind, WaitEffectHandler> =
           const done = await resumeHeldThing(
             tx as Parameters<typeof resumeHeldThing>[0],
             hold,
-            met ? resumeReason(wait, met) : "Its wait lapsed.",
+            met
+              ? (
+                  await withoutPersonalRefs(
+                    [{ reason: resumeReason(wait, met) }],
+                    tx as Parameters<typeof withoutPersonalRefs>[1]
+                  )
+                )[0]!.reason
+              : "Its wait lapsed.",
             { cause }
           );
           return done.moved
@@ -1459,6 +1470,9 @@ async function askFactOf(
     case "ended": {
       const target = parseWaitUntil({ moves: wait.untilRef });
       if (target?.kind !== "wait") return { eventId: null, at: null };
+      // The receipt is read by everybody in the session.
+      if (await isPersonalRequestRef(wait.untilRef))
+        return { eventId: null, at: null };
       const subject =
         target.ref.kind === "proposal"
           ? { type: "proposal", id: target.ref.proposalId }
@@ -1611,6 +1625,9 @@ async function evaluateAskWait(
     settledEventId = settledEventIdOf(met, fact.eventId);
   }
   const to = met ? metTo(met, facts) : undefined;
+  // A personal request is its person's alone: the receipt says that what the
+  // question waited on happened, never which request or how it was decided.
+  const unnamed = met !== null && (await isPersonalRequestRef(wait.untilRef));
 
   await hooks.beforeFire?.();
   let afterCommit: (() => Promise<void>) | null = null;
@@ -1640,11 +1657,11 @@ async function evaluateAskWait(
           ? {
               reason: "resolved",
               resolvedBy: {
-                ref: wait.untilRef,
+                ref: unnamed ? "proposal" : wait.untilRef,
                 eventId: fact.eventId,
                 at: (fact.at ?? now).toISOString(),
                 waitId: wait.id,
-                ...(to ? { to } : {}),
+                ...(to && !unnamed ? { to } : {}),
               },
             }
           : { reason: "lapsed" },

@@ -81,6 +81,11 @@ export interface ChatBroadcastOptions {
   channelId?: string | null;
   /** Target a view room (e.g. for view-scoped realtime updates). */
   viewId?: string | null;
+  /**
+   * For `userId` alone: their own sockets and webhook subscriptions, whatever
+   * channel the payload names.
+   */
+  onlyUser?: boolean;
 }
 
 /**
@@ -129,6 +134,12 @@ export function emitChatEvent(options: ChatBroadcastOptions): void {
   // observer transport for all other surfaces.
   notifyChatTurnObserver(options);
   if (!workspaceId && !userId && !channelId && !viewId) return;
+  if (options.onlyUser) {
+    if (!userId) return;
+    dispatchWebhooksForEvent(event, data, { kind: "user", userId });
+    sendWithRetry(event, JSON.stringify({ event, data, userId }));
+    return;
+  }
 
   // An explicit `channelId` comes from an internal door that already
   // authorized the channel; one only found in the payload may be caller-shaped

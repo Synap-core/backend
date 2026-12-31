@@ -29,6 +29,7 @@ import {
   VaultGrantError,
   assertGrantScoped,
   getRequestGrant,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { isFencedGrant } from "../../../access/grant-door-fence.js";
 import {
@@ -343,10 +344,15 @@ export function registerVaultRoutes(app: HubHono): void {
       // OWN workspace. (resolveActingContext with an empty body falls back to
       // the caller's first accessible workspace, which is rarely the one the
       // request was filed in — binding the query to it made every poll 404.)
+      // Only a secret request, and only the acting person's: its answer names
+      // the secret they gave.
       const row = await db.query.proposals.findFirst({
         where: and(
           eq(proposals.id, proposalId),
-          inArray(proposals.createdBy, authoredBy)
+          eq(proposals.proposalType, "vault.request"),
+          eq(proposals.subjectUserId, acting.userId),
+          inArray(proposals.createdBy, authoredBy),
+          personalRequestVisibleWhere(acting.userId)
         ),
         columns: { status: true, data: true, workspaceId: true },
       });

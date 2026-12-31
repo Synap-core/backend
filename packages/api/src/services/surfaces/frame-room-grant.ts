@@ -43,6 +43,7 @@ import {
   isNull,
   messages,
   or,
+  personalRequestVisibleWhere,
   proposals,
 } from "@synap/database";
 import type { KeyGrant } from "@synap/database";
@@ -120,7 +121,8 @@ function missingFor(op: string, grant: KeyGrant): string[] {
 /** Is this request filed from this channel, and does the grant read it? */
 async function proposalTiedToRoom(
   proposalId: string,
-  channelId: string
+  channelId: string,
+  userId: string
 ): Promise<boolean> {
   const [row] = await db
     .select({ id: proposals.id })
@@ -138,6 +140,7 @@ async function proposalTiedToRoom(
               .where(eq(focusSessions.channelId, channelId))
           )
         ),
+        personalRequestVisibleWhere(userId),
         grantReadPredicate(proposals)
       )
     )
@@ -197,6 +200,8 @@ export async function judgeRoomRead(args: {
   op: string;
   params: Record<string, unknown>;
   channelId: string;
+  /** The person the frame reads as. */
+  userId: string;
   grant: KeyGrant | null | undefined;
 }): Promise<RoomVerdict> {
   const { op, params, channelId, grant } = args;
@@ -215,7 +220,9 @@ export async function judgeRoomRead(args: {
   const id = params.id;
   if (op === "proposals.get") {
     if (typeof id !== "string" || !isUuid(id)) return notTied("request");
-    return (await proposalTiedToRoom(id, channelId)) ? OK : notTied("request");
+    return (await proposalTiedToRoom(id, channelId, args.userId))
+      ? OK
+      : notTied("request");
   }
   if (op === "sessions.ask") {
     if (typeof id !== "string" || !isUuid(id)) return notTied("question");

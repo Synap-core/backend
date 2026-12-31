@@ -21,6 +21,7 @@ import {
   inArray,
   proposals,
   ProposalStatus,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import type { FocusSession } from "@synap/database/schema";
 import { heldGradeKeys, readHeldGrade } from "@synap-core/types/focus-sessions";
@@ -132,7 +133,8 @@ export async function readClosedRuns(
             .where(
               and(
                 inArray(proposals.sessionId, [...notDone]),
-                eq(proposals.status, ProposalStatus.PENDING)
+                eq(proposals.status, ProposalStatus.PENDING),
+                personalRequestVisibleWhere(userId)
               )
             )
         ).map((p) => p.id)
