@@ -31,6 +31,8 @@
  */
 import { eq, sql } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
+import type { TemplateLabels } from "@synap-core/types/workspaces";
+import { readLabels } from "./template-labels.js";
 import { workspaces, type WorkspaceSettings } from "../schema/workspaces.js";
 import {
   assertWorkspaceIdentityFree,
@@ -78,6 +80,8 @@ export interface TemplateStatePatch {
   needsSetup?: string[] | null;
   packs?: TemplatePackEntry[] | null;
   nameFromTemplate?: string | null;
+  /** The space's own template's labels (`template-labels.ts`). */
+  labels?: TemplateLabels | null;
   builtByTemplate?: true | null;
   declinedItems?: string[] | null;
   heldForDataChanges?: string[] | null;
@@ -186,6 +190,8 @@ function parsePacks(v: unknown): TemplatePackEntry[] | undefined {
       ...(strings(e.overrides)?.length
         ? { overrides: strings(e.overrides)! }
         : {}),
+      ...(readLabels(e.labels) ? { labels: readLabels(e.labels)! } : {}),
+      ...(e.labelsOnly === true ? { labelsOnly: true as const } : {}),
     });
   }
   return out;
@@ -241,6 +247,8 @@ function normalize(t: Record<string, unknown>): TemplateState {
   if (packs) out.packs = packs;
   if (str(t.nameFromTemplate)) out.nameFromTemplate = str(t.nameFromTemplate);
   if (t.builtByTemplate === true) out.builtByTemplate = true;
+  const labels = readLabels(t.labels);
+  if (labels) out.labels = labels;
   const declined = strings(t.declinedItems);
   if (declined) out.declinedItems = declined;
   const held = strings(t.heldForDataChanges);
@@ -402,6 +410,10 @@ export function withPack(
     notAdded?: TemplatePackNotAdded | null;
     /** The keys it overrides (`template-overrides.ts`); absent = keep. */
     overrides?: readonly string[];
+    /** Its labels (`template-labels.ts`); absent = keep, `null` = none. */
+    labels?: TemplateLabels | null;
+    /** It only labels the layers beneath; absent = keep. */
+    labelsOnly?: boolean;
   },
   now: string
 ): TemplatePackEntry[] {
@@ -438,6 +450,14 @@ export function withPack(
     ...(notAdded ? { notAdded } : {}),
     ...((pack.overrides ?? existing?.overrides)?.length
       ? { overrides: [...(pack.overrides ?? existing!.overrides!)] }
+      : {}),
+    ...((pack.labels === undefined ? existing?.labels : pack.labels)
+      ? {
+          labels: (pack.labels === undefined ? existing!.labels : pack.labels)!,
+        }
+      : {}),
+    ...((pack.labelsOnly ?? existing?.labelsOnly === true)
+      ? { labelsOnly: true as const }
       : {}),
   };
   return [...list.filter((p) => p.slug !== pack.slug), entry];
@@ -646,6 +666,8 @@ export function upsertPack(
     started?: boolean;
     firstInstall?: string;
     overrides?: readonly string[];
+    labels?: TemplateLabels | null;
+    labelsOnly?: boolean;
   },
   opts: WriteTemplateStateOptions = {}
 ): Promise<TemplateState | null> {

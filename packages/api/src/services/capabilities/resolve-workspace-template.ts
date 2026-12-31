@@ -147,6 +147,10 @@ export function toWorkspaceDefinitionInput(
     ...({
       overrides: (pkg as { overrides?: unknown }).overrides,
     } as Record<string, unknown>),
+    // Its items in other languages (`template-labels.ts`): same reason.
+    ...({
+      labels: (pkg as { labels?: unknown }).labels,
+    } as Record<string, unknown>),
     // The template's documents (`utils/template-documents.ts`): same reason,
     // read untyped until the installed templates package declares them.
     ...({
