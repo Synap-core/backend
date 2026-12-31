@@ -266,3 +266,24 @@ describe("a page drawn from kept answers, when its refresh settles", () => {
     );
   });
 });
+
+describe("a page that says it failed", () => {
+  it("is shown as stopped, and Retry runs it again in a new frame", async () => {
+    await mount();
+    const first = frame()!;
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { type: "synap:error", message: "no rows" },
+          source: first.contentWindow,
+          origin: "null",
+        })
+      );
+    });
+    expect(frame()).toBeNull();
+    expect(container.textContent).toContain(en["renderer.failed.step.stopped"]);
+    await act(async () => container.querySelector("button")!.click());
+    expect(frame()).not.toBeNull();
+    expect(frame()).not.toBe(first);
+  });
+});

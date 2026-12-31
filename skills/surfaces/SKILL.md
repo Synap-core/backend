@@ -29,9 +29,19 @@ metadata:
 Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a kind, a space, a project, a goal, a playbook, a session). It opens with that object's context and brand.
 
 - **Derived body**: the **View**, computed from a query and a config.
-- **Composed bodies**: **Document** (text with live embeds), **Bento** (a responsive grid to monitor and operate), **HTML artifact** (a designed page or deck, read-only data), **Whiteboard** (a canvas to think together). Presenter is a mode that plays a document or a board as slides; it is not a body.
+- **Composed bodies**: **Document** (text with live embeds), **Bento** (a responsive grid of blocks), **HTML artifact** (a designed page or deck, read-only data; people see it as a **Page**), **Whiteboard** (a canvas to think together). Presenter is a mode that plays a document or a board as slides; it is not a body.
 - Everything placed inside a composed body is a **Block**, one of three kinds: `view` (a saved view), `entity` (one record) or `cell` (a catalog or generated cell, `cellKey` + `props`).
 - Two relations: **renders** = a kind's default look per slot (list, detail, card, dashboard), kind-level only; **attached** = 0..n extra surfaces on one object.
+
+## First: which playbook is this?
+
+A screen that makes a person DO something (make, plan, send, import, review) is the front of a flow, and the flow lives on the pod. Before you make any screen, answer in one line, with ids:
+
+1. **Which playbook does it?** `synap_find` with the person's words, then `synap_match_playbooks`. None: make the playbook first. It has a start, an end and a result; what one must know to do it well is a skill it names; a single act is a tool or a capability; an automation only when it starts by itself.
+2. **Does the playbook have its own page?** `synap_find_surfaces` (kind `playbook`). None: attach one, a cell that asks its questions, starts it (the frame's `run_playbook`) and shows the result. An object opens on its own page first, and on the basic one only when it has none.
+3. **What is left outside the pod?** Only opening and starting. An app that calls an AI by itself, writes its own prompt or holds the steps of a flow is a second copy of the flow. If the pod cannot express it, say what is missing; never go around it.
+
+**Where it is built**: on the pod first, through the doors below: no code change, no release, and it can go on the Marketplace, the playbook with its page. A kind, a project or a space starts with no look of its own: offer to make one, never make it unasked.
 
 ## The path: find, choose, create anchored, inspect, hand over
 
@@ -45,18 +55,18 @@ Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a k
 
 ## Which body
 
-| The intent is to…                                                                                   | Body                       | Door                                                                                                                                       | Not                                 |
-| --------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------- |
-| see or edit many records of one kind                                                                | View                       | `synap_create_view` (type from `system/synap-ui/view-types`; a kind with a lifecycle → `pipeline` with `config.profileSlug`)               | a bento or HTML that redraws a list |
-| write or read mostly text: spec, memo, brief, research, notes, a status read-out, a report's source | Document                   | `synap_create_document` (markdown; live embeds `:::synap-view`, `:::synap-entity`, `:::synap-cell`)                                        | HTML                                |
-| monitor or operate something living: health, pipeline numbers, KPIs, a project cockpit, a radar     | Bento                      | `synap_create_view` with `type: "bento"` and catalog cells; for one object, `attachTo` it (or `synap_create_surface` with `body: "bento"`) | a document full of embeds           |
-| present, explain, pitch, announce, or share outside the pod with a custom design                    | HTML artifact              | `synap_create_document` with `type: "html"`                                                                                                | a bento screenshot                  |
-| think, brainstorm, map ideas, work together live                                                    | Whiteboard                 | `synap_create_view` with `type: "whiteboard"`, then `synap_place_on_board`                                                                 | a document                          |
-| make a kind look different everywhere                                                               | renderer binding (renders) | `synap_promote_cell_to_renderer` with `profileSlug` and `slot`                                                                             | a per-object frame                  |
-| give ONE object an extra screen                                                                     | attached surface           | `synap_create_surface` with the object as `anchor`, or `synap_attach_surface` for one that exists                                          | a kind default                      |
-| show a visual unit the catalog does not have                                                        | new Cell type              | `synap_create_cell`, then place, embed or attach it                                                                                        | one-off HTML                        |
+| The intent is to…                                                                                   | Body                                                    | Door                                                                                                                                       | Not                                                                                        |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| see or edit many records of one kind                                                                | View                                                    | `synap_create_view` (type from `system/synap-ui/view-types`; a kind with a lifecycle → `pipeline` with `config.profileSlug`)               | a bento or HTML that redraws a list                                                        |
+| write or read mostly text: spec, memo, brief, research, notes, a status read-out, a report's source | Document                                                | `synap_create_document` (markdown; live embeds `:::synap-view`, `:::synap-entity`, `:::synap-cell`)                                        | HTML                                                                                       |
+| monitor or operate something living: health, pipeline numbers, KPIs, a project cockpit, a radar     | HTML artifact (a Page) that embeds live views and cells | `synap_create_document` with `type: "html"` and its `reads`; for one object, `attachTo` it (or `synap_create_surface` with `body: "html"`) | a document full of embeds; a bento, unless one is already there or the person asks for one |
+| present, explain, pitch, announce, or share outside the pod with a custom design                    | HTML artifact                                           | `synap_create_document` with `type: "html"`                                                                                                | a bento screenshot                                                                         |
+| think, brainstorm, map ideas, work together live                                                    | Whiteboard                                              | `synap_create_view` with `type: "whiteboard"`, then `synap_place_on_board`                                                                 | a document                                                                                 |
+| make a kind look different everywhere                                                               | renderer binding (renders)                              | `synap_promote_cell_to_renderer` with `profileSlug` and `slot`                                                                             | a per-object frame                                                                         |
+| give ONE object an extra screen, or a playbook its own page                                         | attached surface                                        | `synap_create_surface` with the object as `anchor`, or `synap_attach_surface` for one that exists                                          | a kind default                                                                             |
+| show a visual unit the catalog does not have                                                        | new Cell type                                           | `synap_create_cell`, then place, embed or attach it                                                                                        | one-off HTML                                                                               |
 
-**Tie-breakers.** Internal and mostly text → Document. Numbers that change → Bento. Audience outside the pod → HTML artifact. Unfinished thinking → Whiteboard. Read once → Document; watched every day → Bento. Who builds it (a person or you) never changes the body.
+**Tie-breakers.** Internal and mostly text → Document. Numbers that change → HTML artifact (a Bento where one is already there or the person asks for one). Audience outside the pod → HTML artifact. Unfinished thinking → Whiteboard. Read once → Document; watched every day → HTML artifact. Who builds it (a person or you) never changes the body.
 
 **Reports**: write the report as a Document first; when it goes outside, generate its HTML artifact from it.
 
@@ -66,7 +76,7 @@ Every UI on a pod is a **Surface**: a body anchored to an object (an entity, a k
 
 ## The body ladder (cheapest first)
 
-saved View → Bento of catalog cells → a generated Cell on declared reads → an HTML artifact → an external app.
+saved View → a catalog cell → a generated Cell on declared reads → an HTML artifact → an external app.
 
 Stop at the first rung that serves the intent. A funnel, a stat, a list, a chart that the catalog has is a catalog cell, never a generated one.
 
@@ -74,32 +84,32 @@ Stop at the first rung that serves the intent. A funnel, a stat, a list, a chart
 
 ## Examples
 
-| Prompt                                               | Body                                                             | Why                                 |
-| ---------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------- |
-| "Show all deals"                                     | View (table on deal)                                             | many records of one kind            |
-| "Show my deals by stage"                             | View `pipeline` on deal                                          | the kind declares a lifecycle       |
-| "What's due this week?"                              | View (calendar, or a list filtered on the due date)              | records with dates                  |
-| "A board of my tasks I can drag between columns"     | View (kanban, or pipeline when the kind has a lifecycle)         | edit many records                   |
-| "Make a dashboard for my sales"                      | Bento in the sales space                                         | numbers that change                 |
-| "Make a dashboard for the Fundraising project"       | Bento attached to the project                                    | monitor; one object                 |
-| "I want to watch project X every morning"            | Bento attached to project X                                      | watched over time                   |
-| "Where do things stand on project X?"                | Document (a status read-out with live embeds)                    | read once                           |
-| "Write a memo about the pricing change"              | Document                                                         | internal text                       |
-| "Show me a summary comparing my top 5 leads"         | Document (internal); an HTML artifact if it goes to a client     | mostly text                         |
-| "Pitch deck for investors"                           | HTML artifact deck attached to the project                       | outside audience, custom design     |
-| "A one-pager I can send to a prospect"               | HTML artifact                                                    | outside audience                    |
-| "Write the Q3 report for the board"                  | Document, then its HTML artifact                                 | report: markdown first              |
-| "Brainstorm names with me"                           | Whiteboard                                                       | unfinished thinking                 |
-| "Map how our onboarding steps connect"               | Whiteboard                                                       | mapping ideas, not records          |
-| "Turn this whiteboard into slides for Monday"        | the same Whiteboard, its artboards played by the presenter       | the presenter is a mode, not a body |
-| "Make deals look different everywhere"               | renderer binding on deal (slot card)                             | kind-wide look                      |
-| "Make the Posts kind's own dashboard"                | renderer binding on post, slot `dashboard`                       | a kind's page, not one object       |
-| "Make this deal's page show its email thread on top" | attached surface on that deal                                    | one object, not the kind            |
-| "Give the Fundraising project an investor radar"     | attached Bento with a radar cell                                 | one object, not the kind            |
-| "Show deals as a funnel chart"                       | catalog cell `chart-funnel` on a bento or embedded in a document | the catalog has it                  |
-| "A cohort heatmap the catalog does not have"         | new Cell type, then place it                                     | new visual unit                     |
-| "Health of my pod: errors, queue, cost"              | Bento                                                            | monitor and operate                 |
-| "Publish our roadmap on the website"                 | a Site or an external app over an exposed view                   | audience outside, live data         |
+| Prompt                                               | Body                                                         | Why                                 |
+| ---------------------------------------------------- | ------------------------------------------------------------ | ----------------------------------- |
+| "Show all deals"                                     | View (table on deal)                                         | many records of one kind            |
+| "Show my deals by stage"                             | View `pipeline` on deal                                      | the kind declares a lifecycle       |
+| "What's due this week?"                              | View (calendar, or a list filtered on the due date)          | records with dates                  |
+| "A board of my tasks I can drag between columns"     | View (kanban, or pipeline when the kind has a lifecycle)     | edit many records                   |
+| "Make a dashboard for my sales"                      | HTML artifact in the sales space                             | numbers that change                 |
+| "Make a dashboard for the Fundraising project"       | HTML artifact attached to the project                        | monitor; one object                 |
+| "I want to watch project X every morning"            | HTML artifact attached to project X                          | watched over time                   |
+| "Where do things stand on project X?"                | Document (a status read-out with live embeds)                | read once                           |
+| "Write a memo about the pricing change"              | Document                                                     | internal text                       |
+| "Show me a summary comparing my top 5 leads"         | Document (internal); an HTML artifact if it goes to a client | mostly text                         |
+| "Pitch deck for investors"                           | HTML artifact deck attached to the project                   | outside audience, custom design     |
+| "A one-pager I can send to a prospect"               | HTML artifact                                                | outside audience                    |
+| "Write the Q3 report for the board"                  | Document, then its HTML artifact                             | report: markdown first              |
+| "Brainstorm names with me"                           | Whiteboard                                                   | unfinished thinking                 |
+| "Map how our onboarding steps connect"               | Whiteboard                                                   | mapping ideas, not records          |
+| "Turn this whiteboard into slides for Monday"        | the same Whiteboard, its artboards played by the presenter   | the presenter is a mode, not a body |
+| "Make deals look different everywhere"               | renderer binding on deal (slot card)                         | kind-wide look                      |
+| "Make the Posts kind's own dashboard"                | renderer binding on post, slot `dashboard`                   | a kind's page, not one object       |
+| "Make this deal's page show its email thread on top" | attached surface on that deal                                | one object, not the kind            |
+| "Give the Fundraising project an investor radar"     | attached HTML artifact, or a radar cell                      | one object, not the kind            |
+| "Show deals as a funnel chart"                       | catalog cell `chart-funnel`, embedded or attached            | the catalog has it                  |
+| "A cohort heatmap the catalog does not have"         | new Cell type, then place it                                 | new visual unit                     |
+| "Health of my pod: errors, queue, cost"              | HTML artifact                                                | monitor and operate                 |
+| "Publish our roadmap on the website"                 | a Site or an external app over an exposed view               | audience outside, live data         |
 
 ---
 
@@ -197,7 +207,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
    | one playbook's page           | `{ target: { kind: "playbook", id }, slot: "detail", cellKey }`                   | `detail`                              |
    | one view's page               | `{ target: { kind: "view", id }, slot: "detail", cellKey }`                       | `detail`                              |
 
-   `scope`: `workspace` (default, needs `workspaceId`) = in that space only; `pod` = everywhere (for one object: its own page, the usual choice); `user` = only you (not for a capability). The cell must exist (yours from `synap_create_cell` may still be pending: bind the `typeKey` its reply returns, in the same breath; an accented name is folded, `Page cédant` -> `generated:page-cedant`). `clear: true` (no `cellKey`) unbinds the slot. An applied bind replies `nowBound`, what the page shows now; an agent's bind is a proposal.
+   `scope`: `workspace` (default, needs `workspaceId`) = in that space only; `pod` = everywhere (for one object: its own page, the usual choice); `user` = only you (not for a capability). A playbook's page travels when its space is exported or published, if its cell was made in that space. The cell must exist (yours from `synap_create_cell` may still be pending: bind the `typeKey` its reply returns, in the same breath; an accented name is folded, `Page cédant` -> `generated:page-cedant`). `clear: true` (no `cellKey`) unbinds the slot. An applied bind replies `nowBound`, what the page shows now; an agent's bind is a proposal.
 
 5. An agent's define is made at once or proposed, as this pod's settings say: read `status`. `"proposed"` is success too: pass on `reviewUrl`, never retry. With `placeOn`, `placement` says when the cell is made and only its tile waits.
 
@@ -319,7 +329,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 73. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 74. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -491,6 +501,8 @@ A failed read returns `{ error }`. Show it as a failure, never as an empty board
 
 A view per type of work (its state and plan, the work running now, what finished and what it showed, how the week went against the intent) reads ONE object by its id, the same read that object's own page makes. Each answers what this viewer may read; an object they cannot see is an error, never an empty answer. The id is a param; the space is not (the host still stamps it on the other reads).
 
+Every cell reads what a session is, where it stands and how much it waits on. Its words (its room's messages, a question's answer, a request) are for Synap's own renderers: elsewhere `room` and `gates` read `unavailable`, `userMustDecide` and `openRoomQuestions` give their `total` with no items, and a slot comes without its `answer`.
+
 | Operation            | Params                     | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `sessions.get`       | `id` (a session, required) | `{ continuation: { session: { id, displayTitle, goal, status, statusLabel, currentStage, progress }, nextMove, userMustDecide, openRoomQuestions, blockedBy, waitingOn, workUnits, room, gates, live, stageRuns }, outcomes: { status, counts: { met, total }, outcomes: [{ key, label, kind, owner, met, retired, state }], inputs: [{ key, label, need, open, answered, blocksOutcomeKey }] }, cost, process: { status, playbookId, stages } }`: what the session must yield (criteria are outcomes of kind `fact`), what it waits on from the person, its next move; `process` (frame contract 43) is the playbook its run follows and its steps in order, as the session started them (`stages: []` = it follows none). `outcomes.status` or `process.status: "unavailable"` = not read, not empty |
@@ -500,9 +512,9 @@ A view per type of work (its state and plan, the work running now, what finished
 | `playbook.scorecard` | `playbookId` (required)    | `{ runs: { total, closed, evaluated, reopened, instantiated, attached }, escalations, overrides, criteria: [{ key, statement, required, sessions, passed, failed, unmeasured, passRate, overrides }] }`: how this viewer's runs of it went. `passRate: null` = nothing measured, not 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `project.pillars`    | `id` (a project, required) | `{ mainGoal, pillars, rootHealth }`: where the project stands, space by space. A part that could not be read is `{ status: "unavailable" }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
-#### Open an object from an HTML page
+#### Open an object
 
-A page knows no address: no pod URL reaches the frame. To open a session, an entity, a document, a saved view, a playbook, a goal (`track`) or a proposal, ask the host by kind and id; it opens the object where it opens everywhere (the console's page, the app's route). Nothing comes back. Call it from a click: without one the host may ignore it.
+One call, in a module cell and in an HTML page alike: `window.synap.open(kind, id)`. A cell knows no address: no pod URL reaches the frame. To open a session, an entity, a document, a saved view, a playbook, a goal (`track`) or a proposal, ask the host by kind and id; it opens the object where it opens everywhere (the console's page, the app's route). Nothing comes back. Call it from a click: without one the host may ignore it. `window.synap.opens` lists the kinds; a kind's own page opens by its slug, `open("kind", "deal")`. In a component: `onClick: () => window.synap.open("entity", id)`.
 
 ```html
 <button id="open">Open the session</button>
@@ -552,11 +564,7 @@ await SynapWidget.mutate("create_relation", {
 #### Shell actions
 
 ```js
-SynapWidget.navigate({ entityId: "entity-uuid" }); // open entity detail in side panel
-SynapWidget.openPanel("entity-detail", { entityId: "uuid" }); // explicit panel open
-SynapWidget.toast("Saved!", "success"); // 'success' | 'error' | 'info'
 SynapWidget.resize(document.body.scrollHeight); // resize the iframe to content height
-SynapWidget.updateContext({ viewId: "uuid" }); // update ambient context
 
 // Subscribe to live entity changes
 SynapWidget.subscribe("entity:changed", ({ entityId }) => {
@@ -569,7 +577,7 @@ SynapWidget.subscribe("entity:changed", ({ entityId }) => {
 The host hands every frame these modules from its own bundle, with no network:
 
 - `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`, `react/jsx-dev-runtime`: one React 19 build, the host's.
-- `@synap/kit`: the shared components and helpers a space package is built against. It exports exactly these names, and nothing else: `LensPageView`, `SYNAP_CHANGED_EVENT`, `SpatialAppHeader`, `SpatialButton`, `SpatialPageFrame`, `encodeActivityScope`, `encodeLensScope`, `installFrameBridge`, `lensActivityScope`, `resolveActionLabel`, `resolveDestinationLabel`, `resolveObjectNoun`, `useLensPageClock`, `useLensPageModelOf`. Do not import a name that is not in this list.
+- `@synap/kit`: the shared components and helpers a space package is built against. It exports exactly these names, and nothing else: `LensPageView`, `SYNAP_CHANGED_EVENT`, `SpatialAppHeader`, `SpatialButton`, `SpatialPageFrame`, `ServiceMark`, `UnitMark`, `encodeActivityScope`, `encodeLensScope`, `humanizeToken`, `installFrameBridge`, `lensActivityScope`, `resolveActionLabel`, `resolveDestinationLabel`, `resolveObjectNoun`, `resolveStatusLabel`, `resolveUnitState`, `useLensPageClock`, `useLensPageModelOf`. Do not import a name that is not in this list. The text fields `SpatialInput` and `SpatialTextarea` join it with the kit of January 2027: on an older pod a cell that imports them does not open.
 - `window.SynapWidget`: the data and shell bridge (below). Data reaches the cell only through it.
 
 A charting, map or 3D library is not provided. Draw with plain SVG or canvas in the cell's own source, or bundle the library at build time with `synap cell build --bundle-deps`. Never name `recharts`, `d3` or any other package in `deps`.

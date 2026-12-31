@@ -28,6 +28,7 @@ import {
   createCellBridgeHost,
   frameNetworkCodeRefusal,
   frameUsesTokens,
+  parseCellFrameMessage,
   resetFrameChannel,
   type CellBridgeEventLike,
   type CellBridgeTarget,
@@ -326,6 +327,9 @@ export function HtmlFrame({
   const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
+  // The run whose page said it failed (`SynapWidget.error`); a new run clears it.
+  const [stoppedRun, setStoppedRun] = useState<number | null>(null);
+  const stopped = stoppedRun === run;
   // The console's query cache keeps a page's answers between visits
   // (`kept-page-reads.ts`). Running a page does not depend on it: under a
   // host with no cache (a render outside the console's providers) the page
@@ -568,6 +572,17 @@ export function HtmlFrame({
     return () => window.removeEventListener("message", onMessage);
   }, [fits, fitKey, fitSize?.max, left, refusal, run]);
 
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const frame = frameRef.current?.contentWindow;
+      if (!frame || event.source !== frame || event.origin !== "null") return;
+      if (parseCellFrameMessage(event.data)?.type === "synap:error")
+        setStoppedRun(run);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [run]);
+
   if (refusal) {
     const t = frameT();
     return (
@@ -595,10 +610,10 @@ export function HtmlFrame({
       />
     );
   }
-  if (left) {
+  if (left || stopped) {
     return (
       <ResourceRowError
-        message={frameT()("left.line")}
+        message={frameT()(left ? "left.line" : "renderer.failed.step.stopped")}
         onRetry={() => {
           loads.current = 0;
           setRun((n) => n + 1);

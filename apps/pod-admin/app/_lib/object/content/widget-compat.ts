@@ -23,9 +23,15 @@
  *     is untouched. The other ops those cards ask (`entities.list`,
  *     `lifecycle.board`) are read as the door answers them already
  *     (`res.entities || res.items`, `board.columns`).
- *   - `navigate`, `resize`, `toast`, `error`, `openPanel`, `onUpdate` and
- *     `subscribe` are accepted and do nothing: pod admin is not the work
- *     surface, so a card's "open this" has nowhere to go here.
+ *   - `open`, and the older `navigate` and `openPanel`, ask the console to
+ *     open the object (`FRAME_OPEN_CALLS`, the module SDK's own words).
+ *   - `error` is the frame protocol's `synap:error`: the console shows the
+ *     page as stopped (`html-frame`).
+ *   - `toast`, `onUpdate` and `updateContext` have no answer here: the frame's
+ *     console says so once.
+ *   - `resize` does nothing by design: the console measures the page itself
+ *     (`fit-height`), and a second height would fight that one.
+ *   - `subscribe` is accepted; the console sends a page no change yet.
  *   - The tokens the cards draw with. A frame is its own document, so two
  *     cases:
  *       - `themed` (the host handed the console's own tokens in, and the card
@@ -55,6 +61,8 @@
  * It does not widen the sandbox or the policy: it is one inline script and one
  * inline style, both already allowed, and adds no origin.
  */
+
+import { FRAME_OPEN_CALLS } from "@synap-core/types/cell-bridge";
 
 /** What a preview shows in place of the viewer's own data. Never a pod record. */
 export const PREVIEW_SAMPLE_ENTITY = {
@@ -128,11 +136,21 @@ export function widgetCompatBlock({
   var ENTITY = ${inlineJson(entityId)};
   var ctx = { workspaceId: ${inlineJson(workspaceId ?? "")}, entityId: SAMPLE ? SAMPLE.id : (ENTITY || undefined), sdkVersion: "2", theme: "light" };
   var none = function () {};
+  var post = function (msg) { window.parent.postMessage(msg, "*"); };
+  var calls = (${FRAME_OPEN_CALLS})(post);
+  var unanswered = function (call) { return function () { calls.unanswered(call); }; };
   window.SynapWidget = {
     onInit: function (fn) {
       Promise.resolve().then(function () { fn({ context: ctx }, ctx); });
     },
-    onUpdate: none, resize: none, toast: none, error: none, navigate: none, openPanel: none,
+    onUpdate: unanswered("onUpdate"), toast: unanswered("toast"), updateContext: unanswered("updateContext"),
+    resize: none,
+    error: function (message, reason) {
+      var msg = { type: "synap:error", message: String(message) };
+      if (typeof reason === "string") msg.reason = reason;
+      post(msg);
+    },
+    opens: calls.opens, open: calls.open, navigate: calls.navigate, openPanel: calls.openPanel,
     subscribe: function () { return none; },
     query: function (operation, params) {
       if (SAMPLE && operation === "entities.get") return Promise.resolve(SAMPLE);

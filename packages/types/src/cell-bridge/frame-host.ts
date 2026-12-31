@@ -80,6 +80,7 @@ import { cellBridgeErrorCode, isCellBridgeErrorCode } from "./error-codes.js";
 import { cellBridgeUnknownOp, type CellBridgeHostMessage } from "./protocol.js";
 import { acceptFrameHello, frameReplyTo } from "./frame-channel.js";
 import { frameExternalLink, type FrameExternalLink } from "./frame-links.js";
+import { FRAME_UNANSWERED_TYPE } from "./frame-open-calls.js";
 import {
   cellBridgeReadRefusal,
   isCellBridgeReadOp,
@@ -363,7 +364,9 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         return;
       }
       case "synap:toast":
-        on.toast?.(msg.message, msg.level);
+        if (on.toast) on.toast(msg.message, msg.level);
+        // Nobody shows it here: the frame's console says so, never silence.
+        else post({ type: FRAME_UNANSWERED_TYPE, call: "toast" });
         return;
       case "synap:open-panel":
         on.openPanel?.(msg.panelType, msg.resourceId);

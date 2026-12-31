@@ -849,3 +849,9 @@ describe("the frame contract at 73", () => {
     });
   });
 });
+
+describe("the frame contract at 74", () => {
+  it("is at least 74 from the one way to open on (window.synap.open in a module cell)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(74);
+  });
+});

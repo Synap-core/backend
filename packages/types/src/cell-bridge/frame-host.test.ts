@@ -237,6 +237,15 @@ describe("the module frame host", () => {
     ]);
   });
 
+  it("a toast no one shows here is answered as unanswered, never dropped", async () => {
+    const { posted, send } = setup({ on: {} });
+    await send({ type: "synap:toast", message: "Saved" });
+    expect(posted.at(-1)?.message).toEqual({
+      type: "synap:unanswered",
+      call: "toast",
+    });
+  });
+
   it("forwards navigation and surface requests to the host, and nothing else", async () => {
     const { on, send } = setup();
     await send({

@@ -613,6 +613,7 @@ export {
   type FrameOpenMessage,
   type FrameOpenSlugKind,
 } from "./frame-links.js";
+export { FRAME_OPEN_CALLS, FRAME_UNANSWERED_TYPE } from "./frame-open-calls.js";
 export {
   FRAME_BASE_KIT_MIN_CONTRACT,
   FRAME_MODULE_BASE_KIT,
