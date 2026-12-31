@@ -5,9 +5,9 @@
  * never disagree.
  *
  * EVERY SEAT WRITTEN HERE SAYS ITS ROLE WAS CHOSEN: with no role named, it
- * points to the default row of its `role`. A seat that points to none is one
- * from before team roles (`wasChosen`, `team-roles.ts`), so a new seat never
- * leaves it out. Three point to none all the same, and read the same chosen or
+ * points to the default row of its `role`. A viewer's seat that points to none
+ * is one nobody chose (`isUnchosenViewer`, `team-roles.ts`), so a new seat never
+ * leaves it out; the one an open invite from before makes stays unchosen. Three point to none all the same, and read the same chosen or
  * not: a space's owner and admin (a pod admin's seat is COPIED into a space in
  * that shape), a project's guest, and the pod's own seats.
  *

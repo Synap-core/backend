@@ -69,6 +69,7 @@ import {
   DEFAULT_POD_GOVERNANCE_MODE,
   setPodGovernanceMode,
   renewPersonGrants,
+  isUnchosenViewer,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { isOwnershipInvite } from "@synap-core/types/console";
@@ -215,7 +216,12 @@ export async function acceptInviteFor(
       teamRole ? inviteSpaceSeatRole(teamRole) : invite.role
     ) as MemberRole;
     const row = await new WorkspaceMemberRepository(tx, echoes.repo).add(
-      { workspaceId, userId: user.id, role },
+      {
+        workspaceId,
+        userId: user.id,
+        role,
+        unchosen: isUnchosenViewer(invite),
+      },
       user.id
     );
     if (teamRole)

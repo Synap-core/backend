@@ -283,6 +283,22 @@ function isViewerNeverAct(act: RoleAct): boolean {
 }
 
 /**
+ * THE ONE LINE that says what a viewer's seat NOBODY CHOSE does until an owner
+ * answers for it (`isUnchosenViewer`, `@synap/database`): a seat, or an open
+ * invite, from before team roles.
+ *
+ *  - `as_before`: what it did before them. In a space it is a Member; on a
+ *    project it limits nothing.
+ *  - `views`: it only views, as a Viewer somebody chose does from the first
+ *    minute whatever this says.
+ *
+ * An object, so a test asks both (it puts back what it found).
+ */
+export const UNCHOSEN_VIEWERS: { until: "as_before" | "views" } = {
+  until: "as_before",
+};
+
+/**
  * What the MEMBER row asks first for: a member interacts, and a change they
  * make to a record, or their AI makes for them, waits for a yes. Its base,
  * Viewer, never changes one.

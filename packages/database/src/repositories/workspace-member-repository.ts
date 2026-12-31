@@ -16,6 +16,8 @@ export interface AddMemberInput {
   workspaceId: string;
   userId: string;
   role: "owner" | "editor" | "viewer";
+  /** From an invite nobody chose a role for: the seat is not chosen either. */
+  unchosen?: boolean;
   inviteId?: string;
 }
 
@@ -48,6 +50,7 @@ export class WorkspaceMemberRepository {
         workspaceId: input.workspaceId,
         userId: input.userId,
         ...newSpaceSeat(input.role),
+        ...(input.unchosen ? { teamRoleId: null } : {}),
       })
       .returning();
 
