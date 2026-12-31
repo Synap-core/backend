@@ -68,6 +68,7 @@ import {
   readPodUserAccess,
   DEFAULT_POD_GOVERNANCE_MODE,
   setPodGovernanceMode,
+  renewPersonGrants,
 } from "@synap/database";
 import { TRPCError } from "@trpc/server";
 import { isOwnershipInvite } from "@synap-core/types/console";
@@ -216,6 +217,7 @@ export async function acceptInviteFor(
       return row;
     });
     await echoes.flush();
+    await renewPersonGrants(dbConn);
     // Team roster → person bridge (best-effort; never blocks membership)
     void ensureTeamPersonForMember(dbConn, {
       memberUserId: user.id,

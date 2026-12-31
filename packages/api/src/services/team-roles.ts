@@ -46,6 +46,7 @@ import {
   type TeamRolePlace,
   type TeamRoleSeat,
   type TeamRoleView,
+  renewPersonGrants,
 } from "@synap/database";
 import {
   grantRoles,
@@ -637,6 +638,8 @@ export async function giveTeamRole(args: {
       message:
         "This person has no seat here. Add them first, then give them a role.",
     });
+  // What this request reads next follows the role just given.
+  await renewPersonGrants(db);
   // A seat in a space or a project: the same fact as a change of its role.
   // (A pod seat has no catalogued fact yet.)
   if (at.kind !== "pod")

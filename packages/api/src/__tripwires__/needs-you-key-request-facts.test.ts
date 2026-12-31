@@ -47,6 +47,8 @@ const KEYED = [
 const NOT_A_READ_INPUT: Record<string, string> = {
   personGrantBuiltFor:
     "which person the grant was built for: only avoids a second build (the grant itself is keyed)",
+  heldPersonGrants:
+    "the entries a changed role replaces (the grant in force is keyed)",
   getRequestViewerMask:
     "hidden fields leave at the answer's exit (maskAnswer), never inside the shared read; the mask follows the person's roles, whose grant is keyed",
   isInsideAutomationRun: "whether a write may stand for a person's approval",

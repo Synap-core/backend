@@ -24,7 +24,12 @@
  * result (`unknownFields`) and left out, never dropped in silence. Installed
  * once per pod: a role is pod-wide, whatever space the template lands in.
  */
-import { db, GrantRoleRepository, isUniqueViolation } from "@synap/database";
+import {
+  db,
+  GrantRoleRepository,
+  isUniqueViolation,
+  renewPersonGrants,
+} from "@synap/database";
 import type { GrantRoleRecord } from "@synap/database/schema";
 import {
   HIDDEN_FIELDS,
@@ -308,5 +313,6 @@ export async function applyTemplateTeamRoles(input: {
   // What search and recall read leaves out what the new roles hide.
   if (reindexKinds.size > 0)
     await queueReindexForHiddenFields([...reindexKinds]);
+  await renewPersonGrants(db);
   return outcomes;
 }

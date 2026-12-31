@@ -85,10 +85,10 @@ export interface RequestWriteContext {
   readonly runReport?: RunReport;
   /** W1 — what the calling key may touch (absent = a key with no grant). */
   readonly grant?: KeyGrant;
-  /** Team roles (0597) — what the request's PERSON reads (absent = no narrowing). */
-  readonly personGrant?: PersonGrant;
   /** Who `personGrant` was built for (set even when it is absent). */
   readonly personGrantOf?: string;
+  /** The entry the grant is held in: replaced when a role changes in the request. */
+  readonly personGrantHeld?: HeldPersonGrant;
   /** Team roles (0597) — the fields the request's PERSON never sees (absent = none). */
   readonly viewerMask?: ViewerMask;
   /** Set once an answer's exit masks it: a nested door's answer is not masked twice. */
@@ -514,14 +514,40 @@ export function runWithPersonGrant<T>(
   fn: () => T
 ): T {
   return runWithPatch(
-    { personGrant: personGrant ?? undefined, personGrantOf: personId },
+    {
+      personGrantOf: personId,
+      personGrantHeld: {
+        personId,
+        grant: personGrant ?? undefined,
+        outer: storage.getStore()?.personGrantHeld,
+      },
+    },
     fn
   );
 }
 
+/** One entry's grant: whose it is, and the entry it was made in. */
+interface HeldPersonGrant {
+  readonly personId: string;
+  grant: PersonGrant | undefined;
+  readonly outer: HeldPersonGrant | undefined;
+}
+
 /** The person grant in force, if any. */
 export function getRequestPersonGrant(): PersonGrant | undefined {
-  return storage.getStore()?.personGrant;
+  return storage.getStore()?.personGrantHeld?.grant;
+}
+
+/**
+ * The entries in force, nearest first: whose grant each holds. A role that
+ * changed in the request replaces them (`renewPersonGrants`), so what is read
+ * after it follows the new role.
+ */
+export function heldPersonGrants(): HeldPersonGrant[] {
+  const out: HeldPersonGrant[] = [];
+  for (let held = storage.getStore()?.personGrantHeld; held; held = held.outer)
+    out.push(held);
+  return out;
 }
 
 /** The person the request's person grant was already built for, if any. */

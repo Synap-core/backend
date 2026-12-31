@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
 }));
+vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn(async () => null) }));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");
@@ -37,6 +38,7 @@ import {
   eq,
   GrantRoleRepository,
   grantOfScope,
+  inArray,
   personGrantOf,
   runWithGrant,
 } from "@synap/database";
@@ -57,8 +59,10 @@ import { grantWriteDenial } from "../utils/grant-write-check.js";
 import { grantReadPredicate, personGrantReadClause } from "./grant-read.js";
 import {
   personReadsWholeStream,
+  runForPerson,
   runWithPersonGrantOf,
 } from "./person-grant.js";
+import { giveTeamRole } from "../services/team-roles.js";
 import {
   PLACE_CASES,
   PLACE_ROLES,
@@ -280,6 +284,11 @@ beforeAll(async () => {
     await q(
       `insert into workspaces (id, name, system_slug, owner_id, settings) values ($1, $2, $3, $4, '{}'::jsonb)`,
       [id, name, slug, AUTHOR]
+    );
+  for (const space of [SPACES.A, SPACES.B, POD_ADMIN])
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+      [space, AUTHOR]
     );
   for (const [key, id] of Object.entries(PROJECTS))
     await q(
@@ -514,6 +523,64 @@ describe("a stored row is judged where it sits, whatever space the door names", 
         move(SPACES.B)
       )
     ).toBeNull();
+  });
+});
+
+describe("one request, several people, and a role that changes in it", () => {
+  const TASKS_ONLY = ["task"];
+  /** The kinds of A's records (one task, one deal) the person in force reads. */
+  async function kindsRead(ids: string[], who: string): Promise<string[]> {
+    const rows = await db
+      .select({ type: entities.type })
+      .from(entities)
+      .where(and(inArray(entities.id, ids), grantReadPredicate(entities, who)));
+    return rows.map((r) => r.type).sort();
+  }
+  const seated = async (role: PlaceRole, kind: "task" | "deal") => {
+    const { person, id } = await world({
+      name: "request",
+      seats: { A: role },
+      record: { kind, space: "A", filed: [] },
+      allowed: true,
+    });
+    return { person, id };
+  };
+
+  it("each person reads by their own roles, the first one again after the second", async () => {
+    const one = await seated("tasks", "task");
+    const two = await seated("deals", "deal");
+    const ids = [one.id, two.id];
+    await runWithPersonGrantOf(one.person, async () => {
+      expect(await kindsRead(ids, one.person)).toEqual(TASKS_ONLY);
+      await runWithPersonGrantOf(two.person, async () => {
+        expect(await kindsRead(ids, two.person)).toEqual(["deal"]);
+        await runForPerson(one.person, null, async () => {
+          expect(await kindsRead(ids, one.person)).toEqual(TASKS_ONLY);
+        });
+        expect(await kindsRead(ids, two.person)).toEqual(["deal"]);
+      });
+      expect(await kindsRead(ids, one.person)).toEqual(TASKS_ONLY);
+    });
+  });
+
+  it("a role given in the request answers what it reads next, for its person only", async () => {
+    const one = await seated("default", "task");
+    const two = await seated("deals", "deal");
+    const ids = [one.id, two.id];
+    await runWithPersonGrantOf(one.person, async () => {
+      expect(await kindsRead(ids, one.person)).toEqual(["deal", "task"]);
+      // Given while another person's entry is the nearest one.
+      await runWithPersonGrantOf(two.person, async () => {
+        await giveTeamRole({
+          actorId: AUTHOR,
+          role: made.get("tasks")!,
+          userId: one.person,
+          at: { kind: "space", workspaceId: SPACES.A },
+        });
+        expect(await kindsRead(ids, two.person)).toEqual(["deal"]);
+      });
+      expect(await kindsRead(ids, one.person)).toEqual(TASKS_ONLY);
+    });
   });
 });
 

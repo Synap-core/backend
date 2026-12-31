@@ -68,6 +68,7 @@ import { membershipHolderIds } from "./owner-person.js";
 import { GUEST_PROJECT_ROLE } from "./pod-membership.js";
 import { podRoleOf } from "./pod-role.js";
 import {
+  heldPersonGrants,
   personGrantBuiltFor,
   runWithPersonGrant,
   runWithViewerMask,
@@ -1364,6 +1365,25 @@ export async function viewerMaskOf(
     ...[...projects.values()].flatMap((s) => [...s]),
   ]);
   return any.size === 0 ? null : { personId, pod, spaces, projects, any };
+}
+
+/**
+ * After a role or a seat changed: read again the grant of every person this
+ * request acts for, so what it reads next follows the change. Each entry keeps
+ * its own person (a door that asks for somebody else enters theirs). Outside a
+ * request nothing is held, and nothing is read. Call it once the write has
+ * committed. A failed read THROWS, as at the entry.
+ */
+export async function renewPersonGrants(database: Database): Promise<void> {
+  const grants = new Map<string, PersonGrant | undefined>();
+  for (const held of heldPersonGrants()) {
+    if (!grants.has(held.personId))
+      grants.set(
+        held.personId,
+        (await personGrantOf(database, held.personId)) ?? undefined
+      );
+    held.grant = grants.get(held.personId);
+  }
 }
 
 /**
