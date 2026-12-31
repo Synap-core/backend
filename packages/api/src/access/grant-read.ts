@@ -645,7 +645,12 @@ function kindClause(
 export function grantReadClause(
   table: object,
   grant: GrantScope,
-  userId?: string
+  userId?: string,
+  /**
+   * A PERSON's role in its spaces: beyond them it reaches only rows in no
+   * space (`spaceReach`). A row that sits in a space is that space's role's.
+   */
+  forPerson = false
 ): SQL | undefined {
   const s = GRANT_READ_SPECS.get(table);
   // No spec → no column a space/project/object limit could narrow: only an
@@ -679,9 +684,13 @@ export function grantReadClause(
     } else {
       const spaces = [...grant.workspaceIds];
       const stamped = inArray(s.workspaceColumn, spaces);
+      const reach = s.spaceReach?.(spaces, grant, userId);
       parts.push(
-        s.spaceReach
-          ? or(stamped, s.spaceReach(spaces, grant, userId))
+        reach
+          ? or(
+              stamped,
+              forPerson ? and(isNull(s.workspaceColumn), reach) : reach
+            )
           : stamped
       );
     }
@@ -823,7 +832,8 @@ function personScopeReadClause(
  *  - a row filed in a project where they hold a seat is that role's to answer;
  *    filed in several, each of them must allow it, and the role in its space
  *    answers for a project where they hold none;
- *  - any other row: the role in its space, else the one at the pod;
+ *  - any other row: the role in its space (a role the record wears in another
+ *    space changes nothing), else the one at the pod;
  *  - what sits in a space they own is never limited.
  *
  * A table whose rows are not filed (`GrantReadSpec.filed`: a write on them asks
@@ -841,40 +851,61 @@ function personKeyReadClause(
   // `*` names everything and limits nothing: a default role never adds a clause.
   if (!scopes.some((x) => names(x) && !x.permissions.includes("*")))
     return undefined;
-  /** Everything in the scope's place, or what its role reads there. */
-  const inPlace = (scope: GrantScope) =>
-    grantReadClause(
-      table,
-      names(scope) ? scope : { ...scope, permissions: ["*"] },
-      userId
-    );
-  const anyOf = (some: readonly GrantScope[]): SQL | undefined => {
-    const clauses = some.map(inPlace);
-    if (clauses.includes(undefined)) return undefined;
-    return clauses.length === 0 ? NONE : or(...clauses);
-  };
+  /** What a role reads, wherever; undefined: everything. */
+  const reads = (permissions: readonly string[]) =>
+    s && !namesSubject(permissions, s.subject)
+      ? undefined
+      : grantReadClause(table, { permissions }, userId);
   const filed = s?.filed;
-  const seats = filed ? scopes.filter((x) => !!x.projectIds?.length) : [];
-  if (!filed || seats.length === 0) return anyOf(scopes);
-
-  const seated = [...new Set(seats.flatMap((x) => [...x.projectIds!]))];
-  const place = anyOf(scopes.filter((x) => !x.projectIds?.length));
-  const reached =
-    place &&
-    or(
-      place,
-      and(
-        filed.in(seated),
-        filed.beyond ? not(filed.beyond(seated)) : undefined
+  if (!filed) {
+    // Everything in the scope's place, or what its role reads there.
+    const clauses = scopes.map((scope) =>
+      grantReadClause(
+        table,
+        names(scope) ? scope : { ...scope, permissions: ["*"] },
+        userId,
+        true
       )
     );
+    if (clauses.includes(undefined)) return undefined;
+    return clauses.length === 0 ? NONE : or(...clauses);
+  }
+
+  // The row's own space, where a write on it asks: the role of the seat held
+  // there, else the one at the pod (in another space, or in none).
+  const inSpaces = (spaces: readonly string[]) =>
+    inArray(s!.workspaceColumn!, [...spaces]);
+  const spaceScopes = scopes.filter(
+    (x) => !!x.workspaceIds && !isPodPlaceSpaceList(x.workspaceIds)
+  );
+  const seatedSpaces =
+    person.seatedSpaceIds ?? spaceScopes.flatMap((x) => [...x.workspaceIds!]);
+  const byPlace = [
+    ...spaceScopes.flatMap((x) => {
+      const spaces = x.workspaceIds!.filter((id) => seatedSpaces.includes(id));
+      return spaces.length === 0
+        ? []
+        : [and(inSpaces(spaces), reads(x.permissions))];
+    }),
+    and(
+      seatedSpaces.length > 0
+        ? sql`(${inSpaces(seatedSpaces)}) IS NOT TRUE`
+        : sql`true`,
+      reads(person.podPermissions)
+    ),
+  ];
+  const place = or(...byPlace);
+  const seats = scopes.filter((x) => !!x.projectIds?.length);
+  if (seats.length === 0) return place;
+
+  const seated = [...new Set(seats.flatMap((x) => [...x.projectIds!]))];
+  const reached = or(
+    place,
+    and(filed.in(seated), filed.beyond ? not(filed.beyond(seated)) : undefined)
+  );
   const owned = person.ownedSpaceIds ?? [];
   const limits = seats.filter(names).flatMap((seat) => {
-    const read = grantReadClause(
-      table,
-      { permissions: seat.permissions },
-      userId
-    );
+    const read = reads(seat.permissions);
     if (!read) return [];
     return [
       not(

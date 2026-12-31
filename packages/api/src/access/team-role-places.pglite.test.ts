@@ -1,11 +1,11 @@
 /**
  * Somebody with roles in several places: what they READ and what they may
  * CHANGE follow the same table of cases (`team-role-places.cases.ts`), on
- * PGlite with every @synap/database table.
+ * PGlite with every @synap/database table and the real 0505, 0597 and 0607
+ * migrations (the default rows).
  *
  * Read: `personGrantOf` → the real clause (`personGrantReadClause`). Change:
- * the gate's own request for the stored row (`grantRequestsForWrite`) → the
- * real check (`teamRoleWriteRefusal`). Below both,
+ * the gate's own check of the stored row (`teamRoleWriteDenial`). Below both,
  * the floors decide who reads a space at all.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -28,17 +28,23 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db };
 });
 
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   and,
   db,
   eq,
   GrantRoleRepository,
   personGrantOf,
-  teamRoleWriteRefusal,
 } from "@synap/database";
-import { entities, type GrantRoleRecord } from "@synap/database/schema";
+import {
+  entities,
+  focusSessions,
+  type GrantRoleRecord,
+} from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { grantRequestsForWrite } from "../utils/grant-write-check.js";
+import { teamRoleWriteDenial } from "../utils/team-role-write-check.js";
 import { personGrantReadClause } from "./grant-read.js";
 import {
   PLACE_CASES,
@@ -48,18 +54,36 @@ import {
 } from "./team-role-places.cases.js";
 
 const AUTHOR = randomUUID();
+const POD_ADMIN = randomUUID();
 const SPACES = { A: randomUUID(), B: randomUUID() };
-const PROJECTS = { P: randomUUID(), Q: randomUUID(), R: randomUUID() };
+const PROJECTS = {
+  P: randomUUID(),
+  Q: randomUUID(),
+  R: randomUUID(),
+  N: randomUUID(),
+};
+/** A role records wear, given to no space, and one given to each space. */
+const WORN = randomUUID();
+const SHARED = { A: randomUUID(), B: randomUUID() };
 const made = new Map<string, GrantRoleRecord>();
 
+const migration = (file: string) =>
+  readFileSync(
+    resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      `../../../database/migrations/${file}`
+    ),
+    "utf8"
+  );
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 /** The seat's role column and pointer for a role of the table. */
 function seatOf(role: PlaceRole, atPod = false): [string, string | null] {
-  if (role === "owner") return ["owner", null];
+  if (role === "owner" || role === "guest") return [role, null];
+  if (role === "copied") return ["admin", null];
   if (role === "default") return [atPod ? "member" : "editor", null];
   const r = made.get(role)!;
-  return [atPod ? "member" : r.base!, r.id];
+  return [atPod && r.base !== "admin" ? "member" : r.base!, r.id];
 }
 
 /** The person of a case, seated as it says, and its record. */
@@ -69,15 +93,27 @@ async function world(c: PlaceCase) {
     `insert into users (id, email, name, user_type) values ($1, $2, 'P', 'human')`,
     [person, `${person}@x.test`]
   );
+  const spaceSeat = (
+    space: string,
+    [role, pointer]: [string, string | null],
+    invitedBy: string | null
+  ) =>
+    q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id, invited_by) values (gen_random_uuid(), $1, $2, $3, $4, $5)`,
+      [space, person, role, pointer, invitedBy]
+    );
   for (const key of ["A", "B"] as const) {
     const role = c.seats[key];
     if (!role) continue;
-    await q(
-      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id, invited_by) values (gen_random_uuid(), $1, $2, $3, $4, $5)`,
-      [SPACES[key], person, ...seatOf(role), AUTHOR]
+    // A copied seat is the pod admin's, and nobody invited them there.
+    if (role === "copied") await spaceSeat(POD_ADMIN, ["admin", null], null);
+    await spaceSeat(
+      SPACES[key],
+      seatOf(role),
+      role === "copied" ? null : AUTHOR
     );
   }
-  for (const key of ["P", "Q"] as const) {
+  for (const key of ["P", "Q", "N"] as const) {
     const role = c.seats[key];
     if (!role) continue;
     await q(
@@ -90,40 +126,113 @@ async function world(c: PlaceCase) {
       `insert into pod_members (id, user_id, pod_role, team_role_id) values (gen_random_uuid(), $1, $2, $3)`,
       [person, ...seatOf(c.seats.pod, true)]
     );
-  const record = randomUUID();
+
+  const id = randomUUID();
+  const space = c.record.space ? SPACES[c.record.space] : null;
+  if (c.record.kind === "session") {
+    const [project] = c.record.filed;
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, workspace_id, project_id, status) values ($1, $2, 'S', 'G', $3, $4, 'active')`,
+      [id, AUTHOR, space, project ? PROJECTS[project] : null]
+    );
+    return { person, id, space };
+  }
   await q(
     `insert into entities (id, user_id, title, type, workspace_id, properties, system_data) values ($1, $2, 'R', $3, $4, '{}'::jsonb, '{}'::jsonb)`,
-    [
-      record,
-      AUTHOR,
-      c.record.kind,
-      c.record.space ? SPACES[c.record.space] : null,
-    ]
+    [id, AUTHOR, c.record.kind, space]
   );
   for (const p of c.record.filed)
     await q(
       `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state) values (gen_random_uuid(), $1, $2, $3, 'belongs_to_project', 'active')`,
-      [AUTHOR, record, PROJECTS[p]]
+      [AUTHOR, id, PROJECTS[p]]
     );
-  return { person, record };
+  const wears = (profile: string, workspace: string | null) =>
+    q(
+      `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties, metadata) values (gen_random_uuid(), $1, $2, $3, $4, '{}'::jsonb, '{}'::jsonb)`,
+      [id, profile, AUTHOR, workspace]
+    );
+  if (c.record.wearsIn) await wears(WORN, SPACES[c.record.wearsIn]);
+  if (c.record.sharedWith) await wears(SHARED[c.record.sharedWith], null);
+  return { person, id, space };
+}
+
+/** Does the person's own clause let the case's row through? */
+async function reads(c: PlaceCase, person: string, id: string) {
+  const grant = await personGrantOf(db, person);
+  const table = c.record.kind === "session" ? focusSessions : entities;
+  const rows = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(
+      and(
+        eq(table.id, id),
+        grant ? personGrantReadClause(table, grant, person) : undefined
+      )
+    );
+  return rows.length === 1;
+}
+
+/** Does the gate's check of their role let them change it? */
+async function changes(
+  c: PlaceCase,
+  person: string,
+  row: { id: string; space: string | null }
+) {
+  const denied = await teamRoleWriteDenial(
+    person,
+    c.record.kind === "session"
+      ? {
+          subjectType: "focus_session",
+          action: "update",
+          workspaceId: row.space,
+          data: { id: row.id },
+        }
+      : { subjectType: "entity", action: "update", data: { id: row.id } }
+  );
+  return denied === null;
 }
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  for (const file of [
+    "0505_grant_roles_pod_wide.sql",
+    "0597_team_roles.sql",
+    "0607_default_role_edits.sql",
+  ])
+    await h.client!.exec(migration(file));
   await q(
     `insert into users (id, email, name, user_type) values ($1, 'a@x.test', 'A', 'human')`,
     [AUTHOR]
   );
-  for (const [key, id] of Object.entries(SPACES))
+  for (const [name, id, slug] of [
+    ["A", SPACES.A, null],
+    ["B", SPACES.B, null],
+    ["Pod admin", POD_ADMIN, "pod-admin"],
+  ])
     await q(
-      `insert into workspaces (id, name, owner_id, settings) values ($1, $2, $3, '{}'::jsonb)`,
-      [id, `Space ${key}`, AUTHOR]
+      `insert into workspaces (id, name, system_slug, owner_id, settings) values ($1, $2, $3, $4, '{}'::jsonb)`,
+      [id, name, slug, AUTHOR]
     );
   for (const [key, id] of Object.entries(PROJECTS))
     await q(
       `insert into projects (id, user_id, name, workspace_id) values ($1, $2, $3, $4)`,
-      [id, AUTHOR, `Project ${key}`, SPACES.A]
+      [id, AUTHOR, `Project ${key}`, key === "N" ? null : SPACES.A]
     );
+  for (const [slug, id, space] of [
+    ["worn", WORN, null],
+    ["shared-a", SHARED.A, SPACES.A],
+    ["shared-b", SHARED.B, SPACES.B],
+  ]) {
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, scope) values ($1, $2, $2, 'role', 'system')`,
+      [id, slug]
+    );
+    if (space)
+      await q(
+        `insert into space_access (object_type, object_id, workspace_id, granted_by, granted_at) values ('profile', $1, $2, $3, now())`,
+        [id, space, AUTHOR]
+      );
+  }
   for (const [name, permissions] of Object.entries(PLACE_ROLES))
     made.set(
       name,
@@ -147,31 +256,12 @@ const CASES = PLACE_CASES.map(
 
 describe("the same table answers for reading and for changing", () => {
   it.each(CASES)("reads: %s", async (_title, c) => {
-    const { person, record } = await world(c);
-    const grant = await personGrantOf(db, person);
-    const rows = await db
-      .select({ id: entities.id })
-      .from(entities)
-      .where(
-        and(
-          eq(entities.id, record),
-          grant ? personGrantReadClause(entities, grant, person) : undefined
-        )
-      );
-    expect(rows.length === 1).toBe(c.allowed);
+    const { person, id } = await world(c);
+    expect(await reads(c, person, id)).toBe(c.allowed);
   });
 
   it.each(CASES)("changes: %s", async (_title, c) => {
-    const { person, record } = await world(c);
-    const refusal = await teamRoleWriteRefusal(db, {
-      personId: person,
-      requests: () =>
-        grantRequestsForWrite({
-          subjectType: "entity",
-          action: "update",
-          data: { id: record },
-        }),
-    });
-    expect(refusal === null).toBe(c.allowed);
+    const { person, ...row } = await world(c);
+    expect(await changes(c, person, row)).toBe(c.allowed);
   });
 });

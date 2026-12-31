@@ -1163,6 +1163,7 @@ export async function personGrantOf(
     personId,
     grant: { scopes, clientId: null },
     podPermissions,
+    seatedSpaceIds: [...seated],
     ownedSpaceIds: spaceSeats
       .filter((s) => s.role === "owner")
       .map((s) => s.placeId!),

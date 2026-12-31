@@ -13,19 +13,38 @@
 export const PLACE_ROLES = {
   tasks: ["entity.task.read", "entity.task.update"],
   documents: ["document.read", "document.update"],
+  /** Deals only. */
+  deals: ["entity.deal.read", "entity.deal.update"],
+  /** Names sessions, and neither reads nor changes one. */
+  noSessions: ["session.create"],
+  /** Tasks only, on Admin's base. */
+  leads: ["entity.task.read", "entity.task.update", "document.delete"],
 } as const;
 
-/** A role made for people, a default member role, or the owner's seat. */
-export type PlaceRole = keyof typeof PLACE_ROLES | "default" | "owner";
+/**
+ * A role made for people, a default member role, the owner's seat, a project's
+ * guest, or the pod admin's seat copied into a space (`copied`).
+ */
+export type PlaceRole =
+  keyof typeof PLACE_ROLES | "default" | "owner" | "guest" | "copied";
 
-type Project = "P" | "Q" | "R";
+/** P, Q and R sit in space A; N in no space. */
+type Project = "P" | "Q" | "R" | "N";
 type Space = "A" | "B" | null;
 
 export interface PlaceCase {
   name: string;
-  seats: Partial<Record<"pod" | "A" | "B" | "P" | "Q", PlaceRole>>;
+  seats: Partial<Record<"pod" | "A" | "B" | "P" | "Q" | "N", PlaceRole>>;
   /** Kind, space (null: in none), and the projects it is filed in. */
-  record: { kind: "task" | "deal"; space: Space; filed: Project[] };
+  record: {
+    kind: "task" | "deal" | "session";
+    space: Space;
+    filed: Project[];
+    /** Wears a role stamped in this space. */
+    wearsIn?: "A" | "B";
+    /** Wears a pod-wide role given to this space. */
+    sharedWith?: "A" | "B";
+  };
   allowed: boolean;
 }
 
@@ -89,6 +108,38 @@ export const PLACE_CASES: readonly PlaceCase[] = [
   ...when({ A: "tasks", P: "default" }, [
     ["a default seat on P answers before the space's", deal("A", "P"), true],
     ["and for what is filed in P alone", deal("A"), false],
+  ]),
+  ...when({ A: "tasks", B: "default" }, [
+    [
+      "a role worn in B changes nothing for a deal of A",
+      { ...deal("A"), wearsIn: "B" },
+      false,
+    ],
+    ["nor for a task of A", { ...task("A"), wearsIn: "B" }, true],
+  ]),
+  ...when({ pod: "tasks", B: "default" }, [
+    [
+      "in no space, with a role given to B: the pod's role answers",
+      { ...deal(null), sharedWith: "B" },
+      false,
+    ],
+  ]),
+  ...when({ B: "tasks" }, [
+    [
+      "in no space, with a role given to B, no pod seat: nothing limits it",
+      { ...deal(null), sharedWith: "B" },
+      true,
+    ],
+  ]),
+  ...when({ pod: "leads", A: "copied" }, [
+    ["a copied admin seat is the pod's role: not a deal", deal("A"), false],
+    ["a copied admin seat is the pod's role: a task", task("A"), true],
+  ]),
+  ...when({ A: "default", P: "tasks", Q: "deals" }, [
+    ["two projects, two limits: not a deal", deal("A", "P", "Q"), false],
+    ["two projects, two limits: nor a task", task("A", "P", "Q"), false],
+    ["a deal filed in Q alone", deal("A", "Q"), true],
+    ["a task filed in Q alone", task("A", "Q"), false],
   ]),
   ...when({ A: "owner", P: "tasks" }, [
     ["what sits in a space they own is not limited", deal("A", "P"), true],
