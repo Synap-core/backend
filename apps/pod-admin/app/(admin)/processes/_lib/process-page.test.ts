@@ -11,6 +11,7 @@ import {
 } from "@synap-core/types/processes";
 import { CATALOGS } from "./copy";
 import {
+  blockedByWords,
   blocksToDraw,
   blockUnavailable,
   countDoors,
@@ -327,6 +328,38 @@ describe("needRow", () => {
     expect(row.label).toBe(words.label);
     expect(row.intentLabel).toBe(words.intentLabel);
     expect(row.label).not.toMatch(/need:/);
+  });
+});
+
+describe("blockedByWords", () => {
+  const need = (over: Partial<ProcessNeed>): ProcessNeed => ({
+    slug: "need:code-host",
+    kind: "need",
+    source: "tools",
+    state: "empty",
+    providers: [],
+    steps: [],
+    label: "Code host",
+    ...over,
+  });
+  const words = (needs: ProcessNeed[]) => {
+    const w = blockedByWords({ needs }, "en");
+    return w && say(w);
+  };
+  it("names the one connection missing, and counts several", () => {
+    expect(words([need({})])).toBe("Code host isn’t connected yet.");
+    expect(words([need({}), need({ slug: "need:crm" })])).toBe(
+      "2 things it needs aren’t connected yet."
+    );
+  });
+  it("is silent for a filled need, one not checked, and a bare tool", () => {
+    expect(
+      words([
+        need({ state: "filled" }),
+        need({ state: "unknown" }),
+        need({ kind: "capability", slug: "synap_ask" }),
+      ])
+    ).toBeNull();
   });
 });
 

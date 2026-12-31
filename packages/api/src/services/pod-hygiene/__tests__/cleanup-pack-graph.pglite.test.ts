@@ -28,6 +28,7 @@
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const h = vi.hoisted(() => ({
   client: null as null | {

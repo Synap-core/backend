@@ -30,7 +30,8 @@ Explore a new screen, page, component or user flow as one HTML page, attached on
 2. **Write one self-contained page**: `synap_create_document` with `type: "html"`, a `title`, the
    whole page as `content`, and `attachTo: {kind: "entity", id: <the ui-design>}`. The `ui-design`
    kind opens on its first attached HTML page (`presentation.detail: attached-page`): the person
-   opens the design and sees the page running, its status and facts above it. Put the variants IN the
+   opens the design and the page has the whole view; its status, its facts and the approval are in its
+   normal version, one floating button away. Put the variants IN the
    page (a switch at its top: A, B, C), not in sibling records, so one page compares them. Rules of an
    HTML page (inline only, no network, read-only pod data through `reads`): load
    `system/surfaces/html`.
