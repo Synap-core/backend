@@ -11,9 +11,9 @@
  *                           Take back.
  *
  * Allow approves the open request (`cell/allow_sites`). With no open request
- * (one was declined, or a website was taken back) it goes through the same
- * two steps as a person's own save: the pod names the exact list and its
- * fingerprint, and only the list shown here is sent back.
+ * (one was declined, or a website was taken back) it sends the list drawn here
+ * with the fingerprint READ WITH IT, so the yes is to what the person saw: a
+ * cell that changed since is refused, and what it needs now is read again.
  */
 
 import { useState, type ReactNode } from "react";
@@ -33,6 +33,8 @@ export interface CellSites {
   missing: string[];
   proposalId: string | null;
   note: string;
+  /** What a yes to all of them names: this code, what it reads, this list. */
+  contentSha256: string;
   mayChange: boolean;
 }
 
@@ -54,44 +56,30 @@ export function mayNeedSites(
   );
 }
 
-/** Same websites, whatever their order. Pure. */
-export function sameSites(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((s) => b.includes(s));
-}
-
-type SitesAsk = { sites: string[]; contentSha256: string | null };
-
-/** Change what a cell reaches; `done` after the pod wrote it. */
+/** Change what a cell reaches, then read it again, refused or not. */
 function useSetSites(
   typeKey: string,
   workspaceId: string | null,
-  onDone: () => void
+  onSettled: () => void
 ) {
   const setSites = trpc.widgetDefinitions.setSites.useMutation();
   const [failed, setFailed] = useState(false);
   const [running, setRunning] = useState(false);
-  const run = async (sites: string[]) => {
+  const run = async (sites: string[], approvedContentSha256?: string) => {
     setFailed(false);
     setRunning(true);
-    const input = { typeKey, workspaceId, sites };
     try {
-      try {
-        await setSites.mutateAsync(input);
-      } catch (err) {
-        const ask = (err as { data?: { cellSites?: SitesAsk } }).data
-          ?.cellSites;
-        // The pod's list must be the one the person was shown, no more.
-        if (!ask?.contentSha256 || !sameSites(ask.sites, sites)) throw err;
-        await setSites.mutateAsync({
-          ...input,
-          approvedContentSha256: ask.contentSha256,
-        });
-      }
-      onDone();
+      await setSites.mutateAsync({
+        typeKey,
+        workspaceId,
+        sites,
+        ...(approvedContentSha256 ? { approvedContentSha256 } : {}),
+      });
     } catch {
       setFailed(true);
     } finally {
       setRunning(false);
+      onSettled();
     }
   };
   return { run, running, failed };
@@ -161,7 +149,11 @@ function CellSitesWaiting({
               setDeclined(false);
               if (sites.proposalId)
                 approve.mutate({ proposalId: sites.proposalId });
-              else void allow.run([...sites.allowed, ...sites.missing]);
+              else
+                void allow.run(
+                  [...sites.allowed, ...sites.missing],
+                  sites.contentSha256
+                );
             }}
           >
             {t("sites.allow")}

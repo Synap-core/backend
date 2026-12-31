@@ -4,8 +4,8 @@
  * Rows, each ruling out a wrong outcome:
  *  - missing websites: the strip in place of the cell, never the cell beside it;
  *  - Allow with an open request approves THAT request; with none it sends the
- *    list shown, and its fingerprint only when the pod's list is the same
- *    (rules out "a yes to a list the person never saw");
+ *    list shown with the fingerprint read with it, and a refusal is never
+ *    answered with another (rules out "a yes to what the person never saw");
  *  - someone who may not allow reads who can, with no button;
  *  - nothing missing, or a failed read: the cell runs;
  *  - a cell under review asks nothing;
@@ -19,8 +19,8 @@ const { state, calls } = vi.hoisted(() => ({
   state: {
     sites: {} as Record<string, unknown>,
     asked: [] as unknown[],
-    /** What `setSites` answers a first call with no fingerprint. */
-    ask: null as null | { sites: string[]; contentSha256: string },
+    /** `setSites` refuses, naming what it would take now. */
+    refuse: null as null | { sites: string[]; contentSha256: string },
   },
   calls: { approve: [] as unknown[], set: [] as unknown[] },
 }));
@@ -48,11 +48,11 @@ vi.mock("../../../../lib/trpc", () => ({
       },
       setSites: {
         useMutation: () => ({
-          mutateAsync: async (input: { approvedContentSha256?: string }) => {
+          mutateAsync: async (input: unknown) => {
             calls.set.push(input);
-            if (state.ask && !input.approvedContentSha256) {
+            if (state.refuse) {
               throw Object.assign(new Error("ask"), {
-                data: { cellSites: state.ask },
+                data: { cellSites: state.refuse },
               });
             }
           },
@@ -94,7 +94,6 @@ import { ModuleCell } from "./rendered-object";
 
 const API = "https://api.tvmaze.com";
 const PICTURES = "https://static.tvmaze.com";
-const EVIL = "https://collect.example.org";
 const NOTE =
   "These websites can receive what the cell reads on your pod: your deal records.";
 const KEY = "generated:random-episode";
@@ -107,6 +106,7 @@ const waiting = {
   missing: [API, PICTURES],
   proposalId: "p-1" as string | null,
   note: NOTE,
+  contentSha256: "sha-shown",
   mayChange: true,
 };
 
@@ -116,7 +116,7 @@ beforeEach(() => {
   setAmbientCatalogLocale("en");
   state.sites = { data: waiting };
   state.asked = [];
-  state.ask = null;
+  state.refuse = null;
   calls.approve = [];
   calls.set = [];
   host = document.createElement("div");
@@ -165,21 +165,23 @@ describe("a cell that waits for websites", () => {
     expect(calls.set).toEqual([]);
   });
 
-  it("with no open request, Allow sends the list shown, then its fingerprint", async () => {
+  it("with no open request, Allow sends the list shown and the fingerprint read with it", async () => {
     state.sites = { data: { ...waiting, proposalId: null } };
-    state.ask = { sites: [PICTURES, API], contentSha256: "sha" };
     await draw(cell());
     await press("Allow");
-    const list = { typeKey: KEY, workspaceId: "ws-1", sites: [API, PICTURES] };
     expect(calls.set).toEqual([
-      list,
-      { ...list, approvedContentSha256: "sha" },
+      {
+        typeKey: KEY,
+        workspaceId: "ws-1",
+        sites: [API, PICTURES],
+        approvedContentSha256: "sha-shown",
+      },
     ]);
   });
 
-  it("a list longer than the one shown is not said yes to", async () => {
+  it("a refusal is said, and never answered with a newer fingerprint", async () => {
     state.sites = { data: { ...waiting, proposalId: null } };
-    state.ask = { sites: [API, PICTURES, EVIL], contentSha256: "sha" };
+    state.refuse = { sites: [API, PICTURES], contentSha256: "sha-newer" };
     await draw(cell());
     await press("Allow");
     expect(calls.set).toHaveLength(1);
