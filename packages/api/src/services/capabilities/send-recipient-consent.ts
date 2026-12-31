@@ -23,12 +23,9 @@
  * messaging door's own derivation (`readRecipientDoNotContact`).
  *
  * EVERY MARK HOLDS: an address names the record that holds its atom, and
- * also every record whose own properties carry it. Every record marked do
- * not contact, pod-wide, whoever keeps it, refuses a send to an address its
- * own properties carry (the same extractor and normalizer as the atoms:
- * `extractIdentitySignals`, `normalizeIdentitySignal`). It starts from the
- * mark, the few records that carry it, never from the address. It only ever
- * refuses.
+ * also every record whose own properties carry it. The one rule lives in
+ * `do-not-contact.ts` (`readMarkedRecordCarrying`); this module hands it the
+ * addresses a send names.
  *
  * UNRESOLVABLE RECIPIENT (no declared address, or an address that names no
  * person the pod knows): the run goes on, exactly as the messaging door goes
@@ -36,7 +33,7 @@
  * does not widen the door to refuse an unknown one.
  *
  * NAMING. The refusal names the person and their reason only when the caller
- * may read that person (`readableRecipient`, the key's grant floor): an app
+ * may read that person (`doNotContactRefusalFor`, the key's grant floor): an app
  * that typed an email must not learn whose it is from a refusal.
  *
  * A failed READ throws: the run fails without reaching the provider, never
@@ -48,31 +45,24 @@ import {
   and,
   eq,
   or,
-  isNull,
-  drizzleSql,
   channels,
   ChannelType,
-  extractIdentitySignals,
-  normalizeIdentitySignal,
   resolveIdentity,
   isLinkedinUrl,
   providerExternalId,
   PROVIDER_ID_PROPERTY_KEYS,
   type IdentitySignal,
 } from "@synap/database";
-import { entities } from "@synap/database/schema";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
-  DO_NOT_CONTACT_PROPERTY,
-  doNotContactRefusal,
-  isDoNotContactSet,
+  doNotContactRefusalFor,
   isPersonContactIntent,
+  readMarkedRecordCarrying,
   readPersonDoNotContact,
   readRecipientDoNotContact,
   type DoNotContactFlag,
 } from "../channels/do-not-contact.js";
 import { readInputMap, type RecipientAddress } from "./intent-input.js";
-import { readableRecipient } from "./intent-recipient.js";
 
 /** The verb facts this check reads (a loader must select both columns). */
 export interface ContactVerb {
@@ -166,41 +156,6 @@ export function recipientSignals(a: RecipientAddressValue): IdentitySignal[] {
   }
 }
 
-/** One atom as the identity door stores it: its type and canonical value. */
-const atomKey = (s: IdentitySignal): string =>
-  `${s.type}\u0000${normalizeIdentitySignal(s.type, s.value)}`;
-
-/**
- * The first record marked do not contact whose OWN properties carry one of
- * these atoms, or null. Read pod-wide from the mark (whoever keeps the
- * record): it only refuses, and names nobody the caller may not read.
- */
-async function readMarkedRecordCarrying(
-  signals: readonly IdentitySignal[]
-): Promise<DoNotContactFlag | null> {
-  if (signals.length === 0) return null;
-  const wanted = new Set(signals.map(atomKey));
-  const marked = await db
-    .select({ id: entities.id, properties: entities.properties })
-    .from(entities)
-    .where(
-      and(
-        isNull(entities.deletedAt),
-        drizzleSql`trim(${entities.properties} ->> ${DO_NOT_CONTACT_PROPERTY}) = 'true'`
-      )
-    );
-  for (const row of marked) {
-    if (!isDoNotContactSet(row.properties)) continue;
-    const carried = extractIdentitySignals(
-      (row.properties ?? {}) as Record<string, unknown>
-    );
-    if (!carried.some((s) => wanted.has(atomKey(s)))) continue;
-    const flag = await readPersonDoNotContact(row.id);
-    if (flag) return flag;
-  }
-  return null;
-}
-
 /**
  * The first flagged person a send verb's run would reach, or null (not a
  * send, no recipient the pod can name, or nobody flagged).
@@ -229,7 +184,13 @@ export async function readCapabilityRecipientDoNotContact(
             eq(channels.externalId as never, a.value)
           )
         ),
-        columns: { contextObjectType: true, contextObjectId: true },
+        columns: {
+          contextObjectType: true,
+          contextObjectId: true,
+          externalId: true,
+          externalSource: true,
+          metadata: true,
+        },
       });
       const flag = await readRecipientDoNotContact(channel);
       if (flag) return flag;
@@ -274,15 +235,9 @@ export async function refuseFlaggedCapabilityRecipient(
 ): Promise<DoNotContactCapabilityRefusal | null> {
   const flag = await readCapabilityRecipientDoNotContact(verb, parameters, ctx);
   if (!flag) return null;
-  const readable = await readableRecipient(
-    { userId: ctx.userId, agentUserId: ctx.agentUserId ?? null },
-    flag.personId
-  );
   return {
     kind: "error",
-    message: doNotContactRefusal(
-      readable ? flag : { ...flag, name: null, reason: null }
-    ),
+    message: await doNotContactRefusalFor(flag, ctx),
     errorClass: "do_not_contact",
   };
 }

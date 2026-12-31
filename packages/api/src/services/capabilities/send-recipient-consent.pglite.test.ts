@@ -534,6 +534,23 @@ describe("do not contact: every marked record refuses the address its own proper
     expect(h.calls).toHaveLength(0);
   });
 
+  it("a run naming only the recipient's record (by id), unmarked, whose address a marked record carries: refused", async () => {
+    const out = await run("gmail_send", mail("someone-else@example.test"), {
+      intentRequest: {
+        intent: "send_message",
+        actionId: "a2",
+        tool: "mail",
+        label: "Mail",
+        account: null,
+        recipient: { id: HELD, name: "Léa Petit" },
+        input: {},
+      },
+    });
+    expect(out).toMatchObject({ kind: "error", errorClass: "do_not_contact" });
+    expect(h.calls).toHaveLength(0);
+    expect(h.proposals).toHaveLength(0);
+  });
+
   it("the refusal names nobody the sender may not read", async () => {
     const out = await run("gmail_send", mail("lea@example.test"));
     expect(JSON.stringify(out)).not.toContain("Léa");
