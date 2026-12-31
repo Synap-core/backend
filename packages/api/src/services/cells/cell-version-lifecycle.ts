@@ -724,7 +724,18 @@ export async function approveCellDraft(input: {
       (input.proposalId ? [] : null),
     writes: (d.writes as CellBridgeDeclaredWrites | null) ?? null,
     approvedFromVersion: input.version,
-    ...(input.proposalId ? { proposalId: input.proposalId } : {}),
+    // A review lists the websites; this approval does not show them. So a
+    // draft with other code or more reads goes live without them, still named
+    // as needed, and the person is asked where the cell is drawn.
+    ...(input.proposalId
+      ? { proposalId: input.proposalId }
+      : {
+          listUnseen: true as const,
+          declaredSites: [
+            ...(cell.externalHosts ?? []),
+            ...((d.externalHosts as string[] | null) ?? []),
+          ],
+        }),
     userId: input.userId,
   });
   // The pointer as the write left it (a draft equal to the live version
