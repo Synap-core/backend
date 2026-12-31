@@ -10,8 +10,12 @@
  * for: only its person can approve it, it is theirs to read, and it runs as
  * them.
  *
- * A credential that does not resolve per person (a tool's own key, a key per
- * record) is the same whoever approves, and leaves the request as it was.
+ * A run uses NOBODY's account only when that is proven: every tool it reaches
+ * is read and holds a fixed key (a tool's own stored key, an MCP server's),
+ * or it reaches no tool. Anything not proven is the person's: a verb or tool
+ * that cannot be read, a code skill (it may call what it never declares), a
+ * pick of a connection, a key per record (`per_entity`, a person's when the
+ * record is one), a credential scheme not in the table below.
  *
  * A BUILTIN verb's handler decides in code what it touches, so each one is
  * judged once, by name, in the table that also says whether it acts with its
@@ -63,14 +67,17 @@ const SCHEME_RESOLVES_PER_PERSON: Record<CredentialRefScheme, boolean> = {
   mcp: false,
 };
 
+/**
+ * Does this credential resolve to the acting person's own? No credential:
+ * no. A scheme this table does not know: yes, until it is proven a fixed key.
+ */
 function credentialRefIsPerPerson(ref: string | null | undefined): boolean {
   if (!ref) return false;
   const scheme = parseCredentialRef(ref)?.scheme;
-  return (
-    !!scheme &&
-    Object.hasOwn(SCHEME_RESOLVES_PER_PERSON, scheme) &&
-    SCHEME_RESOLVES_PER_PERSON[scheme as CredentialRefScheme]
-  );
+  if (!scheme || !Object.hasOwn(SCHEME_RESOLVES_PER_PERSON, scheme)) {
+    return true;
+  }
+  return SCHEME_RESOLVES_PER_PERSON[scheme as CredentialRefScheme];
 }
 
 /** A tool row (or one of its ways to connect) whose credential is the acting person's. */
@@ -78,26 +85,33 @@ function toolRowIsPerPerson(row: {
   authBinding: string | null;
   credentialRef: string | null;
 }): boolean {
+  // `per_entity` resolves the subject's own key first (the dispatcher's
+  // per-entity binding): a person's, whenever the subject is one.
   return (
     row.authBinding === "per_user" ||
     row.authBinding === "per_agent" ||
+    row.authBinding === "per_entity" ||
     credentialRefIsPerPerson(row.credentialRef)
   );
 }
 
 /**
  * Do any of these tools, through any way to connect the run may take, use the
- * acting person's credential? `authMethod`: the way the filing pinned.
+ * acting person's credential? `authMethod`: the way the filing pinned. A tool
+ * that cannot be read (not an id, or no such tool) is not proven a fixed key,
+ * so it counts as the person's.
  */
 async function toolsArePerPerson(
   reader: Reader,
   toolIds: readonly string[],
   authMethod: string | null
 ): Promise<boolean> {
-  const ids = [...new Set(toolIds.filter((id) => isUuid(id)))];
+  if (toolIds.some((id) => !isUuid(id))) return true;
+  const ids = [...new Set(toolIds)];
   if (ids.length === 0) return false;
   const rows = await reader
     .select({
+      id: tools.id,
       authBinding: tools.authBinding,
       credentialRef: tools.credentialRef,
       config: tools.config,
@@ -111,6 +125,8 @@ async function toolsArePerPerson(
           : inArray(tools.methodOf, ids)
       )
     );
+  const found = new Set(rows.map((row) => row.id));
+  if (ids.some((id) => !found.has(id))) return true;
   // A messaging provider's host is always somebody's account, whatever key the
   // tool holds (one stored key serves every account): never nobody's.
   return rows.some(
@@ -232,10 +248,17 @@ export async function runUsesAPersonsAccount(
   reader: Reader = db
 ): Promise<boolean> {
   const { data } = request;
-  const selector = data.connectionSelector as
-    { connectionId?: unknown } | null | undefined;
-  // A picked connection is the picker's own (`resolveBoundCredentialRef`).
-  if (typeof selector?.connectionId === "string" && selector.connectionId) {
+  // A picked connection is the picker's own (`resolveBoundCredentialRef`),
+  // and a pick by the object it is for (`contextObjectId`) resolves that
+  // object's own: any pick at all is somebody's account.
+  const selector = data.connectionSelector;
+  if (
+    selector &&
+    typeof selector === "object" &&
+    Object.values(selector).some(
+      (v) => v !== null && v !== undefined && v !== ""
+    )
+  ) {
     return true;
   }
   const authMethod =
@@ -255,7 +278,9 @@ export async function runUsesAPersonsAccount(
       : typeof data.capabilityId === "string" && data.capabilityId
         ? data.capabilityId
         : request.targetId;
-  if (!isUuid(skillId)) return false;
+  // "Nobody's" is proven, never assumed: a verb that cannot be read is the
+  // person's.
+  if (!isUuid(skillId)) return true;
   const [skill] = await reader
     .select({
       name: skills.name,
@@ -265,7 +290,9 @@ export async function runUsesAPersonsAccount(
     .from(skills)
     .where(eq(skills.id, skillId))
     .limit(1);
-  if (!skill) return false;
+  if (!skill) return true;
+  // A code skill may call any provider or read any secret it never declares.
+  if (skill.kind === "code") return true;
   if (skill.kind === "builtin") {
     const { builtinUsesAPersonsAccount } =
       await import("../automations/outward-flow.js");

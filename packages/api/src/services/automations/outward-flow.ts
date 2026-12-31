@@ -235,7 +235,8 @@ export const BUILTIN_VERB_REACH: Readonly<
   "http.get_json": { owner: true, account: false },
   "http.allow_host": { owner: true, account: false },
   "agent_report.mark_fixed": { owner: true, account: false },
-  "web.search": { owner: true, account: false },
+  // Runs the person's own search provider, on their key.
+  "web.search": { owner: true, account: true },
   "library.search": { owner: true, account: true },
   "library.add": { owner: true, account: true },
   "library.add_status": { owner: true, account: true },

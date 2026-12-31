@@ -93,6 +93,10 @@ const BUILTIN_VERB = randomUUID();
 const ACCOUNTS_VERB = randomUUID();
 const WEB_READ_VERB = randomUUID();
 const UNKNOWN_BUILTIN = randomUUID();
+const SCRIPT_SKILL = randomUUID();
+const SEARCH_VERB = randomUUID();
+const PLAIN_VERB = randomUUID();
+const PER_RECORD_TOOL = randomUUID();
 const LENS_READ_VERB = randomUUID();
 
 beforeAll(async () => {
@@ -124,6 +128,7 @@ beforeAll(async () => {
     [BROKER_TOOL, "mail", "nango://google-mail", "static"],
     [PER_PERSON_TOOL, "crm", null, "per_user"],
     [KEY_TOOL, "weather", `vault://${randomUUID()}`, "static"],
+    [PER_RECORD_TOOL, "inbox", `vault://${randomUUID()}`, "per_entity"],
   ])
     await q(
       `insert into tools (id, created_by, name, kind, credential_ref, auth_binding) values ($1,$2,$3,'provider',$4,$5)`,
@@ -147,7 +152,11 @@ beforeAll(async () => {
       [randomUUID(), owner, account]
     );
   await q(
-    `insert into skills (id, user_id, name, kind) values ($1,$3,'crm.update','code'), ($2,$3,'entity.create','builtin'), ($4,$3,'messaging.accounts','builtin'), ($5,$3,'web.read','builtin'), ($6,$3,'not.a.known.verb','builtin'), ($7,$3,'entity.query','builtin')`,
+    `insert into skills (id, user_id, name, kind) values ($1,$4,'script.run','code'), ($2,$4,'web.search','builtin'), ($3,$4,'plain.verb','declarative')`,
+    [SCRIPT_SKILL, SEARCH_VERB, PLAIN_VERB, BEN]
+  );
+  await q(
+    `insert into skills (id, user_id, name, kind) values ($1,$3,'crm.update','declarative'), ($2,$3,'entity.create','builtin'), ($4,$3,'messaging.accounts','builtin'), ($5,$3,'web.read','builtin'), ($6,$3,'not.a.known.verb','builtin'), ($7,$3,'entity.query','builtin')`,
     [
       CODE_VERB,
       BUILTIN_VERB,
@@ -283,6 +292,38 @@ describe("the filing door reads whose account a run uses", () => {
     expect(accountOf(await call("/acc-unknown/chats"))).toBe(ANA);
     expect(accountOf(await call("/accounts", "GET"))).toBe(ANA);
     expect(accountOf(await call("/auth/hosted"))).toBe(ANA);
+  });
+
+  it("counts as the person's whatever is not proven nobody's", async () => {
+    const asTool = (id: string, extra: Record<string, unknown> = {}) =>
+      fileRun(id, { capabilityKind: "tool", capabilityId: id, ...extra });
+    // A verb or a tool that cannot be read.
+    expect(accountOf(await fileRun(randomUUID(), {}))).toBe(ANA);
+    expect(
+      accountOf(await fileRun(SCRIPT_SKILL, { capabilityId: "a-name" }))
+    ).toBe(ANA);
+    expect(accountOf(await asTool(randomUUID()))).toBe(ANA);
+    // A code skill, which may call what it never declares.
+    expect(
+      accountOf(await fileRun(SCRIPT_SKILL, { skillId: SCRIPT_SKILL }))
+    ).toBe(ANA);
+    // A key per record, and a pick by the record it is for.
+    expect(accountOf(await asTool(PER_RECORD_TOOL))).toBe(ANA);
+    expect(
+      accountOf(
+        await asTool(KEY_TOOL, {
+          connectionSelector: { contextObjectId: randomUUID() },
+        })
+      )
+    ).toBe(ANA);
+    // A search on the person's own provider.
+    expect(
+      accountOf(await fileRun(SEARCH_VERB, { skillId: SEARCH_VERB }))
+    ).toBe(ANA);
+    // A declarative verb that reaches no tool: proven nobody's.
+    expect(
+      accountOf(await fileRun(PLAIN_VERB, { skillId: PLAIN_VERB }))
+    ).toBeNull();
   });
 
   it("records nobody's account for a tool with its own key or a builtin verb", async () => {
