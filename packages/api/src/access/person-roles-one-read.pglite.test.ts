@@ -54,6 +54,8 @@ const { renewPersonGrants } = await import("@synap/database");
 const EDITOR = randomUUID();
 /** A seat on a role a person made. */
 const NARROWED = randomUUID();
+/** A viewer seat on the default Viewer row. */
+const VIEWER = randomUUID();
 const LISTENERS = Array.from({ length: 10 }, () => randomUUID());
 const W = randomUUID();
 const RECORD = randomUUID();
@@ -107,6 +109,15 @@ beforeAll(async () => {
       [randomUUID(), W, id, role]
     );
   }
+  await q(`insert into users (id, email) values ($1,$2)`, [
+    VIEWER,
+    `${VIEWER}@example.test`,
+  ]);
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role, team_role_id)
+     select $1,$2,$3,'viewer',id from grant_roles where system_key = 'viewer'`,
+    [randomUUID(), W, VIEWER]
+  );
   await q(
     `insert into entities (id, user_id, workspace_id, title, type) values ($1,$2,$3,'r','note')`,
     [RECORD, EDITOR, W]
@@ -171,6 +182,18 @@ describe("a person a role limits", () => {
     expect(
       await asPerson(EDITOR, async () => getRequestPersonGrant())
     ).toBeUndefined();
+  });
+
+  it("an edited Viewer row goes the long way", async () => {
+    expect(await counted(() => readAs(VIEWER))).toBe(1);
+    await q(
+      `update grant_roles set edited_at = created_at + interval '1 second' where system_key = 'viewer'`
+    );
+    expect(await counted(async () => readAs(VIEWER))).toBeGreaterThan(1);
+    expect(await readAs(VIEWER)).toBeDefined();
+    await q(
+      `update grant_roles set edited_at = null where system_key = 'viewer'`
+    );
   });
 
   it("a role changed in a batch counts for what comes after it", async () => {
