@@ -1007,6 +1007,7 @@ export async function expireSessionEphemerals(
         targetType: proposals.targetType,
         status: proposals.status,
         data: proposals.data,
+        personal: drizzleSql<boolean>`${personalRequestSql()}`,
       })
       .from(proposals)
       .where(
@@ -1029,6 +1030,10 @@ export async function expireSessionEphemerals(
       from: UNDECIDED_PROPOSAL_STATUSES,
       where: and(inArray(proposals.id, ids), NOT_PARTLY_APPLIED),
     }).returning({ id: proposals.id });
+    // The count goes back to whoever closes the session.
+    const personal = new Set(
+      pending.filter((p) => p.personal).map((p) => p.id)
+    );
     // Expired = no longer decidable: its bell rows leave with it (one door with approve/reject).
     markProposalNotificationsActioned(rows.map((r) => r.id));
     await discardExpiredSourceBlobs(
@@ -1042,7 +1047,7 @@ export async function expireSessionEphemerals(
         "session closed — expired its unanswered session-bound proposals"
       );
     }
-    return rows.length;
+    return rows.filter((r) => !personal.has(r.id)).length;
   } catch (err) {
     // A lens on the queue is worth less than the session close itself.
     logger.warn({ err, sessionId }, "session-close expiry failed (non-fatal)");

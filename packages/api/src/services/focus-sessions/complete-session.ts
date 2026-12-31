@@ -73,6 +73,7 @@ import {
   oweSlotTransitions,
   workUnitActorOf,
   type WorkUnitActor,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { WORKER_TARGET_REASONS } from "@synap-core/types/workers";
 import {
@@ -1144,6 +1145,7 @@ export async function completeFocusSession(
     .where(
       and(
         eq(proposals.sessionId, sessionId),
+        personalRequestVisibleWhere(params.userId),
         eq(proposals.status, ProposalStatus.PENDING)
       )
     )

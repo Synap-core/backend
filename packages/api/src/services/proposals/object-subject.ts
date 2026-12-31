@@ -38,6 +38,8 @@ import {
   documents,
   proposals,
   drizzleSql,
+  and,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -149,9 +151,12 @@ export async function findCreatingProposals(
           .select(cols)
           .from(proposals)
           .where(
-            inArray(
-              proposals.id,
-              stamped.map((o) => o.sourceProposalId!)
+            and(
+              inArray(
+                proposals.id,
+                stamped.map((o) => o.sourceProposalId!)
+              ),
+              personalRequestVisibleWhere(viewer)
             )
           )
       : Promise.resolve([]),
@@ -175,7 +180,12 @@ export async function findCreatingProposals(
           // Only a proposal that APPLIED something can have created the object:
           // a rejected / withdrawn / expired first attempt before a retry is
           // not its birth, and neither is a pending one.
-          .where(inArray(proposals.status, [...APPLYING_STATUSES]))
+          .where(
+            and(
+              inArray(proposals.status, [...APPLYING_STATUSES]),
+              personalRequestVisibleWhere(viewer)
+            )
+          )
           .orderBy(proposals.targetId, proposals.createdAt, proposals.id)
       : Promise.resolve([]),
   ]);

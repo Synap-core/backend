@@ -61,6 +61,7 @@ import {
   eq,
   ProposalStatus,
   type FocusSession,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   listSessionEvaluations,
@@ -421,6 +422,7 @@ export async function loadOpenRequiredWork(
         .where(
           and(
             eq(proposals.sessionId, session.id),
+            personalRequestVisibleWhere(session.userId),
             eq(proposals.status, ProposalStatus.PENDING)
           )
         )

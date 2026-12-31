@@ -40,6 +40,7 @@ import {
   inArray,
   proposals,
   focusSessions,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
@@ -167,6 +168,7 @@ export async function revertSession(args: {
     .where(
       and(
         eq(proposals.sessionId, args.sessionId),
+        personalRequestVisibleWhere(args.userId),
         inArray(proposals.status, [
           ProposalStatus.APPROVED,
           ProposalStatus.AUTO_APPROVED,

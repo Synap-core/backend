@@ -50,6 +50,8 @@ import {
   chatTurns,
   drizzleSql,
   focusSessions,
+  not,
+  personalRequestSql,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -367,6 +369,8 @@ export async function stopSessionWork(args: {
       .where(
         and(
           eq(proposals.sessionId, session.id),
+          // Kept on the session, which others may read.
+          not(personalRequestSql()),
           inArray(proposals.status, [
             ProposalStatus.APPROVED,
             ProposalStatus.AUTO_APPROVED,

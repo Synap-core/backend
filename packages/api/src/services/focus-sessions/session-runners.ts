@@ -134,6 +134,7 @@ import {
   RUNNER_STATES,
   runnerLiveSql,
   type RunnerState,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { alias } from "drizzle-orm/pg-core";
 import { createLogger } from "@synap-core/core";
@@ -1257,7 +1258,13 @@ export async function loadSeenWriting(
     )
     .innerJoin(agent, eq(agent.id, proposals.agentUserId))
     .leftJoin(machine, eq(machine.id, agent.hostUserId))
-    .where(and(gt(proposals.createdAt, since), isNotNull(agent.hostUserId)))
+    .where(
+      and(
+        gt(proposals.createdAt, since),
+        isNotNull(agent.hostUserId),
+        personalRequestVisibleWhere(userId)
+      )
+    )
     .groupBy(agent.id, machine.name, focusSessions.id)
     .orderBy(desc(lastWrite));
   const out = new Map<string, SeenWriting>();

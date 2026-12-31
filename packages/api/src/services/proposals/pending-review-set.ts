@@ -16,6 +16,7 @@ import {
   inArray,
   desc,
   drizzleSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import type { ProposalOpenFacts } from "@synap-core/types/proposals";
 import { isUuid } from "@synap-core/types/property-render";
@@ -53,6 +54,8 @@ function openKeysOf(data: ReturnType<typeof drizzleSql>) {
 
 export async function pendingReviewSet(input: {
   agentUserId: string;
+  /** The person the set is shown to. */
+  userId: string;
   sessionIds: readonly string[];
   /** Ids that lead the set when still pending (the call's own proposals). */
   leadIds: readonly string[];
@@ -80,6 +83,7 @@ export async function pendingReviewSet(input: {
       and(
         eq(proposals.status, ProposalStatus.PENDING),
         eq(proposals.agentUserId, input.agentUserId),
+        personalRequestVisibleWhere(input.userId),
         inArray(proposals.sessionId, sessionIds)
       )
     )
