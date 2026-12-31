@@ -3,10 +3,10 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 /**
  * EVERY ATTRIBUTED WRITE CARRIES ITS ATTRIBUTION AS DATA.
  *
- * Live, 2026-09-14: a `synap_capture` sent with no `sessionId` while 10+
- * sessions were open was filed under the newest one — and the only disclosure
- * was a trailing "Note: …" text. A dropped explicit `sessionId` (not owned) was
- * disclosed nowhere at all.
+ * A `synap_capture` sent with no `sessionId` while 10+ sessions are open is
+ * filed under the newest one, and the reply says so as data (`attribution`),
+ * not only as a trailing "Note: …" text. An explicit `sessionId` the caller
+ * cannot name is refused, and the reply says nothing was written.
  *
  * Driven through the real `executeMCPToolViaHubProtocol` → real
  * `resolveSessionHandle` (ownership check + open-session read), with the

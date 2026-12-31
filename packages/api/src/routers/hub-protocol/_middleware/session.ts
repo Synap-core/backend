@@ -96,12 +96,15 @@ async function focusSessionAccess(
  * What a session handle a caller named comes to: `named` (theirs, or one whose
  * room they may write in, whose rule then holds their writes) or refused.
  */
+export type SessionHandleVerdictCode =
+  "SESSION_ID_INVALID" | "SESSION_NOT_YOURS" | "SESSION_UNREAD";
+
 export type SessionHandleVerdict =
   | { kind: "named"; sessionId: string; access: "owned" | "room" }
   | {
       kind: "refused";
       status: 400 | 403 | 503;
-      code: "SESSION_ID_INVALID" | "SESSION_NOT_YOURS" | "SESSION_UNREAD";
+      code: SessionHandleVerdictCode;
       error: string;
     };
 
@@ -189,6 +192,23 @@ export function isWriteThatBindsSession(
 }
 
 /**
+ * Is the header's session refused for THIS request? A session that could not
+ * be read is refused on every write, a start included (its rule is unknown, so
+ * nothing may begin); a dead or foreign one only where the write binds it.
+ */
+export function refusesHeaderSession(
+  code: SessionHandleVerdictCode,
+  method: string | undefined,
+  path: string | undefined
+): boolean {
+  if (code === "SESSION_UNREAD") {
+    const m = (method ?? "").toUpperCase();
+    return !(m === "GET" || m === "HEAD" || m === "OPTIONS");
+  }
+  return isWriteThatBindsSession(method, path);
+}
+
+/**
  * Hono middleware. Mount AFTER the auth middleware (it reads the resolved
  * `userId`) and before the route registrations.
  */
@@ -207,7 +227,7 @@ export async function sessionMiddleware(
       // session's rule. A read binds nothing, and a call that STARTS a session
       // names none; refusing those would leave a client holding a dead id
       // unable to read anything or begin again. They go on with no session.
-      if (isWriteThatBindsSession(c.req.method, c.req.path)) {
+      if (refusesHeaderSession(verdict.code, c.req.method, c.req.path)) {
         return c.json(
           { error: verdict.error, code: verdict.code },
           verdict.status

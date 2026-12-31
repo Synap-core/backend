@@ -254,6 +254,37 @@ describe("hub X-Session-Id reaches the governance gate", () => {
     });
   });
 
+  it("an unreadable session is refused on every write, a session start included", async () => {
+    shouldThrow = true;
+    for (const [method, path] of [
+      ["POST", "/api/hub/focus-sessions"],
+      ["POST", "/api/hub/focus-sessions/orchestrate"],
+      ["POST", "/api/hub/entities"],
+    ] as const) {
+      const { routeRan, answer } = await namedSessionSeenByRoute(
+        OWNED,
+        "user-A",
+        { method, path }
+      );
+      expect(routeRan, path).toBe(false);
+      expect(answer, path).toMatchObject({
+        status: 503,
+        body: { code: "SESSION_UNREAD" },
+      });
+    }
+  });
+
+  it("control: an unreadable session does not stop a read", async () => {
+    shouldThrow = true;
+    const { routeRan, answer } = await namedSessionSeenByRoute(
+      OWNED,
+      "user-A",
+      { method: "GET", path: "/api/hub/entities" }
+    );
+    expect(routeRan).toBe(true);
+    expect(answer).toBeUndefined();
+  });
+
   it("no header names nothing, and the route runs", async () => {
     const { seen, routeRan } = await namedSessionSeenByRoute(
       undefined,

@@ -2,18 +2,17 @@
  * Hub REST — POST /capture/execute files into the caller's run session when the
  * handle arrives on the BODY, not only on `X-Session-Id`.
  *
- * THE GAP (lane B, 2026-09-13): the door read the session only from the
- * verified header. An agent that forwarded `/capture/structure`'s `sessionId`
- * in the body — the natural thing after a degraded salvage — lost it, so the
- * raw note landed outside the run and the rerun door (`replace`) could not
- * replace it.
+ * The door judges the session once, from the body or the verified header, and
+ * hands that one session to the caller context. An agent that forwards
+ * `/capture/structure`'s `sessionId` in the body files the raw note into the
+ * run, so the rerun door (`replace`) can replace it.
  *
  * DB-free door test: the REAL route and the REAL `requireOwnedSessionHandle`
  * run; only the focus-session row lookup underneath is stubbed, so a body
  * handle the caller does not own is really refused (403, nothing executed).
  *
- * NOT covered: the session middleware's own header verification (it sets
- * `c.get("sessionId")`, simulated here) and execute's own session handling.
+ * Not under test here: the session middleware's own header verification (it
+ * sets `c.get("sessionId")`, simulated here) and execute's own session handling.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
