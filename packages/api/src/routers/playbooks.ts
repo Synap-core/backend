@@ -97,7 +97,9 @@ import {
   type PlaybookStageCategory,
 } from "@synap/playbooks";
 import { playbookStagesSchema } from "../schemas/playbook-stage.js";
-import { evaluateSubjectFilter } from "../services/playbooks/subject-filter.js";
+import type { RecordClause } from "@synap-core/types/automations";
+import { clauseRefusal } from "../utils/record-clause-where.js";
+import { subjectFilterVerdicts } from "../services/playbooks/subject-filter.js";
 import {
   carryProcessOver,
   foldProcessIntoSubjectProfile,
@@ -1777,6 +1779,44 @@ async function assertSubjectProfileResolves(
  * The field SHAPES are the procedures' own input schemas
  * (`createInputSchema` / `updateInputSchema`); this is what they cannot say.
  */
+/**
+ * A start's `record` filters compile on its kind: an unknown or a secret field
+ * is refused here, never found out when the start fires. One the stored
+ * playbook already has never blocks another edit.
+ */
+async function assertStartRecordsReadable(
+  write: { subjectProfile?: unknown; activators?: unknown },
+  previous: { subjectProfile?: unknown } | undefined,
+  reader: { userId: string } | undefined
+): Promise<void> {
+  const startsOf = (list: unknown) =>
+    (Array.isArray(list) ? list : []).flatMap((a) => {
+      const record = (a as { record?: RecordClause } | null)?.record;
+      return record ? [record] : [];
+    });
+  const nested = (sp: unknown) =>
+    (sp as { activators?: unknown } | null | undefined)?.activators;
+  const records = startsOf(write.activators ?? nested(write.subjectProfile));
+  if (records.length === 0) return;
+  const before = new Set(
+    startsOf(nested(previous?.subjectProfile)).map((r) => JSON.stringify(r))
+  );
+  const kind = (
+    (write.subjectProfile ?? previous?.subjectProfile) as {
+      profileSlug?: string;
+    } | null
+  )?.profileSlug;
+  for (const record of records) {
+    if (before.has(JSON.stringify(record))) continue;
+    const refusal = await clauseRefusal(
+      { ...(kind ? { profileSlug: kind } : {}), ...record },
+      reader?.userId ?? "",
+      "activators.record"
+    );
+    if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
+  }
+}
+
 export async function assertPlaybookDefinitionWritable(
   database: Parameters<typeof assertKnownProfileSlug>[0],
   write: {
@@ -1805,6 +1845,7 @@ export async function assertPlaybookDefinitionWritable(
   if (write.subjectProfile !== undefined) {
     await assertSubjectProfileResolves(database, write.subjectProfile, reader);
   }
+  await assertStartRecordsReadable(write, previous, reader);
   await assertStatusesAreOptions({
     write,
     previous,
@@ -1966,17 +2007,17 @@ export async function matchPlaybooks(
   // Ranked with a human-readable `reason` (suggest-and-confirm): intent
   // words (rarity-weighted over this pool) first, then kind, then facet.
   // Ties break by relevance, never by updatedAt (suggest-routes.ts).
-  // The subject filter is the pod's to judge (`evaluateSubjectFilter`):
-  // read the entity's properties once, only when a candidate has a filter.
-  const subjectFilterOf = (row: Playbook): unknown =>
-    (row.subjectProfile as { filter?: unknown } | null)?.filter;
-  let entityProperties: Record<string, unknown> | null = null;
-  if (
-    input.entityId &&
-    rows.some((r) => subjectFilterOf(r as Playbook) != null)
-  ) {
-    const [ent] = await database
-      .select({ properties: entities.properties })
+  // The subject filter is the pod's to judge (`subjectFilterVerdicts`): read
+  // only when a candidate has one. A record the caller cannot see passes none.
+  const filtered = input.entityId
+    ? (rows as Playbook[]).filter(
+        (r) => (r.subjectProfile as { filter?: unknown } | null)?.filter != null
+      )
+    : [];
+  let verdicts: Awaited<ReturnType<typeof subjectFilterVerdicts>> | null = null;
+  if (input.entityId && filtered.length > 0) {
+    const [seen] = await database
+      .select({ id: entities.id })
       .from(entities)
       .where(
         and(
@@ -1985,8 +2026,13 @@ export async function matchPlaybooks(
         )
       )
       .limit(1);
-    entityProperties =
-      (ent?.properties as Record<string, unknown> | null) ?? {};
+    verdicts = seen
+      ? await subjectFilterVerdicts({
+          recordId: input.entityId,
+          userId: ctx.userId,
+          playbooks: filtered,
+        })
+      : new Map(filtered.map((p) => [p.id, "fail" as const]));
   }
   const forStrip = input.purpose === "entity-actions";
   // Usable in the entity's space: home or pod-wide, else a share (whose
@@ -2020,11 +2066,8 @@ export async function matchPlaybooks(
     // A playbook dedicated to one record is offered for that record only.
     const dedicated = dedicatedSubjectId(row.subjectProfile);
     if (dedicated && dedicated !== input.entityId?.toLowerCase()) return false;
-    if (entityProperties) {
-      const verdict = evaluateSubjectFilter(
-        subjectFilterOf(row),
-        entityProperties
-      );
+    const verdict = verdicts?.get(row.id);
+    if (verdict) {
       if (verdict === "fail") return false;
       if (forStrip && verdict === "unreadable") return false;
     }

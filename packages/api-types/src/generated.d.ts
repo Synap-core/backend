@@ -8529,8 +8529,8 @@ export type WorkerActivatorMode = (typeof WORKER_ACTIVATOR_MODES)[number];
 /** A declared status: one value, or (schedule only) a list. */
 export type WorkerStatusSpec = string | string[];
 /**
- * "Unless the thing carries `property`": present = a value that is not null,
- * not an empty string and not an empty list. One shape on purpose: the
+ * "Unless the thing carries `property`": it is filled (`is_empty` does not
+ * hold: not absent, null, "" or []). One shape on purpose: the
  * activator's other rules are read off its trigger, and this one is read off
  * the thing itself when the worker fires (the trigger's payload does not carry
  * the thing's properties).
@@ -8541,9 +8541,8 @@ export interface WorkerUnless {
 }
 /**
  * "Only a thing whose `property` is one of `in`": read off the thing when the
- * worker fires, like {@link WorkerUnless}. Values compare trimmed and without
- * case ("Short Video" = "short video"); a list property is kept when any of its
- * items is listed. A thing with no value for it is left out.
+ * worker fires, like {@link WorkerUnless}: the filter operator `in`, so a value
+ * matches as written. A thing with no value for it is left out.
  */
 export interface WorkerOnly {
 	property: string;
@@ -8838,7 +8837,10 @@ export interface QueryNodeDef extends AutomationNodeBase {
 	data: {
 		/** Optional per-node error handling */
 		errorHandling?: NodeErrorHandling;
-		filter: string;
+		/** The older words for the same thing (`{"field": value | {"$gte": …}}`). */
+		filter?: string;
+		/** Which records: the filters lists and views take, all must hold. */
+		filters?: ViewFilter[];
 		label: string;
 		limit: number;
 		/**
@@ -9335,6 +9337,11 @@ export interface PlaybookRunWorkerSpec {
 	 * when the activator declares none.
 	 */
 	only?: WorkerOnly;
+	/**
+	 * The activator's `record`: the runner keeps only a subject that matches
+	 * these shared filters. Omitted when the activator declares none.
+	 */
+	record?: RecordClause;
 }
 export type AutomationNode = TriggerNodeDef | CommandNodeDef | ConditionNodeDef | DelayNodeDef | OutputNodeDef | LoopNodeDef | TransformNodeDef | FetchNodeDef | QueryNodeDef | EntityReadNodeDef | RelatedEntitiesNodeDef | ComputeNodeDef | SelectNodeDef | ClaimNodeDef | GuardNodeDef | MessagesQueryNodeDef | RunsQueryNodeDef | ProposalsQueryNodeDef | SwitchNodeDef | SkillNodeDef | CapabilityNodeDef | SubAutomationNodeDef | PlaybookRunNodeDef;
 export interface AutomationEdge {
@@ -21295,6 +21302,12 @@ export interface PlaybookActivator {
 		in: string[];
 		property: string;
 	};
+	/**
+	 * per_thing `created` / `enters_status` / `schedule`: keep only a thing that
+	 * matches these shared filters (lists, views, goal checks and automation
+	 * triggers read the same). Replaces `unless` / `only` for new starts.
+	 */
+	record?: RecordClause;
 	/**
 	 * Answers to the playbook's declared params that this start fixes (and
 	 * `subjectId`: one fixed thing to work on). Passed to every run it starts.
@@ -73138,6 +73151,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					outcome?: "done" | "not_done" | undefined;
 					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
+					record?: unknown;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
 					status?: string | string[] | undefined;
@@ -73879,6 +73893,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						outcome?: "done" | "not_done" | undefined;
 						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
+						record?: unknown;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
 						status?: string | string[] | undefined;
@@ -74701,6 +74716,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					outcome?: "done" | "not_done" | undefined;
 					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
+					record?: unknown;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
 					status?: string | string[] | undefined;
@@ -75439,6 +75455,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						outcome?: "done" | "not_done" | undefined;
 						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
+						record?: unknown;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
 						status?: string | string[] | undefined;
@@ -87920,6 +87937,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							outcome?: "done" | "not_done" | undefined;
 							params?: Record<string, string> | undefined;
 							playbook?: string | undefined;
+							record?: unknown;
 							size?: "per_moment" | "per_thing" | undefined;
 							startsPaused?: true | undefined;
 							status?: string | string[] | undefined;
@@ -88657,6 +88675,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								outcome?: "done" | "not_done" | undefined;
 								params?: Record<string, string> | undefined;
 								playbook?: string | undefined;
+								record?: unknown;
 								size?: "per_moment" | "per_thing" | undefined;
 								startsPaused?: true | undefined;
 								status?: string | string[] | undefined;
