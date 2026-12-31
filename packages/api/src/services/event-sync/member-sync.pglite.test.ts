@@ -1555,6 +1555,130 @@ describe("the ordered read", () => {
   });
 });
 
+// ── A list made by hand: no sync ever stamped it ───────────────────────────────
+
+describe("a list a person made by hand, read by the link type the page names", () => {
+  const HAND = "has_track";
+  const hereRead = async (
+    parent: string,
+    over: { type?: string; limit?: number; offset?: number } = {},
+    userId = OWNER
+  ) =>
+    readMembers({
+      access: AccessContext.from({ userId }),
+      userId,
+      entityId: parent,
+      limit: over.limit ?? 100,
+      offset: over.offset ?? 0,
+      type: over.type,
+    });
+  const titles = (r: { members: Array<{ title: string }> }) =>
+    r.members.map((m) => m.title);
+  async function makeList(name = "By hand") {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, type, title, user_id, workspace_id, properties) values ($1, 'playlist', $2, $3, $4, '{}'::jsonb)`,
+      [id, name, OWNER, WS]
+    );
+    return id;
+  }
+  /** A song linked from the list under HAND, made at `at` (a minute of the hour). */
+  async function link(
+    parent: string,
+    title: string,
+    at: number,
+    opts: { owner?: string; ws?: string | null; relationId?: string } = {}
+  ) {
+    const song = randomUUID();
+    await q(
+      `insert into entities (id, type, title, user_id, workspace_id, properties) values ($1, 'track', $2, $3, $4, '{}'::jsonb)`,
+      [
+        song,
+        title,
+        opts.owner ?? OWNER,
+        opts.ws === undefined ? WS : opts.ws,
+      ]
+    );
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, metadata, created_at)
+       values ($1, $2, $3, $4, $5, $6, '{}'::jsonb, timestamptz '2026-01-01 10:00:00+00' + ($7::text || ' minutes')::interval)`,
+      [opts.relationId ?? randomUUID(), OWNER, WS, parent, song, HAND, String(at)]
+    );
+    return song;
+  }
+
+  it("only hand-made links, in the order they were made, across two pages; two made at once keep their id order", async () => {
+    const parent = await makeList();
+    // Made in this order (by time); the two made at minute 3 tie and go by id.
+    await link(parent, "Fifth", 5);
+    await link(parent, "Tie-b", 3, {
+      relationId: "00000000-0000-4000-8000-0000000000b2",
+    });
+    await link(parent, "First", 1);
+    await link(parent, "Tie-a", 3, {
+      relationId: "00000000-0000-4000-8000-0000000000a1",
+    });
+    await link(parent, "Second", 2);
+    const first = await hereRead(parent, { type: HAND, limit: 3, offset: 0 });
+    const second = await hereRead(parent, { type: HAND, limit: 3, offset: 3 });
+    expect([...titles(first), ...titles(second)]).toEqual([
+      "First",
+      "Second",
+      "Tie-a",
+      "Tie-b",
+      "Fifth",
+    ]);
+    expect([first.total, second.total]).toEqual([5, 5]);
+    expect(first.members.every((m) => m.position === null)).toBe(true);
+  });
+
+  it("without the type the list is as it was: a hand-made list names no link type and has no members", async () => {
+    const parent = await makeList();
+    await link(parent, "Alone", 1);
+    expect(await hereRead(parent)).toMatchObject({
+      types: [],
+      members: [],
+      total: 0,
+    });
+  });
+
+  it("stamped members come first in their places, the hand-made ones after, oldest first", async () => {
+    serve("s1", [song("A"), song("B")]);
+    await run();
+    const parent = await parentId();
+    await link(parent, "Hand late", 9);
+    await link(parent, "Hand early", 2);
+    const read = await hereRead(parent, { type: HAND });
+    expect(read.members.map((m) => `${m.title}@${m.position ?? "-"}`)).toEqual([
+      "Song A@0",
+      "Song B@1",
+      "Hand early@-",
+      "Hand late@-",
+    ]);
+    expect(read.total).toBe(4);
+    expect(read.types).toEqual([HAND, LINK].sort());
+  });
+
+  it("a song the reader may not read is neither shown nor counted", async () => {
+    const parent = await makeList();
+    await link(parent, "Mine", 1);
+    await link(parent, "Private", 2, { owner: STRANGER, ws: null });
+    await link(parent, "Also mine", 3);
+    const read = await hereRead(parent, { type: HAND, limit: 2 });
+    expect(titles(read)).toEqual(["Mine", "Also mine"]);
+    expect(read.total).toBe(2);
+  });
+
+  it("a type nothing carries is no rows and no error, and answers the same as a list with only hidden links", async () => {
+    const parent = await makeList();
+    await link(parent, "Private", 1, { owner: STRANGER, ws: null });
+    const unknown = await hereRead(parent, { type: "no_such_type" });
+    const hiddenOnly = await hereRead(parent, { type: HAND });
+    expect(unknown).toMatchObject({ members: [], total: 0 });
+    expect(hiddenOnly).toMatchObject({ members: [], total: 0 });
+  });
+});
+
 // ── How far the read is, on the record's page ──────────────────────────────────
 
 describe("the ordered read says how far the source is", () => {

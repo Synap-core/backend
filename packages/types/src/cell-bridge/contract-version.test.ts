@@ -185,6 +185,7 @@ import {
  * 71 adds the ordered members of a record (`relations.members`).
  * 72 adds the line the bar sends into a conversation (`sendLine.preview`,
  * `send_line`).
+ * 74 adds `type` to `relations.members` (a list made by hand).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -279,6 +280,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   71: "a42357eaa7cb673ac20e38d6e0b7be3db33e8b33666d3ef56aa306d97cdaf448",
   // 72: printed by this test on the devbox, on top of #3187.
   72: "780f30fbd8eda9b8bb7dd09a17bcc35a7251e0e2dc4bc29f60bbc1d99b281b99",
+  // 74: TO RECORD, printed by this test in the draft run (the Mac runs no tests).
+  74: "pending",
 };
 
 describe("the frame contract's version", () => {
@@ -653,6 +656,7 @@ describe("the frame contract at 70 (members)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
     expect(CELL_BRIDGE_READ_OPS["relations.members"]).toEqual([
       "id",
+      "type",
       "limit",
       "offset",
     ]);
