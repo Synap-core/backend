@@ -1,0 +1,329 @@
+/**
+ * A SEAT IN A SPACE'S ROOM HOLDS WHILE ITS PERSON BELONGS TO THE SPACE, on
+ * PGlite with the real rules: the channel read rule (`channelVisibilityWhere`,
+ * its audience, the history door) and the session rule
+ * (`sessionReadableWhere`, `sessionReaderIds`, the session's document).
+ *
+ * The seat is a `channel_members` row, never touched here: only the person's
+ * membership of the space changes. What needs no space (a room with none, an
+ * outside conversation, an agent's seat, somebody's own chat) keeps its
+ * readers.
+ *
+ * Cannot see: production Postgres, the member doors (rows are written here).
+ */
+import { randomUUID } from "node:crypto";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const schema = await import("@synap/database/schema");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const db = drizzle(client, { schema });
+  return { ...actual, db, getDb: async () => db };
+});
+
+import { and, eq } from "drizzle-orm";
+import { db } from "@synap/database";
+import { channels, documents, focusSessions } from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import {
+  channelVisibilityWhere,
+  listChannelAudienceUserIds,
+} from "../utils/channel-visibility.js";
+import { queryChannelMessages } from "../utils/query-channel-messages.js";
+import { SESSION_DOCUMENT_LABEL } from "../services/session-document/label.js";
+import {
+  sessionDocumentReadableWhere,
+  sessionReadableWhere,
+  sessionReaderIds,
+} from "./session-visibility.js";
+
+const OWNER = randomUUID(); // the space's owner, by name and with no seat there
+const HOST = randomUUID(); // a member who owns the rooms
+const PERSON = randomUUID(); // joins, leaves and joins again
+const AGENT = randomUUID(); // an agent nobody owns
+const WS = randomUUID();
+
+const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const join = (userId: string) =>
+  q(
+    `insert into workspace_members (id, workspace_id, user_id, role)
+     values (gen_random_uuid(), $1, $2, 'editor')`,
+    [WS, userId]
+  );
+const leave = (userId: string) =>
+  q(`delete from workspace_members where workspace_id = $1 and user_id = $2`, [
+    WS,
+    userId,
+  ]);
+
+/** A channel with one message, and a seat for each of `seats`. */
+async function room(args: {
+  type: "group" | "thread" | "external" | "agent_collab";
+  owner?: string;
+  space?: string | null;
+  seats?: string[];
+  session?: string;
+  source?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title,
+       context_object_type, context_object_id, external_source, metadata)
+     values ($1, $2, $3, $4, 'workspace', 'active', 'room', $5, $6, $7, $8::jsonb)`,
+    [
+      id,
+      args.owner ?? HOST,
+      args.space === undefined ? WS : args.space,
+      args.type,
+      args.session ? "focus_session" : null,
+      args.session ?? null,
+      args.source ?? null,
+      JSON.stringify(args.metadata ?? {}),
+    ]
+  );
+  for (const seat of args.seats ?? []) {
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role)
+       values (gen_random_uuid(), $1, $2, $3, 'member')`,
+      [id, seat, seat === AGENT ? "ai_agent" : "human"]
+    );
+  }
+  await q(
+    `insert into messages (id, channel_id, user_id, role, content, ephemeral, hash, timestamp)
+     values (gen_random_uuid(), $1, $2, 'user', 'hello', false, 'h', now())`,
+    [id, args.owner ?? HOST]
+  );
+  return id;
+}
+
+/** HOST's session with its own room, which seats PERSON, and its document. */
+async function sessionRoom(sessionSpace: string | null) {
+  const session = randomUUID();
+  const document = randomUUID();
+  const id = await room({ type: "group", session, seats: [HOST, PERSON] });
+  await q(
+    `insert into focus_sessions (id, user_id, workspace_id, goal, status, channel_id)
+     values ($1, $2, $3, 'Plan', 'active', $4)`,
+    [session, HOST, sessionSpace, id]
+  );
+  await q(
+    `insert into documents (id, user_id, workspace_id, title) values ($1, $2, $3, 'Plan')`,
+    [document, HOST, sessionSpace]
+  );
+  await q(
+    `insert into artifacts (id, user_id, session_id, kind, ref_id, props)
+     values (gen_random_uuid(), $1, $2, 'document', $3, $4::jsonb)`,
+    [
+      HOST,
+      session,
+      document,
+      JSON.stringify({ expectedLabel: SESSION_DOCUMENT_LABEL }),
+    ]
+  );
+  return { id, session, document };
+}
+
+/** Every door of a room answers `userId` the same: all of them, or none. */
+async function reads(channelId: string, userId: string): Promise<boolean> {
+  const listed = await db
+    .select({ id: channels.id })
+    .from(channels)
+    .where(and(eq(channels.id, channelId), channelVisibilityWhere(userId)));
+  const history = await queryChannelMessages(db, {
+    channelId,
+    userId,
+    order: "asc",
+  }).then(
+    (rows) => rows.length,
+    (err: { code?: string }) => {
+      if (err.code !== "NOT_FOUND") throw err;
+      return 0;
+    }
+  );
+  const audience = await listChannelAudienceUserIds(db, channelId);
+  const answers = {
+    list: listed.length === 1,
+    messages: history === 1,
+    audience: audience.includes(userId),
+  };
+  const any = Object.values(answers).some(Boolean);
+  expect(answers).toEqual({ list: any, messages: any, audience: any });
+  return any;
+}
+
+/** The same for a session: the read rule, its readers, its document. */
+async function readsSession(
+  of: { session: string; document: string },
+  userId: string
+): Promise<boolean> {
+  const reader = { userId, roster: true };
+  const rows = await db
+    .select({ id: focusSessions.id })
+    .from(focusSessions)
+    .where(and(eq(focusSessions.id, of.session), sessionReadableWhere(reader)));
+  const docs = await db
+    .select({ id: documents.id })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.id, of.document),
+        sessionDocumentReadableWhere(documents.id, reader)
+      )
+    );
+  const answers = {
+    session: rows.length === 1,
+    readers: (await sessionReaderIds(of.session)).includes(userId),
+    document: docs.length === 1,
+  };
+  const any = Object.values(answers).some(Boolean);
+  expect(answers).toEqual({ session: any, readers: any, document: any });
+  return any;
+}
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  for (const id of [OWNER, HOST, PERSON, AGENT]) {
+    await q(`insert into users (id, email, user_type) values ($1, $2, $3)`, [
+      id,
+      `${id}@example.test`,
+      id === AGENT ? "agent" : "human",
+    ]);
+  }
+  // PERSON is in the pod whatever spaces they are in.
+  for (const [id, role] of [
+    [OWNER, "owner"],
+    [HOST, "member"],
+    [PERSON, "member"],
+  ] as const) {
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, $2)`,
+      [id, role]
+    );
+  }
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'Space', $2, '{}'::jsonb)`,
+    [WS, OWNER]
+  );
+  await join(HOST);
+}, 120_000);
+
+beforeEach(async () => {
+  await leave(PERSON);
+  await join(PERSON);
+});
+
+describe("a seat in a space's room holds while its person belongs to the space", () => {
+  it.each(["group", "thread"] as const)(
+    "a %s of the space: read by a member with a seat, while they are a member",
+    async (type) => {
+      const id = await room({ type, seats: [PERSON] });
+      expect(await reads(id, PERSON)).toBe(true);
+      await leave(PERSON);
+      expect(await reads(id, PERSON)).toBe(false);
+      await join(PERSON);
+      expect(await reads(id, PERSON)).toBe(true);
+    }
+  );
+
+  it.each([
+    ["in the space", WS],
+    ["with no space of its own", null],
+  ])(
+    "a session %s: its room, itself and its document, while they are a member",
+    async (_, space) => {
+      const of = await sessionRoom(space);
+      expect(await reads(of.id, PERSON)).toBe(true);
+      expect(await readsSession(of, PERSON)).toBe(true);
+      await leave(PERSON);
+      expect(await reads(of.id, PERSON)).toBe(false);
+      expect(await readsSession(of, PERSON)).toBe(false);
+      await join(PERSON);
+      expect(await reads(of.id, PERSON)).toBe(true);
+      expect(await readsSession(of, PERSON)).toBe(true);
+      expect(await readsSession(of, HOST)).toBe(true);
+    }
+  );
+
+  it("a Discord server's room is its space's", async () => {
+    const id = await room({
+      type: "external",
+      source: "discord",
+      metadata: { external: { guildId: "123456789012345678" } },
+      seats: [PERSON],
+    });
+    expect(await reads(id, PERSON)).toBe(true);
+    await leave(PERSON);
+    expect(await reads(id, PERSON)).toBe(false);
+  });
+
+  it("the space's owner holds a seat with no membership row", async () => {
+    const id = await room({ type: "thread", seats: [OWNER] });
+    expect(await reads(id, OWNER)).toBe(true);
+  });
+});
+
+describe("a shared room of a space is the space's", () => {
+  it.each(["group", "agent_collab"] as const)(
+    "its creator reads a %s while they belong to the space",
+    async (type) => {
+      const id = await room({ type, owner: PERSON, seats: [PERSON] });
+      expect(await reads(id, PERSON)).toBe(true);
+      await leave(PERSON);
+      expect(await reads(id, PERSON)).toBe(false);
+      expect(await reads(id, HOST)).toBe(true);
+    }
+  );
+});
+
+describe("what needs no space keeps its readers", () => {
+  beforeEach(async () => {
+    await leave(PERSON);
+  });
+
+  it("somebody's own chat with the AI in the space is theirs", async () => {
+    const id = await room({ type: "thread", owner: PERSON, seats: [AGENT] });
+    expect(await reads(id, PERSON)).toBe(true);
+    expect(await reads(id, HOST)).toBe(false);
+  });
+
+  it("a session room with no space is read by who is seated in it", async () => {
+    const id = await room({
+      type: "group",
+      space: null,
+      session: randomUUID(),
+      seats: [PERSON],
+    });
+    expect(await reads(id, PERSON)).toBe(true);
+  });
+
+  it("an outside conversation filed in the space is read by who it is shared with", async () => {
+    const id = await room({
+      type: "external",
+      source: "gmail",
+      seats: [PERSON],
+    });
+    expect(await reads(id, PERSON)).toBe(true);
+    expect(await reads(id, OWNER)).toBe(false);
+  });
+
+  it("an agent's seat, and a room an agent owns, are enough for it", async () => {
+    const seated = await room({ type: "thread", seats: [AGENT] });
+    const owned = await room({ type: "agent_collab", owner: AGENT });
+    expect(await reads(seated, AGENT)).toBe(true);
+    expect(await reads(owned, AGENT)).toBe(true);
+  });
+});

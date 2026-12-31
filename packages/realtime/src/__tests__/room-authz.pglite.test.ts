@@ -4,11 +4,9 @@
  * from `@synap/api/access-door`) and the read floors that door applies
  * (`channelVisibilityWhere` for a channel, the space read for a workspace).
  *
- * The defect this pins: the gate admitted any member of the channel's
- * WORKSPACE, so a workspace member off a roster-only session room's roster (or
- * any member, for a teammate's private thread) could join the room and read its
- * stream; and a roster human who is NOT in the room's workspace was DENIED, so
- * they got no live messages at all.
+ * What it holds: a session room of a workspace admits its owner and the people
+ * on its roster who belong to that workspace, and no other member of it; a
+ * private thread admits its owner alone.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -106,10 +104,11 @@ beforeEach(async () => {
 
 const OWNER = randomUUID();
 const ROSTER_OUTSIDER = randomUUID(); // on the roster, NOT in the workspace
+const ROSTER_MEMBER = randomUUID(); // on the roster and in the workspace
 const WS_MEMBER = randomUUID(); // in the workspace, NOT on the roster
 
 async function world() {
-  for (const u of [OWNER, ROSTER_OUTSIDER, WS_MEMBER]) {
+  for (const u of [OWNER, ROSTER_OUTSIDER, ROSTER_MEMBER, WS_MEMBER]) {
     await q(
       `insert into users (id, email, user_type) values ($1, $1 || '@t', 'human')`,
       [u]
@@ -120,7 +119,7 @@ async function world() {
     ws,
     OWNER,
   ]);
-  for (const u of [OWNER, WS_MEMBER]) {
+  for (const u of [OWNER, ROSTER_MEMBER, WS_MEMBER]) {
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role)
        values (gen_random_uuid(), $1, $2, 'editor')`,
@@ -160,20 +159,23 @@ async function channel(args: {
 }
 
 describe("a person joining 'channel:…' = the channel read predicate", () => {
-  it("session room: roster outsider may join; workspace member off the roster may NOT", async () => {
+  it("session room: a seat of a space member joins; a seat from outside the space and a space member off the roster do not", async () => {
     const ws = await world();
     const room = await channel({
       ws,
       type: "group",
       session: true,
-      roster: [OWNER, ROSTER_OUTSIDER],
+      roster: [OWNER, ROSTER_MEMBER, ROSTER_OUTSIDER],
     });
     expect(await canPrincipalJoinRoom(`channel:${room}`, asUser(OWNER))).toBe(
       true
     );
     expect(
-      await canPrincipalJoinRoom(`channel:${room}`, asUser(ROSTER_OUTSIDER))
+      await canPrincipalJoinRoom(`channel:${room}`, asUser(ROSTER_MEMBER))
     ).toBe(true);
+    expect(
+      await canPrincipalJoinRoom(`channel:${room}`, asUser(ROSTER_OUTSIDER))
+    ).toBe(false);
     expect(
       await canPrincipalJoinRoom(`channel:${room}`, asUser(WS_MEMBER))
     ).toBe(false);
