@@ -91,6 +91,19 @@ describe("the same request twice", () => {
     });
   });
 
+  it("a change in no space to a record that cannot be read: its asker's, so one per person", async () => {
+    const inNoSpace = (person: string) => ({
+      ...change(person),
+      workspaceId: null,
+    });
+    const first = await file(inNoSpace(ANA));
+    expect((await file(inNoSpace(BEN))).deduped).toBe(false);
+    expect(await file(inNoSpace(ANA))).toMatchObject({
+      id: first.id,
+      deduped: true,
+    });
+  });
+
   it("ordinary: one, whoever asks", async () => {
     const first = await file(change(ANA));
     expect(await file(change(BEN))).toMatchObject({

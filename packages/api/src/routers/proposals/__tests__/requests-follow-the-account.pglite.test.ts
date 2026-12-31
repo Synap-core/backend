@@ -823,6 +823,35 @@ describe("whose account a run uses, once it is revised", () => {
       .where(eq(proposals.id, run.id));
     expect(still?.status).toBe("pending");
   });
+
+  it("shown as nobody's, now on the approver's own account: nothing runs, asked again", async () => {
+    const run = await fileOn("/acc-ana/chats");
+    // Shown as using nobody's account; read again, it uses hers.
+    await q(
+      `update proposals set data = jsonb_set(data, '{actsWithAccountOf}', 'null'::jsonb) where id = $1`,
+      [run.id]
+    );
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, run.id));
+    await expect(
+      completeProposalApproval(
+        {
+          proposal: row!,
+          userId: ANA,
+          input: { proposalId: run.id },
+          ctx: { db, authenticated: true, userId: ANA } as never,
+        },
+        null
+      )
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const [still] = await db
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, run.id));
+    expect(still?.status).toBe("pending");
+  });
 });
 
 describe("a failed run revised to another account and reopened", () => {
