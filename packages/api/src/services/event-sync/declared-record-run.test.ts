@@ -121,6 +121,12 @@ vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
 
 // Where a personal connection's records land privately reads the space's
 // readers from the database; its own suite is the real-path pglite test.
+// What the person may do with a matched record has its own suite
+// (`utils/match-verdicts.pglite.test.ts`): here they may change it.
+vi.mock("./role-verdict.js", () => ({
+  roleVerdict: async () => "own",
+}));
+
 vi.mock("./private-landing.js", () => ({
   keepConnectionRecordsPrivate: vi.fn(async () => false),
   // Matching on records the owner alone reads: its own suite is the real-path test.

@@ -53,6 +53,7 @@ import {
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 // The API's entity floors, as a running pod registers them.
 import "./object-room-floors.js";
+import { findMatch } from "../services/event-sync/connection-sync.js";
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params).then((r) => r.rows);
@@ -273,5 +274,39 @@ describe("a signal a record could not hold is filled at its next save", () => {
       ])
     ).toBe(0);
     expect(await holders("bin@example.test")).toEqual([]);
+  });
+});
+
+describe("a sync's match follows the person's verdict", () => {
+  /** An item of a shared connection, matched by its email. */
+  const match = (email: string) =>
+    findMatch(
+      {
+        ref: "a",
+        profileSlug: "person",
+        title: "Lea Martin",
+        properties: { email },
+        identity: { source: "linkedin", externalId: `sync-${email}` },
+      } as never,
+      [],
+      { owner: ANA, connectionId: "c-1" } as never,
+      null
+    );
+
+  it("plans no update on a record its owner reads but may not change", async () => {
+    const theirs = await person(BEN, VIEWED, "s-viewed@example.test");
+    expect(await match("s-viewed@example.test")).toMatchObject({
+      held: theirs,
+      knownId: null,
+      strongId: null,
+    });
+  });
+
+  it("a record its owner may change is the match", async () => {
+    const theirs = await person(BEN, EDITED, "s-edited@example.test");
+    expect(await match("s-edited@example.test")).toMatchObject({
+      held: null,
+      strongId: theirs,
+    });
   });
 });

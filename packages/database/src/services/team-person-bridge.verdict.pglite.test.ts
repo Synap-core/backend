@@ -178,7 +178,3 @@ describe("the team-person bridge under the match verdict", () => {
     expect((await propsOf(own)).linkedUserId).toBe(MEMBER);
   });
 });
-
-describe("a sync's held match", () => {
-  it.todo("plans no update on a record its owner reads but may not change");
-});
