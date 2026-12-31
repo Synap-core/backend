@@ -35,7 +35,6 @@ import {
   drizzleSql,
   entityIdentitySignals,
   inArray,
-  not,
   profileSlugScopeCondition,
   registerIdentitySignals,
   membershipHolderIds,
@@ -738,11 +737,10 @@ async function ownerMayWrite(
 }
 
 /**
- * Write the codes a record carries on the entity it landed on. A code another
- * LIVE record already holds stays with it: nothing moves, nothing merges (two
- * records are merged by a person only) and the record is counted as `held` when
- * the owner can see that other record. A code held only by a deleted record is
- * freed first.
+ * Write the codes a record carries on the entity it landed on. Each record
+ * holds its own: another record with the same code keeps it too (nothing moves,
+ * nothing merges), and this one is counted as `held` when the owner can read
+ * such a record. A record the owner cannot read changes nothing here.
  */
 export async function registerRecordCodes(
   tx: SyncWriteTx,
@@ -752,48 +750,13 @@ export async function registerRecordCodes(
   owner: string
 ): Promise<{ registered: number; held: number }> {
   if (codes.length === 0) return { registered: 0, held: 0 };
-  const deleted = tx
-    .select({ id: entities.id })
-    .from(entities)
-    .where(not(isNull(entities.deletedAt)));
-  await tx
-    .delete(entityIdentitySignals)
-    .where(
-      and(
-        eq(entityIdentitySignals.signalType, "external_id"),
-        inArray(entityIdentitySignals.signalValue, [...codes]),
-        inArray(entityIdentitySignals.entityId, deleted)
-      )
-    );
-  const holders = await tx
-    .select({
-      entityId: entityIdentitySignals.entityId,
-      value: entityIdentitySignals.signalValue,
-    })
-    .from(entityIdentitySignals)
-    .where(
-      and(
-        eq(entityIdentitySignals.signalType, "external_id"),
-        inArray(entityIdentitySignals.signalValue, [...codes])
-      )
-    );
-  const taken = new Set(holders.map((h) => h.value));
   const registered = await registerIdentitySignals(
     tx as unknown as Parameters<typeof registerIdentitySignals>[0],
     entityId,
-    sameAsSignals(codes.filter((c) => !taken.has(c))),
+    sameAsSignals(codes),
     "sync"
   );
-  const others = holders.filter((h) => h.entityId !== entityId);
-  const seen =
-    others.length === 0
-      ? []
-      : await visibleCodeHolders(
-          tx,
-          others.map((h) => h.value),
-          kind,
-          owner
-        );
+  const seen = await visibleCodeHolders(tx, codes, kind, owner);
   return {
     registered,
     held: seen.some((h) => h.entityId !== entityId) ? 1 : 0,
@@ -880,10 +843,14 @@ function declaredRecordHandler(
         slug,
         ctx.owner
       );
-      for (const holder of holders) {
-        if (await ownerMayWrite(holder, ctx.owner)) return holder.entityId;
-      }
-      return null;
+      // Several records may hold the codes: the owner's own when exactly one
+      // is, else the only one, else none (no automatic pick).
+      const byId = new Map(holders.map((h) => [h.entityId, h]));
+      const all = [...byId.values()];
+      const own = all.filter((h) => h.userId === ctx.owner);
+      const one =
+        own.length === 1 ? own[0] : all.length === 1 ? all[0] : undefined;
+      return one && (await ownerMayWrite(one, ctx.owner)) ? one.entityId : null;
     },
     async registerCodes(entityId, entity, ctx, tx) {
       if (entity.profileSlug !== slug) return { registered: 0, held: 0 };
