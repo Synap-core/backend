@@ -82,9 +82,13 @@ vi.mock("@synap/events", () => ({
 }));
 // The key-bound subject tables (D7) are read at module load; no row here is
 // key-bound, so none is queried.
-vi.mock("@synap/database/schema", () => {
+vi.mock("@synap/database/schema", async (importOriginal) => {
   const t = { id: "id" };
+  // The kinds of conversation are plain values a role's answer reads when it loads.
+  const { ChannelType } =
+    await importOriginal<typeof import("@synap/database/schema")>();
   return {
+    ChannelType,
     entities: t,
     channels: t,
     documents: t,

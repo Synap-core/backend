@@ -65,6 +65,14 @@ const AGENT_IDENTITY = [
   "services/agents-of-person.ts",
 ];
 
+/**
+ * Files that delete an account THIS CALL made a moment before, when the accept
+ * it was made for fails: a row with no connection yet (no sign-in has
+ * happened), so there is nothing to disconnect. An account that was already
+ * there is never deleted (`!known` guards it).
+ */
+const ACCOUNT_MADE_IN_THE_CALL = ["services/accept-invite-at-sign-up.ts"];
+
 function userDeletionSites(): string[] {
   const entries = readdirSync(srcRoot, { recursive: true }) as string[];
   return entries
@@ -85,7 +93,9 @@ describe("tripwire: deleting a user removes their connections", () => {
     // Non-vacuity: the scan reaches the known human-deletion door.
     expect(sites).toContain("routers/system.ts");
     const covered = [...new Set(COVERED_SITES.map((s) => s.file))];
-    expect(sites).toEqual([...covered, ...AGENT_IDENTITY].sort());
+    expect(sites).toEqual(
+      [...covered, ...AGENT_IDENTITY, ...ACCOUNT_MADE_IN_THE_CALL].sort()
+    );
   });
 
   it("every human-user delete is preceded by the connection removal for THAT user", () => {

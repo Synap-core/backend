@@ -127,6 +127,10 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "the view whose canvas a document is, by document id: a refusal to delete it, hidden or not",
   },
+  "packages/api/src/utils/role-interaction.ts": {
+    reads: 1,
+    why: "the project a view was made in, by id (a role's answer: a hidden view still belongs to its project)",
+  },
   "packages/api/src/utils/composite-update-caller.ts": {
     reads: 1,
     why: "the row a write names",

@@ -27,6 +27,7 @@ import {
   inArray,
   isNull,
   isUnchosenViewer,
+  membershipHolderIds,
   not,
   exists,
   isNotNull,
@@ -234,14 +235,17 @@ async function viewsEverywhere(
     .from(workspaceMembers)
     .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
     .where(
-      and(eq(workspaceMembers.userId, userId), isNull(workspaces.archivedAt))
+      and(
+        inArray(workspaceMembers.userId, membershipHolderIds(userId)),
+        isNull(workspaces.archivedAt)
+      )
     );
   const onProjects = await conn
     .select({ teamRoleId: projectMembers.teamRoleId })
     .from(projectMembers)
     .where(
       and(
-        eq(projectMembers.userId, userId),
+        inArray(projectMembers.userId, membershipHolderIds(userId)),
         not(eq(projectMembers.role, "guest"))
       )
     );
