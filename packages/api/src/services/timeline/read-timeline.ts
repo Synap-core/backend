@@ -127,10 +127,7 @@ import {
   eventVisibleWhere,
   type EventReader,
 } from "../../access/event-visibility.js";
-import {
-  grantReadPredicate,
-  personGrantReadPredicate,
-} from "../../access/grant-read.js";
+import { personGrantReadPredicate } from "../../access/grant-read.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
@@ -466,10 +463,7 @@ async function readEntityTimeline(
       and(
         eq(entities.id, entityId),
         isNull(entities.deletedAt),
-        entityReadVisibleWhere(actor.userId),
-        // The key's grant and the person's team roles: a record they do not
-        // read has no timeline for them either.
-        grantReadPredicate(entities, actor.userId)
+        entityReadVisibleWhere(actor.userId)
       )
     )
     .limit(1);
