@@ -39,7 +39,12 @@ import {
   podVisibleSettingWhere,
   users,
 } from "@synap/database";
-import { secrets, workspaceMembers, workspaces } from "@synap/database/schema";
+import {
+  entityExternalLinks,
+  secrets,
+  workspaceMembers,
+  workspaces,
+} from "@synap/database/schema";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { chosenSpaceOf } from "./declared-record-kinds.js";
 import { patchKindState } from "./sync-state-store.js";
