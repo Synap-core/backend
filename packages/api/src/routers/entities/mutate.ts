@@ -1123,7 +1123,7 @@ export const mutateProcs = {
 
         // 3d. Register the record's identity signals (email/phone/url/handle)
         // at every save — non-blocking. Each record holds its own (0611): a
-        // signal it could not hold before is filled here; one it holds is a
+        // signal it does not hold is filled here; one it holds is a
         // no-op (onConflictDoNothing).
         {
           const signals = extractIdentitySignals(newProps);
