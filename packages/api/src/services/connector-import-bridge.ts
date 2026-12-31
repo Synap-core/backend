@@ -324,6 +324,8 @@ export type SubmitSyncGraphInput = {
   /** `proposal.data.connectionSync` — read by the approval hook (K3). */
   connectionSync: {
     connectionId: string;
+    /** The tool row the connection's kinds sit on (where its run state is kept). */
+    toolId?: string;
     provider: string;
     kinds: string[];
     keepSyncing: boolean;

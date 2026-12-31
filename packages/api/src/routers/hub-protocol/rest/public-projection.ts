@@ -25,7 +25,6 @@
  * not reveal that the workspace exists).
  */
 
-import { z } from "@hono/zod-openapi";
 import {
   db,
   entities,
@@ -38,10 +37,13 @@ import {
   inArray,
   isNull,
   ilike,
-  drizzleSql,
-  WORKSPACE_MEMBERSHIP_ROLE_CATEGORY,
 } from "@synap/database";
 
+import {
+  parsePublicProjectionConfig,
+  sharedRoleFacetPublishedBy,
+  type PublicProjectionConfig,
+} from "./public-projection-reach.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import {
@@ -52,38 +54,11 @@ import { logger, type HubHono, httpStatusForTrpcError } from "./_shared.js";
 import { isUuid } from "@synap-core/types/property-render";
 
 /** Default page size when `limit` is omitted or unparseable. */
+export { parsePublicProjectionConfig };
+export type { PublicProjectionConfig };
 export const PROJECTION_DEFAULT_LIMIT = 20;
 /** Hard ceiling — no full-pod enumeration. */
 export const PROJECTION_MAX_LIMIT = 50;
-
-/**
- * Validated public-projection config. `enabled` MUST be the boolean `true` and at
- * least one role MUST be declared, else the workspace is treated as not opted in.
- */
-const PublicProjectionConfigSchema = z.object({
-  enabled: z.literal(true),
-  roles: z.array(z.string().min(1)).min(1),
-  fields: z.array(z.string().min(1)).default([]),
-});
-
-export type PublicProjectionConfig = z.infer<
-  typeof PublicProjectionConfigSchema
->;
-
-/**
- * Read + validate `settings.publicProjection`. Returns the config ONLY when the
- * workspace has explicitly opted in (`enabled === true` and ≥1 role). Any other
- * shape — absent, `enabled: false`, empty roles, malformed — returns `null`,
- * which the handler maps to 404. Default-deny.
- */
-export function parsePublicProjectionConfig(
-  settings: unknown
-): PublicProjectionConfig | null {
-  if (!settings || typeof settings !== "object") return null;
-  const raw = (settings as Record<string, unknown>).publicProjection;
-  const parsed = PublicProjectionConfigSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
-}
 
 /** Query filter spec derived from the request + the workspace's config. */
 export interface ProjectionSpec {
@@ -182,34 +157,6 @@ export function projectRow(
     else if (key in entityProps) properties[key] = entityProps[key];
   }
   return { id: row.id, title: row.title, role: row.role, properties };
-}
-
-/**
- * The SHARED-role branch of the keystone (FX-B1). A shared/system role's facet
- * is stored pod-wide (NULL — the W2b role principle), so "a facet planted in
- * THIS workspace" can no longer be read off the facet. The record still
- * qualifies ONLY when BOTH hold:
- *   - the role is available in this workspace (system, owned by it, or shared
- *     to it via `space_access`) and is not a per-workspace
- *     membership role (those keep their lens and match the branch above);
- *   - the ENTITY itself is stamped in this workspace.
- * A pod-wide entity wearing a pod-wide shared-role facet is NOT published: no
- * stored fact says this workspace published it, and the keystone exists to
- * keep the pod's private CRM (pod-wide persons/companies) off a public page.
- */
-function sharedRoleFacetPublishedBy(workspaceId: string) {
-  return and(
-    isNull(entityFacets.workspaceId),
-    eq(entities.workspaceId, workspaceId),
-    drizzleSql`${profiles.scope} IN ('shared', 'system')`,
-    drizzleSql`${profiles.roleCategory} IS DISTINCT FROM ${WORKSPACE_MEMBERSHIP_ROLE_CATEGORY}`,
-    drizzleSql`(${profiles.scope} = 'system'
-      OR ${profiles.workspaceId} = ${workspaceId}
-      OR EXISTS (SELECT 1 FROM space_access sa
-                 WHERE sa.object_type = 'profile'
-                   AND sa.object_id = ${profiles.id}
-                   AND sa.workspace_id = ${workspaceId}))`
-  );
 }
 
 /**

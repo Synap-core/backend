@@ -33,6 +33,8 @@ import {
   entities,
   eq,
   exists,
+  inArray,
+  isNull,
   ne,
   notAnAppAgent,
   or,
@@ -41,6 +43,7 @@ import {
   users,
 } from "@synap/database";
 import {
+  connectionSyncState,
   entityExternalLinks,
   secrets,
   workspaceMembers,
@@ -48,7 +51,8 @@ import {
 } from "@synap/database/schema";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { chosenSpaceOf } from "./declared-record-kinds.js";
-import { patchKindState } from "./sync-state-store.js";
+import { publiclyProjectedAmong } from "../../routers/hub-protocol/rest/public-projection-reach.js";
+import { patchKindState, type KindSyncState } from "./sync-state-store.js";
 import type { SyncKindContext } from "./sync-kind-registry.js";
 
 /**
@@ -142,63 +146,147 @@ export async function keepConnectionRecordsPrivate(
  * What a personal connection may match, and write on (founder, 31 Dec 2026).
  *
  * A PERSONAL connection (its registry row is not pod-wide) whose owner chose no
- * space for the kind writes only on records its owner alone reads:
- *  - a record the owner may not read is not a match: the item is a new record
- *    (it lands privately, above);
- *  - a matched record anybody but the owner reads takes NOTHING from the sync
- *    (no property, no date, no link, no activity line). The association (this
- *    connection's item <-> that record) is kept in the connection's own run
- *    state (`privateMatches`), so the next run knows the item and writes
- *    nothing again, never a duplicate;
- *  - a matched record only the owner reads is written as before.
+ * space for the kind writes only on records its owner alone reads. ONE
+ * question, `classifyRecords`, asked of a matched record at filing, at
+ * approval and at landing (inside the write's transaction):
+ *  - `none`: not a match (a record the owner may not read): the item is a new
+ *    record;
+ *  - `own`: only the owner reads it: matched and written as before;
+ *  - `held`: anybody else reads it (a space, a facet or filing that widens it,
+ *    a live public page), or the owner can no longer read it but it carries
+ *    this connection's own link (a second record would collide with the
+ *    link): nothing is written on it. The association (this connection's
+ *    item <-> that record) is kept in the connection's own run state
+ *    (`privateMatches`), so the next run knows the item and writes nothing
+ *    again, never a duplicate.
  * A connection with a chosen space, or a pod-wide one, is unchanged.
  */
-export interface PrivateMatching {
-  /**
-   * What a matched record is for this connection's item:
-   *  - `none`: not a match (nothing, or a record the owner may not read);
-   *  - `own`: a record only the owner reads, matched and written as before;
-   *  - `held`: a record others read, or one the owner can no longer read that
-   *    carries this connection's own link for the item: nothing is written on
-   *    it, and no second record is made (its link would collide).
-   */
-  classify(
-    entityId: string | null,
-    item: { source: string; externalId: string }
-  ): Promise<"none" | "own" | "held">;
-  /** The record this connection's item was matched to before, if any. */
-  known(source: string, externalId: string): string | null;
-  /** Keep the association (held until `flush`). */
-  remember(source: string, externalId: string, entityId: string): void;
-  /** Write the associations kept since the last flush into the run state. */
-  flush(): Promise<void>;
-  /**
-   * The upsert's `canMatch`: only a record the owner may read. Asked inside a
-   * write's transaction, it reads through that transaction (`executor`).
-   */
-  canMatch(
-    entityId: string,
-    executor?: Pick<typeof db, "select">
-  ): Promise<boolean>;
+export type MatchVerdict = "own" | "held" | "none";
+
+/** Whose floor a connection reads with, and which connection it is. */
+export interface MatchWho {
+  /** The person behind the connection's owner (`readerOfOwner`). */
+  reader: string;
+  /** The connection's owner row (a person, or an agent). */
+  owner: string;
+  connectionId: string;
+}
+
+type Reader = Pick<typeof db, "select">;
+
+/** Everybody who reads as somebody else than the connection's person. */
+async function otherReaders(executor: Reader, who: MatchWho) {
+  const rows = await executor
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        ne(users.id, who.reader),
+        ne(users.id, who.owner),
+        // The person's own agents, apps' agents included, read a record only
+        // through the person's floor: they add no reader. (A seat an app's
+        // agent holds in a SPACE is a grant of its own: `othersReadSpace`
+        // counts it.)
+        drizzleSql`NOT (COALESCE(${users.userType}, '') = 'agent' AND ${users.createdByUserId} IS NOT DISTINCT FROM ${who.reader})`
+      )
+    );
+  return rows.map((r) => r.id);
 }
 
 /**
- * Associations kept per connection and kind: the oldest go out past this cap
- * (a jsonb object does not keep key order, so each carries the time it was
- * made). An item whose association went out is matched again on its next
- * read, and writes nothing again.
+ * The verdict for each of `ids`, in four reads however many there are: who the
+ * owner's floor admits, who else's floor admits, the live public pages, and
+ * this connection's own links. A failed read throws.
  */
-export const PRIVATE_MATCHES_CAP = 5000;
+export async function classifyRecords(
+  executor: Reader,
+  who: MatchWho,
+  ids: readonly string[],
+  readers?: readonly string[]
+): Promise<Map<string, MatchVerdict>> {
+  const out = new Map<string, MatchVerdict>();
+  const asked = [...new Set(ids)];
+  if (asked.length === 0) return out;
+  const readable = new Set(
+    (
+      await executor
+        .select({ id: entities.id })
+        .from(entities)
+        .where(
+          and(inArray(entities.id, asked), entityReadVisibleWhere(who.reader))
+        )
+    ).map((r) => r.id)
+  );
+  const unreadable = asked.filter((id) => !readable.has(id));
+  const linked = new Set(
+    unreadable.length === 0
+      ? []
+      : (
+          await executor
+            .select({ id: entityExternalLinks.entityId })
+            .from(entityExternalLinks)
+            .where(
+              and(
+                inArray(entityExternalLinks.entityId, unreadable),
+                eq(entityExternalLinks.nangoConnectionId, who.connectionId)
+              )
+            )
+        ).map((r) => r.id)
+  );
+  for (const id of unreadable) out.set(id, linked.has(id) ? "held" : "none");
+  const open = [...readable];
+  if (open.length === 0) return out;
+  const others = readers ?? (await otherReaders(executor, who));
+  const shared = new Set(
+    others.length === 0
+      ? []
+      : (
+          await executor
+            .select({ id: entities.id })
+            .from(entities)
+            .where(
+              and(
+                inArray(entities.id, open),
+                or(...others.map((u) => entityReadVisibleWhere(u)))
+              )
+            )
+        ).map((r) => r.id)
+  );
+  const published = await publiclyProjectedAmong(executor, open);
+  for (const id of open)
+    out.set(id, shared.has(id) || published.has(id) ? "held" : "own");
+  return out;
+}
 
-export type PrivateMatchesState = Record<
-  string,
-  { entityId: string; at: string }
->;
+/** Which of `ids` are live records (not removed). */
+async function liveAmong(executor: Reader, ids: readonly string[]) {
+  if (ids.length === 0) return new Set<string>();
+  const rows = await executor
+    .select({ id: entities.id })
+    .from(entities)
+    .where(and(inArray(entities.id, [...ids]), isNull(entities.deletedAt)));
+  return new Set(rows.map((r) => r.id));
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const matchKey = (source: string, externalId: string) =>
-  `${source}:${externalId}`;
+/**
+ * Is this connection personal for a kind: its registry row is not pod-wide
+ * and its owner chose no space for the kind. A connection with no registry
+ * row (nor an id that could name one) shares nothing: it is personal. A failed
+ * read throws.
+ */
+async function isPersonal(connectionId: string, intake: unknown) {
+  if (chosenSpaceOf(intake) !== null) return false;
+  const [row] = UUID.test(connectionId)
+    ? await db
+        .select({ podWide: secrets.isPodWide })
+        .from(secrets)
+        .where(eq(secrets.id, connectionId))
+        .limit(1)
+    : [];
+  return row?.podWide !== true;
+}
 
 const readerByCtx = new WeakMap<object, Promise<string>>();
 
@@ -216,14 +304,174 @@ export function readerOfOwner(ctx: Pick<SyncKindContext, "owner">) {
   return held;
 }
 
+/**
+ * The rule of a connection as the approval reads it: from the proposal's
+ * `connectionSync` stamp (stamped by the sync door only; a client-supplied one
+ * is stripped). Null when the connection is not personal for the op's kind.
+ */
+export interface ConnectionMatchRule {
+  /** The verdict of a record the op would match, asked right at the write. */
+  classify(
+    executor: Reader,
+    entityId: string,
+    kindOfRef: string | undefined
+  ): Promise<MatchVerdict>;
+  /** Remember that this item is that record, for the owner alone. */
+  remember(
+    kind: string | undefined,
+    source: string,
+    externalId: string,
+    entityId: string
+  ): Promise<void>;
+}
+
+export async function connectionMatchRule(
+  stamp:
+    | { connectionId: string; toolId?: string; kinds?: string[] }
+    | null
+    | undefined
+): Promise<ConnectionMatchRule | null> {
+  if (!stamp?.connectionId || !UUID.test(stamp.connectionId)) return null;
+  const [conn] = await db
+    .select({ userId: secrets.userId })
+    .from(secrets)
+    .where(eq(secrets.id, stamp.connectionId))
+    .limit(1);
+  if (!conn) return null;
+  const rows = await db
+    .select({
+      toolId: connectionSyncState.toolId,
+      kind: connectionSyncState.kind,
+      intake: connectionSyncState.intake,
+      state: connectionSyncState.state,
+    })
+    .from(connectionSyncState)
+    .where(eq(connectionSyncState.connectionId, stamp.connectionId));
+  // Each kind the proposal names (and each kind with a record of its own):
+  // personal unless its owner chose a space for it.
+  const personalKinds = new Map<
+    string,
+    { toolId: string | null; state: KindSyncState }
+  >();
+  for (const kind of new Set([
+    ...(stamp.kinds ?? []),
+    ...rows.map((r) => r.kind),
+  ])) {
+    const row = rows.find((r) => r.kind === kind);
+    if (await isPersonal(stamp.connectionId, row?.intake)) {
+      personalKinds.set(kind, {
+        toolId: row?.toolId ?? stamp.toolId ?? null,
+        state: (row?.state ?? {}) as KindSyncState,
+      });
+    }
+  }
+  if (personalKinds.size === 0) return null;
+  const reader = (await personOfOwner(db, conn.userId)) ?? conn.userId;
+  const who: MatchWho = {
+    reader,
+    owner: conn.userId,
+    connectionId: stamp.connectionId,
+  };
+  // An op whose kind is not named is held to the rule only when every kind
+  // of the connection is personal.
+  const everyKind = new Set([
+    ...(stamp.kinds ?? []),
+    ...rows.map((r) => r.kind),
+  ]).size;
+  const applies = (kind: string | undefined) =>
+    kind === undefined
+      ? personalKinds.size === everyKind
+      : personalKinds.has(kind);
+  return {
+    async classify(executor, entityId, kind) {
+      if (!applies(kind)) return "own";
+      return (await classifyRecords(executor, who, [entityId])).get(entityId)!;
+    },
+    async remember(kind, source, externalId, entityId) {
+      const held = kind ? personalKinds.get(kind) : undefined;
+      if (!kind || !held || !held.toolId) return;
+      const next = withMatches(held.state.privateMatches, {
+        [matchKey(source, externalId)]: {
+          entityId,
+          at: new Date().toISOString(),
+        },
+      });
+      held.state = { ...held.state, privateMatches: next };
+      await patchKindState(
+        { toolId: held.toolId, kind, connectionId: stamp.connectionId },
+        { privateMatches: next }
+      );
+    },
+  };
+}
+
+/**
+ * Associations kept per connection and kind: the oldest go out past this cap
+ * (a jsonb object does not keep key order, so each carries the time it was
+ * made). An item whose association went out is matched again on its next
+ * read, and writes nothing again.
+ */
+export const PRIVATE_MATCHES_CAP = 5000;
+
+export type PrivateMatchesState = Record<
+  string,
+  { entityId: string; at: string }
+>;
+
+function withMatches(
+  stored: PrivateMatchesState | undefined,
+  added: PrivateMatchesState
+): PrivateMatchesState {
+  const next = { ...(stored ?? {}), ...added };
+  const keys = Object.keys(next);
+  if (keys.length > PRIVATE_MATCHES_CAP) {
+    keys
+      .sort((a, b) => next[a]!.at.localeCompare(next[b]!.at))
+      .slice(0, keys.length - PRIVATE_MATCHES_CAP)
+      .forEach((k) => delete next[k]);
+  }
+  return next;
+}
+
+const matchKey = (source: string, externalId: string) =>
+  `${source}:${externalId}`;
+
+/** A run's view of its connection's rule (one per ctx, personal connections only). */
+export interface PrivateMatching {
+  /** The verdict of a matched record (a primed one is answered from the batch). */
+  classify(entityId: string | null): Promise<MatchVerdict>;
+  /** Ask for many records at once, so `classify` answers each without a read. */
+  prime(ids: readonly (string | null)[]): Promise<void>;
+  /**
+   * The guard an upsert asks inside its own transaction, for ONE item: the
+   * verdict is read there through `executor`, and a `held` one is remembered.
+   */
+  guardFor(
+    item: { source: string; externalId: string },
+    executor: Reader
+  ): (entityId: string) => Promise<MatchVerdict>;
+  /**
+   * The record this connection's item was held on, while that is still so:
+   * an association whose record is removed, or is only the owner's again,
+   * is dropped (the item is matched anew).
+   */
+  heldRecord(source: string, externalId: string): Promise<string | null>;
+  /** Keep the association (held until `flush`). */
+  remember(source: string, externalId: string, entityId: string): void;
+  /** Write the associations kept (and dropped) since the last flush into the run state. */
+  flush(): Promise<void>;
+}
+
 const matchingByCtx = new WeakMap<object, Promise<PrivateMatching | null>>();
+
+type MatchCtx = Pick<
+  SyncKindContext,
+  "owner" | "connectionId" | "connectionSync" | "toolId" | "kind"
+>;
 
 /** Null when the connection is not personal or its owner chose a space. */
 export function privateMatchingFor(
-  ctx: Pick<
-    SyncKindContext,
-    "owner" | "connectionId" | "connectionSync" | "toolId" | "kind"
-  >
+  ctx: MatchCtx
 ): Promise<PrivateMatching | null> {
   let held = matchingByCtx.get(ctx);
   if (!held) {
@@ -234,110 +482,77 @@ export function privateMatchingFor(
 }
 
 async function buildPrivateMatching(
-  ctx: Pick<
-    SyncKindContext,
-    "owner" | "connectionId" | "connectionSync" | "toolId" | "kind"
-  >
+  ctx: MatchCtx
 ): Promise<PrivateMatching | null> {
-  if (chosenSpaceOf(ctx.connectionSync?.intake) !== null) return null;
-  // A connection with no registry row (nor an id that could name one) shares
-  // nothing: it is personal. A failed read throws.
-  const [row] = UUID.test(ctx.connectionId)
-    ? await db
-        .select({ podWide: secrets.isPodWide })
-        .from(secrets)
-        .where(eq(secrets.id, ctx.connectionId))
-        .limit(1)
-    : [];
-  if (row?.podWide === true) return null;
-  const owner = await readerOfOwner(ctx);
+  if (!(await isPersonal(ctx.connectionId, ctx.connectionSync?.intake)))
+    return null;
+  const who: MatchWho = {
+    reader: await readerOfOwner(ctx),
+    owner: ctx.owner,
+    connectionId: ctx.connectionId,
+  };
   const stored = (): PrivateMatchesState =>
     (ctx.connectionSync?.state.privateMatches as
       PrivateMatchesState | undefined) ?? {};
   const pending: PrivateMatchesState = {};
-  let others: Promise<string[]> | null = null;
-  const othersOf = () =>
-    (others ??= db
-      .select({ id: users.id })
-      .from(users)
-      .where(
-        and(
-          ne(users.id, owner),
-          ne(users.id, ctx.owner),
-          // The owner's own agents, apps' agents included, read a record only
-          // through the owner's floor: they add no reader. (A seat an app's
-          // agent holds in a SPACE is a grant of its own: `othersReadSpace`
-          // counts it.)
-          drizzleSql`NOT (COALESCE(${users.userType}, '') = 'agent' AND ${users.createdByUserId} IS NOT DISTINCT FROM ${owner})`
-        )
-      )
-      .then((rows) => rows.map((r) => r.id)));
+  const dropped = new Set<string>();
+  const verdicts = new Map<string, MatchVerdict>();
+  // Read once, outside any write's transaction (a transaction may hold the
+  // only connection).
+  const readers = await otherReaders(db, who);
   return {
-    async classify(entityId, item) {
-      if (!entityId) return "none";
-      if (!(await this.canMatch(entityId))) {
-        const [own] = await db
-          .select({ id: entityExternalLinks.id })
-          .from(entityExternalLinks)
-          .where(
-            and(
-              eq(entityExternalLinks.entityId, entityId),
-              eq(entityExternalLinks.provider, item.source),
-              eq(entityExternalLinks.externalId, item.externalId),
-              eq(entityExternalLinks.nangoConnectionId, ctx.connectionId)
-            )
-          )
-          .limit(1);
-        return own ? "held" : "none";
-      }
-      const readers = await othersOf();
-      if (readers.length === 0) return "own";
-      // The entity read floor of every other person: the one question "who
-      // reads it", asked of the one rule that answers it.
-      const [seen] = await db
-        .select({ id: entities.id })
-        .from(entities)
-        .where(
-          and(
-            eq(entities.id, entityId),
-            or(...readers.map((u) => entityReadVisibleWhere(u)))
-          )
-        )
-        .limit(1);
-      return seen ? "held" : "own";
+    async prime(ids) {
+      const wanted = [
+        ...new Set(ids.filter((id): id is string => !!id && !verdicts.has(id))),
+      ];
+      if (wanted.length === 0) return;
+      const answered = await classifyRecords(db, who, wanted, readers);
+      for (const [id, v] of answered) verdicts.set(id, v);
     },
-    known(source, externalId) {
+    async classify(entityId) {
+      if (!entityId) return "none";
+      if (!verdicts.has(entityId)) await this.prime([entityId]);
+      return verdicts.get(entityId) ?? "none";
+    },
+    guardFor(item, executor) {
+      return async (entityId) => {
+        // Read inside the write's own transaction, never from the batch.
+        const verdict = (
+          await classifyRecords(executor, who, [entityId], readers)
+        ).get(entityId)!;
+        if (verdict === "held")
+          this.remember(item.source, item.externalId, entityId);
+        return verdict;
+      };
+    },
+    async heldRecord(source, externalId) {
       const key = matchKey(source, externalId);
-      return pending[key]?.entityId ?? stored()[key]?.entityId ?? null;
+      const entityId = pending[key]?.entityId ?? stored()[key]?.entityId;
+      if (!entityId || dropped.has(key)) return null;
+      const live = await liveAmong(db, [entityId]);
+      const verdict = live.has(entityId)
+        ? (await classifyRecords(db, who, [entityId], readers)).get(entityId)
+        : "none";
+      if (verdict === "held") return entityId;
+      dropped.add(key);
+      delete pending[key];
+      return null;
     },
     remember(source, externalId, entityId) {
-      pending[matchKey(source, externalId)] = {
-        entityId,
-        at: new Date().toISOString(),
-      };
+      const key = matchKey(source, externalId);
+      dropped.delete(key);
+      pending[key] = { entityId, at: new Date().toISOString() };
     },
     async flush() {
       const fresh = Object.keys(pending);
-      if (fresh.length === 0) return;
-      const next: PrivateMatchesState = { ...stored(), ...pending };
-      const keys = Object.keys(next);
-      if (keys.length > PRIVATE_MATCHES_CAP) {
-        keys
-          .sort((a, b) => next[a]!.at.localeCompare(next[b]!.at))
-          .slice(0, keys.length - PRIVATE_MATCHES_CAP)
-          .forEach((k) => delete next[k]);
-      }
+      if (fresh.length === 0 && dropped.size === 0) return;
+      const base = { ...stored() };
+      for (const k of dropped) delete base[k];
+      const next = withMatches(base, pending);
       await patchKindState(ctx, { privateMatches: next });
       if (ctx.connectionSync) ctx.connectionSync.state.privateMatches = next;
       for (const k of fresh) delete pending[k];
-    },
-    async canMatch(entityId, executor = db) {
-      const rows = await executor
-        .select({ id: entities.id })
-        .from(entities)
-        .where(and(eq(entities.id, entityId), entityReadVisibleWhere(owner)))
-        .limit(1);
-      return rows.length > 0;
+      dropped.clear();
     },
   };
 }

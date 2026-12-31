@@ -58,6 +58,11 @@ import {
   classifyThrownFailure,
   safeFailureSentence,
 } from "../routers/proposals/failure-classification.js";
+import {
+  heldRecordOf,
+  type EntityMatchGuard,
+  withEntityMatchGuard,
+} from "./entity-match-guard.js";
 import { readWeakDedupWire, rethrowIfWeakDedup } from "./weak-dedup-wire.js";
 import { isImportSourceProvider } from "../import/import-stable-identity.js";
 import type { DocumentEditRecord } from "../services/document-patch/document-edit-undo.js";
@@ -1184,6 +1189,23 @@ export interface MaterializeOptions {
    */
   askReviewerOnDuplicate?: boolean;
   /**
+   * A personal connection's approval (`private-landing.ts`): the guard each
+   * op's matched record is asked about, right where it is written, and what
+   * to keep when a record is held (the item <-> record association). Absent
+   * for every other caller.
+   */
+  matchRule?: {
+    guardFor(
+      op: CompositeProposalOperation,
+      ref: string
+    ): EntityMatchGuard | undefined;
+    held(
+      op: CompositeProposalOperation,
+      ref: string,
+      entityId: string
+    ): Promise<void>;
+  };
+  /**
    * With `askReviewerOnDuplicate`: per create-entity ref, the twin records
    * the review card SHOWED (`twinsShownOnCard`). A ref with no resolution
    * then keeps both for those twins (the reviewer saw them and approved as
@@ -1999,6 +2021,33 @@ export async function materializeCompositeGraph(
       );
 
     for (let i = 0; i < operations.length; i++) {
+      const asFiled = operations[i];
+      // A personal connection's item pinned to a record at filing: asked
+      // again right here (a colleague may have shared it since).
+      if (
+        asFiled.op === "create_entity" &&
+        asFiled.existingEntityId &&
+        options?.matchRule
+      ) {
+        const filedRef =
+          options.entityRef?.(asFiled, i) ?? asFiled.ref ?? opRef(i);
+        const guard = options.matchRule.guardFor(asFiled, filedRef);
+        const pinned =
+          refToRealId[asFiled.existingEntityId] ?? asFiled.existingEntityId;
+        const verdict = guard ? await guard(pinned) : "own";
+        if (verdict === "held") {
+          await options.matchRule.held(asFiled, filedRef, pinned);
+          leaveOut(
+            i,
+            "This record is read by others, so nothing was written on it."
+          );
+          await settle("entities", "skipped");
+          continue;
+        }
+        if (verdict === "none") {
+          operations[i] = { ...asFiled, existingEntityId: undefined };
+        }
+      }
       const op = operations[i];
       if (op.op !== "create_entity") continue;
       currentOpIndex = i;
@@ -2187,9 +2236,24 @@ export async function materializeCompositeGraph(
           };
           // Set when the reviewer's answer for every twin made this op keep both.
           let keptBothForTwins = false;
+          const matchGuard = options?.matchRule?.guardFor(op, resolvedRef);
+          const createGuarded = (input: typeof createInput) =>
+            withEntityMatchGuard(matchGuard, () => entityCaller.create(input));
           try {
-            result = await entityCaller.create(createInput);
+            result = await createGuarded(createInput);
           } catch (err) {
+            // The create door matched a record others read: nothing was
+            // written on it, and no second record is made.
+            const heldId = matchGuard ? heldRecordOf(err) : null;
+            if (heldId) {
+              await options?.matchRule?.held(op, resolvedRef, heldId);
+              leaveOut(
+                i,
+                "This record is read by others, so nothing was written on it."
+              );
+              await settle("entities", "skipped");
+              continue;
+            }
             // The same-name gate refused. Its candidates, less the records this
             // approval made itself (siblings, `madeByThisApproval`): those are
             // never twins, so a refusal naming only siblings keeps both.
@@ -2213,7 +2277,7 @@ export async function materializeCompositeGraph(
               conflictIds.length > 0 &&
               outsideIds.length === 0
             ) {
-              result = await entityCaller.create({
+              result = await createGuarded({
                 ...createInput,
                 approvalDuplicate: "keep_both" as const,
               });
@@ -2221,7 +2285,7 @@ export async function materializeCompositeGraph(
               rethrowIfWeakDedup(err, resolvedRef);
               throw err;
             } else if (options?.identityResolutionForTwins === "separate") {
-              result = await entityCaller.create({
+              result = await createGuarded({
                 ...createInput,
                 approvalDuplicate: "keep_both" as const,
               });
