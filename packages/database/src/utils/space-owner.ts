@@ -25,7 +25,7 @@ import {
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { users } from "../schema/users.js";
 import { membershipHolderIds, personOfOwner } from "./owner-person.js";
-import { seatRoleWrite } from "./seat-role-write.js";
+import { newSpaceSeat, seatRoleWrite } from "./seat-role-write.js";
 
 /**
  * A predicate over `workspaces`: the person it names still owns it. An agent's
@@ -129,7 +129,7 @@ export async function seatNamedOwner(
   if (!named || (await personOfOwner(database, named)) !== named) return;
   await database
     .insert(workspaceMembers)
-    .values({ workspaceId, userId: named, role: "owner" })
+    .values({ workspaceId, userId: named, ...newSpaceSeat("owner") })
     .onConflictDoUpdate({
       target: [workspaceMembers.workspaceId, workspaceMembers.userId],
       // The one seat-role writer: a raised seat drops a team role that no

@@ -49,6 +49,7 @@ import {
   screenSyncEventsForPeer,
   screenSupplementaryRowsForPeer,
   type SyncRowKind,
+  newSpaceSeat,
 } from "@synap/database";
 import {
   intelligenceServices,
@@ -544,7 +545,11 @@ const SUPPLEMENTARY_TABLES: Partial<
           id: row.id as string,
           workspaceId: row.workspaceId as string,
           userId: row.userId as string,
-          role: (row.role as string) ?? "viewer",
+          // The sender's role id is its own: here the row of the role is what
+          // says it was chosen. None: a seat from before team roles.
+          ...(row.teamRoleId
+            ? newSpaceSeat((row.role as string) ?? "viewer")
+            : { role: (row.role as string) ?? "viewer", teamRoleId: null }),
           joinedAt: row.joinedAt
             ? new Date(row.joinedAt as string)
             : new Date(),
@@ -552,6 +557,7 @@ const SUPPLEMENTARY_TABLES: Partial<
         };
         const updateSet: Partial<typeof workspaceMembers.$inferInsert> = {
           role: values.role,
+          teamRoleId: values.teamRoleId,
         };
         await db.insert(workspaceMembers).values(values).onConflictDoUpdate({
           target: workspaceMembers.id,

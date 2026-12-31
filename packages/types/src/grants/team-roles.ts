@@ -284,6 +284,23 @@ function isViewerNeverAct(act: RoleAct): boolean {
 }
 
 /**
+ * What the MEMBER row asks first for: a member interacts, and a change they
+ * make to a record, or their AI makes for them, waits for a yes. Its base,
+ * Viewer, never changes one.
+ */
+export const MEMBER_ASKS_FIRST_ACTS = [
+  "record.change",
+  "record.delete",
+] as const satisfies readonly RoleAct[];
+
+const memberAsksFirst = (
+  systemKey: string | null | undefined,
+  act: RoleAct
+): boolean =>
+  systemKey === "member" &&
+  (MEMBER_ASKS_FIRST_ACTS as readonly string[]).includes(act);
+
+/**
  * The loosest answer a role on `base` can give for an act: a role never
  * widens past its base member role (founder, 29 Dec 2026). An owner, admin
  * and editor base carry anything (the owner may let such a role delete without
@@ -292,7 +309,12 @@ function isViewerNeverAct(act: RoleAct): boolean {
  * A viewer base never changes or deletes a record, nor approves
  * (`VIEWER_NEVER_ACTS`: at most "never").
  */
-export function maxRoleAnswer(base: MemberRole, act: RoleAct): RoleAnswer {
+export function maxRoleAnswer(
+  base: MemberRole,
+  act: RoleAct,
+  systemKey?: string | null
+): RoleAnswer {
+  if (memberAsksFirst(systemKey, act)) return "asks_first";
   if (base === "viewer" && isViewerNeverAct(act)) return "never";
   if (base === "viewer" && !isInteractionRoleAct(act)) return "asks_first";
   return "goes_ahead";
@@ -316,9 +338,11 @@ export function roleAnswer(role: AnsweringTeamRole, act: RoleAct): RoleAnswer {
   if (role.systemKey === "owner" || role.base === "owner") return "goes_ahead";
   const said = role.acts?.[act];
   if (said === undefined || said === null)
-    return defaultRoleAnswer(role.base, act);
+    return memberAsksFirst(role.systemKey, act)
+      ? "asks_first"
+      : defaultRoleAnswer(role.base, act);
   if (!isRoleAnswer(said)) return "never";
-  const max = maxRoleAnswer(role.base, act);
+  const max = maxRoleAnswer(role.base, act, role.systemKey);
   return answerWithin(said, max) ? said : max;
 }
 
