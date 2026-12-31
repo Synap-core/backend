@@ -589,6 +589,7 @@ export async function updateRuleGoverned(
         .select({
           id: automations.id,
           workspaceId: automations.workspaceId,
+          createdBy: automations.createdBy,
           metadata: automations.metadata,
           triggerConfig: automations.triggerConfig,
         })
@@ -638,7 +639,12 @@ export async function updateRuleGoverned(
       const caller = automationsRouter.createCaller({
         db,
         authenticated: true as const,
-        userId: input.userId,
+        // Only its owner changes an automation: the request's person when it
+        // is theirs, else whoever writes.
+        userId:
+          input.ownerUserId && reusable.createdBy === input.ownerUserId
+            ? input.ownerUserId
+            : input.userId,
         workspaceId: targetWorkspaceId,
         governedByParentWrite: "rule.update",
       } as unknown as Context);

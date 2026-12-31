@@ -1000,6 +1000,28 @@ describe("what an approval starts is its person's", () => {
     });
   });
 
+  it("a person's edit of their own rule, approved by somebody else", async () => {
+    const made = await createRuleGoverned({
+      userId: ANA,
+      workspaceId: SPACE,
+      intent: "Tell me first",
+      scope,
+      sentence: SENTENCE,
+    });
+    const { ruleId } = made as { ruleId: string };
+    const proposal = await start("rule", "update", {
+      id: ruleId,
+      intent: "Tell me at once",
+      scope,
+      sentence: SENTENCE,
+    });
+    expect(await approve(proposal, BEN)).toBe("applied");
+    expect(await ownersOf(ruleId)).toEqual({
+      rule: { user_id: ANA },
+      automations: [{ created_by: ANA }],
+    });
+  });
+
   it("a rule in a reviewed pack", async () => {
     const { ruleCaller } = buildRuleLoopCallers({
       database: db,
