@@ -52,4 +52,27 @@ describe("a typed domain", () => {
       [id]
     );
   });
+
+  // What a full reindex costs per batch (it writes 200 at a time): printed.
+  it("imports one batch of 200 and says how long it took", async () => {
+    const at = new Date();
+    const from = performance.now();
+    const batch = await entityIndexer.toSearchDocuments(
+      Array.from({ length: 200 }, () => ({
+        id: randomUUID(),
+        title: "Batch row",
+        content: "word ".repeat(400),
+        preview: null,
+        userId,
+        workspaceId: null,
+        createdAt: at,
+        updatedAt: at,
+        properties: { url: "https://batch.example" },
+      })) as never
+    );
+    const result = await documents().import(batch, { action: "upsert" });
+    const took = Math.round(performance.now() - from);
+    process.stdout.write(`search reindex, one batch of 200: ${took} ms\n`);
+    expect(result.filter((r) => !r.success)).toEqual([]);
+  });
 });
