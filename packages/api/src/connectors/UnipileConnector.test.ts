@@ -20,6 +20,7 @@ import {
   UNIPILE_WEBHOOK_EVENTS,
   resetUnipileCachesForTest,
 } from "./UnipileConnector.js";
+import { signClaimState, verifyClaimState } from "./messaging-claim-state.js";
 
 const BASE = "https://api.unipile.com/v2";
 const KEY = "v2-key";
@@ -40,6 +41,7 @@ function route(method: string, path: RegExp, reply: (call: Call) => Response) {
 }
 
 beforeEach(() => {
+  vi.stubEnv("JWT_SECRET", "unit-test-secret");
   calls = [];
   routes = [];
   resetUnipileCachesForTest();
@@ -62,6 +64,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   // Every request went to the v2 host with the key; none to a v1 path.
   for (const c of calls) {
     expect(c.url.startsWith(`${BASE}/`), c.url).toBe(true);
@@ -325,8 +328,10 @@ describe("hosted auth — POST /v2/auth/link", () => {
     expect(body).toMatchObject({
       providers: ["linkedin", "google"],
       redirect_uri: "https://crm.example/settings",
-      state: "user-1",
     });
+    // The state is the pod's signed value for this person, not the bare id.
+    expect(body.state).not.toBe("user-1");
+    expect(verifyClaimState(body.state)).toBe("user-1");
     expect(Date.parse(String(body.expires_on))).toBeGreaterThan(Date.now());
     // v1-only fields are gone.
     for (const k of ["api_url", "notify_url", "type", "name"])
@@ -518,7 +523,10 @@ describe("webhooks — /v2/webhooks/endpoints/, signed deliveries", () => {
         type: "account.add",
         account_id: "acc_new",
         account_provider: "linkedin",
-        payload: { account: account("acc_new", "linkedin"), state: "user-1" },
+        payload: {
+          account: account("acc_new", "linkedin"),
+          state: signClaimState("user-1"),
+        },
       })
     ).toEqual({
       type: "account.created",
@@ -535,6 +543,23 @@ describe("webhooks — /v2/webhooks/endpoints/, signed deliveries", () => {
         payload: { account: account("acc_new", "linkedin") },
       })
     ).toBeNull();
+    // A bare user id, or a state signed for someone else and altered, claims nothing.
+    for (const state of [
+      "user-1",
+      signClaimState("user-1").replace(
+        /^[^.]+/,
+        signClaimState("user-2").split(".")[0]!
+      ),
+    ]) {
+      expect(
+        await deliver({
+          type: "account.add",
+          account_id: "acc_new",
+          account_provider: "linkedin",
+          payload: { account: account("acc_new", "linkedin"), state },
+        })
+      ).toBeNull();
+    }
     expect(
       await deliver({
         type: "account.status.disconnected",

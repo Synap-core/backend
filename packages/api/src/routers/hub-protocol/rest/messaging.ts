@@ -36,7 +36,10 @@ import {
 import type { MessagingAccount as DbMessagingAccount } from "@synap/database";
 
 import { getMessagingConnector } from "../../../connectors/index.js";
-import { callerOwnsMessagingAccount } from "../../../connectors/messaging-account-scope.js";
+import {
+  callerOwnsMessagingAccount,
+  podHasSeveralMembers,
+} from "../../../connectors/messaging-account-scope.js";
 import {
   describeMessagingService,
   UNIPILE_NOT_CONFIGURED_MESSAGE,
@@ -416,9 +419,12 @@ export function registerMessagingRoutes(app: HubHono): void {
         // retired v1 Unipile account), claim the live accounts no one else
         // holds.
         // write-gate: ungated by design — mirrors the provider's live account list into the caller's own rows (only accounts no one holds); no content, nothing a proposal could ask the person about.
+        // Only on a pod of one person: with several, an account nobody holds
+        // could be anyone's, and is claimed only through the hosted sign-in.
         if (
           liveAccounts.length > 0 &&
-          !dbAccounts.some((row) => liveByExternalId.has(row.externalId))
+          !dbAccounts.some((row) => liveByExternalId.has(row.externalId)) &&
+          !(await podHasSeveralMembers())
         ) {
           const held = new Set(
             (
@@ -588,8 +594,22 @@ export function registerMessagingRoutes(app: HubHono): void {
             .filter((row) => row.userId !== userId)
             .map((row) => row.externalId)
         );
+        // With several people on the pod, an account nobody holds is not
+        // claimed here: it could be anyone's, and is claimed only through the
+        // hosted sign-in. The caller's own rows are still refreshed.
+        const severalMembers = await podHasSeveralMembers();
+        const heldByCaller = new Set(
+          (
+            await db.query.messagingAccounts.findMany({
+              columns: { externalId: true },
+              where: eq(messagingAccounts.userId, userId),
+            })
+          ).map((row) => row.externalId)
+        );
         const mine = liveAccounts.filter(
-          (account) => !heldByOthers.has(account.externalId)
+          (account) =>
+            !heldByOthers.has(account.externalId) &&
+            (!severalMembers || heldByCaller.has(account.externalId))
         );
 
         // write-gate: ungated by design — mirrors the provider's status and name of the caller's own accounts into their rows and claims only accounts no one holds; no content, the GET above does the same on every read.
