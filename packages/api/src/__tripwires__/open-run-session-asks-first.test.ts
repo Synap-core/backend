@@ -13,6 +13,17 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
+/**
+ * A failure says HOW MANY and how to list them, never which: the list prints
+ * only with `LIST_DOORS=1`.
+ */
+function expectNone(found: string[]): void {
+  const message = process.env.LIST_DOORS
+    ? found.join("\n")
+    : `${found.length} found. Run this test with LIST_DOORS=1 to list them.`;
+  expect(found.length, message).toBe(0);
+}
+
 const PACKAGES = join(__dirname, "../../..");
 const ROOTS = ["api", "database", "jobs"].map((p) => join(PACKAGES, p, "src"));
 
@@ -96,7 +107,7 @@ describe("a run opened with openRunSession keeps the rule of the session it come
         ? []
         : [`${f.rel}: ${f.calls} call(s), no bornAsksFirst, not named`];
     });
-    expect(wrong, wrong.join("\n")).toEqual([]);
+    expectNone(wrong);
   });
 
   it("a file that asks the rule is not also named (the list holds only the others)", () => {
@@ -104,7 +115,7 @@ describe("a run opened with openRunSession keeps the rule of the session it come
       const f = callers.find((c) => c.rel === rel);
       return !f || ASKS.test(f.source);
     });
-    expect(stale).toEqual([]);
+    expectNone(stale);
   });
 
   it.each([

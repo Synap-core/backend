@@ -17,6 +17,17 @@ import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
+/**
+ * A failure says HOW MANY and how to list them, never which: the list prints
+ * only with `LIST_DOORS=1`.
+ */
+function expectNone(found: string[]): void {
+  const message = process.env.LIST_DOORS
+    ? found.join("\n")
+    : `${found.length} found. Run this test with LIST_DOORS=1 to list them.`;
+  expect(found.length, message).toBe(0);
+}
+
 const REST = join(__dirname, "../routers/hub-protocol/rest");
 
 const AS_SENT: Record<string, [count: number, why: string]> = {
@@ -211,7 +222,7 @@ describe("a body's session id is checked before it is used", () => {
         ? []
         : [`${f}, ${allowed} allowed:\n  ${uses.join("\n  ")}`];
     });
-    expect(wrong, wrong.join("\n")).toEqual([]);
+    expectNone(wrong);
   });
 
   it("the doors that file into a session do check it", () => {
@@ -408,7 +419,7 @@ describe("a door that judges a session hands it to EVERY governed write", () => 
       const bad = gatesWithoutSession(readFileSync(join(REST, f), "utf8"));
       return bad.length ? [`${f}:\n  ${bad.join("\n  ")}`] : [];
     });
-    expect(wrong, wrong.join("\n")).toEqual([]);
+    expectNone(wrong);
   });
 
   it.each([
