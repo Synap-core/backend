@@ -153,7 +153,10 @@ const OWNER = randomUUID(); // made the board
 const EDITOR = randomUUID(); // project editor
 const VIEWER = randomUUID(); // project viewer
 const OUTSIDER = randomUUID(); // in no project
-const ADMIN = randomUUID(); // project admin, never opened a board
+// A second owner seat, never opened a board. A project has no admin seat
+// (a seat holds owner, editor or viewer: `seatRoleOfBase`), so the one who
+// manages beside the maker holds an owner seat.
+const ADMIN = randomUUID();
 const PROJECT = randomUUID();
 // A second project of the same people: one scoped whiteboard per project.
 const SESSION_PROJECT = randomUUID();
@@ -238,7 +241,7 @@ beforeAll(async () => {
       [OWNER, "owner"],
       [EDITOR, "editor"],
       [VIEWER, "viewer"],
-      [ADMIN, "admin"],
+      [ADMIN, "owner"],
     ] as const) {
       await q(
         `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, $4)`,
@@ -346,7 +349,7 @@ describe("a project's own board", () => {
     for (const [user, role] of [
       [OWNER, "owner"],
       [EDITOR, "editor"],
-      [ADMIN, "admin"],
+      [ADMIN, "owner"],
     ] as const) {
       await q(
         `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, $4)`,

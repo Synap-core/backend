@@ -42,12 +42,10 @@ import {
  */
 export type ProjectSeatLevel = "write" | "manage";
 
-// A project is no longer GIVEN an admin seat (`seatRoleOfBase`), but a seat that
-// holds one still counts as before: the project's owner or admin deletes its
-// board (founder, 24 Dec 2026), and an admin writes it.
+// A project has no admin seat (`seatRoleOfBase`): no base "admin" here.
 const BASES_AT_LEVEL: Record<ProjectSeatLevel, readonly string[]> = {
-  write: ["owner", "admin", "editor"],
-  manage: ["owner", "admin"],
+  write: ["owner", "editor"],
+  manage: ["owner"],
 };
 
 /** The view columns that decide whether a row is a project's own board. */

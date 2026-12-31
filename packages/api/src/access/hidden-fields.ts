@@ -42,6 +42,7 @@ import {
   runAsMaskExit,
   type ViewerMask,
 } from "@synap/database";
+import { isUuid } from "@synap-core/types/property-render";
 import { eq, inArray, sql as drizzleSql, type AnyColumn } from "drizzle-orm";
 
 type Database = any;
@@ -78,7 +79,6 @@ const TEXT_KEYS =
 /** The keys that may name the record a node belongs to. */
 const ID_KEYS = ["entityId", "subjectId", "id"] as const;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The deepest an answer is walked (an answer is JSON; past this, cut). */
 const MAX_DEPTH = 64;
 
@@ -97,7 +97,7 @@ function idsOf(node: Node, parent: Node | null): string[] {
     if (n)
       for (const k of ID_KEYS) {
         const v = n[k];
-        if (typeof v === "string" && UUID.test(v)) ids.push(v);
+        if (typeof v === "string" && isUuid(v)) ids.push(v);
       }
   return ids;
 }

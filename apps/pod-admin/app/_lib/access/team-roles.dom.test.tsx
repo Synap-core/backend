@@ -624,13 +624,10 @@ describe("a custom role's page: kinds, acts, delete", () => {
     ]);
   });
 
-  it("offers a Viewer-based role no 'goes ahead' on deleting a record", () => {
+  it("offers a Viewer-based role only 'never' on deleting a record (a viewer never changes a record)", () => {
     mountField(["entity.task.read"]);
     openActs();
-    expect(offered("Deleting a record, for Field worker")).toEqual([
-      "never",
-      "asks_first",
-    ]);
+    expect(offered("Deleting a record, for Field worker")).toEqual(["never"]);
   });
 
   it("keeps Delete in the ⋯ menu, not at rest", () => {
