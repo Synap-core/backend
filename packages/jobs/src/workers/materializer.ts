@@ -1361,7 +1361,9 @@ async function materializeProjectMember(
   if (!projectId || !userId) {
     throw incomplete("the project or the person");
   }
-  const role = (data.role as "owner" | "editor" | "viewer") ?? "viewer";
+  // Nobody chose: Member, who takes part.
+  const role =
+    (data.role as "owner" | "editor" | "viewer" | "member") ?? "member";
   await commit(async (tx) => {
     const [made] = await tx
       .insert(projectMembers)

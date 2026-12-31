@@ -327,7 +327,8 @@ async function widthOfSeatRole(
   at: TeamRoleGivenAt,
   conn: RoleConn = db
 ): Promise<RoleWidth> {
-  const key = systemKeyOfSeatRole(seatRole, at.kind);
+  const key =
+    seatRole === "member" ? "member" : systemKeyOfSeatRole(seatRole, at.kind);
   const row = await systemTeamRole(conn, key);
   return { ...row, cannotSee: await hiddenByRole(row.id, conn) };
 }

@@ -334,6 +334,29 @@ describe("a seat says whether its role was chosen", () => {
     }
   });
 
+  it("added to a project with no role chosen, they hold the Member row there", async () => {
+    const someone = await person();
+    await new ProjectMemberRepository(h.db as never, events).add(
+      { projectId: PROJECT, userId: someone, role: "member" },
+      OWNER
+    );
+    expect(
+      await q(
+        `select m.role, r.system_key as key from project_members m
+         join grant_roles r on r.id = m.team_role_id where m.user_id = $1`,
+        [someone]
+      )
+    ).toEqual([{ role: "viewer", key: "member" }]);
+    expect(
+      (
+        await roleAnswerOf(h.db, "message.post", someone, {
+          workspaceId: SPACE,
+          projectId: PROJECT,
+        })
+      )?.answer
+    ).toBe("goes_ahead");
+  });
+
   it("an open invite from before makes a seat nobody chose, until somebody does", async () => {
     const invite = { role: "viewer" as const, teamRoleId: null };
     const someone = await person();

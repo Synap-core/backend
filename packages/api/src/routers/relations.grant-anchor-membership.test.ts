@@ -135,7 +135,11 @@ describe("grantAnchorMembership — anchor resolves from the PROJECTS id space",
       role: "viewer",
     });
 
-    expect(res).toEqual({ status: "created", memberId: "member-1" });
+    expect(res).toEqual({
+      status: "created",
+      memberId: "member-1",
+      note: expect.stringContaining("only view"),
+    });
     // The anchor lookup targeted the REAL projects table — not entities.
     expect(fromTables[0]).toBe(projects);
     expect(fromTables).not.toContain(entities);
@@ -154,6 +158,19 @@ describe("grantAnchorMembership — anchor resolves from the PROJECTS id space",
         delivery: "full",
       }),
     ]);
+  });
+
+  it("with no role chosen, they are added as a Member, who takes part", async () => {
+    await queue([[{ id: PROJECT_ID, workspaceId: WS, userId: ADMIN }], []]);
+    const res = await caller.grantAnchorMembership({
+      anchorId: PROJECT_ID,
+      userId: GRANTEE,
+    });
+    expect(res).toEqual({ status: "created", memberId: "member-1" });
+    expect(mockAddMember).toHaveBeenCalledWith(
+      { projectId: PROJECT_ID, userId: GRANTEE, role: "member" },
+      ADMIN
+    );
   });
 
   it("entity-id anchor (no projects row): typed rejection, no insert attempted", async () => {

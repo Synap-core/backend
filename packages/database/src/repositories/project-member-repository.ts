@@ -12,7 +12,8 @@ import { eq, and } from "drizzle-orm";
 export interface AddProjectMemberInput {
   projectId: string;
   userId: string;
-  role: "owner" | "editor" | "viewer" | "guest";
+  /** `member`: added with no role chosen (`newProjectSeat`). */
+  role: "owner" | "editor" | "member" | "viewer" | "guest";
   /** The link a guest membership was redeemed through (0276). */
   grantedViaShareId?: string;
   /** Who invited them (a project invite's sender, 0529). */
