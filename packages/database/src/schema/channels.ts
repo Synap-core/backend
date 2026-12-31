@@ -504,6 +504,3 @@ export const insertChannelSchema = createInsertSchema(channels);
  * @internal For monorepo usage - enables schema composition in API layer
  */
 export const selectChannelSchema = createSelectSchema(channels);
-
-// TEMPORARY negative control, reverted in the next commit.
-export const ThreadKind = {} as const;
