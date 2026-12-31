@@ -8206,25 +8206,19 @@ export interface ProposalRevision {
 	before: Record<string, unknown>;
 	patch: Record<string, unknown>;
 }
-/**
- * Skills Schema
- *
- * The canonical skills table — merged from the (now-dropped) agent_skills table.
- * Four kinds, differentiated by `kind`:
- *
- *   instruction — text injected into the agent system prompt (always-on
- *                 knowledge/methodology). Uses the `body` column (Markdown).
- *   code        — JS/TS function executed in the Intelligence Hub sandbox
- *                 (callable tool). Uses the `code` column.
- *   declarative — provider-verb spec the pod runs IN-PROCESS (Tier-1). Uses the
- *                 `provider_spec` column; carries no code.
- *   builtin     — first-party op run IN-PROCESS via a governed handler (Tier-0),
- *                 keyed by the skill `name`; carries no code/spec.
- *
- * Columns absorbed from agent_skills: slug, body, topics, source, author,
- * version, tags. Doc-style skills set kind='instruction' with body populated;
- * executable skills set kind='code' with code populated.
- */
+declare const OFFER_SHAPES: readonly [
+	"hostname",
+	"email"
+];
+export type OfferShape = (typeof OFFER_SHAPES)[number];
+/** A verb's stored offer (`skills.offer`). */
+export type VerbOffer = {
+	accepts: OfferShape;
+	/** The verb's parameter the typed text fills. */
+	input: string;
+	/** The row's words. */
+	text: string;
+};
 export type SkillKind = "builtin" | "code" | "declarative" | "instruction";
 /**
  * Declarative spec for a `kind:'declarative'` capability verb — a deterministic
@@ -35985,6 +35979,12 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
 	 */
 	urlPatterns?: string[];
 	/**
+	 * What this verb offers for something a person typed (`skills.offer`, 0610),
+	 * with the facts its row needs from the skill row. Present ONLY on a verb
+	 * that declares one that works. Read by `services/palette-acts`.
+	 */
+	offer?: VerbOfferState;
+	/**
 	 * The backing skill `requires` a tool that holds a CREDENTIAL (a vault secret
 	 * or a broker account — `tools.credential_ref` set), i.e. this verb runs on
 	 * the person's own account. Present (`true`) only then; absent = runs on
@@ -36007,6 +36007,13 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
 	/** The enable door for a `blocked` verb — the same `enable` a refused run
 	 *  carries (`capabilityNextAction("draft", …)` on the verb's container). */
 	enable?: CapabilityNextAction;
+}
+/** A verb's offer, and what choosing its row would do. */
+export interface VerbOfferState extends VerbOffer {
+	/** The skill does not declare itself a read (`metadata.readOnly`). */
+	writes: boolean;
+	/** It needs more than the typed text (another required input) or is metered. */
+	needsForm: boolean;
 }
 /**
  * The registry's own capability row: the shared `Capability` contract with the
@@ -39308,6 +39315,10 @@ export interface PublicCopyStatus {
 	 * (its owner, signed in)? False for every other availability.
 	 */
 	canAllowInSpace: boolean;
+	/** `allowed`: may this person turn public copies off again in that space? */
+	canTurnOffInSpace: boolean;
+	/** `policy_denies` for anybody else: the owner's name, who can allow them. */
+	askWho: string | null;
 	/**
 	 * Do this space's public pages answer at all? A live copy in a space whose
 	 * public pages are off reads as "unavailable" to everyone. Null when
@@ -39399,6 +39410,20 @@ export interface PageShareListing {
 	people: PageSharePerson[];
 	truncated: boolean;
 }
+/** One declared read, as the person about to send the page is told of it. */
+export interface PublishedReadPlan {
+	op: string;
+	/** The kind of record it lists, when it names one. */
+	kind: string | null;
+	/** That kind as the page's space calls it. */
+	kindName: string | null;
+	/** The role it keeps to, when it names one. */
+	role: string | null;
+	/** The most it lists, when it says. */
+	limit: string | null;
+	/** A copy made now would hold its answer; false = left out of every copy. */
+	goesOut: boolean;
+}
 /** A column every record has, named by the reader's language. */
 export type CoreColumn = "created" | "title" | "updated";
 /** What a copy would hold, shown before it goes. */
@@ -39484,6 +39509,32 @@ export interface LooseViewCopy {
 	/** Who sent it, by name; null when the account has none. */
 	sentBy: string | null;
 	sharedAt: Date | null;
+}
+export interface PageSendingVersion {
+	id: string;
+	/** Its place in the page's history. */
+	number: number;
+	createdAt: Date;
+	/** It holds the page exactly as it is now. */
+	isCurrent: boolean;
+}
+export interface PageSending {
+	/** What it is a part of, so it is not sent on its own; null = a page to send. */
+	partOf: "look" | null;
+	/** Null: the page never said what it reads, so a copy of it holds no data. */
+	reads: PublishedReadPlan[] | null;
+	/** Null, like the rest, for whoever does not send the page. */
+	versions: {
+		/** What a person is sent. Null: the page has no version yet. */
+		newest: PageSendingVersion | null;
+		/** What the public is sent instead, when the page has a release. */
+		released: (PageSendingVersion & {
+			releaseNumber: number;
+		}) | null;
+		/** The page's text as it is now, counted by its writes. */
+		revision: number;
+	} | null;
+	pageFingerprint: string | null;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -69752,6 +69803,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				description: string | null;
 				harness: string;
+				installPackage: string | null;
 				mark: string | null;
 				name: string;
 				slug: string;
@@ -81180,6 +81232,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: SharedPage;
 		}>;
+		pageSending: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageSending;
+		}>;
 		policyChangeEffect: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -81201,6 +81260,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reasoning?: string | undefined;
 				resourceId: string;
 				resourceType: "document" | "entity" | "project" | "view";
+				shown?: {
+					pageFingerprint: string;
+					versionId: string;
+				} | undefined;
 			};
 			meta: object;
 			output: PublishResult;
@@ -81411,6 +81474,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 				email: string;
 				expiresAt?: unknown;
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				versionId: string;
 			};
@@ -81508,6 +81572,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updatePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				shareId: string;
 				versionId: string;
@@ -82045,6 +82110,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name: string;
+				offer?: {
+					accepts: "email" | "hostname";
+					input: string;
+					text: string;
+				} | undefined;
 				parameters?: Record<string, unknown> | undefined;
 				presence?: {
 					challengeId: string;
@@ -82215,6 +82285,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: SkillKind;
 					metadata: Record<string, unknown>;
 					name: string;
+					offer: VerbOffer | null;
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
@@ -82502,6 +82573,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: SkillKind;
 					metadata: Record<string, unknown>;
 					name: string;
+					offer: VerbOffer | null;
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
@@ -82575,6 +82647,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				kind?: "builtin" | "code" | "declarative" | "instruction" | undefined;
 				metadata?: Record<string, unknown> | undefined;
 				name?: string | undefined;
+				offer?: {
+					accepts: "email" | "hostname";
+					input: string;
+					text: string;
+				} | null | undefined;
 				parameters?: Record<string, unknown> | undefined;
 				providerSpec?: Record<string, unknown> | undefined;
 				reasoning?: string | undefined;
@@ -84577,6 +84654,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: SkillKind;
 					metadata: Record<string, unknown>;
 					name: string;
+					offer: VerbOffer | null;
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
