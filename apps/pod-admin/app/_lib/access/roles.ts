@@ -347,7 +347,7 @@ export function roleHref(id: string): string {
   return `${navHref("permRoles")}/${encodeURIComponent(id)}`;
 }
 
-/** Built-in roles first (Standard leading), then custom ones by name. */
+/** Built-in roles first (Normal leading), then custom ones by name. */
 export function orderedRoles(stored: readonly GrantRole[]): GrantRole[] {
   return [
     ...builtInRoles(),

@@ -1,6 +1,6 @@
 /**
  * An agent's ROLE, as Agents reads it — pure. A role is what Permissions
- * names a set of access (a built-in one, "Standard", or a pod role); its home
+ * names a set of access (a built-in one, "Normal", or a pod role); its home
  * is Permissions › Roles (polish rule 5), so Agents only names it and opens
  * it.
  *

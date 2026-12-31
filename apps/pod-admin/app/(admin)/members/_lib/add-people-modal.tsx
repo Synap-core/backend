@@ -14,8 +14,10 @@ import {
   ModalContent,
   ModalFooter,
   ModalHeader,
-  Select,
-  SelectItem,
+  Autocomplete,
+  AutocompleteItem,
+  Radio,
+  RadioGroup,
   Spinner,
 } from "@heroui/react";
 import { Check, Copy, Mail } from "lucide-react";
@@ -43,6 +45,9 @@ type InviteResultItem = {
   emailIssue?: InviteMailIssue | null;
   workspaceName?: string;
 };
+
+/** Roles drawn as radios; beyond this, a searchable list. */
+const ROLE_RADIOS_MAX = 5;
 
 export function AddPeopleModal({
   isOpen,
@@ -120,6 +125,17 @@ export function AddPeopleModal({
   const pickedRoleId = teamRoleId ?? roleOptions[0]?.id ?? null;
   const roleNameOf = (r: PickerRole) =>
     r.systemKey ? podRoleName(tr, r.systemKey, locale) : r.name;
+  // One line per role: a default row says what it is, a custom one its own
+  // description.
+  const roleLineOf = (r: PickerRole & { description?: string | null }) => {
+    if (r.systemKey)
+      return tr(
+        r.systemKey === "member"
+          ? "role.pod.member.line"
+          : `role.member.${r.systemKey}.line`
+      );
+    return r.description?.trim() || null;
+  };
 
   const createInvite = trpc.workspaces.createInvite.useMutation();
 
@@ -281,24 +297,53 @@ export function AddPeopleModal({
                   message={tr("invite.role.failed")}
                   onRetry={() => void rolesQuery.refetch()}
                 />
-              ) : (
-                <Select
+              ) : // Up to five roles: one radio with its line each; more than
+              // five: a searchable list.
+              roleOptions.length <= ROLE_RADIOS_MAX ? (
+                <RadioGroup
                   label={tr("invite.role.label")}
                   description={tr("invite.role.hint")}
-                  selectedKeys={pickedRoleId ? [pickedRoleId] : []}
-                  onSelectionChange={(keys) => {
-                    const [key] = Array.from(keys as Set<string>);
-                    if (key) setTeamRoleId(key);
+                  size="sm"
+                  value={pickedRoleId ?? ""}
+                  isDisabled={sending || rolesQuery.isLoading}
+                  onValueChange={setTeamRoleId}
+                  classNames={{
+                    label: "type-meta font-medium text-foreground/70",
+                  }}
+                >
+                  {roleOptions.map((r) => (
+                    <Radio
+                      key={r.id}
+                      value={r.id}
+                      description={roleLineOf(r) ?? undefined}
+                    >
+                      {roleNameOf(r)}
+                    </Radio>
+                  ))}
+                </RadioGroup>
+              ) : (
+                <Autocomplete
+                  label={tr("invite.role.label")}
+                  description={tr("invite.role.hint")}
+                  selectedKey={pickedRoleId}
+                  onSelectionChange={(key) => {
+                    if (key) setTeamRoleId(String(key));
                   }}
                   isLoading={rolesQuery.isLoading}
-                  isDisabled={sending || roleOptions.length === 0}
+                  isDisabled={sending}
+                  allowsCustomValue={false}
                   radius="md"
                   variant="flat"
                 >
                   {roleOptions.map((r) => (
-                    <SelectItem key={r.id}>{roleNameOf(r)}</SelectItem>
+                    <AutocompleteItem
+                      key={r.id}
+                      description={roleLineOf(r) ?? undefined}
+                    >
+                      {roleNameOf(r)}
+                    </AutocompleteItem>
                   ))}
-                </Select>
+                </Autocomplete>
               )}
 
               <div className="flex flex-col gap-1.5">
