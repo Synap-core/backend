@@ -103,22 +103,28 @@ export interface DesktopSubject {
 }
 
 /**
- * The app's `desktop.open`, or null where it is not: a browser, or an app that
- * does not list the act. The opener must run on the person's own key or click;
- * it answers the app's words when it could not, else null.
+ * One act of the app, or null where it is not: a browser, or an app that does
+ * not list it (`app.about`). An act the app holds to a click must be called on
+ * the person's own key or click. The call answers the app's words when it
+ * could not, else null.
  */
-export async function desktopOpener(): Promise<
-  ((subject: DesktopSubject) => Promise<string | null>) | null
-> {
+export async function desktopAct(
+  name: string
+): Promise<((input: unknown) => Promise<string | null>) | null> {
   const call = (window as { synapDesktop?: Partial<Bridge> }).synapDesktop
     ?.call;
   if (!call) return null;
   const { result } = await call("app.about").catch(() => ({ result: null }));
   const acts = (result as { acts?: unknown } | null | undefined)?.acts;
-  if (!Array.isArray(acts) || !acts.includes("desktop.open")) return null;
-  return (subject) =>
-    call("desktop.open", subject).then(
+  if (!Array.isArray(acts) || !acts.includes(name)) return null;
+  return (input) =>
+    call(name, input).then(
       (answer) => answer.error ?? null,
       (e) => String(e)
     );
 }
+
+/** Opens a session or a goal as a whole desktop (`desktop.open`). */
+export const desktopOpener = (): Promise<
+  ((subject: DesktopSubject) => Promise<string | null>) | null
+> => desktopAct("desktop.open");
