@@ -156,6 +156,11 @@ beforeAll(async () => {
       `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
       [randomUUID(), id]
     );
+  // A pod admin holds the admin seat of the pod (one table): without it their
+  // agent would answer as a plain member's.
+  await q(`update pod_members set pod_role = 'admin' where user_id = $1`, [
+    ADMIN,
+  ]);
   for (const [agent, person] of [
     [AGENT, EDITOR],
     [ADMIN_AGENT, ADMIN],
