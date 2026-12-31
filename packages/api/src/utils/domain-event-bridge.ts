@@ -51,6 +51,7 @@ import { entityToWire } from "../routers/hub-protocol/rest/_codecs/entity.js";
 // Subpath: no boss/db side effects.
 import { validateEmitPayload } from "@synap/events/realtime-schemas";
 import { entityAudience } from "../services/status/status-floor.js";
+import { readSpacelessRecordIds } from "../access/personal-record-end.js";
 
 const logger = createLogger({ module: "domain-event-bridge" });
 
@@ -291,6 +292,16 @@ export function emitDomainEventToRealtime(event: EventRecord): Promise<void> {
     );
     return Promise.resolve();
   }
+  // A link to a record in no space goes to its readers, not to the space.
+  if (workspaceId && event.eventType.startsWith("relation.")) {
+    return sendRelationEvent(
+      event,
+      mapped.event,
+      payloadData,
+      workspaceId,
+      ctx
+    );
+  }
   // Unified room rule (header): workspaceId present → workspace room.
   if (workspaceId) {
     postToBridge(
@@ -352,6 +363,51 @@ async function sendToEntityReaders(
     }
   } catch (err) {
     logger.warn({ ...ctx, entityId, err }, "pod-wide entity push not sent");
+  }
+}
+
+/**
+ * A relation push. With both ends in a space (or none named), the space room,
+ * as before. With an end that is a record in no space, only the people who may
+ * read every such end, and the writer. A failed read reaches the writer only.
+ */
+async function sendRelationEvent(
+  event: EventRecord,
+  socketEvent: string,
+  data: Record<string, unknown>,
+  workspaceId: string,
+  ctx: Record<string, unknown>
+): Promise<void> {
+  const ends = [
+    data.sourceEntityId ?? data.fromEntityId,
+    data.targetEntityId ?? data.toEntityId,
+  ].filter((id): id is string => typeof id === "string" && id.length > 0);
+  let recipients: string[] | null = null;
+  try {
+    for (const end of await readSpacelessRecordIds(ends)) {
+      const readers = new Set([event.userId, ...(await entityAudience(end))]);
+      recipients = (recipients ?? [...readers]).filter((id) => readers.has(id));
+    }
+  } catch (err) {
+    logger.warn(
+      { ...ctx, err },
+      "relation push: its readers could not be read; sent to the writer only"
+    );
+    recipients = [event.userId];
+  }
+  try {
+    if (!recipients) {
+      postToBridge(
+        JSON.stringify({ event: socketEvent, data, workspaceId }),
+        ctx
+      );
+      return;
+    }
+    for (const userId of recipients) {
+      postToBridge(JSON.stringify({ event: socketEvent, data, userId }), ctx);
+    }
+  } catch (err) {
+    logger.warn({ ...ctx, err }, "relation push not sent");
   }
 }
 

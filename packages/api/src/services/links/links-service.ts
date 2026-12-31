@@ -705,7 +705,31 @@ export async function getLinksFor(
     );
 
   // A sub-project's edge names its parent: only a reader of both sees it.
-  return dropHiddenProjectEnds(userId, rows as Link[]);
+  return dropUnreadableRecordEnds(
+    userId,
+    id,
+    await dropHiddenProjectEnds(userId, rows as Link[])
+  );
+}
+
+/** An edge whose other end is someone's own record is not on this list. */
+async function dropUnreadableRecordEnds(
+  userId: string,
+  focusId: string,
+  rows: Link[]
+): Promise<Link[]> {
+  const otherRecords = (r: Link) =>
+    [
+      r.fromType === "entity" ? r.fromId : null,
+      r.toType === "entity" ? r.toId : null,
+    ].filter((end): end is string => end !== null && end !== focusId);
+  const ids = rows.flatMap(otherRecords).filter((id) => isLikelyUUID(id));
+  if (ids.length === 0) return rows;
+  // Loaded here for the same reason as `dropHiddenProjectEnds`.
+  const { readUnreadablePersonalRecordIds } =
+    await import("../../access/personal-record-end.js");
+  const hidden = await readUnreadablePersonalRecordIds(userId, ids);
+  return rows.filter((r) => !otherRecords(r).some((end) => hidden.has(end)));
 }
 
 /** Delete a single link edge by id. */
