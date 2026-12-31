@@ -21922,6 +21922,7 @@
                               "type": "string",
                               "enum": [
                                 "static",
+                                "fixed",
                                 "per_user",
                                 "per_agent",
                                 "per_entity"
