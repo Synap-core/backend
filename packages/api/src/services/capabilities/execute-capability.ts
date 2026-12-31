@@ -164,6 +164,7 @@ import {
   type ConnectionSelector,
   type FailureErrorClass,
 } from "../../connectors/external-dispatch.js";
+import type { Asker } from "../../connectors/askers-account.js";
 import type { ReviewedKeys } from "../../connectors/reviewed-keys.js";
 import {
   createPendingProposal,
@@ -2452,6 +2453,11 @@ async function runResolvedSkillInner(
      */
     reviewedKeys?: ReviewedKeys | null;
     /**
+     * Who the approved request was made as (`askers-account.ts`), set by the
+     * approval executors only.
+     */
+    askedAs?: Asker | null;
+    /**
      * The acting agent, when the caller is an agent (null/absent = operator).
      * Threaded to builtin handlers so agent-aware verbs (market.install's
      * always-propose rule) can't be laundered into operator runs by an
@@ -2641,6 +2647,7 @@ async function runResolvedSkillInner(
         sessionId: ctx.sessionId ?? null,
         verb: skill.name,
         ...(ctx.reviewedKeys ? { reviewedKeys: ctx.reviewedKeys } : {}),
+        ...(ctx.askedAs !== undefined ? { askedAs: ctx.askedAs } : {}),
       }
     );
     // executeProviderVerb flattens a provider FAILURE back to its `{success:false,
@@ -2718,6 +2725,7 @@ async function runResolvedSkillInner(
     // no sandbox bridge runs (a box script, the IS rollback).
     connectionSelector: ctx.connectionSelector ?? null,
     ...(ctx.reviewedKeys ? { reviewedKeys: ctx.reviewedKeys } : {}),
+    ...(ctx.askedAs !== undefined ? { askedAs: ctx.askedAs } : {}),
     // This run's `:bytes` files: their handles resolve in its bridges only.
     ...(filesResolved.podFiles ? { podFiles: filesResolved.podFiles } : {}),
   });
