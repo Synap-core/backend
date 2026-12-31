@@ -330,8 +330,10 @@ vi.mock("../../../lib/trpc", async () => {
     }),
     fetch: async (input: unknown) => read(path, input).data,
     invalidate: async () => {
+      // Read again, the last answer kept until then, as React Query does.
       for (const key of [...h.cache.keys()])
-        if (key.startsWith(`${path}:`)) h.cache.delete(key);
+        if (key.startsWith(`${path}:`))
+          read(path, JSON.parse(key.slice(path.length + 1)));
       tell();
     },
     reset: async (input: unknown) => {
@@ -721,6 +723,16 @@ describe("the Share button, before it is opened", () => {
     await drawn();
     expect(mark()).toBeNull();
     expect(share()!.title).toBe("Share this page");
+  });
+
+  it("read once, then not any more: the last answer is not shown as now", async () => {
+    live();
+    await openShare();
+    expect(mark()).toBeTruthy();
+    pod().nowFails = true;
+    await press(row("public"));
+    await press(button("Turn public links off in Operations", panel()));
+    expect(mark()).toBeNull();
   });
 
   it("follows what is done in the panel", async () => {
