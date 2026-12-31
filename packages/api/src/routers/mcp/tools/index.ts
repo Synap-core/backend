@@ -7093,6 +7093,12 @@ export function toolDefinitions() {
                 .enum(["open", "active", "paused", "done", "lost"])
                 .optional(),
               label: z.string().optional().describe("The words people read."),
+              quietAfterDays: z
+                .number()
+                .optional()
+                .describe(
+                  "Days with no contact before a thing here is quiet (as in synap_declare_lifecycle)."
+                ),
             })
           )
           .describe(
@@ -7159,6 +7165,12 @@ export function toolDefinitions() {
                 .optional()
                 .describe(
                   "Days in this option before a thing is stuck (open, active or paused options only)."
+                ),
+              quietAfterDays: z
+                .number()
+                .optional()
+                .describe(
+                  "Days with no meeting, dated conversation or sent message before a thing here is quiet; edits do not count."
                 ),
             })
           )
