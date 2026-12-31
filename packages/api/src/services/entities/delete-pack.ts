@@ -400,8 +400,8 @@ async function kindNames(
  * The records a connected source brought and still syncs. The review says what
  * its next sync does with them: nothing, a removed record is not brought back
  * (`removedExternalIds`). A file import is no such source: it has no next sync.
- * Providers are named only for links the person may see: a record whose only
- * link is another person's personal connection still counts, with no name.
+ * Providers are named only for connections that are not personal: a record
+ * whose only link is a personal connection still counts, with no name.
  */
 async function syncedOf(
   ids: readonly string[],
@@ -428,8 +428,8 @@ async function syncedOf(
         )
       );
     for (const row of rows) records.add(row.entityId);
-    // Every record still warns; a provider is named only when the reader may
-    // see that link (another person's personal connection is "a connection").
+    // Every record still warns; a provider is named only for a connection that
+    // is not personal (a personal one is "a connection", whoever files).
     const shown = await readableLinks(
       rows.map((row) => ({
         link: row,
@@ -439,7 +439,10 @@ async function syncedOf(
           workspaceId: row.workspaceId,
         },
       })),
-      reader
+      reader,
+      // The request is stored and read by whoever decides it: it names only
+      // the sources that are not personal.
+      { sharedOnly: true }
     );
     for (const row of shown) providers.add(row.provider);
   }

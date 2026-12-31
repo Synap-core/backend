@@ -121,11 +121,17 @@ async function readByOwnerAlone(
  * so the record's owner stands for it (a user on the link comes with a later
  * change). A failed read throws.
  *
+ * With `sharedOnly` the reader's own connections and the owner's unknown
+ * links do not count: only the links of a connection that is not personal
+ * are kept. That is what may be written into a stored request, which more
+ * than one person reads.
+ *
  * The caller has already authorized the read of each record.
  */
 export async function readableLinks<L extends { nangoConnectionId: string }>(
   rows: readonly { link: L; record: LinkedRecord }[],
-  reader: string
+  reader: string,
+  opts: { sharedOnly?: boolean } = {}
 ): Promise<L[]> {
   if (rows.length === 0) return [];
   const database = await getDb();
@@ -183,7 +189,10 @@ export async function readableLinks<L extends { nangoConnectionId: string }>(
     if (space) chosen.set(row.id, (chosen.get(row.id) ?? new Set()).add(space));
   }
   const byId = new Map(connections.map((c) => [c.id, c]));
-  const unknown = rows.filter((r) => !byId.has(r.link.nangoConnectionId));
+  const sharedOnly = opts.sharedOnly === true;
+  const unknown = sharedOnly
+    ? []
+    : rows.filter((r) => !byId.has(r.link.nangoConnectionId));
   const ownerReads: LinkedRecord[] = [];
   for (const { record } of unknown) {
     if (await isReader(record.userId)) ownerReads.push(record);
@@ -194,7 +203,7 @@ export async function readableLinks<L extends { nangoConnectionId: string }>(
   for (const { link, record } of rows) {
     const c = byId.get(link.nangoConnectionId);
     const show = c
-      ? (await isReader(c.owner)) ||
+      ? (!sharedOnly && (await isReader(c.owner))) ||
         c.podWide ||
         (record.workspaceId !== null &&
           !!chosen.get(c.id)?.has(record.workspaceId))
