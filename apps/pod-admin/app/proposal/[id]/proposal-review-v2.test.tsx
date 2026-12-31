@@ -567,6 +567,40 @@ describe("a plan with a project that is the twin of a space", () => {
   });
 });
 
+describe("where approving files the record", () => {
+  const PROJECT = { id: "p1", name: "Apollo" };
+  const drawn = (filing: unknown, more: Record<string, unknown> = {}) => {
+    state.proposal = { ...personCreate(null), filing, ...more };
+    return render();
+  };
+
+  it("names the project before the decision", () => {
+    const html = drawn({ status: "read", into: [PROJECT], notThere: false });
+    expect(text(html)).toContain(
+      "Will be filed in Apollo: its members will be able to read it."
+    );
+  });
+
+  it("a project the reader cannot file into, and a failed read, are each said", () => {
+    expect(text(drawn({ status: "read", into: [], notThere: true }))).toContain(
+      PAGE_EN["review.filesNotThere"]
+    );
+    expect(text(drawn({ status: "unknown" }))).toContain(
+      PAGE_EN["review.filesUnknown"]
+    );
+  });
+
+  it("no project, or not theirs to decide: nothing is said", () => {
+    expect(drawn(undefined)).not.toContain("data-request-filing");
+    expect(
+      drawn(
+        { status: "read", into: [PROJECT], notThere: false },
+        { viewerCanReview: false }
+      )
+    ).not.toContain("data-request-filing");
+  });
+});
+
 describe("the record card", () => {
   it("one record is named once, by the page header, and drawn without a box", () => {
     state.proposal = personCreate(null);

@@ -63,10 +63,10 @@ function approveTimeCalls(): Array<{ file: string; args: string }> {
 describe("approve-time project ladder honours the persisted sessionSource", () => {
   const calls = approveTimeCalls();
 
-  it("finds the approve-time ladder doors (non-vacuity: apply-approval + materializer)", () => {
+  it("finds the approve-time ladder doors (non-vacuity: request-filing + materializer)", () => {
     const files = calls.map((c) => c.file);
     expect(
-      files.some((f) => f.endsWith("routers/proposals/apply-approval.ts"))
+      files.some((f) => f.endsWith("services/proposals/request-filing.ts"))
     ).toBe(true);
     expect(files.some((f) => f.endsWith("workers/materializer.ts"))).toBe(true);
   });

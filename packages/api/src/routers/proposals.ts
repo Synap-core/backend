@@ -70,6 +70,7 @@ import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { proposalItemRefs } from "@synap-core/types/whiteboard";
 import type { PlanStepOutcome } from "@synap-core/types/proposals";
 import { readClusterTargets } from "../services/proposals/cluster-targets.js";
+import { requestFilingFor } from "../services/proposals/request-filing.js";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
   StoredProposalData,
@@ -2269,6 +2270,14 @@ export const proposalsRouter = router({
       const viewerCanReviewReason =
         verdict?.viewerCanReviewReason ?? "not-authorized";
 
+      // Where approving it files its records, for who decides it.
+      const filing =
+        viewerCanReview &&
+        (proposal.status === ProposalStatus.PENDING ||
+          proposal.status === ProposalStatus.APPROVAL_FAILED)
+          ? await requestFilingFor(db, proposal, userId)
+          : null;
+
       return {
         ...(
           await enrichProposalsForDisplay([proposal], userId, {
@@ -2278,6 +2287,7 @@ export const proposalsRouter = router({
         revertable,
         viewerCanReview,
         viewerCanReviewReason,
+        ...(filing ? { filing } : {}),
         // The same verdict `approveInApp` enforces: `true` when a tap in this
         // app may approve it. Absent means no (never set for anything but a
         // trusted app's person token), so a client that predates the field

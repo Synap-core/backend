@@ -27,7 +27,6 @@ import {
   type LinkEndpointType,
   type LinkType,
   linkEntityToProject,
-  resolveProjectPlacement,
   setChannelBranchPurpose,
   ChannelFirewallImmutableError,
   ProfileResolutionService,
@@ -48,10 +47,11 @@ import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
 import { deliverOwedProposalMove } from "../../notifications/proposal-settle-reactor.js";
 import type { PropertyDecisionMap } from "@synap/database";
+import { proposalProjectExplicitOnly } from "@synap/database";
 import {
-  storedSessionSource,
-  proposalProjectExplicitOnly,
-} from "@synap/database";
+  projectOfApproval,
+  sessionFilesAsApproved,
+} from "../../services/proposals/request-filing.js";
 import type { StoredProposalData } from "@synap-core/types";
 import {
   isDocumentContentProposalData,
@@ -216,20 +216,13 @@ async function stampProjectMembership(
   userId: string
 ): Promise<void> {
   if (entityIds.length === 0) return;
-  // The ONE deterministic door (explicit proposal.projectId → producing
-  // session's project). Only real context stamps membership on approve.
-  const placement = await resolveProjectPlacement(db, {
-    userId,
-    explicitProjectId: proposal.projectId,
-    sessionId: proposal.sessionId,
-    sessionSource: storedSessionSource(proposal.data),
-    explicitOnly: proposalProjectExplicitOnly(proposal.data),
-  });
-  if (!placement.projectId) return;
+  // The function the review answers "where will it be filed" with.
+  const projectId = await projectOfApproval(db, proposal);
+  if (!projectId) return;
   for (const entityId of entityIds) {
     await linkEntityToProject(db, {
       entityId,
-      projectId: placement.projectId,
+      projectId,
       userId,
       workspaceId: proposal.workspaceId ?? null,
     });
@@ -1189,13 +1182,16 @@ async function applyProposalApprovalInner(
       // `Context.agentUserId` already exists (types/context.ts:95) and
       // `entities.create` already reads it — this only stops dropping it.
       agentUserId: string | null;
-      // An import graph's records file only into the projects their ops name
-      // (see `Context.projectPlacementExplicitOnly`).
+      // The records file only into the projects their ops name, and into the
+      // approval's own (`stampProjectMembership`): an import's, or one whose
+      // session is of another project than the request's.
       projectPlacementExplicitOnly?: true;
     };
-    const explicitOnlyCtx = proposalProjectExplicitOnly(proposal.data)
-      ? ({ projectPlacementExplicitOnly: true } as const)
-      : {};
+    const explicitOnlyCtx =
+      proposalProjectExplicitOnly(proposal.data) ||
+      !(await sessionFilesAsApproved(db, proposal))
+        ? ({ projectPlacementExplicitOnly: true } as const)
+        : {};
     if (proposal.workspaceId) {
       const membership = await getWorkspaceMembership(
         db,
