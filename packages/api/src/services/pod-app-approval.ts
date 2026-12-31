@@ -46,6 +46,17 @@ const HOST =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::\d{1,5})?$/;
 
 /**
+ * What an approval may give of what an app's document declares: never a
+ * review verb for an app that is not a Synap app.
+ */
+export function approvablePermissions(
+  clientId: string,
+  declared: readonly string[]
+): string[] {
+  return declared.filter((p) => isSynapApp(clientId) || !grantsDecision(p));
+}
+
+/**
  * Build and store a pod approval. Named by an OAuth `client_id` (a pod app's
  * description URL, or a self-registered client's id) or, for a client that
  * registers itself per sign-in (claude.ai), by the host it redirects to.
@@ -61,6 +72,8 @@ export async function approvePodAppFor(input: {
   redirectHost?: string | null;
   permissions?: readonly string[] | null;
   adminUserId: string;
+  /** Approve only if the document the pod holds now hashes to this. */
+  expectedDocumentSha256?: string;
 }): Promise<PodAppPolicy> {
   const clientId = input.clientId?.trim() || null;
   const redirectHost = input.redirectHost?.trim().toLowerCase() || null;
@@ -108,8 +121,9 @@ export async function approvePodAppFor(input: {
       }
       throw err;
     }
-    const declared = client.requestedPermissions.filter(
-      (p) => isSynapApp(clientId!) || !grantsDecision(p)
+    const declared = approvablePermissions(
+      clientId!,
+      client.requestedPermissions
     );
     const asked = input.permissions ?? declared;
     const beyond = asked.filter((p) => !declared.includes(p));
@@ -119,13 +133,23 @@ export async function approvePodAppFor(input: {
         message: `This app does not ask for ${beyond.join(", ")}, so it cannot be approved for it.`,
       });
     }
+    const documentSha256 = await currentDocumentSha256(clientId!);
+    if (
+      input.expectedDocumentSha256 !== undefined &&
+      documentSha256 !== input.expectedDocumentSha256
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This app's description changed again.",
+      });
+    }
     return approvePodApp({
       approval: {
         clientId,
         redirectHost: null,
         name: client.clientName,
         template: { permissions: [...new Set(asked)] },
-        documentSha256: await currentDocumentSha256(clientId!),
+        documentSha256,
         approvedBy: input.adminUserId,
       },
     });

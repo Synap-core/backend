@@ -95,6 +95,17 @@ export function PodAppsCard() {
         color: "danger",
       }),
   });
+  const setRenewal = trpc.apps.setManagerMayRenew.useMutation({
+    onSuccess: (next) => {
+      utils.apps.adminPolicy.setData(undefined, next);
+    },
+    onError: (err) =>
+      addToast({
+        title: t("podApps.approved.failed"),
+        description: readableError(err.message),
+        color: "danger",
+      }),
+  });
   // Approve an app for everyone (from a member's connection, a lapsed
   // approval, or the "Approve an app" form), and end an approval.
   const [adding, setAdding] = useState<string | null>(null);
@@ -214,6 +225,9 @@ export function PodAppsCard() {
   );
   const trustBusy = trust.isPending || untrust.isPending;
   const addTarget = adding === null ? null : podApprovalTarget(adding);
+  // A managed pod's owner only (the server sends null to everyone else).
+  const renewal = policy.data?.managedRenewal ?? null;
+  const managerName = renewal?.managerName ?? t("podApps.renewal.manager");
   // Under the radios: why the mode is what it is, and what it leaves live.
   const modeNotes = [
     ...(policy.data?.modeIsDefault && policy.data.managed
@@ -268,6 +282,22 @@ export function PodAppsCard() {
           </>
         )}
       </div>
+
+      {renewal ? (
+        <div className="flex flex-col gap-1 border-t border-foreground/[0.06] px-1 py-3">
+          <Switch
+            size="sm"
+            isSelected={renewal.allowed}
+            isDisabled={setRenewal.isPending}
+            onValueChange={(allowed) => setRenewal.mutate({ allowed })}
+          >
+            {t("podApps.renewal.label", { name: managerName })}
+          </Switch>
+          <p className="max-w-2xl text-pretty text-xs leading-5 text-foreground/65">
+            {t("podApps.renewal.hint", { name: managerName })}
+          </p>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-2 border-t border-foreground/[0.06] px-1 py-3">
         <div className="flex flex-wrap items-start justify-between gap-2">

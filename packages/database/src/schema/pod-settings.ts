@@ -274,6 +274,11 @@ export interface PodAppsPolicySetting {
    * never holds the approve verb; only a person's tap approves.
    */
   trusted?: PodAppTrust[];
+  /**
+   * On a managed pod, may its manager renew an app already approved (never
+   * add one)? Absent = true. Set by the pod owner (`apps.setManagerMayRenew`).
+   */
+  managerMayRenew?: boolean;
   /** User id of the pod admin who last changed it. */
   changedBy: string;
   changedAt: string;
