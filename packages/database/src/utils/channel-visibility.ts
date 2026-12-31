@@ -555,11 +555,14 @@ export async function channelsEverybodyReads(
 
 /**
  * The people who read what is written in a space, or in none. In a space,
- * people with a seat on one of its projects only are not among them: what an
- * automation run writes there is filed in the space, never in a project (its
- * records carry no project edge, its session opens with the space alone, and
- * the rule's project only chooses which sample records a query lists), so
- * they do not read it.
+ * people with a seat on one of its projects only are not among them. What an
+ * automation run writes itself is kept in the space, with no project edge, and
+ * no step may write one (`rejectExposureEdge`, @synap/api). Its session can be
+ * filed in the project of a goal (`runFilingOfFlow`, @synap/jobs), which opens
+ * it to nobody (`sessionReadableWhere`, @synap/api). A record the run ASKS to
+ * make is filed in that project when a person approves the request
+ * (`stampProjectMembership`, @synap/api): its members read it then, by that
+ * person's yes.
  */
 async function peopleOf(
   database: SelectDb,
