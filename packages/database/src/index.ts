@@ -12,6 +12,13 @@ export {
   type IdentityLockRunner,
 } from "./utils/identity-lock.js";
 export { postgresIdentityLock } from "./utils/postgres-identity-lock.js";
+export {
+  mayWriteRow,
+  rowWriteRefusal,
+  type RowWriteRefusal,
+  type WritableRow,
+} from "./utils/row-write-access.js";
+export { matchVerdicts, type MatchVerdict } from "./utils/match-verdicts.js";
 
 // Export RLS functions
 export {

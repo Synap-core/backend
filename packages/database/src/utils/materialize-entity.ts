@@ -246,6 +246,11 @@ async function materializeUnlocked(
         const existing = await db.query.entities.findFirst({
           where: eq(entities.id, resolution.entity.id),
         });
+        // A record the person reads but may not change is the match, and
+        // nothing is written on it (`matchVerdicts`: held).
+        if (existing && resolution.verdict === "held") {
+          return { entity: existing, reused: true };
+        }
         if (existing) {
           // Enrich: register any signals this record carries that the matched
           // entity didn't already own (onConflictDoNothing — idempotent).

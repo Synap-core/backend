@@ -45,6 +45,7 @@ import {
 } from "../schema/index.js";
 import type * as schema from "../schema/index.js";
 import { personOfOwner } from "../utils/owner-person.js";
+import { matchVerdicts, type MatchVerdict } from "../utils/match-verdicts.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -96,6 +97,12 @@ export interface IdentityResolution {
   match: "strong" | "weak" | null;
   /** The resolved row: strong→signal owner, weak→first same-kind candidate. */
   entity?: ResolvedIdentityEntity;
+  /**
+   * A strong match's verdict for the person (`matchVerdicts`): `own` = they
+   * may change it; `held` = they read it but may not change it: it is the
+   * match, and nothing is written on it. Absent with `podWideBecause`.
+   */
+  verdict?: MatchVerdict;
   /**
    * Rows of a DIFFERENT kind than the requested `kindSlug` that look like the
    * same subject, from two sources:
@@ -600,6 +607,13 @@ export async function resolveIdentity(
     signals?: IdentitySignal[];
     userScope?: SQL;
     limit?: number;
+    /**
+     * Why this caller's strong match must see records the person may not
+     * read. Absent (the rule): every holder is judged by `matchVerdicts`, and
+     * one the person may not read is no match. Listed by the
+     * identity-match-floor tripwire.
+     */
+    podWideBecause?: string;
   }
 ): Promise<IdentityResolution> {
   const limit = params.limit ?? 25;
@@ -663,22 +677,43 @@ export async function resolveIdentity(
       const person = (await personOfOwner(db, params.userId)) ?? params.userId;
       const isOwn = (r: { userId: string | null }) =>
         r.userId === params.userId || r.userId === person;
-      const owners: ResolvedIdentityEntity[] = [
-        ...rows.filter(isOwn),
-        ...rows.filter((r) => !isOwn(r)),
-      ].map(({ id, title, type, workspaceId }) => ({
-        id,
-        title,
-        type,
-        workspaceId,
-      }));
+      // The person's verdict on each holder (`matchVerdicts`): a record they
+      // may not read is skipped, as if nobody held it. Rank: their own records
+      // they may change, then any they may change, then any they read; the
+      // oldest, then the lowest id, within a rank. A caller that needs the
+      // pod-wide answer says why (`podWideBecause`) and gets every holder.
+      const verdicts = params.podWideBecause
+        ? null
+        : await matchVerdicts(
+            db,
+            params.userId,
+            rows.map((r) => r.id)
+          );
+      const rank = (r: (typeof rows)[number]): number => {
+        if (!verdicts) return isOwn(r) ? 0 : 1;
+        const v = verdicts.get(r.id) ?? "none";
+        if (v === "none") return -1;
+        return v === "own" ? (isOwn(r) ? 0 : 1) : 2;
+      };
+      const ordered = [0, 1, 2].flatMap((k) =>
+        rows.filter((r) => rank(r) === k)
+      );
+      const owners: Array<ResolvedIdentityEntity & { verdict?: MatchVerdict }> =
+        ordered.map(({ id, title, type, workspaceId }) => ({
+          id,
+          title,
+          type,
+          workspaceId,
+          ...(verdicts ? { verdict: verdicts.get(id) } : {}),
+        }));
       const sameKind = new SameKindCheck(db, params.kindSlug, params.alsoKinds);
       const otherKind: ResolvedIdentityEntity[] = [];
-      for (const owner of owners) {
+      for (const { verdict, ...owner } of owners) {
         if (await sameKind.admits(owner.type)) {
           return {
             match: "strong",
             entity: owner,
+            ...(verdict ? { verdict } : {}),
             candidates: [],
             crossKindCandidates: [],
           };
