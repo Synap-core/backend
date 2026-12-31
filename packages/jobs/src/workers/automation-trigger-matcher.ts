@@ -84,6 +84,7 @@ import { chainAllowsNextLink, decideDispatch } from "../utils/reactions.js";
 import { fireAutomationRun } from "../utils/automation-fire.js";
 import { sessionChainCause } from "../utils/run-session-chain.js";
 import { deriveEventSubjectEntityId } from "../utils/run-subject.js";
+import { messageInputWithoutRecord } from "../utils/withheld-record.js";
 import {
   readRecordsUnder,
   recordClausesMet,
@@ -1622,6 +1623,46 @@ export async function dropNotReadingTheRecord<
 }
 
 /**
+ * Of the automations a message starts, those whose person may not read the
+ * record it is filed on: their run is handed the message without it
+ * (`messageInputWithoutRecord`). The person whose event it is reads their own.
+ * A failed read throws, before any run is made.
+ */
+async function notReadingTheMessagesRecord(
+  automationsStarted: ReadonlyArray<{ id: string; createdBy: string }>,
+  eventActorIds: readonly string[],
+  event: {
+    entityId: string | undefined;
+    subjectId: string;
+    data: Record<string, unknown> | undefined;
+  }
+): Promise<ReadonlySet<string>> {
+  // Filed on something that is no entity: its subject names that thing.
+  const recordId =
+    event.entityId ??
+    (event.subjectId !== event.data?.channelId ? event.subjectId : undefined);
+  const foreign = automationsStarted.filter(
+    (a) => !eventActorIds.includes(a.createdBy)
+  );
+  if (!recordId || foreign.length === 0) return new Set();
+  const persons = await personsOfOwners(
+    db,
+    foreign.map((a) => a.createdBy)
+  );
+  const readers = new Set<string>();
+  for (const person of new Set(persons.values())) {
+    if (!person || !isUuid(recordId)) continue;
+    const readable = await readableObjectIds(db, "entity", person, [recordId]);
+    if (readable.has(recordId)) readers.add(person);
+  }
+  return new Set(
+    foreign
+      .filter((a) => !readers.has(persons.get(a.createdBy) ?? ""))
+      .map((a) => a.id)
+  );
+}
+
+/**
  * Of the automations whose person reads the conversation, those a message may
  * start in the space they would run in: everybody there reads it too
  * (`channelsEverybodyReads`), or its person is alone there. The person of one
@@ -2339,27 +2380,38 @@ export async function handleAutomationTriggerMatch(job: {
     );
     eventRuns = eventRuns.filter((r) => kept.has(r.candidate.id));
   }
+  // The conversation started them; the record it is filed on is judged on its
+  // own, per run.
+  const withoutRecord = conversationRulesApply(eventType)
+    ? await notReadingTheMessagesRecord(
+        eventRuns.map((r) => r.candidate.automation),
+        eventActorIds,
+        { entityId: scopeEntityId, subjectId, data }
+      )
+    : new Set<string>();
 
   for (const { candidate, view } of eventRuns) {
     const { automation } = candidate;
+    const withheld = withoutRecord.has(automation.id);
     // ── Create automation run ──────────────────────────────────────────
     logger.info(
       { automationId: automation.id, eventType, chainDepth: currentDepth + 1 },
       "Event matched automation trigger — creating run"
     );
 
+    const input = eventTriggerPayload({
+      view,
+      subjectId,
+      userId,
+      messageEnvelope,
+      timestamp: new Date().toISOString(),
+      trust: typeof job.data.trust === "string" ? job.data.trust : null,
+    });
     await fireAutomation(
       automation.id,
       automation.workspaceId,
-      eventTriggerPayload({
-        view,
-        subjectId,
-        userId,
-        messageEnvelope,
-        timestamp: new Date().toISOString(),
-        trust: typeof job.data.trust === "string" ? job.data.trust : null,
-      }),
-      subjectEntityId,
+      withheld ? messageInputWithoutRecord(input) : input,
+      withheld ? undefined : subjectEntityId,
       automation.triggerConfig
     );
   }

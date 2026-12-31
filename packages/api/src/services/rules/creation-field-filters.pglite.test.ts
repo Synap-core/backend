@@ -400,13 +400,38 @@ describe("an event about a record kept for its person", () => {
       handleAutomationTriggerMatch({
         data: {
           eventType: MESSAGE,
-          subjectId: channelId ?? contact,
+          // As the recorder owes it: the record the conversation is filed on.
+          subjectId: contact,
           userId: PERSON,
           workspaceId: WS,
           eventId: randomUUID(),
-          data: { entityId: contact, channelId, content: "hello" },
+          data: {
+            entityId: contact,
+            channelId,
+            content: "hello",
+            participantName: "Ada",
+            // Fields of the record, which no message carries.
+            title: "Record title",
+            profileSlug: "task",
+            properties: { stage: "won" },
+          },
         } as never,
       });
+    /** Everything kept of an automation's one run: its row, and its claim. */
+    const kept = async (automationId: string) => {
+      const { rows } = await q<{
+        input: Record<string, unknown>;
+        subject: string | null;
+        all: unknown;
+      }>(
+        `select r.trigger_payload as input, r.subject_entity_id as subject,
+                jsonb_build_array(to_jsonb(r), (select jsonb_agg(to_jsonb(c)) from automation_claims c where c.owner_run_id = r.id)) as all
+         from automation_runs r where r.automation_id = $1`,
+        [automationId]
+      );
+      expect(rows).toHaveLength(1);
+      return { ...rows[0]!, text: JSON.stringify(rows[0]!.all) };
+    };
     const onMessage = (createdBy: string) =>
       automation({
         createdBy,
@@ -414,10 +439,83 @@ describe("an event about a record kept for its person", () => {
         config: { eventPattern: "message.received" },
       });
 
-    it("shared with the space, on a contact the colleague cannot read: theirs starts", async () => {
+    it("shared with the space, on a contact the colleague cannot read: theirs starts, handed the message and no contact", async () => {
       const theirs = await onMessage(OTHER);
-      await arrives(await record(null), await conversation("group"));
+      const contact = await record(null);
+      const channelId = await conversation("group");
+      await arrives(contact, channelId);
       expect(fired(theirs)).toBe(1);
+
+      const run = await kept(theirs);
+      expect(run.text).not.toContain(contact);
+      expect(run.text).not.toMatch(/Record title|profileSlug|won/);
+      expect(run.subject).toBeNull();
+      expect(run.input).toMatchObject({
+        subjectId: channelId,
+        recordWithheld: true,
+        data: { channelId, content: "hello", participantName: "Ada" },
+        message: { channelId, content: "hello", participant: "Ada" },
+      });
+    });
+
+    it("the same message: its person's own automation, and one of a colleague who reads the contact, are handed it whole", async () => {
+      const mine = await onMessage(PERSON);
+      const theirs = await onMessage(OTHER);
+      const shared = await record(WS);
+      const own = await record(null);
+      const channelId = await conversation("group");
+      const whole = (contact: string) => ({
+        subject: contact,
+        input: {
+          subjectId: contact,
+          data: {
+            entityId: contact,
+            title: "Record title",
+            properties: { stage: "won" },
+          },
+          message: { entityId: contact },
+        },
+      });
+
+      await arrives(shared, channelId);
+      for (const id of [mine, theirs]) {
+        const run = await kept(id);
+        expect(run).toMatchObject(whole(shared));
+        expect(run.input).not.toHaveProperty("recordWithheld");
+      }
+
+      await h.client!.exec(
+        "delete from automation_runs; delete from automation_claims;"
+      );
+      await arrives(own, channelId);
+      const run = await kept(mine);
+      expect(run).toMatchObject(whole(own));
+      expect(run.input).not.toHaveProperty("recordWithheld");
+    });
+
+    it("a message event no conversation rule judges, on a private record: only its person's starts", async () => {
+      const type = "channel_message.created.completed";
+      const config = { eventPattern: type };
+      const mine = await automation({ filters: {}, config });
+      const theirs = await automation({
+        createdBy: OTHER,
+        filters: {},
+        config,
+      });
+      await handleAutomationTriggerMatch({
+        data: {
+          eventType: type,
+          subjectId: randomUUID(),
+          userId: PERSON,
+          workspaceId: WS,
+          data: {
+            entityId: await record(null),
+            channelId: await conversation("group"),
+            messageRole: "user",
+          },
+        } as never,
+      });
+      expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
     });
 
     it("CONTROL: a conversation only its person reads starts nobody's, as before", async () => {
