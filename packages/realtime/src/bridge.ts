@@ -54,8 +54,8 @@ type YjsServerAccessor = () => {
 } | null;
 let getYjsServer: YjsServerAccessor = () => null;
 
-/** Re-checks a removed person's open sockets (`member-recheck.ts`), wired in server.ts. */
-let memberRemoved: (personId: string) => void = () => {};
+/** Re-checks the open sockets access was taken from (`access-recheck.ts`), wired in server.ts. */
+let accessLost: (who: AccessLost) => void = () => {};
 
 /** Track last successful MinIO/DB write for /health/yjs */
 let lastPersistAt: Date | null = null;
@@ -143,9 +143,9 @@ export function setupBridge(
   io: SocketIOServer,
   httpServer: any,
   yjsServerGetter?: YjsServerAccessor,
-  onMemberRemoved?: (personId: string) => void
+  onAccessLost?: (who: AccessLost) => void
 ) {
-  memberRemoved = onMemberRemoved ?? (() => {});
+  accessLost = onAccessLost ?? (() => {});
   if (yjsServerGetter) {
     getYjsServer = yjsServerGetter;
   }
@@ -337,16 +337,28 @@ export function bridgeSecretOk(
 /** Same string as `@synap/database` `DOCUMENT_CONTENT_REPLACED_EVENT` (pinned by a test). */
 export const DOCUMENT_CONTENT_REPLACED_EVENT = "document:content-replaced";
 
-/** The pod's word that a person's membership of a space is gone. */
-export const MEMBER_REMOVED_EVENT = "workspace:member_removed";
+/** Whose access was taken: one person's, or everyone's to one space. */
+export type AccessLost = { personId: string } | { workspaceId: string };
 
 /**
- * Who was removed: the event's SUBJECT. Its `userId` is who removed them
- * (`domain-event-bridge.ts` writes the actor over the event's own field).
+ * What an event says about access already taken, or null. Two events say it
+ * (`@synap/api` `domain-event-bridge.ts` sends both):
+ *   - `workspace:member_removed`: its SUBJECT was removed. Its `userId` is who
+ *     removed them (the bridge writes the actor over the event's own field);
+ *   - `access:lost`: `{ personId }` or `{ workspaceId }`.
  */
-export function removedPersonOf(data: unknown): string | null {
-  const id = (data as { subjectId?: unknown } | null)?.subjectId;
-  return typeof id === "string" && id.length > 0 ? id : null;
+export function accessLostOf(event: string, data: unknown): AccessLost | null {
+  const d = (data ?? {}) as Record<string, unknown>;
+  const id = (v: unknown) => (typeof v === "string" && v ? v : null);
+  if (event === "workspace:member_removed") {
+    const personId = id(d.subjectId);
+    return personId ? { personId } : null;
+  }
+  if (event !== "access:lost") return null;
+  const personId = id(d.personId);
+  if (personId) return { personId };
+  const workspaceId = id(d.workspaceId);
+  return workspaceId ? { workspaceId } : null;
 }
 
 /** Hand a `document:content-replaced` payload to the open room, if any. */
@@ -468,10 +480,8 @@ async function handleEmit(
       noteReplacedDocument(data);
     }
 
-    if (event === MEMBER_REMOVED_EVENT) {
-      const personId = removedPersonOf(data);
-      if (personId) memberRemoved(personId);
-    }
+    const lost = accessLostOf(event, data);
+    if (lost) accessLost(lost);
 
     console.log(`[Bridge] Emitted '${event}' to ${emitCount} room(s)`, {
       workspaceId,

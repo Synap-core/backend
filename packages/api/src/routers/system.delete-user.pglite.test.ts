@@ -152,6 +152,28 @@ beforeEach(() => {
 });
 
 describe("deleting an account", () => {
+  it("is announced once it is done, so the person's open connections are asked again", async () => {
+    const gone = await person();
+    const posted: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: unknown, init?: { body?: string }) => {
+      if (String(url).endsWith("/bridge/emit"))
+        posted.push(JSON.parse(init?.body ?? "{}"));
+      return new Response("{}");
+    });
+    try {
+      await refused(ADMIN, OWNER, "the owner uses Change the owner.");
+      expect(posted).toEqual([]);
+      await deleted(ADMIN, gone);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(posted).toContainEqual({
+      event: "access:lost",
+      data: { personId: gone },
+      userId: gone,
+    });
+  });
+
   it("the pod owner's: nobody, before the pod is handed over", async () => {
     // The rank check (`assertAccountNotAbove`) answers first: nobody is above
     // the owner.

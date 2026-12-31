@@ -1,5 +1,5 @@
 /**
- * A person removed from a space stops hearing it at once: a real Socket.IO
+ * Access taken away stops the stream at once: a real Socket.IO
  * server and real clients, the pod's announcement posted to `/bridge/emit` in
  * the shape the pod sends (its `userId` is who DID it, its `subjectId` who was
  * removed; the pod's side is pinned in `@synap/api`
@@ -45,7 +45,7 @@ vi.mock("../yjs-server.js", () => ({
 }));
 
 import { setupBridge } from "../bridge.js";
-import { recheckPerson } from "../member-recheck.js";
+import { recheckAccess } from "../access-recheck.js";
 import type { SweptSocket } from "../presence-sweep.js";
 import type { SweptYjsSocket } from "../yjs-sweep.js";
 
@@ -64,8 +64,8 @@ beforeAll(async () => {
     io,
     httpServer,
     () => ({ documents: new Map() }),
-    (personId) =>
-      void recheckPerson(personId, {
+    (who) =>
+      void recheckAccess(who, {
         presence: io
           .of("/presence")
           .sockets.values() as unknown as Iterable<SweptSocket>,
@@ -182,6 +182,38 @@ describe("a member removed from a space", () => {
     const ada = await open("ada");
     members.delete("ada");
     await emit("workspace:member_removed", { workspaceId: "w1" });
+    await emit("after", {});
+    await vi.waitFor(() => expect(ada.heard).toContain("after"));
+  });
+});
+
+describe("access:lost", () => {
+  it("names a person (a project seat taken back, an account deleted): only theirs are asked again", async () => {
+    const ada = await open("ada");
+    const ben = await open("ben");
+    members.clear();
+    await emit("access:lost", { personId: "ada" });
+    await vi.waitFor(() =>
+      expect(serverSide(ada.socket)?.rooms).not.toContain(SPACE)
+    );
+    expect(serverSide(ben.socket)?.rooms).toContain(SPACE);
+  });
+
+  it("names a deleted space: everyone in its room is asked again", async () => {
+    const ada = await open("ada");
+    const ben = await open("ben");
+    members.clear();
+    await emit("access:lost", { workspaceId: "w1" });
+    await vi.waitFor(() => {
+      expect(serverSide(ada.socket)?.rooms).not.toContain(SPACE);
+      expect(serverSide(ben.socket)?.rooms).not.toContain(SPACE);
+    });
+  });
+
+  it("another space's changes nothing here", async () => {
+    const ada = await open("ada");
+    members.clear();
+    await emit("access:lost", { workspaceId: "w2" });
     await emit("after", {});
     await vi.waitFor(() => expect(ada.heard).toContain("after"));
   });

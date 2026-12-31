@@ -28,7 +28,7 @@ import {
 } from "./presence-auth.js";
 import { startPresenceSweep, type SweptSocket } from "./presence-sweep.js";
 import { startYjsSweep } from "./yjs-sweep.js";
-import { recheckPerson } from "./member-recheck.js";
+import { recheckAccess } from "./access-recheck.js";
 import { isAllowedRealtimeOrigin } from "./realtime-origin.js";
 
 const PORT = parseInt(process.env.REALTIME_PORT || "4001", 10);
@@ -74,8 +74,8 @@ setupBridge(
   io,
   httpServer,
   () => yjsServerRef,
-  (personId) =>
-    void recheckPerson(personId, {
+  (who) =>
+    void recheckAccess(who, {
       presence: io.of("/presence").sockets.values() as Iterable<SweptSocket>,
       yjs: yjsServerRef?.openSockets() ?? [],
     })

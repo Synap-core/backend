@@ -32,6 +32,7 @@ import { testConnection } from "@synap/search";
 import { dynamicToolRegistry } from "@synap/ai";
 import { eventRepository, readBackupStatus, podAdmins } from "@synap/database";
 import { eventStreamManager } from "../event-stream-manager.js";
+import { announceAccessLost } from "../utils/domain-event-bridge.js";
 import { auditEventData } from "../access/audit-event-data.js";
 import { eventVisibleWhereFor } from "../access/event-visibility.js";
 import { db, eq, and, desc, gte, lt, lte, sqlDrizzle } from "@synap/database";
@@ -1633,6 +1634,7 @@ export const systemRouter = router({
         // 4. The user row itself.
         await tx.delete(users).where(eq(users.id, input.userId));
       });
+      announceAccessLost({ personId: input.userId });
 
       return {
         success: true as const,
