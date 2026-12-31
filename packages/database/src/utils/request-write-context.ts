@@ -222,6 +222,8 @@ export interface ApprovedRequest {
   readonly agentUserId?: string | null;
   /** The space it is in. */
   readonly workspaceId: string | null;
+  /** False when the space leaves its approval to others. Only words a refusal. */
+  readonly personMayApprove?: boolean | null;
 }
 
 /** Entered only by the approval itself (`completeProposalApproval`). */
@@ -241,14 +243,20 @@ export function getApprovedRequest(): ApprovedRequest | undefined {
 export const ACCOUNT_OF_ANOTHER_MESSAGE =
   "This request uses somebody's own account: only they can approve it.";
 
+/** The same, where the request's person may not approve it. */
+export const NOBODY_MAY_APPROVE_MESSAGE =
+  "This request uses somebody's own account, and they may not approve requests in this space, so nobody can approve it here. They can do it themselves.";
+
 /** The same, for a request that records no person. */
 export const REQUEST_OF_NOBODY_MESSAGE =
   "This request does not say whose it is, so it cannot use anybody's account. Ask again.";
 
 /** The sentence for the approved request being applied. */
 export function accountRefusalMessage(): string {
-  return getApprovedRequest()?.personId === null
-    ? REQUEST_OF_NOBODY_MESSAGE
+  const request = getApprovedRequest();
+  if (request?.personId === null) return REQUEST_OF_NOBODY_MESSAGE;
+  return request?.personMayApprove === false
+    ? NOBODY_MAY_APPROVE_MESSAGE
     : ACCOUNT_OF_ANOTHER_MESSAGE;
 }
 

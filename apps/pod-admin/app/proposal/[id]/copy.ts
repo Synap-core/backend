@@ -145,6 +145,10 @@ export const en = {
   // The pod's refusals about whose request it is (`refusal-words.ts`).
   "refusal.accountOfAnother":
     "This request uses somebody's own account: only they can approve it.",
+  "refusal.nobodyMayApprove":
+    "This request uses somebody's own account, and they may not approve requests in this space, so nobody can approve it here. They can do it themselves.",
+  "refusal.askerMayNotApprove":
+    "This was asked with {name}'s account, so nothing was sent. {name} may not approve it here, so nobody can. {name} can do it themselves, or you can ask for it yourself.",
   "refusal.ofNobody":
     "This request does not say whose it is, so it cannot use anybody's account. Ask again.",
   "refusal.notStarted":
@@ -618,6 +622,10 @@ export const fr: Catalog<typeof en> = {
   "repair.cause": "Ouvrir l’erreur serveur",
   "refusal.accountOfAnother":
     "Cette demande utilise le compte personnel de quelqu’un : seule cette personne peut l’approuver.",
+  "refusal.nobodyMayApprove":
+    "Cette demande utilise le compte personnel de quelqu’un qui ne peut pas approuver de demandes dans cet espace : personne ne peut donc l’approuver ici. Cette personne peut le faire elle-même.",
+  "refusal.askerMayNotApprove":
+    "La demande a été faite avec le compte de {name}, rien n’a donc été envoyé. {name} ne peut pas l’approuver ici, donc personne ne le peut. {name} peut le faire directement, ou vous pouvez en faire la demande vous-même.",
   "refusal.ofNobody":
     "Cette demande n’indique pas pour qui elle est faite, elle ne peut donc utiliser le compte de personne. Refaites la demande.",
   "refusal.notStarted":

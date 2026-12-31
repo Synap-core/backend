@@ -153,6 +153,7 @@ import {
   type ReviewedPlan,
 } from "../../services/proposals/stamp-materialized.js";
 import { partialApplyOf } from "../../services/proposals/member-fixes.js";
+import { mayApproveOwn } from "../../connectors/askers-account.js";
 import { approvedRequestOf } from "../../services/proposals/approved-request.js";
 import { stampLanded } from "../../services/proposals/stamp-landed.js";
 import {
@@ -808,8 +809,17 @@ export async function completeProposalApproval(
   const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
   // Whose request it is goes with the run, to where an account is resolved
   // (`refusesAccountOf`): the background job and a retry come through here too.
+  const request = await approvedRequestOf(args.proposal, args.userId);
   const result = await runAsApprovedRequest(
-    await approvedRequestOf(args.proposal, args.userId),
+    request.personId && request.personId !== args.userId
+      ? {
+          ...request,
+          personMayApprove: await mayApproveOwn(
+            args.proposal,
+            request.personId
+          ),
+        }
+      : request,
     () => applyProposalApprovalInner(args, options?.onProgress)
   );
 

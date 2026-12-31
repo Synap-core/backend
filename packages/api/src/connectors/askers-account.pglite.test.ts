@@ -371,7 +371,7 @@ describe("the words never send anybody to a dead end", () => {
     );
     const id = await filed(askTool("mail"));
     await expect(approveAs(BOB, id)).rejects.toThrow(
-      /asked with Claire's account, so nothing was sent\. Claire may not approve it here, so ask for it yourself/
+      /asked with Claire's account, so nothing was sent\. Claire may not approve it here, so nobody can\. Claire can do it themselves, or you can ask for it yourself/
     );
     expect(h.sentFrom).toEqual([]);
   });
