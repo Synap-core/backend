@@ -106,6 +106,7 @@ import { formatElapsed } from "@synap-core/types/value-format";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
+import { canRead, userPrincipal } from "../../access/door.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
@@ -1541,6 +1542,16 @@ async function raise(
   });
   // A dev signal's first raise is the agent's (the feed above): no person.
   if (!ownerId || c.agentOnly) return true;
+  // The notice names the record: not for somebody whose team role (0597) does
+  // not read it. The signal stays raised for whoever does.
+  if (
+    c.subjectType === "entity" &&
+    !(await canRead(userPrincipal(ownerId), {
+      table: entities,
+      id: c.subjectId,
+    }))
+  )
+    return true;
   const { type, sourceType } = SIGNAL_NOTIFICATION[c.subjectType];
   // `create` logs its own failures and does not throw: a lost notification is
   // logged there, and not retried (the episode is raised).

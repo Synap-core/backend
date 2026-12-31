@@ -26,7 +26,9 @@ import {
   inArray,
   computeMessageHash,
   ChannelRepository,
+  grantReadClauseFor,
   listableEntityWhere,
+  withPersonGrantOf,
 } from "@synap/database";
 import {
   channels,
@@ -258,6 +260,8 @@ async function getOverdueFollowUpsForUser(
     where: and(
       eq(entities.userId, userId),
       eq(entities.type, "person"),
+      // Their own contacts, as their team role (0597) reads them.
+      grantReadClauseFor(entities.id, userId),
       drizzleSql`left(${followUp}, 10) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`,
       drizzleSql`left(${followUp}, 10) <= ${horizon}`,
       // THE listing rule: a demo contact never reaches the morning digest.
@@ -312,7 +316,9 @@ export async function handleCrmDailyDigest(_job: PgBoss.Job): Promise<void> {
     try {
       const [unreadThreads, overdueFollowUps] = await Promise.all([
         getUnreadThreadsForUser(userId),
-        getOverdueFollowUpsForUser(userId, zones.get(userId) ?? "UTC", now),
+        withPersonGrantOf(db, userId, () =>
+          getOverdueFollowUpsForUser(userId, zones.get(userId) ?? "UTC", now)
+        ),
       ]);
 
       const content = buildDigestContent(unreadThreads, overdueFollowUps);

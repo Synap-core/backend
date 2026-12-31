@@ -113,6 +113,7 @@ import {
   wholePodReaderWhere,
 } from "./user-visible-where.js";
 import { ownsSpaceWhere } from "./space-owner.js";
+import { withPersonGrantOf } from "./team-roles.js";
 
 /**
  * Shared-type channels, visible to all members of their workspace. An EXTERNAL
@@ -423,7 +424,11 @@ export async function listChannelAudienceUserIds(
   const everyone = await database.select({ id: users.id }).from(users);
   for (const { id } of everyone) {
     if (seen.has(id)) continue;
-    if (await canUserSeeChannel(database, channelId, id)) seen.add(id);
+    // Under their OWN team roles (0597): the floor reads the ones in force.
+    const reads = await withPersonGrantOf(database, id, () =>
+      canUserSeeChannel(database, channelId, id)
+    );
+    if (reads) seen.add(id);
   }
   return [...seen];
 }

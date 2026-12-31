@@ -43,15 +43,26 @@ import {
   getVisibilityEntry,
   visibilityPredicate,
 } from "../access/index.js";
+import { personGrantReadPredicate } from "../access/grant-read.js";
+import { getRequestPersonGrant } from "@synap/database";
 
 const qb = new QueryBuilder();
 
 function ruleFor(table: object, userId: string): SQL | undefined {
   // Lazy: the registry registers on first import of `access/index.js`; this
   // runs at QUERY time, never at module load, so the import order is free.
-  return visibilityPredicate(
-    getVisibilityEntry(table).rule,
-    AccessContext.operator({ userId })
+  return and(
+    visibilityPredicate(
+      getVisibilityEntry(table).rule,
+      AccessContext.operator({ userId })
+    ),
+    // The reader's own team roles (0597): a record a role does not read has no
+    // readable room either. Only theirs: an audience asks for each reader
+    // inside somebody else's request (`listChannelAudienceUserIds` enters
+    // each one's own).
+    getRequestPersonGrant()?.personId === userId
+      ? personGrantReadPredicate(table, userId)
+      : undefined
   );
 }
 

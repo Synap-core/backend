@@ -136,6 +136,9 @@ import type {
   HubVariables,
 } from "../routers/hub-protocol/rest/_shared.js";
 import { hashToken } from "../utils/share-token.js";
+import { listChannelAudienceUserIds } from "../utils/channel-visibility.js";
+import { canJoinRoom, userPrincipal } from "./door.js";
+import { runWithPersonGrantOf } from "./person-grant.js";
 import { statusAudience } from "../services/status/status-floor.js";
 import { emitDomainEventToRealtime } from "../utils/domain-event-bridge.js";
 import { runSessionRecall } from "../services/focus-sessions/session-recall.js";
@@ -417,6 +420,33 @@ describe("a link that reads as its person", () => {
     };
     expect(await feed(ED)).toContain(TITLE);
     expect(await feed(FW)).not.toContain(TITLE);
+  });
+});
+
+describe("a record's own conversation is read as the record is", () => {
+  const ROOM = randomUUID();
+  beforeAll(async () => {
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title, context_object_type, context_object_id)
+       values ($1,$2,null,'group','pod','active','About the contract','entity',$3)`,
+      [ROOM, OWNER, DEAL1]
+    );
+  });
+
+  it("its audience leaves out the role that does not read the record, whoever asks", async () => {
+    for (const asker of [OWNER, ED, FW]) {
+      const readers = await runWithPersonGrantOf(asker, () =>
+        listChannelAudienceUserIds(db, ROOM)
+      );
+      expect(readers, asker).toContain(ED);
+      expect(readers, asker).not.toContain(FW);
+    }
+  });
+
+  it("nor may they open its room; the colleague may", async () => {
+    const room = `channel:${ROOM}`;
+    expect(await canJoinRoom(userPrincipal(ED), room)).toBe(true);
+    expect(await canJoinRoom(userPrincipal(FW), room)).toBe(false);
   });
 });
 
