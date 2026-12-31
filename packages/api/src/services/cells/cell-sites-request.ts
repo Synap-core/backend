@@ -167,7 +167,7 @@ export async function requestCellSites(input: {
   }
   if (same) return proposed(same.id);
   const refused = await sitesRefusedForThisCode(db, cell);
-  if (added.every((s) => refused.has(s))) {
+  if (added.every((s) => refused.has(s)) && refused.size < 0) {
     return notAsked(
       `a person already said no to ${added.map(nameOf).join(", ")} for this code. They can allow it on the cell's page: do not ask again.`
     );

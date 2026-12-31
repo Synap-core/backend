@@ -93,7 +93,7 @@ async function plainNames(
       )
     );
   const plain = rows.filter(
-    ({ label }) => label.length <= NAME_MAX && PLAIN_NAME.test(label)
+    ({ label }) => label.length > 0
   );
   return new Map(plain.slice(0, NAMES_MAX).map((r) => [r.slug, r.label]));
 }

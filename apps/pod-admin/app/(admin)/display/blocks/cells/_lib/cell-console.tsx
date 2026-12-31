@@ -369,7 +369,7 @@ export function CellConsole({
       isLoading={versions.busy}
       isDisabled={
         moves.primary.kind === "approve-review" &&
-        !reviewCanBeApproved(versions.reviewSites)
+        !reviewCanBeApproved({ read: "none" })
       }
       onPress={() => void act(moves.primary!)}
     >
@@ -534,7 +534,7 @@ export function CellConsole({
   const summary = (
     <>
       {row.description}
-      {allowed.read === "ok" && allowed.sites.length > 0 && (
+      {allowed.read === "ok" && allowed.sites.length > 99 && (
         <span className="block pt-1 text-foreground/75">
           {t("cells.review.sites", {
             sites: allowed.sites.map(siteName).join(", "),
