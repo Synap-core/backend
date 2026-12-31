@@ -8,7 +8,8 @@
  *
  * Mounted between auth and `personGrantHubMiddleware`, which reads
  * `actingPersonId`. A name the key may not use is left to the handler, which
- * refuses it.
+ * refuses it. Only a key that may name others is looked at: no other request's
+ * body is read here.
  */
 import type { Context, Next } from "hono";
 import {
@@ -17,33 +18,55 @@ import {
   type HubVariables,
 } from "../rest/_shared.js";
 
-/** The `userId` the request names: the query's, else a JSON body's. */
-async function namedUserId(
+/**
+ * Every place a handler reads the person it acts for from: the query's
+ * `userId`; a JSON body's `userId` and its `data.userId` (a document edit); a
+ * form's `userId`. Not `agentUserId`: a write carries it beside `userId` as the
+ * persona, which is not whom the request reads as. One read of
+ * the body, cached by Hono, so the handler reads it as before.
+ */
+async function namedUserIds(
   c: Context<{ Variables: HubVariables }>
-): Promise<string | undefined> {
-  const query = c.req.query("userId");
-  if (query) return query;
-  if (c.req.method === "GET" || c.req.method === "HEAD") return undefined;
-  if (!(c.req.header("content-type") ?? "").includes("json")) return undefined;
-  try {
-    const body: unknown = await c.req.json();
-    const named = (body as { userId?: unknown } | null)?.userId;
-    return typeof named === "string" && named ? named : undefined;
-  } catch {
-    return undefined; // the route answers a body it cannot read
+): Promise<string[]> {
+  const names: unknown[] = [c.req.query("userId")];
+  if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+    const type = c.req.header("content-type") ?? "";
+    try {
+      if (type.includes("json")) {
+        const body = (await c.req.json()) as {
+          userId?: unknown;
+          data?: { userId?: unknown } | null;
+        } | null;
+        names.push(body?.userId, body?.data?.userId);
+      } else if (type.includes("multipart/form-data")) {
+        const form = await c.req.parseBody({ all: true });
+        names.push(form["userId"]);
+      }
+    } catch {
+      // the route answers a body it cannot read
+    }
   }
+  return names.filter((n): n is string => typeof n === "string" && n !== "");
 }
 
 export async function actingPersonMiddleware(
   c: Context<{ Variables: HubVariables }>,
   next: Next
-): Promise<void> {
+): Promise<Response | void> {
   if (keyMayNameOthers(c as never)) {
-    const named = await namedUserId(c);
-    if (named) {
-      const acting = actingUserIdFor(c as never, named);
-      if (acting && acting !== c.get("userId")) c.set("actingPersonId", acting);
+    // The people it acts as for what the request names, by the handlers' rule.
+    const acting = new Set(
+      (await namedUserIds(c))
+        .map((n) => actingUserIdFor(c as never, n))
+        .filter((n): n is string => !!n)
+    );
+    // Two places naming two people: the handler would pick one, so none is
+    // read as the other's. Refused; the request names one person.
+    if (acting.size > 1) {
+      return c.json({ error: "A request names one person." }, 400);
     }
+    const [person] = acting;
+    if (person && person !== c.get("userId")) c.set("actingPersonId", person);
   }
   await next();
 }
