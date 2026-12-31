@@ -38,9 +38,8 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
+import { placesOpenTo } from "../../access/open-places.js";
 import { auditLog } from "../../utils/audit-log.js";
-import { userVisibleWhere } from "../../utils/user-visible-where.js";
-import { visibleProjectsWhere } from "../projects/admin-list.js";
 
 /** The two answers, as the rows they give. */
 export const ROLE_ANSWER_KEYS = ["member", "viewer"] as const;
@@ -243,44 +242,6 @@ export interface PlaceToAnswer {
   name: string | null;
 }
 
-/** Of these places, the ones this person may open, by the usual read rules. */
-async function openTo(
-  personId: string,
-  held: readonly Held[]
-): Promise<Set<string>> {
-  const spaceIds = [...spacesOf(held)];
-  const projectIds = [
-    ...new Set(
-      held.flatMap((h) => (h.kind === "project" ? [h.projectId] : []))
-    ),
-  ];
-  const spaces =
-    spaceIds.length === 0
-      ? []
-      : await db
-          .select({ id: workspaces.id })
-          .from(workspaces)
-          .where(
-            and(
-              inArray(workspaces.id, spaceIds),
-              userVisibleWhere(workspaces.id, personId)
-            )
-          );
-  const onProjects =
-    projectIds.length === 0
-      ? []
-      : await db
-          .select({ id: projects.id })
-          .from(projects)
-          .where(
-            and(
-              inArray(projects.id, projectIds),
-              visibleProjectsWhere(personId)
-            )
-          );
-  return new Set([...spaces, ...onProjects].map((r) => r.id));
-}
-
 /** One person to answer for, as an owner reads them. */
 export interface PersonToAnswer {
   /** What the answer names them by. */
@@ -299,7 +260,12 @@ export async function peopleToAnswer(
 ): Promise<PersonToAnswer[]> {
   const people = new Map<string, PersonToAnswer>();
   const held = await theirsToAnswer(db, personId);
-  const open = await openTo(personId, held);
+  const open = await placesOpenTo(personId, {
+    spaceIds: [...spacesOf(held)],
+    projectIds: held.flatMap((h) =>
+      h.kind === "project" ? [h.projectId] : []
+    ),
+  });
   for (const h of held) {
     const one = people.get(h.person) ?? {
       key: h.person,
