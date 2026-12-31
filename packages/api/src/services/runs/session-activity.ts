@@ -56,6 +56,7 @@ import {
   users,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
+import { events } from "@synap/database/schema";
 import { notExists } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
@@ -71,6 +72,7 @@ import {
 import type { ExpectedOutput } from "@synap/playbooks";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
+import { personGrantReadPredicate } from "../../access/grant-read.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
 import { isOwedSlot } from "../focus-sessions/owed-outputs.js";
 import { SESSION_ACTIVITY_LEAD_MS } from "./session-liveness.js";
@@ -422,7 +424,10 @@ export async function loadSessionActivity(
             ev.where,
             eq(ev.c.sessionId, sessionId),
             like(ev.c.type, "%.completed"),
-            eventVisibleWhere({ userId, roster })
+            eventVisibleWhere({ userId, roster }),
+            // And the reader's team role (0597), as the timeline: a record
+            // it does not read is not named by its events here either.
+            personGrantReadPredicate(events, userId)
           )
         )
         .orderBy(desc(ev.c.timestamp))
