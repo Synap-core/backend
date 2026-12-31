@@ -961,6 +961,12 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         registerWaitCoveragePass("event_end", (now) =>
           api.coverEventEndWaits(now)
         );
+        // A trigger's "...and the record matches" is compiled by the entity
+        // list's own door. Unfilled, an event with such an automation fails
+        // and is retried, never read as "no match".
+        const { registerRecordClauseCompiler } =
+          await import("@synap/jobs/utils/record-clause.js");
+        registerRecordClauseCompiler(api.recordClauseWhere);
         // An unverified fact no verified copy settled in time: the person is
         // asked once. Unfilled, the Wait stays waiting (never an act).
         registerWaitEffect("ask_about_fact", api.askAboutFactWaitEffect);

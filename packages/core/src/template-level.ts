@@ -45,11 +45,16 @@
  *      untold, and a yes given in an earlier one is asked again. A pod
  *      below refuses such a check, so a template that uses one says
  *      `minPodLevel: 7`.
+ *   8  level 7, and a template may give one of its kinds its page
+ *      (`layoutConfig.kindPages`, a cell with `presentation: page`), and that
+ *      page may read a record's ordered members (`relations.members`). A pod
+ *      below keeps no page for the kind, or installs the cell without the read
+ *      it does not know, so a template that uses either says `minPodLevel: 8`.
  * The catalog sends templates that count on it, so each protection a level
  * rests on is named and held by `template-level-promise.pglite.test.ts`
  * (@synap/api). Never raise this line ahead of the code.
  */
-export const TEMPLATE_LEVEL = 7;
+export const TEMPLATE_LEVEL = 8;
 
 /** Sent on EVERY read of a template catalog (`template-level-header.tripwire.test.ts`). */
 export const TEMPLATE_LEVEL_HEADERS: Readonly<Record<string, string>> = {

@@ -126,7 +126,8 @@ const fired = (automationId: string) =>
   ).length;
 
 const recordReads = () =>
-  h.queries.filter((s) => s.startsWith('select "properties", coalesce')).length;
+  h.queries.filter((s) => s.startsWith('select "id", "properties", coalesce'))
+    .length;
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());

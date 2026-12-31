@@ -74,7 +74,9 @@ import {
   type RunnableCapabilityAction,
 } from "../services/capabilities/action-projection.js";
 import { validateTriggerFilters } from "@synap-core/types/automations/filter-operators";
+import { recordClauseRefusal } from "../utils/record-clause-where.js";
 import {
+  keepRecordClause,
   actionPhrase,
   eventPatternWhenText,
   readAutomationAudience,
@@ -743,6 +745,33 @@ function assertValidTriggerFilters(filters: unknown): void {
 }
 
 /**
+ * CREATE/UPDATE-DOOR GATE for `triggerConfig.record` ("...and the record
+ * matches"): the matcher's own reader, then the clause compiled as the matcher
+ * compiles it. `toCome`: a package not installed yet may bring the kind the
+ * clause names, so only its shape is judged; the install's create judges it.
+ */
+async function assertValidRecordClause(
+  triggerType: string,
+  triggerConfig: Record<string, unknown>,
+  createdBy: string,
+  toCome?: ToCome
+): Promise<void> {
+  if (triggerConfig.record === undefined || triggerConfig.record === null)
+    return;
+  const refuse = (message: string) =>
+    new TRPCError({ code: "BAD_REQUEST", message });
+  if (triggerType !== "event") {
+    throw refuse(
+      `triggerConfig.record asks about the record an event is about: a ${triggerType} trigger has none.`
+    );
+  }
+  const refusal = await recordClauseRefusal(triggerConfig, createdBy, {
+    shapeOnly: !!toCome,
+  });
+  if (refusal) throw refuse(refusal);
+}
+
+/**
  * CREATE/UPDATE-DOOR GATE for `triggerConfig.maxRunsPerDay` — the SAME reader
  * the trigger matcher enforces it with (`readMaxRunsPerDay`), so the door can
  * never store a cap the runtime would ignore.
@@ -768,7 +797,7 @@ function assertValidDailyCap(triggerConfig: unknown): void {
  * goes through `gateAgentAutomationChange`; nothing here bypasses either.
  */
 const TRIGGER_CONFIG_DESCRIPTION =
-  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see). saveWorkspaceId: the space a POD-WIDE automation saves to when its run is in no space; without it such a run changes no record.";
+  "Trigger settings. audience: whose events a POD-WIDE automation answers to — 'me' (default; the person's own events and their agents') or 'everyone' (any member's, in a space the person can see). saveWorkspaceId: the space a POD-WIDE automation saves to when its run is in no space; without it such a run changes no record. record: an event trigger's '...and the record matches', { profileSlug, filters: [{ field, operator, value }] } in the view filter grammar; an update that omits it keeps it, null removes it.";
 
 function assertValidAudience(triggerConfig: unknown): void {
   const result = readAutomationAudience(triggerConfig);
@@ -947,6 +976,12 @@ async function checkAutomationDefinition(
   if (input.triggerType === "event") {
     assertValidTriggerFilters(input.triggerConfig.filters);
   }
+  await assertValidRecordClause(
+    input.triggerType,
+    input.triggerConfig,
+    createdBy,
+    toCome
+  );
   assertValidDailyCap(input.triggerConfig);
   assertValidAudience(input.triggerConfig);
   await assertValidSaveSpace(
@@ -2710,6 +2745,7 @@ export const automationsRouter = router({
         rows,
         ...(input.entityId ? { entityId: input.entityId } : {}),
         profileSlug: input.profileSlug ?? "",
+        workspaceId: input.workspaceId,
       });
 
       const ranked = rankRouteCandidates({
@@ -3371,6 +3407,13 @@ export const automationsRouter = router({
             (input.triggerConfig as Record<string, unknown>).filters
           );
         }
+        // A clause the caller did not send was judged when it was stored: it
+        // never blocks an edit on a screen that cannot show it.
+        await assertValidRecordClause(
+          effectiveTriggerType,
+          input.triggerConfig,
+          existing.createdBy
+        );
         assertValidDailyCap(input.triggerConfig);
         assertValidAudience(input.triggerConfig);
         await assertValidSaveSpace(
@@ -3567,7 +3610,11 @@ export const automationsRouter = router({
         const { triggerConfig } = await bindDeclaredWebhookSource({
           workspaceId: existing.workspaceId,
           triggerType,
-          triggerConfig: input.triggerConfig,
+          triggerConfig: keepRecordClause(
+            triggerType,
+            input.triggerConfig,
+            existing.triggerConfig
+          ),
         });
         updates.triggerConfig = await withCronTimezone(database, {
           triggerType,
