@@ -591,5 +591,16 @@
  *
  *      A bundle that reads `palette.route` or declares either write needs 69:
  *      a pod on 68 refuses the op, so it holds the bundle.
+ *  70  `entities.aggregate` counts: `fn: "count"` (`ENTITY_AGGREGATE_FNS`),
+ *      how many records match its statuses, filters and dates, each once,
+ *      with no `field`. A bundle that asks for a count needs 70; a pod on 69
+ *      refuses the fn, so it holds the bundle. From 70 the shape also holds
+ *      the aggregate's fns.
+ *  71  the ordered members of a record in a frame: the read `relations.members`
+ *      (`id` the record, `limit` up to `RELATIONS_MEMBERS_PAGE_MAX`, `offset`:
+ *      `relations.members`' own answer, a playlist's songs in the order the
+ *      service lists them, one page at a time, any length). Only the members
+ *      the viewer may read are returned and counted. A bundle that reads it
+ *      needs 71; a pod on 70 refuses it, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 69;
+export const CELL_BRIDGE_CONTRACT_VERSION = 71;

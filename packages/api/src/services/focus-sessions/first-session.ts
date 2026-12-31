@@ -42,7 +42,7 @@ import {
   readSpaceBrief,
   type SpaceBriefCollectTarget,
 } from "@synap-core/types/space-brief";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { resolveRecordKind } from "@synap-core/types/vocabulary";
 import { agentsOperatedBy } from "../agent-presence.js";
 import { createFocusSession } from "./create-session.js";
 import { OPEN_SESSION_STATUSES } from "./session-statuses.js";
@@ -94,7 +94,7 @@ export function firstSessionOutputs(
 ): ExpectedOutput[] {
   return collect.flatMap((target) => {
     const count = Math.min(Math.max(target.min ?? 0, 0), MAX_SLOTS_PER_KIND);
-    const noun = resolveObjectNoun(target.profileSlug);
+    const noun = resolveRecordKind(target.profileSlug);
     return Array.from({ length: count }, (_, i) => ({
       kind: target.profileSlug,
       label: count > 1 ? `${noun} ${i + 1}` : noun,

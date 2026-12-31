@@ -2690,6 +2690,7 @@ CREATE TABLE IF NOT EXISTS "agent_templates" (
   "doors"        jsonb,
   "home"         jsonb,
   "mark"         text,
+  "install_package" text,
   "connect"      jsonb,
   "tried_hash"   text,
   "tried_at"     timestamp with time zone,

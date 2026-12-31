@@ -22,6 +22,7 @@ import {
   eq,
   inArray,
   isNotNull,
+  liveRelationWhere,
 } from "@synap/database";
 
 export interface Seed {
@@ -115,6 +116,7 @@ async function fetchSeedEdges(
     .where(
       and(
         eq(relations.userId, userId),
+        liveRelationWhere(),
         // entity-to-entity edges only (skip cell endpoints)
         isNotNull(relations.sourceEntityId),
         isNotNull(relations.targetEntityId),

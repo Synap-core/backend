@@ -8,7 +8,8 @@
  * (non-guest project role on P: keeps today's full read), GUESTMEMBER (guest on
  * P AND a workspace member: another way in, full read).
  * Documents: DOC (draft v1, release 1, release 2 = pointer, a LATER draft and an
- * UNPOINTED release 3), BARE (exposed, never released).
+ * UNPOINTED release 3), BARE (exposed, never released), FILE (an uploaded PDF,
+ * exposed, never released), COVER (a picture DOC's record keeps, not its body).
  *
  * Negative control (NEG_REF): make `isReleasedOnlyReader` return false always;
  * every "guest" case below goes red.
@@ -64,6 +65,10 @@ import { readDocumentAt } from "../document-patch/read-document-at.js";
 import { listDocumentVersions } from "./list-versions.js";
 import { documentsRouter } from "../../routers/documents.js";
 import { resolveDocumentRoomAccess } from "../../utils/document-edit-access.js";
+import {
+  loadSignableDocument,
+  loadSignableFileEntity,
+} from "../../utils/stored-file-access.js";
 
 const as = (userId: string) =>
   documentsRouter.createCaller({
@@ -83,6 +88,9 @@ const DOC = randomUUID();
 const BARE = randomUUID();
 const E_DOC = randomUUID();
 const E_BARE = randomUUID();
+const FILE = randomUUID();
+const E_FILE = randomUUID();
+const COVER = randomUUID();
 
 const V_DRAFT1 = randomUUID();
 const V_R1 = randomUUID();
@@ -184,6 +192,40 @@ beforeAll(async () => {
       [randomUUID(), OWNER, W, e, P]
     );
   }
+  for (const [id, type, mime] of [
+    [FILE, "pdf", "application/pdf"],
+    [COVER, "image", "image/png"],
+  ] as const) {
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_key, mime_type,
+         current_version, last_saved_version, content_revision, metadata, size, created_at, updated_at)
+       values ($1,$2,$3,'Upload',$4,$5,$6,1,1,1,'{}'::jsonb,7,now(),now())`,
+      [id, OWNER, W, type, `docs/${id}`, mime]
+    );
+  }
+  await q(
+    `insert into entities (id, user_id, workspace_id, title, document_id) values ($1,$2,$3,'file',$4)`,
+    [E_FILE, OWNER, W, FILE]
+  );
+  await q(
+    `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+     values ($1,$2,$3,$4,$5,'visible_to')`,
+    [randomUUID(), OWNER, W, E_FILE, P]
+  );
+  await q(`update entities set system_data = $2::jsonb where id = $1`, [
+    E_DOC,
+    JSON.stringify({
+      media: [
+        {
+          documentId: COVER,
+          mime: "image/png",
+          bytes: 7,
+          sourceUrl: "https://example.org/a.png",
+          copiedAt: "2026-12-01T00:00:00.000Z",
+        },
+      ],
+    }),
+  ]);
   await version(V_DRAFT1, DOC, 1, "draft one");
   await version(V_R1, DOC, 3, "release one", 1);
   await version(V_R2, DOC, 5, "release two", 2);
@@ -329,4 +371,153 @@ describe("the sibling doors close the same hole", () => {
     expect(await resolveDocumentRoomAccess(VIEWER, DOC)).toBe("read");
     expect(await resolveDocumentRoomAccess(GUESTMEMBER, DOC)).toBe("read");
   });
+});
+
+describe("the file link signs the version the reader gets", () => {
+  const keyFor = async (userId: string, id: string, viaEntityId?: string) =>
+    (await loadSignableDocument(userId, id, { viaEntityId }))?.storageKey;
+
+  it("a guest's link is the current release's bytes, with or without the entity hint", async () => {
+    for (const via of [undefined, E_DOC])
+      expect(await keyFor(GUEST, DOC, via)).toBe(`versions/${V_R2}`);
+  });
+
+  it("no release: NO_RELEASE, as documents.get, and never the entity leg's live bytes", async () => {
+    for (const via of [undefined, E_BARE])
+      expect(
+        await code(loadSignableDocument(GUEST, BARE, { viaEntityId: via }))
+      ).toBe("NO_RELEASE");
+  });
+
+  it("an uploaded file follows documents.get: refused to a guest until released, then its released bytes", async () => {
+    expect(await code(as(GUEST).get({ documentId: FILE }))).toBe("NO_RELEASE");
+    expect(await code(loadSignableDocument(GUEST, FILE))).toBe("NO_RELEASE");
+  });
+
+  it("everyone else signs the stored body, files included", async () => {
+    for (const reader of [OWNER, VIEWER, GUESTMEMBER])
+      for (const id of [DOC, BARE, FILE])
+        expect(await keyFor(reader, id), `${reader} ${id}`).toBe(`docs/${id}`);
+  });
+
+  it("a picture the record keeps is not its body: a guest who reads the record still gets it", async () => {
+    expect(await keyFor(GUEST, COVER, E_DOC)).toBe(`docs/${COVER}`);
+    expect(await keyFor(GUEST, COVER)).toBe(`docs/${COVER}`);
+  });
+
+  it("the record's own link: a written body at its release, or no key; an uploaded file as before", async () => {
+    const key = async (userId: string, entityId: string) =>
+      (await loadSignableFileEntity(userId, entityId))?.storageKey;
+    expect(await key(GUEST, E_DOC)).toBe(`versions/${V_R2}`);
+    expect(await loadSignableFileEntity(GUEST, E_BARE)).toMatchObject({
+      id: E_BARE,
+      storageKey: undefined,
+      size: null,
+    });
+    expect(await key(GUEST, E_FILE)).toBe(`docs/${FILE}`);
+    for (const reader of [OWNER, VIEWER, GUESTMEMBER]) {
+      expect(await key(reader, E_DOC)).toBe(`docs/${DOC}`);
+      expect(await key(reader, E_BARE)).toBe(`docs/${BARE}`);
+    }
+  });
+});
+
+describe("the record's link tells an uploaded file from a written body", () => {
+  /** A shared record holding a never-released document; its id and key. */
+  async function record(doc: {
+    type: string;
+    mime: string | null;
+    metadata?: Record<string, unknown>;
+    revision?: number;
+    /** The record names the document as its source file. */
+    source?: boolean;
+  }) {
+    const documentId = randomUUID();
+    const entityId = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_key, mime_type,
+         current_version, last_saved_version, content_revision, metadata, size, created_at, updated_at)
+       values ($1,$2,$3,'D',$4,$5,$6,1,1,$7,$8::jsonb,7,now(),now())`,
+      [
+        documentId,
+        OWNER,
+        W,
+        doc.type,
+        `docs/${documentId}`,
+        doc.mime,
+        doc.revision ?? 1,
+        JSON.stringify(doc.metadata ?? {}),
+      ]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, title, document_id, properties) values ($1,$2,$3,'r',$4,$5::jsonb)`,
+      [
+        entityId,
+        OWNER,
+        W,
+        documentId,
+        JSON.stringify(doc.source ? { sourceFileDocumentId: documentId } : {}),
+      ]
+    );
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type)
+       values ($1,$2,$3,$4,$5,'visible_to')`,
+      [randomUUID(), OWNER, W, entityId, P]
+    );
+    return { entityId, live: `docs/${documentId}` };
+  }
+  const guestKey = async (entityId: string) =>
+    (await loadSignableFileEntity(GUEST, entityId))?.storageKey;
+  const UPLOAD = { uploadKind: "file-upload", originalFileName: "a" };
+
+  it.each([
+    ["an image captured as `text`", { type: "text", mime: "image/png" }],
+    ["a recording captured as `text`", { type: "text", mime: "audio/wav" }],
+    [
+      "an uploaded .md",
+      { type: "markdown", mime: "text/markdown", metadata: UPLOAD },
+    ],
+    ["an uploaded .csv", { type: "text", mime: "text/csv", metadata: UPLOAD }],
+    [
+      "an uploaded .json",
+      { type: "code", mime: "application/json", metadata: UPLOAD },
+    ],
+    [
+      "a record's own .md source file",
+      { type: "markdown", mime: "text/markdown", source: true },
+    ],
+  ])("%s stays open to a guest before any release", async (_name, doc) => {
+    const r = await record(doc);
+    expect(await guestKey(r.entityId)).toBe(r.live);
+  });
+
+  it.each([
+    ["a written body", { type: "markdown", mime: "text/markdown" }],
+    ["a written page", { type: "html", mime: "text/html" }],
+    [
+      "an uploaded .md edited in Synap since",
+      {
+        type: "markdown",
+        mime: "text/markdown",
+        metadata: UPLOAD,
+        revision: 2,
+      },
+    ],
+    [
+      "a source .md edited in Synap since",
+      { type: "markdown", mime: "text/markdown", source: true, revision: 2 },
+    ],
+  ])(
+    "%s follows its release: no key to a guest, the owner's as before",
+    async (_name, doc) => {
+      const r = await record(doc);
+      expect(await loadSignableFileEntity(GUEST, r.entityId)).toMatchObject({
+        id: r.entityId,
+        storageKey: undefined,
+      });
+      expect(
+        (await loadSignableFileEntity(OWNER, r.entityId))?.storageKey
+      ).toBe(r.live);
+    }
+  );
 });

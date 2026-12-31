@@ -670,6 +670,32 @@ describe("many records to delete with one approval", () => {
     expect(text(packSection(render()))).not.toContain("connected source");
   });
 
+  it.each(["en", "fr"] as const)(
+    "songs are never called goals, though their kind shares a goal's token (%s)",
+    (locale) => {
+      setAmbientCatalogLocale(locale);
+      try {
+        state.proposal = removal(
+          3,
+          {},
+          {
+            kinds: [{ kind: "track", count: 3 }],
+            items: [0, 1, 2].map((i) => ({
+              ref: recordId(i),
+              name: null,
+              kind: "track",
+            })),
+          }
+        );
+        const said = text(packSection(render()));
+        expect(said).toContain("3 tracks");
+        expect(said).not.toMatch(/goal|objectif/i);
+      } finally {
+        setAmbientCatalogLocale("en");
+      }
+    }
+  );
+
   it("in French", () => {
     setAmbientCatalogLocale("fr");
     try {

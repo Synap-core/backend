@@ -448,7 +448,7 @@ describe("Menteo's consent in French", () => {
       "l’application elle-même ne peut jamais approuver"
     );
     expect(f({ asksOrdinaryApproval: true })).toContain(
-      "ne prend effet que lorsque l’administrateur du compte a approuvé Menteo"
+      "ne prend effet que lorsqu’un administrateur du compte fait confiance à Menteo"
     );
     expect(f({})).not.toContain("ne prend effet");
   });

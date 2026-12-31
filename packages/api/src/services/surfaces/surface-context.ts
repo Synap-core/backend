@@ -61,6 +61,7 @@ import {
   userVisibleWhere,
   views,
   workspaces,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   brandFrameCss,
@@ -159,7 +160,8 @@ async function entityProjectIds(
     .where(
       and(
         eq(relations.sourceEntityId, entityId),
-        eq(relations.type, BELONGS_TO_PROJECT)
+        eq(relations.type, BELONGS_TO_PROJECT),
+        liveRelationWhere()
       )
     );
   const rows = await scopedDb(access).findMany<{ id: string }>(projects, {

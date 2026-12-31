@@ -47,6 +47,10 @@ import {
   type SignableFileEntity,
 } from "../utils/stored-file-access.js";
 import {
+  DOCUMENT_AT_MISS,
+  isNoReleaseMiss,
+} from "../services/document-patch/document-at.js";
+import {
   requestPresignedUpload,
   storeDocumentFromPresignedUpload,
   parsePresignedUploadKey,
@@ -922,6 +926,14 @@ fileUploadApp.get("/documents/:documentId/url", async (c) => {
     // says what it signed. Dimensions are not stored for uploads.
     return c.json({ url, expiresAt, mimeType: document.mimeType });
   } catch (error) {
+    // The version read's typed miss (NO_RELEASE), said as the document read
+    // says it.
+    if (isNoReleaseMiss(error)) {
+      return c.json(
+        { error: (error as Error).message, code: DOCUMENT_AT_MISS.noRelease },
+        404
+      );
+    }
     logger.error(
       { err: error, documentId },
       "Failed to generate document presigned URL"

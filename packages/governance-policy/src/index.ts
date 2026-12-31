@@ -934,10 +934,11 @@ type StructureDoor = Extract<
 
 /**
  * AGENT STRUCTURE WRITES — an agent adding to what the pod DOES or how it is
- * ORGANISED always proposes (D1/D2): a workspace, a cell definition or
- * placement, a renderer promotion, a playbook, an automation or its activation.
- * The narrow doors (Raycast, claude.ai) expose these, so the pod guarantees
- * review before any door does.
+ * ORGANISED proposes (D1/D2): a workspace, a cell definition or placement, a
+ * renderer promotion, a playbook, an automation or its activation. The pod's
+ * own switches yield the floor (`floorsYield`: an optimistic pod); no rule does.
+ * The narrow doors (Raycast, claude.ai) expose these, so the pod decides
+ * before any door does.
  *
  * Sibling of rung 2.08 with the same guarantees (above rules 2.8, ownership 3,
  * DEFAULT_AUTO_APPROVE 8; humans never reach the engine). Its
@@ -1624,6 +1625,11 @@ export interface AgentPolicyInput {
    */
   subjectKind?: string | null;
   /**
+   * The kinds of a write over MANY records (an item pack): rung 1 asks for each
+   * and refuses when one is outside. Takes the place of the single kind.
+   */
+  subjectKinds?: readonly (string | null)[] | null;
+  /**
    * The `uo_validated` property of a `user_observation` subject. Distinguishes
    * an EXPLICIT observation (user-stated, validated === true → auto-approve)
    * from an INFERENCE (AI-inferred, anything else → propose). Only consulted
@@ -2148,16 +2154,16 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
 
   // 1. CBAC capability allowlist (empty/absent = unrestricted).
   const caps = input.agentCapabilities;
-  if (
-    caps &&
-    caps.length > 0 &&
-    !agentHasCapability(
-      eventKey,
-      subjectType,
-      caps,
-      input.subjectKind ?? input.subjectProfileSlug
-    )
-  ) {
+  const kinds = input.subjectKinds?.length
+    ? input.subjectKinds
+    : [input.subjectKind ?? input.subjectProfileSlug];
+  const outside =
+    caps && caps.length > 0
+      ? kinds.findIndex(
+          (kind) => !agentHasCapability(eventKey, subjectType, caps, kind)
+        )
+      : -1;
+  if (caps && outside >= 0) {
     return {
       verdict: "deny",
       reason: `Agent capability check failed for "${eventKey}". Allowed: ${caps.join(", ")}.`,
@@ -2165,7 +2171,7 @@ function decideForPrincipal(input: AgentPolicyInput): AgentPolicyVerdict {
       missingPermission: agentCapabilityPermission(
         subjectType,
         action,
-        input.subjectKind ?? input.subjectProfileSlug
+        kinds[outside]
       ),
     };
   }

@@ -10,6 +10,7 @@
  * reader would approve deleting something they cannot tell.
  */
 
+import { resolveRecordKind } from "@synap-core/types/vocabulary";
 import type { ProposalRemoval } from "@synap-core/types/proposals";
 import { kindIcon, kindLabel } from "../../_lib/object/kind-icon";
 import { proposalPageT } from "./copy";
@@ -55,7 +56,14 @@ export function RemovalView({
       <p className="flex min-w-0 flex-wrap items-center gap-1.5 text-foreground/70">
         <KindIcon aria-hidden className="h-3.5 w-3.5 shrink-0" />
         <span>
-          {[kindLabel(removal.kind), spaceName].filter(Boolean).join(" · ")}
+          {[
+            removal.entityId
+              ? resolveRecordKind(removal.kind)
+              : kindLabel(removal.kind),
+            spaceName,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </span>
       </p>
       {goes.length > 0 && (
