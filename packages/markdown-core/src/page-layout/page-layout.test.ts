@@ -156,7 +156,7 @@ describe("readPage", () => {
     expect(reads("sections.0.rows.0.columns", [])).toBe(false);
     expect(reads("sections.0.rows.0.columns.0.width", 9)).toBe(false);
     expect(reads(`${at}.0.html`, "<b>x</b>")).toBe(false);
-    expect(reads(`${at}.0.kind`, "html")).toBe(false);
+    expect(reads(`${at}.0.kind`, "<b>")).toBe(false);
     expect(reads(`${at}.0.width`, "100")).toBe(false);
     // One id, one thing, on the whole page.
     expect(reads(`${at}.0.id`, "s1")).toBe(false);

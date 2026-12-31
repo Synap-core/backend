@@ -1466,7 +1466,7 @@ describe("Share, on the page", () => {
   it("says which titles a reader sees of the page's Synap views", async () => {
     await openPageShare(undefined, null, ["Bookings", "Staff"]);
     expect(panel().querySelector("[data-shown-views]")!.textContent).toContain(
-      "each Synap view: Bookings, Staff"
+      "each Synap view or item: Bookings, Staff"
     );
   });
 

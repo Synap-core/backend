@@ -99,7 +99,7 @@ describe("readDeck", () => {
     };
     expect(reads("title", "Another")).toBe(true);
     expect(reads("slides.0.objects.0.html", "<b>x</b>")).toBe(false);
-    expect(reads("slides.0.objects.0.kind", "frame")).toBe(false);
+    expect(reads("slides.0.objects.0.kind", "<b>")).toBe(false);
     expect(reads("slides.0.objects.0.color", "red;x:y")).toBe(false);
     expect(reads("slides.0.objects.0.x", "0")).toBe(false);
     expect(reads("slides.0.objects.0.w", Infinity)).toBe(false);

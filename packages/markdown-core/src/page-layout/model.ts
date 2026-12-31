@@ -5,14 +5,26 @@
  * never the other way round.
  *
  * `readPage` is the one way in. It is STRICT, as a deck's reader is: what it
- * does not know is a problem, never dropped. Text is runs of plain words with
+ * does not know is a problem, never dropped. A block of a kind it does not
+ * know is kept whole and not drawn (`../structure/embed.ts`), so a page a
+ * newer version edited still opens and saves. Text is runs of plain words with
  * marks, a link keeps its address only when `safeHref` allows it, and a
  * picture is the picture itself: raster bytes, never an address to load.
  */
 
 import { safeHref } from "../made-page/escape.js";
-import { UUID_SOURCE } from "../object-id-pattern.js";
 import type { PageLanguage } from "../made-page/render.js";
+import {
+  EMBED_FIELDS,
+  embedTitle,
+  kindOf,
+  readItem,
+  readUuid,
+  readView,
+  type Kept,
+  type PlacedItem,
+  type PlacedView,
+} from "../structure/embed.js";
 import {
   MAX_LINES,
   Problem,
@@ -110,6 +122,8 @@ export interface PictureBlock extends Block {
   height: number | null;
   corner: number;
   href: string;
+  /** The file of the pod it was taken from; none for one from a computer. */
+  fileId?: string;
 }
 export interface ButtonBlock extends Block {
   kind: "button";
@@ -147,15 +161,13 @@ export interface CardBlock extends Block {
  * (`../made-page/shown-views.ts`). A copy of its rows is not kept here: it
  * belongs to the share that sent it, and finds its place by the block's id.
  */
-export interface ViewBlock extends Block {
-  kind: "view";
-  viewId: string;
-  /** The view's own name, for the person who edits. */
-  name: string;
-  /** What readers see instead of its name; empty = its name. */
-  caption: string;
+export interface ViewBlock extends Block, PlacedView {
   height: number;
 }
+/** An item of the pod, as a view is: live here, its title alone on the page. */
+export interface ItemBlock extends Block, PlacedItem {}
+/** A block a newer version placed: kept whole, and not drawn. */
+export interface UnknownBlock extends Block, Kept {}
 
 export type PageBlock =
   | TextBlock
@@ -165,7 +177,9 @@ export type PageBlock =
   | DividerBlock
   | QuoteBlock
   | CardBlock
-  | ViewBlock;
+  | ViewBlock
+  | ItemBlock
+  | UnknownBlock;
 export type BlockKind = PageBlock["kind"];
 
 export interface PageColumn {
@@ -233,8 +247,6 @@ export function isPicture(src: string): boolean {
   return start !== undefined && BASE64.test(src.slice(start.length));
 }
 
-const VIEW_ID = new RegExp(`^${UUID_SOURCE}$`, "i");
-
 /** An address, or none: one that is refused loses the link, never its words. */
 const address = (value: unknown): string =>
   safeHref(words(value, "An address", 4_000)) ?? "";
@@ -248,21 +260,31 @@ const lines = (value: unknown) =>
 const size = (value: unknown) => number(value, "A text's size", 8, 200);
 
 const BLOCK = ["id", "kind", "width", "place", "above", "below"];
-const FIELDS: Record<BlockKind, readonly string[]> = {
+type KnownKind = Exclude<BlockKind, "unknown">;
+const FIELDS: Record<KnownKind, readonly string[]> = {
   text: ["style", "size", "color", "align", "lines", "source"],
   table: ["size", "align", "rows", "source"],
-  picture: ["src", "alt", "caption", "fit", "height", "corner", "href"],
+  picture: [
+    "src",
+    "alt",
+    "caption",
+    "fit",
+    "height",
+    "corner",
+    "href",
+    "fileId",
+  ],
   button: ["words", "href", "look", "color", "align", "size"],
   divider: ["look", "weight"],
   quote: ["lines", "by", "look", "align", "size", "source"],
   card: ["title", "lines", "look", "align", "href"],
-  view: ["viewId", "name", "caption", "height"],
+  view: [...EMBED_FIELDS.view, "height"],
+  item: EMBED_FIELDS.item,
 };
-export const BLOCK_KINDS = Object.keys(FIELDS) as BlockKind[];
+export const BLOCK_KINDS = Object.keys(FIELDS) as KnownKind[];
 
 function readBlock(raw: unknown, taken: Set<string>): PageBlock {
-  const kind = oneOf((raw as Raw | null)?.kind, "A block's kind", BLOCK_KINDS);
-  const b = record(raw, "A block", [...BLOCK, ...FIELDS[kind]]);
+  const { kind, fields: b, kept } = kindOf(raw, "A block", BLOCK, BLOCK_KINDS);
   const placed: Block = {
     id: id(b.id, "A block", taken),
     width: number(b.width, "A block's width", MIN_BLOCK_WIDTH, 100),
@@ -270,6 +292,18 @@ function readBlock(raw: unknown, taken: Set<string>): PageBlock {
     above: space(b.above, "The room over a block"),
     below: space(b.below, "The room under a block"),
   };
+  if (kind === null) return { ...placed, ...kept! };
+  try {
+    return readKnown(kind, b, placed);
+  } catch (error) {
+    // What another version placed is never the reason a page is refused.
+    if (kept && error instanceof Problem) return { ...placed, ...kept };
+    throw error;
+  }
+}
+
+function readKnown(kind: KnownKind, raw: Raw, placed: Block): PageBlock {
+  const b = record(raw, "A block", [...BLOCK, ...FIELDS[kind]]);
   const source = b.source === undefined ? {} : { source: readSource(b.source) };
   switch (kind) {
     case "text":
@@ -312,6 +346,9 @@ function readBlock(raw: unknown, taken: Set<string>): PageBlock {
             : number(b.height, "A picture's height", 40, 2_000),
         corner: number(b.corner, "A picture's corners", 0, 200),
         href: address(b.href),
+        ...(b.fileId === undefined
+          ? {}
+          : { fileId: readUuid(b.fileId, "A picture's file") }),
       };
     }
     case "button":
@@ -356,15 +393,11 @@ function readBlock(raw: unknown, taken: Set<string>): PageBlock {
     case "view":
       return {
         ...placed,
-        kind,
-        viewId:
-          typeof b.viewId === "string" && VIEW_ID.test(b.viewId)
-            ? b.viewId.toLowerCase()
-            : fail("A view has no usable id."),
-        name: words(b.name, "A view's name", 500),
-        caption: words(b.caption, "A view's title", 500),
+        ...readView(b),
         height: number(b.height, "A view's height", 120, 2_000),
       };
+    case "item":
+      return { ...placed, ...readItem(b) };
   }
 }
 
@@ -470,9 +503,8 @@ export const blocksIn = (section: PageSection): PageBlock[] =>
 export const blocksOf = (page: Pick<PageLayout, "sections">): PageBlock[] =>
   page.sections.flatMap(blocksIn);
 
-/** What readers see of a view. */
-export const viewTitle = (b: Pick<ViewBlock, "name" | "caption">): string =>
-  b.caption.trim() || b.name;
+/** What readers see of a view or an item. */
+export const viewTitle = embedTitle;
 
 /** A block's own words, to call it by; empty when it has none. */
 export function blockName(b: PageBlock): string {
@@ -490,8 +522,10 @@ export function blockName(b: PageBlock): string {
       case "card":
         return b.title;
       case "view":
-        return viewTitle(b);
+      case "item":
+        return embedTitle(b);
       case "divider":
+      case "unknown":
         return "";
     }
   })();

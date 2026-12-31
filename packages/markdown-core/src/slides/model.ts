@@ -5,7 +5,8 @@
  *
  * `readDeck` is the one way in. It is STRICT: what it does not know is a
  * problem, never dropped, and what it returns holds only the fields declared
- * here. Text is runs of plain words with marks: there is no field a tag could
+ * here. An object of a kind it does not know is kept whole and not drawn
+ * (`../structure/embed.ts`), so a deck a newer version edited still opens. Text is runs of plain words with marks: there is no field a tag could
  * travel in, and a link keeps its address only when `safeHref` allows it.
  *
  * An object's place in the list is its place in the stack: the last is on top.
@@ -28,6 +29,15 @@ import {
   words,
   type Raw,
 } from "../structure/read.js";
+import {
+  EMBED_FIELDS,
+  kindOf,
+  readItem,
+  readView,
+  type Kept,
+  type PlacedItem,
+  type PlacedView,
+} from "../structure/embed.js";
 import {
   TEXT_ALIGNS,
   plainRuns,
@@ -101,7 +111,24 @@ export interface TableObject extends Placed, TableText {
   source?: TextSource;
 }
 
-export type SlideObject = TextObject | ShapeObject | TableObject;
+/**
+ * A view of the pod: live where it is edited, its title alone on the slide
+ * (`../made-page/shown-views.ts`). An object's id is its slide's own: the two
+ * together name its place.
+ */
+export interface ViewObject extends Placed, PlacedView {}
+/** An item of the pod, as a view is. */
+export interface ItemObject extends Placed, PlacedItem {}
+/** What a newer version placed: kept whole, and not drawn. */
+export interface UnknownObject extends Placed, Kept {}
+
+export type SlideObject =
+  | TextObject
+  | ShapeObject
+  | TableObject
+  | ViewObject
+  | ItemObject
+  | UnknownObject;
 
 export interface Slide {
   id: string;
@@ -132,15 +159,17 @@ export type ReadDeck =
 
 const PLACED = ["id", "kind", "x", "y", "w", "h", "rot", "opacity"];
 
+const FIELDS = {
+  text: ["style", "size", "color", "align", "lines", "source"],
+  shape: ["shape", "color"],
+  table: ["size", "align", "rows", "source"],
+  ...EMBED_FIELDS,
+} as const;
+type KnownKind = keyof typeof FIELDS;
+const KINDS = Object.keys(FIELDS) as KnownKind[];
+
 function readObject(raw: unknown, taken: Set<string>): SlideObject {
-  const kind = (raw as Raw | null)?.kind;
-  const fields = {
-    text: ["style", "size", "color", "align", "lines", "source"],
-    shape: ["shape", "color"],
-    table: ["size", "align", "rows", "source"],
-  };
-  const known = oneOf(kind, "An object's kind", ["text", "shape", "table"]);
-  const o = record(raw, "An object", [...PLACED, ...fields[known]]);
+  const { kind, fields: o, kept } = kindOf(raw, "An object", PLACED, KINDS);
   const placed: Placed = {
     id: id(o.id, "An object", taken),
     x: number(o.x, "An object's place", -FAR, FAR),
@@ -150,6 +179,20 @@ function readObject(raw: unknown, taken: Set<string>): SlideObject {
     rot: number(o.rot, "An object's angle", -180, 180),
     opacity: number(o.opacity, "An object's opacity", 10, 100),
   };
+  if (kind === null) return { ...placed, ...kept! };
+  try {
+    return readKnown(kind, o, placed);
+  } catch (error) {
+    // What another version placed is never the reason a deck is refused.
+    if (kept && error instanceof Problem) return { ...placed, ...kept };
+    throw error;
+  }
+}
+
+function readKnown(known: KnownKind, raw: Raw, placed: Placed): SlideObject {
+  const o = record(raw, "An object", [...PLACED, ...FIELDS[known]]);
+  if (known === "view") return { ...placed, ...readView(o) };
+  if (known === "item") return { ...placed, ...readItem(o) };
   if (known === "shape")
     return {
       ...placed,

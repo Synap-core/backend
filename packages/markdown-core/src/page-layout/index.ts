@@ -8,4 +8,11 @@ export * from "./render.js";
 export { cleanPicture } from "./picture.js";
 export { pageFromMade } from "./from-made.js";
 export * from "../structure/text.js";
+export {
+  embedOf,
+  type Kept,
+  type PlacedEmbed,
+  type PlacedItem,
+  type PlacedView,
+} from "../structure/embed.js";
 export { safeHref } from "../made-page/escape.js";

@@ -150,7 +150,7 @@ export const en = {
   "share.named.on": "A public link shows the writer’s name and the date.",
   "share.named.off": "The writer’s name and the date are left out.",
   "share.views":
-    "Whoever opens this page or its PDF sees only the title of each Synap view: {names}. Change a title in Edit.",
+    "Whoever opens this page or its PDF sees only the title of each Synap view or item: {names}. Change a title in Edit.",
   "share.pages.failed": "Couldn’t check the pages made from this document.",
   "share.others": "Also open to anyone with the link",
   "share.others.more": "and {n} more",
@@ -318,7 +318,7 @@ export const fr: Catalog<typeof en> = {
   "share.named.on": "Un lien public montre le nom de l’auteur et la date.",
   "share.named.off": "Le nom de l’auteur et la date ne sont pas affichés.",
   "share.views":
-    "Qui ouvre cette page ou son PDF voit seulement le titre de chaque vue Synap : {names}. Un titre se change dans Modifier.",
+    "Qui ouvre cette page ou son PDF voit seulement le titre de chaque vue ou élément Synap : {names}. Un titre se change dans Modifier.",
   "share.pages.failed":
     "Impossible de vérifier les pages créées à partir de ce document.",
   "share.others": "Aussi ouvert à toute personne qui a le lien",
