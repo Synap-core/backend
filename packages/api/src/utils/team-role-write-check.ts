@@ -43,7 +43,6 @@ import {
   eq,
   heldPersonGrants,
   isChange,
-  isNotNull,
   inArray,
   membershipHolderIds,
   personGrantOf,
@@ -245,9 +244,8 @@ export async function teamRoleWriteDenial(
  * A role given on a PROJECT may answer "never" for changing things there
  * (`record.change`). The gate asks the act at the space; this asks it at each
  * project the write lands in or its record is filed in. Deleting has its own
- * answer (`recordDeleteAnswer`). Only a seat somebody CHOSE the role of is
- * asked (`team_role_id` written, a default role included): one from before
- * roles were given limits nothing it did not limit then.
+ * answer (`recordDeleteAnswer`). Every seat on a project is asked, a plain
+ * Viewer's too: a viewer changes nothing there.
  */
 async function projectRoleNeverChanges(
   personId: string,
@@ -258,20 +256,15 @@ async function projectRoleNeverChanges(
     ACT_OF_PERMISSION[requiredPermissionFor(write.action)] !== "record.change"
   )
     return false;
-  const chosen = new Set(
+  const seated = new Set(
     (
       await db
         .select({ projectId: projectMembers.projectId })
         .from(projectMembers)
-        .where(
-          and(
-            inArray(projectMembers.userId, membershipHolderIds(personId)),
-            isNotNull(projectMembers.teamRoleId)
-          )
-        )
+        .where(inArray(projectMembers.userId, membershipHolderIds(personId)))
     ).map((r) => r.projectId)
   );
-  if (chosen.size === 0) return false;
+  if (seated.size === 0) return false;
   const requests =
     asked ??
     (await grantRequestsForWrite(write, undefined, { forPerson: true }));
@@ -290,7 +283,7 @@ async function projectRoleNeverChanges(
     ...(about ? await projectsOfObject(about) : []),
   ]);
   for (const projectId of projectIds) {
-    if (!chosen.has(projectId)) continue;
+    if (!seated.has(projectId)) continue;
     const said = await roleAnswerOf(db, "record.change", personId, {
       workspaceId: requests[0]?.workspaceId ?? null,
       projectId,

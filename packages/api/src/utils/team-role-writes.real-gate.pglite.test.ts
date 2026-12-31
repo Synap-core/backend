@@ -110,6 +110,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { db, roleAnswerOf } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import {
@@ -132,7 +133,7 @@ const COPY = randomUUID();
 const CLERK_AGENT = randomUUID();
 const GUIDE = randomUUID();
 const GUIDE_AGENT = randomUUID();
-const SEATED = randomUUID(); // space editor, project viewer: chosen on Site B, from before on Site A
+const SEATED = randomUUID(); // space editor, project viewer: a plain seat on Site A, one pointing to the Viewer row on Site B
 const SPACE = randomUUID();
 const PROJECT = randomUUID();
 const QUIET_PROJECT = randomUUID();
@@ -646,16 +647,28 @@ describe("where a write lands decides: a role on a project only limits further",
     ).toEqual({ granted: true });
   });
 
-  it("a Viewer seat somebody chose on a project limits a space editor there; one from before limits nothing", async () => {
+  it("a Viewer's role chosen on a project limits a space editor there, and only there", async () => {
     for (const action of ["create", "update"] as const) {
-      const at = (projectId: string) =>
-        gate({ person: SEATED, action, kind: "deal", projectId });
-      expect(await at(QUIET_PROJECT), action).toEqual({
-        denied: true,
-        reason: ROLE_NEVER_DOES,
+      const at = (projectId?: string) =>
+        gate({
+          person: SEATED,
+          action,
+          kind: "deal",
+          ...(projectId ? { projectId } : {}),
+        });
+      const never = { denied: true, reason: ROLE_NEVER_DOES };
+      expect(await at(QUIET_PROJECT), action).toEqual(never);
+      expect(await at(), action).toEqual({ granted: true });
+      // A seat that points to no role follows the one answer for it.
+      const old = await roleAnswerOf(db, "record.change", SEATED, {
+        workspaceId: SPACE,
+        projectId: PROJECT,
       });
-      expect(await at(PROJECT), action).toEqual({ granted: true });
+      expect(await at(PROJECT), action).toEqual(
+        old?.answer === "never" ? never : { granted: true }
+      );
     }
+    expect(await filed()).toBe(0);
   });
 
   it("nor a role on its record, nor the document of its record", async () => {

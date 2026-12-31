@@ -69,6 +69,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { db, roleAnswerOf } from "@synap/database";
 import { router } from "../trpc.js";
 import { crudProcedures } from "../routers/channels/crud.js";
 import { postComment } from "../services/comments/comments.js";
@@ -86,7 +87,7 @@ const MEMBER = "pat-member"; // a pod member with no space seat
 const POSTER = "polly-poster"; // a space viewer whose role may post
 const STRANGER = "sam-no-seat";
 const SEATED = "sol-seated"; // a space editor, seated Viewer on two projects
-const BEFORE = "bo-from-before"; // a space viewer seat from before roles were given
+const OLD_SEAT = "olga-old-seat"; // a space viewer whose seat points to no role
 const LISTENER = "lou-listens"; // a space editor who never comments on one project
 const AGENT = "scout-for-vera";
 const WS = randomUUID();
@@ -94,9 +95,9 @@ const SESSION = randomUUID();
 const SHARED_DOC = randomUUID();
 const PROJECT = randomUUID();
 const PROJECT_DOC = randomUUID();
-const CHOSEN = randomUUID(); // SEATED's Viewer role was chosen there, not on PROJECT
-const CHOSEN_DOC = randomUUID();
-const CHOSEN_RECORD = randomUUID();
+const POINTED_PROJECT = randomUUID(); // SEATED's seat points to the Viewer row there, to none on PROJECT
+const POINTED_DOC = randomUUID();
+const POINTED_RECORD = randomUUID();
 const PROJECT_RECORD = randomUUID();
 
 const migration = (file: string) =>
@@ -149,7 +150,7 @@ beforeAll(async () => {
     STRANGER,
     LISTENER,
     SEATED,
-    BEFORE,
+    OLD_SEAT,
   ])
     await q(
       `insert into users (id, email, name, user_type) values ($1,$2,$1,'human')`,
@@ -193,11 +194,6 @@ beforeAll(async () => {
       `insert into pod_members (id, user_id, pod_role) values ($1,$2,$3)`,
       [randomUUID(), user, role]
     );
-  // Viewer is the role somebody chose for them, not a seat from before.
-  await q(
-    `update workspace_members set team_role_id = (select id from grant_roles where system_key = 'viewer') where user_id = $1`,
-    [VIEWER]
-  );
   // One run channel and one own document per person, in the space (the
   // member's own with no space: the pod seat answers).
   for (const who of [OWNER, EDITOR, VIEWER, MEMBER, POSTER]) {
@@ -224,7 +220,7 @@ beforeAll(async () => {
   // role on that project never comments.
   for (const [project, doc, record] of [
     [PROJECT, PROJECT_DOC, PROJECT_RECORD],
-    [CHOSEN, CHOSEN_DOC, CHOSEN_RECORD],
+    [POINTED_PROJECT, POINTED_DOC, POINTED_RECORD],
   ] as const) {
     await q(
       `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site')`,
@@ -245,14 +241,16 @@ beforeAll(async () => {
     );
   }
   await q(
-    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor'),($4,$2,$5,'viewer')`,
-    [randomUUID(), WS, SEATED, randomUUID(), BEFORE]
+    `insert into workspace_members (id, workspace_id, user_id, role, team_role_id)
+     values ($1,$2,$3,'editor',null),
+            ($4,$2,$5,'viewer',null)`,
+    [randomUUID(), WS, SEATED, randomUUID(), OLD_SEAT]
   );
   await q(
     `insert into project_members (id, project_id, user_id, role, team_role_id)
      values ($1,$2,$3,'viewer',null),
             ($4,$5,$3,'viewer',(select id from grant_roles where system_key = 'viewer'))`,
-    [randomUUID(), PROJECT, SEATED, randomUUID(), CHOSEN]
+    [randomUUID(), PROJECT, SEATED, randomUUID(), POINTED_PROJECT]
   );
   const { rows: listens } = await q<{ id: string }>(
     `insert into grant_roles (scope, name, permissions, for_people, base, acts, came_from)
@@ -410,27 +408,32 @@ describe("a role on a project that never comments", () => {
   });
 });
 
-describe("a seat from before roles were given limits nothing; one somebody chose limits further", () => {
-  it("a space editor seated Viewer on a project comments and posts there unless that role was chosen", async () => {
-    expect(await codeOf(comment(SEATED, PROJECT_DOC))).toBe("OK");
-    await assertRoleMayInteract(SEATED, "message.post", {
-      workspaceId: WS,
-      projectId: PROJECT,
-    });
-    await expect(comment(SEATED, CHOSEN_DOC)).rejects.toMatchObject({
+describe("a chosen Viewer only views; a seat that points to no role follows the one answer for it", () => {
+  it("a space editor whose Viewer role was chosen on a project neither comments nor posts there; elsewhere they do", async () => {
+    const before = await messageCount();
+    await expect(comment(SEATED, POINTED_DOC)).rejects.toMatchObject({
       code: "FORBIDDEN",
       message: roleMayNotInteract("comment.create"),
     });
     await expect(
       assertRoleMayInteract(SEATED, "message.post", {
         workspaceId: WS,
-        projectId: CHOSEN,
+        projectId: POINTED_PROJECT,
       })
     ).rejects.toMatchObject({ message: roleMayNotInteract("message.post") });
+    expect(await messageCount()).toBe(before);
+    expect(await codeOf(comment(SEATED))).toBe("OK");
   });
 
-  it("a space's viewer seat from before posts and comments, as a member", async () => {
-    expect(await codeOf(comment(BEFORE))).toBe("OK");
-    await assertRoleMayInteract(BEFORE, "message.post", { workspaceId: WS });
+  it("an old seat, on a project or in the space, comments exactly when that answer lets it", async () => {
+    for (const [who, doc, place] of [
+      [SEATED, PROJECT_DOC, { workspaceId: WS, projectId: PROJECT }],
+      [OLD_SEAT, SHARED_DOC, { workspaceId: WS }],
+    ] as const) {
+      const said = await roleAnswerOf(db, "comment.create", who, place);
+      expect(await codeOf(comment(who, doc)), who).toBe(
+        !said || said.answer === "goes_ahead" ? "OK" : "FORBIDDEN"
+      );
+    }
   });
 });
