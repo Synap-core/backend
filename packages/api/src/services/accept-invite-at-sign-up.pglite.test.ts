@@ -150,11 +150,15 @@ beforeAll(async () => {
     `insert into documents (id, user_id, title, type, workspace_id, current_version, content_revision) values (gen_random_uuid(), $1, $2, 'markdown', $3, 1, 1)`,
     [OWNER, MARK, OPEN]
   );
-  for (const table of ["views", "projects", "automations"])
+  for (const table of ["views", "projects"])
     await q(
       `insert into ${table} (id, user_id, name, workspace_id) values (gen_random_uuid(), $1, $2, $3)`,
       [OWNER, MARK, OPEN]
     );
+  await q(
+    `insert into automations (id, created_by, name, trigger_type, workspace_id) values (gen_random_uuid(), $1, $2, 'manual', $3)`,
+    [OWNER, MARK, OPEN]
+  );
   await q(
     `insert into focus_sessions (id, user_id, title, workspace_id, status) values (gen_random_uuid(), $1, $2, $3, 'active')`,
     [OWNER, MARK, OPEN]

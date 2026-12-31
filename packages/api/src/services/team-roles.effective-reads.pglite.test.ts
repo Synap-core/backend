@@ -154,6 +154,10 @@ const LISTS: string[][] = [
   ["entity.task.read", "view.read"],
   ["entity.task.read", "entity.task.update"],
   ["entity.task.read", "document.read", "view.read", "automation.read"],
+  // Naming documents, or views, without reading them hides them.
+  ["document.create"],
+  ["entity.task.read", "document.create"],
+  ["document.create", "view.create"],
   ["*"],
 ];
 
