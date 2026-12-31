@@ -167,13 +167,17 @@ describe("what the last bar left", () => {
     expect(rememberedCommandBarParts()).toEqual(parts);
   });
 
-  it.each(["", "not json", "3", "{}", '{"cellKey":"a"}', '{"cellKey":1,"kitLayers":[]}'])(
-    "%j is no memory",
-    (stored) => {
-      window.localStorage.setItem("synap:command-bar-parts", stored);
-      expect(rememberedCommandBarParts()).toBeNull();
-    }
-  );
+  it.each([
+    "",
+    "not json",
+    "3",
+    "{}",
+    '{"cellKey":"a"}',
+    '{"cellKey":1,"kitLayers":[]}',
+  ])("%j is no memory", (stored) => {
+    window.localStorage.setItem("synap:command-bar-parts", stored);
+    expect(rememberedCommandBarParts()).toBeNull();
+  });
 
   it("a closed storage is no memory, and never throws", () => {
     const closed = {

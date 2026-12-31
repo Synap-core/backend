@@ -819,7 +819,10 @@ describe("the real overlay frame", () => {
     fromFrame({ type: "synap:mounted" });
     expect(states.at(-1)).toBe("ready");
     // Its parts are left for the next page load (`command-bar-warmup.tsx`).
-    expect(rememberedCommandBarParts()).toEqual({ cellKey: KEY, kitLayers: [] });
+    expect(rememberedCommandBarParts()).toEqual({
+      cellKey: KEY,
+      kitLayers: [],
+    });
     fromFrame(error);
     expect(states.at(-1)).toBe("ready");
     expect(q("iframe")).not.toBeNull();
