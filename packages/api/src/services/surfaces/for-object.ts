@@ -48,16 +48,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import {
-  db,
-  getDb,
-  and,
-  eq,
-  or,
-  isNull,
-  inArray,
-  ProfileRepository,
-} from "@synap/database";
+import { db, and, eq, or, isNull, inArray } from "@synap/database";
 import {
   artifacts,
   documents,
@@ -91,6 +82,7 @@ import { readBoundRenderer } from "../renderers/renderer-target-checks.js";
 import { RENDERER_TARGETS } from "../renderers/renderer-targets.js";
 import { NOT_AN_EMPTY_AUTO_BOARD } from "../../utils/view-visibility.js";
 import { countHiddenViews, viewsShownWhere } from "../extensions/hidden.js";
+import { visibleKinds } from "./anchor.js";
 import {
   readAttachedSurfaces,
   SURFACE_SOURCE_LIMIT,
@@ -252,18 +244,15 @@ async function loadAnchor(
       };
     }
     case "profile": {
-      // `profiles` has no VisibilityRule by design: the repository's
-      // accessible-profiles read is its floor (as in renderer-usage). The
-      // anchor id may be the profile's id or its slug.
-      const repo = new ProfileRepository(await getDb());
-      const [profile] = await repo.getAccessibleProfiles(
+      const [profile] = await visibleKinds(
         ctx.userId,
-        input.workspaceId ?? "",
-        isUuid(input.id) ? { ids: [input.id] } : { slugs: [input.id] }
+        isUuid(input.id) ? { id: input.id } : { slug: input.id },
+        input.workspaceId
       );
       if (!profile) throw notFound(anchor);
       return {
-        anchor,
+        // By id from here: what is attached to a kind is stored under its id.
+        anchor: { kind: "profile", id: profile.id },
         workspaceId: input.workspaceId ?? profile.workspaceId ?? null,
         profileSlug: profile.slug,
         profileId: profile.id,
