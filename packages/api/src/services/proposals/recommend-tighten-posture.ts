@@ -31,6 +31,7 @@
  * qualifying channel from `channels`.
  */
 
+import { forThePodAdmins } from "./personal-in-recommendations.js";
 import {
   db,
   and,
@@ -104,7 +105,8 @@ async function loadChannelProposals(): Promise<ScanRow[]> {
     .where(
       and(
         isNotNull(proposals.agentUserId),
-        isNotNull(proposals.sourceMessageId)
+        isNotNull(proposals.sourceMessageId),
+        await forThePodAdmins()
       )
     )
     .orderBy(desc(proposals.createdAt))
