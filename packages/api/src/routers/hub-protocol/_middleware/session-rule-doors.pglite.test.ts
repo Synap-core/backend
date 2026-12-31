@@ -166,7 +166,6 @@ const HUMAN = randomUUID();
 const AGENT = randomUUID();
 const FORCED = randomUUID();
 const OPEN = randomUUID();
-const OPEN2 = randomUUID();
 const NOTE = randomUUID();
 const ACME = randomUUID();
 const DOC = randomUUID();
