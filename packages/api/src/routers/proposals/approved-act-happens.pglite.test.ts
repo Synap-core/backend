@@ -533,6 +533,7 @@ describe("a yes to what one's own AI asked for", () => {
       asker?: string;
       workspaceId?: string | null;
       targetId?: string;
+      projectId?: string;
     } = {}
   ) => {
     const [targetType, proposalType] = kind.split("/") as [string, string];
@@ -547,7 +548,12 @@ describe("a yes to what one's own AI asked for", () => {
         proposalType,
         workspaceId: over.workspaceId === undefined ? MONEY : over.workspaceId,
         agentUserId: await agentOf(over.asker ?? person),
-        data: { data: { id: targetId } },
+        data: {
+          data: {
+            id: targetId,
+            ...(over.projectId ? { projectId: over.projectId } : {}),
+          },
+        },
       },
       person,
       run
@@ -650,13 +656,17 @@ describe("a yes to what one's own AI asked for", () => {
       );
     });
 
-    it("a role there that asks first holds for a record of the project, not for another", async () => {
+    it("a role there that asks first holds for a record and a view of the project, not for others", async () => {
       expect(
         await yes(EDITOR_2, "entity/update", { targetId: record })
       ).toMatch(/stays open/);
       expect(
         await yes(EDITOR_2, "entity/update", { targetId: await invoice() })
       ).toBe("ran");
+      expect(
+        await yes(EDITOR_2, "view/create", { projectId: PROJECT })
+      ).toMatch(/stays open/);
+      expect(await yes(EDITOR_2, "view/create")).toBe("ran");
     });
   });
 });

@@ -154,6 +154,32 @@ async function othersWhoDecide(
     : "somebody else who may decide it in this space";
 }
 
+/** Does a role they hold on a project the request touches ask first for it? */
+async function asksOnProject(
+  proposal: AskedAct,
+  userId: string
+): Promise<boolean> {
+  const { teamRoleWriteDenial } =
+    await import("../../utils/team-role-write-check.js");
+  const inner = (proposal.data as { data?: unknown } | null)?.data;
+  const told: RoleWriteTold = {};
+  await teamRoleWriteDenial(
+    userId,
+    {
+      subjectType: proposal.targetType,
+      action: proposal.proposalType ?? "",
+      workspaceId: proposal.workspaceId,
+      data: {
+        id: proposal.targetId,
+        ...(inner && typeof inner === "object" ? inner : {}),
+      },
+    },
+    undefined,
+    told
+  );
+  return !!told.asksFirst;
+}
+
 /**
  * Is a yes of `userId` to this request, which they or their AI asked for, only
  * their own opinion? In a space they share, where their role asks first for
@@ -177,7 +203,8 @@ async function needsSomebodyElse(
     act: "record.change",
   });
   // With no seat in the space, the review ladder alone said they may.
-  if (own.allowed || !own.role) return false;
+  if (!own.role) return false;
+  if (own.allowed && !(await asksOnProject(proposal, userId))) return false;
   // Alone in the space, there is nobody else to ask.
   const others = (await readersOf(db, { space: workspaceId })).filter(
     (id) => id !== userId
@@ -256,25 +283,7 @@ export async function runApprovedAct<T>(
   // Their role on the record's project may ask first where the space's goes
   // ahead: the stricter answer holds, as at the gate.
   if (own.allowed && (await askedBy(proposal, userId))) {
-    const { teamRoleWriteDenial } =
-      await import("../../utils/team-role-write-check.js");
-    const inner = (proposal.data as { data?: unknown } | null)?.data;
-    const told: RoleWriteTold = {};
-    await teamRoleWriteDenial(
-      userId,
-      {
-        subjectType: proposal.targetType,
-        action,
-        workspaceId: proposal.workspaceId,
-        data: {
-          id: proposal.targetId,
-          ...(inner && typeof inner === "object" ? inner : {}),
-        },
-      },
-      undefined,
-      told
-    );
-    if (told.asksFirst) own = { ...own, allowed: false };
+    if (await asksOnProject(proposal, userId)) own = { ...own, allowed: false };
   }
   // The record's owner decides by their own right, with no seat in the
   // request's space: the act replays outside it (`approverSeat`), and the door

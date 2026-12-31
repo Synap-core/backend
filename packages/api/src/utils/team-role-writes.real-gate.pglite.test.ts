@@ -756,6 +756,31 @@ describe("where a write lands decides: a role on a project only limits further",
     }
   );
 
+  it("a view made in a project where their role asks first: its creation and its change are filed", async () => {
+    const list = randomUUID();
+    await q(
+      `insert into views (id, workspace_id, user_id, project_id, type, name) values ($1, $2, $3, $4, 'whiteboard', 'Plan')`,
+      [list, SPACE, OWNER, ASKING_PROJECT]
+    );
+    const write = (action: "create" | "updateContent", projectId?: string) =>
+      checkPermissionOrPropose({
+        userId: ASKER,
+        workspaceId: SPACE,
+        ...(projectId ? { projectId } : {}),
+        subjectType: "view",
+        action,
+        source: "user",
+        data:
+          action === "create"
+            ? { id: randomUUID(), name: "New", type: "table" }
+            : { id: list },
+      });
+    const waits = { granted: false, proposalId: expect.any(String) };
+    expect(await write("create", ASKING_PROJECT)).toMatchObject(waits);
+    expect(await write("updateContent")).toMatchObject(waits);
+    expect(await write("create")).toEqual({ granted: true });
+  });
+
   it("a role that never changes things there: nor a role on its record, nor the document of its record, nor a view of the project", async () => {
     const record = await seed("deal");
     const elsewhere = await seed("deal");
