@@ -237,8 +237,7 @@ export function buildPlan(
       pkgWalls.get(dir).push(s);
     }
   }
-  const W = (dir) =>
-    workers.get(dir).length ? median(workers.get(dir)) : 1;
+  const W = (dir) => (workers.get(dir).length ? median(workers.get(dir)) : 1);
   const items = [
     ...byFile.flatMap((dir) =>
       [...fileSecs.get(dir)].map(([f, xs]) => ({
@@ -415,7 +414,9 @@ async function main() {
   const lines = Object.entries(doc).map(([k, v]) => {
     if (k === "split")
       return `  "split": {\n${Object.entries(v)
-        .map(([d, files]) => `    ${JSON.stringify(d)}: ${block(files, "    ")}`)
+        .map(
+          ([d, files]) => `    ${JSON.stringify(d)}: ${block(files, "    ")}`
+        )
         .join(",\n")}\n  }`;
     return v && typeof v === "object" && !Array.isArray(v)
       ? `  ${JSON.stringify(k)}: ${block(v, "  ")}`

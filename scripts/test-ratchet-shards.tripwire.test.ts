@@ -295,11 +295,9 @@ describe("test-ratchet shards: a plan that splits a package", () => {
   const apiFiles = ["src/a.test.ts", "src/b.test.ts"];
   const database = (splitFiles: Record<string, string[]>, p = plan) =>
     [1, 2].map((k) =>
-      runsForShard(
-        runs,
-        { k, n: 2 },
-        { plan: p, apiFiles, splitFiles }
-      ).find((r: { dir: string }) => r.dir === "packages/database")
+      runsForShard(runs, { k, n: 2 }, { plan: p, apiFiles, splitFiles }).find(
+        (r: { dir: string }) => r.dir === "packages/database"
+      )
     );
 
   it("runs each listed file in exactly one shard, a new one included", () => {
@@ -333,8 +331,7 @@ describe("test-ratchet shards: a plan that splits a package", () => {
     expect(Object.keys(queue.split).sort()).toEqual([...SPLIT_DIRS].sort());
     for (const dir of [...SPLIT_DIRS, ...SHARDED_DIRS]) {
       const files = (dir === "packages/api" ? queue.api : queue.split[dir]) as
-        | Record<string, number[]>
-        | undefined;
+        Record<string, number[]> | undefined;
       const names = Object.keys(files ?? {});
       const missing = names.filter((f) => !existsSync(join(REPO, dir, f)));
       expect(missing.length / names.length, dir).toBeLessThan(0.1);
