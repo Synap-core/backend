@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entityIndexer } from "../indexers/entity-indexer.js";
+import { EntityIndexer } from "../indexers/entity-indexer.js";
 import { ownHosts, typedHost } from "./own-address.js";
 
 describe("a record's own host", () => {
@@ -27,7 +27,7 @@ describe("a record's own host", () => {
 describe("the index makes it findable", () => {
   it("puts the record's own host among its search aliases", async () => {
     const at = new Date();
-    const doc = await entityIndexer.toSearchDocument({
+    const doc = await new EntityIndexer().toSearchDocument({
       id: "e1",
       title: "My Site",
       content: null,

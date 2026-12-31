@@ -7,7 +7,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import {
-  entityIndexer,
+  EntityIndexer,
   getTypesenseAdminClient,
   searchService,
 } from "@synap/search";
@@ -18,14 +18,27 @@ process.env.TYPESENSE_ADMIN_API_KEY ??= "ci-typesense";
 const userId = randomUUID();
 const id = randomUUID();
 
+const entityIndexer = new EntityIndexer();
+
+// A draft's targeted run has neither an engine nor an API: nothing to prove
+// there. Where the API runs (API e2e) a missing engine is a red, not a skip.
+const up = (port: number) =>
+  fetch(`http://localhost:${port}/health`).then(
+    (r) => r.ok,
+    () => false
+  );
+const runnable = (await up(8108)) || (await up(4000));
+if (!runnable) process.stdout.write("own-host search: no engine, skipped\n");
+
 const documents = () =>
   getTypesenseAdminClient().collections("entities").documents();
 
 afterAll(async () => {
+  if (!runnable) return;
   await documents().delete({ filter_by: `userId:=${userId}` });
 });
 
-describe("a typed domain", () => {
+describe.skipIf(!runnable)("a typed domain", () => {
   it("finds the record titled otherwise whose address it is", async () => {
     const at = new Date();
     const doc = await entityIndexer.toSearchDocument({
