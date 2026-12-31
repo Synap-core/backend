@@ -65,6 +65,7 @@ import { settlePersonalRequests } from "../../../services/proposals/settle-perso
 import { insertPendingProposal, registerRequestReader } from "@synap/database";
 import { personWhoseAccountRequestUses } from "../../../services/proposals/request-account.js";
 import { personWhoseOwnRecordsRequestTouches } from "../../../services/proposals/own-records.js";
+import { leaveUnreadableRequestsUnnamed } from "../../../services/proposals/record-gate.js";
 
 const client = (
   database as unknown as {
@@ -1093,7 +1094,7 @@ describe("a request in no space about records only their owner reads", () => {
     expect(ranAs.has(changesHands.id)).toBe(false);
   });
 
-  it("a request named for an agent is its person's in the lists at once, and the page hands it to them", async () => {
+  it("a request named for an agent is its person's in the lists at once, words included, and the page hands it to them", async () => {
     const id = randomUUID();
     await q(
       `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id)
@@ -1112,6 +1113,22 @@ describe("a request in no space about records only their owner reads", () => {
     expect(await visibleProposalIds([id], BEN)).toEqual(new Set([id]));
     expect(JSON.stringify(await doors["the list"]!(BEN))).toContain(id);
     expect(await visibleProposalIds([id], ADMIN)).toEqual(new Set());
+    // Its words too, before anybody hands it over; nobody else's.
+    const words = { title: "For Ben's agent" };
+    const [toBen] = await leaveUnreadableRequestsUnnamed(
+      [{ id, data: words }],
+      {
+        userId: BEN,
+      }
+    );
+    expect(toBen!.data).toEqual(words);
+    const [toAna] = await leaveUnreadableRequestsUnnamed(
+      [{ id, data: words }],
+      {
+        userId: ANA,
+      }
+    );
+    expect(toAna!.data).toEqual({});
     expect((await sees(BEN, id)).page).toBe(true);
     const [row] = await db
       .select()

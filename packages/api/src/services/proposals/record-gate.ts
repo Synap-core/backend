@@ -48,6 +48,7 @@ import {
   or,
   personalRequestDataSql,
   personalRequestOwner,
+  personsOfOwners,
   podAdminWhere,
   proposals,
   users,
@@ -388,12 +389,22 @@ export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
       ? await recordGate(named, reader.userId)
       : await gateBy(named, readBySpaceWhere(reader.spaceId));
   const hidden = new Set([...withheld].map((r) => r.id));
-  for (const r of named) {
-    const owner = personalRequestOwner({ ...r, data: r.reading });
+  const owners = named.map((r) =>
+    personalRequestOwner({ ...r, data: r.reading })
+  );
+  // An agent stands for its person at once, as in the lists.
+  const personOf = await personsOfOwners(
+    db,
+    owners.filter((o): o is string => typeof o === "string")
+  );
+  named.forEach((r, i) => {
+    const owner = owners[i];
+    if (owner === undefined) return;
+    const person = owner === null ? null : (personOf.get(owner) ?? owner);
     // A text everybody in a space reads holds nobody's own request.
-    const own = "userId" in reader && owner === reader.userId;
-    if (owner !== undefined && !own) hidden.add(r.id);
-  }
+    const own = "userId" in reader && person === reader.userId;
+    if (!own) hidden.add(r.id);
+  });
   const partlyHidden = new Map([...partly].map(([r, what]) => [r.id, what]));
   return rows.map((row) => {
     const ids = hidden.has(row.id) ? undefined : partlyHidden.get(row.id);
