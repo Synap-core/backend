@@ -2698,7 +2698,6 @@ const RECIPE_REFUSAL_CLASS: Record<string, FailureErrorClass> = {
 const RECIPE_REFUSED_AT_FILING: ReadonlySet<string> = new Set([
   "UNKNOWN_RECIPE",
   "BAD_PARAMS",
-  "ACCOUNT_OF_ANOTHER",
 ]);
 
 /**
@@ -5355,7 +5354,6 @@ const LIBRARY_ADD_REFUSED_AT_FILING: ReadonlySet<string> = new Set([
   "NOT_INSTALLED",
   "UNKNOWN_RECIPE",
   "BAD_PARAMS",
-  "ACCOUNT_OF_ANOTHER",
 ]);
 
 /**

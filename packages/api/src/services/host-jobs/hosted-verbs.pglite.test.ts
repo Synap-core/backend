@@ -354,11 +354,6 @@ describe("computer.run_recipe — the ask", () => {
     ).rejects.toMatchObject(
       refusal("ACCOUNT_OF_ANOTHER", "permission", /somebody's own account/)
     );
-    expect(
-      await runAsApprovedRequest(asked("person-b"), () =>
-        recipeRunRefusalAtFiling(ask(), ctx)
-      )
-    ).toMatchObject({ reasonCode: "ACCOUNT_OF_ANOTHER" });
     expect((await q(`SELECT 1 FROM host_jobs`)).rows).toHaveLength(0);
     // Their own request, approved by them.
     await runAsApprovedRequest(asked(PERSON), () => run(ask(), ctx));
