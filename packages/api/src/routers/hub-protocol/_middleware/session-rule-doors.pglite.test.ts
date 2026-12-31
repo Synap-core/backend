@@ -147,6 +147,8 @@ import {
 } from "@synap/database";
 import {
   allSchemaTables,
+  externalLinksUniqueIndexDdl,
+  linksUniqueEdgeDdl,
   pgliteSchemaDdl,
 } from "../../../__tests__/pglite-ddl.js";
 import { sessionMiddleware } from "./session.js";
@@ -176,6 +178,7 @@ const ROOM = randomUUID();
 const MEMBER = randomUUID();
 const MEMBER_AGENT = randomUUID();
 const MEMBER_NOTE = randomUUID();
+const MEMBER_NOTE2 = randomUUID();
 const STRANGER = randomUUID();
 const STRANGER_AGENT = randomUUID();
 const ME = { userId: HUMAN, agentUserId: AGENT };
@@ -319,6 +322,9 @@ const WRITES = {
 
 beforeAll(async () => {
   await h.client!.exec(pgliteSchemaDdl(allSchemaTables()));
+  // The conflict targets a capture's idempotency link and a link's edge write.
+  await h.client!.exec(externalLinksUniqueIndexDdl());
+  await h.client!.exec(linksUniqueEdgeDdl());
   await q(
     `insert into users (id, email, name, user_type, agent_metadata, created_by_user_id)
      values ($1, 'h@x.test', 'Human', 'human', null, null),
@@ -408,6 +414,11 @@ beforeAll(async () => {
     `insert into entities (id, user_id, type, profile_id, title, workspace_id, properties, created_at)
      values ($1, $2, 'note', (select id from profiles where slug = 'note'), 'Member note', null, '{}', now() - interval '1 day')`,
     [MEMBER_NOTE, MEMBER]
+  );
+  await q(
+    `insert into entities (id, user_id, type, profile_id, title, workspace_id, properties, created_at)
+     values ($1, $2, 'note', (select id from profiles where slug = 'note'), 'Member note two', null, '{}', now() - interval '1 day')`,
+    [MEMBER_NOTE2, MEMBER]
   );
 }, 180_000);
 
@@ -585,10 +596,11 @@ describe("a remembered fact in a session that asks first", () => {
 // A session named ONLY in the body (no header) is held through the REAL gate by
 // every write door that reads it, whichever gate call the door reaches.
 describe("a session named only in the body holds the write", () => {
-  const sessionBlockedBy = (blockedId: string, blockerId: string) => ({
-    fromType: "session",
+  // A dependency edge between two records: the generic door's gate.
+  const blockedBy = (blockedId: string, blockerId: string) => ({
+    fromType: "entity",
     fromId: blockedId,
-    toType: "session",
+    toType: "entity",
     toId: blockerId,
     linkType: "blocked_by",
   });
@@ -606,7 +618,7 @@ describe("a session named only in the body holds the write", () => {
     const answer = await sendBody(
       "POST",
       "/links",
-      sessionBlockedBy(OPEN, OPEN2),
+      blockedBy(NOTE, ACME),
       FORCED
     );
     expect(answer.body.status, JSON.stringify(answer.body)).toBe("proposed");
@@ -618,7 +630,7 @@ describe("a session named only in the body holds the write", () => {
     const answer = await sendBody(
       "POST",
       "/links",
-      sessionBlockedBy(OPEN, OPEN2),
+      blockedBy(NOTE, ACME),
       OPEN
     );
     expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
@@ -631,9 +643,9 @@ describe("a session named only in the body holds the write", () => {
     const answer = await sendBody(
       "POST",
       "/links",
-      sessionBlockedBy(OPEN2, OPEN),
-      FORCED,
-      { userId: STRANGER, agentUserId: STRANGER_AGENT }
+      blockedBy(MEMBER_NOTE, MEMBER_NOTE2),
+      OPEN,
+      { userId: MEMBER, agentUserId: MEMBER_AGENT }
     );
     expect(answer.status).toBe(403);
     expect(await edges()).toBe(before);
@@ -663,7 +675,9 @@ describe("a session named only in the body holds the write", () => {
       { userId: MEMBER, agentUserId: MEMBER_AGENT },
       "Member visit note"
     );
-    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(500);
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    // Filed for the person to review: a proposal, and nothing landed.
+    expect(JSON.stringify(answer.body)).toMatch(/proposed|proposalId/);
     expect(await notes("Member visit note")).toBe(0);
   }, 120_000);
 

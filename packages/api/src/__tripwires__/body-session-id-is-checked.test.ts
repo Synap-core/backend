@@ -21,8 +21,8 @@ const REST = join(__dirname, "../routers/hub-protocol/rest");
 
 const AS_SENT: Record<string, [count: number, why: string]> = {
   "artifacts.ts": [
-    3,
-    "`assertMayRecordOutput` first: the people of the work may record there too",
+    4,
+    "`assertMayRecordOutput` first: the people of the work may record there too; the gate is handed the session it judged",
   ],
   "capture.ts": [
     2,
