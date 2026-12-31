@@ -414,6 +414,38 @@ describe("what its runs read (triggerConfig.readScope)", () => {
   });
 });
 
+describe("what a run left out, said to its owner only", () => {
+  it("the owner reads how many records it left out; another member of the space reads nothing of it", async () => {
+    const runId = randomUUID();
+    await q(
+      `insert into automation_runs (id, automation_id, workspace_id, status, started_at, triggered_by)
+       values ($1, $2, $3, 'completed', now(), $4)`,
+      [runId, AUTOMATION, WS, OWNER]
+    );
+    await q(
+      `insert into automation_step_runs (id, run_id, node_id, status, resolved_inputs)
+       values ($1, $2, 'list', 'completed', '{"__notShared": 2}'::jsonb)`,
+      [randomUUID(), runId]
+    );
+    const said =
+      "2 records left out: not everybody in this space can read them.";
+    const page = async (userId: string) =>
+      JSON.stringify(await caller(userId).getRun({ runId }));
+    const list = async (userId: string) =>
+      JSON.stringify(
+        await caller(userId).listRuns({ automationId: AUTOMATION })
+      );
+
+    expect(await page(OWNER)).toContain(said);
+    for (const read of [await page(EDITOR), await list(EDITOR)]) {
+      expect(read).not.toContain("left out");
+      expect(read).not.toContain("__notShared");
+    }
+    // The list carries no step content, for the owner either.
+    expect(await list(OWNER)).not.toContain("left out");
+  });
+});
+
 describe("what a member who is not the owner may still do", () => {
   it("pauses it, through pause and through update, and renames it", async () => {
     await caller(EDITOR).pause({ id: AUTOMATION });
