@@ -133,8 +133,9 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
   }
+  // The exactly-once key (migration 0202): a NULL space is one space in it.
   await h.client!.exec(
-    `create unique index on automation_claims (automation_id, source_record_id, node_type, workspace_id) nulls not distinct`
+    "create unique index automation_claims_uniq on automation_claims (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), namespace, claim_key)"
   );
   registerObjectRoomFloor(
     "entity",
