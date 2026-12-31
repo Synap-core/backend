@@ -178,7 +178,7 @@ export function StepRow({
         radius="lg"
         className="h-auto min-h-12 min-w-0 flex-1 justify-start gap-3 px-2 py-1.5"
         data-share-row={row}
-        {...(href && { as: "a", href })}
+        {...(href ? { as: "a" as const, href } : {})}
         onPress={onPress}
       >
         <RowMark

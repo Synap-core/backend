@@ -1027,10 +1027,9 @@ describe("the document as it is", () => {
     await open();
     await click(named("Share the document as it is"));
     expect(h.asked.at(-1)).toBe(DOC);
-    expect(filled()).toEqual(["Copy link"]);
-    expect(panel().querySelector("[data-share-who]")?.textContent).toContain(
-      "People in Menteo"
-    );
+    // The list every Share opens: nothing filled, each form one step further.
+    expect(panel().querySelector("[data-share-step=home]")).toBeTruthy();
+    expect(filled()).toEqual([]);
     expect(panel().textContent).toContain("Download a copy");
     expect(count()).toBeLessThanOrEqual(15);
     expect(h.sent).toEqual([]);

@@ -1,5 +1,5 @@
 /**
- * The Public copy section's ONE state (`publicSectionView`), and the policy
+ * The public link's ONE state (`publicSectionView`), and the policy
  * edit its Allow button sends (`allowPublicDocumentCopies`).
  *
  * The discriminating rows: a live copy under a policy that now DENIES is
@@ -32,9 +32,6 @@ const base: PublicSectionInput = {
   linkRead: { state: "read", link: null, noAddress: false },
   heldLink: null,
   noAddress: false,
-  confirmingStop: false,
-  pending: null,
-  failure: null,
 };
 const withStatus = (
   data: Partial<
@@ -107,6 +104,13 @@ describe("publicSectionView", () => {
         document: { state: "read", canShare: true, type: "html" },
       })
     ).toEqual({ kind: "notText" });
+    // Nobody can: never blamed on the right of who looks.
+    expect(
+      publicSectionView({
+        ...base,
+        document: { state: "read", canShare: false, type: "html" },
+      })
+    ).toEqual({ kind: "notText" });
   });
 
   it("the status: not asked yet, asking, failed", () => {
@@ -168,7 +172,7 @@ describe("publicSectionView", () => {
     });
   });
 
-  it("live: the held link, the day, public pages off; the confirm replaces it", () => {
+  it("live: the held link, the day, public pages off", () => {
     const view = publicSectionView({
       ...withStatus({ publication: LIVE, publicPagesOn: false }),
       heldLink: "https://admin.x/d/t",
@@ -182,12 +186,6 @@ describe("publicSectionView", () => {
     // The pod did not keep this one: it is here only this once.
     expect(view).toMatchObject({ once: true, linkState: "read" });
     expect((view as { publishedAt: Date }).publishedAt).toBeInstanceOf(Date);
-    expect(
-      publicSectionView({
-        ...withStatus({ publication: LIVE }),
-        confirmingStop: true,
-      })
-    ).toEqual({ kind: "confirmStop", mayPublishAgain: true });
   });
 });
 

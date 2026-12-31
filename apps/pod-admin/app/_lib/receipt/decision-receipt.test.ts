@@ -79,7 +79,7 @@ describe("readApproveAnswer: what the pod answered an approve", () => {
         })
       ).description;
     expect(said("page")).toMatch(/stop sharing the page with them/);
-    // A project share has no stop in the panel (`person-section.tsx`).
+    // A project share has no stop in the panel (`share-steps.tsx`).
     expect(said("project")).toMatch(/no link to copy/);
     expect(said("project")).not.toMatch(/stop sharing/);
     expect(said()).not.toMatch(/link/);

@@ -7,7 +7,6 @@ import {
   templatesOf,
   type PageSettingField,
 } from "../object/content/made-page";
-import { NO_PEOPLE } from "../object/share/page-people-model";
 import { PERSONALIZE_CATALOGS, en } from "./copy";
 import {
   PANEL_START,
@@ -17,7 +16,6 @@ import {
   panelMove,
   panelStart,
   saveProblem as problemOf,
-  whoSees,
   type MadePage,
   type NotSaved,
   type PanelMove,
@@ -244,49 +242,6 @@ describe("the person's own templates", () => {
     const mine = [{ id: "a", name: "A", recipe: defaultRecipe("slides") }];
     expect(myTemplateShown(mine, defaultRecipe("slides"))?.id).toBe("a");
     expect(myTemplateShown(mine, defaultRecipe("page"))).toBeNull();
-  });
-});
-
-describe("who can see it now", () => {
-  const see = (
-    publicCopy: Parameters<typeof whoSees>[0]["publicCopy"],
-    over: Partial<Parameters<typeof whoSees>[0]> = {}
-  ) =>
-    whoSees({
-      inSpace: true,
-      publicCopy,
-      people: NO_PEOPLE,
-      ...over,
-    });
-
-  it("anyone, while a public copy is live, even while Stop is asked", () => {
-    expect(see("live").audience).toBe("anyone");
-    expect(see("confirmStop").audience).toBe("anyone");
-  });
-
-  it("the space, or the person alone; sure only once the pod said so", () => {
-    expect(see("off")).toEqual({
-      audience: "space",
-      sure: true,
-      people: NO_PEOPLE,
-    });
-    expect(see("policyOff", { inSpace: false })).toEqual({
-      audience: "owner",
-      sure: true,
-      people: NO_PEOPLE,
-    });
-    for (const unknown of ["checking", "unread", "notAllowed"] as const) {
-      expect(see(unknown).sure, unknown).toBe(false);
-    }
-    expect(see(null).sure).toBe(false);
-  });
-
-  it("counts the people it was shared with by name; not known is never none", () => {
-    const people = { joined: 2, invited: 1 };
-    expect(see("off", { people })).toMatchObject({ sure: true, people });
-    // Anyone with the link can open it: the names add nothing.
-    expect(see("live", { people }).people).toEqual(NO_PEOPLE);
-    expect(see("off", { people: null }).sure).toBe(false);
   });
 });
 
