@@ -241,6 +241,29 @@ describe("materializeCompositeGraph — a personal connection's rule on a retry 
     expect(out.relationsFailed).toEqual([]);
   });
 
+  it("an edge to a record left out at approval is skipped with its reason, not failed", async () => {
+    const entityCaller = { create: vi.fn(async () => ({ id: "new-ev1" })) };
+    const create = vi.fn(async () => ({ id: "rel" }));
+    // The pinned record is asked at the pin and is read by others by then.
+    const matchRule = rule(["11111111-1111-4111-8111-111111111111"]);
+    const out = await materializeCompositeGraph(
+      ops,
+      entityCaller,
+      { create },
+      undefined,
+      { idempotency: door(), matchRule }
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(out.relationsFailed).toEqual([]);
+    expect(out.opNotes).toContainEqual(
+      expect.objectContaining({
+        opIndex: 2,
+        outcome: "skipped",
+        reason: expect.stringContaining("read by others"),
+      })
+    );
+  });
+
   it("the same graph with every end the owner's alone writes its edge", async () => {
     const entityCaller = { create: vi.fn(async () => ({ id: "new-ev1" })) };
     const create = vi.fn(async () => ({ id: "rel" }));

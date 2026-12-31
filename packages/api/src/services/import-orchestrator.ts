@@ -607,8 +607,23 @@ export const CSV_ROWS_SKIPPED_REASON =
 export type ImportRevealSource =
   "obsidian" | "markdown" | "csv" | "bookmark" | "json" | "connector_sync";
 
+/**
+ * What a pull from a person's own connection stamps on its proposal
+ * (`data.connectionSync`): the approval then applies the connection's rule for
+ * personal records (`services/event-sync/private-landing.ts`). Set by the
+ * pull door only; never keeps a connection syncing.
+ */
+export type ImportConnectionStamp = {
+  connectionId: string;
+  toolId?: string;
+  provider: string;
+  kinds: string[];
+};
+
 export type ImportAnalyzeInput = {
   source: ImportRevealSource;
+  /** A pull from a person's own connection (`connectionSync` stamp). */
+  connectionSync?: ImportConnectionStamp;
   /**
    * `sourceDocumentId`: a rerun's replay of an item that is already stored —
    * its staging reuses that row instead of storing a copy. `workspaceId`: the
@@ -1650,6 +1665,13 @@ export class ImportOrchestrator {
           op.op === "update_entity"
       );
     if (nothingChanged) operations = [];
+    // A personal connection's pull: a record others read is left out at filing
+    // (the approval asks again).
+    if (input.connectionSync && operations && input.previewOnly !== true) {
+      operations = (
+        await holdPersonalMatches(input.connectionSync, userId, operations)
+      ).operations;
+    }
     const ops = operations ?? [];
     const filesNothing = input.previewOnly === true || nothingChanged;
 
@@ -1927,40 +1949,51 @@ export class ImportOrchestrator {
         // agent dedup peek. A human caller has none and stays unattributed.
         ...(actingAgentUserId ? { agentUserId: actingAgentUserId } : {}),
         sessionId: sessionId ?? null,
-        data: buildImportGraphProposalData({
-          ...(intake ? { sourceDocumentIds: intake.sourceDocumentIds } : {}),
-          operations: ops,
-          source: input.source,
-          sourceId: targetId,
-          workspaceId: workspaceId ?? null,
-          projectId: this.ctx.projectId ?? null,
-          inputKey,
-          ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
-          ...(input.idempotencyNamespace
-            ? { idempotencyNamespace: input.idempotencyNamespace }
+        data: {
+          ...buildImportGraphProposalData({
+            ...(intake ? { sourceDocumentIds: intake.sourceDocumentIds } : {}),
+            operations: ops,
+            source: input.source,
+            sourceId: targetId,
+            workspaceId: workspaceId ?? null,
+            projectId: this.ctx.projectId ?? null,
+            inputKey,
+            ...(input.sourceRootId ? { sourceRootId: input.sourceRootId } : {}),
+            ...(input.idempotencyNamespace
+              ? { idempotencyNamespace: input.idempotencyNamespace }
+              : {}),
+            quality,
+            homes,
+            corpusMap: corpusMapSummary,
+            ...(vault.structure ? { vaultStructure: vault.structure } : {}),
+            ...(stats.changedBy
+              ? { changedBy: stats.changedBy as ImportChangedBy }
+              : {}),
+            ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
+            leftOut: {
+              folded: stats.extractedFolded as ImportFoldedRecord[] | undefined,
+              noteRefByFile: noteRefByFile(items, (i) => {
+                const ref = itemRefs[i];
+                return ref && (runFolds?.foldedInto.get(ref) ?? ref);
+              }),
+              documentIdByPath: intake?.sourceDocumentIdByPath,
+            },
+            ...(identities ? { identities } : {}),
+            ...(reimport ? { reimport: reimport.summary } : {}),
+            ...(Object.keys(proposedIdentityResolutionByRef).length > 0
+              ? { proposedIdentityResolutionByRef }
+              : {}),
+          }),
+          ...(input.connectionSync
+            ? {
+                connectionSync: {
+                  ...input.connectionSync,
+                  keepSyncing: false,
+                  kindByRef: {},
+                },
+              }
             : {}),
-          quality,
-          homes,
-          corpusMap: corpusMapSummary,
-          ...(vault.structure ? { vaultStructure: vault.structure } : {}),
-          ...(stats.changedBy
-            ? { changedBy: stats.changedBy as ImportChangedBy }
-            : {}),
-          ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
-          leftOut: {
-            folded: stats.extractedFolded as ImportFoldedRecord[] | undefined,
-            noteRefByFile: noteRefByFile(items, (i) => {
-              const ref = itemRefs[i];
-              return ref && (runFolds?.foldedInto.get(ref) ?? ref);
-            }),
-            documentIdByPath: intake?.sourceDocumentIdByPath,
-          },
-          ...(identities ? { identities } : {}),
-          ...(reimport ? { reimport: reimport.summary } : {}),
-          ...(Object.keys(proposedIdentityResolutionByRef).length > 0
-            ? { proposedIdentityResolutionByRef }
-            : {}),
-        }),
+        },
       });
       proposalId = (created as { id?: string })?.id ?? null;
       // A re-run of a source root while its earlier proposal still waits

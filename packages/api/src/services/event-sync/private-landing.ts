@@ -50,6 +50,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import { isUuid } from "@synap-core/types/property-render";
+import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { chosenSpaceOf } from "./declared-record-kinds.js";
 import { publiclyProjectedAmong } from "../public-projection-reach.js";
@@ -424,6 +425,57 @@ export async function connectionMatchRule(
         { privateMatches: next }
       );
     },
+  };
+}
+
+/**
+ * An import's operations, filed for a personal connection (`connectionSync`
+ * stamp): an op pinned to a record others read is left out, with the edges that
+ * touch its ref; one pinned to a record the owner may not read is no match, so
+ * the pin goes and the item is a new record. The approval asks again.
+ */
+export async function holdPersonalMatches(
+  stamp: { connectionId: string; toolId?: string; kinds?: string[] },
+  proposalPerson: string,
+  operations: CompositeProposalOperation[]
+): Promise<{ operations: CompositeProposalOperation[]; held: number }> {
+  const rule = await connectionMatchRule(stamp, proposalPerson);
+  if (!rule) return { operations, held: 0 };
+  const pinned = operations.flatMap((op) =>
+    op.op === "create_entity" &&
+    op.existingEntityId &&
+    isUuid(op.existingEntityId)
+      ? [op.existingEntityId]
+      : []
+  );
+  if (pinned.length === 0) return { operations, held: 0 };
+  const verdicts = await rule.classifyMany(
+    db,
+    pinned.map((id) => ({ id, kind: undefined }))
+  );
+  const heldRefs = new Set<string>();
+  const next: CompositeProposalOperation[] = [];
+  for (const op of operations) {
+    if (op.op === "create_entity" && op.existingEntityId) {
+      const verdict = verdicts.get(op.existingEntityId) ?? "own";
+      if (verdict === "held") {
+        if (op.ref) heldRefs.add(op.ref);
+        continue;
+      }
+      if (verdict === "none") {
+        next.push({ ...op, existingEntityId: undefined });
+        continue;
+      }
+    }
+    next.push(op);
+  }
+  return {
+    operations: next.filter(
+      (op) =>
+        op.op !== "create_relation" ||
+        !(heldRefs.has(op.sourceRef) || heldRefs.has(op.targetRef))
+    ),
+    held: heldRefs.size,
   };
 }
 
