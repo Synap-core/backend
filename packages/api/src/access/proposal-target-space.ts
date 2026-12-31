@@ -3,8 +3,11 @@
  *
  * A space reads requests about its own things only. So the target's own row
  * says where its request is filed (its space, or none), whatever space the
- * caller names; the caller's space places only what a CREATE makes, and the
- * kinds that have no row of their own here (a capability, a send).
+ * caller names. A person's own skill or kind is in no space; a space's
+ * settings are that space's. The caller's space places only what is new there:
+ * what a CREATE makes, a run of something the whole pod shares, and a request
+ * that is one person's alone by its type (a send), whatever space it names.
+ * Any other kind has no place to read, so it is filed in no space.
  *
  * The caller reads the target when their person does AND their key's grant
  * does. One that is not there and one they may not read get one answer.
@@ -23,11 +26,24 @@ import {
   playbooks,
   projects,
   projectTracks,
+  personalities,
+  personalRequestOwner,
+  profiles,
+  propertyDefs,
+  relationDefs,
   relations,
+  secrets,
+  playbookRuns,
+  skills,
+  tools,
   views,
+  widgetDefinitions,
+  workspaces,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
+import { visibleSkillsWhere } from "../services/skills/visibility.js";
 import { readByAll } from "../utils/read-by-all.js";
+import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { AccessContext } from "./context.js";
 import { grantReadPredicate } from "./grant-read.js";
 import { scopedDb } from "./scoped-db.js";
@@ -49,6 +65,12 @@ const PLACED = {
   artifact: artifacts,
   playbook: playbooks,
   automation: automations,
+  tool: tools,
+  cell: widgetDefinitions,
+  widget: widgetDefinitions,
+  relation_def: relationDefs,
+  playbook_run: playbookRuns,
+  secret: secrets,
 } as const;
 type PlacedKind = keyof typeof PLACED;
 
@@ -74,7 +96,12 @@ const unresolved = (why: string): TargetSpaceVerdict => ({
   code: "PROPOSAL_TARGET_UNRESOLVED",
 });
 
-type Row = { workspaceId: string | null; readable: boolean };
+type Row = {
+  workspaceId: string | null;
+  readable: boolean;
+  /** One person's own, not the pod's. */
+  own?: boolean;
+};
 
 /** Where a thing is kept and whether this person reads it; null: not there. */
 async function placeOf(
@@ -121,6 +148,121 @@ async function placeOf(
   return { workspaceId: row.workspaceId, readable: Boolean(read) };
 }
 
+/** A row that may be one person's own: its person, its space, who reads it. */
+async function skillPlace(id: string, userId: string): Promise<Row | null> {
+  const [row] = await db
+    .select({ workspaceId: skills.workspaceId, scope: skills.scope })
+    .from(skills)
+    .where(eq(skills.id, id))
+    .limit(1);
+  if (!row) return null;
+  const [read] = await db
+    .select({ id: skills.id })
+    .from(skills)
+    .where(
+      and(
+        eq(skills.id, id),
+        visibleSkillsWhere(userId, undefined, {
+          allSpaces: true,
+          includeExpired: true,
+        })
+      )
+    )
+    .limit(1);
+  const own = row.scope === "user";
+  return {
+    workspaceId: own ? null : row.workspaceId,
+    readable: Boolean(read),
+    own,
+  };
+}
+
+async function readsSpace(id: string, userId: string): Promise<boolean> {
+  const [read] = await db
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(and(eq(workspaces.id, id), userVisibleWhere(workspaces.id, userId)))
+    .limit(1);
+  return Boolean(read);
+}
+
+async function kindPlace(id: string, userId: string): Promise<Row | null> {
+  const [row] = await db
+    .select({
+      workspaceId: profiles.workspaceId,
+      scope: profiles.scope,
+      userId: profiles.userId,
+    })
+    .from(profiles)
+    .where(eq(profiles.id, id))
+    .limit(1);
+  if (!row) return null;
+  if (row.scope === "user")
+    return { workspaceId: null, readable: row.userId === userId, own: true };
+  return {
+    workspaceId: row.workspaceId,
+    readable: !row.workspaceId || (await readsSpace(row.workspaceId, userId)),
+  };
+}
+
+/** The configuration kinds the access registry does not read, each its way. */
+const CONFIG: Record<
+  string,
+  (id: string, userId: string) => Promise<Row | null>
+> = {
+  skill: skillPlace,
+  // A saved capability is a skill, or a tool.
+  capability: async (id, userId) =>
+    (await skillPlace(id, userId)) ?? placeOf("tool", id, userId),
+  profile: kindPlace,
+  property_def: async (id, userId) => {
+    const [row] = await db
+      .select({
+        workspaceId: propertyDefs.workspaceId,
+        profileId: propertyDefs.profileId,
+      })
+      .from(propertyDefs)
+      .where(eq(propertyDefs.id, id))
+      .limit(1);
+    if (!row) return null;
+    // A field with no space of its own is where its kind is.
+    if (!row.workspaceId && row.profileId)
+      return kindPlace(row.profileId, userId);
+    return {
+      workspaceId: row.workspaceId,
+      readable: !row.workspaceId || (await readsSpace(row.workspaceId, userId)),
+    };
+  },
+  personality: async (id, userId) => {
+    const [row] = await db
+      .select({
+        scope: personalities.scope,
+        ownerUserId: personalities.ownerUserId,
+      })
+      .from(personalities)
+      .where(eq(personalities.id, id))
+      .limit(1);
+    if (!row) return null;
+    const own = row.scope === "person";
+    return {
+      workspaceId: null,
+      readable: !own || row.ownerUserId === userId,
+      own,
+    };
+  },
+  workspace: async (id, userId) => {
+    const [row] = await db
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.id, id))
+      .limit(1);
+    return row
+      ? { workspaceId: row.id, readable: await readsSpace(id, userId) }
+      : null;
+  },
+};
+CONFIG.workspaces = CONFIG.workspace!;
+
 function payloadOf(data: Record<string, unknown>): Record<string, unknown> {
   const nested = data.data;
   return nested && typeof nested === "object" && !Array.isArray(nested)
@@ -131,6 +273,7 @@ function payloadOf(data: Record<string, unknown>): Record<string, unknown> {
 /** Where to file the request, or why it cannot be filed. */
 export async function proposalTargetSpace(input: {
   targetType: string;
+  proposalType: string;
   targetId: string;
   /** What the request does to its target (`create`, `update`…). */
   action: string;
@@ -144,6 +287,45 @@ export async function proposalTargetSpace(input: {
   const payload = payloadOf(input.data);
   // Only a create names what does not exist yet.
   const makes = input.action === "create";
+
+  // One person's alone by its type: no space reads it, whichever it names.
+  const personal = personalRequestOwner({
+    targetType: input.targetType,
+    proposalType: input.proposalType,
+    data: { actsWithAccountOf: null },
+    workspaceId: input.workspaceId,
+    subjectUserId: input.userId,
+    createdBy: input.userId,
+  });
+  if (personal !== undefined) return named;
+
+  if (Object.hasOwn(CONFIG, input.targetType)) {
+    // A run names its skill; an edit, the thing or its payload's id.
+    const id = [payload.skillId, payload.id].find(
+      (v): v is string => typeof v === "string"
+    );
+    const ids = new Set(
+      [input.targetId, id].filter((v): v is string => v !== undefined)
+    );
+    const spaces = new Set<string | null>();
+    for (const one of ids) {
+      const row = isUuid(one)
+        ? await CONFIG[input.targetType]!(one, input.userId)
+        : null;
+      if (row && !row.readable) return NOT_FOUND;
+      if (!row) {
+        if (makes) continue;
+        return isUuid(one) ? NOT_FOUND : unresolved("targetId is not an id.");
+      }
+      // A run is new work: of a thing the whole pod shares, where it is asked.
+      const sharedRun = input.action === "run" && !row.workspaceId && !row.own;
+      spaces.add(sharedRun ? input.workspaceId : row.workspaceId);
+    }
+    if (spaces.size > 1)
+      return unresolved("it names two things kept in different spaces.");
+    const [space] = spaces;
+    return space === undefined ? named : { ok: true, workspaceId: space };
+  }
 
   let kind: PlacedKind;
   let ids: string[];
@@ -169,7 +351,7 @@ export async function proposalTargetSpace(input: {
         ...(typeof payload.id === "string" ? [payload.id] : []),
       ]),
     ];
-  } else return named;
+  } else return makes ? named : { ok: true, workspaceId: null };
 
   const spaces = new Set<string | null>();
   for (const id of ids) {

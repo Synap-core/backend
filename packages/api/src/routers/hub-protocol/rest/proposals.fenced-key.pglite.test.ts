@@ -688,6 +688,43 @@ describe("a request is filed in the space its target is kept in", () => {
     expect(await proposalCount()).toBe(before);
   });
 
+  it("a person's own skill is theirs, in no space; a space's skill and its settings are that space's", async () => {
+    const [own, brands] = [randomUUID(), randomUUID()];
+    for (const [id, scope, space] of [
+      [own, "user", null],
+      [brands, "workspace", BRAND],
+    ])
+      await q(
+        `insert into skills (id, name, scope, user_id, workspace_id, status, approved, kind, metadata) values ($1,$2,$3,$4,$5,'active',true,'code','{}'::jsonb)`,
+        [id, `skill_${id}`, scope, OWNER, space]
+      );
+    const edit = (targetType: string, targetId: string, proposalType: string) =>
+      post("full", {
+        targetType,
+        targetId,
+        proposalType,
+        workspaceId: CRM,
+        data: { name: "x" },
+      });
+    for (const [targetType, id, proposalType, space] of [
+      ["skill", own, "update", null],
+      ["skill", brands, "update", BRAND],
+      ["workspace", BRAND, "update", BRAND],
+      // A kind with no row to read is in no space.
+      ["webhook", randomUUID(), "update", null],
+    ] as const) {
+      const res = await edit(targetType, id, proposalType);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.workspaceId, `${targetType} ${id}`).toBe(space);
+    }
+    // Running it is about it too; running a pod-wide one is work of the space.
+    const run = (id: string) => post("full", runSkill(id));
+    expect((await run(own)).body.workspaceId).toBeNull();
+    expect((await run(SKILL_POD)).body.workspaceId).toBe(CRM);
+    // A colleague's own skill is as one that is not there.
+    expect((await edit("skill", SKILL_FOREIGN, "update")).status).toBe(404);
+  });
+
   it("only a create may name what is not there, whatever the change carries", async () => {
     const before = await proposalCount();
     for (const [proposalType, data] of [

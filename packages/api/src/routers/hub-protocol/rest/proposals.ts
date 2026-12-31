@@ -1589,6 +1589,7 @@ export function registerProposalsRoutes(app: HubHono): void {
       // names, by a caller who may read it (their person and their key's grant).
       const place = await proposalTargetSpace({
         targetType: body.targetType,
+        proposalType: body.proposalType,
         targetId: body.targetId,
         action: inferProposalAction(body.proposalType),
         data: body.data,
