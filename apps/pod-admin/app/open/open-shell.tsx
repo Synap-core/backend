@@ -60,7 +60,7 @@ export function OpenObject({
   modes,
   nounDoor,
   shareDocumentId,
-  shareMadePage,
+  shareWebPage,
   shareSubject,
   shareDoor,
   ...props
@@ -73,8 +73,8 @@ export function OpenObject({
   nounDoor?: ReactNode;
   /** The document Share's Download section copies; reader only. */
   shareDocumentId?: string | null;
-  /** That document is a page made from another one; reader only. */
-  shareMadePage?: boolean;
+  /** That document is a web page; reader only. */
+  shareWebPage?: boolean;
   /** The view Share can invite a person to read; reader only. */
   shareSubject?: PersonSubject | null;
   /** What takes Share's place in the bar (`OpenReader`); reader only. */
@@ -90,7 +90,7 @@ export function OpenObject({
         modes={modes}
         nounDoor={nounDoor}
         shareDocumentId={shareDocumentId}
-        shareMadePage={shareMadePage}
+        shareWebPage={shareWebPage}
         shareSubject={shareSubject}
         shareDoor={shareDoor}
       >

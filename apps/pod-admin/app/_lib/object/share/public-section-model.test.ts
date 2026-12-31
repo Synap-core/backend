@@ -57,22 +57,22 @@ const LIVE = {
   hasToken: true,
 };
 
-describe("a page made from a document", () => {
-  const madePage = (canShare: boolean, type = "html") =>
+describe("a web page, opened as itself", () => {
+  const webPage = (canShare: boolean, type = "html") =>
     publicSectionView({
       ...base,
-      madePage: true,
+      webPage: true,
       document: { state: "read", canShare, type },
     }).kind;
 
   it("is offered; who may is the pod's answer, not `canShare`", () => {
-    expect(madePage(true)).toBe("off");
+    expect(webPage(true)).toBe("off");
     // `canShare` is also false where the space's policy says no, and that
     // state has its own words and next step.
-    expect(madePage(false)).toBe("off");
+    expect(webPage(false)).toBe("off");
   });
 
-  it("any other stored page is still not", () => {
+  it("as the body of something else it is still not", () => {
     expect(
       publicSectionView({
         ...base,
@@ -121,11 +121,11 @@ describe("publicSectionView", () => {
   });
 
   it("allowed and nothing live: off (Publish)", () => {
-    expect(publicSectionView(base)).toEqual({ kind: "off" });
+    expect(publicSectionView(base)).toEqual({ kind: "off", canTurnOff: false });
     // A drafted (unpublished) row is not live either.
     expect(
       publicSectionView(withStatus({ publication: { ...LIVE, live: false } }))
-    ).toEqual({ kind: "off" });
+    ).toEqual({ kind: "off", canTurnOff: false });
   });
 
   it("a live copy under a policy that now denies: still live, can't be updated", () => {
@@ -140,7 +140,7 @@ describe("publicSectionView", () => {
       publicSectionView(
         withStatus({ availability: "policy_denies", canAllowInSpace: true })
       )
-    ).toEqual({ kind: "policyOff", canAllow: true });
+    ).toEqual({ kind: "policyOff", canAllow: true, askWho: null });
   });
 
   it("refused: never a publication, whatever the answer carries; it says why", () => {
@@ -184,7 +184,7 @@ describe("publicSectionView", () => {
         ...withStatus({ publication: LIVE }),
         confirmingStop: true,
       })
-    ).toEqual({ kind: "confirmStop" });
+    ).toEqual({ kind: "confirmStop", mayPublishAgain: true });
   });
 });
 

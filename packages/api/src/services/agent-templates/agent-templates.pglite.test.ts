@@ -229,6 +229,7 @@ describe("D8 — the catalog installs every official agent template on the pod",
       worker: true,
       tried: true,
       detect: { bins: ["claude"] },
+      installPackage: null,
       wake: claude!.wake,
       practices: { skills: ["synap"] },
       // No starting tool surface named: the pod's default (d812debd).
@@ -647,6 +648,7 @@ describe("0575 — the logo and the way to connect", () => {
         tags: ["x"],
         worker: false,
         mark: null,
+        installPackage: null,
         connect: null,
       },
       {
@@ -657,6 +659,7 @@ describe("0575 — the logo and the way to connect", () => {
         tags: ["coding", "cli"],
         worker: true,
         mark: "claude",
+        installPackage: null,
         connect: CONNECT,
       },
     ]);
