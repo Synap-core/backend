@@ -11,6 +11,9 @@ import {
 export const en = {
   title: "This page is for admins",
   body: "You’re signed in, but only an admin of your company’s Synap can open this page. Ask them if you need something here.",
+  "owner.title": "This page is for the pod’s owner",
+  "owner.body":
+    "Only the person who owns this pod can open this page. Ask them if you need something here.",
   home: "Back to home",
   signOut: "Sign out",
   signOutFailed: "Couldn’t sign you out",
@@ -21,6 +24,9 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   title: "Cette page est réservée aux administrateurs",
   body: "Seul un administrateur du Synap de votre entreprise peut ouvrir cette page. Demandez-lui si vous en avez besoin.",
+  "owner.title": "Cette page est réservée au propriétaire du pod",
+  "owner.body":
+    "Seule la personne à qui appartient ce pod peut ouvrir cette page. Demandez-lui si vous en avez besoin.",
   home: "Retour à l’accueil",
   signOut: "Se déconnecter",
   signOutFailed: "Impossible de vous déconnecter",

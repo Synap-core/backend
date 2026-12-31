@@ -110,7 +110,6 @@ import {
   intentModel,
   intentPatch,
   STEPS_WITH_PAGE,
-  startBandStep,
   startStepHref,
   type CloudState,
   type StartCard,
@@ -205,6 +204,11 @@ describe("the root gate", () => {
     expect(await landing(() => RootPage())).toBe("/start");
   });
 
+  it("once the first question is answered, the steps are on Home, never the next full page", async () => {
+    answer("onboarding.startState", state({ due: true, next: "start:tools" }));
+    expect(await landing(() => RootPage())).toBe("/home?start=setup");
+  });
+
   it("an existing pod with spaces opens Home: no journey row is not enough", async () => {
     // The pod's rule: no journey row AND spaces → not due.
     answer("onboarding.startState", state({ due: false, journey: null }));
@@ -213,7 +217,7 @@ describe("the root gate", () => {
 
   it("a FAILED read opens Home with the failure shown, never /start", async () => {
     fail("onboarding.startState");
-    expect(await landing(() => RootPage())).toBe("/home?start=unavailable");
+    expect(await landing(() => RootPage())).toBe("/home");
   });
 });
 
@@ -250,41 +254,22 @@ describe("every start step resolves to a page that exists", () => {
     const href = startStepHref(step);
     expect(pageExists(new URL(href, "http://x").pathname)).toBe(true);
   });
-
-  it("Home's band reads back the step the href carries", () => {
-    for (const step of START_STEP_IDS) {
-      const param = new URL(startStepHref(step), "http://x").searchParams.get(
-        "start"
-      );
-      // A step with its own page carries no band param, and neither does
-      // `done`: it is the journey's end, Home itself. Every other one does.
-      if (!STEPS_WITH_PAGE.includes(step) && step !== "start:done") {
-        expect(startBandStep(param)).toBe(step);
-      }
-    }
-    expect(startBandStep("nonsense")).toBeNull();
-    expect(startBandStep(null)).toBeNull();
-  });
 });
 
 // ── /start: resume ──────────────────────────────────────────────────────────
 
-describe("/start reopens the step the person is at", () => {
+describe("/start is the first question; past it, Home holds the steps", () => {
   it.each([
-    ["start:tools", "/start/tools"],
-    ["start:projects", "/start/projects"],
-    ["start:apps", "/start/apps"],
-    ["start:ai", "/start/ai"],
-    ["start:access", "/start/access"],
-    // An open journey whose next step is `done` is finished for the person:
-    // Home, never a band saying setup is not in the console.
+    ["start:tools", "/home?start=setup"],
+    ["start:projects", "/home?start=setup"],
+    ["start:ai", "/home?start=setup"],
+    ["start:access", "/home?start=setup"],
     ["start:done", "/home"],
   ] as const)("next %s → %s", async (next, href) => {
     answer("onboarding.startState", state({ next, starts: undefined }));
     expect(
       await landing(() => StartPage({ searchParams: Promise.resolve({}) }))
     ).toBe(href);
-    expect(startStepHref(next)).toBe(href);
   });
 
   it("a finished journey goes Home", async () => {
@@ -298,7 +283,7 @@ describe("/start reopens the step the person is at", () => {
     fail("onboarding.startState");
     expect(
       await landing(() => StartPage({ searchParams: Promise.resolve({}) }))
-    ).toBe("/home?start=unavailable");
+    ).toBe("/home");
   });
 
   it("Back (?step=intent) reopens S1 with the recorded start selected", async () => {
@@ -474,9 +459,7 @@ describe("/start/defaults opens only on a real answer", () => {
     answer("onboarding.startState", state({ next: null, due: false }));
     expect(await landing(() => StartDefaultsPage())).toBe("/home");
     fail("onboarding.startState");
-    expect(await landing(() => StartDefaultsPage())).toBe(
-      "/home?start=unavailable"
-    );
+    expect(await landing(() => StartDefaultsPage())).toBe("/home");
   });
 });
 
@@ -497,9 +480,7 @@ describe("/start/access opens only on a real answer", () => {
     answer("onboarding.startState", state({ next: null, due: false }));
     expect(await landing(() => StartAccessPage())).toBe("(rendered)");
     fail("onboarding.startState");
-    expect(await landing(() => StartAccessPage())).toBe(
-      "/home?start=unavailable"
-    );
+    expect(await landing(() => StartAccessPage())).toBe("/home");
   });
 });
 
@@ -515,16 +496,16 @@ describe("the defaults page left the trail but still resolves", () => {
 // ── /start/tools, /start/projects, /start/apps ──────────────────────────────
 
 const ONE_FLOW_PAGES = [
-  ["tools", "start:tools", StartToolsPage, "Step 2 of 6", "data-tools"],
+  ["tools", "start:tools", StartToolsPage, "Step 2 of 5", "data-tools"],
   [
     "projects",
     "start:projects",
     StartProjectsPage,
-    "Step 3 of 6",
+    "Step 3 of 5",
     "data-projects",
   ],
-  ["apps", "start:apps", StartAppsPage, "Step 4 of 6", "data-apps"],
-  ["ai", "start:ai", StartAiPage, "Step 5 of 6", "data-ai"],
+  ["apps", "start:apps", StartAppsPage, "Step 5 of 5", "data-apps"],
+  ["ai", "start:ai", StartAiPage, "Step 4 of 5", "data-ai"],
 ] as const;
 
 describe.each(ONE_FLOW_PAGES)(
@@ -548,7 +529,7 @@ describe.each(ONE_FLOW_PAGES)(
       answer("onboarding.startState", state({ next: null, due: false }));
       expect(await landing(() => Page())).toBe("/home");
       fail("onboarding.startState");
-      expect(await landing(() => Page())).toBe("/home?start=unavailable");
+      expect(await landing(() => Page())).toBe("/home");
     });
   }
 );

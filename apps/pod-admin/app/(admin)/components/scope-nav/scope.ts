@@ -4,8 +4,7 @@
  *
  * A space's app IS `/workspaces/<id>` and a project's IS `/projects/<id>`:
  * on those pages the side nav is the scope's own (`spaceNav`). A row that
- * opens a console page inside the scope (Data, Display,
- * Engine, and the
+ * opens a console page inside the scope (Data, Interfaces, Engine, and the
  * lists their panels open) carries `?scope=workspace:<id>`, so the sidebar
  * stays the space's there too, and the page reads the same parameter as
  * its filter (decision 573c6a88: Data and Engine filtered to the scope);
@@ -131,7 +130,7 @@ export function sectionOfPath(pathname: string): SpaceNavSection | null {
 }
 
 /**
- * A section's page inside a scope. Data, Engine and Display read the scope
+ * A section's page inside a scope. Data, Engine and Interfaces read the scope
  * itself (`?scope=`; Views and Building blocks through `display-where.ts`,
  * for a space and a project alike). A space also sets their Space chip
  * (`?space=`), so a link written before the scope was read lands filtered
@@ -141,8 +140,9 @@ export function sectionHref(
   scope: SpaceNavScope,
   section: SpaceNavSection
 ): string {
-  if (section === "display") {
-    // Display opens its first page, Views (it has no page of its own).
+  if (section === "interfaces") {
+    // Inside a scope it opens on Views, filtered to it: the section's own
+    // page is the whole pod's.
     return withScope("/views", scope, spaceParam(scope));
   }
   return withScope(`/${section}`, scope);
@@ -181,7 +181,7 @@ export function scopedSectionView(
   view: NavSectionView
 ): NavSectionView {
   const section = view.section.id as SpaceNavSection;
-  // The section's own page (Data, Engine, Display's Views) reads the
+  // The section's own page (Data, Engine, Interfaces' Views) reads the
   // scope itself; a viewer sent to a page of the list instead goes there.
   const ownPage = view.href === view.section.href;
   const landing = view.pages.find((p) => p.href === view.href);

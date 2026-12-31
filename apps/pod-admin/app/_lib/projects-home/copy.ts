@@ -1,10 +1,8 @@
 /**
- * The words of the projects Home (a pod admin's Home, decision 22027855), as
+ * The words of Home (decision 22027855; every role's since 29 Dec 2026), as
  * catalogs (`@synap-core/types/i18n`): English is the source and the type.
- * An admin's words (agents, sessions), so this catalog is not one a member
- * reads (`lib/member-console-catalogs.ts`); a member keeps the member Home
- * and its own catalog (`(admin)/home/_lib/copy.ts`). DRAFT French ("vous"),
- * awaiting the founder's review.
+ * A member reads it, so `lib/member-console-catalogs.ts` scans it. DRAFT
+ * French ("vous"), awaiting the founder's review.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
@@ -14,6 +12,43 @@ export const en = {
   "pill.placeholder": "Find anything, start work or keep a note",
   "pill.label": "Find, start work or keep a note",
   "pill.send.search": "Open search",
+  "setup.title": "Get set up",
+  "setup.progress": "{n} of {of}",
+  "setup.done": "Done",
+  "setup.later": "Later",
+  "setup.setAside": "Set aside for later",
+  "setup.finished": "You are set up. This card does not come back.",
+  "setup.finished.here": "You are set up.",
+  "setup.finishedLater": "You can finish the rest from Settings",
+  "description.first.owner": "Your pod is ready. A few steps, in any order.",
+  "description.first.member":
+    "Welcome. Do these when you like: the rest already works.",
+  "setup.close": "Close",
+  "setup.failed": "Couldn’t check what is left to set up.",
+  "setup.stepFailed": "Couldn’t check this step.",
+  "setup.retry": "Try again",
+  "setup.saveFailed": "Couldn’t save that. Try again.",
+  "setup.intent.title": "Say what this pod is for",
+  "setup.intent.line": "One question, so Synap prepares the right space",
+  "setup.intent.action": "Answer",
+  "setup.tools.title": "Give your agents tools",
+  "setup.tools.line": "Drive, calendar, payments: what they may use",
+  "setup.tools.action": "Choose tools",
+  "setup.projects.title": "Start from a ready-made space",
+  "setup.projects.line": "Ready to use, yours to change",
+  "setup.projects.action": "See spaces",
+  "setup.accounts.title": "Connect your accounts",
+  "setup.accounts.line": "So agents can work with your mail and calendar",
+  "setup.accounts.action": "Connect",
+  "setup.apps.title": "See the apps your admin trusts",
+  "setup.apps.line": "The ones you can open now",
+  "setup.apps.action": "See them",
+  "setup.ai.title": "Connect your AI",
+  "setup.ai.line": "Claude, ChatGPT or Codex works here with your permission",
+  "setup.ai.action": "Connect",
+  "setup.access.title": "Keep your access",
+  "setup.access.line": "A second way in, if you lose this device",
+  "setup.access.action": "Add one",
   "projects.title": "Projects",
   "projects.showAll":
     "{n, plural, one {Show the project} other {Show all # projects}}",
@@ -38,6 +73,7 @@ export const en = {
   "needs.failed": "Couldn’t load what needs you.",
   "needs.where": "{where} · asked by {who}",
   "agents.title": "Agents at work",
+  "agents.title.member": "Your agents",
   "agents.live": "{n} live",
   "agents.showAll":
     "{n, plural, one {Show the agent} other {Show all # agents}}",
@@ -46,6 +82,7 @@ export const en = {
     "No agent is connected yet. Connect the AI you already use and give it a duty; its work shows here.",
   "agents.none.door": "Connect an agent",
   "agents.noDuty": "No duty yet",
+  "agents.synapAi": "Synap AI",
   "agents.on": "on {name}",
   "agents.lastSeenOn": "last seen on {name}",
   "agents.doing": "Working on: {label}",
@@ -64,6 +101,47 @@ export const fr: Catalog<typeof en> = {
   "pill.placeholder": "Trouver, démarrer un travail ou garder une note",
   "pill.label": "Trouver, démarrer un travail ou garder une note",
   "pill.send.search": "Ouvrir la recherche",
+  "setup.title": "Pour bien démarrer",
+  "setup.progress": "{n} sur {of}",
+  "setup.done": "Fait",
+  "setup.later": "Plus tard",
+  "setup.setAside": "Remis à plus tard",
+  "setup.finished": "Tout est prêt. Cette carte ne reviendra pas.",
+  "setup.finished.here": "Tout est prêt.",
+  "setup.finishedLater": "Vous pourrez terminer le reste depuis les Réglages",
+  "description.first.owner":
+    "Votre pod est prêt. Quelques étapes, dans l’ordre que vous voulez.",
+  "description.first.member":
+    "Bienvenue. Faites-les quand vous voulez : le reste fonctionne déjà.",
+  "setup.close": "Fermer",
+  "setup.failed": "Impossible de vérifier ce qu’il reste à configurer.",
+  "setup.stepFailed": "Impossible de vérifier cette étape.",
+  "setup.retry": "Réessayer",
+  "setup.saveFailed": "Impossible d’enregistrer. Réessayez.",
+  "setup.intent.title": "Dire à quoi sert ce pod",
+  "setup.intent.line": "Une question, pour que Synap prépare le bon espace",
+  "setup.intent.action": "Répondre",
+  "setup.tools.title": "Donner des outils à vos agents",
+  "setup.tools.line": "Drive, agenda, paiements : ce qu’ils peuvent utiliser",
+  "setup.tools.action": "Choisir des outils",
+  "setup.projects.title": "Partir d’un espace prêt à l’emploi",
+  "setup.projects.line": "Prêt à l’emploi, à adapter comme vous voulez",
+  "setup.projects.action": "Voir les espaces",
+  "setup.accounts.title": "Connecter vos comptes",
+  "setup.accounts.line":
+    "Pour que les agents travaillent avec vos mails et votre agenda",
+  "setup.accounts.action": "Connecter",
+  "setup.apps.title":
+    "Voir les applications de confiance de votre administrateur",
+  "setup.apps.line": "Celles que vous pouvez ouvrir maintenant",
+  "setup.apps.action": "Les voir",
+  "setup.ai.title": "Connecter votre IA",
+  "setup.ai.line":
+    "Claude, ChatGPT ou Codex travaille ici avec votre permission",
+  "setup.ai.action": "Connecter",
+  "setup.access.title": "Garder votre accès",
+  "setup.access.line": "Un second moyen d’entrer, si vous perdez cet appareil",
+  "setup.access.action": "En ajouter un",
   "projects.title": "Projets",
   "projects.showAll":
     "{n, plural, one {Afficher le projet} other {Afficher les # projets}}",
@@ -89,6 +167,7 @@ export const fr: Catalog<typeof en> = {
   "needs.failed": "Impossible de charger ce qui vous attend.",
   "needs.where": "{where} · demandé par {who}",
   "agents.title": "Agents au travail",
+  "agents.title.member": "Vos agents",
   "agents.live": "{n} en ligne",
   "agents.showAll":
     "{n, plural, one {Afficher l’agent} other {Afficher les # agents}}",
@@ -97,6 +176,7 @@ export const fr: Catalog<typeof en> = {
     "Aucun agent n’est encore connecté. Connectez l’IA que vous utilisez déjà et donnez-lui une mission ; son travail s’affiche ici.",
   "agents.none.door": "Connecter un agent",
   "agents.noDuty": "Pas encore de mission",
+  "agents.synapAi": "Synap AI",
   "agents.on": "sur {name}",
   "agents.lastSeenOn": "vu pour la dernière fois sur {name}",
   "agents.doing": "Travaille sur : {label}",

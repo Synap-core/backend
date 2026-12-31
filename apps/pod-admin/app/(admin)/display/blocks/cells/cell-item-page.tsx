@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Display › Cells › one cell, as its own full page (founder, 7 Dec 2026):
+ * Building blocks › Cells › one cell, as its own full page (founder, 7 Dec 2026):
  * `/building-blocks/cells/<key>`, the key encoded (`consoleItemHref`).
  */
 import { useParams } from "next/navigation";

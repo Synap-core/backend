@@ -44,7 +44,6 @@ import { formatRelative } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import { useReauthOnUnauthorized } from "../../../_lib/object/use-reauth";
-import { navWord } from "../../components/copy";
 import { PageHeader, PageShell } from "../../components/page-header";
 import { FilterChip, FilterRow } from "../../components/filter-chip";
 import type {
@@ -82,6 +81,7 @@ import {
   type Whose,
 } from "./source-list-model";
 import { serviceKeyOfConnection } from "./service-page-model";
+import { useSettingsTitle } from "../../components/use-settings-title";
 
 /** The Add a source step flow. */
 export const ADD_A_SOURCE_HREF = "/sources/add";
@@ -98,6 +98,7 @@ const STATE_MARK: Record<
 };
 
 export function SourcesList({ footer }: { footer?: ReactNode }) {
+  const settingsTitle = useSettingsTitle("sources");
   const t = useT(SOURCE_LIST_CATALOGS);
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
@@ -219,7 +220,7 @@ export function SourcesList({ footer }: { footer?: ReactNode }) {
   return (
     <PageShell>
       <PageHeader
-        title={navWord("sources")}
+        title={settingsTitle}
         description={
           ready && cards.length > 0 ? (
             <span data-sources-summary="">

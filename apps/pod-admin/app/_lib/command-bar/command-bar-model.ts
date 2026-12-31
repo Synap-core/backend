@@ -20,11 +20,11 @@ export function commandBarEnabled(
 }
 
 /**
- * The role the bar offers: the one a shell reported (the console's, after a
- * member preview; an `/open` page's own probe), else the proxy's
- * (`x-pod-console-role`). On a page where the proxy did not ask (`/open` is
- * self-service), its header is absent and `parseConsoleRole` already read it
- * as `member`: a missing answer never offers an admin door.
+ * The role the bar offers: the one a shell reported (the page the reader is
+ * on), else the proxy's when the app loaded (`x-pod-console-role`). On a page
+ * where the proxy did not ask (a self-service one), its header is absent and
+ * `parseConsoleRole` already read it as `member`: a missing answer never
+ * offers an admin door.
  */
 export function commandBarRole(
   fallback: ConsoleRole,

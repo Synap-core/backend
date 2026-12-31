@@ -57,6 +57,7 @@ export const en = {
   "pages.list.empty":
     "No pages yet. A page is a slide deck, a report or any web page. Ask your AI to build one.",
   "pages.row.untitled": "Untitled page",
+  "pages.showAll": "Show all pages",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -104,6 +105,7 @@ export const fr: Catalog<typeof en> = {
   "pages.list.empty":
     "Aucune page pour l’instant. Une page est une présentation, un rapport ou toute page web. Demandez à votre IA d’en construire une.",
   "pages.row.untitled": "Page sans titre",
+  "pages.showAll": "Afficher toutes les pages",
 };
 
 export const CATALOGS = { en, fr };

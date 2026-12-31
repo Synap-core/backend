@@ -23,7 +23,11 @@ const UNDRAWN: AttentionItem = {
 };
 
 vi.mock("../renderers/_lib/use-renderers-attention", () => ({
-  useRenderersAttention: () => [HELD],
+  useRenderersAttention: (enabled: boolean) => (enabled ? [HELD] : []),
+}));
+const h = vi.hoisted(() => ({ role: "admin" }));
+vi.mock("../../components/side-nav-role", () => ({
+  useConsoleRole: () => h.role,
 }));
 // A views source, were one wired in, would answer with the banner's item.
 vi.mock("../views/_lib/use-views-attention", () => ({
@@ -36,5 +40,11 @@ import { useDisplayAttention } from "./use-display-attention";
 describe("useDisplayAttention", () => {
   it("lists the renderers' items and never a views item", () => {
     expect(useDisplayAttention()).toEqual([HELD]);
+  });
+
+  it("has nothing for a member, who can act on none", () => {
+    h.role = "member";
+    expect(useDisplayAttention()).toEqual([]);
+    h.role = "admin";
   });
 });

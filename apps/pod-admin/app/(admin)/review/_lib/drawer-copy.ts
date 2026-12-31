@@ -149,8 +149,8 @@ export const fr: Catalog<typeof en> = {
   "app.loading": "Lecture de la demande…",
   "app.unreadable":
     "Cette demande n’a pas pu être ouverte. Elle a peut-être expiré ou déjà été décidée.",
-  "app.who": "Une app nommée {mark}.",
-  "app.whoBy": "Une app nommée {mark}, publiée par {publisher}.",
+  "app.who": "Une application nommée {mark}.",
+  "app.whoBy": "Une application nommée {mark}, publiée par {publisher}.",
   "app.what":
     "Appeler l’API de votre entreprise depuis {mark} dans un navigateur. Aucun accès aux données ni adhésion : les personnes doivent toujours être membres.",
   "app.when": "En attente ; la demande expire {expiry}.",
@@ -158,12 +158,12 @@ export const fr: Catalog<typeof en> = {
     "Un site ne peut appeler votre entreprise depuis un navigateur qu’après qu’un propriétaire a autorisé son adresse exacte.",
   "app.alreadyAllowed": "Déjà autorisée",
   "app.alreadyAllowedBody":
-    "Cette origine est déjà sur la liste autorisée de cette app ; le demandeur n’a qu’à choisir Vérifier la connexion.",
+    "Cette origine est déjà sur la liste autorisée de cette application ; le demandeur n’a qu’à choisir Vérifier la connexion.",
   "app.approve": "Autoriser cette origine",
   "app.allowed": "Origine autorisée",
   "app.rejected": "Demande rejetée",
   "app.requestId": "Identifiant de la demande",
-  "app.appId": "Identifiant de l’app",
+  "app.appId": "Identifiant de l’application",
 };
 
 export const DRAWER_CATALOGS = { en, fr } as const;

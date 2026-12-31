@@ -26,7 +26,7 @@ import {
   type DialQuery,
   type DialSave,
   type DialState,
-} from "../../../(admin)/settings/review/_lib/pod-defaults-model";
+} from "../../../(admin)/settings/pod/_lib/pod-defaults-model";
 import type { QueryLike } from "../../../proposal/[id]/proposal-session-model";
 
 export type { QueryLike };

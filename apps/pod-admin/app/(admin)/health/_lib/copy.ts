@@ -312,10 +312,10 @@ export const fr: Catalog<typeof en> = {
   "sections.label": "Travail et réactions",
   "sections.frame": "Sections de santé du pod",
   "sections.noBundle":
-    "Ce pod n’a pas encore d’affichages : ses marques de santé ne peuvent pas être dessinées.",
+    "Ce pod n’a pas encore de moteurs de rendu : ses marques de santé ne peuvent pas être dessinées.",
   "sections.noCell":
-    "Les affichages de ce pod ne dessinent pas encore la santé. Ils se mettent à jour d’eux-mêmes.",
-  "sections.renderers": "Ouvrir les affichages",
+    "Les moteurs de rendu de ce pod ne dessinent pas encore la santé. Ils se mettent à jour d’eux-mêmes.",
+  "sections.renderers": "Ouvrir les moteurs de rendu",
 
   "machine.title": "Machine",
   "machine.details.show": "Mesures et ce qui libère de la place",
