@@ -91,13 +91,29 @@ vi.mock("../../middleware/app-session.js", async (importOriginal) => ({
 vi.mock("../file-upload-presign.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   parsePresignedUploadKey: () => null,
-  storeDocumentFromPresignedUpload: async (p: { uploadToken: string }) => ({
-    ok: true,
-    workspaceId: p.uploadToken,
-    mimeType: "text/plain",
-    filename: "notes.txt",
-    stored: { documentId: randomUUID(), storageKey: "k", size: 1 },
-  }),
+  storeDocumentFromPresignedUpload: async (p: {
+    userId: string;
+    uploadToken: string;
+  }) => {
+    const id = randomUUID();
+    await h.client!.query(
+      `insert into documents (id, user_id, workspace_id, title, type, storage_key) values ($1,$2,$3,'notes.txt','text',$1::text)`,
+      [id, p.userId, p.uploadToken]
+    );
+    return {
+      ok: true,
+      workspaceId: p.uploadToken,
+      mimeType: "text/plain",
+      filename: "notes.txt",
+      stored: {
+        document: { id, storageKey: id },
+        documentId: id,
+        storageKey: id,
+        storageUrl: "u",
+        size: 1,
+      },
+    };
+  },
 }));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
