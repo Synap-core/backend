@@ -206,6 +206,57 @@ describe("getThreadContext reads recent and linked items as the CALLER (F6)", ()
   });
 });
 
+describe("getThreadContext reads the messages as the CALLER", () => {
+  it("in a shared room of a space, its people get the history, whoever made the room", async () => {
+    const space = randomUUID();
+    const room = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'shared', $2, '{}'::jsonb)`,
+      [space, B]
+    );
+    for (const [user, role] of [
+      [B, "owner"],
+      [A, "editor"],
+    ]) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
+        [randomUUID(), space, user, role]
+      );
+    }
+    // A made the room; B is in the space.
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type) values ($1, $2, $3, 'group')`,
+      [room, A, space]
+    );
+    await q(
+      `insert into messages (id, channel_id, role, author_type, user_id, content, timestamp, ephemeral, hash, previous_hash)
+       values ($1, $2, 'user', 'human', $3, 'the plan', now(), false, 'h', '')`,
+      [randomUUID(), room, A]
+    );
+    const history = async (user: string) =>
+      contextRouter
+        .createCaller(
+          (await createHubProtocolCallerContext(user, [
+            "hub-protocol.read",
+          ])) as never
+        )
+        .getThreadContext({ threadId: room })
+        .then(
+          (r) => r.messages.map((m) => m.content),
+          (err: { code?: string }) => err.code
+        );
+    expect(await history(A)).toEqual(["the plan"]);
+    expect(await history(B)).toEqual(["the plan"]);
+    // A leaves the space.
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [space, A]
+    );
+    expect(await history(B)).toEqual(["the plan"]);
+    expect(await history(A)).toBe("NOT_FOUND");
+  });
+});
+
 describe("getThreadContext does not chain its reads (every AI turn waits for it)", () => {
   it("reads the recent entities while the messages are still being read, and no session", async () => {
     const real = h.client!.query.bind(h.client);
