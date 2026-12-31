@@ -317,9 +317,8 @@ import {
   NOT_YOUR_ACCOUNT_MESSAGE,
   callerOwnsMessagingAccount,
   filterUnipileAccountList,
-  isUnipileBaseUrl,
   ownedMessagingAccountIds,
-  unipileAccountOfPath,
+  unipileCallVerdict,
 } from "./messaging-account-scope.js";
 import { oweWithNoWrite } from "../utils/nudge-fact.js";
 import { encodeFormBody } from "./form-encode.js";
@@ -1398,6 +1397,20 @@ export async function sendExternalMessage(
       success: false,
       error: "Nothing to send to: name the person's channel or a thread.",
       errorClass: "validation",
+    };
+  }
+  // The account is the caller's own, whichever door named it: a send by
+  // thread alone has no channel to scope it, so it is checked here.
+  if (
+    accountId &&
+    connector.requiresAccount() &&
+    !(await callerOwnsMessagingAccount(userId, accountId))
+  ) {
+    return {
+      success: false,
+      error: NOT_YOUR_ACCOUNT_MESSAGE,
+      errorClass: "permission",
+      providerRef: provider,
     };
   }
   // A LinkedIn account counts this message against its day (and pauses on
@@ -2860,18 +2873,28 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
 
   // Account ownership: a call that acts on a messaging-provider account is
   // checked against the caller's own accounts before anything is resolved or
-  // sent. The key is one for the pod; the account is the person's.
-  const accountScope = isUnipileBaseUrl(toolConfig.baseUrl)
-    ? unipileAccountOfPath(method, path)
-    : undefined;
-  if (accountScope?.kind === "refuse") {
+  // sent. It is decided on the URL the request really goes to (composed from
+  // the tool's host and the path), not on how the tool was configured. A
+  // URL that cannot be composed is refused further down as before.
+  const guardTarget = composeVaultUrl(
+    typeof toolConfig.baseUrl === "string" ? toolConfig.baseUrl : undefined,
+    path
+  );
+  const accountVerdict = guardTarget.ok
+    ? await unipileCallVerdict({
+        userId,
+        method,
+        url: guardTarget.url,
+        body,
+      })
+    : ({ applies: false } as const);
+  if (accountVerdict.applies && !accountVerdict.allowed) {
     return notYourAccountResult();
   }
-  if (accountScope?.kind === "account") {
-    if (!(await callerOwnsMessagingAccount(userId, accountScope.accountId))) {
-      return notYourAccountResult();
-    }
-  }
+  const accountScope =
+    accountVerdict.applies && accountVerdict.allowed
+      ? accountVerdict.scope
+      : undefined;
 
   // Look up the secret row FIRST: its owner and pod-wide flag drive the vault
   // policy below, and a provider-integration row is refused.

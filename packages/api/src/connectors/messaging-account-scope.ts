@@ -10,8 +10,6 @@
 import { db, and, eq } from "@synap/database";
 import { messagingAccounts } from "@synap/database/schema";
 
-import { UNIPILE_V2_BASE_URL } from "./unipile-connection.js";
-
 /** The one predicate: `userId` holds a messaging account with this provider id. */
 export async function callerOwnsMessagingAccount(
   userId: string,
@@ -30,10 +28,14 @@ export async function callerOwnsMessagingAccount(
 export const NOT_YOUR_ACCOUNT_MESSAGE =
   "That account is not one of yours, so nothing was sent.";
 
-/** Is this vault tool's fixed host the Unipile v2 API? */
-export function isUnipileBaseUrl(baseUrl: unknown): boolean {
-  if (typeof baseUrl !== "string") return false;
-  return baseUrl.replace(/\/+$/, "") === UNIPILE_V2_BASE_URL;
+/**
+ * Is this the messaging provider's host? Decided on the URL a request really
+ * goes to (never on the configured string): any host equal to, or under,
+ * `unipile.com`, whatever its case or trailing dot.
+ */
+export function isUnipileHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/\.+$/, "");
+  return h === "unipile.com" || h.endsWith(".unipile.com");
 }
 
 export type UnipileAccountScope =
@@ -62,6 +64,24 @@ export function unipileAccountOfPath(
   const rel = path.replace(/^https?:\/\/[^/]+/i, "");
   const pathOnly = rel.split(/[?#]/, 1)[0] ?? "";
   const raw = pathOnly.split("/").filter((s) => s.length > 0);
+  return unipileAccountOfSegments(method, withoutVersion(raw));
+}
+
+/** Drop a leading version segment (`v2`, `api/v1`): the account follows it. */
+function withoutVersion(raw: string[]): string[] {
+  let rest = raw;
+  if (rest[0]?.toLowerCase() === "api" && /^v\d+$/i.test(rest[1] ?? "")) {
+    rest = rest.slice(2);
+  } else if (/^v\d+$/i.test(rest[0] ?? "")) {
+    rest = rest.slice(1);
+  }
+  return rest;
+}
+
+function unipileAccountOfSegments(
+  method: string,
+  raw: string[]
+): UnipileAccountScope {
   const segments: string[] = [];
   for (const s of raw) {
     let decoded: string;
@@ -131,4 +151,90 @@ export function filterUnipileAccountList(
   // on the pages already read only if the provider says there are no more, so
   // the cursor is kept: the next page is filtered the same way.
   return { ok: true, body: next };
+}
+
+const ACCOUNT_KEYS = new Set(["account_id", "accountId", "accounts"]);
+
+function collectNamedAccounts(value: unknown, out: string[], depth = 0): void {
+  if (depth > 6 || value === null || typeof value !== "object") return;
+  if (Array.isArray(value)) {
+    for (const v of value) collectNamedAccounts(v, out, depth + 1);
+    return;
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (ACCOUNT_KEYS.has(k)) {
+      const items = Array.isArray(v) ? v : [v];
+      for (const item of items) {
+        if (typeof item === "string" || typeof item === "number") {
+          for (const part of String(item).split(",")) {
+            if (part.trim()) out.push(part.trim());
+          }
+        }
+      }
+    } else {
+      collectNamedAccounts(v, out, depth + 1);
+    }
+  }
+}
+
+/** Every account the query string or the body names (`account_id`, `accountId`, `accounts`). */
+export function accountsNamedOutsidePath(url: URL, body: unknown): string[] {
+  const out: string[] = [];
+  for (const key of ACCOUNT_KEYS) {
+    for (const v of url.searchParams.getAll(key)) {
+      for (const part of v.split(",")) if (part.trim()) out.push(part.trim());
+    }
+  }
+  let parsed = body;
+  if (typeof body === "string") {
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      parsed = undefined;
+    }
+  }
+  collectNamedAccounts(parsed, out);
+  return out;
+}
+
+export type UnipileCallVerdict =
+  /** Not a call to the messaging provider: nothing to check. */
+  | { applies: false }
+  | { applies: true; allowed: false }
+  | { applies: true; allowed: true; scope: UnipileAccountScope };
+
+/**
+ * Decide a vault call on the URL it will really be sent to (the composed one,
+ * after the host and path were put together), before anything is resolved or
+ * sent: the provider's host, the account its path names (after any version
+ * segment), and any account the query or body names too. All of them must be
+ * the caller's own, and the same one the path names.
+ */
+export async function unipileCallVerdict(args: {
+  userId: string;
+  method: string;
+  url: URL;
+  body: unknown;
+}): Promise<UnipileCallVerdict> {
+  const { userId, method, url, body } = args;
+  if (!isUnipileHost(url.hostname)) return { applies: false };
+  const refused: UnipileCallVerdict = { applies: true, allowed: false };
+  const scope = unipileAccountOfSegments(
+    method,
+    withoutVersion(url.pathname.split("/").filter((s) => s.length > 0))
+  );
+  if (scope.kind === "refuse") return refused;
+  if (scope.kind === "account") {
+    if (!(await callerOwnsMessagingAccount(userId, scope.accountId))) {
+      return refused;
+    }
+  }
+  for (const named of accountsNamedOutsidePath(url, body)) {
+    if (scope.kind === "account") {
+      if (named !== scope.accountId) return refused;
+    } else if (!(await callerOwnsMessagingAccount(userId, named))) {
+      return refused;
+    }
+  }
+  return { applies: true, allowed: true, scope };
 }

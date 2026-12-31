@@ -91,9 +91,15 @@ const TOOL = {
   },
 } as never;
 
-function call(userId: string, method: string, path: string, body?: unknown) {
+function call(
+  userId: string,
+  method: string,
+  path: string,
+  body?: unknown,
+  tool: unknown = TOOL
+) {
   return vaultHandler({
-    tool: TOOL,
+    tool: tool as never,
     input: {
       userId,
       provider: `vault://${SECRET}`,
@@ -205,5 +211,138 @@ describe("an action on a messaging account", () => {
       total_count: 1,
       next_cursor: null,
     });
+  });
+});
+
+describe("the check is made on the URL the request goes to", () => {
+  const key = { in: "header", name: "X-API-KEY", prefix: "" };
+  const noBase = {
+    id: "tool-unipile-nobase",
+    name: "unipile_nobase",
+    config: { auth: key },
+  };
+  const upperHost = {
+    ...TOOL,
+    id: "tool-upper",
+    config: { baseUrl: "HTTPS://API.UNIPILE.COM/v2", auth: key },
+  };
+  const versionInPath = {
+    ...TOOL,
+    id: "tool-versionless",
+    config: { baseUrl: "https://api.unipile.com", auth: key },
+  };
+  const otherHost = {
+    ...TOOL,
+    id: "tool-otherhost",
+    config: { baseUrl: "https://api9.unipile.com:13443/api/v1", auth: key },
+  };
+  const send = (account: string) => `/${account}/chats/t1/messages/send`;
+
+  it("refuses another account when the tool has no baseUrl and the path is absolute", async () => {
+    const res = await call(
+      USER_B,
+      "POST",
+      `https://api.unipile.com/v2${send(ACCOUNT_A)}`,
+      { text: "hi" },
+      noBase
+    );
+    expect(res.success).toBe(false);
+    expect(res.error).toBe(NOT_YOUR_ACCOUNT_MESSAGE);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses another account when the host is written in capitals", async () => {
+    const res = await call(USER_B, "POST", send(ACCOUNT_A), {}, upperHost);
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses another account when the version sits in the path", async () => {
+    const res = await call(
+      USER_B,
+      "POST",
+      `/v2${send(ACCOUNT_A)}`,
+      {},
+      versionInPath
+    );
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses another account on a different unipile.com host", async () => {
+    const res = await call(
+      USER_B,
+      "GET",
+      `/accounts/${ACCOUNT_A}`,
+      undefined,
+      otherHost
+    );
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("lets the caller's own account through on each of those forms", async () => {
+    for (const [path, tool] of [
+      [`https://api.unipile.com/v2${send(ACCOUNT_B)}`, noBase],
+      [send(ACCOUNT_B), upperHost],
+      [`/v2${send(ACCOUNT_B)}`, versionInPath],
+      [`/accounts/${ACCOUNT_B}`, otherHost],
+    ] as const) {
+      h.outward.length = 0;
+      const res = await call(USER_B, "POST", path, {}, tool);
+      expect(res.success).toBe(true);
+      expect(h.outward).toHaveLength(1);
+    }
+  });
+});
+
+describe("an account named in the query or the body", () => {
+  it("is refused when it differs from the path's account (query)", async () => {
+    const res = await call(
+      USER_B,
+      "GET",
+      `/${ACCOUNT_B}/chats?account_id=${ACCOUNT_A}`
+    );
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it.each(["account_id", "accountId", "accounts"])(
+    "is refused when it differs from the path's account (body %s)",
+    async (key) => {
+      const res = await call(
+        USER_B,
+        "POST",
+        `/${ACCOUNT_B}/chats/t1/messages/send`,
+        { text: "hi", [key]: key === "accounts" ? [ACCOUNT_A] : ACCOUNT_A }
+      );
+      expect(res.success).toBe(false);
+      expect(h.outward).toEqual([]);
+    }
+  );
+
+  it("is refused when the path names no account and the named one is not the caller's", async () => {
+    const res = await call(USER_B, "POST", "/auth/link", {
+      accountId: ACCOUNT_A,
+    });
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("goes out when the path names no account and the named one is the caller's", async () => {
+    const res = await call(USER_B, "POST", "/auth/link", {
+      accountId: ACCOUNT_B,
+    });
+    expect(res.success).toBe(true);
+    expect(h.outward).toHaveLength(1);
+  });
+
+  it("goes out when it matches the path's own account", async () => {
+    const res = await call(
+      USER_B,
+      "GET",
+      `/${ACCOUNT_B}/chats?account_id=${ACCOUNT_B}`
+    );
+    expect(res.success).toBe(true);
   });
 });
