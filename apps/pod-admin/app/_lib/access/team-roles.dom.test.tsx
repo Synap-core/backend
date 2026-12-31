@@ -87,7 +87,6 @@ vi.mock("../../../lib/trpc", async () => {
             onError?: (e: unknown, v: unknown) => void;
           }) => {
             // Its own error state, as the real mutation holds it.
-            // eslint-disable-next-line react-hooks/rules-of-hooks
             const [isError, setError] = useState(false);
             return {
               isPending: false,
@@ -725,7 +724,17 @@ describe("a role's page: a change that gives more waits for Save", () => {
     h.answers.set(
       "grantRoles.list",
       list.map((r) =>
-        r.id === ID.field ? { ...r, grant: { permissions }, acts } : r
+        r.id === ID.field
+          ? {
+              ...r,
+              grant: { permissions },
+              acts,
+              // A role that lists a change sits where its permissions do.
+              base: permissions.some((p) => /\.(update|create|delete)$/.test(p))
+                ? "editor"
+                : "viewer",
+            }
+          : r
       )
     );
     h.params = { id: ID.field };
