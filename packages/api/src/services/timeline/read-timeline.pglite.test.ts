@@ -1183,6 +1183,51 @@ describe("a link let go joins the session's timeline (round 2: released links ar
     });
   });
 
+  it("a release naming a record the reader cannot read is not listed", async () => {
+    const own = randomUUID();
+    const records = { mine: randomUUID(), theirs: randomUUID() };
+    const links = { mine: randomUUID(), theirs: randomUUID() };
+    await session(own, USER);
+    for (const [key, owner] of [
+      ["mine", USER],
+      ["theirs", OTHER],
+    ] as const) {
+      await q(
+        `insert into entities (id, user_id, type, title) values ($1, $2, 'note', $3)`,
+        [records[key], owner, `record ${key}`]
+      );
+      await q(
+        `insert into links (id, from_type, from_id, to_type, to_id, link_type, metadata, created_by, created_at, state, released_at, released_by, release_reason)
+         values ($1, 'session', $2, 'entity', $3, 'about', '{}'::jsonb, $4, $5, 'released', $6, $4, $7)`,
+        [links[key], own, records[key], USER, at(-30), at(-5), `why ${key}`]
+      );
+    }
+    const t = await readTimeline(
+      { kind: "session", id: own },
+      { userId: USER, isHubProtocol: true }
+    );
+    const released = (t!.events as DevTimelineEvent[]).filter(
+      (e) => e.kind === "link_released"
+    );
+    expect(released).toEqual([
+      expect.objectContaining({
+        link: expect.objectContaining({
+          id: links.mine,
+          other: { kind: "entity", id: records.mine, title: "record mine" },
+          reason: "why mine",
+        }),
+      }),
+    ]);
+    const answer = JSON.stringify(t);
+    for (const trace of [
+      records.theirs,
+      links.theirs,
+      "why theirs",
+      "record theirs",
+    ])
+      expect(answer).not.toContain(trace);
+  });
+
   it("the other end sees the same release from its side", async () => {
     const t = await readTimeline(
       { kind: "session", id: R.blocker },
