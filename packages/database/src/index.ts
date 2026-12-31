@@ -305,6 +305,7 @@ export {
   SYSTEM_PROFILE_PROPERTY_LINKS,
   neededSystemFields,
   SYSTEM_PROFILE_PRESENTATIONS,
+  SYSTEM_PROFILE_SLUGS,
   planRetirementUnlink,
   reportEnsureSystemProfilesResult,
   type EnsureSystemProfilesResult,

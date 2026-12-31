@@ -564,6 +564,11 @@ export const widgetDefinitionsRouter = router({
           typeKey: input.typeKey,
           workspaceId,
         });
+        // What it reads once written: derived once, checked and written alike.
+        const reads = withReadsNamedInSource(
+          stored?.reads ?? null,
+          input.rendererSource
+        );
         // Which websites it may reach: a person's yes, or unchanged.
         const externalHosts = resolveCellSites({
           sites: input.externalHosts,
@@ -572,11 +577,7 @@ export const widgetDefinitionsRouter = router({
           source: input.rendererSource,
           rendererType: input.rendererType,
           deps: input.deps,
-          // As `defineCell` writes them: this door states none.
-          reads: withReadsNamedInSource(
-            stored?.reads ?? null,
-            input.rendererSource
-          ),
+          reads,
           // A key, an agent and a hub call fail the first; a Synap app's
           // device token, a session of its own kind, fails the second. A list
           // is taken from pod admin only: from elsewhere on the pod's domain
@@ -598,6 +599,7 @@ export const widgetDefinitionsRouter = router({
           // Validated inside `defineCell` (`validateDeps`) — the whole point of
           // the consolidation.
           deps: input.deps,
+          reads,
           // The list the person said yes to. With no word on it, the same code
           // keeps what it has and other code starts with none (`defineCell`):
           // the row returned below says what it may reach now.

@@ -814,42 +814,45 @@ async function sitesAsWritten(
 }
 
 /**
- * Take websites back from a stored cell: always possible, whatever else the
- * cell holds, so it runs none of the checks of a write. The row keeps `keep`
- * out of what it has, and nothing else of it moves (its trust stays: it runs
- * the same code with less reach). Called with the row locked.
+ * Write the websites of a stored cell and NOTHING else of it: a person's yes, or
+ * a site they took back (`setCellSites`, the one caller, which checks the person
+ * and the list). The cell runs the same code, so its trust, its reads and
+ * everything else stay as they are, and none of the checks of a write runs: a
+ * site can always be taken back. Called with the row locked.
  */
-export async function takeBackSites(
+export async function writeSitesOnly(
   tx: DbOrTx,
   cellId: string,
-  keep: readonly string[],
-  userId: string
+  sites: readonly string[],
+  by: { userId: string; proposalId?: string }
 ): Promise<void> {
   const [row] = await tx
     .select()
     .from(widgetDefinitions)
     .where(eq(widgetDefinitions.id, cellId))
     .limit(1);
-  if (!row) throw new Error(`takeBackSites: cell ${cellId} is not there`);
-  const left = (row.externalHosts ?? []).filter((h) => keep.includes(h));
+  if (!row) throw new Error(`writeSitesOnly: cell ${cellId} is not there`);
   await tx
     .update(widgetDefinitions)
     .set({
-      externalHosts: left.length > 0 ? left : null,
+      externalHosts: sites.length > 0 ? [...sites] : null,
       contentSha256:
         row.rendererSource && row.rendererType
           ? cellContentFingerprint({
               rendererType: row.rendererType,
               rendererSource: row.rendererSource,
               deps: row.deps,
-              externalHosts: left,
+              externalHosts: sites,
               reads: row.reads,
             })
           : null,
       updatedAt: new Date(),
     })
     .where(eq(widgetDefinitions.id, cellId));
-  await recordCellVersion(tx, cellId, { createdBy: userId });
+  await recordCellVersion(tx, cellId, {
+    createdBy: by.userId,
+    proposalId: by.proposalId,
+  });
 }
 
 /** The cell write itself, inside a transaction (its own, the placing one, or the caller's). */

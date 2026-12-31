@@ -329,10 +329,6 @@ const CLASSIFIED: Record<string, { class: Class; why: string }> = {
     class: "approver",
     why: "cells.versions.approve and a named draft's approval",
   },
-  "packages/api/src/services/cells/cell-sites-request.ts": {
-    class: "approver",
-    why: "the websites a person allows or takes back (stored code, unchanged)",
-  },
   "packages/api/src/routers/widget-definitions.ts": {
     class: "studio",
     why: "Cell Studio (tRPC widgetDefinitions.upsert)",
@@ -387,6 +383,22 @@ describe("tripwire: every defineCell caller says who may make the cell live", ()
       const code = stripComments(readFileSync(join(REPO, file), "utf8"), "ts");
       expect(EVIDENCE[cls](code), `${file} (${cls}) lost its check`).toBe(true);
     }
+  });
+
+  it("the websites alone are written from one place, which asks who may", () => {
+    const from = scanned
+      .filter((f) =>
+        /(?<!function )\bwriteSitesOnly\(/.test(
+          stripComments(readFileSync(f, "utf8"), "ts")
+        )
+      )
+      .map(rel);
+    expect(from).toEqual([
+      "packages/api/src/services/cells/cell-sites-request.ts",
+    ]);
+    expect(
+      stripComments(readFileSync(join(REPO, from[0]!), "utf8"), "ts")
+    ).toMatch(/\bcellLiveRefusal\([\s\S]*\bwriteSitesOnly\(/);
   });
 
   it("the marketplace install is reached only from the gated door and its approval", () => {
