@@ -283,10 +283,10 @@ async function projectChangeAnswer(
   const about =
     write.subjectType === "facet" && typeof data.entityId === "string"
       ? { type: "entity", id: data.entityId }
-      : write.subjectType === "document" &&
+      : (write.subjectType === "document" || write.subjectType === "view") &&
           write.action !== "create" &&
           typeof data.id === "string"
-        ? { type: "document", id: data.id }
+        ? { type: write.subjectType, id: data.id }
         : null;
   const projectIds = new Set([
     ...requests.flatMap((r) => r.projectIds ?? []),

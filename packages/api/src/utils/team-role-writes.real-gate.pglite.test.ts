@@ -745,7 +745,7 @@ describe("where a write lands decides: a role on a project only limits further",
     }
   );
 
-  it("a role that never changes things there: nor a role on its record, nor the document of its record", async () => {
+  it("a role that never changes things there: nor a role on its record, nor the document of its record, nor a view of the project", async () => {
     const record = await seed("deal");
     const elsewhere = await seed("deal");
     await fileIn(record, QUIET_PROJECT);
@@ -779,6 +779,24 @@ describe("where a write lands decides: a role on a project only limits further",
       ]);
     expect(await ask(record)).toEqual([ROLE_NEVER_DOES, ROLE_NEVER_DOES]);
     expect(await ask(elsewhere)).toEqual([null, null]);
+    // A view made in the project; one of the space only shown to it; another.
+    const view = async (projectId: string | null, shown: boolean) => {
+      const id = randomUUID();
+      await q(
+        `insert into views (id, workspace_id, user_id, project_id, type, name, exposed_at)
+         values ($1, $2, $3, $4, 'table', 'List', $5)`,
+        [id, SPACE, OWNER, projectId, shown ? new Date().toISOString() : null]
+      );
+      return teamRoleWriteDenial(GUIDE, {
+        subjectType: "view",
+        action: "update",
+        workspaceId: SPACE,
+        data: { id },
+      });
+    };
+    expect(await view(QUIET_PROJECT, false)).toBe(ROLE_NEVER_DOES);
+    expect(await view(QUIET_PROJECT, true)).toBeNull();
+    expect(await view(null, false)).toBeNull();
   });
 
   it("a role given at the pod answers a write in no space, the person's and their AI's", async () => {

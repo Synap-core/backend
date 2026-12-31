@@ -33,6 +33,7 @@ import {
   entities,
   focusSessions,
   projectTracks,
+  views,
   ChannelMemberKind,
   channelMembers,
   ChannelType,
@@ -146,7 +147,7 @@ export async function assertRoleMayPostIn(
 
 /**
  * The projects an object belongs to: a record's, a document's (its records'),
- * a goal's own. A role given on one of them answers for a comment there,
+ * a goal's own, a view's (one made in it, not one only shown to it). A role given on one of them answers for a comment there,
  * beside the one in the space.
  */
 export async function projectsOfObject(object: {
@@ -160,6 +161,14 @@ export async function projectsOfObject(object: {
       .where(eq(projectTracks.id, object.id))
       .limit(1);
     return goal?.projectId ? [goal.projectId] : [];
+  }
+  if (object.type === "view") {
+    const [view] = await db
+      .select({ projectId: views.projectId, shownSince: views.exposedAt })
+      .from(views)
+      .where(eq(views.id, object.id))
+      .limit(1);
+    return view?.projectId && !view.shownSince ? [view.projectId] : [];
   }
   const records =
     object.type === "entity"
