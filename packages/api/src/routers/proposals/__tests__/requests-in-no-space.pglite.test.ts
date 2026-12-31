@@ -35,7 +35,9 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import * as database from "@synap/database";
-import { and, db, inArray, proposals } from "@synap/database";
+import { and, db, eq, events, inArray, proposals } from "@synap/database";
+import { eventVisibleWhere } from "../../../access/event-visibility.js";
+import { readSessionRoom } from "../../../services/focus-sessions/session-room-read.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { listCreatedProposals } from "../../../services/proposals/proposals-service.js";
 import {
@@ -603,6 +605,82 @@ describe("a request in no space about records only their owner reads", () => {
   };
   const stampOf = (row: typeof proposals.$inferSelect) =>
     (row.data as Record<string, unknown>).actsWithAccountOf;
+
+  it("asked for in a session others are in, one about his private record is in neither its room nor its lines for them, whatever place it is filed in", async () => {
+    const [room, session, SPACE_RECORD] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    await q(
+      `insert into channels (id, user_id, workspace_id, title, context_object_type, context_object_id) values ($1,$2,$3,'Room','focus_session',$4)`,
+      [room, ANA, SHARED, session]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, channel_id) values ($1,$2,$3,'Work','active',$4)`,
+      [session, ANA, SHARED, room]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,$3,'note','In Shared','{}'::jsonb)`,
+      [SPACE_RECORD, ANA, SHARED]
+    );
+    const ask = async (targetId: string, space: string | null) => {
+      const change = {
+        targetType: "entity",
+        proposalType: "update",
+        targetId,
+        data: { changeType: "update", data: { id: targetId, title: WORDS } },
+      };
+      const row = space
+        ? await fileInShared(change)
+        : await fileByBensAgent(change);
+      const [line, correlation] = [randomUUID(), randomUUID()];
+      await q(
+        `update proposals set session_id = $2, correlation_id = $3, requested_event_id = $4 where id = $1`,
+        [row.id, session, correlation, line]
+      );
+      await q(
+        `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp, correlation_id)
+         values ($1,'entity.update.requested',$2,'entity','{}'::jsonb,$3,$4,'api',now(),$5)`,
+        [line, targetId, BEN, SHARED, correlation]
+      );
+      const reads = async (userId: string) =>
+        (
+          await db
+            .select({ id: events.id })
+            .from(events)
+            .where(
+              and(
+                eq(events.id, line),
+                eventVisibleWhere({ userId, roster: true })
+              )
+            )
+        ).length === 1;
+      return {
+        inRoom: JSON.stringify(
+          await readSessionRoom({ userId: ANA, roster: true }, room)
+        ).includes(row.id),
+        lineToAna: await reads(ANA),
+        lineToBen: await reads(BEN),
+        pageToBen: (await sees(BEN, row.id)).page,
+      };
+    };
+    const hisAlone = {
+      inRoom: false,
+      lineToAna: false,
+      lineToBen: true,
+      pageToBen: true,
+    };
+    expect(await ask(BENS_RECORD, null)).toEqual(hisAlone);
+    expect(await ask(BENS_RECORD, SHARED)).toEqual(hisAlone);
+    // The space's own record: its people read both.
+    expect(await ask(SPACE_RECORD, SHARED)).toEqual({
+      inRoom: true,
+      lineToAna: true,
+      lineToBen: true,
+      pageToBen: true,
+    });
+  });
 
   it("a plan operation the configuration list does not name is a record's, never nobody's", async () => {
     const row = await fileByBensAgent({

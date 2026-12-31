@@ -1586,33 +1586,31 @@ export function registerProposalsRoutes(app: HubHono): void {
     }
     try {
       // A request is filed where its target is kept, whatever space the body
-      // names. (A key limited to spaces was placed by its verdict above.)
-      if (!isFencedGrant(grant)) {
-        const place = await proposalTargetSpace({
-          targetType: body.targetType,
-          targetId: body.targetId,
-          action: inferProposalAction(body.proposalType),
-          data: body.data,
-          workspaceId,
-          userId: c.get("userId") as string,
-        });
-        if (!place.ok) {
-          return c.json({ error: place.error, code: place.code }, place.status);
-        }
-        // A key bound to one space files nothing outside it.
-        const bound = c.get("keyWorkspaceId");
-        if (bound && place.workspaceId !== bound) {
-          return c.json(
-            {
-              error:
-                "This key does not reach the space this target is kept in.",
-              code: "PROPOSAL_TARGET_OUTSIDE_KEY",
-            },
-            403
-          );
-        }
-        workspaceId = place.workspaceId;
+      // names, by a caller who may read it (their person and their key's grant).
+      const place = await proposalTargetSpace({
+        targetType: body.targetType,
+        proposalType: body.proposalType,
+        targetId: body.targetId,
+        action: inferProposalAction(body.proposalType),
+        data: body.data,
+        workspaceId,
+        userId: c.get("userId") as string,
+      });
+      if (!place.ok) {
+        return c.json({ error: place.error, code: place.code }, place.status);
       }
+      // A key bound to one space files nothing outside it.
+      const bound = c.get("keyWorkspaceId");
+      if (bound && place.workspaceId !== bound) {
+        return c.json(
+          {
+            error: "This key does not reach the space this target is kept in.",
+            code: "PROPOSAL_TARGET_OUTSIDE_KEY",
+          },
+          403
+        );
+      }
+      workspaceId = place.workspaceId;
       const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
       // TWO principals, never one. `userId` is the HUMAN the proposal is filed
       // for — the recipient of the `proposal.created` notification and the

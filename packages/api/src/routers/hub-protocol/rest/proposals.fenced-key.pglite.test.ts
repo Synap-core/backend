@@ -265,6 +265,14 @@ const KEYS = {
     principal: AGENT,
     person: OWNER,
   },
+  /** A key limited to CRM of a person who is not in CRM. */
+  crmNoSeat: {
+    id: randomUUID(),
+    permissions: ["entity.*.read", "entity.*.update"],
+    workspaceIds: [CRM],
+    principal: TEAMMATE,
+    person: TEAMMATE,
+  },
   /** The owner's agent, unbounded (`*`): not limited to spaces. */
   full: {
     id: randomUUID(),
@@ -678,6 +686,81 @@ describe("a request is filed in the space its target is kept in", () => {
       (await post("full", update(IN_CRM, { data: { id: record } }))).status
     ).toBe(404);
     expect(await proposalCount()).toBe(before);
+  });
+
+  it("a person's own skill is theirs, in no space; a space's skill and its settings are that space's", async () => {
+    const [own, brands] = [randomUUID(), randomUUID()];
+    for (const [id, scope, space] of [
+      [own, "user", null],
+      [brands, "workspace", BRAND],
+    ])
+      await q(
+        `insert into skills (id, name, scope, user_id, workspace_id, status, approved, kind, metadata) values ($1,$2,$3,$4,$5,'active',true,'code','{}'::jsonb)`,
+        [id, `skill_${id}`, scope, OWNER, space]
+      );
+    const edit = (targetType: string, targetId: string, proposalType: string) =>
+      post("full", {
+        targetType,
+        targetId,
+        proposalType,
+        workspaceId: CRM,
+        data: { name: "x" },
+      });
+    for (const [targetType, id, proposalType, space] of [
+      ["skill", own, "update", null],
+      ["skill", brands, "update", BRAND],
+      ["workspace", BRAND, "update", BRAND],
+      // A kind with no row to read is in no space.
+      ["webhook", randomUUID(), "update", null],
+    ] as const) {
+      const res = await edit(targetType, id, proposalType);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.workspaceId, `${targetType} ${id}`).toBe(space);
+    }
+    // Running it is about it too; running a pod-wide one is work of the space.
+    const run = (id: string) => post("full", runSkill(id));
+    expect((await run(own)).body.workspaceId).toBeNull();
+    expect((await run(SKILL_POD)).body.workspaceId).toBe(CRM);
+    // A colleague's own skill is as one that is not there.
+    expect((await edit("skill", SKILL_FOREIGN, "update")).status).toBe(404);
+  });
+
+  it("only a create may name what is not there, whatever the change carries", async () => {
+    const before = await proposalCount();
+    for (const [proposalType, data] of [
+      ["update", { title: "x" }],
+      ["delete", {}],
+      [
+        "capture.graph",
+        {
+          operations: [
+            {
+              op: "create_entity",
+              ref: "a",
+              title: "x",
+              profileSlug: "person",
+            },
+          ],
+        },
+      ],
+    ] as const) {
+      const res = await post("full", {
+        targetType: "entity",
+        targetId: randomUUID(),
+        proposalType,
+        workspaceId: CRM,
+        data,
+      });
+      expect(res.status, proposalType).toBe(404);
+    }
+    expect(await proposalCount()).toBe(before);
+  });
+
+  it("the key's grant is not enough: its person must read the target too", async () => {
+    const before = await proposalCount();
+    expect((await post("crmNoSeat", update(IN_CRM))).status).toBe(404);
+    expect(await proposalCount()).toBe(before);
+    expect((await post("crm", update(IN_CRM))).status).toBe(200);
   });
 
   it("one that cannot be resolved is refused as such", async () => {
