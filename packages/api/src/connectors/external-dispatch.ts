@@ -1556,6 +1556,8 @@ export async function sendExternalMessage(
       correlationId,
       target: threadId,
       status: "sent",
+      // Ids only, never the text or a recipient's name: this line names no
+      // request, so the request rule cannot narrow who reads it.
       data: {
         accountId,
         messageId: messageId ?? null,
