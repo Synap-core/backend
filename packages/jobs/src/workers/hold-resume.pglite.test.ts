@@ -80,9 +80,13 @@ import {
   focusSessions,
   lifecycleTransitionOutbox,
   projectTracks,
+  podMembers,
   projects,
   proposals,
+  users,
   waits,
+  workspaceMembers,
+  workspaces,
 } from "@synap/database/schema";
 import {
   db,
@@ -166,6 +170,12 @@ beforeAll(async () => {
     projects,
     projectTracks,
     proposals,
+    // A proposal wait reads the proposal through the personal rule, which
+    // reads who people are and who is a pod admin.
+    users,
+    workspaces,
+    workspaceMembers,
+    podMembers,
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
