@@ -62,45 +62,11 @@ vi.mock("../../tracks/tracks-service.js", async (importOriginal) => {
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import {
-  db,
-  focusSessions,
-  proposals,
-  users,
-  links,
-  artifacts,
-  entities,
-  documents,
-  views,
-  automations,
-  playbooks,
-  projects,
-  projectTracks,
-  projectMembers,
-  messages,
-  workspaces,
-  workspaceMembers,
-  apiKeys,
-  podMembers,
-  eq,
-} from "@synap/database";
+import { db, focusSessions, eq } from "@synap/database";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { projectContinuationPacket } from "../continuation-packet.js";
 
 const USER = "user-1";
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -143,28 +109,7 @@ async function packetFor(id: string) {
 }
 
 beforeAll(async () => {
-  for (const t of [
-    focusSessions,
-    proposals,
-    users,
-    links,
-    artifacts,
-    entities,
-    documents,
-    views,
-    automations,
-    playbooks,
-    projects,
-    projectTracks,
-    projectMembers,
-    messages,
-    workspaces,
-    workspaceMembers,
-    apiKeys,
-    podMembers,
-  ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(
     `insert into projects (id, user_id, workspace_id, name, status, created_at, updated_at)
      values ($1, $2, null, 'Research to spec', 'active', now(), now())`,
