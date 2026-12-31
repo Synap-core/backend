@@ -190,6 +190,17 @@ describe("a cell that waits for websites", () => {
     expect(host.textContent).not.toContain("Waits for");
   });
 
+  it("new code that still names a website it was allowed before: the cell says it is blocked, with Allow beside it", async () => {
+    // What the pod answers after a save that said nothing about the list.
+    state.sites = {
+      data: { ...waiting, missing: [API], proposalId: null },
+    };
+    await draw(cell());
+    expect(host.querySelector("iframe")).not.toBeNull();
+    expect(host.textContent).toContain("Blocked for this cell: api.tvmaze.com");
+    expect(button("Allow")).toBeDefined();
+  });
+
   it("with no open request, Allow sends the list shown and the fingerprint read with it", async () => {
     state.sites = { data: { ...waiting, proposalId: null } };
     await draw(cell());

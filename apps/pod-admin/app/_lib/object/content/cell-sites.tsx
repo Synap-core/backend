@@ -251,6 +251,32 @@ export function CellSitesGate({
   );
 }
 
+/**
+ * The same words where a page shows the live cell without running it (Display's
+ * console draws a version in review): what its code needs and may not reach,
+ * after new code was saved with no word on its websites too. Nothing otherwise.
+ */
+export function CellSitesNeeded({
+  typeKey,
+  workspaceId,
+}: {
+  typeKey: string;
+  workspaceId: string | null;
+}) {
+  const query = trpc.widgetDefinitions.sites.useQuery(
+    { typeKey, workspaceId },
+    { retry: false, staleTime: 60_000 }
+  );
+  const sites = (query.data ?? null) as CellSites | null;
+  if (!sites || sites.missing.length === 0) return null;
+  const props = { typeKey, workspaceId, sites };
+  return sites.proposalId ? (
+    <CellSitesWaiting {...props} />
+  ) : (
+    <CellSitesBlocked {...props} />
+  );
+}
+
 /** On the cell's page: the websites it reaches, each with Take back. */
 export function CellSitesList({
   typeKey,

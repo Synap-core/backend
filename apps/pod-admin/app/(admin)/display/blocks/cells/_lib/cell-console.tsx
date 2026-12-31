@@ -96,7 +96,10 @@ import {
   type CellMove,
   type FormProblems,
 } from "./cell-versions-model";
-import { siteName } from "../../../../../_lib/object/content/cell-sites";
+import {
+  CellSitesNeeded,
+  siteName,
+} from "../../../../../_lib/object/content/cell-sites";
 import { JsonField, SettingsForm, VersionList } from "./cell-version-inspector";
 import { CATALOGS, type en } from "./copy";
 import { cellHref, lookPartOf, schemaProps, type CellRow } from "./cells-model";
@@ -493,6 +496,9 @@ export function CellConsole({
           asking={askingToRun}
           onAsking={setAskingToRun}
         />
+        {versions.selectedRow?.state === "live" && (
+          <CellSitesNeeded typeKey={row.key} workspaceId={cellSpace} />
+        )}
       </div>
     );
   };
