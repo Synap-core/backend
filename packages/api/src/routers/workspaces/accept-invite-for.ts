@@ -183,8 +183,9 @@ export async function acceptInviteFor(
   // every seat this accept makes holds it (`invite-team-role.ts`). None (an
   // older invite): the invite's `role` alone, as before.
 
-  // All the seats this accept makes, its record and the end of the invite are
-  // ONE transaction: a failure leaves no seat, and the invite as it was.
+  // All the seats this accept makes and the end of the invite are ONE
+  // transaction: a failure leaves no seat, and the invite as it was. Its record
+  // comes after: a record that cannot be kept never fails an accept.
   const echoes = holdEchoes(eventRepository);
   type Tx = Parameters<Parameters<typeof dbConn.transaction>[0]>[0];
   type Joined = { workspaceId: string; memberId: string };
@@ -225,9 +226,8 @@ export async function acceptInviteFor(
       );
     return { workspaceId, memberId: row.id };
   };
-  /** The invite is spent: its acceptance recorded, the row gone. */
+  /** The invite is spent. */
   const spend = async (conn: Tx | typeof db) => {
-    await recordInviteAcceptance(invite, user.id, conn);
     await conn.delete(invites).where(eq(invites.id, invite.id));
   };
 
@@ -303,7 +303,9 @@ export async function acceptInviteFor(
     throw unknownInviteTypeError();
   }
 
-  // Committed: the member events, the person bridge, the audit lines.
+  // Committed: the record, the member events, the person bridge, the audit
+  // lines.
+  await recordInviteAcceptance(invite, user.id, db);
   await echoes.flush();
   await renewPersonGrants(dbConn);
   for (const { workspaceId, memberId } of joined) {
