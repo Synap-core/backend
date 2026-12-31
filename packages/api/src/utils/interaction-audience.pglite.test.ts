@@ -50,28 +50,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: pg, getDb: async () => pg };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
 await import("../access/index.js");
 const { noteInteractionsFrom, rebuildLastInteraction } =
   await import("@synap/database");
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    return `"${c.name}" ${type}${pk}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -112,12 +95,7 @@ const note = async (client: string) =>
 
 beforeAll(async () => {
   await h.init();
-  const tables = (Object.values(schema) as unknown[]).filter(
-    (v): v is PgTable =>
-      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
-  );
-  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  await h.client!.exec(pgliteAllTablesDdl());
 
   for (const u of [ME, MATE]) {
     await q(
@@ -182,8 +160,8 @@ describe("a private meeting and the last-contact date", () => {
     await attended(TEAM_CLIENT);
     await attended(MY_CLIENT);
     await q(
-      `update entities set last_interaction_at = $1, properties = jsonb_build_object('lastInteractionAt', $1::text) where id = $2`,
-      [WHEN, TEAM_CLIENT]
+      `update entities set last_interaction_at = $1, properties = jsonb_build_object('lastInteractionAt', $3::text) where id = $2`,
+      [WHEN, TEAM_CLIENT, WHEN]
     );
     await rebuildLastInteraction(db(), { apply: true, now: NOW });
     expect(await lastContact(TEAM_CLIENT)).toBeNull();
