@@ -11,7 +11,7 @@
  * they got no live messages at all.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
@@ -44,6 +44,9 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { canPrincipalJoinRoom } from "../room-authz.js";
+import { recheckAccess } from "../access-recheck.js";
+import { admitPresenceHandshake } from "../presence-auth.js";
+import type { SweptSocket } from "../presence-sweep.js";
 
 const asUser = (userId: string) => ({ kind: "user" as const, userId });
 
@@ -470,5 +473,67 @@ describe("canPrincipalJoinRoom(app presence ticket) — one channel, as its key"
     expect(await canPrincipalJoinRoom(`channel:${thread}`, stranger)).toBe(
       false
     );
+  });
+});
+
+describe("a person removed from a space: their agent's open connection follows", () => {
+  // Nothing stood in: a real agent key, the real admission that says whose it
+  // is, the real gate. An agent holds no seat: it reads as the person its key
+  // names (`linked_user_id`), and that is who the removal names.
+  async function agentOf(personId: string, room: string) {
+    const [agent, keyId] = [randomUUID(), randomUUID()];
+    const apiKey = `synap_hub_live_${randomUUID()}`;
+    await q(
+      `insert into users (id, email, user_type) values ($1, $1 || '@t', 'agent')`,
+      [agent]
+    );
+    await q(
+      `insert into api_keys (id, user_id, linked_user_id, key_name, key_prefix, key_hash,
+         key_lookup_hash, key_type, scope, is_active)
+       values ($1, $2, $3, 'agent', 'synap_hub_live_', 'x', $4, 'hub', $5, true)`,
+      [
+        keyId,
+        agent,
+        personId,
+        createHash("sha256").update(apiKey).digest("hex"),
+        ["realtime:observe"],
+      ]
+    );
+    await q(
+      `insert into grants (api_key_id, principal_user_id, on_behalf_of, permissions, created_by)
+       values ($1, $2, $3, '{*}'::text[], $3)`,
+      [keyId, agent, personId]
+    );
+    const admitted = await admitPresenceHandshake({ apiKey });
+    if (!admitted.ok) throw new Error(admitted.error);
+    expect(admitted.principal.userId).toBe(agent);
+    expect(await canPrincipalJoinRoom(room, admitted.principal)).toBe(true);
+    const rooms = new Set([agent, `user:${agent}`, room]);
+    const socket: SweptSocket = {
+      id: agent,
+      handshake: { auth: { apiKey } },
+      data: { principal: admitted.principal },
+      rooms,
+      leave: (r) => rooms.delete(r),
+      disconnect: () => rooms.clear(),
+    };
+    return { socket, rooms };
+  }
+
+  it("leaves the space's room; another person's agent stays", async () => {
+    const ws = await world();
+    const room = `workspace:${ws}`;
+    const theirs = await agentOf(WS_MEMBER, room);
+    const other = await agentOf(OWNER, room);
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [ws, WS_MEMBER]
+    );
+    await recheckAccess(
+      { personId: WS_MEMBER },
+      { presence: [theirs.socket, other.socket], yjs: [] }
+    );
+    expect(theirs.rooms.has(room)).toBe(false);
+    expect(other.rooms.has(room)).toBe(true);
   });
 });
