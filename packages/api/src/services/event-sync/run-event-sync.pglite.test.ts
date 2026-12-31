@@ -169,18 +169,28 @@ describe("a tool in a space", () => {
     }
   });
 
-  it("everybody in the space reads the events placed in it", async () => {
-    const ids = [
-      await event("Stamped", { workspaceId: TEAM }),
-      await event("Filed", { homeWorkspaceId: TEAM }),
-    ].sort();
-    for (const person of [ANNA, BEN]) {
-      const read = await db()
-        .select({ id: schema.entities.id })
-        .from(schema.entities)
-        .where(entityReadVisibleWhere(person));
-      expect(read.map((r) => r.id).sort()).toEqual(ids);
-    }
+  it("publishes exactly what every member reads, never what its owner alone reads", async () => {
+    await tool(TEAM);
+    await event("Stamped", { workspaceId: TEAM });
+    await event("Filed", { homeWorkspaceId: TEAM });
+    await event("Anna's alone");
+    await event("Ben's alone", { userId: BEN });
+    const readBy = async (person: string) =>
+      (
+        await db()
+          .select({ title: schema.entities.title })
+          .from(schema.entities)
+          .where(entityReadVisibleWhere(person))
+      ).map((r) => r.title);
+    const anna = await readBy(ANNA);
+    const ben = await readBy(BEN);
+    // Each owner reads their own: the floor is not merely empty for them.
+    expect(anna).toContain("Anna's alone");
+    expect(ben).toContain("Ben's alone");
+    const byEverybody = anna.filter((title) => ben.includes(title)).sort();
+    expect(byEverybody).toEqual(["Filed", "Stamped"]);
+    await runEventSync(TEAM);
+    expect(await names()).toEqual(byEverybody);
   });
 
   it("does not publish the tool owner's event kept in no space", async () => {
