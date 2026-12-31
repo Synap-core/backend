@@ -7,6 +7,7 @@ import { UNDECIDED_PROPOSAL_STATUSES } from "@synap-core/types/proposals/attenti
 import {
   db,
   eq,
+  ne,
   and,
   inArray,
   isNull,
@@ -1405,7 +1406,14 @@ async function actOnMessagingDelivery(
   const { body } = storedMessagingBody.parse(row.payload);
   const connector = await getMessagingConnector();
   if (!connector) throw new Error("the messaging connector is not configured");
-  const event = await connector.parseWebhook(body);
+  const [received] = await db
+    .select({ at: inboundDeliveries.receivedAt })
+    .from(inboundDeliveries)
+    .where(eq(inboundDeliveries.id, row.id))
+    .limit(1);
+  const event = await connector.parseWebhook(body, {
+    receivedAt: received?.at ?? undefined,
+  });
   if (!event) {
     return row.event
       ? `${row.event}: not an event the pod uses, or its content is unreadable`
@@ -1560,6 +1568,19 @@ async function actOnMessagingDelivery(
       (a) => a.externalId === event.accountExternalId
     );
     if (!account) return "Unipile does not list this account for its user";
+    // An account belongs to the person who connected it: another person
+    // already holding it is not given a second owner.
+    const heldElsewhere = await db.query.messagingAccounts.findFirst({
+      where: and(
+        eq(messagingAccounts.externalId, event.accountExternalId),
+        eq(messagingAccounts.provider, account.provider),
+        ne(messagingAccounts.userId, event.userId)
+      ),
+      columns: { id: true },
+    });
+    if (heldElsewhere) {
+      return "the account is already held by someone else: not claimed";
+    }
     await MessagingAccountService.upsert({
       userId: event.userId,
       provider: account.provider,

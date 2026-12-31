@@ -16,7 +16,10 @@
  *              given (a role is copied when it is given). While agents hold
  *              it exactly, "Also update the N agents that hold it" (on by
  *              default) gives them a changed level too (`grantRoles.reapply`,
- *              founder decision D2); customised agents are never touched
+ *              founder decision D2); customised agents are never touched. A
+ *              change that would give those agents more waits under one
+ *              warning line until it is saved; any other saves at once and
+ *              says "Saved"
  *
  * Who holds it: the agents whose limits equal it today (`roles.ts`); a
  * failed read says so. The id is a preset id or a stored role's uuid; one
@@ -24,7 +27,14 @@
  */
 
 import { addToast, Button, Checkbox, Input } from "@heroui/react";
-import { ArrowLeft, ChevronRight, LayoutGrid, Lock, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  LayoutGrid,
+  Lock,
+  X,
+} from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -32,6 +42,7 @@ import {
   ACCESS_AREAS,
   AREA_LEVELS,
   areaLevelLabel,
+  areaLevelsOfPermissions,
   parsePlace,
   placeSpaceIds,
   setAreaLevel,
@@ -77,6 +88,7 @@ import {
 import { ResourceRowError } from "../../../components/resource-row";
 import { useReapplyRole } from "../../../../_lib/presence/use-sensitive-actions";
 import { PERMISSIONS_CATALOGS } from "../../_lib/copy";
+import { roleWidens } from "../../_lib/role-widens";
 import { useCreateRole } from "../../_lib/use-create-role";
 import { useRolesData } from "../../_lib/use-roles";
 import { SectionTitle } from "../../../components/section-title";
@@ -123,12 +135,13 @@ export default function RolePage() {
   return <RoleBody key={role.id} role={role} data={data} />;
 }
 
+/** A phone's way back; on a desktop the sidebar names Roles. */
 function BackToRoles() {
   const t = useT(PERMISSIONS_CATALOGS);
   return (
     <Link
       href={navHref("permRoles")}
-      className="mb-5 flex w-fit items-center gap-1.5 type-meta text-foreground/65 transition-colors hover:text-foreground"
+      className="mb-5 flex w-fit items-center gap-1.5 md:hidden type-meta text-foreground/65 transition-colors hover:text-foreground"
     >
       <ArrowLeft className="h-3.5 w-3.5" />
       {t("roles.title")}
@@ -188,6 +201,10 @@ function RoleBody({
     setAlsoAgents(on);
   };
   const reapply = useReapplyRole();
+  const [saved, setSaved] = useState(false);
+  // A change that would give the holding agents more, not yet saved.
+  const [pending, setPending] = useState<string[] | null>(null);
+  const shownLevels = pending ? areaLevelsOfPermissions(pending) : levels;
   // What the agents still hold when giving them the edit did not go through.
   const [behind, setBehind] = useState<GrantRole["grant"] | null>(null);
   const giveToAgents = async (previous: GrantRole["grant"]) => {
@@ -253,6 +270,7 @@ function RoleBody({
   };
   const update = trpc.grantRoles.update.useMutation({
     onSuccess: () => {
+      setSaved(true);
       void utils.grantRoles.list.invalidate();
       void utils.grantRoles.holders.invalidate();
     },
@@ -285,6 +303,7 @@ function RoleBody({
     // A new name or line changes what nobody holds.
     const previous = role.grant;
     const follow = !!next.permissions && alsoAgentsNow.current && following > 0;
+    setSaved(false);
     update.mutate(
       {
         id: role.id,
@@ -293,6 +312,18 @@ function RoleBody({
       },
       follow ? { onSuccess: () => void giveToAgents(previous) } : undefined
     );
+  };
+
+  const chooseLevel = (area: AccessAreaId, level: AreaLevel) => {
+    const next = setAreaLevel(pending ?? role.grant.permissions, area, level);
+    setSaved(false);
+    const reachesAgents = alsoAgentsNow.current && following > 0;
+    if (reachesAgents && roleWidens(role.grant.permissions, next)) {
+      setPending(next);
+      return;
+    }
+    setPending(null);
+    save({ permissions: next });
   };
 
   const [deleting, setDeleting] = useState(false);
@@ -403,7 +434,20 @@ function RoleBody({
         aria-label={t("role.allows")}
         className="mb-8 flex flex-col gap-3"
       >
-        <SectionTitle as="h2" title={t("role.allows")} />
+        <div className="flex items-center justify-between gap-3">
+          <SectionTitle as="h2" title={t("role.allows")} />
+          <span
+            role="status"
+            className="flex items-center gap-1 type-meta text-foreground/65"
+          >
+            {saved ? (
+              <>
+                <Check aria-hidden className="h-3.5 w-3.5" />
+                {t("role.saved")}
+              </>
+            ) : null}
+          </span>
+        </div>
         <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl bg-foreground/[0.04] ring-1 ring-inset ring-foreground/10">
           {ACCESS_AREAS.map((a) => (
             <div
@@ -422,20 +466,12 @@ function RoleBody({
                     role: shownName,
                   })}
                   levels={AREA_LEVELS}
-                  level={levels[a.id]}
+                  level={shownLevels[a.id]}
                   words={levelWords}
                   quiet="none"
                   mark={(l) => <LevelBars level={l} inherit />}
                   isDisabled={update.isPending || reapply.isPending}
-                  onChange={(l) =>
-                    save({
-                      permissions: setAreaLevel(
-                        role.grant.permissions,
-                        a.id,
-                        l
-                      ),
-                    })
-                  }
+                  onChange={(l) => chooseLevel(a.id, l)}
                 />
               )}
             </div>
@@ -450,6 +486,34 @@ function RoleBody({
           >
             {t("role.reapply", { n: following })}
           </Checkbox>
+        ) : null}
+        {editable && pending ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span role="alert" className="flex-1 type-meta text-warning">
+              {alsoAgents && following > 0
+                ? t("role.widens", { n: following })
+                : null}
+            </span>
+            <Button
+              size="sm"
+              variant="light"
+              radius="md"
+              onPress={() => setPending(null)}
+            >
+              {t("role.cancel")}
+            </Button>
+            <Button
+              size="sm"
+              variant="flat"
+              radius="md"
+              onPress={() => {
+                setPending(null);
+                save({ permissions: pending });
+              }}
+            >
+              {t("role.widens.apply")}
+            </Button>
+          </div>
         ) : null}
         {editable && behind ? (
           <ResourceRowError
