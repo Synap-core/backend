@@ -16,7 +16,7 @@ import { useState, type ReactNode } from "react";
 import type { MatrixAgentRow } from "@synap-core/types/agent-matrix";
 import { resolveServiceName } from "@synap-core/types/service-marks";
 import { trpc } from "../../../../../lib/trpc";
-import { agentHref, navHref } from "../../../../../lib/console-nav";
+import { agentHref, settingsHref } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { writesSummary } from "../../../../../lib/agent-writes/agent-writes";
 import { AgentMark } from "../../../../_lib/object/provenance-chips";
@@ -56,7 +56,7 @@ export function PodDefaultLine() {
         </span>
       )}
       <Link
-        href={navHref("settings")}
+        href={settingsHref("podDefaults")}
         className="inline-flex min-h-6 items-center font-medium text-primary underline-offset-2 hover:underline"
       >
         {t("podDefault.change")}

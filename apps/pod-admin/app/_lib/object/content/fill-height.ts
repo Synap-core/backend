@@ -172,7 +172,7 @@ export function useFillHeight(
 
 /**
  * The page's height: the window under where it starts (a banner above it,
- * the member preview's, shortens it), followed as the window resizes. A
+ * the "View as" banner, shortens it), followed as the window resizes. A
  * full-height page (Data, Engine, the Entities graph) sizes its root with it.
  */
 export function useRemainingHeight(ref: {

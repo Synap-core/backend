@@ -71,6 +71,7 @@ import {
   type SpaceFilter,
   type SpaceOverviewLike,
 } from "./_lib/spaces-grid-model";
+import { FindInMarketplace } from "../marketplace/_lib/marketplace-link";
 
 // ─── Page ───────────────────────────────────────────────────────────
 
@@ -145,6 +146,7 @@ function WorkspacesInner() {
                 })}
               </span>
             )}
+            <FindInMarketplace kind="template" label={t("page.readyMade")} />
             {isAdmin && (
               <Button
                 color="primary"

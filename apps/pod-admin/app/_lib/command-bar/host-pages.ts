@@ -8,20 +8,20 @@
  * arrow lists, for this viewer), so a page added to the nav is a page the
  * bar finds. Inside a space or a project, that scope's own pages come first,
  * from the scope's sidebar derivation (`spaceNav` with no reads: its Home,
- * its Settings, and Views, Building blocks, Data and Engine opened inside it,
+ * its Settings, and Interfaces, Data and Engine opened inside it,
  * `scopedSectionView`). Its chats, goals and spaces are objects the cell
  * finds itself, not pages.
  *
- * The sidebar does not list every page of the nav table (`NAV_ITEMS`): a
- * page folded into another (History, Who can do what, Limits) and the
- * person's Settings have no row. The bar finds those too, after the
- * sidebar's, from the same table (`unlistedPages`), so "every page" is the
- * table and never a second list.
+ * Then Settings' pages for this viewer (`settingsFor`), said as Settings, and
+ * last what neither lists: the rest of the nav table (`NAV_ITEMS`), a page
+ * folded into another (History, Who can do what, Limits), a part of a
+ * Settings page (Storage), a page a member keeps but whose row is not in
+ * their menu (Automations). So "every page" is the tables and never a second
+ * list.
  *
- * Who sees a page is decided as the sidebar decides it (`role`: the console
- * the viewer is shown, `opens`: what the route policy lets them open), and
- * the route policy is asked again for every path (`routeAccess`): a member
- * is never handed a page that bounces them. A scope's Home is a member's
+ * Who sees a page is decided as the sidebar decides it (`role`, the console
+ * the viewer is shown), and the route policy is asked again for every path
+ * (`routeAccess`): a member is never handed a page that bounces them. A scope's Home is a member's
  * `/open/<kind>/<id>` (`objectHrefFor`), as every member list links it.
  */
 
@@ -34,18 +34,23 @@ import {
 import {
   NAV_ITEMS,
   NAV_SECTIONS,
+  activeSettingsPage,
   navFor,
   navSection,
   navVisibleTo,
   objectHrefFor,
   sectionFor,
+  sectionPagesFor,
+  settingsFor,
   type NavAudience,
   type NavGroupView,
   type NavItem,
   type NavSection,
   type NavSectionView,
+  type SettingsGroup,
+  type SettingsPage,
 } from "../../../lib/console-nav";
-import { routeAccess } from "../../../lib/route-policy";
+import { routeAccess, type ViewAs } from "../../../lib/route-policy";
 import {
   scopeHref,
   scopedSectionView,
@@ -57,6 +62,10 @@ export interface HostPageWords {
   section: (section: NavSection) => string;
   /** A page's name (`useNavWords().page`). */
   page: (item: NavItem) => string;
+  /** Settings, its groups and its pages (`useNavWords`). */
+  settings: string;
+  settingsGroup: (group: SettingsGroup) => string;
+  settingsPage: (page: SettingsPage) => string;
   /** A scope's own row: its Home, its Settings (the scope sidebar's words). */
   scopeRow: (row: "home" | "settings") => string;
   /** The scope's noun, "Space" or "Project" (the vocabulary door). */
@@ -66,20 +75,20 @@ export interface HostPageWords {
 export interface HostPagesInput {
   /** The console the viewer is shown. */
   role: NavAudience;
-  /** What the route policy lets them open (`useConsoleGate`). */
-  opens: NavAudience;
+  /** The level they view it as (`useViewAs`): an owner's Settings pages. */
+  viewAs: ViewAs["viewAs"];
   /** The space or project the page is in; null on a pod-wide page. */
   scope: SpaceNavScope | null;
   words: HostPageWords;
   /** The pod's nav for this viewer; `navFor` (a seam for the tests). */
-  nav?: (role: NavAudience, opens: NavAudience) => NavGroupView[];
+  nav?: (role: NavAudience) => NavGroupView[];
   /** Every page the nav table names; `NAV_ITEMS` (a seam for the tests). */
   table?: readonly NavItem[];
 }
 
-/** Whether the route policy lets a viewer who opens `opens` open this path. */
-export function mayOpenPath(path: string, opens: NavAudience): boolean {
-  if (opens === "admin") return true;
+/** Whether the route policy lets the reader of the `role` console open this path. */
+export function mayOpenPath(path: string, role: NavAudience): boolean {
+  if (role === "admin") return true;
   const pathname = path.split(/[?#]/, 1)[0] ?? path;
   return routeAccess(pathname) !== "admin";
 }
@@ -92,10 +101,10 @@ function sectionPages(
   where: string | null
 ): CommandBarPage[] {
   const name = words.section(view.section);
-  // A section with no page of its own opens its first page (Display opens
-  // Views): the page's entry, which already carries the section's name as
+  // A section with no page of its own opens one of its pages (Team opens
+  // People): the page's entry, which already carries the section's name as
   // its subtitle and keyword, stands for both. Kept apart, the bar's one
-  // entry per path would hide "Views" behind "Display".
+  // entry per path would hide "People" behind "Team".
   const opensAPage = view.pages.some((p) => p.href === view.href);
   return [
     ...(opensAPage
@@ -118,11 +127,10 @@ function sectionPages(
   ];
 }
 
-/** The scope's own pages: its Home, its Views, Building blocks, Data and Engine, its Settings. */
+/** The scope's own pages: its Home, its Data, Interfaces and Engine, its Settings. */
 function scopePages(
   scope: SpaceNavScope,
   role: NavAudience,
-  opens: NavAudience,
   words: HostPageWords
 ): CommandBarPage[] {
   // The scope sidebar's rows with no reads: the rows that are pages.
@@ -135,7 +143,7 @@ function scopePages(
       title: words.scopeRow(kind),
       path:
         kind === "home"
-          ? objectHrefFor(opens, href, scope.kind, scope.id)
+          ? objectHrefFor(role, href, scope.kind, scope.id)
           : href,
       subtitle: where,
       keywords: [where],
@@ -144,7 +152,7 @@ function scopePages(
   const sections = nav.sections
     .map((r) => (r.target.kind === "section" ? r.target.section : null))
     .filter((id): id is NonNullable<typeof id> => id !== null)
-    .map((id) => sectionFor(navSection(id), role, opens))
+    .map((id) => sectionFor(navSection(id), role))
     .filter((v): v is NavSectionView => v !== null)
     .map((v) => scopedSectionView(scope, v));
   return [
@@ -154,43 +162,75 @@ function scopePages(
   ];
 }
 
+/** Settings' pages for this viewer, each said as a page of Settings. */
+function settingsPages(
+  role: NavAudience,
+  viewAs: ViewAs["viewAs"],
+  words: HostPageWords
+): CommandBarPage[] {
+  return settingsFor(role, viewAs).flatMap((group) =>
+    group.pages.map((page) => ({
+      id: `settings:${page.id}`,
+      title: words.settingsPage(page),
+      path: page.href,
+      subtitle: words.settings,
+      keywords: [words.settings, words.settingsGroup(group)],
+    }))
+  );
+}
+
 /** The section a page belongs to, through the page it is folded into. */
 function sectionOfPage(
   item: NavItem,
+  role: NavAudience,
   table: readonly NavItem[]
 ): NavSection | null {
   const own = NAV_SECTIONS.find(
-    (s) => s.landing === item.id || (s.pages as string[]).includes(item.id)
+    (s) =>
+      sectionFor(s, role) !== null &&
+      (s.landing === item.id ||
+        sectionPagesFor(s, role).some((p) => p.id === item.id))
   );
   if (own || !item.within) return own ?? null;
   const parent = table.find((i) => i.id === item.within);
-  return parent ? sectionOfPage(parent, table) : null;
+  return parent ? sectionOfPage(parent, role, table) : null;
 }
 
 /**
- * The nav table's pages this viewer may see and the sidebar has no row for
- * (`listed`: its paths). Only those are named: a section's own page (Home) is
- * named by its section and has no page word. A member's console hides whole sections
- * (`memberMenu: false`): their folded pages stay hidden with them.
+ * The nav table's pages this viewer may see that nothing above listed
+ * (`listed`: the paths). Each says where it belongs: Settings for a part of
+ * one of its pages, else its section in the menu when it has one.
  */
 function unlistedPages(
   role: NavAudience,
-  opens: NavAudience,
+  viewAs: ViewAs["viewAs"],
   words: HostPageWords,
   table: readonly NavItem[],
   listed: ReadonlySet<string>
 ): CommandBarPage[] {
+  const settings = settingsFor(role, viewAs).flatMap((g) => g.pages);
   return table.flatMap((item) => {
-    if (listed.has(item.href) || !navVisibleTo(item, opens)) return [];
-    const section = sectionOfPage(item, table);
-    if (role === "member" && section?.memberMenu === false) return [];
-    const name = section ? words.section(section) : null;
+    if (listed.has(item.href) || !navVisibleTo(item, role)) return [];
+    const inSettings = activeSettingsPage(item.href);
+    const page = settings.find((p) => p.id === inSettings);
+    const section = page ? null : sectionOfPage(item, role, table);
+    const place = page
+      ? {
+          subtitle: words.settings,
+          keywords: [words.settings, words.settingsPage(page)],
+        }
+      : section
+        ? {
+            subtitle: words.section(section),
+            keywords: [words.section(section)],
+          }
+        : {};
     return [
       {
         id: `page:${item.id}`,
         title: words.page(item),
         path: item.href,
-        ...(name ? { subtitle: name, keywords: [name] } : {}),
+        ...place,
       },
     ];
   });
@@ -198,33 +238,37 @@ function unlistedPages(
 
 /**
  * The pages this viewer may open from here, in order: the scope's first,
- * then the sidebar's, then the nav table's pages with no row, each path once.
+ * then the sidebar's, Settings', and the rest of the nav table, each path
+ * once.
  */
 export function hostPages({
   role,
-  opens,
+  viewAs,
   scope,
   words,
   nav = navFor,
   table = NAV_ITEMS,
 }: HostPagesInput): CommandBarPage[] {
-  const pod = nav(role, opens).flatMap((g) =>
-    g.sections.flatMap((v) => sectionPages(v, words, "", null))
-  );
+  const listed = [
+    ...nav(role).flatMap((g) =>
+      g.sections.flatMap((v) => sectionPages(v, words, "", null))
+    ),
+    ...settingsPages(role, viewAs, words),
+  ];
   const all = [
-    ...(scope ? scopePages(scope, role, opens, words) : []),
-    ...pod,
+    ...(scope ? scopePages(scope, role, words) : []),
+    ...listed,
     ...unlistedPages(
       role,
-      opens,
+      viewAs,
       words,
       table,
-      new Set(pod.map((p) => p.path))
+      new Set(listed.map((p) => p.path))
     ),
   ];
   const seen = new Set<string>();
   return all.filter((p) => {
-    if (seen.has(p.path) || !mayOpenPath(p.path, opens)) return false;
+    if (seen.has(p.path) || !mayOpenPath(p.path, role)) return false;
     seen.add(p.path);
     return true;
   });

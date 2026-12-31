@@ -192,7 +192,12 @@ describe("a theme's look reaches the frame tokens", () => {
     const { vars } = compiled(
       ":root { --pa-radius-scale: 1.5; --synap-radius-floating: 10px; }"
     );
-    expect(vars["--synap-radius-container"]).toBe("12px");
+    // The container radius as the mirror writes it, times the scale.
+    const container = Number(
+      /--synap-radius-container:\s*(\d+(?:\.\d+)?)px/.exec(mirror)?.[1]
+    );
+    expect(container).toBeGreaterThan(0);
+    expect(vars["--synap-radius-container"]).toBe(`${container * 1.5}px`);
     expect(vars["--synap-radius-floating"]).toBe("10px");
     expect(vars["--synap-radius-pill"]).toBeUndefined();
   });

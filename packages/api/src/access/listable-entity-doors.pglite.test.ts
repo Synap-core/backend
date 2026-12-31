@@ -425,6 +425,16 @@ const LISTING: Record<string, Fixture> = {
       return c.window!({ projectId: DEMO_PROJ, from: WIN_FROM, to: WIN_TO });
     },
   },
+  // The same WHERE, grouped by kind.
+  countByKind: {
+    count: async (c) => {
+      const r = (await c.countByKind!({})) as {
+        kinds: Array<{ profileSlug: string; count: number }>;
+      };
+      return r.kinds.find((k) => k.profileSlug === "deal")?.count ?? 0;
+    },
+    expected: 4,
+  },
   // Not in a project: REAL and REAL_P. DEMO_S is in no filing (only a subject
   // link), so only the sample half of the rule keeps it out of this inbox.
   countWithoutProject: {
@@ -826,6 +836,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
   "services/event-sync/declared-record-kinds.ts":
     "the record that holds a universal code (dedup)",
+  "services/team-roster-context.ts":
+    "the team's own person records, found by each member's atoms or unique name (dedup hints for capture and orient), never a listing",
   "services/proposals/record-gate.ts":
     "which of the records a request names this reader may read, by id: ids only, no row is listed",
   "services/whiteboards/place-on-board.ts":

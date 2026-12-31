@@ -67,12 +67,17 @@ vi.mock("../../../../lib/trpc", () => {
         moveState: query(() => h.moveState),
         undoMove: mutation,
         rebuildWorkers: mutation,
+        setLead: mutation,
         criterionPlaybooks: query(() => ({
           playbooks: h.playbooks,
           subjectId: null,
         })),
       },
       playbooks: { run: mutation },
+      // The lead's word: no conversation is said here (`conversationId`
+      // absent), so the block draws nothing and asks nothing.
+      chat: { getMessages: query(() => undefined) },
+      sendLine: { preview: query(() => undefined), send: mutation },
       entities: { create: mutation, attachFacet: mutation },
       users: { me: query(() => ({ id: h.viewerId })) },
       projects: {

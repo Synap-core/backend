@@ -2,7 +2,7 @@
  * `spaceNav`: a space's or a project's own sidebar (decision 573c6a88,
  * founder 9 Dec 2026): it mirrors the pod's sections inside the scope.
  * Each case rules out a wrong outcome: a space that still lists its kinds,
- * processes or views (they live on Data, Engine and Display now); chats
+ * processes or views (they live on Data, Engine and Interfaces now); chats
  * that cannot be hidden, or a project's (it has none in the sidebar); a
  * project that loses its goals and spaces; a failed read drawn as empty; a
  * project offered a Settings door to nothing.
@@ -22,19 +22,19 @@ const keys = (nav: SpaceNav) => [
 ];
 
 describe("spaceNav: a space", () => {
-  it("is Home, Data, Display, Engine, its chats, Settings", () => {
+  it("is Home, Interfaces, Data, Engine, its chats, Settings", () => {
     const nav = spaceNav({ scope: ws, chats: [{ id: "c1", title: "Team" }] });
     expect(keys(nav)).toEqual([
       "home",
+      "section:interfaces",
       "section:data",
-      "section:display",
       "section:engine",
       "group:chats",
       "settings",
     ]);
     expect(nav.sections.map((r) => r.target)).toEqual([
+      { kind: "section", section: "interfaces" },
       { kind: "section", section: "data" },
-      { kind: "section", section: "display" },
       { kind: "section", section: "engine" },
     ]);
     expect(nav.settings?.target).toEqual({ kind: "settings" });
@@ -69,7 +69,7 @@ describe("spaceNav: a space", () => {
 });
 
 describe("spaceNav: a project", () => {
-  it("is Home, its goals, the spaces it uses, Views, Building blocks, Data, Engine; no Settings, no chats", () => {
+  it("is Home, its goals, the spaces it uses, Interfaces, Data, Engine; no Settings, no chats", () => {
     const nav = spaceNav({
       scope: project,
       goals: [{ id: "g1", name: "Launch" }],
@@ -83,8 +83,8 @@ describe("spaceNav: a project", () => {
       "home",
       "group:goals",
       "group:spaces",
+      "section:interfaces",
       "section:data",
-      "section:display",
       "section:engine",
     ]);
     expect(nav.before[1].rows.map((r) => r.label)).toEqual(["Brand", "Sales"]);

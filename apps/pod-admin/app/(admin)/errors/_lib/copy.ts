@@ -55,7 +55,7 @@ export const fr: Catalog<typeof en> = {
   "row.where": "{where} · {when}",
   "noun.fault": "Erreur serveur",
   "door.rest": "Hub / REST",
-  "door.trpc": "App / tRPC",
+  "door.trpc": "Application / tRPC",
   "door.proposal": "Approbation",
   "fact.when": "Quand",
   "fact.request": "Requête",

@@ -90,6 +90,8 @@ export async function readGoalConversation(
     channelId: string | null;
     status: string;
   } | null;
+  /** Someone is in charge, also when the reader may not open their session. */
+  led: boolean;
 }> {
   const room = await findObjectChannel({ type: "track", id: trackId });
   const holder = room ? await conversationHolder(db, room.id) : null;
@@ -106,6 +108,7 @@ export async function readGoalConversation(
           status: session.status,
         }
       : null,
+    led: holder !== null,
   };
 }
 
@@ -145,8 +148,8 @@ async function heldBy(
   const session = await readableSession(holder.sessionId, reader);
   return refused(
     session
-      ? `Already in the charge of session "${resolveSessionTitle(session)}" (${session.id}). Nothing was changed.`
-      : "Already in the charge of another agent. Nothing was changed."
+      ? `Already in charge: session "${resolveSessionTitle(session)}" (${session.id}). Nothing was changed.`
+      : "Already in charge: another agent. Nothing was changed."
   );
 }
 

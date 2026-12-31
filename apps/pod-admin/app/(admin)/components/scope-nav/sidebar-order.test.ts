@@ -1,6 +1,6 @@
 /**
  * The pod sidebar and a space's or project's sidebar list their shared
- * sections in ONE order (founder, 21 Dec 2026): Data, Display, Engine. Both
+ * sections in ONE order (founder, 21 Dec 2026): Interfaces, Data, Engine. Both
  * are derived here, never typed twice, so one cannot move without the other.
  */
 import { spaceNav } from "@synap-core/types/space-nav";
