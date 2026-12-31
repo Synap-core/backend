@@ -33,6 +33,7 @@ export type ToolExecutorRef = "is-agent" | "external-agent" | "hybrid";
 /**
  * How a Tool's credential is resolved at execution time.
  *   static     — the tool's own `credentialRef` (one shared credential). DEFAULT.
+ *   fixed      — the tool's own `credentialRef`, always (a company account).
  *   per_user   — the acting human user's own credential (a
  *                `participant(userId) --provides_credential--> secret` link).
  *   per_agent  — the acting agent-user's own credential (same link, agent id).
@@ -46,7 +47,7 @@ export type ToolExecutorRef = "is-agent" | "external-agent" | "hybrid";
 // alias derived from the const is inlined away by its bundler); the column's
 // `satisfies` below fails the build if the list gains a value it lacks.
 export type ToolAuthBinding =
-  "static" | "per_user" | "per_agent" | "per_entity";
+  "static" | "fixed" | "per_user" | "per_agent" | "per_entity";
 
 /**
  * The CLOSED vocabulary of abstract intents — the ROUTING axis over the verb
