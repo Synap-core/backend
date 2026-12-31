@@ -120,6 +120,7 @@ import { proposalExecRegistry } from "../routers/proposals/execution-registry.js
 import { registerCapabilityExecutors } from "../routers/proposals/executors/capability.js";
 import { executeCapability } from "../services/capabilities/execute-capability.js";
 import { buildSkillBridges } from "../services/skills/run-skill-in-sandbox.js";
+import { proposalHeading } from "@synap-core/types/proposals/readings";
 import { reviewedKeysFor, triggerProviderAction } from "./external-dispatch.js";
 import { readReviewedKeys } from "./reviewed-keys.js";
 
@@ -264,6 +265,16 @@ const DOORS: Array<[string, () => Promise<unknown>]> = [
       }),
   ],
 ];
+
+it("a direct tool call's request is titled with its tool", async () => {
+  await DOORS[1]![1]();
+  const { data } = await onlyProposal();
+  const { heading } = proposalHeading(
+    { targetType: "capability", proposalType: "capability.run", data },
+    data
+  );
+  expect(heading).toContain('"desk"');
+});
 
 describe.each(DOORS)("a request filed by %s", (_door, ask) => {
   it("records the key it is reviewed with, by reference", async () => {

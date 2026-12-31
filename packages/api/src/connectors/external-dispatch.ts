@@ -4452,6 +4452,8 @@ export async function triggerProviderAction(
         data: {
           capabilityKind: "tool",
           capabilityId: govTool.id,
+          // The review names the tool the call, and its key, go to.
+          name: govTool.name,
           provider,
           method: input.method,
           path: input.path,
