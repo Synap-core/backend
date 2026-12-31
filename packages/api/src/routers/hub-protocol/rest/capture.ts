@@ -105,7 +105,6 @@ import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
 import {
   requireOwnedSessionHandle,
-  resolveVerifiedSessionId,
 } from "../_middleware/session.js";
 import { stageCaptureSources } from "../../../services/intake/record-structure-intake.js";
 import {
@@ -1204,11 +1203,11 @@ export function registerCaptureRoutes(app: HubHono): void {
       );
       // Event-mode scoping: forward the active focus session so captured
       // entities link to it via `session --produced--> entity`. The verified
-      // X-Session-Id header wins; otherwise the body's handle (what
-      // /capture/structure returned) — honoured only when the caller OWNS that
-      // session. A body-only caller used to lose the session, so a degraded
-      // salvage landed outside the run the rerun door replaces.
-      const sessionId = await resolveVerifiedSessionId(
+      // X-Session-Id header is the session; a body handle (what
+      // /capture/structure returned) is the more exact of the two when the
+      // caller OWNS it, and is REFUSED when not, so a session that asks first
+      // always holds the write that names it.
+      const sessionId = await requireOwnedSessionHandle(
         userId,
         c.get("sessionId"),
         body.sessionId
@@ -1319,7 +1318,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
         sessionId:
-          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
+          (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
           null,
         projectId: body.projectId ?? null,
       });
@@ -1439,7 +1438,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
         sessionId:
-          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
+          (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
           null,
         projectId: body.projectId ?? null,
       });
