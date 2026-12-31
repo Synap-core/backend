@@ -1059,7 +1059,7 @@ describe("the websites an agent's cell needs", () => {
       await expect(
         reviseProposal({
           proposalId: ask!.id as string,
-          patch: { fields },
+          patch: { kind: "inner", fields },
           actorId: ADMIN,
           actingAgentUserId: ADMIN_AGENT,
         })
