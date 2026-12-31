@@ -21,6 +21,9 @@ const h = vi.hoisted(() => ({
   refusedId: null as string | null,
   triageSilent: false,
   messages: new Map<string, string>(),
+  /** The account holds no conversation: posts go out and are kept nowhere. */
+  notKept: false,
+  sent: [] as string[],
 }));
 
 vi.mock("@synap/database", (importOriginal) =>
@@ -37,7 +40,14 @@ vi.mock("@synap/database", (importOriginal) =>
         }),
       }),
     },
-    ownExternalChannel: async () => ({ channelId: "ch-1", created: false }),
+    ownExternalChannel: async () =>
+      h.notKept ? null : { channelId: "ch-1", created: false },
+    mirrorMessageToBoundExternal: async (m: { content: string }) => {
+      const id = /#all\/([^)]+)\)/.exec(m.content)?.[1] ?? "suggestion";
+      if (id === h.refusedId) throw new Error("cannot be sent");
+      h.sent.push(id);
+      return { mirrored: true };
+    },
     insertChannelMessage: async (m: {
       id?: string;
       metadata: { gmailId?: string };
@@ -112,6 +122,8 @@ beforeEach(() => {
   h.refusedId = null;
   h.triageSilent = false;
   h.messages.clear();
+  h.notKept = false;
+  h.sent = [];
 });
 
 describe("the mail feed posts each email once", () => {
@@ -149,5 +161,18 @@ describe("the mail feed posts each email once", () => {
     expect(h.watermark).toBeUndefined();
     h.triageSilent = false;
     expect(await runMailFeed()).toMatchObject({ posted: 3 });
+  });
+
+  it("kept nowhere: an email that cannot go out is passed, and none is sent twice", async () => {
+    h.notKept = true;
+    h.refusedId = "m2";
+    expect(await runMailFeed()).toMatchObject({ posted: 2, kept: false });
+    h.refusedId = null;
+    expect(await runMailFeed()).toMatchObject({ posted: 0, kept: false });
+    expect(h.sent.filter((id) => id !== "suggestion").sort()).toEqual([
+      "m1",
+      "m3",
+    ]);
+    expect(h.watermark).toBe(Date.parse(at(3)));
   });
 });

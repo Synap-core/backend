@@ -384,11 +384,21 @@ export async function runMailFeed(): Promise<RunMailFeedResult> {
       continue;
     }
 
-    try {
-      if (!feedChannelId) {
+    if (!feedChannelId) {
+      // Kept nowhere, so no message id refuses a repeat: an email that cannot
+      // go out is logged and passed by the watermark, so the ones after it
+      // are never sent twice.
+      try {
         if (await sendOnly(buildMailMessage(email, t))) posted += 1;
-        continue;
+      } catch (err) {
+        logger.error(
+          { err, gmailId: email.id },
+          "mail feed: post failed; not kept on the pod, so not tried again"
+        );
       }
+      continue;
+    }
+    try {
       const { inserted } = await insertChannelMessage({
         id: mailMessageId(feedChannelId, email.id),
         channelId: feedChannelId,
