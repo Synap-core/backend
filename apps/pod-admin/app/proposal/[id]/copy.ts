@@ -157,6 +157,16 @@ export const en = {
     "The person this request is for may not start it in this space, so nothing was started.",
   "refusal.wrongRuntime":
     "This request is another person's. Skills run on a service here that cannot be kept to their own accounts, so nothing ran.",
+  "refusal.notInSpace":
+    "The person this request is for is not in this space, so nothing was started.",
+  "refusal.sessionsOfAnother":
+    "These sessions belong to the person who asked: only they can approve this. Nothing was started.",
+  "refusal.cannotOpenRun":
+    "This would run something you cannot open, so nothing was started. Somebody who can open it has to approve it.",
+  "refusal.homeNotTheirs":
+    "This home uses a space the person who asked cannot open. Nothing was started.",
+  "refusal.newChecks": "Only its person can approve new automatic checks.",
+  "refusal.personLeft": "Its person has left. Start a new goal.",
   "stopped.filed":
     "{filed} of {total, plural, one {# item} other {# items}} filed",
   "stopped.couldNot": "{n} could not be filed",
@@ -634,6 +644,18 @@ export const fr: Catalog<typeof en> = {
     "La personne pour qui cette demande est faite ne peut pas le lancer dans cet espace, rien n’a donc été lancé.",
   "refusal.wrongRuntime":
     "Cette demande est celle d’une autre personne. Ici, les compétences tournent sur un service qui ne peut pas s’en tenir à ses comptes : rien n’a été lancé.",
+  "refusal.notInSpace":
+    "La personne pour qui cette demande est faite n’est pas dans cet espace, rien n’a donc été lancé.",
+  "refusal.sessionsOfAnother":
+    "Ces sessions sont celles de la personne qui a fait la demande : elle seule peut l’approuver. Rien n’a été lancé.",
+  "refusal.cannotOpenRun":
+    "Cette demande lancerait quelque chose que vous ne pouvez pas ouvrir, rien n’a donc été lancé. Une personne qui peut l’ouvrir doit l’approuver.",
+  "refusal.homeNotTheirs":
+    "Cette maison utilise un espace que la personne qui a fait la demande ne peut pas ouvrir. Rien n’a été lancé.",
+  "refusal.newChecks":
+    "Seule la personne à qui est cet objectif peut approuver de nouvelles vérifications automatiques.",
+  "refusal.personLeft":
+    "La personne à qui était cet objectif est partie. Créez un nouvel objectif.",
   "stopped.filed":
     "{filed} sur {total, plural, one {# élément classé} other {# éléments classés}}",
   "stopped.couldNot":
