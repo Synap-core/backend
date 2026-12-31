@@ -336,6 +336,8 @@ export class EntityUpsertService {
       const resolution = await resolveIdentity(this.db, {
         userId: input.userId,
         signals,
+        // Adopting a match writes on it (link, signals, role).
+        toChange: true,
       });
       if (resolution.match !== "strong" || !resolution.entity) return null;
       // Load the full row — the SSOT returns a minimal projection.

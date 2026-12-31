@@ -370,6 +370,8 @@ export async function resolveOrCreateExternalChannel(
           value: `${args.provider}:${args.participantExternalId}`,
         },
       ],
+      // The conversation is bound to the record, which takes its title.
+      toChange: true,
     });
     if (resolution.match === "strong" && resolution.entity) {
       bornContextObjectId = resolution.entity.id;

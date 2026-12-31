@@ -205,7 +205,12 @@ async function strongMatch(
   userId: string,
   signal: { type: string; value: string }
 ): Promise<string | null> {
-  const r = await resolveIdentity(db, { userId, signals: [signal] });
+  const r = await resolveIdentity(db, {
+    userId,
+    signals: [signal],
+    // The person found is bound to the chat and written on (reach facts).
+    toChange: true,
+  });
   return r.match === "strong" && r.entity ? r.entity.id : null;
 }
 

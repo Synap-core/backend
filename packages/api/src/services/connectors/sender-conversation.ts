@@ -32,15 +32,22 @@ export interface SenderConversation {
   contextEntityId: string | null;
 }
 
-/** The record the sender's address matches, or null. */
+/**
+ * The record the sender's address matches, or null. `toChange`: only a record
+ * this person may change (a new conversation is bound to it and takes its
+ * title); without it, any record, to find the account's own conversation a
+ * record once keyed.
+ */
 async function addressMatch(
   userId: string,
-  email: string
+  email: string,
+  toChange: boolean
 ): Promise<string | null> {
   try {
     const resolution = await resolveIdentity(db, {
       userId,
       signals: [{ type: "email", value: email }],
+      toChange,
     });
     return resolution.match === "strong" && resolution.entity
       ? resolution.entity.id
@@ -59,10 +66,11 @@ export async function senderConversation(args: {
   userId: string;
   email: string;
 }): Promise<SenderConversation> {
-  const matched = await addressMatch(args.userId, args.email);
+  const matched = await addressMatch(args.userId, args.email, true);
+  const keyedBy = await addressMatch(args.userId, args.email, false);
   const keys = [
     ...new Set(
-      [args.email, args.email.trim().toLowerCase(), matched].filter(
+      [args.email, args.email.trim().toLowerCase(), matched, keyedBy].filter(
         (k): k is string => !!k
       )
     ),

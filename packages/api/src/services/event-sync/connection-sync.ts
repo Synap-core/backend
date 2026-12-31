@@ -1017,7 +1017,12 @@ async function strongIdentityMatch(
     entity.identity.source
   );
   if (signals.length === 0) return null;
-  const resolution = await resolveIdentity(db, { userId: owner, signals });
+  // The match takes the synced record's code, refresh and facts.
+  const resolution = await resolveIdentity(db, {
+    userId: owner,
+    signals,
+    toChange: true,
+  });
   return resolution.match === "strong" && resolution.entity
     ? resolution.entity.id
     : null;

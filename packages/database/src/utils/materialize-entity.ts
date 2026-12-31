@@ -226,6 +226,8 @@ export async function materializeEntity(
       const resolution = await resolveIdentity(db, {
         userId: input.userId,
         signals,
+        // A reused record is enriched (signals, project filing).
+        toChange: true,
       });
       if (resolution.match === "strong" && resolution.entity) {
         // Load the full row — the resolver returns a minimal projection.

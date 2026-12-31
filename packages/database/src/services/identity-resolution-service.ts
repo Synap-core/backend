@@ -44,6 +44,7 @@ import {
   propertyDefs,
 } from "../schema/index.js";
 import type * as schema from "../schema/index.js";
+import { writableEntityIds } from "../utils/channel-visibility.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -586,6 +587,9 @@ export function signalsFromExplicit(
  *                  candidates. REQUIRED for the weak path — omit it and only the
  *                  strong (globally-unique) path runs, so no scoped read leaks.
  * @param limit     Cap on candidate/handle rows scanned (default 25).
+ * @param toChange  The caller writes on what it matches (an import, a sync, a
+ *                  conversation it binds): a strong owner `userId` may not
+ *                  change is no match, so the caller makes its own record.
  *
  * Strong matches short-circuit: `candidates` is empty and no weak query runs.
  */
@@ -599,6 +603,7 @@ export async function resolveIdentity(
     signals?: IdentitySignal[];
     userScope?: SQL;
     limit?: number;
+    toChange?: boolean;
   }
 ): Promise<IdentityResolution> {
   const limit = params.limit ?? 25;
@@ -657,7 +662,16 @@ export async function resolveIdentity(
       );
       const sameKind = new SameKindCheck(db, params.kindSlug, params.alsoKinds);
       const otherKind: ResolvedIdentityEntity[] = [];
+      // A record is used only by someone who may change it.
+      const changeable = params.toChange
+        ? await writableEntityIds(
+            db,
+            params.userId,
+            owners.map((o) => o.id)
+          )
+        : null;
       for (const owner of owners) {
+        if (changeable && !changeable.has(owner.id)) continue;
         if (await sameKind.admits(owner.type)) {
           return {
             match: "strong",

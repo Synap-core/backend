@@ -42,10 +42,7 @@ import {
   type OweExecutor,
   type SideEffectPayload,
 } from "@synap/events";
-import {
-  accessScopeWhere,
-  BELONGS_TO_PROJECT,
-} from "../../utils/project-scope.js";
+import { accessScopeWhere } from "../../utils/project-scope.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 
 /**
@@ -147,28 +144,13 @@ export function entityFloorWhere(userId: string) {
   });
 }
 
-// The entity WRITE floor — what a caller may TARGET for a mutation. It is the
-// floor above minus `visible_to`: sharing a record with a project grants READ,
-// never write, to anyone who reaches it only through that share (a guest, or a
-// project member). Narrowing the exposure branch to `belongs_to_project` also
-// drops the guest-anchor branch entirely (guests only ever hold `visible_to`),
-// and a project editor keeps writing the project's own filed entities.
-export function entityWriteVisibleWhere(userId: string) {
-  return accessScopeWhere({
-    workspaceIdColumn: entities.workspaceId,
-    entityIdColumn: entities.id,
-    ownerColumn: entities.userId,
-    userId,
-    exposureRelationTypes: [BELONGS_TO_PROJECT],
-  });
-}
-
 // The entity READ floors (`entityReadVisibleWhere`, `entityLensWhere`) live in
 // `access/entity-read-floor.ts` so services read them without reaching into a
 // router; re-exported here for the routers that import them from this file.
 export {
   entityReadVisibleWhere,
   entityLensWhere,
+  entityWriteVisibleWhere,
 } from "../../access/entity-read-floor.js";
 
 /**
