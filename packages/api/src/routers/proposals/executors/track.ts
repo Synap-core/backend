@@ -51,7 +51,7 @@ import {
 import { assertApplied, reportApproved } from "./shared.js";
 import {
   approvedRequestOf,
-  personStartingRequest,
+  personInRequestSpace,
 } from "../../../services/proposals/approved-request.js";
 import {
   startTrack,
@@ -228,9 +228,9 @@ export function registerTrackExecutors(): void {
           approvedBy: userId,
           agentUserId: proposal.agentUserId ?? null,
         },
-        // Its person's goal: the runs it starts later are theirs. Every floor
-        // above is read as them AND as the approver: a yes lends no right.
-        actor: { userId: await personStartingRequest(proposal, userId) },
+        // Its person's goal: the runs it starts later are theirs. They open
+        // what it touches; the right to start it is the approver's.
+        actor: { userId: await personInRequestSpace(proposal, userId) },
       });
       assertApplied(result);
 
