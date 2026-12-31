@@ -65,6 +65,7 @@ import {
   readWebhookFilter,
   webhookActionOf,
   webhookDeliveryMatches,
+  type AutomationReadScope,
 } from "@synap-core/types/automations";
 import {
   chainCauseOf,
@@ -1224,6 +1225,12 @@ function rawTriggerMatches(input: TriggerMatchInput): boolean {
   return !hasRecordClause(config) || input.recordMet === true;
 }
 
+/** What an automation's run reads; one the doors would refuse is the default. */
+function readScopeOf(triggerConfig: unknown): AutomationReadScope {
+  const scope = readAutomationReadScope(triggerConfig);
+  return scope.ok ? scope.value : DEFAULT_AUTOMATION_READ_SCOPE;
+}
+
 /** Does this trigger also ask about the record (`triggerConfig.record`)? */
 export function hasRecordClause(triggerConfig: unknown): boolean {
   return (triggerConfig as { record?: unknown } | null)?.record != null;
@@ -1272,6 +1279,7 @@ export async function loadRecordClauseMatches(input: {
         clause: read.clause,
         createdBy: a.createdBy,
         workspaceId: input.workspaceId ?? a.workspaceId,
+        readScope: readScopeOf(a.triggerConfig),
       },
     ];
   });
@@ -1672,9 +1680,7 @@ async function notReadByItsRunsReaders(
   const unread = new Set<string>();
   for (const automation of candidates) {
     const workspaceId = runSpaceOf(automation.workspaceId);
-    const scope = readAutomationReadScope(automation.triggerConfig);
-    // One the doors would refuse reads as the default, as in the executor.
-    const readScope = scope.ok ? scope.value : DEFAULT_AUTOMATION_READ_SCOPE;
+    const readScope = readScopeOf(automation.triggerConfig);
     const key = `${workspaceId ?? ""}|${automation.createdBy}|${readScope}`;
     if (!reads.has(key)) {
       const people = await runReaders({

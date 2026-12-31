@@ -574,6 +574,39 @@ describe("the live matcher", () => {
     expect([fired(mine), fired(theirs)]).toEqual([0, 0]);
   });
 
+  it("a message on a private record that meets the clause starts nothing in a space two people share, and nothing says why", async () => {
+    const mine = await automation(deals(big), {
+      config: { eventPattern: "message.received" },
+    });
+    const room = randomUUID();
+    await q(
+      `insert into channels (id, user_id, workspace_id, title, channel_type, status, metadata)
+       values ($1, $2, $3, 'c', 'group', 'active', '{}'::jsonb)`,
+      [room, PERSON, WS]
+    );
+    const arrivesOn = (entityId: string) =>
+      handleAutomationTriggerMatch({
+        data: {
+          eventType: "external_message.received.completed",
+          subjectId: entityId,
+          userId: PERSON,
+          workspaceId: WS,
+          eventId: randomUUID(),
+          data: { entityId, channelId: room, content: "hello" },
+        } as never,
+      });
+    await arrivesOn(await record({ amount: 5000 }, { space: null }));
+    expect(fired(mine)).toBe(0);
+    const { rows } = await q<{ runs: number; status: string; error: unknown }>(
+      `select (select count(*)::int from automation_runs) as runs, status, error_message as error from automations where id = $1`,
+      [mine]
+    );
+    expect(rows).toEqual([{ runs: 0, status: "active", error: null }]);
+    // CONTROL: the same message on a record everybody there reads starts it.
+    await arrivesOn(await record({ amount: 5000 }));
+    expect(fired(mine)).toBe(1);
+  });
+
   it("does not start on a deleted or absent record, nor on a deletion", async () => {
     const auto = await automation(deals(big));
     const wide = await automation(deals(big), {

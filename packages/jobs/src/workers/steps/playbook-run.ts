@@ -977,7 +977,8 @@ async function leftOutBy(
             clause,
             createdBy: run.ownerId,
             workspaceId: run.workspaceId,
-            // Bound above: the owner may use it here, or from its own space.
+            // Bound above, where the run's readers were asked: `runReadWhere`
+            // here, `subjectReachInSpace` (the space's people) from its own space.
             readable: true,
           })),
           onRefused: (_id, reason) => {
