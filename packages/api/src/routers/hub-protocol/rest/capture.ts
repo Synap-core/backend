@@ -1462,17 +1462,11 @@ export function registerCaptureRoutes(app: HubHono): void {
       return c.json(result);
     } catch (err) {
       logger.error({ err, userId }, "POST /import/apply failed");
-      // Surface BAD_REQUEST (missing/non-pending proposal, empty ops) as 400.
-      const code =
-        err &&
-        typeof err === "object" &&
-        "code" in err &&
-        (err as { code?: string }).code === "BAD_REQUEST"
-          ? 400
-          : 500;
+      // BAD_REQUEST (missing/non-pending proposal, empty ops) is 400; a
+      // session the caller may not name is 403.
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
-        code
+        httpStatusForTrpcError(err)
       );
     }
   });
