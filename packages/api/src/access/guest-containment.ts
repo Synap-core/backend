@@ -147,7 +147,7 @@ export function runPersonGrantIfServed<T>(
   fn: () => Promise<T>
 ): Promise<T> {
   return req && servedRequests.has(req)
-    ? runWithPersonGrantOf(personId, fn)
+    ? runWithPersonGrantOf(personId, fn, req)
     : fn();
 }
 

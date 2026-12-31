@@ -29,6 +29,8 @@ vi.mock("../services/status/status-floor.js", () => ({
 vi.mock("../access/person-grant.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   runWithPersonGrantOf: async (_id: unknown, fn: () => unknown) => fn(),
+  personGrantsForMessage: async () => async (_id: unknown, fn: () => unknown) =>
+    fn(),
 }));
 
 /** The log row `emitLifecycleTransition` appends for a kind's move. */
