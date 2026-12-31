@@ -14,6 +14,7 @@
  * the indexer) and its row goes red.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
+import { HIDDEN_FIELDS } from "@synap-core/types/grants";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -156,6 +157,10 @@ beforeAll(async () => {
     [ENG, OWNER, W, ENGAGEMENT, JSON.stringify({ value: VALUE, site: SITE })]
   );
 }, 120_000);
+
+// Hidden fields are switched off in the product (`HIDDEN_FIELDS`): this suite is
+// about what they do once on.
+HIDDEN_FIELDS.enabled = true;
 
 describe("search and recall leave out what any role hides", () => {
   it("the control: no role hides anything, both carry the value", async () => {

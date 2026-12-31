@@ -65,6 +65,7 @@ import {
   type MemberRole,
   type RoleAnswer,
   type TeamRoleActs,
+  HIDDEN_FIELDS,
 } from "@synap-core/types/grants";
 import {
   resolveAccessLevelLabel,
@@ -371,17 +372,19 @@ export function TeamRolePage({
         )}
       </section>
 
-      <HiddenFieldsSection
-        roleId={role.id}
-        roleName={shownName}
-        cannotSee={role.cannotSee ?? []}
-        isOwner={systemKey === "owner"}
-        canManage={canManage}
-        kinds={kinds}
-        kindsLoading={profiles.isLoading}
-        kindsFailed={profiles.isError}
-        onRetryKinds={() => void profiles.refetch()}
-      />
+      {HIDDEN_FIELDS.enabled ? (
+        <HiddenFieldsSection
+          roleId={role.id}
+          roleName={shownName}
+          cannotSee={role.cannotSee ?? []}
+          isOwner={systemKey === "owner"}
+          canManage={canManage}
+          kinds={kinds}
+          kindsLoading={profiles.isLoading}
+          kindsFailed={profiles.isError}
+          onRetryKinds={() => void profiles.refetch()}
+        />
+      ) : null}
 
       <ActsSection
         role={{ base, acts: role.acts as TeamRoleActs, systemKey }}

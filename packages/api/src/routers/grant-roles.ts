@@ -58,6 +58,8 @@ import {
   teamRoleBase,
   type MemberRole,
   type TeamRoleActs,
+  HIDDEN_FIELDS,
+  HIDDEN_FIELDS_LATER,
 } from "@synap-core/types/grants";
 import {
   router,
@@ -437,6 +439,11 @@ export const grantRolesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
+      if (!HIDDEN_FIELDS.enabled)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: HIDDEN_FIELDS_LATER,
+        });
       const current = await repo().findUsable(ctx.userId, input.id);
       if (!current?.forPeople) throw new TRPCError({ code: "NOT_FOUND" });
       await assertRealFields(input.cannotSee);

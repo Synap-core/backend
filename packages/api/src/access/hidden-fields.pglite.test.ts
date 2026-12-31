@@ -21,6 +21,7 @@
  * the search index, the IS, event appends, the audit log, the job queue.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
+import { HIDDEN_FIELDS } from "@synap-core/types/grants";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -243,6 +244,10 @@ const EXITS: Record<string, (userId: string) => Promise<unknown>> = {
       )
     ),
 };
+
+// Hidden fields are switched off in the product (`HIDDEN_FIELDS`): this suite is
+// about what they do once on.
+HIDDEN_FIELDS.enabled = true;
 
 describe("a team role's hidden fields, at every exit", () => {
   it("only system rows: no mask (no behaviour change)", async () => {

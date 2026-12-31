@@ -15,6 +15,7 @@
  * Not covered: the look, the pod's own checks (those are the API's tests).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HIDDEN_FIELDS } from "@synap-core/types/grants";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
@@ -248,6 +249,10 @@ function choose(id: string, label?: string) {
     select!.dispatchEvent(new Event("change", { bubbles: true }));
   });
 }
+
+// Hidden fields are switched off in the product (`HIDDEN_FIELDS`): this suite is
+// about what they do once on.
+HIDDEN_FIELDS.enabled = true;
 
 describe("New role for people", () => {
   it("asks what it is for, then creates a role for people and lists the people's roles apart from the keys'", async () => {

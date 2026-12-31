@@ -26,7 +26,11 @@
  */
 import { db, GrantRoleRepository, isUniqueViolation } from "@synap/database";
 import type { GrantRoleRecord } from "@synap/database/schema";
-import { teamRoleBase, type TeamRoleActs } from "@synap-core/types/grants";
+import {
+  HIDDEN_FIELDS,
+  teamRoleBase,
+  type TeamRoleActs,
+} from "@synap-core/types/grants";
 import { isPodAdmin } from "../utils/workspace-role.js";
 import {
   assertMayWidenHeld,
@@ -164,13 +168,18 @@ export async function applyTemplateTeamRoles(input: {
       continue;
     }
     try {
-      const unknown = await unknownHiddenFields(decl.cannotSee ?? []);
+      // A declared hidden field is kept in the template, not applied, and
+      // nobody is told about it, while hidden fields are off.
+      const declaredHidden = HIDDEN_FIELDS.enabled
+        ? (decl.cannotSee ?? [])
+        : [];
+      const unknown = await unknownHiddenFields(declaredHidden);
       const unknownSet = new Set(unknown.map((u) => u.field));
       const want = {
         name: decl.label.en.trim(),
         permissions: templateRolePermissions(decl.can),
         acts: (decl.acts ?? {}) as TeamRoleActs,
-        cannotSee: (decl.cannotSee ?? []).filter((f) => !unknownSet.has(f)),
+        cannotSee: declaredHidden.filter((f) => !unknownSet.has(f)),
       };
       const said = unknown.length > 0 ? { unknownFields: unknown } : {};
       // One role per key in the pod: a pack that ships a key its base

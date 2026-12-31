@@ -369,3 +369,17 @@ export function systemKeyOfSeatRole(
 export function baseOfSystemKey(key: TeamRoleSystemKey): MemberRole {
   return key === "member" ? "viewer" : key;
 }
+
+/**
+ * THE switch for hidden fields (a role's `cannot_see`): off, hidden fields
+ * arrive in a later change. One place, read by every part that shows, applies
+ * or answers a hidden field: the role pages hide their section, the write
+ * door refuses in plain words, the template apply leaves a declared hidden
+ * field unapplied, and the readers behave as if no role hid a field. Values
+ * already stored stay stored. Turning them on again is this one line, pinned
+ * by `hidden-fields-switch.tripwire.test.ts` (screen and door read the same).
+ */
+export const HIDDEN_FIELDS = { enabled: false };
+
+/** What the write door says while hidden fields are off. */
+export const HIDDEN_FIELDS_LATER = "Hidden fields arrive in a later change.";

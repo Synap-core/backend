@@ -24,6 +24,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { HIDDEN_FIELDS } from "@synap-core/types/grants";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -277,6 +278,10 @@ const as = async (
     ...init,
     headers: { ...(init.headers ?? {}), "x-test-user": user },
   });
+
+// Hidden fields are switched off in the product (`HIDDEN_FIELDS`): this suite is
+// about what they do once on.
+HIDDEN_FIELDS.enabled = true;
 
 describe("/api/files reads under the person's team role", () => {
   for (const [what, path] of [

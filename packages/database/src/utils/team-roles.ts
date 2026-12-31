@@ -41,6 +41,7 @@ import {
   type TeamRoleSystemKey,
   type GrantRequest,
   type GrantScope,
+  HIDDEN_FIELDS,
 } from "@synap-core/types/grants";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -1153,6 +1154,8 @@ export async function personGrantOf(
  * person's answers are masked, and nothing else is read.
  */
 async function anyRoleHidesAField(database: Database): Promise<boolean> {
+  // Switched off (`HIDDEN_FIELDS.enabled`): stored values stay, none applies.
+  if (!HIDDEN_FIELDS.enabled) return false;
   const rows: unknown[] = await database
     .select({ id: grantRoles.id })
     .from(grantRoles)
@@ -1173,6 +1176,7 @@ async function anyRoleHidesAField(database: Database): Promise<boolean> {
 export async function fieldsHiddenByAnyRole(
   database: Database
 ): Promise<Set<string>> {
+  if (!HIDDEN_FIELDS.enabled) return new Set();
   const rows: Array<{ cannotSee: string[] | null }> = await database
     .select({ cannotSee: grantRoles.cannotSee })
     .from(grantRoles)

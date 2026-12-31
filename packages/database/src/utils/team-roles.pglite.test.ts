@@ -30,7 +30,14 @@ import {
   GrantRoleRepository,
   TeamRoleRefusal,
 } from "../repositories/grant-role-repository.js";
-import { roleAnswerOf, teamRoleOf, teamRoleWriteRefusal } from "./team-roles.js";
+import { HIDDEN_FIELDS } from "@synap-core/types/grants";
+import {
+  fieldsHiddenByAnyRole,
+  roleAnswerOf,
+  teamRoleOf,
+  teamRoleWriteRefusal,
+  viewerMaskOf,
+} from "./team-roles.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -602,5 +609,29 @@ describe("an owner is never limited by a nearer seat", () => {
     );
     const held = await roleAnswerOf(db, "record.delete", ANA, place);
     expect(held?.answer).toBe("never");
+  });
+});
+
+describe("hidden fields switched off", () => {
+  it("what is stored stays, and no reader applies it; on, the same store answers", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    await repo.setCannotSee(crew.id, ["job.salary"]);
+    await seat("workspace_members", SPACE, ANA, "editor", crew.id);
+    const stored = async () =>
+      (await q(`SELECT cannot_see FROM grant_roles WHERE id = $1`, [crew.id]))
+        .rows[0] as { cannot_see: string[] };
+    expect(HIDDEN_FIELDS.enabled).toBe(false);
+    expect(await viewerMaskOf(db, ANA)).toBeNull();
+    expect((await fieldsHiddenByAnyRole(db)).size).toBe(0);
+    expect((await stored()).cannot_see).toEqual(["job.salary"]);
+    HIDDEN_FIELDS.enabled = true;
+    try {
+      expect((await viewerMaskOf(db, ANA))?.any).toEqual(
+        new Set(["job.salary"])
+      );
+      expect(await fieldsHiddenByAnyRole(db)).toEqual(new Set(["job.salary"]));
+    } finally {
+      HIDDEN_FIELDS.enabled = false;
+    }
   });
 });

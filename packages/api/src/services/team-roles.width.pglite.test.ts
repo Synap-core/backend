@@ -18,6 +18,7 @@
  * the event log and its delivery, the audit line, the CP (`fetch`).
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { HIDDEN_FIELDS, HIDDEN_FIELDS_LATER } from "@synap-core/types/grants";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -275,6 +276,10 @@ beforeEach(async () => {
     vi.fn(async () => new Response("{}", { status: 200 }))
   );
 });
+
+// Hidden fields are switched off in the product (`HIDDEN_FIELDS`): this suite is
+// about what they do once on.
+HIDDEN_FIELDS.enabled = true;
 
 describe("a member role given by itself is measured as its default row", () => {
   it.each(["admin", "editor", "viewer"] as const)(
@@ -598,5 +603,25 @@ describe("an invite gives what may be given when it is accepted", () => {
       spaces(who).acceptInvite({ token: sent.token })
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(await seatOf(JOBS_SPACE, who)).toBeUndefined();
+  });
+});
+
+describe("hidden fields switched off", () => {
+  it("the door refuses in plain words, and what is stored stays", async () => {
+    const id = await role(JOBS);
+    await roles(OLGA).setHiddenFields({ id, cannotSee: [PRICE] });
+    const before = (await stored(id)).cannot_see;
+    HIDDEN_FIELDS.enabled = false;
+    try {
+      await expect(
+        roles(OLGA).setHiddenFields({ id, cannotSee: [PHONE] })
+      ).rejects.toMatchObject({ message: HIDDEN_FIELDS_LATER });
+      expect((await stored(id)).cannot_see).toEqual(before);
+    } finally {
+      HIDDEN_FIELDS.enabled = true;
+    }
+    // CONTROL: switched on, the same call goes through.
+    await roles(OLGA).setHiddenFields({ id, cannotSee: [PHONE] });
+    expect((await stored(id)).cannot_see).toEqual([PHONE]);
   });
 });
