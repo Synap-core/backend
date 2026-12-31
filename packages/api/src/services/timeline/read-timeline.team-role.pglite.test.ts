@@ -169,4 +169,30 @@ describe("a session's timeline follows the reader's team role", () => {
     expect(t).not.toContain(OF[FW]!.deal);
     expect(t).not.toContain(SECRET);
   });
+
+  it("a record's own timeline is read only where the role reads that record", async () => {
+    const of = (reader: string) =>
+      runWithPersonGrantOf(reader, () =>
+        readTimeline(
+          { kind: "entity", id: OF[reader]!.deal },
+          { userId: reader, isHubProtocol: true }
+        )
+      );
+    // The control reads its deal's timeline, with the title.
+    expect(await of(ED)).toMatchObject({
+      subject: { kind: "entity", id: OF[ED]!.deal, title: SECRET },
+    });
+    // The Field worker's role does not read deals: not found, no title.
+    const hidden = await of(FW);
+    expect(hidden).toBeNull();
+    expect(JSON.stringify(hidden)).not.toContain(SECRET);
+    // CONTROL: the same reader's engagement is found.
+    const own = await runWithPersonGrantOf(FW, () =>
+      readTimeline(
+        { kind: "entity", id: OF[FW]!.eng },
+        { userId: FW, isHubProtocol: true }
+      )
+    );
+    expect(own).toMatchObject({ subject: { id: OF[FW]!.eng } });
+  });
 });
