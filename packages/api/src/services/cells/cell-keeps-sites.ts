@@ -33,6 +33,6 @@ export function keepsItsSites(stored: CellReach, next: CellReach): boolean {
   }
   const had = storedDeclaredReads(stored.reads) ?? [];
   return (storedDeclaredReads(next.reads) ?? []).every((read) =>
-    isReadDeclared(had, read.op, read.params ?? {})
+    isReadDeclared(had, read.op, { ...read.params } as Record<string, string>)
   );
 }

@@ -589,7 +589,9 @@ export const widgetDefinitionsRouter = router({
           // word on it, the one the cell has: the row returned below says it.
           ...(byPerson
             ? {
-                externalHosts: externalHosts ?? stored?.externalHosts ?? [],
+                externalHosts: externalHosts ?? [
+                  ...(stored?.externalHosts ?? []),
+                ],
                 sitesAllowedBy: "person" as const,
               }
             : {}),
