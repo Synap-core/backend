@@ -231,7 +231,7 @@ export function TeamRolePage({
       (next.acts
         ? actsWiden(base, role.acts as TeamRoleActs, next.acts)
         : false);
-    if (widens || pending) {
+    if (!widens && pending) {
       setPending({ ...pending, ...next });
       return;
     }
