@@ -166,7 +166,11 @@ import {
   drizzleSql,
   readSessionStageHistory,
 } from "@synap/database";
-import { readEvents, type EventsSource } from "@synap/database/read-events";
+import {
+  readEvents,
+  type EventsRead,
+  type EventsSource,
+} from "@synap/database/read-events";
 import type { SQLWrapper } from "drizzle-orm";
 import { EARLY_TRIPWIRES_WORKFLOW } from "@synap-core/types";
 import { checksOf } from "./checks-finished.js";
@@ -617,6 +621,26 @@ const LOOKBACK = drizzleSql.raw(
   `interval '${PRIOR_SETTLED_RUN_LOOKBACK_DAYS} days'`
 );
 
+/**
+ * Whether any event meets a read's NAMED conditions, asked with no reader check:
+ * planning that check costs far more than these reads, and they are usually
+ * empty. It only answers "is there one": rows come from the caller's checked
+ * read, which states the same conditions and the reader check.
+ */
+async function anyEvent(
+  read: EventsRead,
+  named: (ev: EventsSource) => SQLWrapper[]
+): Promise<boolean> {
+  const [found] = await readEvents(read, (ev) =>
+    db
+      .select({ id: ev.c.id })
+      .from(ev.from)
+      .where(and(ev.where, ...named(ev)))
+      .limit(1)
+  );
+  return found !== undefined;
+}
+
 /** A transition row as recorded (`StatusTransition`); null when it is not one. */
 function readTransition(raw: unknown): TransitionBase | null {
   const t = (
@@ -741,46 +765,50 @@ export async function readSessionOutcomeFacts(p: {
   const factsSince = new Date(
     floor ? Date.parse(floor) - DAY_MS : Date.parse(bound)
   );
-  const rows = await readEvents(
-    { types: checksKind ? [...types, ci] : types, since: factsSince },
-    (ev) => {
-      const e = ev.c;
-      return db
-        .select({
-          id: e.id,
-          type: e.type,
-          data: e.data,
-          at: heardAt,
-          sessionId: owner,
-          // The pod's own stamp on how the fact arrived (`data.trust`).
-          trust: drizzleSql<string | null>`${e.data}->>'trust'`,
-        })
-        .from(ev.from)
-        .where(
-          and(
-            ev.where,
-            or(...ofSession.map((s) => s.where)),
-            eventVisibleWhere({ userId: p.userId, roster: false }),
-            ...(checksKind ? [firstSettledRunWhere(ev, ci, bound)] : []),
-            // No cursor: the sessions' own start bounds the read (constant).
-            ...(floor
-              ? []
-              : [drizzleSql`${e.timestamp} > ${bound}::timestamptz`]),
-            ...(floor
-              ? [
-                  // The raw column first: it walks the timestamp index (and the
-                  // hypertable's chunks). Stated limit: a fact that HAPPENED more
-                  // than a day before the pod heard of it is not reported.
-                  drizzleSql`${e.timestamp} > ${floor}::timestamptz - interval '1 day'`,
-                  drizzleSql`${heardAt} > ${floor}`,
-                ]
-              : [])
+  const factsRead = {
+    types: checksKind ? [...types, ci] : types,
+    since: factsSince,
+  };
+  const named = ({ c: e }: EventsSource): SQLWrapper[] => [
+    or(...ofSession.map((s) => s.where))!,
+    // No cursor: the sessions' own start bounds the read (constant). With
+    // one, the raw column first: it walks the timestamp index (and the
+    // hypertable's chunks). Stated limit: a fact that HAPPENED more than a
+    // day before the pod heard of it is not reported.
+    ...(floor
+      ? [
+          drizzleSql`${e.timestamp} > ${floor}::timestamptz - interval '1 day'`,
+          drizzleSql`${heardAt} > ${floor}`,
+        ]
+      : [drizzleSql`${e.timestamp} > ${bound}::timestamptz`]),
+  ];
+  // The earlier-run probe stays with the checked read: it only drops rows.
+  const rows = !(await anyEvent(factsRead, named))
+    ? []
+    : await readEvents(factsRead, (ev) => {
+        const e = ev.c;
+        return db
+          .select({
+            id: e.id,
+            type: e.type,
+            data: e.data,
+            at: heardAt,
+            sessionId: owner,
+            // The pod's own stamp on how the fact arrived (`data.trust`).
+            trust: drizzleSql<string | null>`${e.data}->>'trust'`,
+          })
+          .from(ev.from)
+          .where(
+            and(
+              ev.where,
+              ...named(ev),
+              eventVisibleWhere({ userId: p.userId, roster: false }),
+              ...(checksKind ? [firstSettledRunWhere(ev, ci, bound)] : [])
+            )
           )
-        )
-        .orderBy(asc(heardAt), asc(e.id))
-        .limit(limit + 1);
-    }
-  );
+          .orderBy(asc(heardAt), asc(e.id))
+          .limit(limit + 1);
+      });
   const events: Array<{ sessionId: string; event: SessionChangeEventBody }> =
     [];
   for (const r of rows.slice(0, limit)) {
@@ -1366,36 +1394,43 @@ export async function listSessionChanges(p: {
     const signalsFrom = new Date(
       floor ? Date.parse(floor) - 60_000 : Date.parse(signalsSince!)
     );
-    const rows = await readEvents(
-      { types: ["focus_session.signal.completed"], since: signalsFrom },
-      (ev) =>
-        db
-          .select({ id: ev.c.id, data: ev.c.data, at: raisedAt })
-          .from(ev.from)
-          .where(
-            and(
-              ev.where,
-              // Subject type first: the (subject_type, subject_id, timestamp)
-              // index (`idx_events_subject`) needs its leading column.
-              eq(ev.c.subjectType, "focus_session"),
-              eq(ev.c.subjectId, session.id),
-              eventVisibleWhere({ userId: p.userId, roster: false }),
-              ...(floor
-                ? [
-                    // The raw column first (the timestamp index), then the
-                    // millisecond cursor.
-                    drizzleSql`${ev.c.timestamp} > ${floor}::timestamptz - interval '1 minute'`,
-                    drizzleSql`${raisedAt} > ${floor}`,
-                  ]
-                : []),
-              ...(signalsSince
-                ? [drizzleSql`${ev.c.timestamp} > ${signalsSince}::timestamptz`]
-                : [])
+    const signalsRead = {
+      types: ["focus_session.signal.completed"],
+      since: signalsFrom,
+    };
+    const named = ({ c: e }: EventsSource): SQLWrapper[] => [
+      // Subject type first: the (subject_type, subject_id, timestamp)
+      // index (`idx_events_subject`) needs its leading column.
+      eq(e.subjectType, "focus_session"),
+      eq(e.subjectId, session.id),
+      ...(floor
+        ? [
+            // The raw column first (the timestamp index), then the
+            // millisecond cursor.
+            drizzleSql`${e.timestamp} > ${floor}::timestamptz - interval '1 minute'`,
+            drizzleSql`${raisedAt} > ${floor}`,
+          ]
+        : []),
+      ...(signalsSince
+        ? [drizzleSql`${e.timestamp} > ${signalsSince}::timestamptz`]
+        : []),
+    ];
+    const rows = !(await anyEvent(signalsRead, named))
+      ? []
+      : await readEvents(signalsRead, (ev) =>
+          db
+            .select({ id: ev.c.id, data: ev.c.data, at: raisedAt })
+            .from(ev.from)
+            .where(
+              and(
+                ev.where,
+                ...named(ev),
+                eventVisibleWhere({ userId: p.userId, roster: false })
+              )
             )
-          )
-          .orderBy(asc(ev.c.timestamp), asc(ev.c.id))
-          .limit(limit + 1)
-    );
+            .orderBy(asc(ev.c.timestamp), asc(ev.c.id))
+            .limit(limit + 1)
+        );
     sourceHasMore ||= rows.length > limit;
     for (const r of rows.slice(0, limit)) {
       const d = (r.data ?? {}) as Record<string, unknown>;

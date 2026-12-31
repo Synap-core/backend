@@ -38,7 +38,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
   },
   workspaceMembers: { userId: "user_id", workspaceId: "workspace_id" },
   eq: vi.fn(() => ({})),
-  searchEntityVectorsRaw: vi.fn(),
+}));
+
+vi.mock("../../services/retrieval/nearest-readable-records.js", () => ({
+  nearestReadableRecords: vi.fn(),
 }));
 
 vi.mock("../entities.js", () => ({
@@ -115,16 +118,17 @@ describe("n8n Actions Router", () => {
 
   describe("searchEntities", () => {
     it("should return search results", async () => {
-      const { searchEntityVectorsRaw } = await import("@synap/database");
-      vi.mocked(searchEntityVectorsRaw).mockResolvedValue([
+      const { nearestReadableRecords } =
+        await import("../../services/retrieval/nearest-readable-records.js");
+      vi.mocked(nearestReadableRecords).mockResolvedValue([
         {
-          entityId: "ent-1",
-          userId: "user-123",
-          entityType: "note",
+          id: "ent-1",
+          type: "note",
           title: "Result 1",
           preview: "Preview",
+          createdAt: new Date(),
           fileUrl: null,
-          relevanceScore: 0.9,
+          similarity: 0.9,
         },
       ]);
 
@@ -139,22 +143,18 @@ describe("n8n Actions Router", () => {
       expect(result.count).toBe(1);
     });
 
-    it("should filter by type", async () => {
-      const { searchEntityVectorsRaw } = await import("@synap/database");
-      vi.mocked(searchEntityVectorsRaw).mockResolvedValue([
-        { entityId: "1", entityType: "note", relevanceScore: 0.9 } as any,
-        { entityId: "2", entityType: "task", relevanceScore: 0.8 } as any,
-      ]);
-
+    it("asks for the type in the search itself, so the limit counts only that type", async () => {
+      const { nearestReadableRecords } =
+        await import("../../services/retrieval/nearest-readable-records.js");
+      vi.mocked(nearestReadableRecords).mockResolvedValue([]);
       const caller = n8nActionsRouter.createCaller(mockCtx);
 
-      const result = await caller.searchEntities({
-        query: "test",
-        type: "note",
-      });
+      await caller.searchEntities({ query: "test", type: "note" });
+      await caller.searchEntities({ query: "test" });
 
-      expect(result.results).toHaveLength(1);
-      expect(result.results[0].type).toBe("note");
+      const [typed, all] = vi.mocked(nearestReadableRecords).mock.calls;
+      expect(typed![0].kinds).toEqual(["note"]);
+      expect(all![0].kinds).toBeUndefined();
     });
   });
 

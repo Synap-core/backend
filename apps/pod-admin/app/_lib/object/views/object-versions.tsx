@@ -16,7 +16,8 @@
  * document (Tab reaches it before the page's own controls) and sits at the
  * bottom right, clear of the controls a page cell leaves room for at its top
  * (`hostInset`) and of the desktop app's window buttons. What stops the object
- * from working is a mark on it, never a bar over the page.
+ * from working is a mark on it, never a bar over the page. With no page
+ * chosen, the same place invites to make one (`create-its-page.tsx`).
  *
  * Nothing flashes: the frame's loading state shows until the choice is known.
  * A page that cannot be drawn gives way to the normal version, with one line.
@@ -26,22 +27,29 @@
  * cell made to be a page (`presentation: page`) still takes the whole panel
  * (`ObjectFrame.page`); a frame with neither draws `children`, always.
  *
+ * A page opened FOR an object (`?subject=`) is told which one, in the filters
+ * its cell is handed.
+ *
  * No other file decides this (`__tripwires__/object-versions-one-rule.test.ts`).
  */
 
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AppWindow, SlidersHorizontal } from "lucide-react";
 import {
   useEffect,
+  useMemo,
   useState,
   useSyncExternalStore,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { editedHref } from "../../../../lib/use-replace-params";
 import { readerBodyClass } from "../../../open/reader-model";
+import { opensBesideOnClick } from "../../beside/beside-model";
+import { FrameOwnObjectProvider } from "../../lens/frame-own-object";
 import { HomePage, HomeView } from "../../scope-home/scope-home";
 import {
   FillBottomGapContext,
@@ -52,15 +60,19 @@ import { CellByKey, subjectIdentity } from "../content/rendered-object";
 import { NormalVersionContext, pickKeyOf } from "../content/renderer-pick";
 import type { FrameAnchor } from "../content/use-frame-context";
 import { framePackOf, useObjectRenderer } from "../content/use-object-renderer";
+import { useAnchorIdentity, type HostedAnchor } from "../anchor-identity";
 import { documentTitleOf } from "../object-header";
+import { CreateItsPage, type PickLook } from "./create-its-page";
+import { SUBJECT_PARAM, handedObject } from "./handed-object";
 import type { ObjectFrame } from "./object-frame";
 import type { PageCellPlace } from "./page-window";
 import { en, fr } from "./versions-copy";
 import {
-  NORMAL_VERSION,
   VERSION_PARAM,
+  isOwnPage,
   opensNormal,
   versionHref,
+  type Landing,
 } from "./versions-address";
 import { chosenPageOf } from "./versions-model";
 
@@ -85,10 +97,14 @@ interface ObjectVersionsProps {
   loading: string;
   /** What stops the object from working (a missing connection, a pause). */
   mark?: string | null;
+  /** Which version a bare address opens (default: the page). */
+  landing?: Landing;
   /** `RenderedObject`'s: the object a cell is anchored to (a run). */
   anchor?: FrameAnchor | null;
   /** `RenderedObject`'s: the live room a cell may join (a board's document). */
   roomDocumentId?: string | null;
+  /** Its own way to pick what draws it, for "Create its page" (a view). */
+  pickLook?: PickLook;
   /** The normal version. */
   children: ReactNode;
 }
@@ -112,8 +128,10 @@ function Versions({
   workspaceId,
   loading,
   mark = null,
+  landing = "page",
   anchor,
   roomDocumentId,
+  pickLook,
   children,
 }: ObjectVersionsProps) {
   const t = useT(CATALOGS);
@@ -124,7 +142,7 @@ function Versions({
     () => window.location.hash,
     () => ""
   );
-  const read = useObjectRenderer(subject, { workspaceId });
+  const read = useObjectRenderer(subject, { workspaceId }, { waits: true });
   const chosen = chosenPageOf(read);
   const [failed, setFailed] = useState(false);
   // Waited for once. The normal version makes the same read: on a failed one,
@@ -136,16 +154,17 @@ function Versions({
 
   const { full } = frame;
   // Beside a page, the address is that page's.
-  const normal = !!full && opensNormal(params?.keys() ?? [], hash);
+  const normal = !!full && opensNormal(params?.entries() ?? [], hash, landing);
   const drawable = chosen.state === "cell" || chosen.state === "surface";
   // An address that pointed into the normal version becomes the normal
   // version's own: closing the tab it named must not change the version.
   const query = params?.toString() ?? "";
-  const names = normal && drawable && !params?.has(VERSION_PARAM);
+  const names =
+    normal && drawable && landing === "page" && !params?.has(VERSION_PARAM);
   useEffect(() => {
     if (!names) return;
     const href = editedHref(pathname, query, (next) =>
-      next.set(VERSION_PARAM, NORMAL_VERSION)
+      next.set(VERSION_PARAM, "normal")
     );
     window.history.replaceState(null, "", href + window.location.hash);
   }, [names, pathname, query]);
@@ -178,10 +197,22 @@ function Versions({
         <div className="flex min-h-full flex-col">
           {normal && drawable && (
             <VersionLink
-              href={versionHref(pathname, params, "page")}
+              href={versionHref(pathname, params, "page", landing)}
               label={t("switch.toPage")}
               Icon={AppWindow}
             />
+          )}
+          {/* Once the choice is known: never a button that turns into another. */}
+          {full && known && chosen.state === "none" && (
+            <AtTheFoot>
+              <CreateItsPage
+                kind={kind}
+                id={id}
+                title={title}
+                workspaceId={workspaceId}
+                pickLook={pickLook}
+              />
+            </AtTheFoot>
           )}
           {said && (
             <p
@@ -209,9 +240,10 @@ function Versions({
     );
   }
 
+  const toNormal = versionHref(pathname, params, "normal");
   const button = full && (
     <VersionLink
-      href={versionHref(pathname, params, "normal")}
+      href={toNormal}
       label={mark ? t("switch.toNormalMark", { mark }) : t("switch.toNormal")}
       Icon={SlidersHorizontal}
       marked={mark !== null}
@@ -222,42 +254,49 @@ function Versions({
   if (chosen.state === "surface") {
     const { surface } = chosen;
     return (
-      <WholeView full={full} title={title} button={button}>
-        <FillBottomGapContext.Provider value={0}>
-          {surface.type === "view" ? (
-            <HomeView
-              viewId={surface.id}
-              title={chosen.title}
-              scope={{ workspaceId }}
-              failed={giveUp}
-            />
-          ) : (
-            // A page fills the view; a text document keeps its reading frame.
-            <div
-              className={
-                chosen.body === "html" ? undefined : readerBodyClass("document")
-              }
-            >
-              <HomePage
-                documentId={surface.id}
+      <OwnLinks id={id} to={toNormal}>
+        <WholeView full={full} title={title} button={button}>
+          <FillBottomGapContext.Provider value={0}>
+            {surface.type === "view" ? (
+              <HomeView
+                viewId={surface.id}
                 title={chosen.title}
+                scope={{ workspaceId }}
                 failed={giveUp}
               />
-            </div>
-          )}
-        </FillBottomGapContext.Provider>
-      </WholeView>
+            ) : (
+              // A page fills the view; a text document keeps its reading frame.
+              <div
+                className={
+                  chosen.body === "html"
+                    ? undefined
+                    : readerBodyClass("document")
+                }
+              >
+                <HomePage
+                  documentId={surface.id}
+                  title={chosen.title}
+                  failed={giveUp}
+                />
+              </div>
+            )}
+          </FillBottomGapContext.Provider>
+        </WholeView>
+      </OwnLinks>
     );
   }
 
   const { cellKey } = chosen;
   const bundleSlug =
     read.state === "resolved" ? framePackOf(read.status, cellKey) : undefined;
-  const cell = (place: PageCellPlace) => (
+  const drawCell = (place: PageCellPlace, filters?: HandedFilters) => (
     <CellByKey
       key={cellKey}
       cellKey={cellKey}
-      identity={subjectIdentity(subject, anchor)}
+      identity={{
+        ...subjectIdentity(subject, anchor),
+        ...(filters ? { filters } : {}),
+      }}
       workspaceId={workspaceId}
       title={title}
       fill
@@ -269,6 +308,15 @@ function Versions({
       {...(bundleSlug ? { bundleSlug } : {})}
     />
   );
+  const about = full ? handedObject(params?.get(SUBJECT_PARAM)) : null;
+  const cell = (place: PageCellPlace) =>
+    about ? (
+      <NamedObject anchor={about} loading={frame.loading(loading)}>
+        {(filters) => drawCell(place, filters)}
+      </NamedObject>
+    ) : (
+      drawCell(place)
+    );
   return (
     <WithCellPresentation cellKey={cellKey}>
       {(presentation) =>
@@ -282,24 +330,82 @@ function Versions({
           // A cell made to be a page keeps its window controls (Home, Share),
           // as a conversation does.
           full ? (
-            <div className="relative flex flex-col">
-              {button}
-              {frame.page({ kind, id, title, cell })}
-            </div>
+            <OwnLinks id={id} to={toNormal}>
+              <div className="relative flex flex-col">
+                {button}
+                {frame.page({ kind, id, title, cell })}
+              </div>
+            </OwnLinks>
           ) : (
             frame.page({ kind, id, title, cell })
           )
         ) : !full ? (
           children
         ) : (
-          <WholeView full={full} title={title} button={button}>
-            <FillRegionContext.Provider value>
-              {cell(WHOLE_VIEW)}
-            </FillRegionContext.Provider>
-          </WholeView>
+          <OwnLinks id={id} to={toNormal}>
+            <WholeView full={full} title={title} button={button}>
+              <FillRegionContext.Provider value>
+                {cell(WHOLE_VIEW)}
+              </FillRegionContext.Provider>
+            </WholeView>
+          </OwnLinks>
         )
       }
     </WithCellPresentation>
+  );
+}
+
+/** What a page opened for an object is handed: which one, and its name if it can be read. */
+type HandedFilters = { subject: HostedAnchor & { title?: string } };
+
+/** Waits for the object's name: a frame told it later would start again. */
+function NamedObject({
+  anchor,
+  loading,
+  children,
+}: {
+  anchor: HostedAnchor;
+  loading: ReactNode;
+  children: (filters: HandedFilters) => ReactNode;
+}) {
+  const { loading: reading, title } = useAnchorIdentity(anchor);
+  return reading
+    ? loading
+    : children({ subject: { ...anchor, ...(title ? { title } : {}) } });
+}
+
+/**
+ * A link of the page to its OWN object goes to the normal version (`to`), never
+ * to the same page again: a frame's link or open (`FrameOwnObjectProvider`),
+ * and a link the page draws in the console itself (the click below).
+ */
+function OwnLinks({
+  id,
+  to,
+  children,
+}: {
+  id: string;
+  to: string;
+  children: ReactNode;
+}) {
+  const router = useRouter();
+  const own = useMemo(
+    () => ({ id, toNormal: () => router.push(to) }),
+    [id, to, router]
+  );
+  const onClickCapture = (event: MouseEvent) => {
+    if (!opensBesideOnClick(event)) return;
+    const link = (event.target as Element | null)?.closest?.("a[href]");
+    const href = link?.getAttribute("href");
+    if (!href || !isOwnPage(href, id)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    own.toNormal();
+  };
+  return (
+    <div className="contents" onClickCapture={onClickCapture}>
+      <FrameOwnObjectProvider value={own}>{children}</FrameOwnObjectProvider>
+    </div>
   );
 }
 
@@ -335,11 +441,20 @@ function WholeView({
 }
 
 /**
- * The floating button, the same in both versions. It holds to the foot of what
- * is in sight: the normal version scrolls, and a banner over the console (a
- * device asking to be let in) pushes a whole view below the fold. Its parent is
- * a column.
+ * Holds a floating button to the foot of what is in sight: the normal version
+ * scrolls, and a banner over the console (a device asking to be let in) pushes
+ * a whole view below the fold. Its parent is a column. First for the keyboard,
+ * drawn last.
  */
+function AtTheFoot({ children }: { children: ReactNode }) {
+  return (
+    <div className="pointer-events-none sticky bottom-0 z-20 order-last h-0">
+      {children}
+    </div>
+  );
+}
+
+/** The way to the other version: the same button in both. */
 function VersionLink({
   href,
   label,
@@ -352,8 +467,7 @@ function VersionLink({
   marked?: boolean;
 }) {
   return (
-    // First for the keyboard, drawn last.
-    <div className="pointer-events-none sticky bottom-0 z-20 order-last h-0">
+    <AtTheFoot>
       <Link
         href={href}
         aria-label={label}
@@ -370,7 +484,7 @@ function VersionLink({
           />
         )}
       </Link>
-    </div>
+    </AtTheFoot>
   );
 }
 

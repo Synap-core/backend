@@ -151,6 +151,7 @@ import { resolveStageUses } from "../services/playbooks/stage-uses.js";
 import {
   findPlaybookLinkCycle,
   playbookLinkCycleMessage,
+  playbookKey,
 } from "../services/playbooks/playbook-links.js";
 import type { RunChoice } from "@synap-core/types/agents";
 import {
@@ -2312,6 +2313,8 @@ export const playbooksRouter = router({
         .object({
           workspaceId: z.string().uuid().nullable().optional(),
           status: playbookStatusSchema.optional(),
+          /** Only the playbook with this key in its template (`marketSource.key`). */
+          marketKey: z.string().min(1).max(200).optional(),
           limit: z.number().int().min(1).max(100).default(50),
           cursor: z.string().min(1).optional(),
         })
@@ -2342,6 +2345,7 @@ export const playbooksRouter = router({
             input?.status !== undefined
               ? eq(playbooks.status, input.status)
               : undefined,
+            input?.marketKey ? eq(playbookKey, input.marketKey) : undefined,
             cursor
               ? or(
                   lt(playbooks.createdAt, new Date(cursor.at)),

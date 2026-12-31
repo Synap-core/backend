@@ -1,15 +1,15 @@
 "use client";
 
 /**
- * "All projects": the space Home's project filter, one rung away in the page
- * header (never a column or an at-rest section). Its menu lists the projects
- * homed in or used by the space; the choice is the page's `?project=`.
+ * "For one project": the doors to a space as each of its projects sees it, one
+ * rung away in the space page's header (never a column or an at-rest section).
  *
  * States: loading (a disabled button, no list yet), failed (a plain sentence
- * with Retry, never an empty menu), no project in this space (nothing drawn:
- * there is nothing to narrow to), ready (the menu).
+ * with Retry, never an empty menu), no project in this space (nothing drawn),
+ * ready (the menu).
  */
 
+import { useRouter } from "next/navigation";
 import {
   Button,
   Dropdown,
@@ -19,22 +19,19 @@ import {
 } from "@heroui/react";
 import { ChevronDown } from "lucide-react";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { projectSpaceHref } from "../lens/hrefs";
 import { SCOPE_HOME_CATALOGS } from "../scope-home/copy";
-import type { ProjectsRead, SpaceProject } from "./model";
+import type { ProjectsRead } from "./model";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 
-const ALL = "__all__";
-
-export function ProjectFilterMenu({
+export function ByProjectMenu({
+  spaceId,
   read,
-  selected,
-  onSelect,
 }: {
+  spaceId: string;
   read: ProjectsRead;
-  selected: SpaceProject | null;
-  /** A project id, or null for all projects. */
-  onSelect: (id: string | null) => void;
 }) {
+  const router = useRouter();
   const t = useT(SCOPE_HOME_CATALOGS);
   if (read.state === "failed") {
     return (
@@ -58,22 +55,16 @@ export function ProjectFilterMenu({
           endContent={<ChevronDown className="h-3.5 w-3.5" aria-hidden />}
           aria-label={t("home.filter.label")}
         >
-          {selected ? selected.name : t("home.filter.all")}
+          {t("home.filter.open")}
         </Button>
       </DropdownTrigger>
       <DropdownMenu
         aria-label={t("home.filter.label")}
-        selectionMode="single"
-        disallowEmptySelection
-        selectedKeys={[selected?.id ?? ALL]}
-        onAction={(key) => onSelect(key === ALL ? null : String(key))}
+        onAction={(key) => router.push(projectSpaceHref(String(key), spaceId))}
       >
-        {[
-          <DropdownItem key={ALL}>{t("home.filter.all")}</DropdownItem>,
-          ...projects.map((p) => (
-            <DropdownItem key={p.id}>{p.name}</DropdownItem>
-          )),
-        ]}
+        {projects.map((p) => (
+          <DropdownItem key={p.id}>{p.name}</DropdownItem>
+        ))}
       </DropdownMenu>
     </Dropdown>
   );
