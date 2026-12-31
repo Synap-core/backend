@@ -53,6 +53,7 @@ import { getDb } from "@synap/database";
 import { readCriterionPlaybooks } from "../services/tracks/goal-criterion-playbooks.js";
 import { listMemberWorkspaces } from "../utils/workspace-membership.js";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
+import type { SessionHoldResult } from "../services/focus-sessions/object-hold.js";
 import {
   compactPlaybookMatches,
   MATCH_PLAYBOOKS_MAX_LIMIT,
@@ -547,6 +548,52 @@ export const tracksRouter = router({
         status: result.status,
         track: await loadWrittenTrackView(result.track, ctx),
       };
+    }),
+
+  /**
+   * Put a session in charge of the goal's conversation (`lead: true`), or
+   * release it (`lead: false`): a PERSON's door, as `sendLine.send` is (an
+   * agent's key and a connected app's sign-in are refused the same way; an
+   * agent takes charge through `synap_update_session`). The one write is
+   * `setSessionHold`, whose result comes back as it is: held, released,
+   * proposed or refused (a live lead is never replaced). Releasing names the
+   * session the page read as the lead: if it no longer is, nothing is
+   * released, so a stale page cannot free what the session holds elsewhere.
+   */
+  setLead: podProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        sessionId: z.string().uuid(),
+        lead: z.boolean(),
+      })
+    )
+    .mutation(async ({ ctx, input }): Promise<SessionHoldResult> => {
+      // Loaded here: the send-line door pulls the channels router with it.
+      const { assertPerson } =
+        await import("../services/send-line/send-line.js");
+      assertPerson(ctx);
+      const { setSessionHold, readGoalConversation } =
+        await import("../services/focus-sessions/object-hold.js");
+      if (!input.lead) {
+        const { lead } = await readGoalConversation(input.id, {
+          userId: ctx.userId,
+          roster: rosterReadFor(ctx),
+        });
+        if (lead?.sessionId !== input.sessionId) {
+          return {
+            status: "refused",
+            error:
+              "That session is not in charge of this goal. Nothing was changed.",
+          };
+        }
+      }
+      return setSessionHold({
+        sessionId: input.sessionId,
+        userId: ctx.userId,
+        agentUserId: null,
+        holds: input.lead ? { type: "track", id: input.id } : null,
+      });
     }),
 
   /**

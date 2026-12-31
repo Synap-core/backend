@@ -25,15 +25,12 @@
  * through this door and reach `recordInboundMessage` with byte-identical args.
  */
 
-import { db, resolveIdentity } from "@synap/database";
-import { createLogger } from "@synap-core/core";
 import {
   recordInboundMessage,
   type RecordInboundMessageResult,
 } from "./inbound-recorder.js";
 import type { ChannelOrigin } from "../channels/channel-origin.js";
-
-const logger = createLogger({ module: "land-inbound-message" });
+import { senderConversation } from "./sender-conversation.js";
 
 export interface LandInboundMessageArgs {
   /** Free-text provider name (e.g. "discord", "proton", "mailgun"). */
@@ -116,27 +113,20 @@ export async function landInboundMessage(
       : `Subject: ${args.subject}`
     : args.text;
 
-  // 2. Resolve the channel key. externalId wins; otherwise resolve the email to
-  //    an existing entity via the strong `email` signal, unlinked-fallback to the
-  //    email itself (same call + posture as the Mailgun inbound route).
+  // 2. Resolve the channel key. externalId wins; otherwise the sender's
+  //    conversation: an existing one goes on by its own key, a new one is keyed
+  //    by the record the email matches, else the email itself (the same door
+  //    as the Mailgun inbound route, `senderConversation`).
   let externalId = args.externalId;
   let strongMatchEntityId: string | null = null;
   if (!externalId && args.participantEmail) {
-    try {
-      const resolution = await resolveIdentity(db, {
-        userId: args.userId,
-        signals: [{ type: "email", value: args.participantEmail }],
-      });
-      if (resolution.match === "strong" && resolution.entity) {
-        strongMatchEntityId = resolution.entity.id;
-      }
-    } catch (err) {
-      logger.warn(
-        { err, provider: args.provider },
-        "landInboundMessage: identity resolution failed — falling back to email channel"
-      );
-    }
-    externalId = strongMatchEntityId ?? args.participantEmail;
+    const conversation = await senderConversation({
+      provider: args.provider,
+      userId: args.userId,
+      email: args.participantEmail,
+    });
+    externalId = conversation.externalId;
+    strongMatchEntityId = conversation.contextEntityId;
   }
 
   if (!externalId) {

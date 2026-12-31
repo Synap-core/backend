@@ -65,6 +65,7 @@ import {
   type ConnectionSelector,
   type FailureErrorClass,
 } from "../../connectors/external-dispatch.js";
+import type { Asker } from "../../connectors/askers-account.js";
 import type { ReviewedKeys } from "../../connectors/reviewed-keys.js";
 import { SKILL_RUNTIME_VERSION } from "./skill-stdlib.js";
 import type { PodFileHandles } from "../capabilities/file-parameters.js";
@@ -269,6 +270,8 @@ export async function runSkillInSandbox(args: {
    * every `callProvider` of this run uses them or is refused.
    */
   reviewedKeys?: ReviewedKeys | null;
+  /** Who an approved request was made as (`askers-account.ts`). */
+  askedAs?: Asker | null;
   /**
    * This run's `:bytes` pod files (`resolvePodFilesAtRun`): the handles the
    * skill received and the files they name. Set only by the post-gate runner;
@@ -408,6 +411,7 @@ export async function runSkillInSandbox(args: {
       verbAct: args.verbAct,
       connectionSelector: args.connectionSelector ?? null,
       reviewedKeys: args.reviewedKeys ?? null,
+      askedAs: args.askedAs,
       podFiles: args.podFiles,
       recordedEffects: dryRun ? recordedEffects : undefined,
     });
@@ -467,6 +471,8 @@ export interface SkillBridgeParams {
   connectionSelector?: ConnectionSelector | null;
   /** The keys this run was reviewed with — carried by its `callProvider`. */
   reviewedKeys?: ReviewedKeys | null;
+  /** Who an approved request was made as (`askers-account.ts`). */
+  askedAs?: Asker | null;
   /** This run's `:bytes` files — resolved by THIS run's `callProvider` only. */
   podFiles?: PodFileHandles;
   /**
@@ -523,6 +529,7 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
     verbAct,
     connectionSelector,
     reviewedKeys,
+    askedAs,
     podFiles,
     recordedEffects,
   } = params;
@@ -818,6 +825,7 @@ export function buildSkillBridges(params: SkillBridgeParams): SkillBridges {
         // the dispatcher per call: the selected account or a refusal.
         ...(connectionSelector ? { connectionSelector } : {}),
         ...(reviewedKeys ? { reviewedKeys } : {}),
+        ...(askedAs !== undefined ? { askedAs } : {}),
       });
       // Map triggerProviderAction's structured result onto the SAME shape the
       // IS `executeProviderCall` returns: { status, headers, body } OR

@@ -793,6 +793,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "import/import-deep.ts": "import merge: identity resolution (dedup)",
   "routers/artifacts.ts": "kind label for artifacts already listed",
   "routers/capture.ts": "searchCollection for capture dedup",
+  "routers/connectors-trpc.ts":
+    "`entitySources`: one record's sources, by id, not found otherwise; no record is listed",
   "routers/channels/messaging.ts": "messages collection, not entities",
   "routers/entities.ts": "`get` — by id",
   "routers/entities/admin.ts":
@@ -825,6 +827,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
   "services/event-sync/declared-record-kinds.ts":
     "the record that holds a universal code (dedup)",
+  "services/team-roster-context.ts":
+    "the team's own person records, found by each member's atoms or unique name (dedup hints for capture and orient), never a listing",
   "services/proposals/record-gate.ts":
     "which of the records a request names this reader may read, by id: ids only, no row is listed",
   "services/whiteboards/place-on-board.ts":

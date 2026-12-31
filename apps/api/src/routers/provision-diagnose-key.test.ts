@@ -67,7 +67,6 @@ vi.mock("@synap/database", () => ({
   drizzleSql: vi.fn(),
   EventRepository: vi.fn(),
   ApiKeyRepository: vi.fn(),
-  TrustedIssuerService: vi.fn(),
 }));
 vi.mock("@synap/database/api-key-revocation", () => ({
   revokeApiKeys: vi.fn(),
@@ -164,54 +163,9 @@ describe("GET /diagnose-intelligence", () => {
   });
 });
 
-/**
- * `GET /api/provision/debug` (issuer-authenticated, rendered by the CP admin
- * dashboard) used to return the first 8 characters of PROVISIONING_TOKEN. It
- * now returns the same fingerprint as /diagnose-intelligence (SEC-F2), and its
- * audience is the ONE pod audience spelling (PUBLIC_URL, no trailing slash).
- */
 describe("GET /debug", () => {
-  const FAKE_PROV_TOKEN = "test-secret-Qz7xK2pV9mW4rT8nLb3Jc6";
-
-  it("returns a fingerprint of the provisioning token, never any of its characters", async () => {
-    const { verifyTrustedIssuerJwt } = await import("@synap/api");
-    vi.mocked(verifyTrustedIssuerJwt).mockResolvedValue({ type: "debug" });
-    vi.stubEnv("PUBLIC_URL", "https://pod.test.invalid/");
-    vi.stubEnv("KRATOS_ADMIN_URL", "http://kratos.test.invalid");
-    vi.stubEnv("PROVISIONING_TOKEN", FAKE_PROV_TOKEN);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => {
-        throw new Error("no network in tests");
-      })
-    );
-    try {
-      const res = await provisionRouter.request("/debug", {
-        headers: { Authorization: "Bearer test-issuer-jwt" },
-      });
-      expect(res.status).toBe(200);
-      const text = await res.text();
-      const body = JSON.parse(text) as {
-        provisioningToken: Record<string, unknown>;
-      };
-
-      // The audience is normalised: the trailing slash of PUBLIC_URL is gone.
-      expect(vi.mocked(verifyTrustedIssuerJwt)).toHaveBeenCalledWith(
-        "test-issuer-jwt",
-        { audience: "https://pod.test.invalid" }
-      );
-
-      const expected = `sha256:${createHash("sha256").update(FAKE_PROV_TOKEN).digest("hex").slice(0, 8)}`;
-      expect(body.provisioningToken).toEqual({
-        configured: true,
-        fingerprint: expected,
-      });
-      for (let i = 0; i + 6 <= FAKE_PROV_TOKEN.length; i++) {
-        expect(text).not.toContain(FAKE_PROV_TOKEN.slice(i, i + 6));
-      }
-    } finally {
-      vi.unstubAllEnvs();
-      vi.unstubAllGlobals();
-    }
+  it("answers 404", async () => {
+    const res = await provisionRouter.request("/debug");
+    expect(res.status).toBe(404);
   });
 });

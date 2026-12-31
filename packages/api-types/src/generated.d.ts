@@ -46310,6 +46310,21 @@ export interface GoalMoveState {
 	/** Workers a move left paused; `null` = one they cannot open. */
 	pausedWorkers: Array<string | null>;
 }
+export type SessionHoldResult = {
+	holds: ObjectRef & {
+		channelId: string;
+	};
+	status: "held";
+} | {
+	status: "released";
+} | {
+	proposalId: string;
+	reviewUrl?: string;
+	status: "proposed";
+} | {
+	error: string;
+	status: "refused";
+};
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -85328,6 +85343,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					status: string;
 					title: string;
 				} | null | undefined;
+				led?: boolean | undefined;
 				loop: GoalLoopSettings;
 				methodVersion: string;
 				movedAt?: string | null;
@@ -85512,6 +85528,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "unchanged" | "updated";
 				track: TrackView;
 			};
+		}>;
+		setLead: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+				lead: boolean;
+				sessionId: string;
+			};
+			meta: object;
+			output: SessionHoldResult;
 		}>;
 		setParams: import("@trpc/server").TRPCMutationProcedure<{
 			input: {

@@ -22,13 +22,18 @@
  * `<provider>:<id>`), and for a chat the conversation's channel, read by the
  * messaging door's own derivation (`readRecipientDoNotContact`).
  *
+ * EVERY MARK HOLDS: an address names the record that holds its atom, and
+ * also every record whose own properties carry it. The one rule lives in
+ * `do-not-contact.ts` (`readMarkedRecordCarrying`); this module hands it the
+ * addresses a send names.
+ *
  * UNRESOLVABLE RECIPIENT (no declared address, or an address that names no
  * person the pod knows): the run goes on, exactly as the messaging door goes
  * on for a conversation bound to nobody. This refuses a flagged person; it
  * does not widen the door to refuse an unknown one.
  *
  * NAMING. The refusal names the person and their reason only when the caller
- * may read that person (`readableRecipient`, the key's grant floor): an app
+ * may read that person (`doNotContactRefusalFor`, the key's grant floor): an app
  * that typed an email must not learn whose it is from a refusal.
  *
  * A failed READ throws: the run fails without reaching the provider, never
@@ -50,14 +55,14 @@ import {
 } from "@synap/database";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
-  doNotContactRefusal,
+  doNotContactRefusalFor,
   isPersonContactIntent,
+  readMarkedRecordCarrying,
   readPersonDoNotContact,
   readRecipientDoNotContact,
   type DoNotContactFlag,
 } from "../channels/do-not-contact.js";
 import { readInputMap, type RecipientAddress } from "./intent-input.js";
-import { readableRecipient } from "./intent-recipient.js";
 
 /** The verb facts this check reads (a loader must select both columns). */
 export interface ContactVerb {
@@ -167,6 +172,7 @@ export async function readCapabilityRecipientDoNotContact(
     if (flag) return flag;
   }
 
+  const named: IdentitySignal[] = [];
   for (const a of capabilityRecipientAddresses(verb, parameters)) {
     if (a.address === "chat") {
       const channel = await db.query.channels.findFirst({
@@ -178,13 +184,20 @@ export async function readCapabilityRecipientDoNotContact(
             eq(channels.externalId as never, a.value)
           )
         ),
-        columns: { contextObjectType: true, contextObjectId: true },
+        columns: {
+          contextObjectType: true,
+          contextObjectId: true,
+          externalId: true,
+          externalSource: true,
+          metadata: true,
+        },
       });
       const flag = await readRecipientDoNotContact(channel);
       if (flag) return flag;
       continue;
     }
     for (const signal of recipientSignals(a)) {
+      named.push(signal);
       const resolved = await resolveIdentity(db, {
         userId: ctx.userId,
         kindSlug: "person",
@@ -195,7 +208,7 @@ export async function readCapabilityRecipientDoNotContact(
       if (flag) return flag;
     }
   }
-  return null;
+  return readMarkedRecordCarrying(named);
 }
 
 /** The capability door's refusal: a definite not-delivered, nothing sent. */
@@ -222,15 +235,9 @@ export async function refuseFlaggedCapabilityRecipient(
 ): Promise<DoNotContactCapabilityRefusal | null> {
   const flag = await readCapabilityRecipientDoNotContact(verb, parameters, ctx);
   if (!flag) return null;
-  const readable = await readableRecipient(
-    { userId: ctx.userId, agentUserId: ctx.agentUserId ?? null },
-    flag.personId
-  );
   return {
     kind: "error",
-    message: doNotContactRefusal(
-      readable ? flag : { ...flag, name: null, reason: null }
-    ),
+    message: await doNotContactRefusalFor(flag, ctx),
     errorClass: "do_not_contact",
   };
 }
