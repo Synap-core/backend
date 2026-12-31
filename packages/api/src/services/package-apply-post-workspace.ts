@@ -7,7 +7,7 @@
  * must run the same steps so agent package install is never a silent partial.
  *
  * Steps: enroll acting agent → capabilities → playbooks → automations → loops
- * → cells → action placements → template rules → optional project INDEX (`project --uses--> workspace`) + seed entity links.
+ * → cells → playbook pages → action placements → template rules → optional project INDEX (`project --uses--> workspace`) + seed entity links.
  */
 
 import type { DeclaredAutomation } from "./automations/template-automation-row.js";
@@ -526,6 +526,8 @@ export interface PackagePostWorkspaceBody {
     key?: string;
     formerNames?: string[];
     movedFrom?: string;
+    /** Its own page: `cell:<slug>:<key>` of one in `cells[]` (`playbook-page.ts`). */
+    page?: string;
     description?: string;
     goalTemplate?: string;
     params?: unknown;
@@ -1483,6 +1485,29 @@ export async function applyPackagePostWorkspace(
       }
     }
     result.cells = cellResults;
+  }
+
+  // ── A playbook's own page ───────────────────────────────────────────────
+  // After the cells it names. On a pass that carries no cells (an unchanged
+  // space), the cell is the one already installed.
+  if (
+    workspaceId &&
+    body._meta?.slug &&
+    body.playbooks?.some((p) => p.page !== undefined)
+  ) {
+    const { applyPlaybookPages } = await import("./playbooks/playbook-page.js");
+    const rows = result.playbooks as Array<{ playbookId?: string }>;
+    result.playbookPages = await applyPlaybookPages({
+      playbooks: body.playbooks.map((p, i) => ({
+        name: p.name,
+        page: p.page,
+        id: rows[i]?.playbookId,
+      })),
+      packageSlug: body._meta.slug,
+      workspaceId,
+      userId,
+      agentUserId,
+    });
   }
 
   // ── Action placements (→ settings.actionPlacements) ─────────────────────

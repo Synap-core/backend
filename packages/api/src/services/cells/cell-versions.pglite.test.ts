@@ -12,8 +12,7 @@
  *  - a package release that only moves `version` keeps nothing new (FX-8,
  *    side-effects review 7201a122), and the kept version keeps the package
  *    version it was first kept at; a changed source at a new version does;
- *  - an AGENT acting is refused before any write: no row, no version (an agent
- *    always proposes; only a person's write or approval makes a version live);
+ *  - an AGENT acting is refused by the package mapper: the live version stays;
  *  - the approval of a proposal names it on the version it keeps;
  *  - a row whose pointer was cleared (peer sync) keeps the NEXT number;
  *  - the 0480 backfill keeps each existing row as version 1, the same
@@ -49,7 +48,8 @@ vi.mock("../../utils/domain-event-bridge.js", () => ({
 import { eq, runWithActingAgent } from "@synap/database";
 import { widgetDefinitions } from "@synap/database/schema";
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
-import { defineCell, AGENT_CELL_REQUIRES_PROPOSAL } from "./define-cell.js";
+import { defineCell } from "./define-cell.js";
+import { installCellFromDefinition } from "./install-cell-from-definition.js";
 import { cellVersionDefinition } from "./cell-versions.js";
 import { stableStringify } from "../../utils/stable-stringify.js";
 
@@ -243,41 +243,20 @@ describe.each([
     expect(versions[1]!.definition.rendererSource).toBe(MODULE_V2);
   });
 
-  it("an acting agent is refused before any write: no row, no version", async () => {
+  it("an agent cannot move a live cell through an install: the live version stays the person's", async () => {
+    const install = (code: string, userId: string) =>
+      installCellFromDefinition({
+        packageSlug: "pkg",
+        name: "Gauge",
+        definition: { key: "gauge", code },
+        workspaceId: ws,
+        userId,
+      });
+    await install(MODULE, "person-1");
     await expect(
-      runWithActingAgent("agent-1", () =>
-        defineCell({
-          ...base,
-          workspaceId: ws,
-          rendererSource: MODULE,
-          userId: "agent-1",
-        })
-      )
-    ).rejects.toMatchObject({ code: AGENT_CELL_REQUIRES_PROPOSAL });
-    expect((await q(`select 1 from widget_definitions`)).rows).toHaveLength(0);
-    expect(
-      (await q(`select 1 from widget_definition_versions`)).rows
-    ).toHaveLength(0);
-  });
-
-  it("an agent cannot move a live cell either: the live version stays the person's", async () => {
-    await defineCell({
-      ...base,
-      workspaceId: ws,
-      rendererSource: MODULE,
-      userId: "person-1",
-    });
-    await expect(
-      runWithActingAgent("agent-1", () =>
-        defineCell({
-          ...base,
-          workspaceId: ws,
-          rendererSource: MODULE_V2,
-          userId: "agent-1",
-        })
-      )
-    ).rejects.toMatchObject({ code: AGENT_CELL_REQUIRES_PROPOSAL });
-    const cell = await cellRow(base.typeKey, ws);
+      runWithActingAgent("agent-1", () => install(MODULE_V2, "agent-1"))
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const cell = await cellRow("cell:pkg:gauge", ws);
     expect(cell.live_version).toBe(1);
     const versions = await versionsOf(cell.id);
     expect(versions).toHaveLength(1);

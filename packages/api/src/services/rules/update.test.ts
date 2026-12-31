@@ -59,6 +59,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       ): Promise<unknown> {
         return fn(this);
       },
+      execute: async () => [],
       query: { skills: { findFirst: async () => storedRow } },
       select: () => ({ from: () => ({ where: async () => automationRows }) }),
       update: (table: unknown) => ({

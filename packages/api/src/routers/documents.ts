@@ -509,14 +509,21 @@ export const documentsRouter = router({
       if (!parsed.ok) {
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
       }
-      const source = await loadReadableDocument(userId, input.documentId);
-      // The page lands where its document lives; writing there is checked on
-      // that space, never on a request-supplied id.
+      // The version its maker may read, as `get` answers it: the release for
+      // who reads releases only (none yet: NO_RELEASE), else the text as it is.
+      const { document: source, ...body } = await readDocumentAt(
+        userId,
+        input.documentId,
+        undefined
+      );
+      // What is written is the PAGE, which is its maker's (`ownerId`) and lands
+      // where its document lives: writing there is checked on that space, never
+      // on a request-supplied id. Who may only read a document in no space
+      // makes a page of their own; nothing here writes to the document.
       await assertWorkspaceWrite(db, userId, {
         workspaceId: source.workspaceId,
         ownerId: userId,
       });
-      const body = await readCurrentDocumentBody(source);
       if (body.omitted || !readsAsMarkdown(source, body.content)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -565,7 +572,13 @@ export const documentsRouter = router({
    * them anyone can open (`services/make-page/made-pages.ts`).
    */
   madePages: protectedProcedure
-    .input(z.object({ documentId: z.string().uuid() }))
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        /** Which exist, and nothing of who can open them: one query. */
+        names: z.boolean().optional(),
+      })
+    )
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       await loadReadableDocument(userId, input.documentId);
@@ -576,7 +589,8 @@ export const documentsRouter = router({
           source: ctx.source ?? null,
           keyType: ctx.keyType ?? null,
         },
-        input.documentId
+        input.documentId,
+        { names: input.names }
       );
     }),
 

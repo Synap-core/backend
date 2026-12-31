@@ -68,7 +68,7 @@
 
 import { createLogger } from "@synap-core/core";
 import { nextCronRunAtFor } from "@synap/shared-utils";
-import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { resolveRecordKind } from "@synap-core/types/vocabulary";
 import {
   effectiveWorkerSize,
   isScheduleActivatorKey,
@@ -448,7 +448,7 @@ export function activatorRuleDecl(input: {
         "an appointment opens one session with no subject for a person: declare it on a playbook with no subject kind",
     };
   }
-  const kind = resolveObjectNoun(profileSlug).toLowerCase();
+  const kind = resolveRecordKind(profileSlug).toLowerCase();
   const size = effectiveWorkerSize(a);
   const perMoment = size === "per_moment";
   const verb = a.mode === "propose" && !perMoment ? "propose running" : "run";

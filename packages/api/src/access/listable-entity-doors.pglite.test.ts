@@ -809,7 +809,6 @@ const MARK_RE =
 
 /** Files that build an entity floor for something that is not a listing. */
 const WITHHELD_FILES: Record<string, string> = {
-  "access/entity-read-floor.ts": "defines the access floor (never filtered)",
   "access/grant-read.ts":
     "a pod-wide edge's two ends, by id, under the person's floor (podWideLinkWhere): which edges a grant reads, not a listing",
   "access/registry.ts": "the entities VisibilityRule: by-id + writes too",
@@ -995,11 +994,11 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/enqueue-entity-embeddings.ts":
     "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",
+  "utils/record-clause.ts":
+    "an event's own records, by id: whether a rule's filter matches them, for an owner who may read them; their rows go to nobody, not even the run",
   "utils/run-space.ts":
     "write target: may a run in no space change this one record, by id; its row goes to nobody, only a reason without its name",
   "workers/ai-workers.ts": "one entity, by id",
-  "workers/automation-trigger-matcher.ts":
-    "one created record, by id: whether a rule's field filter matches it, for an owner who may read it; its row goes to nobody, not even the run",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
   "workers/closed-files-in-search.ts":

@@ -90,6 +90,20 @@ describe("GET /documents/:id/url", () => {
     expect(body).toHaveProperty("mimeType", null);
   });
 
+  it("a document with no release for this reader → 404 NO_RELEASE, never a signed URL or a 500", async () => {
+    h.loadDoc.mockRejectedValue(
+      Object.assign(new Error("This document has no release yet."), {
+        cause: { reasonCode: "NO_RELEASE" },
+      })
+    );
+    const res = await fileUploadApp.request("/documents/d1/url");
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({
+      error: "This document has no release yet.",
+      code: "NO_RELEASE",
+    });
+  });
+
   it("unreadable but existing → 403; unknown → 404", async () => {
     h.loadDoc.mockResolvedValue(undefined);
     h.findDoc.mockResolvedValueOnce({ id: "d1" });

@@ -47,7 +47,7 @@ import {
 } from "./suggest-routes.js";
 import {
   resolveObjectNoun,
-  resolveObjectNounPlural,
+  resolveRecordKindPlural,
 } from "@synap-core/types/vocabulary";
 
 const logger = createLogger({ module: "routing/load-route-suggestions" });
@@ -140,6 +140,7 @@ async function defaultMatchers(
         rows: await (rows ??= loadRuleCandidates(lensCtx, workspaceId)),
         ...(args.entityId ? { entityId: args.entityId } : {}),
         profileSlug: args.profileSlug,
+        workspaceId,
       }),
   };
 }
@@ -149,7 +150,7 @@ export function draftProcessRoute(
   profileSlug: string,
   statusProperty: string
 ): RankedRoute {
-  const noun = resolveObjectNounPlural(profileSlug).toLowerCase();
+  const noun = resolveRecordKindPlural(profileSlug).toLowerCase();
   // The thing drafted is a playbook: its noun comes from the one door.
   const template = resolveObjectNoun("playbook").toLowerCase();
   return {

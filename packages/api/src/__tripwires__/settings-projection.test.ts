@@ -64,6 +64,8 @@ describe("tripwire: workspace settings projection never ships a credential", () 
       "archivedAt",
       "identity",
       "systemSlug",
+      // The Overview's switch "Open to everyone on this pod".
+      "workspaceVisibility",
     ]);
     expect(src.match(/\.\.\.adminSpaceRow\(/g)).toHaveLength(2);
   });

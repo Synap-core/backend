@@ -96,6 +96,12 @@ export const DOCUMENT_AT_MISS = {
   versionNotReadable: "VERSION_NOT_READABLE",
 } as const;
 
+/** Is this error the typed miss "this document has no release"? */
+export function isNoReleaseMiss(err: unknown): boolean {
+  const cause = (err as { cause?: { reasonCode?: unknown } } | null)?.cause;
+  return cause?.reasonCode === DOCUMENT_AT_MISS.noRelease;
+}
+
 /**
  * THE guard: the edit revision a read may hand out. Only a `latest` read
  * carries one; any other read omits the key entirely, so a caller cannot pass

@@ -38,6 +38,7 @@ import {
   parseOpenSurfaceParam,
 } from "../../open-params";
 import { packageUpdateOpenPath } from "../../open-model";
+import { opensNormal } from "../../../_lib/object/views/versions-address";
 import { parseMapLayer } from "../../../_lib/space-map/layer";
 
 export const dynamic = "force-dynamic";
@@ -75,7 +76,8 @@ export default async function OpenPage({
   searchParams,
 }: OpenPageProps) {
   const { type, id } = await params;
-  const { flowType, surface, layer, tab, print, space } = await searchParams;
+  const query = await searchParams;
+  const { flowType, surface, layer, tab, print, space } = query;
   // `/open/update/<slug>`: one template update's Review page.
   const update = packageUpdateOpenPath([type, id], space);
   if (update) redirect(update);
@@ -100,6 +102,7 @@ export default async function OpenPage({
   const to = openRedirect(parsed, viewerIsPodAdmin, focus, {
     surface: parseOpenSurfaceParam(surface),
     tab: typeof tab === "string" ? tab : null,
+    normal: opensNormal(Object.keys(query)),
   });
   if (to) redirect(to);
   // Same identity plumbing as /proposal: an object link arriving from an

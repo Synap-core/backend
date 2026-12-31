@@ -9,7 +9,17 @@
  * the same rows because they ask through the same input, never two spellings
  * of it.
  */
-import { LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
+import { LENS_CAPS, LENS_PAGE_READ_CAPS } from "@synap-core/types/lens";
+
+export type LensPageClass = keyof typeof LENS_CAPS;
+
+/** The page's class names, as `signals.list`'s `classes` takes them. */
+export const LENS_PAGE_CLASSES = Object.keys(LENS_CAPS) as LensPageClass[];
+
+/** A comma-separated `classes` query as its names (not yet validated). */
+export function splitLensClasses(raw: string): string[] {
+  return raw.split(",").map((c) => c.trim());
+}
 
 /** A lens page's scope: the narrowing axes `signals.list` composes (each ANDs). */
 export interface LensPageAxes {
@@ -19,6 +29,8 @@ export interface LensPageAxes {
   sessionId?: string;
   /** Happened from this instant; absent = the whole history. */
   since?: string;
+  /** The classes to read; absent = all. */
+  classes?: LensPageClass[];
 }
 
 export function lensPageListInput(q: LensPageAxes) {
@@ -30,5 +42,6 @@ export function lensPageListInput(q: LensPageAxes) {
     ...(q.sessionId ? { sessionId: q.sessionId } : {}),
     caps: { ...LENS_PAGE_READ_CAPS },
     ...(q.since ? { since: q.since } : {}),
+    ...(q.classes ? { classes: q.classes } : {}),
   };
 }
