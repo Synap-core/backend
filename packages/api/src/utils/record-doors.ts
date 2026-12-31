@@ -10,8 +10,7 @@
  *
  * Acts are the named actions of `record-actions.ts` and of a team role
  * (`ROLE_ACTS`, `@synap-core/types/grants`); {@link roleActOf} names the one a
- * governed write is. Salvaged from the role settings branch (#2866), which
- * team roles (0597) replace.
+ * governed write is.
  */
 import type { GovernedWriteDoor } from "@synap/governance-policy";
 import type { RoleAct } from "@synap-core/types/grants";

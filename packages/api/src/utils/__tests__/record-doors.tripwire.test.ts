@@ -2,7 +2,6 @@
  * The list of a record's doors is the source's: each file that writes on
  * `entities`, with as many writes as it holds, and no file that does not;
  * and each governed act on a record names the act a team role answers.
- * Salvaged from the role settings branch (#2866).
  */
 import { expectNoneFound, offBy } from "../../__tests__/scan-count.js";
 import { readdirSync, readFileSync, statSync } from "node:fs";
