@@ -26,6 +26,7 @@ import {
   subjectsFromElsewhereWhere,
   getDb,
   ProfileResolutionService,
+  ProfileRepository,
   eventRepository,
   EntityRepository,
   facetRoleExists,
@@ -37,12 +38,13 @@ import {
   assertFieldVisible,
   getRequestViewerMask,
 } from "@synap/database";
-import { entities } from "@synap/database/schema";
+import { entities, profiles } from "@synap/database/schema";
 import { EntitySchema } from "@synap-core/types";
 import { TITLE_HARD_MAX } from "@synap-core/types/titles";
 import { DAY_MS } from "@synap-core/types/time";
 import { TRPCError } from "@trpc/server";
 import { assertKnownProfileSlug } from "../../utils/assert-known-profile-slug.js";
+import { isCreatableProfile } from "../../utils/creatable-profile.js";
 import {
   entityListOrderBySchema,
   entityListOrderBySql,
@@ -755,6 +757,83 @@ async function entityListConditions(
   };
 }
 
+/**
+ * How many records of each kind `list({ profileSlug, workspaceId })` would
+ * page through, in one grouped read under `list`'s own conditions
+ * (`entityListConditions`). Only kinds a person creates records of, and only
+ * those with at least one; largest first.
+ *
+ * As `list` does, a space lens reads a pod-scope kind WITH its pod-wide rows
+ * and any other kind without, so a space is read at both widths. A slug that
+ * also names a role counts its wearers too: it is counted by `countEntities`.
+ */
+async function countEntitiesPerKind(
+  workspaceId: string | null | undefined,
+  ctx: { userId: string; workspaceId?: string | null }
+): Promise<Array<{ profileSlug: string; count: number }>> {
+  const database = await getDb();
+  const offered = new Set(
+    (
+      await new ProfileRepository(database).getAccessibleProfiles(
+        ctx.userId,
+        ctx.workspaceId ?? ""
+      )
+    )
+      .filter(isCreatableProfile)
+      .map((p) => p.slug)
+  );
+  if (offered.size === 0) return [];
+  // Every row carrying the slug, as `list` resolves it (not only visible ones).
+  const rows = await database.query.profiles.findMany({
+    where: inArray(profiles.slug, [...offered]),
+    columns: { slug: true, profileKind: true, entityScope: true },
+  });
+  const worn = new Set(
+    rows.filter((p) => p.profileKind === "role").map((p) => p.slug)
+  );
+  const podScope = new Set(
+    rows.filter((p) => p.entityScope === "pod").map((p) => p.slug)
+  );
+
+  const grouped = async (includePodWide: boolean) => {
+    const { conditions } = await entityListConditions(
+      entityListCountInput.parse({ workspaceId, includePodWide }),
+      ctx
+    );
+    const counted = await db
+      .select({
+        slug: entities.type,
+        count: drizzleSql<number>`count(*)::int`,
+      })
+      .from(entities)
+      .where(and(...conditions, inArray(entities.type, [...offered])))
+      .groupBy(entities.type);
+    return new Map(counted.map((r) => [r.slug, r.count]));
+  };
+  const lensed = typeof (workspaceId ?? ctx.workspaceId) === "string";
+  const narrow = await grouped(false);
+  const wide = lensed && podScope.size > 0 ? await grouped(true) : narrow;
+
+  const kinds = await Promise.all(
+    [...offered].map(async (slug) => ({
+      profileSlug: slug,
+      count: worn.has(slug)
+        ? (
+            await countEntities(
+              entityListCountInput.parse({ profileSlug: slug, workspaceId }),
+              ctx
+            )
+          ).total
+        : ((podScope.has(slug) ? wide : narrow).get(slug) ?? 0),
+    }))
+  );
+  return kinds
+    .filter((k) => k.count > 0)
+    .sort(
+      (a, b) => b.count - a.count || a.profileSlug.localeCompare(b.profileSlug)
+    );
+}
+
 export const readProcs = {
   countByProfile: workspaceProcedure
     .output(
@@ -845,6 +924,20 @@ export const readProcs = {
         byProfile,
       };
     }),
+
+  /** `list`'s totals by kind (`countEntitiesPerKind`). */
+  countByKind: podProcedure
+    .input(z.object({ workspaceId: z.string().uuid().nullable().optional() }))
+    .output(
+      z.object({
+        kinds: z.array(
+          z.object({ profileSlug: z.string(), count: z.number().int() })
+        ),
+      })
+    )
+    .query(async ({ input, ctx }) => ({
+      kinds: await countEntitiesPerKind(input.workspaceId, ctx),
+    })),
 
   /**
    * How many things `list` would page through for the same filters, with no

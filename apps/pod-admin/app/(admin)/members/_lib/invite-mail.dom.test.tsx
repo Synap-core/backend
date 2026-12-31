@@ -75,7 +75,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
 });
 
 import { AddPeopleModal } from "./add-people-modal";
-import { ChangeOwnerModal } from "./owner-change";
+import { ChangeOwnerModal } from "../../settings/ownership/_lib/owner-change";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }

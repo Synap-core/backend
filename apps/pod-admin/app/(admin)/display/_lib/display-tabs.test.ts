@@ -65,8 +65,13 @@ describe("the place and tab list", () => {
     for (const place of DISPLAY_PLACES) {
       const href = displayPlaceHref(place.key);
       expect(existsSync(pageOf(href)), href).toBe(true);
-      // The place's page is the one its component file mounts.
-      expect(read(pageOf(href)), href).toMatch(/export default \w+;/);
+      // The place's page is the one its component file mounts: as it is, or
+      // behind a redirect for an old address (Renderers).
+      expect(read(pageOf(href)), href).toMatch(
+        place.key === "renderers"
+          ? /return <RenderersPage \/>;/
+          : /export default \w+;/
+      );
     }
   });
 

@@ -29,6 +29,10 @@
  * A cell that keeps no version yet (written before versions were kept) is
  * drawn as it stands; its first save keeps its first draft.
  *
+ * Binding a cell to a kind ("Use it for…") and retiring it are a pod admin's
+ * page's acts: a member's console offers neither. The version acts follow the
+ * person's role in the cell's space, as the pod judges them.
+ *
  * A BUILT-IN cell is host code: read only, no versions. "Duplicate" is not
  * offered: no door makes a cell from a built-in (it has no source here).
  *
@@ -98,6 +102,7 @@ import {
 import { JsonField, SettingsForm, VersionList } from "./cell-version-inspector";
 import { CATALOGS, type en } from "./copy";
 import { cellHref, lookPartOf, schemaProps, type CellRow } from "./cells-model";
+import { useConsoleRole } from "../../../../components/side-nav-role";
 import { useCellVersions } from "./use-cell-versions";
 
 type CellView = "preview" | "code";
@@ -138,6 +143,7 @@ export function CellConsole({
   // filled button then.
   const [askingToRun, setAskingToRun] = useState(false);
   const custom = row.origin === "custom";
+  const admin = useConsoleRole() === "admin";
   const query = trpc.widgetDefinitions.get.useQuery(
     { typeKey: row.key },
     { enabled: custom, retry: false, staleTime: 60_000 }
@@ -151,7 +157,7 @@ export function CellConsole({
   // The cell kind's mark from the vocabulary door; Custom / Built-in is
   // its origin, said in Settings and on its tile, never its state.
   const cellMark = objectMark("cell");
-  const part = custom ? lookPartOf(contentKind) : null;
+  const part = custom && admin ? lookPartOf(contentKind) : null;
   const page = cellHref(row);
   const looks = kindLooksT();
   // "Used in · N": the same read (and cache) the Used in list draws.
@@ -382,7 +388,7 @@ export function CellConsole({
             onPress: () => void act(m),
           }
     ),
-    ...(row.retirable
+    ...(row.retirable && admin
       ? [
           {
             key: "retire",

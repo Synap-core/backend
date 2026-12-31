@@ -6,7 +6,7 @@
  */
 import { useT } from "../../lib/i18n/locale-provider";
 import { en, fr } from "../_lib/passkeys/copy";
-import { PASSKEYS_PATH } from "../settings/security/passkeys-path";
+import { PASSKEYS_PATH } from "../(admin)/settings/security/passkeys-path";
 
 const CATALOGS = { en, fr };
 

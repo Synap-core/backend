@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Display › Views and boards, drawn for the screenshot harness
+ * Views and boards, drawn for the screenshot harness
  * (the readme in `app/_lib/__shots__`): the real page body, three states, fixture
  * views only. Without `SHOTS_OUT` this still proves each state draws what it
  * says and writes no file.
@@ -16,6 +16,10 @@ vi.mock("../../../../../lib/trpc", async () => {
   const mock = await import("../../../../_lib/__shots__/mock-trpc");
   return { trpc: mock.trpc };
 });
+
+vi.mock("../../../components/side-nav-role", () => ({
+  useConsoleRole: () => "admin",
+}));
 
 import { reads } from "../../../../_lib/__shots__/mock-trpc";
 import { renderShot } from "../../../../_lib/__shots__/shot-harness";
@@ -86,7 +90,7 @@ const states = [
   },
 ] as const;
 
-describe("Display › Views shots", () => {
+describe("Views shots", () => {
   for (const s of states) {
     it(`draws ${s.state} at 1440`, async () => {
       await renderShot({

@@ -199,8 +199,8 @@ function providerOptions(engines: readonly DictationEngine[]): SetupOption[] {
  */
 export function voiceSetupView(input: {
   /**
-   * The viewer may add and change AI providers: what they may open is the
-   * admin console (`useConsoleGate`), an owner with operations off included.
+   * The viewer is shown the admin console (`useConsoleRole`), where AI
+   * providers are added and changed.
    */
   managesProviders: boolean;
   /** The pod's engines (`GET /api/media/transcribe`, `engines`). */

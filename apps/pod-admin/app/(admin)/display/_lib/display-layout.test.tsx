@@ -1,5 +1,5 @@
 /**
- * The Display page's gallery / list choice (decision 284356a7): gallery by
+ * The place frame's gallery / list choice (decision 284356a7): gallery by
  * default, ONE choice for every tab, kept in the PERSON's preferences
  * (`preferences.getViewModes` / `updateViewMode`, context `display`): the
  * switch draws what the pod kept, and choosing writes it there. The pod side

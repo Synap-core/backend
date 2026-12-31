@@ -101,63 +101,64 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  connect: "Connecter une app",
+  connect: "Connecter une application",
   "filter.label": "Comment elle se connecte",
-  "filter.all": "Toutes les apps",
+  "filter.all": "Toutes les applications",
   waiting:
-    "{n, plural, one {# demande d’app en attente} other {# demandes d’app en attente}}",
+    "{n, plural, one {# demande d’application en attente} other {# demandes d’application en attente}}",
   "made.title": "Faites sur votre pod",
   "made.hint":
     "Vos données, devenues quelque chose à utiliser ou à montrer : un site, un portfolio, un outil privé.",
   "made.empty":
-    "Rien n’est encore fait sur ce pod. Une app faite à partir d’un playbook, ou un site du Website Factory, apparaît ici.",
+    "Rien n’est encore fait sur ce pod. Une application faite à partir d’un playbook, ou un site du Website Factory, apparaît ici.",
   "made.failed": "Impossible de charger ce qui est fait sur votre pod.",
   "made.partlyFailed.records":
-    "Impossible de charger les fiches d’app : elles manquent ici.",
+    "Impossible de charger les fiches d’application : elles manquent ici.",
   "made.partlyFailed.sites":
     "Impossible de charger les sites publiés : ils manquent ici.",
-  "made.unnamed": "App sans titre",
+  "made.unnamed": "Application sans titre",
   "made.site.unnamed": "Site",
   "made.site.notRecorded": "Site, pas encore enregistré",
   "made.reads": "Lit {kinds}",
   "mine.title": "Faites par vous",
-  "mine.hint": "Les apps et les sites que vous avez faits sur ce pod.",
+  "mine.hint": "Les applications et les sites que vous avez faits sur ce pod.",
   "mine.empty":
-    "Vous n’avez pas encore fait d’app sur ce pod. Une app faite à partir d’un playbook, ou un site de la Website Factory, apparaît ici.",
+    "Vous n’avez pas encore fait d’application sur ce pod. Une application faite à partir d’un playbook, ou un site de la Website Factory, apparaît ici.",
   "offers.title": "À vous, pas encore enregistrées",
   "offers.hint":
-    "Les apps que vous avez connectées à votre pod. Si vous en avez fait une, enregistrez-la comme la vôtre : elle apparaît alors au-dessus, avec ce qu’elle lit.",
+    "Les applications que vous avez connectées à votre pod. Si vous en avez fait une, enregistrez-la comme la vôtre : elle apparaît alors au-dessus, avec ce qu’elle lit.",
   "offers.record": "L’enregistrer comme la vôtre",
   "offers.recorded": "Enregistrée",
   "offers.proposed": "Envoyée pour validation",
-  "offers.recordFailed": "Cette app n’a pas été enregistrée",
-  "offers.failed": "Impossible de lire les apps que vous avez connectées.",
+  "offers.recordFailed": "Cette application n’a pas été enregistrée",
+  "offers.failed":
+    "Impossible de lire les applications que vous avez connectées.",
   "offers.showAll": "Tout afficher ({n})",
-  "offers.via.key": "App à clé",
+  "offers.via.key": "Application à clé",
   "offers.via.podApp": "Se connecte avec votre pod",
   "using.title": "Qui utilisent votre pod",
-  "podApps.mode.label": "Les apps que les membres peuvent connecter",
-  "podApps.mode.all": "Toutes les apps",
-  "podApps.mode.synap_only": "Apps Synap",
-  "podApps.mode.approved_only": "Apps que vous approuvez",
+  "podApps.mode.label": "Les applications que les membres peuvent connecter",
+  "podApps.mode.all": "Toutes les applications",
+  "podApps.mode.synap_only": "Applications Synap",
+  "podApps.mode.approved_only": "Applications que vous approuvez",
   "podApps.mode.all.hint":
-    "Les membres peuvent connecter n’importe quelle app, dans la limite de ce qu’ils peuvent faire eux-mêmes. Les apps non vérifiées affichent leur domaine et un avertissement.",
+    "Les membres peuvent connecter n’importe quelle application, dans la limite de ce qu’ils peuvent faire eux-mêmes. Les applications non vérifiées affichent leur domaine et un avertissement.",
   "podApps.mode.synap_only.hint":
-    "Seules les apps Synap et les clients IA comme Claude peuvent se connecter.",
+    "Seules les applications Synap et les clients IA comme Claude peuvent se connecter.",
   "podApps.mode.approved_only.hint":
-    "Seules les apps Synap et les apps que vous avez approuvées pour tout le monde peuvent se connecter, clients IA comme Claude compris.",
+    "Seules les applications Synap et les applications que vous avez approuvées pour tout le monde peuvent se connecter, clients IA comme Claude compris.",
   "podApps.mode.managed":
-    "Ce pod est géré : il commence avec seulement les apps que vous approuvez.",
+    "Ce pod est géré : il commence avec seulement les applications que vous approuvez.",
   "podApps.mode.stillLive":
-    "{n, plural, =0 {Aucune autre app n’est connectée.} one {# connexion faite avant reste active jusqu’à ce que vous la révoquiez ci-dessous.} other {# connexions faites avant restent actives jusqu’à ce que vous les révoquiez ci-dessous.}}",
+    "{n, plural, =0 {Aucune autre application n’est connectée.} one {# connexion faite avant reste active jusqu’à ce que vous la révoquiez ci-dessous.} other {# connexions faites avant restent actives jusqu’à ce que vous les révoquiez ci-dessous.}}",
   "podApps.mode.failed":
-    "Impossible de charger les apps que les membres peuvent connecter.",
+    "Impossible de charger les applications que les membres peuvent connecter.",
   "podApps.approved.title": "Approuvées pour tout le monde",
   "podApps.approved.hint":
-    "Les membres connectent ces apps sans écran de consentement. Chacune n’agit que dans les espaces de ce membre, et ne supprime ni n’approuve jamais rien.",
+    "Les membres connectent ces applications sans écran de consentement. Chacune n’agit que dans les espaces de ce membre, et ne supprime ni n’approuve jamais rien.",
   "podApps.approved.empty":
-    "Aucune app n’est encore approuvée pour tout le monde.",
-  "podApps.approved.add": "Approuver une app",
+    "Aucune application n’est encore approuvée pour tout le monde.",
+  "podApps.approved.add": "Approuver une application",
   "podApps.approved.lapsed": "Modifiée depuis votre approbation",
   "podApps.approved.ok": "Approuvée",
   "podApps.approved.when": "approuvée {when}",
@@ -172,21 +173,21 @@ export const fr: Catalog<typeof en> = {
   "podApps.approved.forEveryone": "Approuver pour tout le monde",
   "podApps.approved.done": "Approuvée pour tout le monde",
   "podApps.approved.failed": "Impossible de faire ce changement",
-  "podApps.trust.label": "Faire confiance à cette app",
+  "podApps.trust.label": "Faire confiance à cette application",
   "podApps.trust.hint":
-    "Elle peut envoyer un membre sur Synap confirmer un changement, et en connaître la réponse. Seul le geste du membre approuve ; l’app ne le peut jamais.",
+    "Elle peut envoyer un membre sur Synap confirmer un changement, et en connaître la réponse. Seul le geste du membre approuve ; l’application ne le peut jamais.",
   "podApps.trust.on": "De confiance",
   "podApps.trust.lapsed": "Modifiée depuis que vous lui faites confiance",
   "podApps.trust.lapsedHint":
     "La confiance est suspendue jusqu’à ce que vous la redonniez, ou la retiriez.",
   "podApps.trust.revoke": "Retirer la confiance",
-  "podApps.trust.done": "App de confiance",
+  "podApps.trust.done": "Application de confiance",
   "podApps.trust.ended": "Confiance retirée",
   "podApps.trust.title": "Faire confiance à {name}",
-  "podApps.add.title": "Approuver une app pour tout le monde",
+  "podApps.add.title": "Approuver une application pour tout le monde",
   "podApps.add.field": "Son adresse ou son identifiant client",
   "podApps.add.fieldHint":
-    "L’identifiant client d’une app de pod (son adresse https), ou le site vers lequel un client IA vous renvoie, comme claude.ai.",
+    "L’identifiant client d’une application de pod (son adresse https), ou le site vers lequel un client IA vous renvoie, comme claude.ai.",
   "podApps.add.submit": "Approuver",
   "via.key": "Clé",
   "via.sign-in": "Connexion avec votre pod",

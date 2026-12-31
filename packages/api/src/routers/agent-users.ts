@@ -23,6 +23,7 @@ import {
   isNull,
   drizzleSql,
   ne,
+  or,
   notAnAppAgent,
   pauseAutomationsOfAgents,
 } from "@synap/database";
@@ -47,6 +48,7 @@ import {
   agentsOperatedBy,
   withAgentPresence,
 } from "../services/agent-presence.js";
+import { agentPrivacyFor } from "../services/agent-dispatch/agent-privacy.js";
 import { toPodAdminOrigin } from "../utils/pod-admin-origin.js";
 import {
   applyAgentPosture,
@@ -59,6 +61,8 @@ import {
   AGENT_DUTY_SENTENCE_MAX,
   AGENT_DUTY_SKILLS_MAX,
   AGENT_WRITE_MODE_LINE,
+  AGENT_DIRECTION_BY_ORIGIN,
+  AGENT_ORIGINS,
   MACHINE_AGENT_TYPE,
   isAgentRoleSlug,
   resolveAgentDirection,
@@ -138,6 +142,11 @@ const AGENT_MOVE_TRPC_CODE: Record<
   TAKEN: "CONFLICT",
 };
 
+/** The origins of the pod's own agents (`direction: "house"`). */
+const POD_AGENT_ORIGINS = AGENT_ORIGINS.filter(
+  (o) => AGENT_DIRECTION_BY_ORIGIN[o] === "house"
+);
+
 /**
  * Floor-first agent-user fetch backing `list`.
  *
@@ -161,17 +170,31 @@ const AGENT_MOVE_TRPC_CODE: Record<
  *
  * `ids` narrows the floor to those users (a reader that needs a few agents'
  * rows, `readAgentWakes`): the same floor, fewer rows, never a wider one.
+ *
+ * Agents of nobody, or of a person in no space, are read by a pod admin only,
+ * except the pod's own (which every surface names) and the caller's.
+ *
+ * The rows are whole: a door that serves them projects them
+ * (`agentPrivacyFor`).
+ *
+ * `mine` narrows it to the agents the caller made (`created_by_user_id`): a
+ * co-member's and an ownerless agent are never read.
  */
 export async function queryAgentUsers(
   ctx: { userId: string },
   workspaceLens: Lens,
-  opts: { includeComputers?: boolean; ids?: readonly string[] } = {}
+  opts: {
+    includeComputers?: boolean;
+    ids?: readonly string[];
+    mine?: boolean;
+  } = {}
 ) {
   const notAComputer =
     opts.includeComputers === false
       ? [drizzleSql`${users.agentType} IS DISTINCT FROM ${MACHINE_AGENT_TYPE}`]
       : [];
   const onlyIds = opts.ids ? [inArray(users.id, [...opts.ids])] : [];
+  const onlyMine = opts.mine ? [eq(users.createdByUserId, ctx.userId)] : [];
   // Agents tied by their person's memberships. `userVisibleWhere`
   // is the structural floor (only workspaces the caller can see); the lens
   // narrows within it. `null` lens = no tied rows (pod-wide only).
@@ -182,6 +205,7 @@ export async function queryAgentUsers(
     userVisibleWhere(workspaceMembers.workspaceId, ctx.userId),
     ...notAComputer,
     ...onlyIds,
+    ...onlyMine,
   ];
 
   let includeTied = true;
@@ -225,7 +249,32 @@ export async function queryAgentUsers(
 
   // Pod-wide agents — their person holds no workspace membership anywhere (or
   // nobody owns them). They appear in every workspace; their role/joinedAt
-  // are null (no membership row).
+  // are null (no membership row). Only a pod admin reads them all.
+  const orphansFor = (await isPodAdmin(ctx.userId))
+    ? []
+    : [
+        or(
+          eq(users.createdByUserId, ctx.userId),
+          // It acts for the caller (a live key linked to them).
+          inArray(
+            users.id,
+            db
+              .select({ id: apiKeys.userId })
+              .from(apiKeys)
+              .where(
+                and(
+                  eq(apiKeys.keyType, "hub_inbound"),
+                  eq(apiKeys.linkedUserId, ctx.userId),
+                  isNull(apiKeys.revokedAt)
+                )
+              )
+          ),
+          and(
+            inArray(users.createdVia, POD_AGENT_ORIGINS),
+            drizzleSql`${users.isPersonalAgent} IS NOT TRUE`
+          )
+        )!,
+      ];
   const podWideRows = await db
     .select({
       id: users.id,
@@ -248,7 +297,9 @@ export async function queryAgentUsers(
         notAnAppAgent(users.id),
         drizzleSql`NOT EXISTS (SELECT 1 FROM ${workspaceMembers} WHERE ${workspaceMembers.userId} = ${users.createdByUserId})`,
         ...notAComputer,
-        ...onlyIds
+        ...onlyIds,
+        ...onlyMine,
+        ...orphansFor
       )
     );
 
@@ -644,6 +695,8 @@ export const agentUsersRouter = router({
          * keeps them: the desktop opens a computer through this roster.
          */
         includeComputers: z.boolean().optional(),
+        /** Only the agents the caller made. */
+        mine: z.boolean().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -654,6 +707,7 @@ export const agentUsersRouter = router({
       const rows = await withAgentPresence(
         await queryAgentUsers(ctx, workspaceLens, {
           includeComputers: input.includeComputers,
+          mine: input.mine,
         })
       );
       // `hostComputer` — the computer the agent runs on (`host_user_id`),
@@ -691,9 +745,11 @@ export const agentUsersRouter = router({
       // `assignments` — what each agent takes by default (THE route's
       // assignment rung, W1b), as `{ type, id }` targets.
       const assignments = await loadAgentAssignments(rows.map((r) => r.id));
+      // Another person's agent is served without its private fields.
+      const project = await agentPrivacyFor(ctx.userId, rows);
       return rows.map((r) => {
         const verbs = withViewerVerbs(withAgentOrigin(r), viewer);
-        return {
+        return project(r.id, {
           ...verbs,
           pendingProposalId: verbs.viewerCanDisconnect
             ? (pendingConnect.get(r.id) ?? null)
@@ -708,7 +764,7 @@ export const agentUsersRouter = router({
             (r.agentMetadata as { pushDailyLimit?: unknown } | null)
               ?.pushDailyLimit
           ),
-        };
+        });
       });
     }),
 
@@ -722,15 +778,25 @@ export const agentUsersRouter = router({
    * preview is from the calling agent when an agent key calls, else direct (a
    * person staffing their own work is never gated). A failed read throws.
    */
-  roster: protectedProcedure.query(async ({ ctx }) => {
-    // Imported at call time: agents-for-handoff reads this router's
-    // `queryAgentUsers`, so a static import would be a module cycle.
-    const { readAgentsForHandoff } =
-      await import("../services/agent-dispatch/agents-for-handoff.js");
-    return readAgentsForHandoff(ctx.userId, {
-      callerAgentUserId: ctx.agentUserId ?? null,
-    });
-  }),
+  roster: protectedProcedure
+    .input(
+      z
+        .object({
+          /** Only the agents the caller made. */
+          mine: z.boolean().optional(),
+        })
+        .optional()
+    )
+    .query(async ({ input, ctx }) => {
+      // Imported at call time: agents-for-handoff reads this router's
+      // `queryAgentUsers`, so a static import would be a module cycle.
+      const { readAgentsForHandoff } =
+        await import("../services/agent-dispatch/agents-for-handoff.js");
+      return readAgentsForHandoff(ctx.userId, {
+        callerAgentUserId: ctx.agentUserId ?? null,
+        mine: input?.mine,
+      });
+    }),
 
   /**
    * How this agent's writes land, from the decision inputs — its own
