@@ -1608,6 +1608,7 @@ export const systemRouter = router({
       // The pages sent to them by name, while their address is still known.
       await revokePageSharesOf(input.userId, ctx.userId);
 
+      let removedAgents: string[] = [];
       // All cascades + the user delete in one transaction so a partial failure
       // doesn't leave orphaned rows pointing at a deleted user id.
       await db.transaction(async (tx) => {
@@ -1618,7 +1619,7 @@ export const systemRouter = router({
 
         // 2. The agents this person made, with their keys
         //    (`removeAgentsOfPerson`, the one home shared with removeFromPod).
-        await removeAgentsOfPerson(tx, input.userId, {
+        removedAgents = await removeAgentsOfPerson(tx, input.userId, {
           revokedBy: ctx.userId,
           reason: "Owner deleted",
         });
@@ -1634,7 +1635,8 @@ export const systemRouter = router({
         // 4. The user row itself.
         await tx.delete(users).where(eq(users.id, input.userId));
       });
-      announceAccessLost({ personId: input.userId });
+      for (const personId of [input.userId, ...removedAgents])
+        announceAccessLost({ personId });
 
       return {
         success: true as const,

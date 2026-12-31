@@ -397,6 +397,31 @@ describe("removeFromPod ends pod access (0357)", () => {
     expect(await keyLives(key)).toBe(false);
   });
 
+  it("left with no space: they and their agents are announced once nothing lets them in", async () => {
+    const id = randomUUID();
+    await podInvitedPerson(id);
+    const { agent } = await agentWithOwnKey(id);
+    const announced: Array<{ personId?: string; sessionsEnded: boolean }> = [];
+    vi.stubGlobal("fetch", async (url: unknown, init?: { body?: string }) => {
+      const body = JSON.parse(init?.body ?? "{}");
+      if (String(url).endsWith("/bridge/emit") && body.event === "access:lost")
+        announced.push({
+          personId: body.data.personId,
+          // The last thing the removal takes away.
+          sessionsEnded:
+            vi.mocked(h.deleteIdentitySessions!).mock.calls.length > 0,
+        });
+      return new Response("{}");
+    });
+    await as(WS_ADMIN).removeFromPod({ userId: id });
+    expect(announced).toEqual(
+      expect.arrayContaining([
+        { personId: id, sessionsEnded: true },
+        { personId: agent, sessionsEnded: true },
+      ])
+    );
+  });
+
   /** Signed in to two apps: one live refresh token each, one already spent. */
   async function signedInToApps(id: string) {
     for (const client of ["studio", "notes"]) {

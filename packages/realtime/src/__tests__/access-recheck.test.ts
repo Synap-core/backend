@@ -45,7 +45,7 @@ vi.mock("../yjs-server.js", () => ({
 }));
 
 import { setupBridge } from "../bridge.js";
-import { recheckAccess } from "../access-recheck.js";
+import { createAccessRecheck, type StoredSessions } from "../access-recheck.js";
 import type { SweptSocket } from "../presence-sweep.js";
 import type { SweptYjsSocket } from "../yjs-sweep.js";
 
@@ -59,25 +59,32 @@ const clients: Socket[] = [];
 beforeAll(async () => {
   vi.stubEnv("BRIDGE_SECRET", "s3cret");
   httpServer = createServer();
-  io = new SocketIOServer(httpServer, { path: "/socket.io/" });
+  io = new SocketIOServer(httpServer, {
+    path: "/socket.io/",
+    // As server.ts: a dropped connection may return with its rooms.
+    connectionStateRecovery: { maxDisconnectionDuration: 60_000 },
+  });
   setupBridge(
     io,
     httpServer,
     () => ({ documents: new Map() }),
-    (who) =>
-      void recheckAccess(who, {
-        presence: io
-          .of("/presence")
-          .sockets.values() as unknown as Iterable<SweptSocket>,
-        yjs,
-      })
+    createAccessRecheck({
+      presence: () =>
+        io.of("/presence").sockets.values() as unknown as Iterable<SweptSocket>,
+      yjs: () => yjs,
+      stored: () => [
+        (io.of("/presence").adapter as unknown as { sessions: StoredSessions })
+          .sessions,
+      ],
+    })
   );
   io.of("/presence").on("connection", (s) => {
     const { userId, key } = s.handshake.auth as Record<string, string>;
     s.data.principal = key
       ? { kind: "service", userId: key, ownerUserId: userId, apiKeyId: "k1" }
       : { kind: "user", userId };
-    void s.join([`user:${userId}`, SPACE, "channel:c1"]);
+    void s.join([`user:${userId}`, "channel:c1"]);
+    if (members.has(userId)) void s.join(SPACE);
   });
   await new Promise<void>((r) => httpServer.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;
@@ -199,7 +206,7 @@ describe("access:lost", () => {
     expect(serverSide(ben.socket)?.rooms).toContain(SPACE);
   });
 
-  it("names a deleted space: everyone in its room is asked again", async () => {
+  it("names a deleted space: everyone is asked again", async () => {
     const ada = await open("ada");
     const ben = await open("ben");
     members.clear();
@@ -210,11 +217,111 @@ describe("access:lost", () => {
     });
   });
 
-  it("another space's changes nothing here", async () => {
+  it("whoever may still be there stays", async () => {
     const ada = await open("ada");
-    members.clear();
     await emit("access:lost", { workspaceId: "w2" });
     await emit("after", {});
     await vi.waitFor(() => expect(ada.heard).toContain("after"));
+    expect(serverSide(ada.socket)?.rooms).toContain(SPACE);
+  });
+});
+
+describe("a connection that dropped just before", () => {
+  /** The network goes; Socket.IO keeps the rooms for the return. */
+  async function drop({ socket, heard }: Awaited<ReturnType<typeof open>>) {
+    await emit("before", {});
+    await vi.waitFor(() => expect(heard).toContain("before"));
+    const id = socket.id!;
+    socket.io.engine.close();
+    await vi.waitFor(() =>
+      expect(io.of("/presence").sockets.has(id)).toBe(false)
+    );
+  }
+  const back = async ({ socket }: { socket: Socket }) => {
+    socket.connect();
+    await vi.waitFor(() => expect(socket.connected).toBe(true));
+  };
+
+  it("does not bring back the space to somebody removed meanwhile, nor what it said", async () => {
+    const ada = await open("ada");
+    const ben = await open("ben");
+    await drop(ada);
+    await drop(ben);
+    await removeAda();
+    await emit("missed", {});
+    await back(ada);
+    await back(ben);
+    await emit("after", {});
+    // CONTROL: the others get back what they missed, so recovery is on.
+    await vi.waitFor(() =>
+      expect(ben.heard).toEqual(expect.arrayContaining(["missed", "after"]))
+    );
+    expect(ben.socket.recovered).toBe(true);
+    expect(ada.socket.recovered).toBe(false);
+    expect(ada.heard).not.toContain("missed");
+    expect(ada.heard).not.toContain("after");
+  });
+});
+
+describe("a role that no longer allows editing", () => {
+  it("lowers the open document to reading, and says so; the connection stays", async () => {
+    const doc = {
+      id: "doc-ada",
+      nsp: { name: "/yjs|room" },
+      handshake: { auth: {} },
+      data: {
+        yjsAccess: "edit" as "edit" | "read",
+        yjsAdmission: { userId: "ada", session: false },
+      },
+      emit: vi.fn(),
+      disconnect: vi.fn(),
+    };
+    yjs = [doc];
+    yjsAccess.mockResolvedValue("read");
+    // What the door that narrows a role sends.
+    await emit("access:lost", { personId: "ada" });
+    await vi.waitFor(() => expect(doc.data.yjsAccess).toBe("read"));
+    expect(doc.emit).toHaveBeenCalledWith("yjs-access", { access: "read" });
+    expect(doc.disconnect).not.toHaveBeenCalled();
+  });
+});
+
+describe("the passes", () => {
+  function fakes() {
+    const timers: (() => void)[] = [];
+    const rooms = new Set(["s1", "user:ada", SPACE]);
+    const socket: SweptSocket = {
+      id: "s1",
+      handshake: { auth: {} },
+      data: { principal: { kind: "user", userId: "ada" } },
+      rooms,
+      leave: (room) => rooms.delete(room),
+      disconnect: () => rooms.clear(),
+    };
+    const presence = vi.fn(() => [socket]);
+    const recheck = createAccessRecheck({
+      presence,
+      yjs: () => [],
+      stored: () => [],
+      setTimer: (fn) => timers.push(fn),
+    });
+    return { timers, rooms, presence, recheck };
+  }
+
+  it("a room joined while the first was deciding is left at the second", async () => {
+    const { timers, rooms, recheck } = fakes();
+    members.delete("ada");
+    recheck({ personId: "ada" });
+    await vi.waitFor(() => expect(rooms.has(SPACE)).toBe(false));
+    rooms.add(SPACE);
+    timers[0]!();
+    await vi.waitFor(() => expect(rooms.has(SPACE)).toBe(false));
+  });
+
+  it("ten announcements at once are two passes, not ten", async () => {
+    const { presence, recheck } = fakes();
+    for (let i = 0; i < 10; i++) recheck({ personId: `p${i}` });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(presence).toHaveBeenCalledTimes(2);
   });
 });

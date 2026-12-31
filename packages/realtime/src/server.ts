@@ -26,9 +26,13 @@ import {
   mayJoinPresenceRoom,
   selfRoomsOf,
 } from "./presence-auth.js";
-import { startPresenceSweep, type SweptSocket } from "./presence-sweep.js";
+import {
+  startPresenceSweep,
+  sweepPresenceSocket,
+  type SweptSocket,
+} from "./presence-sweep.js";
 import { startYjsSweep } from "./yjs-sweep.js";
-import { recheckAccess } from "./access-recheck.js";
+import { createAccessRecheck, type StoredSessions } from "./access-recheck.js";
 import { isAllowedRealtimeOrigin } from "./realtime-origin.js";
 
 const PORT = parseInt(process.env.REALTIME_PORT || "4001", 10);
@@ -74,12 +78,20 @@ setupBridge(
   io,
   httpServer,
   () => yjsServerRef,
-  (who) =>
-    void recheckAccess(who, {
-      presence: io.of("/presence").sockets.values() as Iterable<SweptSocket>,
-      yjs: yjsServerRef?.openSockets() ?? [],
-    })
+  createAccessRecheck({
+    presence: () =>
+      io.of("/presence").sockets.values() as Iterable<SweptSocket>,
+    yjs: () => yjsServerRef?.openSockets() ?? [],
+    stored: () => storedSessionsOf(io),
+  })
 );
+
+/** What each namespace keeps of dropped connections (state recovery is on above). */
+function storedSessionsOf(server: SocketIOServer): StoredSessions[] {
+  return [...server._nsps.values()].flatMap(
+    (nsp) => (nsp.adapter as { sessions?: StoredSessions }).sessions ?? []
+  );
+}
 
 // Log all connection attempts (for debugging WebSocket routing)
 io.engine.on("connection_error", (err) => {
@@ -158,6 +170,11 @@ presenceNamespace.on("connection", (socket) => {
   // The middleware above guarantees one of these two principal shapes.
   const principal = socket.data.principal as
     (RealtimePrincipal & { keyName?: string }) | undefined;
+
+  // Back from a drop with the rooms it had (state recovery): the middleware
+  // asked again about its handshake's rooms, this asks about the others.
+  if (socket.recovered)
+    void sweepPresenceSocket(socket as unknown as SweptSocket);
 
   if (!principal) {
     // Defense in depth — should never happen given the middleware.

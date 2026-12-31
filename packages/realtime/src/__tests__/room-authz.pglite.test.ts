@@ -44,7 +44,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { canPrincipalJoinRoom } from "../room-authz.js";
-import { recheckAccess } from "../access-recheck.js";
+import { createAccessRecheck } from "../access-recheck.js";
 import { admitPresenceHandshake } from "../presence-auth.js";
 import type { SweptSocket } from "../presence-sweep.js";
 
@@ -529,11 +529,13 @@ describe("a person removed from a space: their agent's open connection follows",
       `delete from workspace_members where workspace_id = $1 and user_id = $2`,
       [ws, WS_MEMBER]
     );
-    await recheckAccess(
-      { personId: WS_MEMBER },
-      { presence: [theirs.socket, other.socket], yjs: [] }
-    );
-    expect(theirs.rooms.has(room)).toBe(false);
+    createAccessRecheck({
+      presence: () => [theirs.socket, other.socket],
+      yjs: () => [],
+      stored: () => [],
+      setTimer: () => undefined,
+    })({ personId: WS_MEMBER });
+    await vi.waitFor(() => expect(theirs.rooms.has(room)).toBe(false));
     expect(other.rooms.has(room)).toBe(true);
   });
 });
