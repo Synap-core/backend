@@ -1312,100 +1312,13 @@ describe("e) one person's connection matches only records its owner reads", () =
     expect(matches()).toEqual({});
   });
 
-  /** The track kind with the identity fields the source can bring. */
-  const withIdentity = () => {
-    h.sync = {
-      enabled: true,
-      kinds: {
-        [KEY]: {
-          mapping: {
-            ...MAPPING,
-            record: {
-              ...MAPPING.record,
-              properties: {
-                artist: "artist",
-                plays: "plays",
-                email: "email",
-                phone: "phone",
-              },
-            },
-          },
-        },
-      },
-    };
-    recordKindLookup.properties = async () => [
-      { slug: "artist", valueType: "string", isLifecycle: false },
-      { slug: "plays", valueType: "number", isLifecycle: false },
-      { slug: "email", valueType: "string", isLifecycle: false },
-      { slug: "phone", valueType: "string", isLifecycle: false },
-    ];
-  };
-  /** A record of a colleague's, in a space the owner reads too, holding an identity. */
-  const colleagueRecord = async (
-    type: string,
-    signal: { type: string; value: string },
-    workspace: string = SHARED
-  ) => {
-    const [row] = await q<{ id: string }>(
-      `insert into entities (id, user_id, type, title, properties, workspace_id)
-       values (gen_random_uuid(), $1, $2, 'Theirs', '{"artist":"Ana"}'::jsonb, $3) returning id`,
-      [MEMBER, type, workspace]
-    );
-    await q(
-      `insert into entity_identity_signals (entity_id, signal_type, signal_value, source)
-       values ($1, $2, $3, 'test')`,
-      [row!.id, signal.type, signal.value]
-    );
-    await new Promise((r) => setTimeout(r, 15));
-    return row!.id;
-  };
-
-  it("an approval leaves alone a record a colleague made after the import was filed", async () => {
-    withIdentity();
-    h.items = [track({ email: "ana@x.test" })];
-    h.state = {};
-    h.decision.mockResolvedValue({ verdict: "propose", source: "none" });
-    await runConnectionSync({ provider: PROVIDER });
-    const [proposal] = await q<{ id: string }>(`select id from proposals`);
-    expect(proposal).toBeTruthy();
-    // Between filing and approval a colleague makes the same contact.
-    const id = await colleagueRecord("track", {
-      type: "email",
-      value: "ana@x.test",
-    });
-    const before = await stored(id);
-    const orchestrator = new ImportOrchestrator({
-      workspaceId: WS,
-      userId: OWNER,
-      trpcCtx: { authenticated: true, userId: OWNER, workspaceId: WS },
-    } as never);
-    await orchestrator.apply({
-      source: "connector_sync",
-      proposalId: proposal!.id,
-    } as never);
-    expect(await stored(id)).toEqual(before);
-    expect(await tracks()).toHaveLength(1);
-    expect(Object.values(matches()).map((m) => m.entityId)).toEqual([id]);
-  });
-
-  it("a record the old link names, now out of the owner's reach, does not send the item onto a shared record found by phone", async () => {
-    withIdentity();
-    const old = await seed(THEIRS, OWNER, "someone-elses-connection");
-    const shared = await colleagueRecord("track", {
-      type: "phone",
-      value: "+33612345678",
-    });
-    const beforeOld = await stored(old);
-    const beforeShared = await stored(shared);
-    h.items = [track({ phone: "+33 6 12 34 56 78", plays: 12 })];
-    await steadyRun();
-    expect(await stored(old)).toEqual(beforeOld);
-    expect(await stored(shared)).toEqual(beforeShared);
-    expect(await tracks()).toHaveLength(2);
-    expect(Object.values(matches()).map((m) => m.entityId)).toEqual([shared]);
-  });
-
-  it("a page kind matched by its url is held at filing, never proposed", async () => {
+  /**
+   * A page kind: its `url` is its identity, the one identity a declared
+   * record can carry. The source's item b1 is read from `record.bookmark`.
+   */
+  const BKEY = "record.bookmark";
+  const PAGE = "https://example.test/p";
+  const withPages = async () => {
     const [bookmark] = await q<{ id: string }>(
       `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
        values (gen_random_uuid(),'bookmark','bookmark','kind','system','pod',null,true,'{}'::jsonb,null)
@@ -1420,7 +1333,7 @@ describe("e) one person's connection matches only records its owner reads", () =
     h.sync = {
       enabled: true,
       kinds: {
-        "record.bookmark": {
+        [BKEY]: {
           mapping: {
             ...MAPPING,
             record: {
@@ -1436,20 +1349,106 @@ describe("e) one person's connection matches only records its owner reads", () =
     recordKindLookup.properties = async () => [
       { slug: "url", valueType: "string", isLifecycle: false },
     ];
-    const id = await colleagueRecord("bookmark", {
-      type: "url",
-      value: "https://example.test/p",
-    });
-    const before = await stored(id);
-    h.items = [{ id: "b1", name: "A page", url: "https://example.test/p" }];
-    h.state = {};
-    h.decision.mockResolvedValue({ verdict: "propose", source: "none" });
+    h.items = [{ id: "b1", name: "A page", url: PAGE }];
+  };
+  const pageRun = async (mode: "steady" | "first") => {
+    h.state =
+      mode === "steady"
+        ? { [BKEY]: { phase: "synced", cursor: "2026-09-10T00:00:00.000Z" } }
+        : {};
+    h.decision.mockResolvedValue(
+      mode === "steady"
+        ? { verdict: "auto", source: "rule", ruleId: "r1" }
+        : { verdict: "propose", source: "none" }
+    );
+    h.findApproved.mockResolvedValue(
+      mode === "steady" ? { id: "approved-import" } : null
+    );
     await runConnectionSync({ provider: PROVIDER });
-    expect(h.state["record.bookmark"], JSON.stringify(h.state)).toMatchObject({
-      phase: "synced",
+    expect(h.state[BKEY], JSON.stringify(h.state[BKEY])).toMatchObject({
+      phase: mode === "steady" ? "synced" : expect.any(String),
     });
+  };
+  /** A record of a colleague's, in a space the owner reads too, holding the page's identity. */
+  const colleaguePage = async (workspace: string = SHARED) => {
+    const [row] = await q<{ id: string }>(
+      `insert into entities (id, user_id, type, title, properties, workspace_id)
+       values (gen_random_uuid(), $1, 'bookmark', 'Theirs', $2::jsonb, $3) returning id`,
+      [MEMBER, JSON.stringify({ url: PAGE }), workspace]
+    );
+    await q(
+      `insert into entity_identity_signals (entity_id, signal_type, signal_value, source)
+       values ($1, 'url', $2, 'test')`,
+      [row!.id, PAGE]
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    return row!.id;
+  };
+  const pages = () =>
+    q<{ id: string; workspace_id: string | null }>(
+      `select id, workspace_id from entities where type = 'bookmark' and deleted_at is null`
+    );
+  const pageMatches = () =>
+    (h.state[BKEY]?.privateMatches ?? {}) as Record<
+      string,
+      { entityId: string }
+    >;
+
+  it("an approval leaves alone a record a colleague made after the import was filed", async () => {
+    await withPages();
+    await pageRun("first");
+    const [proposal] = await q<{ id: string }>(`select id from proposals`);
+    expect(proposal).toBeTruthy();
+    // Between filing and approval a colleague makes the same page.
+    const id = await colleaguePage();
+    const before = await stored(id);
+    const orchestrator = new ImportOrchestrator({
+      workspaceId: WS,
+      userId: OWNER,
+      trpcCtx: { authenticated: true, userId: OWNER, workspaceId: WS },
+    } as never);
+    await orchestrator.apply({
+      source: "connector_sync",
+      proposalId: proposal!.id,
+    } as never);
+    expect(await stored(id)).toEqual(before);
+    expect(await pages()).toHaveLength(1);
+    expect(Object.values(pageMatches()).map((m) => m.entityId)).toEqual([id]);
+  });
+
+  it("a record the old link names, now out of the owner's reach, does not send the item onto a shared record found by its url", async () => {
+    await withPages();
+    const [old] = await q<{ id: string }>(
+      `insert into entities (id, user_id, type, title, properties, workspace_id)
+       values (gen_random_uuid(), $1, 'bookmark', 'Old', '{}'::jsonb, $2) returning id`,
+      [OWNER, THEIRS]
+    );
+    await q(
+      `insert into entity_external_links (entity_id, provider, external_id, nango_connection_id)
+       values ($1, $2, 'bookmark:b1', 'someone-elses-connection')`,
+      [old!.id, PROVIDER]
+    );
+    const shared = await colleaguePage();
+    const beforeOld = await stored(old!.id);
+    const beforeShared = await stored(shared);
+    await pageRun("steady");
+    expect(await stored(old!.id)).toEqual(beforeOld);
+    expect(await stored(shared)).toEqual(beforeShared);
+    expect(await pages()).toHaveLength(2);
+    expect(Object.values(pageMatches()).map((m) => m.entityId)).toEqual([
+      shared,
+    ]);
+  });
+
+  it("a page kind matched by its url is held at filing, never proposed", async () => {
+    await withPages();
+    const id = await colleaguePage();
+    const before = await stored(id);
+    await pageRun("first");
     expect(await q(`select id from proposals`)).toHaveLength(0);
     expect(await stored(id)).toEqual(before);
+    expect(await pages()).toHaveLength(1);
+    expect(Object.values(pageMatches()).map((m) => m.entityId)).toEqual([id]);
   });
 
   it("a record on a live public page counts as read by others", async () => {
