@@ -225,6 +225,10 @@ describe("search hits: every caller passes the shared check or is named", () => 
     const direct = `async function f(s){ return withoutUnlistableEntityHits(await s.searchCollection("entities","x",{}), p); }`;
     const held = `async function f(s){ const r = await s.searchCollection("entities","x",{}); return await withinReadFloor(r, p); }`;
     const heldOther = `async function f(s){ const r = await s.searchCollection("entities","x",{}); const q = 1; return withinReadFloor(q, p); }`;
+    const unified = `async function f(searchService){ return searchService.search({ query: "x" }); }`;
+    const text = `function f(s){ return s.search(/x/); }`;
+    expect(unwrappedSearchCalls("synthetic.ts", unified)).toBe(1);
+    expect(unwrappedSearchCalls("synthetic.ts", text)).toBe(0);
     expect(unwrappedSearchCalls("synthetic.ts", bare)).toBe(1);
     expect(unwrappedSearchCalls("synthetic.ts", direct)).toBe(0);
     expect(unwrappedSearchCalls("synthetic.ts", held)).toBe(0);
