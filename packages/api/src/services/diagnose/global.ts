@@ -25,6 +25,7 @@ import {
   links,
   skills,
   inArray,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import {
@@ -815,6 +816,7 @@ export async function diagnoseGlobal(params: {
       .where(
         and(
           ownAgentUserFilter(proposals.agentUserId, userId),
+          personalRequestVisibleWhere(userId),
           // SAME POPULATION AS THE ENFORCER. `countPendingAgentProposals`
           // (utils/permission-check.ts) counts ONLY still-PENDING proposals —
           // the review queue the budget protects. An approved / rejected /

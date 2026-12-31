@@ -96,8 +96,29 @@ export function assertNotPersonalRequestOfAnother(
   userId: string
 ): void {
   if (isPersonalRequestOfAnother(proposal, userId)) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      // Who asked is told that it waits, never for whom.
+      message: askedForIt(proposal, userId)
+        ? "This is waiting for the person whose account it uses"
+        : "Proposal not found",
+    });
   }
+}
+
+/** Did `userId` ask for it (they filed it, or it was filed for them)? */
+export function askedForIt(
+  proposal: PersonalRequestRow & {
+    createdBy?: string | null;
+    proposedByUserId?: string | null;
+  },
+  userId: string
+): boolean {
+  return [
+    proposal.subjectUserId,
+    proposal.createdBy,
+    proposal.proposedByUserId,
+  ].includes(userId);
 }
 
 /**

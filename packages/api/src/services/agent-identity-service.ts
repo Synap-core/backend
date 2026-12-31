@@ -23,6 +23,7 @@ import {
   type ApiKeyScope,
   drizzleSql,
   getRequestClientKey,
+  personalRequestVisibleWhere,
   clientKeyScope,
   isPerCallClientKey,
 } from "@synap/database";
@@ -206,10 +207,14 @@ export function ownAgentUserFilter(
  * can never silently become the same query again.
  */
 export function authoredByUser(userId: string): SQL {
-  return or(
-    eq(proposals.createdBy, userId),
-    ownAgentUserFilter(proposals.agentUserId, userId),
-    ownAgentUserFilter(proposals.createdBy, userId)
+  return and(
+    or(
+      eq(proposals.createdBy, userId),
+      ownAgentUserFilter(proposals.agentUserId, userId),
+      ownAgentUserFilter(proposals.createdBy, userId)
+    ),
+    // Filed by me on somebody else's account: theirs alone to read.
+    personalRequestVisibleWhere(userId)
   ) as SQL;
 }
 

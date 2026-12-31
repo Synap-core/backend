@@ -32,13 +32,9 @@
 
 import { IMPORT_GRAPH_PROPOSAL_TYPES } from "../services/import/import-graph-proposal-types.js";
 import { createHash } from "crypto";
-import {
-  authoredByUser,
-  ownAgentUserFilter,
-} from "../services/agent-identity-service.js";
+import { authoredByUser } from "../services/agent-identity-service.js";
 
 import {
-  or,
   type db,
   and,
   eq,
@@ -254,11 +250,7 @@ export async function findPendingTextMatches(
         // file — one of three call sites. The guarantee is unchanged:
         // `ownAgentUserFilter` floors on `users.createdByUserId = me AND
         // userType = 'agent'`, so another human's agents can never enter.
-        or(
-          eq(proposals.createdBy, params.userId),
-          ownAgentUserFilter(proposals.agentUserId, params.userId),
-          ownAgentUserFilter(proposals.createdBy, params.userId)
-        ),
+        authoredByUser(params.userId),
         // STRICT pending — an approved op's entity is already in the graph.
         eq(proposals.status, ProposalStatus.PENDING),
         // NO TYPE FLOOR on the RECALL lane — deliberately unlike the dedup lane
@@ -558,11 +550,7 @@ export async function findPriorCaptureGraphProposal(
         // without `createdBy` "would break … `findPriorCaptureGraphProposal`".
         // An agent re-capturing must be able to find its OWN prior proposal,
         // or idempotency silently files a duplicate.
-        or(
-          eq(proposals.createdBy, params.userId),
-          ownAgentUserFilter(proposals.agentUserId, params.userId),
-          ownAgentUserFilter(proposals.createdBy, params.userId)
-        ),
+        authoredByUser(params.userId),
         inArray(proposals.status, [
           ProposalStatus.PENDING,
           ProposalStatus.AUTO_APPROVED,
@@ -600,11 +588,7 @@ export async function findPendingImportsOfSourceRoot(
     .from(proposals)
     .where(
       and(
-        or(
-          eq(proposals.createdBy, params.userId),
-          ownAgentUserFilter(proposals.agentUserId, params.userId),
-          ownAgentUserFilter(proposals.createdBy, params.userId)
-        ),
+        authoredByUser(params.userId),
         eq(proposals.status, ProposalStatus.PENDING),
         inArray(proposals.proposalType, [...CAPTURE_GRAPH_PROPOSAL_TYPES]),
         drizzleSql`${proposals.data} ->> 'sourceRootId' = ${params.sourceRootId}`,

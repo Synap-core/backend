@@ -1,5 +1,5 @@
-import { db, proposals, eq, and, or, not, drizzleSql } from "@synap/database";
-import { ownAgentUserFilter } from "../agent-identity-service.js";
+import { db, proposals, eq, and, not, drizzleSql } from "@synap/database";
+import { authoredByUser } from "../agent-identity-service.js";
 import { reviewLaterProposalWhere } from "../proposals/proposal-fate.js";
 
 export type PendingReviewState =
@@ -45,11 +45,7 @@ export async function readPendingReviewState(
   try {
     const pendingFloor = and(
       eq(proposals.status, "pending"),
-      or(
-        eq(proposals.createdBy, userId),
-        ownAgentUserFilter(proposals.agentUserId, userId),
-        ownAgentUserFilter(proposals.createdBy, userId)
-      )
+      authoredByUser(userId)
     );
     // COUNT + MIN in one aggregate row — never load the rows themselves. On a
     // busy pod the pending queue can be large, and orient runs on every session

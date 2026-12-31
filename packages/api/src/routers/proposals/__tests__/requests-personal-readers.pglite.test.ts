@@ -35,7 +35,7 @@ vi.mock("../../../utils/audit-log.js", () => ({
 }));
 
 import * as database from "@synap/database";
-import { db, eq, events, focusSessions } from "@synap/database";
+import { and, db, eq, events, focusSessions, proposals } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { eventVisibleWhere } from "../../../access/event-visibility.js";
 import { requestEventData } from "../../../lib/event-helpers.js";
@@ -44,6 +44,9 @@ import { listSessionChanges } from "../../../services/focus-sessions/session-cha
 import { projectContinuationPacket } from "../../../services/focus-sessions/continuation-packet.js";
 import { attachPathSections } from "../../../services/focus-sessions/session-path-sections.js";
 import { readOutputProposals } from "../../../services/focus-sessions/review-bundle.js";
+import { authoredByUser } from "../../../services/agent-identity-service.js";
+import { withdrawOwnProposal } from "../../proposals.js";
+import { assertProposalVisibleTo } from "../../../utils/proposal-visibility.js";
 import { loadDecisions } from "../../../services/session-document/closing-report.js";
 import { channelsRouter } from "../../channels.js";
 
@@ -374,5 +377,45 @@ describe("a personal request in the event log", () => {
         content
       )
     ).toBe(content);
+  });
+});
+
+describe("a request filed by one person on another's account", () => {
+  /** Ben asks; approving it would act with Ana's account. */
+  const askOnAnas = async () => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by)
+       values ($1,$2,'capability',$1,'capability.run',$3::jsonb,'pending',$4,$4)`,
+      [id, SPACE, JSON.stringify({ actsWithAccountOf: ANA }), BEN]
+    );
+    return id;
+  };
+
+  it("is not among the asker's own requests, and says only that it waits", async () => {
+    const id = await askOnAnas();
+    const own = async (userId: string) =>
+      (
+        await db
+          .select({ id: proposals.id })
+          .from(proposals)
+          .where(and(eq(proposals.id, id), authoredByUser(userId)))
+      ).length;
+    expect(await own(BEN)).toBe(0);
+    await expect(assertProposalVisibleTo(id, BEN)).rejects.toThrow(
+      "This is waiting for the person whose account it uses"
+    );
+  });
+
+  it("can still be withdrawn by the asker", async () => {
+    const id = await askOnAnas();
+    await withdrawOwnProposal({ userId: BEN }, id, {
+      reason: "author",
+    } as never);
+    const [row] = await db
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, id));
+    expect(row!.status).toBe("withdrawn");
   });
 });

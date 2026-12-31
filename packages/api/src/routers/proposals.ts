@@ -124,6 +124,7 @@ import { assertFreshAuthentication } from "../utils/device-session.js";
 import { scanApprovalPatterns } from "../services/proposals/approval-patterns.js";
 import { pauseRuleOfUndoneReceipt } from "../services/proposals/recommend-tighten.js";
 import {
+  askedForIt,
   assertNotPersonalRequestOfAnother,
   assertProposalVisibleTo,
 } from "../utils/proposal-visibility.js";
@@ -779,8 +780,10 @@ export async function withdrawOwnProposal(
       sessionId: true,
     },
   });
-  // A personal request is its person's alone: anyone else gets NOT_FOUND.
-  if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
+  // A personal request is its person's alone to read and decide; whoever
+  // asked for it may still take it back.
+  if (proposal && !askedForIt(proposal, userId))
+    assertNotPersonalRequestOfAnother(proposal, userId);
   if (!proposal) {
     throw new TRPCError({
       code: "NOT_FOUND",
