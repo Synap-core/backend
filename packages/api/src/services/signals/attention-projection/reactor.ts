@@ -6,7 +6,7 @@
  * nothing reads the table yet (C3 backfills and compares, C4 cuts over).
  */
 import { createLogger } from "@synap-core/core";
-import { registerReactor, type Reactor } from "@synap/events";
+import { getBoss, registerReactor, type Reactor } from "@synap/events";
 import { sendNeedsYouProjection } from "@synap/jobs/workers/needs-you-projection.js";
 import { readPodSettingsKey } from "../../media-copy/backfill-media-copy.js";
 import { isProjectedFactType } from "./fact-types.js";
@@ -54,6 +54,27 @@ export const needsYouProjectionReactor: Reactor = {
     }
   },
 };
+
+/**
+ * A request whose person was written after it was filed: its cards move, for
+ * its session and these people, with no fact of its own to queue them.
+ */
+export async function projectRequestNow(
+  proposalId: string,
+  userIds: readonly string[]
+): Promise<void> {
+  if (!(await projectionOn())) return;
+  const { targetsMovedBy } = await import("./project-subject.js");
+  const factType = "proposal.transition.completed";
+  const boss = getBoss();
+  for (const userId of userIds)
+    for (const target of await targetsMovedBy({
+      factType,
+      subjectId: proposalId,
+      userId,
+    }))
+      await sendNeedsYouProjection(boss, { ...target, factId: null });
+}
 
 let registered = false;
 

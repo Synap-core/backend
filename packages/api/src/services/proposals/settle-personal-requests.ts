@@ -41,6 +41,7 @@ import {
   type PersonalRequestRow,
 } from "@synap/database";
 import { personWhoseAccountRequestUses } from "./request-account.js";
+import { requestChangedPerson } from "./request-changed-person.js";
 
 const logger = createLogger({ module: "settle-personal-requests" });
 
@@ -95,6 +96,7 @@ export async function settleRunRequest<R extends RunRow>(row: R): Promise<R> {
   });
   if (owner === undefined) return row;
   await writeAccountOf(row.id, owner);
+  await requestChangedPerson(row.id, asUserId);
   return { ...row, data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: owner } };
 }
 
@@ -172,7 +174,11 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
   // existing, to refuse it (`personalRequestVisibleWhere`), and the
   // unanswered sweep ends what nobody decides.
   const agents = await db
-    .select({ id: proposals.id, person: users.createdByUserId })
+    .select({
+      id: proposals.id,
+      agent: users.id,
+      person: users.createdByUserId,
+    })
     .from(proposals)
     .innerJoin(users, drizzleSql`${users.id} = ${personalRequestOwnerSql()}`)
     .where(
@@ -186,7 +192,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
     .orderBy(proposals.createdAt)
     .limit(PER_SWEEP);
   let handedToPerson = 0;
-  for (const { id, person } of agents) {
+  for (const { id, agent, person } of agents) {
     if (!person) continue;
     await db
       .update(proposals)
@@ -194,6 +200,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
         data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), ${`{${ACTS_WITH_ACCOUNT_OF_KEY}}`}::text[], ${JSON.stringify(person)}::jsonb, true)`,
       })
       .where(eq(proposals.id, id));
+    await requestChangedPerson(id, agent);
     handedToPerson++;
   }
   return { read, handedToPerson };

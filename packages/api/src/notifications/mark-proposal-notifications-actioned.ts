@@ -6,6 +6,27 @@ import { createLogger } from "@synap-core/core";
 const logger = createLogger({ module: "proposal-notifications" });
 
 /**
+ * An undecided request turned out to be one person's own: its rows leave the
+ * bell of everybody else (`owner` null: of everybody). Its person's row stays.
+ */
+export async function clearRequestFromOtherBells(
+  proposalId: string,
+  owner: string | null
+): Promise<void> {
+  await db
+    .update(notifications)
+    .set({ status: "actioned", readAt: new Date() })
+    .where(
+      and(
+        eq(notifications.sourceType, "proposal"),
+        eq(notifications.sourceId, proposalId),
+        owner === null ? undefined : ne(notifications.userId, owner),
+        ne(notifications.status, "actioned")
+      )
+    );
+}
+
+/**
  * A proposal's notification rows leave the bell the moment the proposal stops
  * being decidable — approved, rejected, or expired. ONE door for all three:
  * the approve path had this and reject did not, so a rejected proposal's
