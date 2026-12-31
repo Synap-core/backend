@@ -27,6 +27,16 @@ import type { SQL } from "drizzle-orm";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 
+export interface NearestReadableRecord {
+  id: string;
+  type: string;
+  title: string | null;
+  preview: string | null;
+  createdAt: Date;
+  fileUrl: string | null;
+  similarity: number;
+}
+
 export async function nearestReadableRecords(args: {
   userId: string;
   embedding: number[];
@@ -35,7 +45,7 @@ export async function nearestReadableRecords(args: {
   kinds?: readonly string[];
   /** A narrower ask: the space. */
   where?: SQL;
-}) {
+}): Promise<NearestReadableRecord[]> {
   if (args.kinds?.length === 0) return [];
   const facets = await resolveFacetVisibilityScope(args.userId, undefined);
   const ofKinds = await Promise.all(

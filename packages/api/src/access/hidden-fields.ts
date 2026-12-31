@@ -315,14 +315,19 @@ export function runMaskedExit<T>(
  * whole (its own door's exit masks). Used by every tRPC door that enters the
  * person grant (`personGrantMiddleware`, the key door `apiKeyMiddleware`).
  */
-export function trpcMaskedExit<R extends { ok: boolean; data?: unknown }>(
+export function trpcMaskedExit<R>(
   isServed: boolean,
   next: () => Promise<R>
 ): Promise<R> {
   if (!isServed) return next();
-  return runMaskedExit(next, async (result) =>
-    result.ok ? { ...result, data: await maskAnswer(result.data) } : result
-  );
+  // The result of a tRPC middleware, read by the two fields this needs: kept
+  // out of the type so the whole procedure chain is not compared to it.
+  return runMaskedExit(next, async (result) => {
+    const answer = result as unknown as { ok: boolean; data?: unknown };
+    return answer.ok
+      ? ({ ...answer, data: await maskAnswer(answer.data) } as unknown as R)
+      : result;
+  });
 }
 
 /**
