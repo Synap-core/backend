@@ -166,6 +166,9 @@ beforeAll(async () => {
     `insert into users (id, email, user_type) values ($1, 'owner@x', 'human')`,
     [OWNER]
   );
+  await q(`insert into pod_members (user_id, pod_role) values ($1, 'member')`, [
+    OWNER,
+  ]);
   await q(
     `insert into users (id, email, user_type, created_by_user_id, agent_type)
      values ($1, 'agent@x', 'agent', $2, 'claude-code')`,
