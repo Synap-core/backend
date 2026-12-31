@@ -59,7 +59,7 @@ const NAME = /\bsignPodReceipt\b/;
 function naming(files: Array<{ file: string; source: string }>): string[] {
   return files
     .filter(({ source }) => NAME.test(source))
-    .filter(({ source }) => NAME.test(stripComments(source)))
+    .filter(({ source }) => NAME.test(stripComments(source, "ts")))
     .map(({ file }) => file)
     .sort();
 }
