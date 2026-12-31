@@ -771,6 +771,7 @@ jobs:
           app-id: ${{ vars.SYNAP_READER_APP_ID }}
           app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          skip-gen-types: "true"
 
       # The suites below read the migrated schema. Its duration is the one
       # health reading of this runner's Postgres (2-3 s healthy; 858 s on the
@@ -947,6 +948,7 @@ jobs:
           app-id: ${{ vars.SYNAP_READER_APP_ID }}
           app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          skip-gen-types: "true"
 
       - name: Migrate the test database
         run: |
@@ -1274,6 +1276,7 @@ jobs:
           app-id: ${{ vars.SYNAP_READER_APP_ID }}
           app-key: ${{ secrets.SYNAP_READER_APP_KEY }}
           cross-repo-token: ${{ secrets.CROSS_REPO_TOKEN }}
+          skip-gen-types: "true"
 
       - name: Migrate the test database
         run: pnpm --filter @synap/database migrate
