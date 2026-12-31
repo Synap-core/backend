@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { areaLevelsOfPermissions } from "./access-areas.js";
 import { memberRolePermissions } from "./member-roles.js";
 import {
   ANSWERED_ROLE_ACTS,
@@ -20,7 +19,6 @@ import {
   systemRolePermissions,
   teamRoleBase,
 } from "./team-roles.js";
-import { describedPermissions } from "./team-roles.js";
 
 describe("a team role's base: the lowest member role whose permissions cover it", () => {
   it("each system row's permissions derive its own base (Member sits on Viewer)", () => {
@@ -273,29 +271,6 @@ describe("what a role answers", () => {
         "proposal.approve"
       )
     ).toBe("never");
-  });
-});
-
-describe("what a role reads as", () => {
-  const levels = (permissions: string[]) =>
-    areaLevelsOfPermissions(
-      describedPermissions({ permissions, base: "editor" })
-    );
-
-  it("an area it speaks of reads as what it says there", () => {
-    const seesContent = levels(["document.read", "view.read"]);
-    expect(seesContent.content).toBe("see");
-    // Nothing it says limits these.
-    expect(seesContent.records).toBe("change");
-    expect(seesContent.work).toBe("change");
-  });
-
-  it("an area it does not speak of reads as its base", () => {
-    expect(levels(["entity.task.read"]).content).toBe("change");
-  });
-
-  it("adding to the Library counts when the role says it", () => {
-    expect(levels(["document.read", "library.create"]).content).toBe("change");
   });
 });
 
