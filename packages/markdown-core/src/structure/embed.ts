@@ -16,7 +16,7 @@ import { UUID_SOURCE } from "../object-id-pattern.js";
 import { slotHtml } from "../made-page/shown-views.js";
 import { fail, record, words, type Raw } from "./read.js";
 
-interface Titled {
+export interface Titled {
   /** The object's own name, for the person who edits. */
   name: string;
   /** What readers see instead of its name; empty = its name. */
