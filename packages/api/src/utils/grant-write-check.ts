@@ -69,6 +69,7 @@ import {
   db,
   eq,
   getRequestGrant,
+  isChange,
   type KeyGrant,
   runWithoutBoundingKey,
   storedSpaceOf,
@@ -319,8 +320,8 @@ async function storedEntity(
 }
 
 /**
- * The space a write's request is checked in. A create lands where the gate says
- * (null = in no space). Any other write is judged where the row SITS (`stored`),
+ * The space a write's request is checked in. A create, and a run, land where the
+ * gate says (null = in no space). A CHANGE of a stored row is judged where the row SITS (`stored`),
  * whatever space the door names; where a move takes it is a second request
  * (`GrantWriteInput.movesTo`).
  *
@@ -337,6 +338,8 @@ export function writeSpaceOf(
   forPerson = false
 ): string | null | undefined {
   if (action === "create") return gate ?? null;
+  // A run of a playbook shared with a space happens in that space.
+  if (!isChange(action)) return gate ?? stored;
   if (stored) return stored;
   if (stored === null && forPerson) return null;
   if (gate) return gate;
@@ -494,7 +497,7 @@ export async function grantRequestsForWrite(
     // (`ci.workflow.completed` → `ci`); none → only an every-family grant.
     qualifier = str(data.family);
   }
-  if (subject !== "entity" && action !== "create") {
+  if (subject !== "entity" && isChange(action)) {
     // A role's row is named by `facetId`; `entityId` is the record wearing it.
     const rowId = subject === "facet" ? str(data.facetId) : str(data.id);
     if (rowId) storedSpace = await storedSpaceOf(db, subject, rowId);
@@ -552,7 +555,14 @@ export async function grantRequestsForWrite(
   if (opts.forPerson && roleRowSpace)
     requests.push({ ...req, workspaceId: roleRowSpace, projectIds: null });
   // Where a move takes the row must allow it too.
-  const { movesTo } = input;
+  // A project's new home travels in the write itself (`updateProjectCore`).
+  const newHome = data.homeWorkspaceId;
+  const movesTo =
+    input.movesTo === undefined &&
+    subject === "project" &&
+    (newHome === null || typeof newHome === "string")
+      ? newHome
+      : input.movesTo;
   if (movesTo !== undefined)
     requests.push(...requests.map((r) => ({ ...r, workspaceId: movesTo })));
   return requests;

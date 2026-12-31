@@ -485,6 +485,40 @@ describe("a stored row is judged where it sits, whatever space the door names", 
     }
   );
 
+  it("running a playbook is judged where it runs, changing it where it sits", async () => {
+    const id = await rowIn("playbook", SPACES.A);
+    const key = (space: string) =>
+      grantOfScope({ permissions: ["*"], workspaceIds: [space] });
+    const run = write("playbook", "run", id, SPACES.B);
+    expect(await grantWriteDenial(run, key(SPACES.B))).toBeNull();
+    expect(await grantWriteDenial(run, key(SPACES.A))).not.toBeNull();
+    const change = write("playbook", "update", id, SPACES.B);
+    expect(await grantWriteDenial(change, key(SPACES.B))).not.toBeNull();
+    expect(await grantWriteDenial(change, key(SPACES.A))).toBeNull();
+  });
+
+  it("a project's new home is asked too, whatever space the door names", async () => {
+    const id = await rowIn("project", SPACES.A);
+    const move = (home: string | null) => ({
+      subjectType: "project",
+      action: "update",
+      workspaceId: home ?? SPACES.A,
+      data: { id, homeWorkspaceId: home },
+    });
+    const key = (...spaces: string[]) =>
+      grantOfScope({ permissions: ["*"], workspaceIds: spaces });
+    expect(
+      await grantWriteDenial(move(SPACES.B), key(SPACES.A))
+    ).not.toBeNull();
+    expect(
+      await grantWriteDenial(move(SPACES.B), key(SPACES.B))
+    ).not.toBeNull();
+    expect(
+      await grantWriteDenial(move(SPACES.B), key(SPACES.A, SPACES.B))
+    ).toBeNull();
+    expect(await grantWriteDenial(move(null), key(SPACES.A))).not.toBeNull();
+  });
+
   it("a move is judged where the row sits and where it goes", async () => {
     const id = await rowIn("entity", SPACES.A);
     const move = (movesTo: string | null) => ({
