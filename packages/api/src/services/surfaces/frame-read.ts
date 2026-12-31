@@ -251,6 +251,7 @@ import {
   sanitizeFrameReadLoad,
   storedDeclaredReads,
   type CellBridgeDeclaredReads,
+  type CellBridgeReadOp,
   isWholeGraphCellKey,
 } from "@synap-core/types/cell-bridge";
 import type { Context } from "../../types/context.js";
