@@ -148,9 +148,13 @@ const POD_ONLY_STEP_TYPES = new Set([
  *    AI on the text it is given. Read by {@link flowUsesOwnerAccountsWith}.
  *  - `account`: does a run of it act with ONE PERSON's account or things (a
  *    connection, their messaging account, their conversations, their Library,
- *    their computer, a saved key)? A request to run it is then that person's
- *    (`services/capabilities/run-account.ts`). A function decides it from the
- *    run's parameters.
+ *    their computer, a saved key), or read in their lens and hand back what
+ *    it read (records, documents, files, a conversation)? A request to run it
+ *    is then that person's (`services/capabilities/run-account.ts`). A
+ *    function decides it from the run's parameters. `false` only for the pod's
+ *    AI on given text, a governed write or edit of the pod's shared objects,
+ *    an install or governance act, and reads of what is the pod's, not a
+ *    person's.
  *
  * A key missing here is judged the strictest way by both readers (the
  * owner's; a person's account), and `owner-accounts.test.ts` fails until it
@@ -179,22 +183,22 @@ export const BUILTIN_VERB_REACH: Readonly<
   "graph.link": { owner: false, account: false },
   "document.create": { owner: false, account: false },
   "number.claim": { owner: false, account: false },
-  "output.generate": { owner: true, account: false },
-  "message.interpret": { owner: true, account: false },
-  "entity.query": { owner: true, account: false },
-  "channel.resolve": { owner: true, account: false },
-  "channel.ensure": { owner: true, account: false },
-  "channel.bind": { owner: true, account: false },
-  "graph.relations": { owner: true, account: false },
-  "feed.read": { owner: true, account: false },
+  "output.generate": { owner: true, account: true },
+  "message.interpret": { owner: true, account: true },
+  "entity.query": { owner: true, account: true },
+  "channel.resolve": { owner: true, account: true },
+  "channel.ensure": { owner: true, account: true },
+  "channel.bind": { owner: true, account: true },
+  "graph.relations": { owner: true, account: true },
+  "feed.read": { owner: true, account: true },
   "entity.delete": { owner: true, account: false },
   "document.update": { owner: true, account: false },
-  "document.read": { owner: true, account: false },
+  "document.read": { owner: true, account: true },
   "document.freeze_charts": { owner: true, account: false },
   "document.stamp_diagnostics": { owner: true, account: false },
-  "lens.page": { owner: true, account: false },
-  "measure.check": { owner: true, account: false },
-  "entity_facet.list": { owner: true, account: false },
+  "lens.page": { owner: true, account: true },
+  "measure.check": { owner: true, account: true },
+  "entity_facet.list": { owner: true, account: true },
   "market.search": { owner: true, account: false },
   "market.install": { owner: true, account: false },
   "inbound_source.connect": { owner: true, account: true },
@@ -235,17 +239,17 @@ export const BUILTIN_VERB_REACH: Readonly<
   "library.search": { owner: true, account: true },
   "library.add": { owner: true, account: true },
   "library.add_status": { owner: true, account: true },
-  "snippet.render": { owner: true, account: false },
+  "snippet.render": { owner: true, account: true },
   "document.generate": { owner: true, account: false },
-  "pdf.ocr": { owner: true, account: false },
-  "pdf.compress": { owner: true, account: false },
-  "pdf.merge": { owner: true, account: false },
-  "pdf.split": { owner: true, account: false },
-  "pdf.redact": { owner: true, account: false },
-  "pdf.to_pdf": { owner: true, account: false },
-  "pdf.to_markdown": { owner: true, account: false },
-  "pdf.from_document": { owner: true, account: false },
-  "pdf.info": { owner: true, account: false },
+  "pdf.ocr": { owner: true, account: true },
+  "pdf.compress": { owner: true, account: true },
+  "pdf.merge": { owner: true, account: true },
+  "pdf.split": { owner: true, account: true },
+  "pdf.redact": { owner: true, account: true },
+  "pdf.to_pdf": { owner: true, account: true },
+  "pdf.to_markdown": { owner: true, account: true },
+  "pdf.from_document": { owner: true, account: true },
+  "pdf.info": { owner: true, account: true },
   "design.read": { owner: true, account: false },
   "design.catalog": { owner: true, account: false },
   "design.apply": { owner: true, account: false },
