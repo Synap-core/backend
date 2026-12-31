@@ -175,26 +175,30 @@ export interface RecordGate<R> {
 }
 
 /**
- * THE verdict per row, in two reads for a whole page. "May read the record"
- * is the record read floor, inside the calling key's grant when there is one.
- * A failed read throws: it is never "nothing to withhold".
+ * The records `userId` may read, for whatever says a record's words about a
+ * request: the record read floor, inside the calling key's grant when there is
+ * one. As for sessions (`sessionDecidableWhere`): to a person, a record their
+ * own agent holds is theirs. Never through an agent.
  */
-export async function recordGate<R extends RecordRequestRow>(
-  rows: readonly R[],
-  userId: string
-): Promise<RecordGate<R>> {
-  // As for sessions (`sessionDecidableWhere`): to a person, a record their own
-  // agent holds is theirs. Never through an agent.
+export function recordReadableWhere(userId: string): SQL {
   const readable = getActingAgentUserId()
     ? entityReadVisibleWhere(userId)
     : or(
         entityReadVisibleWhere(userId),
         inArray(entities.userId, ownAgentsOf(userId))
       );
-  const gate = await gateBy(
-    rows,
-    and(readable, grantReadPredicate(entities, userId)) as SQL
-  );
+  return and(readable, grantReadPredicate(entities, userId)) as SQL;
+}
+
+/**
+ * THE verdict per row, in two reads for a whole page. "May read the record"
+ * is {@link recordReadableWhere}. A failed read throws: it is never "nothing to withhold".
+ */
+export async function recordGate<R extends RecordRequestRow>(
+  rows: readonly R[],
+  userId: string
+): Promise<RecordGate<R>> {
+  const gate = await gateBy(rows, recordReadableWhere(userId));
   for (const id of await ownHistory(gate.gone, userId)) {
     for (const row of gate.gone) if (row.id === id) gate.withheld.delete(row);
   }

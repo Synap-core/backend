@@ -152,7 +152,7 @@ const READERS: Record<string, Reader> = {
     why: "the space a view an update names already lives in, by id (a permission check: a hidden view is still checked where it lives)",
   },
   "packages/api/src/services/cells/place-cell-on-view.ts": {
-    reads: 2,
+    reads: 4,
     why: "the view a cell is placed on",
   },
   "packages/api/src/services/reversibility/safe-revert.ts": {

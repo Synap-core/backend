@@ -606,6 +606,7 @@ describe("the session change feed", () => {
       route: "/display/board?pack=local",
       build: { source: "preview", tag: "slot-3", sha: "abc1234" },
       viewport: { w: 390, h: 844 },
+      screenshot: randomUUID(),
     };
     const owner = {
       channelId,
