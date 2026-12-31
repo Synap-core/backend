@@ -113,6 +113,7 @@ import {
   wholePodReaderWhere,
 } from "./user-visible-where.js";
 import { ownsSpaceWhere } from "./space-owner.js";
+import { personOfOwner } from "./owner-person.js";
 
 /**
  * Shared-type channels, visible to all members of their workspace. An EXTERNAL
@@ -196,10 +197,15 @@ export async function writableEntityIds(
   ids: readonly string[]
 ): Promise<Set<string>> {
   if (!entityWriteFloor || ids.length === 0) return new Set();
+  // As the resolver reads it: an agent stands for its person.
+  const person = await personOfOwner(database, userId);
+  if (person === null) return new Set();
   const rows = await database
     .select({ id: entities.id })
     .from(entities)
-    .where(and(inArray(entities.id, [...ids]), entityWriteFloor(userId)));
+    .where(
+      and(inArray(entities.id, [...ids]), entityWriteFloor(person ?? userId))
+    );
   return new Set(rows.map((r) => r.id));
 }
 
