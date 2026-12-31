@@ -329,6 +329,7 @@ function personalOwnerOf(row: ReviewedProposal): string | null | undefined {
     proposalType: row.proposalType ?? null,
     subjectUserId: row.subjectUserId ?? null,
     data: row.data,
+    workspaceId: row.workspaceId,
   });
 }
 

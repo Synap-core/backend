@@ -5,9 +5,13 @@
  * (`unplacedRequestVisibleWhere`) and in code for the page
  * (`assertProposalVisibleTo`); the first test holds the two together.
  *
+ * A request in no space about records only their owner reads is that
+ * person's alone (`own-records.ts`): a pod admin neither reads nor decides it.
+ *
  * Real, on PGlite: both rules, `proposals.list` / `groups` / `get`, the Hub's
- * list with its total, and the agents' tool's own read. Not covered:
- * production Postgres.
+ * list with its total, the agents' tool's own read, the filing door, the
+ * review ladder and the apply door (the record write itself is a probe that
+ * records whom it runs as).
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -42,6 +46,10 @@ import { proposalsRouter as hubProposals } from "../../hub-protocol/proposals.js
 import { proposalsRouter } from "../../proposals.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import { proposalUserFloor } from "../scope-conditions.js";
+import { createPendingProposal } from "../../../utils/permission-check.js";
+import { resolveViewerReviewVerdicts } from "../review-authority.js";
+import { completeProposalApproval } from "../apply-approval.js";
+import { registerProposalExecutor } from "../execution-registry.js";
 
 const client = (
   database as unknown as {
@@ -104,6 +112,10 @@ async function request(
         changeType: "create",
         ...(by.sourceId ? { sourceId: by.sourceId } : {}),
         data: { title: WORDS, profileSlug: "note" },
+        // Read at filing: a record others will read, so nobody's alone
+        // (`own-records.ts`); the rule of a request in no space is what
+        // these cases hold.
+        actsWithAccountOf: null,
       }),
       by.createdBy ?? null,
       by.agent ?? null,
@@ -295,5 +307,182 @@ describe("a request in no space", () => {
       "Editor or higher role required"
     );
     expect(await visibleProposalIds([id], GUEST)).toEqual(new Set());
+  });
+});
+
+describe("a request in no space about records only their owner reads", () => {
+  const BENS_AGENT = randomUUID();
+  const BENS_RECORD = randomUUID();
+  /** Whom the record write ran as, per request. */
+  const ranAs = new Map<string, string>();
+
+  beforeAll(async () => {
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [BENS_AGENT, `${BENS_AGENT}@x.test`, BEN]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'note','Ben alone','{}'::jsonb)`,
+      [BENS_RECORD, BEN]
+    );
+    // The record writes run as the approver (`executors/entity.ts`): a probe
+    // records whom, in place of the write.
+    for (const key of ["entity/create", "entity/update"]) {
+      registerProposalExecutor({
+        key,
+        async execute({ proposal, userId }) {
+          ranAs.set(proposal.id, userId);
+          return { success: true };
+        },
+      });
+    }
+  });
+
+  const fileByBensAgent = async (over: {
+    targetType?: string;
+    proposalType: string;
+    targetId?: string;
+    data: Record<string, unknown>;
+  }) => {
+    let row: typeof proposals.$inferSelect | undefined;
+    await db.transaction(async (tx) => {
+      row = (await createPendingProposal(
+        {
+          userId: BEN,
+          agentUserId: BENS_AGENT,
+          workspaceId: null,
+          targetType: over.targetType ?? "entity",
+          targetId: over.targetId ?? randomUUID(),
+          proposalType: over.proposalType,
+          data: over.data,
+        },
+        tx as Parameters<typeof createPendingProposal>[1]
+      )) as typeof proposals.$inferSelect;
+    });
+    return row!;
+  };
+  const sees = async (userId: string, id: string) => ({
+    listed: JSON.stringify(await doors["the list"]!(userId)).includes(id),
+    batch: (await visibleProposalIds([id], userId)).has(id),
+    page: await assertProposalVisibleTo(id, userId).then(
+      () => true,
+      () => false
+    ),
+  });
+  const decides = async (userId: string, row: typeof proposals.$inferSelect) =>
+    (
+      await resolveViewerReviewVerdicts({ userId, roster: true, rows: [row] })
+    ).get(row.id)?.viewerCanReview;
+  const approveAs = (userId: string, row: typeof proposals.$inferSelect) =>
+    completeProposalApproval(
+      {
+        proposal: row,
+        userId,
+        input: { proposalId: row.id },
+        ctx: { db, authenticated: true, userId } as never,
+      } as never,
+      null
+    );
+
+  it.each([
+    [
+      "a new record",
+      {
+        proposalType: "create",
+        data: {
+          changeType: "create",
+          data: { title: WORDS, profileSlug: "note" },
+        },
+      },
+    ],
+    [
+      "a change to his private record",
+      {
+        proposalType: "update",
+        targetId: BENS_RECORD,
+        data: { changeType: "update", data: { id: BENS_RECORD, title: WORDS } },
+      },
+    ],
+    [
+      "a capture graph",
+      {
+        proposalType: "capture.graph",
+        data: {
+          operations: [
+            {
+              op: "create_entity",
+              ref: "a",
+              title: WORDS,
+              profileSlug: "note",
+            },
+          ],
+        },
+      },
+    ],
+  ])(
+    "%s is his alone: the pod admin neither sees nor decides it; he does, and it runs as him",
+    async (_name, over) => {
+      const row = await fileByBensAgent(over);
+      expect((row.data as Record<string, unknown>).actsWithAccountOf).toBe(BEN);
+      expect(await sees(ADMIN, row.id)).toEqual({
+        listed: false,
+        batch: false,
+        page: false,
+      });
+      expect(await decides(ADMIN, row)).toBe(false);
+      await expect(approveAs(ADMIN, row)).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      expect(await sees(BEN, row.id)).toEqual({
+        listed: true,
+        batch: true,
+        page: true,
+      });
+      expect(await decides(BEN, row)).toBe(true);
+      if (over.proposalType !== "capture.graph") {
+        await approveAs(BEN, row);
+        expect(ranAs.get(row.id)).toBe(BEN);
+      }
+    }
+  );
+
+  it("a record filed for a space, read by others there, and a kind stay the pod admin's to see and decide", async () => {
+    const forASpace = await fileByBensAgent({
+      proposalType: "create",
+      data: {
+        changeType: "create",
+        data: { title: WORDS, profileSlug: "note", homeWorkspaceId: SHARED },
+      },
+    });
+    expect(
+      (forASpace.data as Record<string, unknown>).actsWithAccountOf
+    ).toBeNull();
+    const kind = await fileByBensAgent({
+      targetType: "profile",
+      proposalType: "create",
+      data: { changeType: "create", data: { slug: "lease", name: "Lease" } },
+    });
+    for (const row of [forASpace, kind]) {
+      expect((await sees(ADMIN, row.id)).page, row.targetType).toBe(true);
+      expect(await decides(ADMIN, row), row.targetType).toBe(true);
+    }
+  });
+
+  it("one filed before it was read is his alone until it is read", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id)
+       values ($1,null,'pending','update','entity',$2,$3::jsonb,$4,$4,$5)`,
+      [
+        id,
+        BENS_RECORD,
+        JSON.stringify({ changeType: "update", data: { id: BENS_RECORD } }),
+        BENS_AGENT,
+        BEN,
+      ]
+    );
+    expect(await visibleProposalIds([id], ADMIN)).toEqual(new Set());
+    expect(JSON.stringify(await doors["the list"]!(ADMIN))).not.toContain(id);
+    expect(await visibleProposalIds([id], BEN)).toEqual(new Set([id]));
   });
 });

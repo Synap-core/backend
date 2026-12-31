@@ -179,6 +179,7 @@ import type { RaiseProposalCapRequest } from "../services/proposals/recommend-ra
 import {
   ACTS_WITH_ACCOUNT_OF_KEY,
   isRunRequest,
+  touchesOwnRecordsInNoSpace,
   not,
   personalRequestOwner,
   personalRequestSql,
@@ -4672,27 +4673,35 @@ async function createPendingProposalRow(
   // Shared PENDING-proposal INSERT (SSOT in @synap/database) — the same row
   // shape the automation write path uses via proposeAutomationWrite. createdBy
   // keeps this path's fallback (explicit → agent → requesting user).
-  // WHOSE ACCOUNT IT RUNS WITH: a run that resolves the credential of the
-  // person it runs as is that person's request alone (`run-account.ts`,
+  // WHOSE IT IS: a run that resolves the credential of the person it runs as,
+  // or a request in no space about records only their owner reads, is that
+  // person's request alone (`request-account.ts`,
   // `personal-proposal-targets.ts`), read here once for every door that files
   // one.
-  // A read that fails leaves the run unread (`undefined`): it files, and is
-  // judged as its person's until it is read again (`settle-personal-requests`).
+  // A read that fails leaves it unread (`undefined`): it files, and is judged
+  // as its person's until it is read again (`settle-personal-requests`).
   let actsWithAccountOf: string | null | undefined;
   if (
     isRunRequest({
       targetType: input.targetType,
       proposalType: input.proposalType,
+    }) ||
+    touchesOwnRecordsInNoSpace({
+      workspaceId: input.workspaceId ?? null,
+      targetType: input.targetType,
+      proposalType: input.proposalType,
     })
   ) {
-    const { personWhoseAccountRunUses } =
-      await import("../services/capabilities/run-account.js");
+    const { personWhoseAccountRequestUses } =
+      await import("../services/proposals/request-account.js");
     try {
-      actsWithAccountOf = await personWhoseAccountRunUses(
+      actsWithAccountOf = await personWhoseAccountRequestUses(
         {
+          workspaceId: input.workspaceId ?? null,
+          targetType: input.targetType,
+          proposalType: input.proposalType,
           targetId: input.targetId,
           data: input.data,
-          workspaceId: input.workspaceId ?? null,
           asUserId: input.userId,
         },
         tx ?? db
@@ -4700,7 +4709,7 @@ async function createPendingProposalRow(
     } catch (err) {
       logger.warn(
         { err, targetId: input.targetId },
-        "whose account a run uses could not be read; filed unread"
+        "whose this request is could not be read; filed unread"
       );
     }
   }

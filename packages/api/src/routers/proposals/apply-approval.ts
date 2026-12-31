@@ -43,7 +43,6 @@ import {
   APPLIED_PROPOSAL_STATUSES,
   listUndeliveredOwedOf,
   proposalReviewFactType,
-  isRunRequest,
   ACTS_WITH_ACCOUNT_OF_KEY,
   personalRequestOwner,
 } from "@synap/database";
@@ -831,10 +830,10 @@ async function withoutKeptApproval<
 }
 
 /**
- * A run applies only with the account its request showed: whose account it
- * uses is read again, with the filing door's function, from what the row says
- * now. If that is not the person the request names, nothing runs and the
- * request is asked again.
+ * A request applies only as the person it showed: whose it is (the account a
+ * run uses, whose records a request in no space touches) is read again, with
+ * the filing door's function, from what the row says now. If that is not the
+ * person the request names, nothing runs and the request is asked again.
  */
 async function assertRunAccountAsShown(proposal: {
   targetType: string;
@@ -844,22 +843,24 @@ async function assertRunAccountAsShown(proposal: {
   subjectUserId: string | null;
   data: unknown;
 }): Promise<void> {
-  if (!isRunRequest(proposal) || !proposal.subjectUserId) return;
+  if (!proposal.subjectUserId) return;
   const data = (proposal.data ?? {}) as Record<string, unknown>;
   if (!Object.hasOwn(data, ACTS_WITH_ACCOUNT_OF_KEY)) return;
-  const { personWhoseAccountRunUses } =
-    await import("../../services/capabilities/run-account.js");
-  const now = await personWhoseAccountRunUses({
+  const { personWhoseAccountRequestUses } =
+    await import("../../services/proposals/request-account.js");
+  const now = await personWhoseAccountRequestUses({
+    workspaceId: proposal.workspaceId,
+    targetType: proposal.targetType,
+    proposalType: proposal.proposalType,
     targetId: proposal.targetId ?? "",
     data,
-    workspaceId: proposal.workspaceId,
     asUserId: proposal.subjectUserId,
   });
-  if (now !== data[ACTS_WITH_ACCOUNT_OF_KEY]) {
+  if (now !== undefined && now !== data[ACTS_WITH_ACCOUNT_OF_KEY]) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
-        "Whose account this run would use is not the one this request showed, so nothing ran. Ask for it again.",
+        "Whose this request is has changed since it was shown, so nothing ran. Ask for it again.",
     });
   }
 }

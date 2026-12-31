@@ -41,7 +41,7 @@ import {
 } from "@synap/database/schema";
 import {
   isAnothersPersonalRequest,
-  isUnreadRunRequest,
+  isUnreadRequest,
   type PersonalRequestRow,
 } from "@synap/database";
 import { isPodAdmin } from "./workspace-role.js";
@@ -84,7 +84,7 @@ export async function settledRunRequest<
     workspaceId: string | null;
   },
 >(row: R): Promise<R> {
-  if (!isUnreadRunRequest(row)) return row;
+  if (!isUnreadRequest(row)) return row;
   const { settleRunRequest } =
     await import("../services/proposals/settle-personal-requests.js");
   return settleRunRequest(row);

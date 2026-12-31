@@ -17,7 +17,15 @@
  *    stamped `data.actsWithAccountOf` by the ONE insert door from a typed
  *    input (`insertPendingProposal`), never from the caller's `data`: the
  *    person's id, or `null` when the run uses nobody's account.
- *  - a capability run with NO reading (one the filing door could not read)
+ *  - it is filed in no space about records only their owner reads (the
+ *    access registry's owner-private tables: a record, its document, its
+ *    links and roles, a session, a project, a view…): what it touches, read
+ *    by the filing door from the read rule itself (@synap/api
+ *    `services/proposals/own-records.ts`), is one person's, so the request
+ *    is stamped to that person like a run; a record others read (filed for a
+ *    space, shared through a role or a project) is stamped `null`.
+ *  - a capability run, or a request in no space about such records, with NO
+ *    reading (one the filing door could not read)
  *    is judged as its own person's, in every status, until it is read: the
  *    page, the apply door and the expiry sweep read it with the same function
  *    the filing door uses and write the answer
@@ -67,6 +75,31 @@ const PERSONAL_REQUEST_TYPES = [
   "provider.action",
 ] as const;
 
+/**
+ * Targets whose record, in no space, only its owner reads: the access
+ * registry's `ownerPrivate` tables as request targets (@synap/api
+ * `access/registry.ts`). A request filed in no space on one of them is read
+ * at filing (`own-records.ts`, @synap/api).
+ */
+export const OWN_RECORD_TARGET_TYPES = [
+  "entity",
+  "document",
+  "relation",
+  "facet",
+  "link",
+  "focus_session",
+  "project",
+  "view",
+  "whiteboard",
+  "track",
+  "observation",
+  "channel",
+  "artifact",
+] as const;
+
+/** An agent's held writes (`HELD_WRITES_PROPOSAL_TYPE`, @synap-core/types): records only. */
+const HELD_WRITES_REQUEST_TYPE = "held_writes";
+
 /** The request types a connection's import is filed as (`isConnectionSyncProposal`). */
 const CONNECTION_IMPORT_TYPES = ["import.graph", "capture.graph"] as const;
 
@@ -80,13 +113,39 @@ export const ACTS_WITH_ACCOUNT_OF_KEY = "actsWithAccountOf";
 /** The key as a SQL literal (a fixed constant, never caller data). */
 const KEY = sql.raw(`'${ACTS_WITH_ACCOUNT_OF_KEY}'`);
 
-/** The row fields the rule reads. All required: a select that forgets one must not compile. */
+/** The row fields the rule reads. All required but the space: a select that forgets one must not compile. */
 export type PersonalRequestRow = {
   targetType: string | null;
   proposalType: string | null;
   subjectUserId: string | null;
   data: unknown;
+  /**
+   * Its space. Read only for a request with no reading yet
+   * ({@link isUnreadRequest}): absent, such a request about records in no
+   * space is judged by its stamp alone, as every request filed since this
+   * rule carries one (the lists, which read the column, never miss it).
+   */
+  workspaceId?: string | null;
 };
+
+/**
+ * Is this request filed in no space about records only their owner reads
+ * (see the module comment)? Such a request carries a reading of whose
+ * records they are, like a run.
+ */
+export function touchesOwnRecordsInNoSpace(row: {
+  workspaceId?: string | null;
+  targetType: string | null;
+  proposalType: string | null;
+}): boolean {
+  return (
+    row.workspaceId === null &&
+    ((OWN_RECORD_TARGET_TYPES as readonly string[]).includes(
+      row.targetType ?? ""
+    ) ||
+      row.proposalType === HELD_WRITES_REQUEST_TYPE)
+  );
+}
 
 function stampedAccountOf(data: unknown): string | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
@@ -95,13 +154,14 @@ function stampedAccountOf(data: unknown): string | null {
 }
 
 /**
- * A capability run whose account was never read, whatever its status (no
- * stamp at all; a stamp of `null` is a reading: nobody's account). Deciding
- * it does not read it, so it stays its person's until it is read.
+ * A request that carries a reading (a capability run, a request in no space
+ * about records only their owner reads) and was never read, whatever its
+ * status (no stamp at all; a stamp of `null` is a reading: nobody's).
+ * Deciding it does not read it, so it stays its person's until it is read.
  */
-export function isUnreadRunRequest(row: PersonalRequestRow): boolean {
+export function isUnreadRequest(row: PersonalRequestRow): boolean {
   return (
-    isRunRequest(row) &&
+    (isRunRequest(row) || touchesOwnRecordsInNoSpace(row)) &&
     !(
       !!row.data &&
       typeof row.data === "object" &&
@@ -134,7 +194,7 @@ export function isPersonalRequest(row: PersonalRequestRow): boolean {
     ) ||
     carriesConnectionImport(row) ||
     stampedAccountOf(row.data) !== null ||
-    isUnreadRunRequest(row)
+    isUnreadRequest(row)
   );
 }
 
@@ -186,14 +246,34 @@ export function personalRequestSql(): SQL {
       AND length(${proposals.data} -> 'connectionSync' ->> 'connectionId') > 0
     )
     OR ${stampedSql()}
-    OR (
-      (
-        ${proposals.proposalType} = ${sql.raw(`'${RUN_REQUEST_TYPE}'`)}
-        OR (${proposals.targetType} = 'capability' AND ${proposals.proposalType} = 'run')
-      )
-      AND (${proposals.data} -> ${KEY}) IS NULL
-    )
+    OR ${unreadRequestSql()}
   ), false)`;
+}
+
+/** SQL twin of {@link touchesOwnRecordsInNoSpace}. */
+function touchesOwnRecordsInNoSpaceSql(): SQL {
+  return sql`(
+    ${proposals.workspaceId} IS NULL
+    AND (
+      coalesce(${proposals.targetType}, '') IN (${sql.join(
+        OWN_RECORD_TARGET_TYPES.map((t) => sql`${t}`),
+        sql`, `
+      )})
+      OR ${proposals.proposalType} = ${sql.raw(`'${HELD_WRITES_REQUEST_TYPE}'`)}
+    )
+  )`;
+}
+
+/** SQL twin of {@link isUnreadRequest}: the rows the sweep reads. */
+export function unreadRequestSql(): SQL {
+  return sql`(
+    (
+      ${proposals.proposalType} = ${sql.raw(`'${RUN_REQUEST_TYPE}'`)}
+      OR (${proposals.targetType} = 'capability' AND ${proposals.proposalType} = 'run')
+      OR ${touchesOwnRecordsInNoSpaceSql()}
+    )
+    AND (${proposals.data} -> ${KEY}) IS NULL
+  )`;
 }
 
 /** SQL twin of {@link personalRequestOwner}, for a row {@link personalRequestSql} holds. */

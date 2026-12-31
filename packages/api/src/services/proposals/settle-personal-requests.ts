@@ -27,9 +27,8 @@ import {
   exists,
   inArray,
   isNotNull,
-  isUnreadRunRequest,
+  isUnreadRequest,
   NOT_PARTLY_APPLIED,
-  or,
   personalRequestOwnerSql,
   personalRequestSql,
   podMembers,
@@ -41,11 +40,11 @@ import {
   users,
   workspaceMembers,
   ACTS_WITH_ACCOUNT_OF_KEY,
-  RUN_REQUEST_TYPE,
+  unreadRequestSql,
   type PersonalRequestRow,
 } from "@synap/database";
 import { discardProposalSourceBlob } from "../../utils/store-entity-source-blob.js";
-import { personWhoseAccountRunUses } from "../capabilities/run-account.js";
+import { personWhoseAccountRequestUses } from "./request-account.js";
 
 const logger = createLogger({ module: "settle-personal-requests" });
 
@@ -104,14 +103,17 @@ async function writeAccountOf(id: string, owner: string | null): Promise<void> {
  * failed read throws.
  */
 export async function settleRunRequest<R extends RunRow>(row: R): Promise<R> {
-  if (!isUnreadRunRequest(row) || !row.subjectUserId) return row;
+  if (!isUnreadRequest(row) || !row.subjectUserId) return row;
   const data = (row.data ?? {}) as Record<string, unknown>;
-  const owner = await personWhoseAccountRunUses({
+  const owner = await personWhoseAccountRequestUses({
+    workspaceId: row.workspaceId,
+    targetType: row.targetType,
+    proposalType: row.proposalType,
     targetId: row.targetId,
     data,
-    workspaceId: row.workspaceId,
     asUserId: row.subjectUserId,
   });
+  if (owner === undefined) return row;
   await writeAccountOf(row.id, owner);
   return { ...row, data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: owner } };
 }
@@ -179,15 +181,8 @@ export async function settlePersonalRequests(
       .from(proposals)
       .where(
         and(
-          or(
-            eq(proposals.proposalType, RUN_REQUEST_TYPE),
-            and(
-              eq(proposals.targetType, "capability"),
-              eq(proposals.proposalType, "run")
-            )
-          ),
+          unreadRequestSql(),
           isNotNull(proposals.subjectUserId),
-          drizzleSql`(${proposals.data} -> ${ACTS_WITH_ACCOUNT_OF_KEY}::text) IS NULL`,
           after
             ? drizzleSql`(${proposals.createdAt}, ${proposals.id}) > (${after.at}, ${after.id}::uuid)`
             : undefined
@@ -215,8 +210,8 @@ export async function settlePersonalRequests(
         read++;
       } catch (err) {
         logger.warn(
-          { err, proposalId: row.id },
-          "whose account a run uses could not be read (read next run)"
+          { err, proposalId: id },
+          "whose a request is could not be read (read next sweep)"
         );
       }
     }
