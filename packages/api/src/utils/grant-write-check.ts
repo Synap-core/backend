@@ -73,10 +73,12 @@ import {
   type KeyGrant,
   runWithoutBoundingKey,
   storedSpaceOf,
+  liveLinkWhere,
 } from "@synap/database";
 import {
   entities,
   focusSessions,
+  links,
   profiles,
   liveRelationWhere,
   projects,
@@ -138,6 +140,11 @@ export interface GrantWriteInput {
    * it from the row: a lens, a header or a provenance tag is never a place.
    */
   storedProjectIds?: readonly string[] | null;
+  /**
+   * Taking a project out of this PARENT, as somebody who edits the parent, is
+   * judged where the parent sits: that act alone (`parentLeftBy`).
+   */
+  takesOutOfParent?: string;
   /**
    * Where this write MOVES the row: another space, or null for no space. Judged
    * besides where it sits now: both must allow.
@@ -371,6 +378,44 @@ async function projectExists(projectId: string): Promise<boolean> {
 }
 
 /**
+ * The stored space of the parent this write takes a project out of; undefined
+ * when it does anything else (another field, a new parent, no such link), which
+ * is judged where the project itself sits.
+ */
+async function parentLeftBy(
+  input: GrantWriteInput
+): Promise<string | null | undefined> {
+  const { id, parentProjectId, ...rest } = input.data ?? {};
+  const parent = input.takesOutOfParent;
+  if (
+    !parent ||
+    input.subjectType !== "project" ||
+    input.action !== "update" ||
+    input.movesTo !== undefined ||
+    parentProjectId !== null ||
+    typeof id !== "string" ||
+    Object.values(rest).some((v) => v !== undefined)
+  )
+    return undefined;
+  const [row] = await db
+    .select({ workspaceId: projects.workspaceId })
+    .from(links)
+    .innerJoin(projects, eq(projects.id, parent))
+    .where(
+      and(
+        liveLinkWhere(),
+        eq(links.linkType, "serves"),
+        eq(links.fromType, "project"),
+        eq(links.fromId, id),
+        eq(links.toType, "project"),
+        eq(links.toId, parent)
+      )
+    )
+    .limit(1);
+  return row ? row.workspaceId : undefined;
+}
+
+/**
  * Does this stored session count in `spaceId` through its project
  * (`session-counted-spaces.ts`), beyond the space it sits in?
  */
@@ -532,16 +577,15 @@ export async function grantRequestsForWrite(
         : createdIn
           ? [createdIn]
           : null;
+  const parentSpace = await parentLeftBy(input);
   const req: GrantRequest = {
     subject,
     qualifier: qualifier ?? null,
     action,
-    workspaceId: writeSpaceOf(
-      action,
-      input.workspaceId,
-      storedSpace,
-      opts.forPerson
-    ),
+    workspaceId:
+      parentSpace !== undefined
+        ? (parentSpace ?? (opts.forPerson ? null : undefined))
+        : writeSpaceOf(action, input.workspaceId, storedSpace, opts.forPerson),
     entityId: entityId ?? null,
     projectIds,
   };

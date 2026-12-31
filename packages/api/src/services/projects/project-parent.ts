@@ -358,13 +358,13 @@ export async function assertMayApproveParent(p: {
 export async function editableParentOf(
   projectId: string,
   userId: string
-): Promise<{ workspaceId: string | null } | null> {
+): Promise<{ id: string; workspaceId: string | null } | null> {
   const ids = (await edgesOf(db, [projectId], "up")).map((e) => e.parentId);
   const visible = await readVisibleProjectRefs(ids, userId);
   for (const id of visible.keys()) {
     if (!(await mayEditProject(id, userId))) continue;
     const [row] = await db
-      .select({ workspaceId: projects.workspaceId })
+      .select({ id: projects.id, workspaceId: projects.workspaceId })
       .from(projects)
       .where(eq(projects.id, id))
       .limit(1);

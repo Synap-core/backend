@@ -296,8 +296,8 @@ beforeAll(async () => {
       [id, AUTHOR, `Project ${key}`, key === "N" ? null : SPACES.A]
     );
   await q(
-    `insert into links (id, user_id, from_type, from_id, to_type, to_id, link_type) values (gen_random_uuid(), $1, 'project', $2, 'workspace', $3, 'uses')`,
-    [AUTHOR, PROJECTS.P, SPACES.B]
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type) values (gen_random_uuid(), 'project', $1, 'workspace', $2, 'uses')`,
+    [PROJECTS.P, SPACES.B]
   );
   for (const [slug, id, space] of [
     ["worn", WORN, null],
@@ -495,6 +495,66 @@ describe("a stored row is judged where it sits, whatever space the door names", 
     const change = write("playbook", "update", id, SPACES.B);
     expect(await grantWriteDenial(change, key(SPACES.B))).not.toBeNull();
     expect(await grantWriteDenial(change, key(SPACES.A))).toBeNull();
+  });
+
+  describe("taking a project out of its parent, as the parent's editor", () => {
+    const setUp = async () => {
+      const parent = await rowIn("project", SPACES.B);
+      const child = await rowIn("project", SPACES.A);
+      await q(
+        `insert into links (id, from_type, from_id, to_type, to_id, link_type) values (gen_random_uuid(), 'project', $1, 'project', $2, 'serves')`,
+        [child, parent]
+      );
+      // Their role changes no project in A, where the child sits.
+      const { person } = await world({
+        name: "parent",
+        seats: { A: "nothing", B: "default" },
+        record: { kind: "task", space: "A", filed: [] },
+        allowed: true,
+      });
+      const key = grantOfScope({
+        permissions: ["*"],
+        workspaceIds: [SPACES.B],
+      });
+      const may = async (
+        patch: Record<string, unknown>,
+        takesOutOfParent: string | undefined = parent
+      ) => {
+        const ask = {
+          subjectType: "project",
+          action: "update",
+          workspaceId: SPACES.B,
+          ...(takesOutOfParent ? { takesOutOfParent } : {}),
+          data: { id: child, ...patch },
+        };
+        return {
+          person: (await teamRoleWriteDenial(person, ask)) === null,
+          key: (await grantWriteDenial(ask, key)) === null,
+        };
+      };
+      return { may };
+    };
+    const YES = { person: true, key: true };
+    const NO = { person: false, key: false };
+
+    it("is judged where the parent sits", async () => {
+      const { may } = await setUp();
+      expect(await may({ parentProjectId: null })).toEqual(YES);
+    });
+
+    it("is that act alone: no rename, no move, no other parent", async () => {
+      const { may } = await setUp();
+      expect(await may({ name: "New" })).toEqual(NO);
+      expect(await may({ parentProjectId: null, name: "New" })).toEqual(NO);
+      expect(await may({ homeWorkspaceId: SPACES.B })).toEqual(NO);
+      expect(
+        await may({ parentProjectId: null, homeWorkspaceId: SPACES.B })
+      ).toEqual(NO);
+      // A project of B that is not its parent.
+      const other = await rowIn("project", SPACES.B);
+      expect(await may({ parentProjectId: other })).toEqual(NO);
+      expect(await may({ parentProjectId: null }, other)).toEqual(NO);
+    });
   });
 
   it("a project's new home is asked too, whatever space the door names", async () => {
