@@ -44,6 +44,12 @@ vi.mock(
   })
 );
 
+// The close asks to write its own session: not what is tested here.
+vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: async () => ({ allowed: true }),
+}));
+
 import * as database from "@synap/database";
 import { and, db, eq, events, focusSessions, proposals } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -276,24 +282,35 @@ const READERS: Record<string, (reader: string) => Promise<unknown>> = {
 };
 
 describe("a personal request on the readers of a session and a conversation", () => {
-  it.each(["session changes", "continuation packet", "session list sections"])(
-    "%s",
-    async (name) => {
-      const colleague = JSON.stringify(await READERS[name]!(BEN));
-      const person = JSON.stringify(await READERS[name]!(ANA));
-      for (const hidden of [
-        ids[BEN]!.personalPending!,
-        ids[BEN]!.personalApproved!,
-        RECIPIENT,
-        BODY,
-      ])
-        expect(colleague).not.toContain(hidden);
-      const seen = name === "session changes" ? "Approved" : "Pending";
-      expect(colleague).toContain(ids[BEN]![`ordinary${seen}`]);
-      expect(person).toContain(ids[ANA]![`ordinary${seen}`]);
-      expect(person).toContain(ids[ANA]![`personal${seen}`]);
-    }
-  );
+  it.each(["session changes", "continuation packet"])("%s", async (name) => {
+    const colleague = JSON.stringify(await READERS[name]!(BEN));
+    const person = JSON.stringify(await READERS[name]!(ANA));
+    for (const hidden of [
+      ids[BEN]!.personalPending!,
+      ids[BEN]!.personalApproved!,
+      RECIPIENT,
+      BODY,
+    ])
+      expect(colleague).not.toContain(hidden);
+    const seen = name === "session changes" ? "Approved" : "Pending";
+    expect(colleague).toContain(ids[BEN]![`ordinary${seen}`]);
+    expect(person).toContain(ids[ANA]![`ordinary${seen}`]);
+    expect(person).toContain(ids[ANA]![`personal${seen}`]);
+  });
+
+  it("session list sections count what the reader may decide", async () => {
+    const [colleague, person] = await Promise.all(
+      [BEN, ANA].map(
+        async (reader) =>
+          (await READERS["session list sections"]!(reader)) as Array<{
+            unitFacts: { pendingDecisions: number };
+          }>
+      )
+    );
+    expect(colleague![0]!.unitFacts.pendingDecisions).toBe(1);
+    expect(person![0]!.unitFacts.pendingDecisions).toBe(2);
+    expect(JSON.stringify(colleague)).not.toContain(RECIPIENT);
+  });
 
   it("review claims", async () => {
     const colleague = (await READERS["review claims"]!(BEN)) as {
@@ -429,8 +446,8 @@ describe("a request filed by one person on another's account", () => {
     const id = randomUUID();
     await q(
       `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by)
-       values ($1,$2,'capability',$1,'capability.run',$3::jsonb,'pending',$4,$4)`,
-      [id, SPACE, JSON.stringify({ actsWithAccountOf: ANA }), BEN]
+       values ($1,$2,'capability',$5,'capability.run',$3::jsonb,'pending',$4,$4)`,
+      [id, SPACE, JSON.stringify({ actsWithAccountOf: ANA }), BEN, id]
     );
     return id;
   };
@@ -529,8 +546,8 @@ describe("deciding a personal request tells nobody else", () => {
       const id = randomUUID();
       await q(
         `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by)
-         values ($1,$2,'capability',$1,'capability.run','{}'::jsonb,$3,$4,$4)`,
-        [id, SPACE, status, ANA]
+         values ($1,$2,'capability',$5,'capability.run','{}'::jsonb,$3,$4,$4)`,
+        [id, SPACE, status, ANA, id]
       );
       const sees = async (userId: string) =>
         (
@@ -592,11 +609,12 @@ describe("an earned rule of Ana's agent", () => {
     for (let i = 0; i < 3; i++) {
       await q(
         `insert into proposals (id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, reviewed_at)
-         values ($1,'messaging',$1,'messaging.send',$2::jsonb,'reverted',$3,$3,now())`,
+         values ($1,'messaging',$4,'messaging.send',$2::jsonb,'reverted',$3,$3,now())`,
         [
           randomUUID(),
           JSON.stringify({ _autoApprove: { governanceRuleId: rule } }),
           ANA,
+          randomUUID(),
         ]
       );
     }

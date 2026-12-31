@@ -140,8 +140,8 @@ async function file(
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, now(), now())`,
+    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, subject_user_id, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, $9, now(), now())`,
     [
       id,
       over.status ?? ProposalStatus.PENDING,
@@ -155,6 +155,8 @@ async function file(
       ),
       JSON.stringify(Array.from({ length: over.revisions ?? 0 }, () => ({}))),
       over.workspaceId === undefined ? W : over.workspaceId,
+      // The filing door always records whose request it is.
+      PERSON,
     ]
   );
   return id;
