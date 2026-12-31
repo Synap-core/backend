@@ -5,10 +5,11 @@
  * resolve-and-insert runs under a lock.
  *
  * The lock is registered by the process that serves (`apps/api`). Without one
- * (a script, a test) `fn` runs unlocked.
+ * (a script, a test) `fn` runs unlocked. It is held while `fn` runs.
  *
- * Does NOT cover: a caller that commits the insert later than `fn` returns
- * (an upsert inside the caller's own transaction).
+ * One section per async chain: a door reached from inside a locked section
+ * runs in it, takes no key and waits for no place, so a section can never wait
+ * for itself.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
@@ -22,7 +23,8 @@ export type IdentityLockRunner = <T>(
 ) => Promise<T>;
 
 let runner: IdentityLockRunner | undefined;
-const held = new AsyncLocalStorage<true>();
+/** The section this async chain runs in; closed once it ends. */
+const held = new AsyncLocalStorage<{ open: boolean }>();
 
 export function registerIdentityLock(next: IdentityLockRunner | undefined) {
   runner = next;
@@ -33,8 +35,9 @@ export async function withIdentityLock<T>(
   signals: readonly IdentitySignal[],
   fn: () => Promise<T>
 ): Promise<T> {
-  // A door that calls another door already holds its values.
-  if (!runner || signals.length === 0 || held.getStore()) return fn();
+  // A door that calls another door is already in a section. Work started there
+  // and still running after it ended is in none.
+  if (!runner || signals.length === 0 || held.getStore()?.open) return fn();
   const keys = [
     ...new Set(
       signals.map(
@@ -42,5 +45,14 @@ export async function withIdentityLock<T>(
       )
     ),
   ].sort();
-  return runner(keys, () => held.run(true, fn));
+  return runner(keys, () => {
+    const section = { open: true };
+    return held.run(section, async () => {
+      try {
+        return await fn();
+      } finally {
+        section.open = false;
+      }
+    });
+  });
 }

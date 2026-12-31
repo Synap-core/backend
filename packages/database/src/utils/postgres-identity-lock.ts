@@ -6,6 +6,7 @@
  * queries use others, so few run at once: the rest wait here, not on a
  * connection.
  */
+import type { Sql } from "postgres";
 import { sql } from "../client-pg.js";
 import type { IdentityLockRunner } from "./identity-lock.js";
 
@@ -24,8 +25,10 @@ export const postgresIdentityLock: IdentityLockRunner = async <T>(
   }
   try {
     return (await sql.begin(async (tx) => {
+      // postgres types a transaction without the call signature it has.
+      const locked = tx as unknown as Sql;
       for (const key of keys) {
-        await tx`SELECT pg_advisory_xact_lock(hashtext('synap:identity'), hashtext(${key}))`;
+        await locked`SELECT pg_advisory_xact_lock(hashtext('synap:identity'), hashtext(${key}))`;
       }
       return fn();
     })) as unknown as T;
