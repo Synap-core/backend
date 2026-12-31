@@ -30,6 +30,9 @@ import {
   desc,
   drizzleSql,
   listableEntityWhere,
+  isNotNull,
+  notInArray,
+  ownedByPersonSql,
 } from "@synap/database";
 import { dispatchOwed, oweEvents, type OwedFact } from "@synap/events";
 import { storage } from "@synap/storage";
@@ -58,8 +61,7 @@ import {
   removeProjectParentLinks,
 } from "../../../services/projects/project-parent.js";
 import { deleteProjectGoverned } from "../../../services/projects/delete-project.js";
-import { getWorkspaceRole } from "../../../utils/workspace-role.js";
-import { isSpaceManageRole } from "@synap-core/types/workspaces";
+import { mayDeleteProject } from "../../../services/projects/may-delete-project.js";
 import {
   listProjectOutputs,
   PROJECT_OUTPUTS_MAX_LIMIT,
@@ -472,10 +474,12 @@ export function registerProjectsRoutes(app: HubHono): void {
   // POST /projects/:id/purge — DESTRUCTIVE owner teardown.
   //
   // Hard-removes a project plus the POD-WIDE entities filed EXCLUSIVELY into it
-  // (those linked to no OTHER project). Workspace-scoped member entities are
-  // intentionally left for the workspace purge. This DELIBERATELY bypasses the
-  // proposal flow — it is an explicit, confirm-gated owner action and does NOT
-  // call checkPermissionOrPropose(), so it never returns { status: "proposed" }.
+  // (those linked to no OTHER project) that the purging person owns, themselves
+  // or through their agent. Every other member is only unfiled. Workspace-scoped
+  // member entities are intentionally left for the workspace purge. This
+  // DELIBERATELY bypasses the proposal flow — it is an explicit, confirm-gated
+  // owner action and does NOT call checkPermissionOrPropose(), so it never
+  // returns { status: "proposed" }.
   //
   // Registered BEFORE /projects/:id (the `/:id/purge` literal suffix is a
   // distinct path so it resolves cleanly ahead of the dynamic catch-all).
@@ -515,41 +519,9 @@ export function registerProjectsRoutes(app: HubHono): void {
     });
     if (!exists) return c.json({ error: "Project not found" }, 404);
 
-    // 403 — ownership. Same visibility predicate as GET /projects/:id:
-    // pod-wide projects → owned by their creator; workspace-scoped → member.
-    const owned = await db.query.projects.findFirst({
-      where: and(
-        eq(projects.id, id),
-        ownerPrivateVisibleWhere(projects.workspaceId, projects.userId, userId)!
-      ),
-      columns: { id: true },
-    });
-    if (!owned) {
-      return c.json(
-        { error: "Access denied: you do not own this project." },
-        403
-      );
-    }
-    // 403 — teardown authority. Visibility above is a READ predicate: it
-    // admits every member of a workspace project (a viewer included), and
-    // this used to be the only check, so any member hard-purged a project
-    // with the pod-wide entities filed into it. The project's creator may
-    // purge it; otherwise a workspace owner/admin — the same rule as
-    // POST /workspaces/:id/purge.
-    if (exists.userId !== userId) {
-      const role = exists.workspaceId
-        ? await getWorkspaceRole(userId, exists.workspaceId)
-        : undefined;
-      if (!isSpaceManageRole(role)) {
-        return c.json(
-          {
-            error:
-              "Access denied: only the project's creator or a workspace owner/admin can purge it.",
-          },
-          403
-        );
-      }
-    }
+    // 403 — who may delete it: one rule, `mayDeleteProject`.
+    const may = await mayDeleteProject(exists, userId);
+    if (!may.allowed) return c.json({ error: may.reason }, 403);
 
     // 400 — confirm must equal the project name exactly.
     if (parsed.data.confirm !== exists.name) {
@@ -586,7 +558,9 @@ export function registerProjectsRoutes(app: HubHono): void {
         );
 
         // 2) Of the members, hard-delete ONLY the pod-wide ones
-        //    (workspaceId IS NULL) that belong to NO OTHER project.
+        //    (workspaceId IS NULL) that are the person's own and belong to NO
+        //    OTHER project. A record with no space belongs to its owner alone;
+        //    documents, blobs, edges and de-index facts follow from this list.
         let podWideExclusive: Array<{ id: string; documentId: string | null }> =
           [];
         if (memberEntityIds.length) {
@@ -596,7 +570,8 @@ export function registerProjectsRoutes(app: HubHono): void {
             .where(
               and(
                 inArray(entities.id, memberEntityIds),
-                isNull(entities.workspaceId)
+                isNull(entities.workspaceId),
+                ownedByPersonSql(entities.userId, userId)
               )
             );
 
@@ -640,7 +615,24 @@ export function registerProjectsRoutes(app: HubHono): void {
               metadata: documents.metadata,
             })
             .from(documents)
-            .where(inArray(documents.id, linkedDocIds));
+            .where(
+              and(
+                inArray(documents.id, linkedDocIds),
+                // A document another record still uses stays with it.
+                notInArray(
+                  documents.id,
+                  tx
+                    .select({ id: entities.documentId })
+                    .from(entities)
+                    .where(
+                      and(
+                        isNotNull(entities.documentId),
+                        notInArray(entities.id, deleteEntityIds)
+                      )
+                    )
+                )
+              )
+            );
         }
         const documentIds = Array.from(new Set(docRows.map((d) => d.id)));
         const docStorageKeys = docRows
