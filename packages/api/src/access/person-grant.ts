@@ -35,6 +35,7 @@ import {
   hiddenFieldsAt,
   namesSubject,
   personGrantsForEach,
+  type EnterPerson,
   runWithGrant,
   withPersonGrantOf,
   type KeyGrant,
@@ -67,7 +68,7 @@ export function runWithPersonGrantOf<T>(
  */
 export function personGrantsForMessage(
   personIds: readonly string[]
-): Promise<<T>(personId: string, fn: () => T | Promise<T>) => Promise<T>> {
+): Promise<EnterPerson> {
   return personGrantsForEach(db, personIds);
 }
 

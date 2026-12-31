@@ -1658,6 +1658,12 @@ export async function withPersonGrantOf<T>(
   );
 }
 
+/** Run `fn` under one person's own roles (`personGrantsForEach`). */
+export type EnterPerson = <T>(
+  personId: string,
+  fn: () => T | Promise<T>
+) => Promise<T>;
+
 /**
  * `withPersonGrantOf` for several people, what they all hold read at once
  * (`personGrantsOf`): `enter(person, fn)` runs `fn` under that person's own
@@ -1667,7 +1673,7 @@ export async function withPersonGrantOf<T>(
 export async function personGrantsForEach(
   database: Database,
   personIds: readonly string[]
-): Promise<<T>(personId: string, fn: () => T | Promise<T>) => Promise<T>> {
+): Promise<EnterPerson> {
   const probes = await personRoleProbes(database, personIds);
   const grants = await personGrantsOf(database, personIds, probes);
   const masks = new Map(
@@ -1678,7 +1684,7 @@ export async function personGrantsForEach(
       )
     )
   );
-  return async <T>(personId: string, fn: () => T | Promise<T>) =>
+  return async <T>(personId: string, fn: () => T | Promise<T>): Promise<T> =>
     runWithPersonGrant(personId, grants.get(personId)!, () =>
       runWithViewerMask(masks.get(personId)!, fn)
     );
