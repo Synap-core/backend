@@ -27,7 +27,8 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { db, hasActivePodAccess, readPodUserAccess } from "@synap/database";
+import { db, eq, hasActivePodAccess, readPodUserAccess } from "@synap/database";
+import { users } from "@synap/database/schema";
 import { AccessContext, type PodAudience } from "./context.js";
 
 const logger = createLogger({ module: "pod-access-floor" });
@@ -89,18 +90,51 @@ export async function holdsNoSeat(ctx: {
   req?: object | null;
   apiKeyId?: unknown;
   keyType?: unknown;
+  podService?: boolean;
 }): Promise<boolean> {
   // The pod's own service principal (its AI service, a pod-admin system key)
   // belongs to the pod without a seat: known by the key it signed in with, as
   // the auth middleware read it from the stored key, never by a user id a
   // caller can send.
-  if (
-    typeof ctx.apiKeyId === "string" &&
-    typeof ctx.keyType === "string" &&
-    POD_SERVICE_KEY_TYPES.has(ctx.keyType)
-  )
-    return false;
+  // Only the sentinel principal that has no account row: a key that acts for a
+  // real person is judged on that person's seat.
+  if (isPodServiceCaller(ctx)) {
+    const account = await db.query.users.findFirst({
+      where: eq(users.id, ctx.userId),
+      columns: { id: true },
+    });
+    if (!account) return false;
+  }
   return (await podAudienceOf(ctx.userId, ctx.req)) === "unknown";
+}
+
+/**
+ * Did the request come in on one of the pod's own service keys? Read off the
+ * key's stored type, or carried by a context the server built for a forwarded
+ * call (`podService`, set only by {@link carryPodService}).
+ */
+export function isPodServiceCaller(ctx: {
+  apiKeyId?: unknown;
+  keyType?: unknown;
+  podService?: boolean;
+}): boolean {
+  return (
+    ctx.podService === true ||
+    (typeof ctx.apiKeyId === "string" &&
+      typeof ctx.keyType === "string" &&
+      POD_SERVICE_KEY_TYPES.has(ctx.keyType))
+  );
+}
+
+/**
+ * A context built for a call forwarded inside the server keeps the mark of the
+ * key the request came in on: nothing else of the key moves with it.
+ */
+export function carryPodService<T extends object>(
+  from: { apiKeyId?: unknown; keyType?: unknown; podService?: boolean },
+  to: T
+): T & { podService?: boolean } {
+  return isPodServiceCaller(from) ? { ...to, podService: true } : to;
 }
 
 /** The key types the pod mints for its own services (`system`, `is_internal`). */

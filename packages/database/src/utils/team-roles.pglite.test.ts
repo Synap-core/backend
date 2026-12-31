@@ -33,6 +33,7 @@ import {
 import { HIDDEN_FIELDS } from "@synap-core/types/grants";
 import {
   fieldsHiddenByAnyRole,
+  personGrantOf,
   roleAnswerOf,
   teamRoleOf,
   teamRoleWriteRefusal,
@@ -338,6 +339,20 @@ describe("what a role answers reaches only who holds it", () => {
       (await roleAnswerOf(db, "record.delete", OLA, { workspaceId: SPACE }))
         ?.answer
     ).toBe("goes_ahead");
+  });
+
+  it("the pod's service principal (no account, no seat) is limited by no row an owner edited; a person on the row is", async () => {
+    await seat("workspace_members", SPACE, BEN, "editor");
+    const [editor] = await db
+      .select()
+      .from(schema.grantRoles)
+      .where(eq(schema.grantRoles.systemKey, "editor"));
+    await repo.setActs(editor.id, { "record.delete": "never" });
+    // Control: the person on the edited row holds a narrowed grant.
+    expect(await personGrantOf(db, BEN)).not.toBeNull();
+    // The service principal's `system` id has no seat anywhere: no grant, no mask.
+    expect(await personGrantOf(db, "system")).toBeNull();
+    expect(await viewerMaskOf(db, "system")).toBeNull();
   });
 
   it("a default row narrows within its seed (its member role; Editor's deletion too), keeps its name and base, and is never archived", async () => {

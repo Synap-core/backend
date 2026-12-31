@@ -38,6 +38,7 @@ import {
 } from "@synap/database";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
+import { carryPodService } from "../../access/pod-access.js";
 import { profilesRouter as regularProfilesRouter } from "../profiles.js";
 import { ProposedKindFieldSchema } from "../../services/profiles/proposed-kind-field.js";
 import { propertyDefsRouter as regularPropertyDefsRouter } from "../property-defs.js";
@@ -188,7 +189,9 @@ export const hubProfilesRouter = router({
         ctx.scopes || [],
         input.workspaceId ?? null
       );
-      const caller = regularProfilesRouter.createCaller(callerContext);
+      const caller = regularProfilesRouter.createCaller(
+        carryPodService(ctx, callerContext)
+      );
       return caller.list(
         input.profileSlugs ? { profileSlugs: input.profileSlugs } : undefined
       );
@@ -215,7 +218,9 @@ export const hubProfilesRouter = router({
         ctx.scopes || [],
         input.workspaceId ?? null
       );
-      const caller = regularProfilesRouter.createCaller(callerContext);
+      const caller = regularProfilesRouter.createCaller(
+        carryPodService(ctx, callerContext)
+      );
       return caller.get({ identifier: input.identifier });
     }),
 

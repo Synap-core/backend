@@ -136,6 +136,7 @@ import type {
   HubVariables,
 } from "../routers/hub-protocol/rest/_shared.js";
 import {
+  canPersonSeeChannel,
   channelVisibilityWhere,
   readableObjectIds,
 } from "@synap/database/channel-visibility";
@@ -605,6 +606,47 @@ describe("a record's own conversation is read as the record is", () => {
         );
         expect(readers, poster).not.toContain(quiet);
         expect(readers, poster).toContain(ED);
+      }
+    } finally {
+      await q(`delete from channels where id = $1`, [room]);
+      await q(`delete from workspace_members where user_id = $1`, [quiet]);
+      await q(`delete from grant_roles where id = $1`, [role]);
+      await q(`delete from users where id = $1`, [quiet]);
+    }
+  });
+
+  it("may this person see the room: judged under their own role, whoever asks", async () => {
+    const quiet = randomUUID();
+    const role = randomUUID();
+    const room = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      quiet,
+      `${quiet}@example.test`,
+    ]);
+    await q(
+      `insert into grant_roles (id, scope, name, description, permissions, for_people, base, acts, came_from, never_expires)
+       values ($1,'pod','No chat','',$2::text[],true,'editor','{}'::jsonb,'person',false)`,
+      [role, ["entity.engagement.read", "channel.create"]]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+      [randomUUID(), W, quiet, role]
+    );
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title)
+       values ($1,$2,$3,'group','workspace','active','General')`,
+      [room, OWNER, W]
+    );
+    try {
+      for (const asking of [quiet, ED, OWNER]) {
+        const [theirs, colleague] = await runWithPersonGrantOf(asking, () =>
+          Promise.all([
+            canPersonSeeChannel(db, room, quiet),
+            canPersonSeeChannel(db, room, ED),
+          ])
+        );
+        expect(theirs, `asked by ${asking}`).toBe(false);
+        expect(colleague, `asked by ${asking}`).toBe(true);
       }
     } finally {
       await q(`delete from channels where id = $1`, [room]);
