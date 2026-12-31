@@ -50,6 +50,11 @@ import {
   describeDegradedCapture,
 } from "../capture-agent/capture-degraded-guidance.js";
 import {
+  findEntityNeighbours,
+  NEIGHBOURS_DEFAULT_K,
+  NEIGHBOURS_DEFAULT_MIN_SIM,
+} from "../graph/entity-neighbours.js";
+import {
   db,
   eq,
   and,
@@ -1418,6 +1423,29 @@ const graphRelationsHandler: BuiltinVerbHandler = async (params, ctx) => {
   }));
 
   return { relations: annotated };
+};
+
+/**
+ * graph.neighbours — READ the entities whose STORED embedding is closest to an
+ * entity's (link CANDIDATES). Never proposes or writes a link; rows at or above
+ * the duplicate threshold are flagged `possibleDuplicate`, not dropped. The
+ * caller's read floor is the entities visibility predicate.
+ */
+const graphNeighboursParams = z.object({
+  entityId: z.string().uuid(),
+  k: z.coerce.number().int().min(1).max(50).optional(),
+  minSim: z.coerce.number().min(0.5).max(0.99).optional(),
+});
+
+const graphNeighboursHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const input = graphNeighboursParams.parse(params);
+  const scoped = await getReadScope(ctx.userId, ctx.workspaceId ?? undefined);
+  return findEntityNeighbours(db, {
+    entityId: input.entityId,
+    visibility: scoped.predicate(entities),
+    k: input.k ?? NEIGHBOURS_DEFAULT_K,
+    minSim: input.minSim ?? NEIGHBOURS_DEFAULT_MIN_SIM,
+  });
 };
 
 /**
@@ -5846,6 +5874,7 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "channel.ensure": channelEnsureHandler,
   "channel.bind": channelBindHandler,
   "graph.relations": graphRelationsHandler,
+  "graph.neighbours": graphNeighboursHandler,
   "graph.link": graphLinkHandler,
   "feed.read": feedReadHandler,
   // Spine-2 — entity/document write + read.
@@ -6000,6 +6029,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "channel.ensure": channelEnsureParams,
   "channel.bind": channelBindParams,
   "graph.relations": graphRelationsParams,
+  "graph.neighbours": graphNeighboursParams,
   "graph.link": graphLinkParams,
   "entity.create": entityCreateParams,
   "entity.update": entityUpdateParams,
@@ -6107,6 +6137,9 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   "entity.query",
   "channel.resolve",
   "graph.relations",
+  // graph.neighbours — pure read of stored vectors under the caller's floor;
+  // it proposes and writes no link.
+  "graph.neighbours",
   "feed.read",
   // ai.generate is PURE COMPUTE — it mutates nothing (calls the IS for a
   // completion). readOnly here means "no mutation → auto-run" so a classification
