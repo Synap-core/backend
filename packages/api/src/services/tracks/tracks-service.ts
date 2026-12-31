@@ -66,9 +66,11 @@ import {
   links,
   liveLinkWhere,
   drizzleSql,
+  podReaderWhere,
   classifyLifecycleMove,
   workUnitActorOf,
   firstStageKey,
+  type TrackGoalPatch,
   type WorkUnitActor,
   type EchoReceipt,
 } from "@synap/database";
@@ -183,6 +185,7 @@ import {
   carryGoalParticipants,
   goalParticipantRows,
   loadTrackParticipantViews,
+  resolveGoalOwnerPerson,
   seedGoalOwner,
 } from "./track-participant-store.js";
 import { activityActorOf, loadActorRows } from "../activity/activity-actors.js";
@@ -194,6 +197,7 @@ import {
 } from "@synap-core/types/lifecycle";
 import {
   assertGoalSource,
+  loadConvertibleEntity,
   writeGoalLineage,
   type TrackFromEntity,
 } from "./goal-source-entity.js";
@@ -228,7 +232,11 @@ import {
   type GoalPlacementInput,
 } from "./goal-placement.js";
 import { requestClientKey } from "../focus-sessions/resolve-work-session.js";
-import { linkProjectToWorkspace } from "../../utils/project-workspace.js";
+import {
+  hydrateUsedWorkspaces,
+  linkProjectToWorkspace,
+} from "../../utils/project-workspace.js";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   listMissingStageDomains,
   resolveStageDomainWorkspace,
@@ -1015,7 +1023,7 @@ export interface StartTrackInput {
    * ONLY the `track/create` approval replay passes it: the proposal and the
    * agent that proposed it (the proposal's own column, never its payload),
    * for the attribution of what the start writes. `approvedBy`: the person
-   * whose yes it is, who must be allowed this start too.
+   * whose yes it is, and whose right the start is made with.
    */
   approval?: {
     proposalId: string;
@@ -1051,58 +1059,46 @@ export type StartTrackResult = (
 };
 
 /**
- * A goal is its person's, and nobody approves a start they could not make
- * themselves: the checks of {@link startTrack} that read who starts it, on the
- * approver.
+ * An approved start has two people, and each is asked their own half: the
+ * APPROVER opens what it touches and has the right to do it ({@link startTrack}
+ * asks every right of them); the request's PERSON, whose goal it is, opens what
+ * it touches. A right they lack is what the approval gives.
  */
-async function assertApproverMayStart(
+async function assertBothMayRead(
   input: StartTrackInput,
   approverId: string
 ): Promise<void> {
-  const approver: TrackActor = { userId: approverId };
-  const project = await loadVisibleProject(
-    await getDb(),
-    input.projectId,
-    approverId
+  const db = await getDb();
+  const placement = parseGoalPlacementInput(
+    pickGoalPlacementInput(input as unknown as Record<string, unknown>)
   );
-  if (!project) {
-    throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
-  }
-  if (input.playbookId && !input.goalOrigin) {
-    await loadTrackMethod(input.playbookId, approver);
-  }
-  await assertProjectWrite(project, approverId);
-  if (input.approvedHome) {
-    await (
-      await goalHomes()
-    ).recheckGoalHome({
-      opening: input.approvedHome,
-      project,
-      userId: approverId,
-    });
-  } else if (input.approvedReopen) {
-    await (await goalHomes()).recheckReopen(project, approverId);
-  }
-  if (input.replacesTrackId) {
-    await assertReplaceableTrack(input.replacesTrackId, project.id, approver);
-  }
-  if (input.fromEntity) {
-    await assertGoalSource(input.fromEntity, project, approver);
-  }
-  if (input.spawnedFromTrackId) {
-    await assertOperationSource(input.spawnedFromTrackId, project.id, approver);
-  }
-  await checkGoalPlacement(
-    parseGoalPlacementInput(
-      pickGoalPlacementInput(input as unknown as Record<string, unknown>)
-    ),
-    {
-      projectId: project.id,
-      userId: approverId,
+  // The approver first, so what a refusal names is something they may read.
+  for (const userId of [approverId, input.actor.userId]) {
+    if (!(await loadVisibleProject(db, input.projectId, userId))) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+    }
+    if (input.playbookId && !input.goalOrigin) {
+      await loadTrackMethod(input.playbookId, { userId });
+    }
+    if (input.fromEntity) {
+      await loadConvertibleEntity(input.fromEntity.entityId, { userId });
+    }
+    await checkGoalPlacement(placement, {
+      projectId: input.projectId,
+      userId,
       trackId: input.id,
       goalExists: false,
-    }
-  );
+    });
+  }
+  const spaceIds = input.approvedHome?.spaceIds ?? [];
+  const seen = await hydrateUsedWorkspaces(db, spaceIds, input.actor.userId);
+  if (seen.length < new Set(spaceIds).size) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "This home uses a space the person who asked cannot open. Nothing was started.",
+    });
+  }
 }
 
 /**
@@ -1123,10 +1119,11 @@ export async function startTrack(
 ): Promise<StartTrackResult> {
   const { actor } = input;
   const db = await getDb();
-  // First, so what a refusal below names is something the approver may read.
-  if (input.approval && input.approval.approvedBy !== actor.userId) {
-    await assertApproverMayStart(input, input.approval.approvedBy);
-  }
+  // Whose RIGHT this start is made with: the approver's for an approved
+  // request, else the actor's own. The goal is the actor's either way.
+  const mayStartId = input.approval?.approvedBy ?? actor.userId;
+  if (mayStartId !== actor.userId) await assertBothMayRead(input, mayStartId);
+  const asker: TrackActor = { ...actor, userId: mayStartId };
 
   const chosen = await loadVisibleProject(db, input.projectId, actor.userId);
   if (!chosen) {
@@ -1176,7 +1173,7 @@ export async function startTrack(
     });
   }
 
-  await assertProjectWrite(chosen, actor.userId);
+  await assertProjectWrite(chosen, mayStartId);
 
   // The sub-project a template needs: the goal goes in the home that is there,
   // or its home opens with it. Settled before anything is filed or written.
@@ -1187,14 +1184,14 @@ export async function startTrack(
     ).recheckGoalHome({
       opening: input.approvedHome,
       project: chosen,
-      userId: actor.userId,
+      userId: mayStartId,
     });
   } else if (input.approvedReopen) {
     home = {
       kind: "existing",
       projectId: chosen.id,
       name: chosen.name,
-      reopen: await (await goalHomes()).recheckReopen(chosen, actor.userId),
+      reopen: await (await goalHomes()).recheckReopen(chosen, mayStartId),
     };
   } else if (template) {
     home = await (
@@ -1220,7 +1217,7 @@ export async function startTrack(
     if (!there) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
     }
-    await assertProjectWrite(there, actor.userId);
+    await assertProjectWrite(there, mayStartId);
     project = there;
   }
   const opening = home?.kind === "open" ? home.opening : null;
@@ -1241,16 +1238,23 @@ export async function startTrack(
   // Re-checked on every call, the approval replay included: the old version
   // must still be closed and still unreplaced when the new one is born.
   const replaces = input.replacesTrackId
-    ? await assertReplaceableTrack(input.replacesTrackId, project.id, actor)
+    ? await assertReplaceableTrack(input.replacesTrackId, project.id, asker)
     : null;
   // A conversion — re-checked here, so a replay approved after the entity
   // became a goal (or after its owner lost the project) applies nothing.
   const source = input.fromEntity
-    ? await assertGoalSource(input.fromEntity, project, actor)
+    ? await assertGoalSource(input.fromEntity, project, asker)
     : null;
   const spawnedFrom = input.spawnedFromTrackId
     ? await assertOperationSource(input.spawnedFromTrackId, project.id, actor)
     : null;
+
+  // A reopened goal is its person's again, whoever reopened it: they are told
+  // (`builtin:reopened-goal-told`). A record its owner says yes to turning into
+  // a goal stays theirs. Anything else is the actor's.
+  const goalUserId =
+    replaces?.track.userId ??
+    (mayStartId === source?.ownerPersonId ? mayStartId : actor.userId);
 
   // Advisory, computed from the method AS IT STANDS (what would be pinned).
   const missingDomains = playbook
@@ -1363,15 +1367,27 @@ export async function startTrack(
   const goalPatch = resolveTrackGoalPatch(
     null,
     goalInput,
-    actor.agentUserId ? null : actor.userId
+    actor.agentUserId ? null : mayStartId
   );
+  // What runs by itself runs as the goal's person: a reopening leaves it as it
+  // was in the closed goal, or it is theirs to approve.
+  if (
+    replaces &&
+    mayStartId !== replaces.person &&
+    changesWhatRunsAlone(replaces.track, trackId, goalPatch)
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only its person can approve new automatic checks.",
+    });
+  }
   // Where it sits — refused here, to the author, before anything is filed.
   const placement = parseGoalPlacementInput(
     pickGoalPlacementInput(input as unknown as Record<string, unknown>)
   );
   await checkGoalPlacement(placement, {
     projectId: project.id,
-    userId: actor.userId,
+    userId: mayStartId,
     trackId,
     goalExists: false,
   });
@@ -1406,7 +1422,7 @@ export async function startTrack(
   }
 
   const perm = await checkPermissionOrPropose({
-    userId: actor.userId,
+    userId: mayStartId,
     agentUserId: actor.agentUserId ?? undefined,
     sessionId: actor.sessionId ?? undefined,
     workspaceId: project.workspaceId ?? undefined,
@@ -1560,7 +1576,7 @@ export async function startTrack(
   const { track, created, owed } = await commitTrackWrite(async (w) => {
     const got = await trackRepositoryIn(w).createOrGet(
       { ...row, projectId: project.id },
-      actor.userId,
+      goalUserId,
       createdFact
     );
     if (!got.created) return { ...got, owed: null };
@@ -1570,7 +1586,7 @@ export async function startTrack(
       subjectType: "track",
       action: "create",
       subjectId: got.track.id,
-      userId: actor.userId,
+      userId: goalUserId,
       workspaceId: project.workspaceId,
       data: {
         trackId: got.track.id,
@@ -1612,7 +1628,7 @@ export async function startTrack(
         closing,
       });
       if (home?.kind === "existing" && home.reopen) {
-        await (await goalHomes()).reopenHome(project.id, actor.userId);
+        await (await goalHomes()).reopenHome(project.id, mayStartId);
       }
     } catch (err) {
       await undoTrackBirth(track.id, actor.userId);
@@ -1709,15 +1725,17 @@ async function completeTrackBirth(p: {
   const { input, track, project, playbook, replaces, spawnedFrom } = p;
   const { source, endedAs } = p;
   const { actor } = input;
+  // The right is the approver's for an approved request (`startTrack`).
+  const mayStartId = input.approval?.approvedBy ?? actor.userId;
   // WHO IS ON IT (W3): a goal is born with its owner — the person who started
-  // it (an agent's start is approved by a person, who is `actor.userId` then).
+  // it (an agent's start is its person's, whoever approved it).
   // A REOPENED goal (R8) is born with the closed version's people instead:
   // its owner and judge, its delegates asked again (`carryGoalParticipants`).
   if (replaces) {
     await carryGoalParticipants(
       replaces.track,
       track,
-      actor.userId,
+      mayStartId,
       project.userId
     );
   } else {
@@ -1754,7 +1772,7 @@ async function completeTrackBirth(p: {
         toId: replaces.track.id,
         linkType: REPLACES_LINK_TYPE,
       },
-      userId: actor.userId,
+      userId: mayStartId,
       attribution: {
         agentUserId: input.approval?.agentUserId ?? actor.agentUserId,
         proposalId: input.approval?.proposalId ?? null,
@@ -1772,7 +1790,7 @@ async function completeTrackBirth(p: {
     await carryTrackHome({
       fromTrackId: replaces.track.id,
       toTrackId: track.id,
-      userId: actor.userId,
+      userId: mayStartId,
       agentUserId: input.approval?.agentUserId ?? actor.agentUserId,
       proposalId: input.approval?.proposalId ?? null,
     });
@@ -1798,7 +1816,7 @@ async function completeTrackBirth(p: {
     await applyGoalPlacement({
       trackId: track.id,
       input: p.placement,
-      userId: actor.userId,
+      userId: mayStartId,
       attribution: {
         agentUserId: input.approval?.agentUserId ?? actor.agentUserId,
         proposalId: input.approval?.proposalId ?? null,
@@ -1820,7 +1838,7 @@ async function completeTrackBirth(p: {
         track,
         project,
         endedAs.status,
-        actor.userId,
+        mayStartId,
         close,
         {},
         { tx, held: p.closing }
@@ -1929,7 +1947,7 @@ async function assertReplaceableTrack(
   trackId: string,
   projectId: string,
   actor: TrackActor
-): Promise<{ track: ProjectTrack; replacedBy: string[] }> {
+): Promise<{ track: ProjectTrack; person: string; replacedBy: string[] }> {
   const old = await getTrack(trackId, actor);
   if (!old || old.projectId !== projectId) {
     throw new TRPCError({
@@ -1956,7 +1974,24 @@ async function assertReplaceableTrack(
       message: `Only the owner or the judge of "${old.name}" can reopen it.`,
     });
   }
-  return { track: old, replacedBy: await replacingTrackIds(old.id) };
+  // It is theirs again, and its checks run as them: not once they have left.
+  const db = await getDb();
+  const person = await resolveGoalOwnerPerson(old.userId, owner);
+  const [here] = await db
+    .select({
+      person: drizzleSql<boolean>`${podReaderWhere(person)}`,
+      owner: drizzleSql<boolean>`${podReaderWhere(owner)}`,
+    })
+    .from(projectTracks)
+    .where(eq(projectTracks.id, old.id))
+    .limit(1);
+  if (!here?.person || !here.owner) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Its person has left. Start a new goal.",
+    });
+  }
+  return { track: old, person, replacedBy: await replacingTrackIds(old.id) };
 }
 
 /**
@@ -2108,6 +2143,40 @@ export async function startOperationFrom(input: {
     spawnedFromTrackId: old.id,
     actor: input.actor,
   });
+}
+
+/**
+ * Does a reopened goal, as it will be WRITTEN, run anything by itself that the
+ * closed one did not: a check no person answers, or its loop? The closed goal
+ * is put through the same reading and the same patch as the new one, so equal
+ * means equal; one that cannot be read whole counts as changed.
+ */
+function changesWhatRunsAlone(
+  closed: ProjectTrack,
+  newId: string,
+  written: TrackGoalPatch | null
+): boolean {
+  const alone = (criteria: unknown) =>
+    stableStringify(
+      readCriteria(criteria).filter((c) => c.check.kind !== "human")
+    );
+  const loop = readGoalLoop(written?.loop);
+  const before = readGoalLoop(closed.loop);
+  if (loop.on && !(before.on && before.perWeek === loop.perWeek)) return true;
+  const criteria = readCriteria(closed.criteria);
+  if (criteria.length !== (closed.criteria?.length ?? 0)) return true;
+  try {
+    const same = resolveTrackGoalPatch(
+      null,
+      parseTrackGoalInput({
+        criteria: recountForGoal(criteria, closed.id, newId),
+      }),
+      null
+    );
+    return alone(same?.criteria) !== alone(written?.criteria);
+  } catch {
+    return true;
+  }
 }
 
 /** A track's stored goal content as start input (no acceptance, no confirmation). */

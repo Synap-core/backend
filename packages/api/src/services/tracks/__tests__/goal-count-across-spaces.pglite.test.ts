@@ -174,7 +174,11 @@ import {
   criterionAttempts,
   listSessionEvaluations,
 } from "../../focus-sessions/evaluations/record.js";
-import { acceptGoalCriterion, getTrack } from "../tracks-service.js";
+import {
+  acceptGoalCriterion,
+  getTrack,
+  reopenTrack,
+} from "../tracks-service.js";
 import { handleReactions } from "@synap/jobs/workers/reactions.js";
 import {
   GOAL_COUNT_DELAY_SECONDS,
@@ -453,6 +457,38 @@ beforeEach(async () => {
   await q(`update focus_sessions set criteria = '[]'::jsonb`);
   // Nor does it hear what an earlier case owed and did not deliver.
   await q(`delete from event_outbox`);
+});
+
+describe("a goal somebody else reopens", () => {
+  it("tells its person, once, by whom; a goal they reopen themselves tells nobody", async () => {
+    const told = () => h.notices.filter((n) => n.type === "track.recounted");
+    const reopen = async (by: string) => {
+      const w = await work((t) => [noneOverdue(t)], { status: "archived" });
+      await q(
+        `insert into track_participants (id, track_id, principal_kind, principal_id, role, decided_by) values (gen_random_uuid(), $1, 'person', $2, 'judge', $3)`,
+        [w.trackId, WIDE, OWNER]
+      );
+      const res = await reopenTrack({
+        trackId: w.trackId,
+        actor: { userId: by },
+      });
+      if (res.status !== "started") throw new Error(`got ${res.status}`);
+      expect(res.track.userId).toBe(OWNER);
+      expect(await deliver("track.create.completed")).toHaveLength(1);
+      return res.track.id;
+    };
+    const id = await reopen(WIDE);
+    expect(told()).toEqual([
+      expect.objectContaining({
+        userId: OWNER,
+        sourceId: id,
+        data: expect.objectContaining({ headline: "reopened by Wide" }),
+      }),
+    ]);
+    h.notices = [];
+    await reopen(OWNER);
+    expect(told()).toEqual([]);
+  });
 });
 
 describe("a goal's check counts the project, whatever space the run is in", () => {

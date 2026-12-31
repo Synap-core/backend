@@ -21,7 +21,7 @@ import {
   CellByKey,
   FailedWithDoor,
 } from "../../../_lib/object/content/rendered-object";
-import { displayTabHref } from "../../display/_lib/display-tabs";
+import { settingsHref } from "../../../../lib/console-nav";
 import { HEALTH_CATALOGS } from "./copy";
 import type { SectionsRegion } from "./health-page-model";
 
@@ -44,7 +44,7 @@ function SectionsAbsent({
       <p className="max-w-prose text-small text-foreground/70">{t(message)}</p>
       {rendererDoor && (
         <Link
-          href={displayTabHref("renderers")}
+          href={settingsHref("renderers")}
           className="text-small text-primary underline-offset-2 hover:underline"
         >
           {t("sections.renderers")}

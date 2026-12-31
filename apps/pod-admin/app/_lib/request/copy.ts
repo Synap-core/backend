@@ -242,11 +242,11 @@ export const fr: Catalog<typeof en> = {
   "row.oneAtATimeAsk": "Les questions se répondent une par une",
   "row.approveOne": "Approuver {title}",
   "cannotDecide.admin":
-    "Vous ne pouvez pas décider de cette demande. Un admin de {space} le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un administrateur de {space} le peut.",
   "cannotDecide.editor":
     "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} le peut.",
   "cannotDecide.adminInSession":
-    "Vous ne pouvez pas décider de cette demande. Un admin de {space} qui participe au travail auquel elle appartient le peut.",
+    "Vous ne pouvez pas décider de cette demande. Un administrateur de {space} qui participe au travail auquel elle appartient le peut.",
   "cannotDecide.editorInSession":
     "Vous ne pouvez pas décider de cette demande. Un éditeur de {space} qui participe au travail auquel elle appartient le peut.",
   "cannotDecide.session":

@@ -1,4 +1,4 @@
-import { personStartingRequest } from "../../../services/proposals/approved-request.js";
+import { personInRequestSpace } from "../../../services/proposals/approved-request.js";
 import { TRPCError } from "@trpc/server";
 import {
   collectPlaybookCriteria,
@@ -243,7 +243,7 @@ export function registerFocusSessionExecutors(): void {
       }
 
       // The session is its person's; the approver only lets it start.
-      const ownerId = await personStartingRequest(proposal, userId);
+      const ownerId = await personInRequestSpace(proposal, userId);
 
       // TRACK — re-checked at approval: the proposal sat in the queue, and the
       // track may since have been archived or deleted. A track that no longer

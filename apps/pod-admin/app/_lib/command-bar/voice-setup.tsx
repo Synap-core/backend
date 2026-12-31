@@ -38,7 +38,7 @@ import {
 import type { DictationEngine } from "@synap-core/types/dictation";
 
 import { useT } from "../../../lib/i18n/locale-provider";
-import { useConsoleGate } from "../../(admin)/components/side-nav-role";
+import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import { AddProviderModal } from "../../(admin)/intelligence/_lib/add-provider-modal";
 import { StatusPill } from "../../(admin)/components/status-pill";
 import { ICON_TIP, returnFocus } from "./command-bar-model";
@@ -72,9 +72,7 @@ function useTimedOut(pending: boolean, attempt: number): boolean {
  * (`useVoiceDoor`, asked again as the list opens so a change since shows).
  */
 function useVoiceSetup(open: boolean) {
-  // What the viewer may open (`useConsoleGate`), not the console they are
-  // shown: an owner with operations off keeps the provider pages and doors.
-  const managesProviders = useConsoleGate() === "admin";
+  const managesProviders = useConsoleRole() === "admin";
   const { status, refetch } = useVoiceDoor();
   const [attempt, setAttempt] = useState(0);
   const timedOut = useTimedOut(open && status.state === "loading", attempt);

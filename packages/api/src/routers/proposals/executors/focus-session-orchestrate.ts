@@ -8,7 +8,7 @@
  * Rejecting the proposal runs nothing, so nothing is written.
  */
 import { TRPCError } from "@trpc/server";
-import { personStartingRequest } from "../../../services/proposals/approved-request.js";
+import { personOfApprovedRequest } from "../../../services/proposals/approved-request.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
 
@@ -38,7 +38,7 @@ export function registerFocusSessionOrchestrateExecutor(): void {
       const agentId = str(data.agentId);
       // The orchestrator is the request's person's, over their own sessions.
       // They are nobody else's to pause, so only their person approves it.
-      const ownerId = await personStartingRequest(proposal, userId);
+      const ownerId = await personOfApprovedRequest(proposal, userId);
       if (ownerId !== userId) {
         throw new TRPCError({
           code: "BAD_REQUEST",

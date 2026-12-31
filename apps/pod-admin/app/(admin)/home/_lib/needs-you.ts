@@ -418,8 +418,8 @@ const SECTION_ROWS: Record<string, (s: DiagnoseSection) => RowBody | null> = {
               n: reviewed,
             })
           : undefined,
-      // How the person reviews and the pod's defaults for how agents act:
-      // Settings › Review, a page every reader of this row may open.
+      // How the person reviews, a page every reader of this row may open; an
+      // admin finds the pod's defaults from there.
       action: openPageAs("settings", t("approve.action")),
       items: [],
     };
@@ -570,10 +570,12 @@ function passingLine(s: DiagnoseSection): string {
 /**
  * Rows a member may open but cannot act on (founder, 15 Dec 2026, managed
  * pods U5): `capabilities` asks to turn tools on (only an admin turns one
- * on), `review_queue` to tune the pod's review rules (an admin's). A member,
- * and an owner who keeps operations off, never get these dead ends.
+ * on), `review_queue` to tune the pod's review rules, `agent_activity` to
+ * raise an agent's limit (both an admin's). A member, or whoever views as
+ * one, never gets these dead ends.
  */
 const ADMIN_ACTS_ON: ReadonlySet<string> = new Set([
+  "agent_activity",
   "capabilities",
   "review_queue",
 ]);

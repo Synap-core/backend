@@ -22,7 +22,7 @@ const CONSENT = "app/oauth/consent/ConsentForm.tsx";
 const CONSENT_PAGE = "app/oauth/consent/page.tsx";
 const CHOICES = "app/oauth/consent/AccessChoices.tsx";
 const PAYLOAD = "app/oauth/consent/allow-payload.ts";
-const CONNECTIONS = "app/my-connections/page.tsx";
+const CONNECTIONS = "app/(admin)/my-connections/page.tsx";
 const APP_PAGE = "app/apps/[publicId]/page.tsx";
 
 function sourceFiles(dir: string): string[] {

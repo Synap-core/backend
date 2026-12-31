@@ -295,8 +295,20 @@ export type ReviewAuthorityFacts = {
   personalHasNoPerson?: boolean;
 };
 
+/** What the personal rung reads of a proposal ({@link personalOwnerOf}). */
+type MaybePersonalRequest = {
+  targetType: string;
+  /**
+   * Its own person and who filed it. Required, never optional: without them
+   * a personal request is nobody's, and its own person is refused. A select
+   * that forgets one must not compile.
+   */
+  subjectUserId: string | null;
+  createdBy: string | null;
+};
+
 /** The proposal fields the ladder and its resolvers read. */
-type ReviewedProposal = {
+type ReviewedProposal = MaybePersonalRequest & {
   /**
    * Its id: the owner rung reads the stored row by it. Absent (a caller that
    * does not pass it) means the owner is not admitted: stricter, never wider.
@@ -321,13 +333,6 @@ type ReviewedProposal = {
   proposalType?: string | null;
   /** Its project, for a key's project fence (D3); absent reads as none. */
   projectId?: string | null;
-  /**
-   * Its own person and who filed it, for the personal rung. Required, never
-   * optional: without them a personal request is nobody's, and its own person
-   * is refused. A select that forgets one must not compile.
-   */
-  subjectUserId: string | null;
-  createdBy: string | null;
 };
 
 /** Of these personal requests, those nobody is left to decide (`proposal-visibility.ts`). */
@@ -339,7 +344,10 @@ async function hasNoPerson(ids: string[]): Promise<Set<string>> {
 }
 
 /** The person a request is theirs, read from the row the ladder was given. */
-function personalOwnerOf(row: ReviewedProposal): string | null | undefined {
+function personalOwnerOf(
+  row: MaybePersonalRequest &
+    Pick<ReviewedProposal, "proposalType" | "data" | "workspaceId">
+): string | null | undefined {
   return personalRequestOwner({
     targetType: row.targetType,
     proposalType: row.proposalType ?? null,
@@ -849,19 +857,17 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   >;
 }): Promise<
   (
-    row: Pick<
-      ReviewedProposal,
-      | "id"
-      | "workspaceId"
-      | "agentUserId"
-      | "targetType"
-      | "targetId"
-      | "sessionId"
-      | "proposalType"
-      | "data"
-      | "subjectUserId"
-      | "createdBy"
-    >
+    row: MaybePersonalRequest &
+      Pick<
+        ReviewedProposal,
+        | "id"
+        | "workspaceId"
+        | "agentUserId"
+        | "targetId"
+        | "sessionId"
+        | "proposalType"
+        | "data"
+      >
   ) => ReviewAuthorityFacts
 > {
   const { userId, rows, roster, actingAgentUserId } = args;

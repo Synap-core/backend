@@ -103,6 +103,8 @@ export interface RenderersStatus {
     version: string;
     setSha256: string;
     reactVersion: string;
+    /** Which part of the bundle the pod holds. Absent: the pod did not say. */
+    part?: "full" | "public";
   } | null;
   /**
    * The bundle's defaults, by the bundle's cell KEY (`board`); the cell is
@@ -163,13 +165,15 @@ export function readRenderersStatus(data: unknown): RenderersStatus | null {
   const d = data as Record<string, unknown>;
   if (!Array.isArray(d.installed)) return null;
   const b = d.bundle as Record<string, unknown> | null | undefined;
-  const bundle =
+  // Typed, so `part` stays one of its two words.
+  const bundle: RenderersStatus["bundle"] =
     b && isStr(b.slug) && isStr(b.setSha256)
       ? {
           slug: b.slug,
           version: isStr(b.version) ? b.version : "",
           setSha256: b.setSha256,
           reactVersion: isStr(b.reactVersion) ? b.reactVersion : "",
+          ...(b.part === "full" || b.part === "public" ? { part: b.part } : {}),
         }
       : null;
   const defaults = readDefaults(d.defaults);

@@ -1214,25 +1214,37 @@ describe("what an approval starts is its person's", () => {
   it.each([
     ["session", "focus_session", "create", { goal: "Sort" }],
     ["goal", "track", "create", { projectId: randomUUID(), name: "G" }],
-    [
-      "orchestrator",
-      "focus_session",
-      "orchestrate",
-      { goal: "Run these", sessionIds: [randomUUID()] },
-    ],
   ])(
-    "no %s for a person who may not start one there",
+    "no %s for a person who is not in its space",
     async (_what, target, type, data) => {
       const carls = await start(target, type, data, CARL);
-      expect(await approve(carls, BEN)).toMatch(
-        /may not start it in this space/
-      );
+      expect(await approve(carls, BEN)).toMatch(/is not in this space/);
       expect(h.started).toEqual([]);
       expect(
         await q(`select 1 from focus_sessions where id=$1`, [carls.targetId])
       ).toEqual([]);
     }
   );
+
+  it("a session for a person who may only ask there: the yes starts it", async () => {
+    const mia = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      mia,
+      `${mia}@x.test`,
+    ]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
+      [randomUUID(), SPACE, mia]
+    );
+    const row = await start("focus_session", "create", { goal: "Sort" }, mia);
+    expect(await approve(row, BEN)).toBe("applied");
+    expect(
+      await q(`select user_id from focus_sessions where id=$1`, [row.targetId])
+    ).toEqual([{ user_id: mia }]);
+    // A run does what its person may do, so it still asks their own right.
+    const run = await start("playbook", "run", { playbookId: PLAYBOOK }, mia);
+    expect(await approve(run, BEN)).toMatch(/may not start it in this space/);
+  });
 
   it("a goal is not handed on for nobody", async () => {
     const nobodys = await start(

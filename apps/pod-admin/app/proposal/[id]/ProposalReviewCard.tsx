@@ -78,7 +78,7 @@ import { ExitLink } from "../../../lib/exit-link";
 import { isUuid } from "../../../lib/format";
 import { trpc } from "../../../lib/trpc";
 import { useViewerId } from "../../../lib/viewer-id";
-import { computerHref, navHref } from "../../../lib/console-nav";
+import { computerHref, navHref, settingsHref } from "../../../lib/console-nav";
 import { proposalExpiresAt, proposalLapsed } from "../../_lib/proposal-expiry";
 import { mediaAlt } from "../../_lib/media/stored-media-model";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
@@ -380,8 +380,8 @@ export type ProposalSourceExit = ReturnType<
 /**
  * The door behind a request's reason mark (design c38564eb §4): the `propose`
  * rule that made it ask, opened in Approvals (a pod admin's page), else, for
- * a floor, the approval settings that list the floors. Null when nothing
- * behind it can be opened.
+ * a floor, the pod's defaults, which list the floors (an admin's page too).
+ * Null when nothing behind it can be opened.
  */
 function reasonDoor(
   code: string | null | undefined,
@@ -394,8 +394,11 @@ function reasonDoor(
       label: pt("reason.openRule"),
       href: navHref("approvals", { focus: ruleId }),
     };
-  if (code && !ruleCanReachReason(code))
-    return { label: pt("reason.openDefaults"), href: navHref("settings") };
+  if (code && admin && !ruleCanReachReason(code))
+    return {
+      label: pt("reason.openDefaults"),
+      href: settingsHref("podDefaults"),
+    };
   return null;
 }
 

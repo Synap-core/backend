@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Display › Cells: every cell this pod can draw, built-in and custom, as a
+ * Building blocks › Cells: every cell this pod can draw, built-in and custom, as a
  * gallery: each tile a small render of the cell (a custom module cell; a
  * built-in is host code the app draws, so it shows its mark), the cell
  * kind's icon and colour, its name (the door to the cell's own page,

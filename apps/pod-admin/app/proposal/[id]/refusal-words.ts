@@ -7,6 +7,12 @@ const REFUSALS = [
   "refusal.notStarted",
   "refusal.mayNotStart",
   "refusal.wrongRuntime",
+  "refusal.notInSpace",
+  "refusal.sessionsOfAnother",
+  "refusal.cannotOpenRun",
+  "refusal.homeNotTheirs",
+  "refusal.newChecks",
+  "refusal.personLeft",
 ] as const;
 
 /** The refusal that names who asked (`askers-account.ts`), by its two sentences. */

@@ -11,7 +11,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ConsoleRole } from "../../../lib/route-policy";
 import { isSelfService, routeAccess } from "../../../lib/route-policy";
-import { reachableSearchCategories } from "../../(admin)/components/search-modal";
+import {
+  pageResults,
+  reachableSearchCategories,
+} from "../../(admin)/components/search-modal";
 import { useConsoleRole } from "../../(admin)/components/side-nav-role";
 import {
   CommandBarProvider,
@@ -61,9 +64,9 @@ function draw(signedIn: boolean, role: ConsoleRole): string {
 const ADMIN_DOORS = ["agent", "computer", "issuer", "api-key", "audit"];
 
 describe("who gets the bar", () => {
-  it("a member on an /open page (the proxy did not ask the role: member) gets it, searching only what a member may open", () => {
-    // `/open/*` is signed-in self-service: the proxy stamps the identity and
-    // no role header, which `parseConsoleRole` reads as member.
+  it("a member on an /open page (or a reader the pod gave no role) gets it, searching only what a member may open", () => {
+    // `/open/*` is signed-in self-service: where the pod gave no role the
+    // proxy stamps none, which `parseConsoleRole` reads as member.
     expect(routeAccess("/open/entity/e1")).toBe("signed-in");
     expect(isSelfService("/open/entity/e1")).toBe(true);
     const out = draw(true, "member");
@@ -94,11 +97,31 @@ describe("who gets the bar", () => {
     expect(commandBarEnabled(false, null)).toBe(false);
     expect(commandBarEnabled(true, null)).toBe(true);
     expect(commandBarEnabled(false, "member")).toBe(true);
-    // A member preview, or an /open page whose probe found a member.
+    // The page the reader is on now shows the member console.
     expect(commandBarRole("admin", "member")).toBe("member");
-    // An /open page whose probe found an admin.
+    // The page they are on now shows the admin one.
     expect(commandBarRole("member", "admin")).toBe("admin");
     expect(commandBarRole("member", null)).toBe("member");
+  });
+});
+
+describe("the fallback bar finds the pod's own pages", () => {
+  const pages = [
+    {
+      id: "settings:renderers",
+      title: "Renderers",
+      path: "/settings/renderers",
+      subtitle: "Settings",
+      keywords: ["Settings"],
+    },
+    { id: "section:data", title: "Data", path: "/data" },
+  ];
+  const found = (words: string) => pageResults(pages, words).map((r) => r.href);
+
+  it("by their name or where they belong, and none before words are typed", () => {
+    expect(found("renderers")).toEqual(["/settings/renderers"]);
+    expect(found("settings")).toEqual(["/settings/renderers"]);
+    expect(found("  ")).toEqual([]);
   });
 });
 

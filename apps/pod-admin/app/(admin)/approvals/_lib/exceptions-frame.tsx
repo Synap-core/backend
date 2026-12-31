@@ -15,6 +15,7 @@ import { navHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { PageHeader } from "../../components/page-header";
 import { en, fr } from "./copy";
+import { useSettingsTitle } from "../../components/use-settings-title";
 
 const CATALOGS = { en, fr };
 
@@ -52,10 +53,11 @@ export function ExceptionsHeader({
   tab: ExceptionsTab;
   actions?: ReactNode;
 }) {
+  const settingsTitle = useSettingsTitle("exceptions");
   const t = useT(CATALOGS);
   return (
     <>
-      <PageHeader title={t("title")} description={t("description")} />
+      <PageHeader title={settingsTitle} description={t("description")} />
       <nav
         aria-label={t("tabs.label")}
         className="mb-5 flex items-end justify-between gap-3 border-b border-foreground/[0.06]"

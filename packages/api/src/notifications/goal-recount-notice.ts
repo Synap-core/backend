@@ -2,7 +2,8 @@
  * "This check was wrongly counted as met", or "is no longer met" — the words
  * of the one notice about a goal's count, sent by the built-in rule
  * `builtin:recounted-goal-told` (`@synap/jobs` reactions) through the `notify`
- * effect.
+ * effect. The same notice says "reopened by Ana" to the goal's person, for
+ * `builtin:reopened-goal-told` ({@link reopenedNotice}).
  *
  * READ FROM THE GOAL'S ROW, never from the fact: what was counted is what
  * `goal-recount.ts` wrote on the goal (`metadata.recounted`) in the same write
@@ -12,8 +13,11 @@
  * TO the goal's owner seat (`goalOwnerToAsk`), who may not be who started it,
  * and in their words: the numbers only when they may read all that was counted.
  */
-import { db, eq, projectTracks } from "@synap/database";
+import { and, db, eq, links, projectTracks } from "@synap/database";
+import { REPLACES_LINK_TYPE } from "@synap-core/types/connections";
 import { trackStatusCategory } from "@synap-core/types/units";
+import { OperationalEventTypes } from "@synap/events/event-types";
+import { isReactionFact } from "@synap/jobs/utils/reactions.js";
 import { goalOwnerToAsk } from "../services/tracks/goal-content.js";
 import {
   COUNT_WITHHELD,
@@ -25,7 +29,15 @@ import {
   readRecounted,
   type RecountedLine,
 } from "../services/tracks/goal-recount-mark.js";
-import type { ReactionNoticeBuilder } from "../services/reactions/notify-effect.js";
+import {
+  goalParticipantRows,
+  personName,
+  resolveGoalOwnerPerson,
+} from "../services/tracks/track-participant-store.js";
+import type {
+  ReactionNotice,
+  ReactionNoticeBuilder,
+} from "../services/reactions/notify-effect.js";
 
 /** Lowercase name first: the producer allowlist scans for it. */
 const notificationType = "track.recounted" as const;
@@ -48,8 +60,52 @@ function lineFor(l: RecountedLine, counted: string, to: string): string {
     : `“${l.statement}” was accepted. ${counted} It stays as they decided.`;
 }
 
+/**
+ * A goal somebody else reopened is its person's again and its checks run as
+ * them, so they are told, with who reopened it (`carryGoalParticipants` keeps
+ * that on the owner seat). Null for a goal that is not a new version, and for
+ * a person who reopened their own.
+ */
+async function reopenedNotice(goal: {
+  id: string;
+  name: string;
+  userId: string;
+}): Promise<ReactionNotice | null> {
+  const [replaces] = await db
+    .select({ id: links.id })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "track"),
+        eq(links.fromId, goal.id),
+        eq(links.linkType, REPLACES_LINK_TYPE)
+      )
+    )
+    .limit(1);
+  if (!replaces) return null;
+  const seat = (await goalParticipantRows(goal.id)).find(
+    (p) => p.role === "owner"
+  );
+  if (!seat) return null;
+  const to = await resolveGoalOwnerPerson(goal.userId, seat.principalId);
+  if (seat.decidedBy === to) return null;
+  return {
+    to,
+    sourceType: "track",
+    sourceId: goal.id,
+    data: {
+      trackId: goal.id,
+      trackName: goal.name,
+      headline: `reopened by ${(await personName(seat.decidedBy)) ?? "somebody"}`,
+      lines: "It is yours again, and its checks run as you, as before.",
+      next: "Open it to follow it, or to close it.",
+    },
+  };
+}
+
 export const goalRecountedNotice: ReactionNoticeBuilder = async ({
   target,
+  transition,
 }) => {
   if (target.subjectType !== "track") return null;
   const [goal] = await db
@@ -63,6 +119,12 @@ export const goalRecountedNotice: ReactionNoticeBuilder = async ({
     .from(projectTracks)
     .where(eq(projectTracks.id, target.subjectId))
     .limit(1);
+  if (
+    goal &&
+    isReactionFact(transition) &&
+    transition.type === OperationalEventTypes.TRACK_CREATED.type
+  )
+    return reopenedNotice(goal);
   const recounted = readRecounted(goal?.metadata);
   if (!goal || !recounted || recounted.lines.length === 0) return null;
   const category = trackStatusCategory(goal.status);

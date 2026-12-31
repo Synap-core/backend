@@ -134,7 +134,7 @@ export const en = {
 
   "renderers.title": "Renderers",
   "renderers.door":
-    "Synap’s renderers, their version and their updates are in Building blocks.",
+    "Synap’s renderers, their version and their updates are in Settings.",
   "renderers.door.open": "Open Renderers",
 
   "outcome.applied.to": "Updated to {to}.",
@@ -313,10 +313,10 @@ export const fr: Catalog<typeof en> = {
   "lab.choice.fast": "Chaque nouvelle version (ce labo)",
   "lab.choice.stable": "Versions testées uniquement",
 
-  "renderers.title": "Affichages",
+  "renderers.title": "Moteurs de rendu",
   "renderers.door":
-    "Les affichages de Synap, leur version et leurs mises à jour sont dans Briques.",
-  "renderers.door.open": "Ouvrir les affichages",
+    "Les moteurs de rendu de Synap, leur version et leurs mises à jour sont dans Réglages.",
+  "renderers.door.open": "Ouvrir les moteurs de rendu",
 
   "outcome.applied.to": "Mis à jour vers {to}.",
   "outcome.applied": "La mise à jour a été appliquée.",

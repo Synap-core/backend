@@ -12,7 +12,7 @@ import { Lock } from "lucide-react";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { signInHref } from "../../../lib/sign-in-href";
-import { PASSKEYS_PATH } from "../../settings/security/passkeys-path";
+import { PASSKEYS_PATH } from "../../(admin)/settings/security/passkeys-path";
 import { en, fr } from "./way-forward-copy";
 import { wayForward, type WayForward } from "./way-forward-model";
 

@@ -1,6 +1,12 @@
 import { TRPCError } from "@trpc/server";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
-import { db, personOfOwner, type ApprovedRequest } from "@synap/database";
+import {
+  db,
+  getWorkspaceMembership,
+  ownsSpace,
+  personOfOwner,
+  type ApprovedRequest,
+} from "@synap/database";
 
 /**
  * The approved request as its run carries it (`runAsApprovedRequest`): who
@@ -53,8 +59,33 @@ export async function personOfApprovedRequest(
 }
 
 /**
- * {@link personOfApprovedRequest}, who may still start work in the request's
- * space: somebody else's yes gives them no right they do not have there.
+ * {@link personOfApprovedRequest}, who is still in the request's space. Whether
+ * they could do it alone is not asked: a right they lack there is what the
+ * approval gives.
+ */
+export async function personInRequestSpace(
+  proposal: Parameters<typeof approvedRequestOf>[0],
+  approvedBy: string
+): Promise<string> {
+  const personId = await personOfApprovedRequest(proposal, approvedBy);
+  const { workspaceId } = proposal;
+  if (personId === approvedBy || !workspaceId) return personId;
+  if (
+    (await getWorkspaceMembership(db, workspaceId, personId)) ||
+    (await ownsSpace(db, workspaceId, personId))
+  ) {
+    return personId;
+  }
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      "The person this request is for is not in this space, so nothing was started.",
+  });
+}
+
+/**
+ * {@link personOfApprovedRequest}, who may start a RUN in the request's space:
+ * a run does what its person may do, so their own right is asked.
  */
 export async function personStartingRequest(
   proposal: Parameters<typeof approvedRequestOf>[0],
