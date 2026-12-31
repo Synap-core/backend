@@ -302,6 +302,16 @@ export function skillListRowsOf(
     }));
 }
 
+/**
+ * The skills the turns leave out (too long, no room): with the rules of
+ * `needsLookOf`, what "Needs a look" counts on the home and lists on Rules.
+ */
+export function leftOutSkillsOf<T extends Pick<SkillListRow, "skipped">>(
+  rows: readonly T[]
+): T[] {
+  return rows.filter((r) => r.skipped !== null);
+}
+
 /** The list's three groups. "Off" holds everything that delivers nothing. */
 export function skillGroupsOf<T extends { delivery: Delivery }>(
   rows: readonly T[]

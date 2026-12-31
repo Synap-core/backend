@@ -20,7 +20,7 @@
  *  - BEHAVIOUR: a request whose title names nothing is never swept by the
  *    ONE sweep rule (`sweepPlan`, the session page's Approve all), never
  *    approved from a Review row, never picked for a batch, and never taken
- *    by a group's Approve all (`keepAllOf`), while the same change naming
+ *    by its Approve all (`reviewSections`), while the same change naming
  *    its object is (anti-vacuity).
  *
  * Not covered: a new component drawing its own Approve button over a list
@@ -37,8 +37,8 @@ import {
   sweepPlan,
   type SweepRow,
 } from "../app/_lib/object/views/proposed-sweep";
+import { reviewSections } from "../app/(admin)/review/_lib/review-jobs";
 import {
-  keepAllOf,
   reviewRows,
   type ProposalFacts,
   type ReviewSignal,
@@ -148,13 +148,15 @@ describe("TRIPWIRE: no Approve from a list over a change its row cannot name", (
     expect(row.title).toBe("Update");
     expect(row.inlineApprove).toBe(false);
     expect(row.batchIds).toBeNull();
-    expect(keepAllOf([row]).rows).toEqual([]);
+    expect(reviewSections([row]).ready).toEqual([]);
   });
 
   it("the same change naming its object is approved from its row (anti-vacuity)", () => {
     const row = reviewRowOf(named);
     expect(row.inlineApprove).toBe(true);
-    expect(keepAllOf([row]).proposalIds).toEqual(["named"]);
+    expect(
+      reviewSections([row]).ready.flatMap((r) => r.batchIds ?? [])
+    ).toEqual(["named"]);
   });
 });
 

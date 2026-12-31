@@ -3815,8 +3815,8 @@ export function proposalDisplaySummary(params: {
   // ONE title (plan 3.1, wave 2): a type the shared reader reads (a capture's
   // "Save 3 decisions", a lifecycle move, a deploy, a ship verb, a tool run,
   // an app's ask, held writes) is titled by it, exactly as pod admin's page,
-  // History and the needs-you row say it. The reader gets the agent's STORED
-  // summary (a capture keeps it when it names what is saved), never this
+  // History and the needs-you row say it. The reader gets the STORED
+  // summary (a goal's, written by the pod for this reader), never this
   // door's output. Only a type it reads generically falls to the arms below.
   const read = proposalHeading(
     {

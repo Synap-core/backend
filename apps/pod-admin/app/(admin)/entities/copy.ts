@@ -16,6 +16,8 @@ export const en = {
   "graph.panel": "Selected entity",
   "graph.reading": "Reading…",
   "graph.untitled": "Untitled",
+  /** A record someone else holds and has not shared: its name is theirs. */
+  "graph.private": "Private record",
   "graph.gone": "Not found",
   "graph.goneBody": "This entity could not be read: it may have been deleted.",
   "graph.kind": "Kind",
@@ -36,6 +38,7 @@ export const fr: Catalog<typeof en> = {
   "graph.panel": "Entité sélectionnée",
   "graph.reading": "Lecture…",
   "graph.untitled": "Sans titre",
+  "graph.private": "Fiche privée",
   "graph.gone": "Introuvable",
   "graph.goneBody":
     "Cette entité n’a pas pu être lue : elle a peut-être été supprimée.",

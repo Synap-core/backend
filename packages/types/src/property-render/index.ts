@@ -70,6 +70,7 @@ export {
   type EntityFieldPlan,
   type EntityFieldPlanInput,
 } from "./entity-field-plan.js";
+export { isSecretPayloadKey } from "./secret-key.js";
 export { resolvePropertyLabel, formatFieldLabel } from "./field-label.js";
 export {
   detectFieldType,

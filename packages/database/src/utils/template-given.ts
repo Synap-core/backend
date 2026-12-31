@@ -57,6 +57,11 @@ export const templateItemKey = {
     `${part}:${kind}.${field}.${state}`,
   /** What a type says about itself; its value is a `templateTextPrint`. */
   about: (kind: string) => `about:${kind}`,
+  /**
+   * A field's label: its value is the label the template last gave it, in
+   * the pod's content language (`decideFieldLabel`).
+   */
+  fieldLabel: (kind: string, field: string) => `fieldLabel:${kind}.${field}`,
   /** What a new record says in a field; its value is that value. */
   starts: (kind: string, field: string) => `starts:${kind}.${field}`,
   /** How a type is drawn; its value is a `templateTextPrint`. */
