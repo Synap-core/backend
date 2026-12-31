@@ -29,7 +29,8 @@ const EDITOR = randomUUID(); // a pod admin with no seat in SPACE
 const GIVER = randomUUID(); // an admin of SPACE on a narrow role
 const SPACE = randomUUID();
 const NARROW = ["entity.job.read", "document.read", "document.delete"];
-const ROUNDS = 25;
+/** A few: the two tests above it hold the overlap for certain; this one races. */
+const ROUNDS = 5;
 
 const q = async <T = Record<string, unknown>>(query: SQL) =>
   (await db.execute(query)) as unknown as T[];
