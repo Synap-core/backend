@@ -62,6 +62,7 @@ import { scopedDb, type AccessContext } from "../../access/index.js";
 import { personalityVisibleWhere } from "../../access/personality-visibility.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import type { TurnPersonalityBody } from "@synap/intelligence-client";
+import { stableStringify } from "../../utils/stable-stringify.js";
 
 /** Bounds, mirrored by the IS's own schema (`stored-personality.ts`). */
 export const PERSONALITY_MAX_LIST = 20;
@@ -522,7 +523,7 @@ export async function targetRow(target: {
 export class PersonalityWriteRefused extends Error {
   constructor(
     message: string,
-    readonly code: "FORBIDDEN" | "NOT_FOUND"
+    readonly code: "FORBIDDEN" | "NOT_FOUND" | "CONFLICT"
   ) {
     super(message);
   }
@@ -565,16 +566,9 @@ export async function planPersonalityUpsert(
   return { payload, creates: (await targetRow(payload)) === null };
 }
 
-/**
- * Apply an upsert (the person's door). An
- * archived row of that slug comes back to life with the new fields.
- */
-export async function applyPersonalityUpsert(
-  payload: PersonalityWritePayload,
-  actorUserId: string
-): Promise<PersonalityRow> {
-  const p = PersonalityWritePayloadSchema.parse(payload);
-  const fields = {
+/** The content columns a write sets, as they are stored. */
+function writtenColumns(p: PersonalityWritePayload) {
+  return {
     name: p.name,
     icon: p.icon ?? null,
     description: p.description ?? null,
@@ -587,6 +581,34 @@ export async function applyPersonalityUpsert(
     // from a form that does not show them never clears them.
     ...(p.writeMode !== undefined ? { writeMode: p.writeMode } : {}),
     ...(p.worker !== undefined ? { worker: p.worker } : {}),
+  };
+}
+
+/** A live row that already reads as this write would leave it. */
+export function personalityAlreadyWritten(
+  row: PersonalityRow,
+  payload: PersonalityWritePayload
+): boolean {
+  if (row.archivedAt) return false;
+  const columns = writtenColumns(PersonalityWritePayloadSchema.parse(payload));
+  return Object.entries(columns).every(
+    ([field, value]) =>
+      stableStringify(row[field as keyof typeof columns] ?? null) ===
+      stableStringify(value)
+  );
+}
+
+/**
+ * Apply an upsert (the person's door). An
+ * archived row of that slug comes back to life with the new fields.
+ */
+export async function applyPersonalityUpsert(
+  payload: PersonalityWritePayload,
+  actorUserId: string
+): Promise<PersonalityRow> {
+  const p = PersonalityWritePayloadSchema.parse(payload);
+  const fields = {
+    ...writtenColumns(p),
     updatedByUserId: actorUserId,
     archivedAt: null,
     updatedAt: new Date(),

@@ -44,7 +44,9 @@ import {
   proposalClusterMutes,
   eq,
   and,
+  asc,
   desc,
+  gt,
   inArray,
   isNull,
   isNotNull,
@@ -58,6 +60,7 @@ import {
   getWorkspaceMembership,
   unmergeEntities,
   drizzleSql,
+  type SQL,
   type MergeMaterializedStamp,
   transitionProposal,
   declinedStateSet,
@@ -139,6 +142,7 @@ import {
   assertRevisedProposalBound,
 } from "../utils/reviewed-revision.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { allById, WHOLE_LIST_MAX } from "../utils/pages-by-id.js";
 import {
   PROPOSAL_KEPT_KEY,
   reconciledWaitId,
@@ -1774,8 +1778,10 @@ export const proposalsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const userId = requireUserId(ctx.userId);
-      const limit = input.limit ?? 50;
-      const scanLimit = input.scanLimit ?? 1000;
+      const limit = ctx.wholeList ? WHOLE_LIST_MAX : (input.limit ?? 50);
+      const scanLimit = ctx.wholeList
+        ? WHOLE_LIST_MAX
+        : (input.scanLimit ?? 1000);
 
       // Shared with `list` — see scope-conditions.ts. The two doors must never
       // disagree on which rows a given scope admits.
@@ -1817,39 +1823,47 @@ export const proposalsRouter = router({
         await assertProposalWorkspaceRead(input.workspaceId, userId);
       }
 
-      const rows = await db
-        .select({
-          id: proposals.id,
-          status: proposals.status,
-          proposalType: proposals.proposalType,
-          targetType: proposals.targetType,
-          targetId: proposals.targetId,
-          data: proposals.data,
-          agentUserId: proposals.agentUserId,
-          // The key that filed it names the computer (B7) — "on MacBook".
-          apiKeyId: proposals.apiKeyId,
-          sessionId: proposals.sessionId,
-          stepRunId: proposals.stepRunId,
-          workspaceId: proposals.workspaceId,
-          createdAt: proposals.createdAt,
-          // The escalation cause. NOT type-determined — an `entity/update` that
-          // reached review only because rung 2.55 flagged its instruction as
-          // untrusted-origin fingerprints identically to a routine one, so
-          // without this column a cluster cannot warn that it contains an item
-          // the injection floor exists to surface.
-          governanceReason: proposals.governanceReason,
-          // Review later: THE count predicate, in SQL — the same
-          // clause orient's `pendingReview` reads. Pending queue only: a
-          // rejected proposal has no fate.
-          reviewLater:
-            input.status === "pending"
-              ? reviewLaterProposalWhere(new Date())
-              : drizzleSql<boolean>`false`,
-        })
-        .from(proposals)
-        .where(and(...conditions))
-        .orderBy(desc(proposals.createdAt))
-        .limit(scanLimit);
+      const read = (after: string | null, order: SQL, size: number) =>
+        db
+          .select({
+            id: proposals.id,
+            status: proposals.status,
+            proposalType: proposals.proposalType,
+            targetType: proposals.targetType,
+            targetId: proposals.targetId,
+            data: proposals.data,
+            agentUserId: proposals.agentUserId,
+            // The key that filed it names the computer (B7) — "on MacBook".
+            apiKeyId: proposals.apiKeyId,
+            sessionId: proposals.sessionId,
+            stepRunId: proposals.stepRunId,
+            workspaceId: proposals.workspaceId,
+            createdAt: proposals.createdAt,
+            // The escalation cause. NOT type-determined — an `entity/update` that
+            // reached review only because rung 2.55 flagged its instruction as
+            // untrusted-origin fingerprints identically to a routine one, so
+            // without this column a cluster cannot warn that it contains an item
+            // the injection floor exists to surface.
+            governanceReason: proposals.governanceReason,
+            // Review later: THE count predicate, in SQL — the same
+            // clause orient's `pendingReview` reads. Pending queue only: a
+            // rejected proposal has no fate.
+            reviewLater:
+              input.status === "pending"
+                ? reviewLaterProposalWhere(new Date())
+                : drizzleSql<boolean>`false`,
+          })
+          .from(proposals)
+          .where(
+            and(...conditions, after ? gt(proposals.id, after) : undefined)
+          )
+          .orderBy(order)
+          .limit(size);
+      const rows = ctx.wholeList
+        ? (
+            await allById((after, size) => read(after, asc(proposals.id), size))
+          ).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        : await read(null, desc(proposals.createdAt), scanLimit);
 
       // Resolve provenance labels ONCE, batched, so the pure collapse stays
       // DB-free: stepRunId → automationId (the workflow-attribution chain) and

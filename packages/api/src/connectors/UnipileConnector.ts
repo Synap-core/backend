@@ -18,6 +18,7 @@ import type {
   WebhookEvent,
 } from "./MessagingConnector.js";
 import { UNIPILE_V2_BASE_URL } from "./unipile-connection.js";
+import { signClaimState, verifyClaimState } from "./messaging-claim-state.js";
 
 // Unipile API v2 (developer.unipile.com/v2.0, OpenAPI 2.62.0). One global host,
 // `X-API-KEY`, and the account id is a PATH segment of every method route
@@ -514,7 +515,7 @@ export class UnipileConnector implements MessagingConnector {
       providers: toUnipileProviders(providers),
       expires_on: new Date(Date.now() + 3600_000).toISOString(),
       redirect_uri: redirectUrl,
-      state: userId,
+      state: signClaimState(userId),
     });
     if (!res.ok) throw await failure(res, "getAuthUrl");
     const parsed = UnipileAuthLinkResponseSchema.safeParse(await res.json());
@@ -1004,7 +1005,10 @@ export class UnipileConnector implements MessagingConnector {
     );
   }
 
-  async parseWebhook(rawBody: string | Buffer): Promise<WebhookEvent | null> {
+  async parseWebhook(
+    rawBody: string | Buffer,
+    options?: { receivedAt?: Date }
+  ): Promise<WebhookEvent | null> {
     let json: unknown;
     try {
       json = JSON.parse(
@@ -1056,9 +1060,11 @@ export class UnipileConnector implements MessagingConnector {
       }
       case "account.add":
       case "account.reconnect": {
-        // `state` is the user who started the hosted auth (getAuthUrl). An
-        // account linked elsewhere carries none: the next sync claims it.
-        const userId = typeof payload.state === "string" ? payload.state : "";
+        // `state` is the signed value the pod put on the hosted link
+        // (getAuthUrl), bound to the user who started it. An account linked
+        // elsewhere, or a state that is not the pod's own, claims nothing.
+        const userId =
+          verifyClaimState(payload.state, options?.receivedAt?.getTime()) ?? "";
         if (!userId || !accountExternalId) return null;
         return {
           type: "account.created",

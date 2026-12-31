@@ -89,9 +89,10 @@ vi.mock("../../access/key-identity.js", () => ({
 }));
 
 import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { hubProtocolRouter } from "./index.js";
+import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const USER = "user-w2a-schema";
 const WS = randomUUID();
@@ -114,20 +115,6 @@ const WS_FACET = randomUUID();
 const OTHER_FACET = randomUUID(); // facet row in OTHER_WS on a pod-wide parent
 const POD_NOTE_UNROLED = randomUUID(); // pod-wide, no role anywhere
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const key = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    return `"${c.name}" ${type}${key}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -183,7 +170,13 @@ const PASSED_THE_GRANT = "proposed";
 
 beforeAll(async () => {
   for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
+    if (is(value, PgTable))
+      await h.client!.exec(
+        pgliteTableDdl(value).replace(
+          "create table",
+          "create table if not exists"
+        )
+      );
   }
   await q(`insert into users (id, email, user_type) values ($1, $2, 'human')`, [
     USER,

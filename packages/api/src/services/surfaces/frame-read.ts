@@ -298,6 +298,7 @@ import {
   assertUserRateLimit,
   type UserRateLimit,
 } from "../../middleware/ai-rate-limit.js";
+import { isLabPreviewSource } from "../renderers/lab-preview-source.js";
 
 /** The surface a frame draws, as its host names it. */
 export type FrameSurface =
@@ -615,8 +616,9 @@ export async function isCommandBarCell(
  * Whether a cell is an installed cell of a renderer bundle from Synap (14):
  * its resolved row is pod-wide and `installed` (a later define demotes it to
  * `generated`), its key is `cell:<slug>:<key>`, and that bundle's source is
- * `synap` (`FRAME_ROOM_SOURCE`). One small read of the bundles table, made
- * only for a Synap-only op.
+ * `synap` (`FRAME_ROOM_SOURCE`), or, on a lab pod only, a preview of it
+ * (`isLabPreviewSource`). One small read of the bundles table, made only for a
+ * Synap-only op.
  */
 export async function isSynapBundleCell(
   typeKey: string,
@@ -632,7 +634,9 @@ export async function isSynapBundleCell(
     .from(rendererBundles)
     .where(eq(rendererBundles.slug, match[1]!))
     .limit(1);
-  return bundle?.source === FRAME_ROOM_SOURCE;
+  return (
+    bundle?.source === FRAME_ROOM_SOURCE || isLabPreviewSource(bundle?.source)
+  );
 }
 
 /**
