@@ -32,9 +32,12 @@ import {
   isNotNull,
   desc,
   drizzleSql,
+  exists,
+  or,
+  podParticipantWhere,
   type SQL,
 } from "@synap/database";
-import { connectionSyncState } from "@synap/database/schema";
+import { connectionSyncState, projectMembers } from "@synap/database/schema";
 import { resolveTool } from "../tools/resolve-tool.js";
 import { rowsOf } from "../../utils/execute-rows.js";
 import { SYNC_LEASE_MS } from "./sync-phase.js";
@@ -663,14 +666,28 @@ export async function resolveSyncConnections(
 
 /**
  * A registry row a sync may run: a live, connected pointer whose owner still
- * exists. Every connection resolver reads this ONE predicate.
+ * exists and still holds access to the pod. A sync writes as its owner, so a
+ * person removed from the pod (their identity kept for what they authored)
+ * stops syncing with them. "Holds access" is `hasActivePodAccess` read in SQL:
+ * a pod participant (`podParticipantWhere`: a live pod membership, a seat, or
+ * a space they own while the name counts) or a project member. Every
+ * connection resolver reads this ONE predicate.
  */
 function runnableConnection() {
   return and(
     isNotNull(secrets.accountHint),
     isNull(secrets.deletedAt),
     drizzleSql`COALESCE(${secrets.connectionState}, 'connected') <> 'disconnected'`,
-    drizzleSql`EXISTS (SELECT 1 FROM ${users} WHERE ${users.id} = ${secrets.userId})`
+    drizzleSql`EXISTS (SELECT 1 FROM ${users} WHERE ${users.id} = ${secrets.userId})`,
+    or(
+      podParticipantWhere(secrets.userId),
+      exists(
+        db
+          .select({ one: drizzleSql`1` })
+          .from(projectMembers)
+          .where(eq(projectMembers.userId, secrets.userId))
+      )
+    )
   );
 }
 

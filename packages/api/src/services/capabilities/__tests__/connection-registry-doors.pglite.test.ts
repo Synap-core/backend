@@ -11,6 +11,9 @@
  *     selects only the caller's live rows).
  *  3. A SERVER-SIDE reconcile (no live list supplied) reads the list through the
  *     broker; a broker fault is `ok:false` and reconciles nothing.
+ *  4. THE SYNC RUNNER resolves a connection only while its owner exists and
+ *     still holds access to the pod (a live pod membership, a seat, or a
+ *     project membership); a person removed from the pod stops syncing.
  *
  * Tables are created FROM THEIR DRIZZLE DEFINITIONS (enums → text, constraints
  * dropped). Stubbed: `encryptServerSide` (needs VAULT_SERVER_KEY), the sync
@@ -100,6 +103,10 @@ import {
   links,
   users,
   connectionSyncState,
+  podMembers,
+  workspaceMembers,
+  workspaces,
+  projectMembers,
 } from "@synap/database/schema";
 import {
   detachNangoConnectionRegistry,
@@ -140,6 +147,10 @@ const TABLES = [
   links,
   users,
   connectionSyncState,
+  podMembers,
+  workspaceMembers,
+  workspaces,
+  projectMembers,
 ] as const;
 
 // ONE PGlite for the file, emptied before every case: a fresh instance per case
@@ -473,6 +484,10 @@ describe("deleting a user removes every connection they hold", () => {
     await client.query(
       `insert into users (id, email) values ('user-1', 'a@example.com')`
     );
+    await client.query(
+      `insert into pod_members (id, user_id, pod_role) values ($1, 'user-1', 'member')`,
+      [randomUUID()]
+    );
     const kept = await pointerRow({
       userId: "user-1",
       accountHint: "h1",
@@ -487,6 +502,60 @@ describe("deleting a user removes every connection they hold", () => {
     const resolved = await resolveSyncConnections(toolId, undefined);
 
     expect(resolved).toEqual([{ id: kept, userId: "user-1" }]);
+  });
+
+  it("the sync runner resolves a connection only while its owner holds access to the pod", async () => {
+    const capabilityId = randomUUID();
+    const toolId = randomUUID();
+    await client.query(
+      `insert into links (id, from_type, from_id, link_type, to_type, to_id)
+       values ($1, 'tool', $2, 'member_of', 'capability', $3)`,
+      [randomUUID(), toolId, capabilityId]
+    );
+    const ws = randomUUID();
+    await client.query(
+      `insert into workspaces (id, name) values ($1, 'Clients')`,
+      [ws]
+    );
+    for (const id of ["member", "seat", "project", "removed", "removed-seat"]) {
+      await client.query(`insert into users (id, email) values ($1, $2)`, [
+        id,
+        `${id}@example.com`,
+      ]);
+    }
+    await client.query(
+      `insert into pod_members (id, user_id, pod_role, removed_at) values
+         ($1, 'member', 'member', null),
+         ($2, 'removed', 'member', now()),
+         ($3, 'removed-seat', 'member', now())`,
+      [randomUUID(), randomUUID(), randomUUID()]
+    );
+    // A seat is access, even after a removal stamp (a space owner gave it).
+    await client.query(
+      `insert into workspace_members (id, workspace_id, user_id, role) values
+         ($1, $3, 'seat', 'editor'),
+         ($2, $3, 'removed-seat', 'editor')`,
+      [randomUUID(), randomUUID(), ws]
+    );
+    await client.query(
+      `insert into project_members (id, project_id, user_id, role) values ($1, $2, 'project', 'editor')`,
+      [randomUUID(), randomUUID()]
+    );
+    const rows: Record<string, string> = {};
+    for (const id of ["member", "seat", "project", "removed", "removed-seat"]) {
+      rows[id] = await pointerRow({
+        userId: id,
+        accountHint: `h-${id}`,
+        capabilityId,
+      });
+    }
+
+    const resolved = await resolveSyncConnections(toolId, undefined);
+
+    expect(resolved.map((r) => r.userId).sort()).toEqual(
+      ["member", "project", "removed-seat", "seat"].sort()
+    );
+    expect(resolved.find((r) => r.userId === "removed")).toBeUndefined();
   });
 });
 
