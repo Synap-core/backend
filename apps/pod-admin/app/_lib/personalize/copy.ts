@@ -150,7 +150,7 @@ export const en = {
   "share.named.on": "A public link shows the writer’s name and the date.",
   "share.named.off": "The writer’s name and the date are left out.",
   "share.views":
-    "Whoever opens this page or its PDF sees only the title of each Synap view: {names}. Change a title in Edit.",
+    "Whoever opens this page or its PDF sees only the title of each Synap view or item: {names}. Change a title in Edit.",
   "share.pages.failed": "Couldn’t check the pages made from this document.",
   "share.others": "Also open to anyone with the link",
   "share.others.more": "and {n} more",

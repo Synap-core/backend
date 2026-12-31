@@ -150,7 +150,7 @@ export function kindOf<K extends string>(
   if (typeof kind !== "string" || !KIND.test(kind) || kind === "unknown")
     return fail(`${what} has no usable kind.`);
   const kept: Kept = { kind: "unknown", was };
-  if (!isKnown(kind)) return fail(`${what} is of no known kind.`);
+  if (!isKnown(kind)) return { kind: null, fields: own, kept };
   const { was: _was, ...where } = own;
   return { kind, fields: { ...where, ...was }, kept };
 }
