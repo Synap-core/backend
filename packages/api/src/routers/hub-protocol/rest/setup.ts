@@ -75,10 +75,7 @@ import {
   isGuestPrincipal,
 } from "../../../access/guest-containment.js";
 import { reportNoPodAccess } from "../../../access/pod-access.js";
-import {
-  createAdminUser,
-  ensureUserRow,
-} from "../../../scripts/create-admin-user.js";
+import { createAdminUser } from "../../../scripts/create-admin-user.js";
 import {
   isSubTokenFeatureEnabled,
   lookupExternalUserMapping,
@@ -141,7 +138,7 @@ import {
 } from "@synap/database/schema";
 
 import { kratosAdmin, safeTokenEqual } from "@synap/auth";
-import { acceptInviteFor } from "../../workspaces/accept-invite-for.js";
+import { acceptInviteAtSignUp } from "../../../services/accept-invite-at-sign-up.js";
 import {
   assertInviteStillGives,
   INVITE_ROLE_NOT_GIVEN,
@@ -2532,26 +2529,43 @@ export function registerSetupRoutes(app: HubHono): void {
       }
     }
 
-    // A page share can end between the check above and here. Its accept is one
-    // transaction and needs no user row, so it goes FIRST: when it fails, the
-    // identity is all there is to take back and no account is left.
-    const isPage = invite.type === "page";
-    if (!isPage) await ensureUserRow(identityId, email, name);
-
-    // The one accept door, shared with `workspaces.acceptInvite`: member
-    // events, pod membership, team person, audit line, the CP's invite row.
+    // The user row, then the one accept door, all or nothing, as a sign-up
+    // through Synap Cloud: an invite that gives nothing any more, or a failed
+    // write, takes the new identity back, so the email is free for the next one.
+    let outcome: "accepted" | "gone";
     try {
-      await acceptInviteFor(invite, { id: identityId, email });
+      outcome = await acceptInviteAtSignUp({
+        token: inviteToken,
+        kratosIdentityId: identityId,
+        email,
+        name,
+      });
     } catch (err) {
-      if (!isPage) throw err;
       await kratosAdmin.deleteIdentity({ id: identityId });
+      if (invite.type !== "page") throw err;
       logger.warn(
         { err, identityId, inviteId: invite.id },
         "accept-invite: the page share ended meanwhile; the new identity was removed"
       );
       return c.json({ error: "Invite not found or already used" }, 404);
     }
-    if (isPage) await ensureUserRow(identityId, email, name);
+    if (outcome === "gone") {
+      await kratosAdmin.deleteIdentity({ id: identityId });
+      logger.warn(
+        { identityId, inviteId: invite.id },
+        "accept-invite: the invite gives nothing any more; the new identity was removed"
+      );
+      return invite.type === "page"
+        ? c.json({ error: "Invite not found or already used" }, 404)
+        : c.json(
+            {
+              error:
+                "This invite changed while you were joining, so no account was made. Ask for a new one.",
+              code: INVITE_ROLE_NOT_GIVEN,
+            },
+            409
+          );
+    }
     logger.info(
       { identityId, email, inviteId: invite.id },
       "accept-invite: account created and invite accepted"

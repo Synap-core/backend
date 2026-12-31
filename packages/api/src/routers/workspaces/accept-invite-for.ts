@@ -172,7 +172,7 @@ export async function acceptInviteFor(
     return { status: "accepted", type: "page", shareId };
   }
   // Before anything is written: what the inviter may still give. Asked again
-  // with each seat, where the role's row stays locked until the seat is made.
+  // where the seats are made, the role's row locked until they all are.
   await assertInviteStillGives(invite);
   const dbConn = await getDb();
   // Shared singleton — a fresh EventRepository has no registered hooks, so
@@ -183,81 +183,72 @@ export async function acceptInviteFor(
   // every seat this accept makes holds it (`invite-team-role.ts`). None (an
   // older invite): the invite's `role` alone, as before.
 
+  // All the seats this accept makes, its record and the end of the invite are
+  // ONE transaction: a failure leaves no seat, and the invite as it was.
+  const echoes = holdEchoes(eventRepository);
+  type Tx = Parameters<Parameters<typeof dbConn.transaction>[0]>[0];
+  type Joined = { workspaceId: string; memberId: string };
+
   /**
-   * One space joined: the member event, the person bridge, the audit line.
+   * One space joined; null for one they already sit in.
    * Not named `join`: the credential-doors tripwire resolves calls by name,
    * and every `Array.prototype.join()` would then "reach" this write.
    */
-  const joinSpace = async (workspaceId: string): Promise<boolean> => {
-    const already = await db.query.workspaceMembers.findFirst({
-      where: and(
-        eq(workspaceMembers.workspaceId, workspaceId),
-        eq(workspaceMembers.userId, user.id)
-      ),
-      columns: { id: true },
-    });
-    if (already) return false;
-    const echoes = holdEchoes(eventRepository);
-    const member = await dbConn.transaction(async (tx) => {
-      await assertInviteStillGives(invite, tx);
-      const teamRole = await inviteTeamRoleOf(invite, tx);
-      const role = (
-        teamRole ? inviteSpaceSeatRole(teamRole) : invite.role
-      ) as MemberRole;
-      const row = await new WorkspaceMemberRepository(tx, echoes.repo).add(
-        { workspaceId, userId: user.id, role },
-        user.id
+  const joinSpace = async (
+    tx: Tx,
+    workspaceId: string,
+    teamRole: Awaited<ReturnType<typeof inviteTeamRoleOf>>
+  ): Promise<Joined | null> => {
+    const [already] = await tx
+      .select({ id: workspaceMembers.id })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, workspaceId),
+          eq(workspaceMembers.userId, user.id)
+        )
+      )
+      .limit(1);
+    if (already) return null;
+    const role = (
+      teamRole ? inviteSpaceSeatRole(teamRole) : invite.role
+    ) as MemberRole;
+    const row = await new WorkspaceMemberRepository(tx, echoes.repo).add(
+      { workspaceId, userId: user.id, role },
+      user.id
+    );
+    if (teamRole)
+      await giveInviteTeamRole(
+        { kind: "space", workspaceId, userId: user.id },
+        teamRole,
+        tx
       );
-      if (teamRole)
-        await giveInviteTeamRole(
-          { kind: "space", workspaceId, userId: user.id },
-          teamRole,
-          tx
-        );
-      return row;
-    });
-    await echoes.flush();
-    await renewPersonGrants(dbConn);
-    // Team roster → person bridge (best-effort; never blocks membership)
-    void ensureTeamPersonForMember(dbConn, {
-      memberUserId: user.id,
-      workspaceId,
-      ownerUserId: invite.invitedBy ?? user.id,
-    }).catch((err) => {
-      logger.warn(
-        { err, memberUserId: user.id, workspaceId },
-        "Failed to ensure team person for member on invite accept"
-      );
-    });
-    await auditLog({
-      subjectType: "workspaceMember",
-      action: "add",
-      phase: "completed",
-      subjectId: member.id,
-      userId: user.id,
-      workspaceId,
-      data: {
-        role: invite.role,
-        invitedBy: invite.invitedBy,
-        inviteId: invite.id,
-      },
-    });
-    return true;
+    return { workspaceId, memberId: row.id };
+  };
+  /** The invite is spent: its acceptance recorded, the row gone. */
+  const spend = async (conn: Tx | typeof db) => {
+    await recordInviteAcceptance(invite, user.id, conn);
+    await conn.delete(invites).where(eq(invites.id, invite.id));
   };
 
   let accepted: InviteAccepted;
+  let joined: Joined[] = [];
   if (invite.type === "workspace") {
-    if (!invite.workspaceId) {
+    const { workspaceId } = invite;
+    if (!workspaceId) {
       throw new Error(`Workspace invite ${invite.id} names no workspace`);
     }
-    await joinSpace(invite.workspaceId);
-    accepted = {
-      status: "accepted",
-      type: "workspace",
-      workspaceId: invite.workspaceId,
-    };
+    joined = await dbConn.transaction(async (tx) => {
+      await assertInviteStillGives(invite, tx);
+      const teamRole = await inviteTeamRoleOf(invite, tx);
+      const seat = await joinSpace(tx, workspaceId, teamRole);
+      await spend(tx);
+      return seat ? [seat] : [];
+    });
+    accepted = { status: "accepted", type: "workspace", workspaceId };
   } else if (invite.type === "project") {
     accepted = await seatProjectGuest(invite, user.id);
+    await spend(db);
   } else if (invite.type === "pod") {
     // Pod invite: durable pod membership (always a plain member), then the
     // spaces open to the pod only — a members-only space is entered by its own
@@ -265,7 +256,7 @@ export async function acceptInviteFor(
     // never become pod admin. A person removed before
     // (`removed_at`, 0357) is let back in by this invite: the row is revived,
     // its role and history kept.
-    await db.transaction(async (tx) => {
+    const done = await dbConn.transaction(async (tx) => {
       await assertInviteStillGives(invite, tx);
       const teamRole = await inviteTeamRoleOf(invite, tx);
       const podSeat = await tx
@@ -285,31 +276,63 @@ export async function acceptInviteFor(
           teamRole,
           tx
         );
+      await tx
+        .update(podMembers)
+        .set({ removedAt: null })
+        .where(
+          and(eq(podMembers.userId, user.id), isNotNull(podMembers.removedAt))
+        );
+      const spaces = await listPodInviteSpaces(tx);
+      const seats: Joined[] = [];
+      for (const space of spaces) {
+        const seat = await joinSpace(tx, space.id, teamRole);
+        if (seat) seats.push(seat);
+      }
+      await spend(tx);
+      return { spaces, seats };
     });
-    await db
-      .update(podMembers)
-      .set({ removedAt: null })
-      .where(
-        and(eq(podMembers.userId, user.id), isNotNull(podMembers.removedAt))
-      );
-    // `db` named on purpose: the helpers default to the database package's
-    // own client, and the accept reads and writes through ONE connection.
-    const spaces = await listPodInviteSpaces(db);
-    let seated = 0;
-    for (const space of spaces) if (await joinSpace(space.id)) seated += 1;
+    joined = done.seats;
     accepted = {
       status: "accepted",
       type: "pod",
-      workspacesJoined: seated,
-      spaces,
+      workspacesJoined: done.seats.length,
+      spaces: done.spaces,
     };
   } else {
     // Nothing is written before this line: the invite stays as it was.
     throw unknownInviteTypeError();
   }
 
-  await recordInviteAcceptance(invite, user.id, db);
-  await db.delete(invites).where(eq(invites.id, invite.id));
+  // Committed: the member events, the person bridge, the audit lines.
+  await echoes.flush();
+  await renewPersonGrants(dbConn);
+  for (const { workspaceId, memberId } of joined) {
+    // Team roster → person bridge (best-effort; never blocks membership)
+    void ensureTeamPersonForMember(dbConn, {
+      memberUserId: user.id,
+      workspaceId,
+      ownerUserId: invite.invitedBy ?? user.id,
+    }).catch((err) => {
+      logger.warn(
+        { err, memberUserId: user.id, workspaceId },
+        "Failed to ensure team person for member on invite accept"
+      );
+    });
+    await auditLog({
+      subjectType: "workspaceMember",
+      action: "add",
+      phase: "completed",
+      subjectId: memberId,
+      userId: user.id,
+      workspaceId,
+      data: {
+        role: invite.role,
+        invitedBy: invite.invitedBy,
+        inviteId: invite.id,
+      },
+    });
+  }
+
   // A project invite is pod-local: the CP holds no record of it.
   if (invite.type === "project") return accepted;
   if (invite.type === "pod" && accepted.type === "pod") {
