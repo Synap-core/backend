@@ -1,7 +1,7 @@
 /**
  * An employer a CSV row names is LINKED to the pod's existing entity of that
  * kind and name — through the real `linkExistingImportTargets` SQL on PGlite
- * (tables generated from the Drizzle definitions, so the scope predicate's
+ * (every table from the shared schema helper, so the scope predicate's
  * subqueries — membership, ownership, pod readers — run for real).
  *
  * Why it matters: an exact same-kind title is what `entities.create`'s weak
@@ -20,10 +20,9 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { entities, type db as DatabaseHandle } from "@synap/database";
 import * as schema from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { ImportItem } from "../../../import/import-items.js";
 import { linkExistingImportTargets } from "../structuring.js";
 import { makeGraphResolver } from "../../../import/import-deep.js";
@@ -39,19 +38,6 @@ const ME = "user-me";
 const OTHER = "user-other";
 const MY_WS = randomUUID();
 const OTHER_WS = randomUUID();
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 let client: PGlite;
 let database: typeof DatabaseHandle;
 
@@ -93,14 +79,7 @@ const target = (title: string, typeHint = "company"): ImportItem => ({
 beforeAll(async () => {
   client = new PGlite();
   // Every table: the read floor joins access tables beyond the ones seeded.
-  const made = new Set<string>();
-  for (const t of Object.values(schema)) {
-    if (!is(t, PgTable)) continue;
-    const name = getTableConfig(t).name;
-    if (made.has(name)) continue;
-    made.add(name);
-    await client.exec(ddlFor(t));
-  }
+  await client.exec(pgliteAllTablesDdl());
   // With the schema: the kind match reads `profiles` through `db.query`.
   database = drizzle(client, { schema }) as unknown as typeof DatabaseHandle;
   h.db = database as unknown as object;
