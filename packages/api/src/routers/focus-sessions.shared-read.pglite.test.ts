@@ -224,10 +224,17 @@ async function seed() {
       [randomUUID(), channel, member, kind]
     );
   }
+  // The document itself, in the space they share.
+  const notes = randomUUID();
+  await q(
+    `insert into documents (id, user_id, workspace_id, title, type, storage_key, created_at, updated_at)
+     values ($1, $2, $3, 'Pricing notes', 'markdown', 'k', now(), now())`,
+    [notes, OWNER, WS]
+  );
   await q(
     `insert into artifacts (id, user_id, workspace_id, kind, ref_id, title, origin_kind, session_id, state, props, created_at, updated_at)
      values ($1, $2, $3, 'document', $4, 'Pricing notes', 'agent', $5, 'kept', '{}'::jsonb, now(), now())`,
-    [randomUUID(), OWNER, WS, randomUUID(), S]
+    [randomUUID(), OWNER, WS, notes, S]
   );
 }
 
