@@ -285,7 +285,7 @@ const RECORDED_SHAPES: Record<number, string> = {
   // recorded 72 hash); CI checks it.
   73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
   // 74: printed by this test in CI.
-  74: "pending",
+  74: "7427d8f26274ab8741197508680f2427f70df734de07a4d9c26f79ab351f6a46",
 };
 
 describe("the frame contract's version", () => {
