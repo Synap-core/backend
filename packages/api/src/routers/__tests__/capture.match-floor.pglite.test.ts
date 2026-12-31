@@ -3,7 +3,9 @@
  * read is not a match; one they may read but not change is linked and left as
  * it is. Driven through the REAL `capture.thought`, `capture.execute`,
  * `materializeEntity` and `EntityUpsertService`, with the real resolver and
- * floors on PGlite. Stubbed: the intelligence service, governance, audit,
+ * floors on PGlite. The two capture doors write through the governed update
+ * and facet doors, which already hold the write floor: their cases pin that.
+ * Stubbed: the intelligence service, governance, audit,
  * side effects, object storage.
  *
  * Does NOT cover: the exact external-link match of the upsert; other doors.

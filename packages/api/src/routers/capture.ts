@@ -7,7 +7,6 @@
  * - execute:    Batch entity + relation creation (AI pipeline step 2)
  */
 
-import { writableEntityIds } from "@synap/database/channel-visibility";
 import {
   deprecatedCapturePaths,
   recordDeprecatedIntakePaths,
@@ -720,24 +719,6 @@ async function semanticDedupCandidates(
   }
 }
 
-/** Readable is not writable: may this person change the matched record? */
-async function mayChangeRecord(
-  database: Parameters<typeof writableEntityIds>[0],
-  userId: string,
-  entityId: string
-): Promise<boolean> {
-  return (await writableEntityIds(database, userId, [entityId])).has(entityId);
-}
-
-/** The values a capture did not put on a record the person only reads. */
-function notMine(sent: Record<string, unknown>): RefusedProperty[] {
-  return Object.entries(sent).map(([key, value]) => ({
-    key,
-    value,
-    why: "you can read this record but not change it",
-  }));
-}
-
 /** Merge candidate lists from multiple dedup sources, keeping the MAX score per entityId. */
 function mergeDedupCandidates(...lists: DedupCandidate[][]): DedupCandidate[] {
   const byId = new Map<string, DedupCandidate>();
@@ -1154,10 +1135,8 @@ const captureBaseRouter = router({
           )
         );
         let refused: RefusedProperty[] = [];
-        const mayChange = await mayChangeRecord(database, userId, matched.id);
-        if (!mayChange) refused = notMine(nonEmptyProperties);
         try {
-          if (mayChange && Object.keys(nonEmptyProperties).length > 0) {
+          if (Object.keys(nonEmptyProperties).length > 0) {
             await writeKeepingValid(
               nonEmptyProperties,
               salvageProperties,
@@ -3653,13 +3632,7 @@ const captureBaseRouter = router({
           });
           if (identity.match === "strong" && identity.entity) {
             e.existingEntityId = identity.entity.id;
-            if (await mayChangeRecord(database, userId, identity.entity.id)) {
-              e.facets = [roleFacet, ...(e.facets ?? [])];
-            } else {
-              // Linked without changing it: no hat on a record only read.
-              e.facets = undefined;
-              e.profileSlug = identity.entity.type;
-            }
+            e.facets = [roleFacet, ...(e.facets ?? [])];
           } else {
             const kind = pickUnderlyingKind(
               rolePayload.applicableKinds,
@@ -4215,17 +4188,7 @@ const captureBaseRouter = router({
             ([, v]) => v !== undefined && v !== null && v !== ""
           )
         );
-        const mayChange = await mayChangeRecord(
-          database,
-          userId,
-          identity.entity.id
-        );
-        if (!mayChange) {
-          // Linked without changing it: no values, no hats.
-          mergeRefused.set(e.tempId, notMine(nonEmptyProperties));
-          e.facets = undefined;
-        }
-        if (mayChange && Object.keys(nonEmptyProperties).length > 0) {
+        if (Object.keys(nonEmptyProperties).length > 0) {
           let refused: RefusedProperty[] = [];
           let written = false;
           try {
