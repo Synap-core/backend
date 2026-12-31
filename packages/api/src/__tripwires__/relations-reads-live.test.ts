@@ -45,48 +45,16 @@ import {
  * - 22 Dec 2026 (W1): set at 114 reads in 66 files, all unfiltered. The helper
  *   exists, nothing calls it.
  * - 28 Dec 2026 (W2a): routers, access and utils converted (36 reads in 14
- *   files, now asking `liveRelationWhere()`); 77 reads in 51 files remain.
+ *   files, now asking `liveRelationWhere()`). With the services of W2b, 33
+ *   reads in 18 files remain.
  */
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..", "..");
 
 /** Unfiltered reads of `relations`, per file (relative to the repo root). */
 const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
-  "packages/api/src/services/capabilities/builtin-verbs.ts": 1,
-  "packages/api/src/services/capabilities/intent-recipient.ts": 1,
-  "packages/api/src/services/channels/space-conversations.ts": 3,
-  "packages/api/src/services/definition-seeds.ts": 1,
-  "packages/api/src/services/designs/design-door.ts": 1,
-  "packages/api/src/services/event-sync/storybook-door.ts": 1,
-  "packages/api/src/services/focus-sessions/start-offers.ts": 1,
-  "packages/api/src/services/focus-sessions/subject-edge.ts": 1,
-  "packages/api/src/services/health/metrics/work/link-use.ts": 1,
-  "packages/api/src/services/libraries/discover.ts": 1,
-  "packages/api/src/services/libraries/read.ts": 2,
-  "packages/api/src/services/links/relation-ends.ts": 1,
-  "packages/api/src/services/links/relation-writer.ts": 2,
-  "packages/api/src/services/links/required-links.ts": 1,
-  "packages/api/src/services/media-copy/backfill-fal-bookmark-media.ts": 1,
-  "packages/api/src/services/playbooks/playbook-guidance.ts": 1,
-  "packages/api/src/services/pod-hygiene/actions/add-link.ts": 3,
-  "packages/api/src/services/projects/file-entities.ts": 1,
+  "packages/api/src/services/pod-hygiene/actions/add-link.ts": 1,
   "packages/api/src/services/proposals/revert-creations.ts": 1,
-  "packages/api/src/services/reactions/roll-up-effect.ts": 1,
-  "packages/api/src/services/retrieval/graph-signal.ts": 1,
-  "packages/api/src/services/retrieval/retrieve.ts": 1,
-  "packages/api/src/services/reversibility/safe-revert.ts": 2,
-  "packages/api/src/services/runs/stage-end-ask.ts": 1,
-  "packages/api/src/services/sharing/share-service.ts": 4,
-  "packages/api/src/services/sharing/site-members.ts": 1,
-  "packages/api/src/services/sharing/site-service.ts": 1,
-  "packages/api/src/services/signals/convertible-goals.ts": 1,
-  "packages/api/src/services/status/requirement-sources.ts": 1,
-  "packages/api/src/services/status/status-read.ts": 1,
-  "packages/api/src/services/status/status-rollup.ts": 1,
-  "packages/api/src/services/status/watcher.ts": 1,
-  "packages/api/src/services/surfaces/attach.ts": 1,
-  "packages/api/src/services/surfaces/frame-maps.ts": 2,
-  "packages/api/src/services/surfaces/surface-context.ts": 1,
-  "packages/api/src/services/tracks/convert-to-goal.ts": 1,
+  "packages/api/src/services/reversibility/safe-revert.ts": 1,
   "packages/database/src/conversions/engine.ts": 5,
   "packages/database/src/repositories/relation-repository.ts": 8,
   "packages/database/src/services/entity-merge-service.ts": 2,

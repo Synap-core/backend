@@ -8,10 +8,10 @@
  * entityFacets in packages/api access/registry.ts — keep the two in sync):
  * workspace-scoped facets are shared with the workspace's members (the caller
  * has already verified membership on the lens it passes here); pod-wide
- * (null-workspace) facets carry an OWNER floor, widened (decision B) to a pod
- * member in a SPACE THE FACET'S ROLE IS GRANTED TO (`podSharedFacetGrantWhere`)
- * — never to every pod member. A non-pod-member still sees only their own
- * (fail closed).
+ * (null-workspace) facets carry an OWNER floor, widened (decision B) to a
+ * person seated in a SPACE THE FACET'S ROLE IS GRANTED TO
+ * (`podSharedFacetGrantWhere`) — never to every pod member. A guest, or someone
+ * removed from the pod, still sees only their own (fail closed).
  * - lens `undefined` → all lenses, optionally bounded by allowedWorkspaceIds
  * - lens `null`      → base-only (facets with no workspace)
  * - lens `string`    → that workspace's facets + pod-wide (null-workspace) ones
@@ -31,7 +31,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { db } from "../client-pg.js";
 import { entityFacets } from "../schema/entity-facets.js";
 import { profiles, spaceAccess } from "../schema/profiles.js";
-import { podMemberWhere } from "./pod-membership.js";
+import { presentParticipantWhere } from "./pod-membership.js";
 import { memberWorkspaceIds, ownedWorkspaceIds } from "./user-visible-where.js";
 
 // ─── SHARED-ROLE VISIBILITY (founder decision B, 2026-09-27) ──────────────────
@@ -43,8 +43,10 @@ import { memberWorkspaceIds, ownedWorkspaceIds } from "./user-visible-where.js";
 // document) to the whole team pod.
 //
 // DECISION B: a pod-wide facet shares its row — and the pod-wide entity wearing
-// it, and that entity's document — ONLY with a pod member who belongs to (is a
-// member of, or owns) a SPACE THE ROLE IS GRANTED TO. "Granted to" is the role's
+// it, and that entity's document — ONLY with someone who belongs to (is a
+// member of, or owns) a SPACE THE ROLE IS GRANTED TO and was not removed from
+// the pod. The seat is enough: a `pod_members` row is not asked for, a person
+// invited to one space has none. "Granted to" is the role's
 // own workspace grants: a `space_access` row, or the role's owning
 // workspace (`profiles.workspace_id`). There is NO implicit all-spaces grant for
 // a `system` role — a system role shares only where it is explicitly granted
@@ -65,8 +67,8 @@ import { memberWorkspaceIds, ownedWorkspaceIds } from "./user-visible-where.js";
 //
 // SPACE-KEYED FORMS (founder "option 1", 2026-10-23). Each builder has a twin
 // keyed on a SET OF SPACES instead of a user: the user-keyed one IS the
-// space-keyed one over the user's member + owned spaces (plus the pod-member
-// gate), so the two cannot drift. A pod app granted spaces X reads through the
+// space-keyed one over the user's member + owned spaces (plus the "not removed
+// from the pod" gate), so the two cannot drift. A pod app granted spaces X reads through the
 // space-keyed forms (packages/api access/grant-read.ts): it sees what a member
 // of X sees, and its floor still runs as the person.
 
@@ -122,7 +124,7 @@ export function grantedRoleIdsFor(userId: string) {
 
 /**
  * Space-keyed form of {@link podSharedFacetGrantWhere}: this POD-WIDE facet's
- * role is granted to one of `spaces`. No pod-member gate (the user-keyed form
+ * role is granted to one of `spaces`. No presence gate (the user-keyed form
  * adds it; a key grant's reads run under the person's floor, which has it).
  */
 export function podSharedFacetForSpacesWhere(...spaces: SpaceIds[]): SQL {
@@ -134,7 +136,8 @@ export function podSharedFacetForSpacesWhere(...spaces: SpaceIds[]): SQL {
 
 /**
  * THE row predicate over `entity_facets`: this POD-WIDE facet is shared with
- * `userId` — a pod member in a space its role is granted to (decision B).
+ * `userId` — seated in (or owner of) a space its role is granted to, and not
+ * removed from the pod (decision B, `presentParticipantWhere`).
  * Does not include the owner floor (callers OR it with `eq(userId)`), nor the
  * soft-delete gate (a facet READ may show a detached row to its owner; the
  * entity/document SHARE subquery adds `deletedAt IS NULL`).
@@ -145,7 +148,7 @@ export function podSharedFacetGrantWhere(userId: string): SQL {
       memberWorkspaceIds(userId),
       ownedWorkspaceIds(userId)
     ),
-    podMemberWhere(userId)
+    presentParticipantWhere(userId)
   )!;
 }
 
@@ -183,8 +186,8 @@ export function podSharedEntityIdsFor(userId: string) {
 /**
  * JS form of the grant half of {@link podSharedFacetGrantWhere} for code that
  * holds already-loaded facet rows (`isFacetVisibleForLens`). Runs the SAME
- * builders, so the two cannot disagree. Empty when the caller is not a pod
- * member (the EXISTS is false) — fail closed. `database` is the caller's
+ * builders, so the two cannot disagree. Empty when the caller holds no
+ * seat or was removed from the pod — fail closed. `database` is the caller's
  * executor (the request's `db`), so the read runs where the caller's reads run.
  */
 export async function resolveViewerSharedRoleIds(
@@ -197,7 +200,7 @@ export async function resolveViewerSharedRoleIds(
     .where(
       and(
         inArray(profiles.id, grantedRoleIdsFor(userId)),
-        podMemberWhere(userId)
+        presentParticipantWhere(userId)
       )
     );
   return new Set(rows.map((r) => r.id));
@@ -310,7 +313,7 @@ export function facetVisibilityConditions(opts: {
   }
 
   // Owner floor on the pod-wide (null-workspace) rows, widened (decision B) to
-  // a pod member in a space the facet's role is granted to. The three branches:
+  // someone seated in a space the facet's role is granted to. The three branches:
   // workspace-scoped rows are already lensed above; pod-wide rows are admitted
   // for their owner, or via `podSharedFacetGrantWhere`. Keep in lockstep with the `entityFacets` VisibilityRule
   // (packages/api access/registry.ts) and `podSharedFacetWhere`

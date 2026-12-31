@@ -43,12 +43,14 @@ import {
   deriveMessageEnvelope,
   deriveEventScopeEntityId,
   resolveEventProjectIds,
+  loadRecordClauseMatches,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
 import {
   ruleActMode,
   readPlaybookRunMode,
 } from "@synap-core/types/automations";
 import { AccessContext, scopedDb } from "../../access/index.js";
+import { recordClauseWhere } from "../../utils/record-clause-where.js";
 
 /** The fact owed for each entity `capture.execute` creates. */
 export const CAPTURE_ENTITY_EVENT = "entity.create.completed";
@@ -59,6 +61,9 @@ export interface RuleCandidateRow {
   description: string | null;
   triggerConfig: unknown;
   flowDefinition: unknown;
+  /** Whose rule it is and where it lives: a `record` clause is read as them. */
+  createdBy: string;
+  workspaceId: string | null;
 }
 
 export interface ProposeRuleMatch {
@@ -99,6 +104,8 @@ export function selectProposeRuleMatches(input: {
   entityId?: string;
   profileSlug: string;
   projectIds: ReadonlySet<string> | null;
+  /** The rules whose `record` clause this entity meets (none when not read). */
+  recordMet?: ReadonlySet<string>;
 }): ProposeRuleMatches {
   const data = { source: "capture", profileSlug: input.profileSlug };
   const subjectId = input.entityId ?? "";
@@ -126,6 +133,7 @@ export function selectProposeRuleMatches(input: {
         config: (r.triggerConfig ?? {}) as AutomationTriggerConfig,
         messageEnvelope,
         scopeFacts,
+        recordMet: input.recordMet?.has(r.id) ?? false,
       })
     )
     .map((r) => {
@@ -157,6 +165,8 @@ export async function loadRuleCandidates(
       description: automations.description,
       triggerConfig: automations.triggerConfig,
       flowDefinition: automations.flowDefinition,
+      createdBy: automations.createdBy,
+      workspaceId: automations.workspaceId,
     })
     .from(automations)
     .where(
@@ -180,6 +190,8 @@ export async function matchProposeRulesForEntity(input: {
   rows: readonly RuleCandidateRow[];
   entityId?: string;
   profileSlug: string;
+  /** The space the capture lands in, where its event fires. */
+  workspaceId: string;
 }): Promise<ProposeRuleMatches> {
   const needsProjects = input.rows.some(
     (r) =>
@@ -196,5 +208,26 @@ export async function matchProposeRulesForEntity(input: {
           entityId: input.entityId,
         })
       : null;
-  return selectProposeRuleMatches({ ...input, projectIds });
+  const fires = { ...input, projectIds };
+  const candidates = selectProposeRuleMatches({
+    ...fires,
+    recordMet: new Set(input.rows.map((r) => r.id)),
+  }).matches;
+  const [recordMet] = await loadRecordClauseMatches({
+    events: [
+      {
+        eventType: CAPTURE_ENTITY_EVENT,
+        subjectId: input.entityId ?? "",
+        data,
+      },
+    ],
+    workspaceId: input.workspaceId,
+    automations: input.rows.filter((r) =>
+      candidates.some((m) => m.id === r.id)
+    ),
+    compile: recordClauseWhere,
+    // Not suggested; the live matcher turns the rule off and says why.
+    onRefused: () => {},
+  });
+  return selectProposeRuleMatches({ ...fires, recordMet });
 }

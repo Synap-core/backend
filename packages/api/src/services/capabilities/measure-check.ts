@@ -33,6 +33,7 @@ import {
   type CellBridgeReadOp,
   type EntityAggregateFn,
 } from "@synap-core/types/cell-bridge";
+import type { CalendarPeriod } from "@synap-core/types/time";
 import { humanizeToken, nounInSentence } from "@synap-core/types/vocabulary";
 import {
   ENTITY_LIST_MAX_FILTERS,
@@ -46,10 +47,13 @@ export const MEASURE_CHECK_VERB = "measure.check";
  * yields ONE number ({@link measureValue}):
  *   entities.list        — `total`: the things of that kind you can see;
  *   lifecycle.board      — with `column`, that status's count; else `live`;
- *   lifecycle.throughput — the things that reached done, summed over the period;
+ *   lifecycle.throughput — the things that reached done, summed over the period,
+ *                          or with `reduce: "min"` its lowest bucket ("every
+ *                          week reached N");
  *   attention.count      — `needsYou`: what waits on the person;
  *   entities.aggregate   — `value`: the sum, mean, least, most or latest of a
- *                          number field (`field`, `fn`) of the kind's records.
+ *                          number field (`field`, `fn`) of the kind's records,
+ *                          or with `fn: "count"` how many match (no field).
  */
 export const MEASURE_OPS = [
   "entities.list",
@@ -76,7 +80,39 @@ export const MEASURE_FILTER_OPS = [
   "entities.list",
   "entities.aggregate",
   "lifecycle.board",
+  "lifecycle.throughput",
 ] as const satisfies readonly MeasureOp[];
+
+/**
+ * A calendar period a check counts over: "this month", "this year". It
+ * starts at the first instant of the period in the goal OWNER's zone
+ * (`periodStartIn`, `users.timezone`), weeks on Monday, years on 1 January;
+ * a new period starts at 0. Not a number of days: `windowDays` is the rolling
+ * window, and a check names one or the other.
+ */
+export const MEASURE_PERIODS = [
+  "week",
+  "month",
+  "quarter",
+  "year",
+] as const satisfies readonly CalendarPeriod[];
+export type MeasurePeriod = (typeof MEASURE_PERIODS)[number];
+
+/** The ops a `period` narrows: those that read from a moment on (`notBefore`). */
+export const MEASURE_PERIOD_OPS = [
+  "entities.aggregate",
+  "lifecycle.board",
+] as const satisfies readonly MeasureOp[];
+
+/**
+ * What `lifecycle.throughput`'s buckets make: `sum` (the default) adds them;
+ * `min` is the lowest, so "at least N" means EVERY bucket reached N ("three
+ * times a week, four weeks in a row"). With a `reduce`, the bucket still
+ * running is left out unless `countCurrent` says otherwise: a week that has
+ * not ended has not missed its count yet.
+ */
+export const MEASURE_REDUCES = ["sum", "min"] as const;
+export type MeasureReduce = (typeof MEASURE_REDUCES)[number];
 
 /** The ops whose read needs a kind (`profileSlug`), as every host asks it. */
 const NEEDS_PROFILE: ReadonlySet<MeasureOp> = new Set<MeasureOp>([
@@ -105,6 +141,19 @@ export function filterValueParam(filter: unknown): string | null {
   const parsed = windowParam.safeParse((filter as { value?: unknown }).value);
   return parsed.success ? parsed.data.param : null;
 }
+
+/**
+ * The param a check's own `period` or `reduce` reads (`{ param: "per" }`):
+ * a goal template's choice, filled at the goal's start like `windowDays`.
+ * `null` for a value or anything else.
+ */
+export function measureKeyParam(value: unknown): string | null {
+  const parsed = windowParam.safeParse(value);
+  return parsed.success ? parsed.data.param : null;
+}
+
+/** The measure's own keys that may name a goal template's param. */
+export const MEASURE_PARAM_KEYS = ["period", "reduce"] as const;
 
 /**
  * The filters as a criterion STORES them: the list door's grammar and cap,
@@ -156,6 +205,15 @@ const measureShape = {
    * list's filters, ANDed under the reader's floor.
    */
   filters: EntityListFiltersSchema.optional(),
+  /**
+   * Count over this calendar period, in the goal owner's zone
+   * (`MEASURE_PERIOD_OPS`); never with `params.windowDays`.
+   */
+  period: z.enum(MEASURE_PERIODS).optional(),
+  /** `lifecycle.throughput`: what its buckets make (`MEASURE_REDUCES`). */
+  reduce: z.enum(MEASURE_REDUCES).optional(),
+  /** With a `reduce`: count the bucket still running too. */
+  countCurrent: z.boolean().optional(),
   /** The bar the measured number is compared with. */
   threshold: z.number(),
   /** How it is compared; default `gte` (at least). */
@@ -166,6 +224,9 @@ type MeasureSpecShape = {
   op: MeasureOp;
   params?: Record<string, unknown> | undefined;
   filters?: readonly unknown[] | undefined;
+  period?: unknown;
+  reduce?: unknown;
+  countCurrent?: boolean | undefined;
 };
 
 /** Why a value that names a param is refused outside a goal template. */
@@ -174,16 +235,24 @@ export const NAMES_A_PARAM =
 
 /**
  * Where a measure's arguments name a goal template's param: `windowDays:
- * { param }` and a filter's `value: { param }`. Paths from the arguments.
+ * { param }`, a filter's `value: { param }`, `period` and `reduce`. Paths
+ * from the arguments.
  */
 export function measureParamPaths(
   spec: unknown
 ): Array<Array<string | number>> {
   const m = spec as
-    { params?: { windowDays?: unknown }; filters?: unknown } | null | undefined;
+    | ({
+        params?: { windowDays?: unknown };
+        filters?: unknown;
+      } & Partial<Record<(typeof MEASURE_PARAM_KEYS)[number], unknown>>)
+    | null
+    | undefined;
   const out: Array<Array<string | number>> = [];
   if (windowParam.safeParse(m?.params?.windowDays).success)
     out.push(["params", "windowDays"]);
+  for (const key of MEASURE_PARAM_KEYS)
+    if (measureKeyParam(m?.[key]) !== null) out.push([key]);
   if (Array.isArray(m?.filters))
     m.filters.forEach((f, i) => {
       if (filterValueParam(f) !== null) out.push(["filters", i, "value"]);
@@ -237,6 +306,37 @@ function refineMeasure(
       });
     }
   }
+  if (m.period !== undefined) {
+    if (!(MEASURE_PERIOD_OPS as readonly string[]).includes(m.op))
+      ctx.addIssue({
+        code: "custom",
+        path: ["period"],
+        message: `"${m.op}" takes no period; ${MEASURE_PERIOD_OPS.join(", ")} do${m.op === "lifecycle.throughput" ? " (its buckets are its periods: params.bucket)" : ""}`,
+      });
+    if (m.params?.windowDays !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["period"],
+        message:
+          "A check counts over a calendar period or over its last windowDays, not both: keep one",
+      });
+  }
+  if (
+    (m.reduce !== undefined || m.countCurrent !== undefined) &&
+    m.op !== "lifecycle.throughput"
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: [m.reduce !== undefined ? "reduce" : "countCurrent"],
+      message: `"${m.op}" has no buckets: only lifecycle.throughput takes reduce and countCurrent`,
+    });
+  else if (m.countCurrent !== undefined && m.reduce === undefined)
+    ctx.addIssue({
+      code: "custom",
+      path: ["countCurrent"],
+      message:
+        "countCurrent goes with a reduce: without one, every bucket is added, the running one too",
+    });
   if (NEEDS_PROFILE.has(m.op) && typeof m.params?.profileSlug !== "string") {
     ctx.addIssue({
       code: "custom",
@@ -246,7 +346,8 @@ function refineMeasure(
   }
   if (m.op === "entities.aggregate") {
     // Without them it would read SOME number: refuse it at the write door.
-    if (typeof m.params?.field !== "string") {
+    // A count reads no number.
+    if (typeof m.params?.field !== "string" && m.params?.fn !== "count") {
       ctx.addIssue({
         code: "custom",
         path: ["params", "field"],
@@ -286,6 +387,8 @@ const writtenShape = z.strictObject({
     )
     .optional(),
   filters: writtenFilters.optional(),
+  period: z.union([z.enum(MEASURE_PERIODS), windowParam]).optional(),
+  reduce: z.union([z.enum(MEASURE_REDUCES), windowParam]).optional(),
 });
 
 /**
@@ -318,6 +421,11 @@ export interface MeasureDetail {
   threshold: number;
   comparator: MeasureComparator;
   op: MeasureOp;
+  /** The calendar period it counted over, and the day it began in the owner's zone. */
+  period?: MeasurePeriod;
+  periodStart?: string;
+  /** `lifecycle.throughput` with `reduce: "min"`: the lowest of its buckets. */
+  reduce?: "min";
   /** `entities.aggregate`: what it made of the field's numbers, and which field. */
   fn?: EntityAggregateFn;
   field?: string;
@@ -387,7 +495,9 @@ export function measureValue(
   answer: unknown,
   params: Readonly<Record<string, unknown>>,
   /** The labels of the fields it names; a slug in words where none is given. */
-  labels: MeasureLabels = {}
+  labels: MeasureLabels = {},
+  /** `lifecycle.throughput`: what its buckets make; default `sum`. */
+  reduce: MeasureReduce = "sum"
 ): { value: number } | { reason: string } {
   if (!isRecord(answer)) return { reason: `"${op}" answered nothing` };
   let value: number | null = null;
@@ -411,15 +521,15 @@ export function measureValue(
     case "lifecycle.throughput": {
       const buckets = Array.isArray(answer.buckets) ? answer.buckets : null;
       if (!buckets) break;
-      value = 0;
-      for (const b of buckets) {
-        const done = isRecord(b) ? num(b.done) : null;
-        if (done === null) {
-          value = null;
-          break;
-        }
-        value += done;
-      }
+      const dones = buckets.map((b) => (isRecord(b) ? num(b.done) : null));
+      if (dones.some((d) => d === null)) break;
+      const counts = dones as number[];
+      if (reduce === "min") {
+        // No ended bucket yet: no streak can be told, never a 0.
+        if (counts.length === 0)
+          return { reason: "No period has ended yet: nothing to count." };
+        value = Math.min(...counts);
+      } else value = counts.reduce((a, b) => a + b, 0);
       break;
     }
     case "attention.count":
@@ -433,13 +543,18 @@ export function measureValue(
       const field = words.field;
       // A record with no number is not a 0: the number cannot be told.
       if (skipped > 0) {
+        // A count with no field skips only the records with no date.
+        const missing =
+          params.fn === "count" && typeof params.field !== "string"
+            ? `no date in "${words.dateField ?? "date"}"`
+            : `no number in "${field}"${words.dateField ? ` (or no date in "${words.dateField}")` : ""}`;
         return {
-          reason: `${skipped} of the records it reads ${skipped === 1 ? "has" : "have"} no number in "${field}"${words.dateField ? ` (or no date in "${words.dateField}")` : ""}, so the ${words.fn} cannot be told.`,
+          reason: `${skipped} of the records it reads ${skipped === 1 ? "has" : "have"} ${missing}, so the ${words.fn} cannot be told.`,
         };
       }
       if (counted === 0) {
         // Nothing adds up to 0; nothing has no mean, least, most or latest.
-        if (params.fn === "sum") {
+        if (params.fn === "sum" || params.fn === "count") {
           value = 0;
           break;
         }
@@ -471,6 +586,7 @@ const AGGREGATE_NOUNS: Record<EntityAggregateFn, string> = {
   min: "lowest value",
   max: "highest value",
   latest: "latest value",
+  count: "number",
 };
 
 /** The labels of the fields an aggregate names, as the kind declares them. */
@@ -507,14 +623,19 @@ export function measureWords(
  */
 export function describeMeasure(d: MeasureDetail): string {
   const bar = `the bar is ${COMPARATOR_WORDS[d.comparator]} ${d.threshold}.`;
+  const over = d.period ? ` this ${d.period}` : "";
+  if (d.op === "entities.aggregate" && d.fn === "count" && !d.field)
+    return `It counted ${d.value} records${over}; ${bar}`;
   if (d.op === "entities.aggregate" && d.fn) {
     const words = measureWords(
       { field: d.field, fn: d.fn },
       { field: d.fieldLabel }
     );
-    return `The ${words.fn} of ${words.field} is ${d.value}; ${bar}`;
+    return `The ${words.fn} of ${words.field}${over} is ${d.value}; ${bar}`;
   }
-  return `${d.op} counted ${d.value}; ${bar}`;
+  if (d.reduce === "min")
+    return `${d.op} counted ${d.value} in its lowest period; ${bar}`;
+  return `${d.op} counted ${d.value}${over}; ${bar}`;
 }
 
 /** A check that was right and is not any more, in the goal's words. */

@@ -434,6 +434,7 @@ function readingName(t: T, r: Reading): string {
     case "search":
     case "console":
     case "vaultKey":
+    case "closedFiles":
     case "eventLog":
       return t(`reading.${r.kind}`);
     default:
@@ -550,6 +551,10 @@ function readingDetail(
     }
     case "vaultKey":
       return t("detail.vaultKey");
+    case "closedFiles": {
+      const files = num(d.files);
+      return files === null ? null : t("detail.closedFiles", { files });
+    }
     case "eventLog": {
       const rows = num(d.rows);
       const pct = num(d.usedPct);

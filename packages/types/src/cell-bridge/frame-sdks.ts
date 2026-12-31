@@ -20,6 +20,11 @@
  * Plain ES5 in strings; neither contains a closing script tag (a test pins it).
  */
 
+import {
+  CELL_BRIDGE_WRITE_WAIT_MS,
+  CELL_BRIDGE_WRITE_WAIT_OVER,
+} from "./write-ops.js";
+
 export const SYNAP_WIDGET_SDK = `
 (function() {
   var _onInit, _onUpdate, _lastInit;
@@ -213,6 +218,11 @@ export const SYNAP_VIEW_SDK: string = `
       var ms = options && options.timeoutMs;
       return typeof ms === 'number' && ms > 0 ? Math.min(ms, MAX_TIMEOUT_MS) : QUERY_TIMEOUT_MS;
     };
+    // An op that needs more than the usual wait (capture_text: the pod
+    // organises the words) has its time written here by the host, never by
+    // the cell. A wait that ran out never says "not saved": the pod may have.
+    var WRITE_WAITS = ${JSON.stringify(CELL_BRIDGE_WRITE_WAIT_MS)};
+    var WRITE_WAIT_OVER = ${JSON.stringify(CELL_BRIDGE_WRITE_WAIT_OVER)};
     var _onInitFn = null;
     var _onUpdateFn = null;
     // Last synap:init context, replayed to a LATE onInit registration. ViewFrame
@@ -354,8 +364,8 @@ export const SYNAP_VIEW_SDK: string = `
         return new Promise(function(resolve, reject) {
           var id = String(++_pendingId);
           var timer = setTimeout(function() {
-            if (_pending[id]) { delete _pending[id]; reject(new Error('SynapBridge: mutate timed out')); }
-          }, _waitFor(options));
+            if (_pending[id]) { delete _pending[id]; reject(new Error(WRITE_WAIT_OVER)); }
+          }, Object.prototype.hasOwnProperty.call(WRITE_WAITS, operation) ? WRITE_WAITS[operation] : _waitFor(options));
           _pending[id] = { resolve: resolve, reject: reject, timer: timer };
           post({ type: 'synap:mutate', id: id, operation: operation, payload: payload || {} });
         });

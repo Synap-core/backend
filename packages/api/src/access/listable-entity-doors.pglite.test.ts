@@ -47,6 +47,9 @@
  *    doors; both carry the rule today).
  *  - Typesense itself is not run: raw hits are hand-built here and only the
  *    database intersect (`withoutUnlistableEntityHits`) is real.
+ *  - the count of a view's rows a teammate sees (services/sharing/view-copy.ts)
+ *    carries the rule, but it counts among ids `views.execute` already listed
+ *    for the sharer, so no row here tells it with the rule from without.
  *  - Production Postgres plans (the rule is uncorrelated subqueries; sizes on
  *    a real pod are not measured here).
  */
@@ -781,7 +784,6 @@ const MARK_RE =
 
 /** Files that build an entity floor for something that is not a listing. */
 const WITHHELD_FILES: Record<string, string> = {
-  "access/entity-read-floor.ts": "defines the access floor (never filtered)",
   "access/grant-read.ts":
     "a pod-wide edge's two ends, by id, under the person's floor (podWideLinkWhere): which edges a grant reads, not a listing",
   "access/registry.ts": "the entities VisibilityRule: by-id + writes too",
@@ -967,11 +969,15 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/enqueue-entity-embeddings.ts":
     "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",
+  "utils/record-clause.ts":
+    "an event's own records, by id: whether a rule's filter matches them, for an owner who may read them; their rows go to nobody, not even the run",
   "utils/run-space.ts":
     "write target: may a run in no space change this one record, by id; its row goes to nobody, only a reason without its name",
   "workers/ai-workers.ts": "one entity, by id",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
+  "workers/closed-files-in-search.ts":
+    "finds which files to take out of search, by the mark a migration left on them: it shows no record to anybody, and what it counts is a number",
   "workers/document-passages.ts":
     "re-embeds the entities that own one document, by document id",
   "workers/entity-embedding.ts": "indexes one row, by id",

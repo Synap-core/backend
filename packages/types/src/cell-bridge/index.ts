@@ -186,6 +186,20 @@ export {
   type PaletteUnderstood,
 } from "./palette-search.js";
 export {
+  PALETTE_ROUTE_MAX_SUGGESTIONS,
+  PALETTE_ROUTE_SESSION_CAP,
+  PALETTE_ROUTE_TRACK_CAP,
+  PALETTE_ROUTE_BECAUSE,
+  PALETTE_ROUTE_KINDS,
+  paletteRouteAnswer,
+  type PaletteRouteAnswer,
+  type PaletteRouteBecause,
+  type PaletteRouteKind,
+  type PaletteRouteSessionSuggestion,
+  type PaletteRouteSuggestion,
+  type PaletteRouteTrackSuggestion,
+} from "./palette-route.js";
+export {
   POD_BRIDGE_CONTRACT,
   unmetRendererBundleRequirements,
 } from "./bundle-requirements.js";
@@ -312,6 +326,7 @@ export {
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
   isCellBridgePersonOnlyReadOp,
   SOURCE_LIVE_CURSOR_MAX_CHARS,
+  PALETTE_ROUTE_QUERY_MAX_CHARS,
   RECENT_OPENED_MAX,
   RECENT_OPENED_DEFAULT,
   RECENT_OPENED_KINDS,
@@ -382,6 +397,7 @@ export {
   mergeEngineMaps,
   parseMapSelection,
   RELATIONS_FROM_PAGE_MAX,
+  RELATIONS_MEMBERS_PAGE_MAX,
   relationsFromAnswer,
   type RelationsFromAnswer,
   type RelationsFromEdge,
@@ -522,6 +538,20 @@ export {
   type SessionOpenAsk,
   type SessionOpenAsksAnswer,
 } from "./session-open-asks.js";
+export {
+  DOCUMENT_THREADS_REPLIES_MAX,
+  documentThreadsAnswer,
+  documentThreadsAuthorIds,
+  type DocumentThread,
+  type DocumentThreadAnchor,
+  type DocumentThreadAsk,
+  type DocumentThreadAuthor,
+  type DocumentThreadReply,
+  type DocumentThreadsAnswer,
+  type DocumentThreadsListingRow,
+  type DocumentThreadsMessageRow,
+  type DocumentThreadsThreadRow,
+} from "./document-threads.js";
 export { BOARD_FRAME_READS } from "./board-reads.js";
 export {
   ROOM_SURFACE_CHANNEL_READS,
@@ -545,6 +575,7 @@ export {
   FRAME_TOKEN_PREFIX,
   buildCellFrameCsp,
   buildCellModuleFrameCsp,
+  buildPrintedPageCsp,
   cellFrameHeadBlock,
   frameTokensCss,
   frameUsesTokens,
@@ -800,6 +831,8 @@ export {
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_ONE_OF,
   CELL_BRIDGE_WRITE_OPS,
+  CELL_BRIDGE_WRITE_WAIT_MS,
+  CELL_BRIDGE_WRITE_WAIT_OVER,
   CELL_BRIDGE_WRITE_OP_NAMES,
   cellBridgeUnknownWrite,
   cellBridgeWriteRefusal,
@@ -819,8 +852,10 @@ export {
   type CellBridgeFieldValue,
   type CellBridgeFieldsOf,
   type CellBridgeJsonValue,
+  type CaptureTextAnswerData,
   type CellBridgeMutateResult,
   type CellBridgeWriteOp,
+  type KeepLinkAnswerData,
   type CellBridgeWritePayload,
 } from "./write-ops.js";
 export {
@@ -998,3 +1033,8 @@ export {
   type PageStartMemory,
   type PageStartNote,
 } from "./page-starts.js";
+export {
+  PAGE_PICTURE_NONE_REASONS,
+  type PagePictureAnswer,
+  type PagePictureNoneReason,
+} from "./page-picture.js";

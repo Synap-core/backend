@@ -207,9 +207,10 @@ describe("a pod-wide entity's push reaches each of its readers", () => {
     vi.unstubAllGlobals();
   });
   const bodies = () =>
-    fetchMock.mock.calls.map(
-      (c) => JSON.parse(c[1].body as string) as Record<string, unknown>
-    );
+    fetchMock.mock.calls
+      // The emits; the audience also asks who is listening.
+      .filter((c) => String(c[0]).endsWith("/bridge/emit"))
+      .map((c) => JSON.parse(c[1].body as string) as Record<string, unknown>);
   /** Who received it; every POST checked against the realtime server's check. */
   const recipients = (socketEvent: string) => {
     const sent = bodies();

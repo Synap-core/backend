@@ -82,6 +82,7 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 // Registers the grant read provider the database floors call (as the API does
 // at load) — otherwise a scoped grant reads deny-all, not narrowed.
 import "../../../access/grant-read.js";
@@ -89,7 +90,6 @@ import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { registerEntitiesRoutes } from "./entities.js";
 import { registerRelationsRoutes } from "./relations.js";
 import type { HubHono, HubVariables } from "./_shared.js";
-import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const OWNER = randomUUID(); // the person who connected the app
 const AGENT = randomUUID(); // the app's own agent (the key principal)

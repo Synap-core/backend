@@ -91,6 +91,7 @@ import { CannotDecideText, cannotDecide } from "../../request/cannot-decide";
 import {
   batchApproveReceipt,
   batchFailureReceipt,
+  unmailedIn,
 } from "../../receipt/decision-receipt";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import { RequestRowLines } from "../../request/request-row-lines";
@@ -1427,7 +1428,9 @@ function ApproveAllButton({
         batchApproveReceipt({
           approved: outcome.approved,
           failed: outcome.failures.length,
+          notNeeded: outcome.notNeeded,
           needsInput,
+          unmailed: unmailedIn(results),
         })
       );
     }

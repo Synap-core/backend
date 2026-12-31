@@ -31,6 +31,7 @@ export {
 } from "./services/library/light-read-queue.js";
 // The Library keep-alive pass (daily): the app registers it in its @synap/jobs slot.
 export { runLibraryKeepAlive } from "./services/library/keep-alive.js";
+export { purgeDeletedDocuments } from "./services/document-delete/purge-deleted-documents.js";
 export { expireLibraryRelayFiles } from "./services/libraries/add.js";
 // The morning brief pass (every 15 min): the app registers it in its @synap/jobs slot.
 export { runMorningBriefs } from "./services/morning-brief/morning-brief.js";
@@ -708,6 +709,14 @@ export {
   coverEventEndWaits,
   eventEndWaitEffect,
 } from "./services/event-end/run-event-end.js";
+// "...and the record matches": the list door's compiler, for the matcher.
+export { recordClauseWhere } from "./utils/record-clause-where.js";
+export { askAboutFactWaitEffect } from "./services/dev-loop/ask-after-wait.js";
+export { coverPendingAsks } from "./services/dev-loop/cover-pending-asks.js";
+export {
+  coverDateReachedWaits,
+  dateReachedWaitEffect,
+} from "./services/date-reached/run-date-reached.js";
 // The external-agent status poll (services/agent-dispatch) — apps/api fills
 // the @synap/jobs `registerExternalAgentPoller` slot with it at boot.
 export { pollExternalAgentRuns } from "./services/agent-dispatch/poll-external-agents.js";

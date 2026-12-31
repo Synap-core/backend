@@ -467,6 +467,38 @@ export interface CapabilityActionChanges {
 }
 
 /** One change of a space update the person takes or leaves (a tick box). */
+/**
+ * A new requirement on a step of a kind, and how many records standing in that
+ * step it makes wait once the update is applied, counted by the pod's own
+ * waiting-on derivation. A count that could not be made says `unread`, never 0.
+ */
+export interface UpdateRequirementWait {
+  /** The kind, by the template's name for it. */
+  kind: string;
+  /** The step, by its label. */
+  state: string;
+  /** What the step now requires, by its label. */
+  requirement: string;
+  /** How many of the reader's records in that step lack it. */
+  waiting?: number;
+  /** More stand in the step than were counted: `waiting` is a floor. */
+  atLeast?: true;
+  /** Why they could not be counted. */
+  unread?: string;
+}
+
+/**
+ * A field whose name the template changed. `follows`: the update renames it
+ * (it still had a name the template gave before); `kept`: the person's own
+ * name stays.
+ */
+export interface UpdateFieldLabel {
+  kind: string;
+  from: string;
+  to: string;
+  outcome: "follows" | "kept";
+}
+
 export interface PackageUpdateItemChoice {
   /** Sent back in `acceptItems` when ticked. */
   id: string;
@@ -537,6 +569,13 @@ export interface PackageUpdatePlan {
      * to take: written only when its id is sent in `acceptItems`.
      */
     choices?: PackageUpdateItemChoice[];
+    /**
+     * Records a new step requirement makes wait (also among `changes`, in
+     * words). Absent: none, or a pod that does not read them yet.
+     */
+    waits?: UpdateRequirementWait[];
+    /** Field names the template changed (also among `changes`, in words). */
+    labels?: UpdateFieldLabel[];
   }>;
   /**
    * Capability only: its skills the new version lets more people or agents use,

@@ -62,6 +62,8 @@ import { loadGraph } from "./affected.mjs";
 import { isTripwire } from "../tripwire-discovery.mjs";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
+/** This checkout's graph, built once: three tests read it and none changes it. */
+const CHECKOUT = loadGraph(REPO, isTripwire);
 const FIX = join(REPO, "scripts/ci/__fixtures__/red-main-40797830929");
 const FULL_SUITE_LOG = readFileSync(join(FIX, "full-suite.txt"), "utf8");
 const RELEASE_GATE_LOG = readFileSync(join(FIX, "release-gate.txt"), "utf8");
@@ -256,7 +258,7 @@ describe("attribute: cheapest correct method first", () => {
   });
 
   it("the real 29 Oct range: the lint red is #467's own file but other PRs reach it (medium); everything goes to ONE bisect", () => {
-    const g = loadGraph(REPO, isTripwire);
+    const g = CHECKOUT;
     const candidates = REAL.prs.map((p: any) => ({
       sha: p.mergeSha,
       pr: p.number,
@@ -2375,7 +2377,7 @@ describe("replay: 30 days of recorded red main, 0 reverts of a PR the fix did no
   });
 
   it("after: reverts only #629 and #689, the PRs their fixes named; every other red is uncertain, for the reason it really had", async () => {
-    const deps = { ...loadGraph(REPO, isTripwire), isTripwire };
+    const deps = { ...CHECKOUT, isTripwire };
     const reverted: number[] = [];
     for (const ep of eps) {
       const key = ep.redSha.slice(0, 8);
@@ -2394,7 +2396,7 @@ describe("replay: 30 days of recorded red main, 0 reverts of a PR the fix did no
 
   it("30 Nov (#1466 + #1460, run 46477080092 at 2c109408f): #1466 is named as a suspect with the failing step, and not reverted", async () => {
     const ep = eps.find((e: any) => e.runId === 46477080092);
-    const v = await replay(ep, { ...loadGraph(REPO, isTripwire), isTripwire });
+    const v = await replay(ep, { ...CHECKOUT, isTripwire });
     expect(v.revertable).toBe(false);
     expect(v.culprits.map((c: any) => c.pr)).toEqual([1466]);
     expect(v.culprits[0].files[0].check).toBe("Full suite");

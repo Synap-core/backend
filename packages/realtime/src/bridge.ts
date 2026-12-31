@@ -93,6 +93,45 @@ export function routeHttpRequest(
 }
 
 /**
+ * The users a push to `user:<id>` on this namespace can reach: a socket in the
+ * room now, or a disconnected session connection state recovery may still
+ * restore (the adapter replays what it missed, so it counts as listening).
+ * Read from this process's in-memory adapter: a shared adapter would need the
+ * other instances' rooms too.
+ */
+export function listeningUserIds(adapter: {
+  rooms: Map<string, unknown>;
+  sessions?: Map<string, { rooms: string[] }>;
+}): string[] {
+  const rooms = [...adapter.rooms.keys()];
+  for (const session of adapter.sessions?.values() ?? [])
+    rooms.push(...session.rooms);
+  return [
+    ...new Set(
+      rooms.filter((r) => r.startsWith("user:")).map((r) => r.slice(5))
+    ),
+  ];
+}
+
+/**
+ * Whether a desktop app of this person is connected now. A dropped socket does
+ * not count (unlike `listeningUserIds`): it may never come back, and this
+ * answer tells an agent that a screen is there.
+ */
+export function hasDesktopScreen(
+  namespace: {
+    adapter: { rooms: Map<string, Set<string>> };
+    sockets: Map<string, { data: { desktop?: boolean } }>;
+  },
+  userId: string
+): boolean {
+  const ids = namespace.adapter.rooms.get(`user:${userId}`) ?? [];
+  return [...ids].some(
+    (id) => namespace.sockets.get(id)?.data.desktop === true
+  );
+}
+
+/**
  * Setup Socket.IO bridge HTTP endpoint
  */
 export function setupBridge(
@@ -174,6 +213,31 @@ async function handleBridgeRequest(
         uptimeSeconds,
       })
     );
+    return;
+  }
+
+  // Who a `user:<id>` push would reach: the API asks only those the read rule.
+  if (url === "/bridge/listeners" && req.method === "GET") {
+    if (!bridgeSecretOk(req, res)) return;
+    const userIds = listeningUserIds(io.of("/presence").adapter as never);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ userIds }));
+    return;
+  }
+
+  if (url.startsWith("/bridge/screens?") && req.method === "GET") {
+    if (!bridgeSecretOk(req, res)) return;
+    const userId = new URLSearchParams(url.slice(url.indexOf("?"))).get(
+      "userId"
+    );
+    if (!userId) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "userId is required" }));
+      return;
+    }
+    const screen = hasDesktopScreen(io.of("/presence") as never, userId);
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ screen }));
     return;
   }
 

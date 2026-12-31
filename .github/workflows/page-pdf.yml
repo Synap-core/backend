@@ -1,0 +1,63 @@
+name: Page PDF
+
+# Prints a made page and slides with the REAL browser a pod prints them with:
+# the `page-render` image, at the digest deploy/docker-compose.yml pins. Until
+# 29 Dec 2026 every made page's PDF came out with no design while every other
+# test was green, because none used the real engine.
+#
+# Only when what prints, or the image, changes. Not a required check.
+
+on:
+  pull_request:
+    paths:
+      - "packages/markdown-core/src/made-page/**"
+      - "deploy/docker-compose.yml"
+      - ".github/workflows/page-pdf.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: page-pdf-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  print:
+    name: Print with the real browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".node-version"
+      - name: Start the browser, as the pod runs it
+        run: |
+          IMAGE=$(sed -n '/^  page-render:$/,/^  [a-z]/s/^    image: //p' deploy/docker-compose.yml | head -1)
+          case "$IMAGE" in *@sha256:*) ;; *) echo "::error::no pinned page-render image in the Compose file"; exit 1 ;; esac
+          # The host's network, so the test can prove what a page does not reach.
+          docker run -d --name page-render --network host --memory 400m \
+            -e MAX_CONCURRENT_SESSIONS=1 -e MAX_QUEUE_LENGTH=5 -e CONNECTION_TIMEOUT=15000 \
+            -e 'DEFAULT_LAUNCH_ARGS=["--disable-dev-shm-usage","--disable-gpu"]' "$IMAGE"
+          sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+          pnpm install --frozen-lockfile --ignore-scripts --filter @synap-core/markdown-core
+          curl -fsS --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:3000/pressure
+      - name: Print, and read what came out
+        env:
+          PAGE_PRINT_TEST_URL: http://127.0.0.1:3000
+          PAGE_PRINT_TEST_OUT: ${{ runner.temp }}/pdf
+        run: pnpm --filter @synap-core/markdown-core exec vitest run src/made-page/print.engine.test.ts
+      - name: Pictures of the PDFs
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$RUNNER_TEMP/pdf"
+          for f in *.pdf; do pdffonts "$f"; pdftoppm -r 60 -l 2 -png "$f" "${f%.pdf}"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: page-pdf
+          path: ${{ runner.temp }}/pdf
+          retention-days: 7

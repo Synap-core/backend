@@ -10,6 +10,7 @@
 import type { ReactNode } from "react";
 import { Button, CardBody } from "@heroui/react";
 import { RotateCw } from "lucide-react";
+import { useDesktopWindow } from "../_lib/desktop-window";
 import { ReceiverShell, type ReceiverWidth } from "../_lib/receiver-shell";
 import { PageSkeleton } from "../(admin)/components/page-header";
 import { ObjectPage, type ObjectPageProps } from "../_lib/object/object-page";
@@ -33,7 +34,7 @@ export function OpenCard({
   width?: ReceiverWidth;
 }) {
   return (
-    <ReceiverShell width={width}>
+    <ReceiverShell width={width} cardOnly={useDesktopWindow()}>
       <CardBody className="px-5 py-6 sm:px-7 sm:py-7">{children}</CardBody>
     </ReceiverShell>
   );
@@ -57,6 +58,7 @@ export function OpenObject({
   width,
   reader,
   modes,
+  nounDoor,
   shareDocumentId,
   shareMadePage,
   shareSubject,
@@ -67,6 +69,8 @@ export function OpenObject({
   reader?: ReaderLayout | null;
   /** The reader bar's modes (a document's Read · Source); reader only. */
   modes?: ReaderModes | null;
+  /** What takes the kind noun's place in the bar (`OpenReader`); reader only. */
+  nounDoor?: ReactNode;
   /** The document Share's Download section copies; reader only. */
   shareDocumentId?: string | null;
   /** That document is a page made from another one; reader only. */
@@ -84,6 +88,7 @@ export function OpenObject({
         facts={props.facts}
         advanced={props.advanced}
         modes={modes}
+        nounDoor={nounDoor}
         shareDocumentId={shareDocumentId}
         shareMadePage={shareMadePage}
         shareSubject={shareSubject}
@@ -209,6 +214,7 @@ export function openPath(kind: string, id: string): string {
  * with only the window controls (`PageReader`): full screen.
  */
 export const OPEN_FRAME: ObjectFrame = {
+  full: "window",
   loading: (label) => <OpenLoading label={label} />,
   failure: ({ kind, id, failure }) => (
     <OpenFailure kind={kind} id={id} failure={failure} />

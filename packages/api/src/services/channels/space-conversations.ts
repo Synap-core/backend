@@ -23,7 +23,8 @@
  *     (a role in THIS space, stamped there or pod-wide and granted to it,
  *     and the caller a member of it), and the
  *     listing rule (`listableEntityWhere`: no probe or demo row);
- *   - their channels: `channelVisibilityWhere` (a channel follows its person);
+ *   - their channels: `channelVisibilityWhere` (the caller's own conversations
+ *     with them: one is private to whoever has it);
  *   - their sends: `proposalUserFloor` (floor + `proposal` grant): a key that
  *     cannot read proposals sees no drafts, never someone else's;
  *   - their company, and the lead company that lists them: the same
@@ -48,6 +49,7 @@ import {
   drizzleSql,
   listableEntityWhere,
   UNDECIDED_PROPOSAL_STATUSES,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   channelMembers,
@@ -240,6 +242,7 @@ export async function listSpaceConversations(
     .where(
       and(
         eq(relations.type, "works_at"),
+        liveRelationWhere(),
         inArray(
           relations.targetEntityId,
           database
@@ -494,6 +497,7 @@ export async function listSpaceConversations(
       .where(
         and(
           eq(relations.type, "works_at"),
+          liveRelationWhere(),
           inArray(relations.sourceEntityId, pageIds),
           isNull(entities.deletedAt),
           entityReadVisibleWhere(userId)
@@ -511,6 +515,7 @@ export async function listSpaceConversations(
       .where(
         and(
           eq(relations.type, "works_at"),
+          liveRelationWhere(),
           inArray(relations.sourceEntityId, pageIds),
           leadCompanyWhere
         )

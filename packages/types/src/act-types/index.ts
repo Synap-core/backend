@@ -158,10 +158,13 @@ export const ACT_TYPE_BY_DOOR = {
   "focus_session/create": "create_edit",
   "focus_session/grant_capability": "create_edit",
   "focus_session/update": "create_edit",
+  "knowledgeKey/archive": "tidy", // the row stays
   "knowledgeKey/create": "create_edit",
+  "knowledgeKey/update": "create_edit",
   "library/organize": "tidy",
   "link/create": "tidy",
   "link/delete": "delete", // a hard delete
+  "connection/delete_account": "delete", // revoked at the provider
   "messaging/delete_account": "delete", // removed at the provider
   "messaging/import_history": "create_edit", // brings chats INTO the pod
   "personality/archive": "tidy", // the row stays
@@ -196,6 +199,7 @@ export const ACT_TYPE_BY_DOOR = {
   "relation_def/create": "create_edit",
   "rule/create": "create_edit",
   "rule/update": "create_edit",
+  "secret/delete": "delete", // a vault secret removed
   "share/create": "publish", // a share reaches people outside the pod
   "role/create": "create_edit",
   "role/delete": "delete",

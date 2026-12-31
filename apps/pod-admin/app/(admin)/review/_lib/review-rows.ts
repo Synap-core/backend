@@ -36,6 +36,7 @@
  * Words come from the vocabulary door; nothing here names a kind by hand.
  */
 
+import type { InvitationAnswer } from "../../../_lib/receipt/decision-receipt";
 import { proposalSubjectKind } from "@synap-core/types/proposals/readings";
 import {
   lensRowOfNeedsYou,
@@ -1121,7 +1122,15 @@ export interface BatchItemResult {
   proposalId: string;
   success: boolean;
   error?: string;
+  /** Nothing was applied: the request was no longer needed. */
+  effect?: { applied: string };
+  /** A share's new invitation: did its email go (`unmailedIn`). */
+  invitation?: InvitationAnswer;
 }
+
+/** The request ended with nothing applied: it was no longer needed. */
+export const endedNotNeeded = (r: BatchItemResult): boolean =>
+  r.success && r.effect?.applied === "none";
 
 /**
  * A batch reject's count, per ROW like `summarizeBatch`: a row is rejected
@@ -1142,27 +1151,36 @@ export function rejectedRows(
  * A batch approve's outcome, per ROW: a row is approved when every member
  * landed; a failed member names its row's title and the pod's own reason. A
  * member the answer does not mention did not land: it is never counted as
- * approved.
+ * approved. A row whose every member ended as no longer needed is counted
+ * apart: nothing was approved and nothing failed.
  */
 export function summarizeBatch(
   rows: ReadonlyArray<Pick<ReviewRow, "title" | "batchIds">>,
   results: readonly BatchItemResult[]
-): { approved: number; failures: Array<{ title: string; error: string }> } {
+): {
+  approved: number;
+  notNeeded: number;
+  failures: Array<{ title: string; error: string }>;
+} {
   const byId = new Map(results.map((r) => [r.proposalId, r]));
   let approved = 0;
+  let notNeeded = 0;
   const failures: Array<{ title: string; error: string }> = [];
   for (const row of rows) {
-    const failed = (row.batchIds ?? [])
-      .map((id) => byId.get(id) ?? { proposalId: id, success: false })
-      .find((r) => !r.success);
+    const members: BatchItemResult[] = (row.batchIds ?? []).map(
+      (id) => byId.get(id) ?? { proposalId: id, success: false }
+    );
+    const failed = members.find((r) => !r.success);
     if (failed) {
       failures.push({
         title: row.title,
         error: readableError(failed.error) ?? "It could not be approved.",
       });
+    } else if (members.length > 0 && members.every(endedNotNeeded)) {
+      notNeeded += 1;
     } else approved += 1;
   }
-  return { approved, failures };
+  return { approved, notNeeded, failures };
 }
 
 /**

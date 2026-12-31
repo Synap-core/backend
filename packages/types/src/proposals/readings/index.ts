@@ -37,6 +37,10 @@ import {
   credentialUpdateView,
   type CredentialUpdateView,
 } from "./credential-update.js";
+import {
+  knowledgeKeyRequestView,
+  type KnowledgeKeyRequestView,
+} from "./knowledge-key.js";
 import { PROPOSAL_READINGS, readingKeyOf } from "./registry.js";
 
 export {
@@ -80,6 +84,12 @@ export {
   credentialUpdateView,
   type CredentialUpdateView,
 } from "./credential-update.js";
+export {
+  KNOWLEDGE_KEY_EXCERPT_CHARS,
+  knowledgeKeyRequestView,
+  type KnowledgeKeyExcerpt,
+  type KnowledgeKeyRequestView,
+} from "./knowledge-key.js";
 export { releaseRequestView, type ReleaseRequestView } from "./release.js";
 export {
   personalityRequestView,
@@ -213,10 +223,11 @@ export type ProposalReadingBody =
   | { kind: "duty"; duty: DutyRequestView }
   | { kind: "outbound"; flow: OutboundFlow }
   | { kind: "release"; release: ReleaseRequestView }
-  /** Many records removed at once: how many, and by kind, most first. */
+  /** What goes: how many, and by kind, most first. */
   | { kind: "removal"; total: number; kinds: DeletePackKindCount[] }
   | { kind: "personality"; personality: PersonalityRequestView }
   | { kind: "credentialUpdate"; credential: CredentialUpdateView }
+  | { kind: "knowledgeKey"; knowledgeKey: KnowledgeKeyRequestView }
   | { kind: "generic" };
 
 export interface ProposalReading {
@@ -262,6 +273,12 @@ function sessionNameOf(raw: unknown): SessionName | null {
   return k && l ? { key: k, label: l } : null;
 }
 
+/** The removals of ONE thing, and its kind. */
+const ONE_REMOVED: Readonly<Record<string, string>> = {
+  "secret/delete": "secret",
+  "connection/delete_account": "connection",
+};
+
 function bodyOf(
   row: ProposalReadingRow,
   payload: unknown
@@ -293,6 +310,14 @@ function bodyOf(
       return flow ? { kind: "outbound", flow } : { kind: "generic" };
     }
     case "removal": {
+      // One thing: the request names it (its title), nothing to count.
+      const one = ONE_REMOVED[readingKeyOf(row)];
+      if (one)
+        return {
+          kind: "removal",
+          total: 1,
+          kinds: [{ kind: one, count: 1 }],
+        };
       const pack = readDeletePack(payload) ?? readDeletePack(row.data);
       return pack
         ? { kind: "removal", total: pack.total, kinds: pack.kinds }
@@ -312,6 +337,12 @@ function bodyOf(
       const credential = credentialUpdateView(payload);
       return credential
         ? { kind: "credentialUpdate", credential }
+        : { kind: "generic" };
+    }
+    case "knowledgeKey": {
+      const knowledgeKey = knowledgeKeyRequestView(payload, row.proposalType);
+      return knowledgeKey
+        ? { kind: "knowledgeKey", knowledgeKey }
         : { kind: "generic" };
     }
     default:

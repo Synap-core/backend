@@ -17,7 +17,7 @@
  *   GP  — a guest role on P who is ALSO a participant (pod_members) — keeps the
  *         full participant floor;
  *   PV_ — a project-only VIEWER on P (the federated scopeKind:"project" shape),
- *         no participation: NOT a guest, access unchanged;
+ *         no participation: NOT a guest, and not a member of the pod;
  *   X   — an UNKNOWN principal: no row anywhere, not even `users`.
  *
  * What this CANNOT see: production Postgres (tables are generated from the
@@ -331,10 +331,10 @@ describe("T2 — the guest floor is gated on participation, not removed", () => 
     expect(await seen(GP, entities)).toEqual(new Set([E, F, S]));
   });
 
-  it("a project-only VIEWER (not a guest) keeps today's access", async () => {
-    // B (belongs_to_project) + E (visible_to) through its anchor, and the
-    // pod-visible workspace's F exactly as before the guest floor.
-    expect(await seen(PV_, entities)).toEqual(new Set([B, E, F]));
+  it("a project-only VIEWER reads its project, not a space open to the pod", async () => {
+    // B (belongs_to_project) + E (visible_to) through its anchor; F is kept in
+    // a space open to the pod, whose member they are not.
+    expect(await seen(PV_, entities)).toEqual(new Set([B, E]));
   });
 
   it("audience() evaluates the same predicates", async () => {
@@ -352,7 +352,9 @@ describe("a person with no seat is not a pod reader", () => {
   const SEATLESS = randomUUID(); // a person: an account and nothing else
   const FORMER = randomUUID(); // a person: a guest of P whose seat is removed
   const VIEWER = randomUUID(); // a person: a viewer of P
-  const AGENT = randomUUID(); // an agent: holds no seat by design
+  const AGENT = randomUUID(); // an agent of M: holds no seat by design
+  const VIEWERS_AGENT = randomUUID(); // an agent of VIEWER
+  const NOBODYS_AGENT = randomUUID(); // an agent nobody owns: no person at all
   const OPEN_DOC = randomUUID(); // a document in the pod-visible space
 
   const audience = (u: string) =>
@@ -367,15 +369,18 @@ describe("a person with no seat is not a pod reader", () => {
 
   beforeAll(async () => {
     // `user_type` is set: the generated DDL has no defaults (real: 'human').
-    for (const [id, type] of [
-      [SEATLESS, "human"],
-      [FORMER, "human"],
-      [VIEWER, "human"],
-      [AGENT, "agent"],
+    // An agent reads as the person it works for (`created_by_user_id`).
+    for (const [id, type, person] of [
+      [SEATLESS, "human", null],
+      [FORMER, "human", null],
+      [VIEWER, "human", null],
+      [AGENT, "agent", M],
+      [VIEWERS_AGENT, "agent", VIEWER],
+      [NOBODYS_AGENT, "agent", null],
     ]) {
       await q(
-        `insert into users (id, email, user_type) values ($1, $1::text || '@example.test', $2)`,
-        [id, type]
+        `insert into users (id, email, user_type, created_by_user_id) values ($1, $1::text || '@example.test', $2, $3)`,
+        [id, type, person]
       );
     }
     await q(
@@ -409,8 +414,37 @@ describe("a person with no seat is not a pod reader", () => {
   it("a project viewer, an agent and a participant read as before", async () => {
     for (const u of [VIEWER, AGENT, M]) {
       expect(await audience(u)).toBe("member");
+    }
+    for (const u of [AGENT, M]) {
       expect(await readsPodLevel(u)).toEqual(EVERYTHING);
     }
+    // A space open to the pod is its members' (our rule): a project viewer is
+    // no member of the pod, so F and OPEN_DOC, kept in that space, are not
+    // theirs. The pod's rows kept in no space read as before.
+    expect(await readsPodLevel(VIEWER)).toEqual({
+      ...EVERYTHING,
+      entity: false,
+      document: "NOT_FOUND",
+    });
+  });
+
+  it("an agent nobody owns reads the pod's rows kept in no space, and no space open to the pod", async () => {
+    // Main's rule alone makes it a pod reader ("or is not a human"), so it read
+    // open spaces too. Ours: a space open to the pod is its members', and an
+    // agent is a member only through its person; with none, it reads none.
+    expect(await audience(NOBODYS_AGENT)).toBe("member");
+    expect(await readsPodLevel(NOBODYS_AGENT)).toEqual({
+      entity: false,
+      global: true,
+      document: "NOT_FOUND",
+    });
+  });
+
+  it("an agent reads what its person reads, also when its person is no member of the pod", async () => {
+    expect(await readsPodLevel(AGENT)).toEqual(await readsPodLevel(M));
+    expect(await readsPodLevel(VIEWERS_AGENT)).toEqual(
+      await readsPodLevel(VIEWER)
+    );
   });
 });
 

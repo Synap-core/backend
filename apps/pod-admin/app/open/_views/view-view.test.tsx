@@ -30,7 +30,7 @@ const { renderers, answered } = vi.hoisted(() => ({
 }));
 vi.mock("../../../lib/trpc", async () => ({
   trpc: {
-    // Share's person section (`shares.listShares` / `shares.share`): never opened here.
+    // Share's person section (`shares.viewPerson`): never opened here.
     shares: (
       await import("../../_lib/object/share/__tests__/shares-trpc-double")
     ).sharesTrpcDouble(),
@@ -51,7 +51,11 @@ vi.mock("../../../lib/trpc", async () => ({
       // The header's renderer switch: the cells' names.
       listMeta: answered(() => []),
     },
-    workspaces: { list: answered(() => []) },
+    workspaces: {
+      list: answered(() => []),
+      // Share with a person's act (not under test here).
+      addMember: { useMutation: () => ({ mutateAsync: async () => ({}) }) },
+    },
     profiles: { getEffectiveRenderers: answered(() => undefined) },
     views: {
       get: {

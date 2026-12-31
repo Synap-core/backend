@@ -7,6 +7,7 @@ import {
   decisionFailure,
   decisionReceipt,
   readApproveAnswer,
+  unmailedIn,
   readRejectAnswer,
   undoFailureReceipt,
   undoReceipt,
@@ -42,6 +43,58 @@ describe("readApproveAnswer: what the pod answered an approve", () => {
     expect(readApproveAnswer({ success: true, alreadyApproved: true })).toEqual(
       { state: "no_effect", verb: "approve", already: true }
     );
+  });
+
+  it.each([
+    ["no_mailer", /email can’t be sent from here/],
+    ["no_answer", /may still arrive/],
+    ["not_sent", /didn’t go/],
+  ] as const)(
+    "an approved share whose invitation email is %s says so",
+    (emailIssue, words) => {
+      const read = (emailSent: boolean) =>
+        readApproveAnswer({
+          success: true,
+          effect: { applied: "verified" },
+          invitation: { emailSent, emailIssue: emailSent ? null : emailIssue },
+        });
+      expect(read(false)).toEqual({
+        state: "unmailed",
+        verb: "approve",
+        issue: emailIssue,
+      });
+      const r = decisionReceipt(read(false));
+      expect(r).toMatchObject({ title: "Request approved", tone: "default" });
+      expect(r.description).toMatch(words);
+      expect(read(true).state).toBe("applied");
+    }
+  );
+
+  it("names the way to a link that exists for what was shared, and none it doesn't know", () => {
+    const said = (on?: "page" | "project") =>
+      decisionReceipt(
+        readApproveAnswer({
+          success: true,
+          invitation: { on, emailSent: false, emailIssue: "not_sent" },
+        })
+      ).description;
+    expect(said("page")).toMatch(/stop sharing the page with them/);
+    // A project share has no stop in the panel (`person-section.tsx`).
+    expect(said("project")).toMatch(/no link to copy/);
+    expect(said("project")).not.toMatch(/stop sharing/);
+    expect(said()).not.toMatch(/link/);
+  });
+
+  it("a batch says how many invitations may not have been emailed", () => {
+    const unmailed = unmailedIn([
+      { invitation: { emailSent: false, emailIssue: "not_sent" } },
+      { invitation: { emailSent: true, emailIssue: null } },
+      {},
+    ]);
+    expect(unmailed).toBe(1);
+    expect(
+      batchApproveReceipt({ approved: 3, failed: 0, unmailed }).description
+    ).toBe("1 invitation may not have been emailed.");
   });
 
   it("a partial application is not 'Request approved'", () => {
@@ -153,6 +206,27 @@ describe("decisionReceipt: each outcome, its words", () => {
     expect(r).toMatchObject({ title: "Request rejected", undo: true });
   });
 
+  it("every part left out is said, never 'nothing changed'", () => {
+    const answer = {
+      success: true,
+      effect: { applied: "none" },
+      refusals: ["one", "two"].map((n) => `Record ${n} ${"x ".repeat(90)}`),
+    };
+    const all = decisionReceipt(readApproveAnswer(answer), {
+      revertable: true,
+    });
+    expect(all).toMatchObject({
+      title: "Approved, but none of it went through",
+      description: "2 parts weren’t applied.",
+      undo: false,
+    });
+    expect(
+      decisionReceipt(
+        readApproveAnswer({ ...answer, refusals: ["It changed since."] })
+      ).description
+    ).toBe("It changed since.");
+  });
+
   it("nothing changed is said, never 'approved', and has no Undo", () => {
     const none = decisionReceipt(
       readApproveAnswer({ success: true, effect: { applied: "none" } }),
@@ -168,6 +242,25 @@ describe("decisionReceipt: each outcome, its words", () => {
     );
     expect(already.title).toBe("Already approved: nothing changed");
     expect(already.undo).toBe(false);
+  });
+
+  it("a request ended as no longer needed says why, never as a failure", () => {
+    const why =
+      '"Acme" has moved to another status since this was asked, so nothing was started.';
+    expect(
+      decisionReceipt(
+        readApproveAnswer({
+          success: false,
+          effect: { applied: "none", reason: why },
+        }),
+        { revertable: true }
+      )
+    ).toEqual({
+      title: "Nothing was done",
+      description: why,
+      tone: "default",
+      undo: false,
+    });
   });
 
   it("a failure's title is ours; the pod's sentence only when the refusal is typed", () => {
@@ -334,6 +427,25 @@ describe("batchApproveReceipt: one line, N applied, M refused, K need your input
       description: "1 needs your input: it is listed on the page.",
       tone: "success",
     });
+  });
+});
+
+describe("batchApproveReceipt: a request no longer needed is not a failure", () => {
+  it("is said apart, and never lowers what was approved", () => {
+    expect(
+      batchApproveReceipt({ approved: 2, failed: 0, notNeeded: 1 })
+    ).toEqual({
+      title: "Approved 2 requests",
+      description: "1 was no longer needed, so nothing was done for it.",
+      tone: "success",
+      undo: false,
+    });
+    expect(
+      batchApproveReceipt({ approved: 0, failed: 0, notNeeded: 2 })
+    ).toMatchObject({ title: "Nothing was done", tone: "default" });
+    expect(
+      batchApproveReceipt({ approved: 0, failed: 1, notNeeded: 1 })
+    ).toMatchObject({ title: "Nothing approved", tone: "danger" });
   });
 });
 

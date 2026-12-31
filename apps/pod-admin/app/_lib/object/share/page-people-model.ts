@@ -92,15 +92,32 @@ export function endDateToSend(input: {
   return input.typed ?? (input.noEnd ? null : input.held);
 }
 
+type PersonInvite = Exclude<Out["sharePage"], { status: "proposed" }>["person"];
+/** What sharing a page, or a copy of a view (which has no end date), answered. */
+type SharedAnswer =
+  | { status: "proposed"; proposalId: string }
+  | {
+      status: "created" | "updated" | "exists";
+      email: string;
+      person: PersonInvite;
+      expiresAt?: Date | string | null;
+    };
+/** What the pod knows of an email it can't say went. */
+export type InviteMailIssue = NonNullable<PersonInvite["emailIssue"]>;
+
 /** What the last invitation, or the last new version sent, came to. */
 export type PageInvite =
-  | { kind: "emailed"; email: string }
+  /** The email went. The link stays reachable: an email can land in spam. */
+  | { kind: "emailed"; email: string; token: string | null }
   /**
-   * No email went: the link is here, once. `token: null` = not handed out.
+   * No email is known to have gone: the link is here, once. `issue`: this pod
+   * can't send, nobody answered (it may still arrive), or it did not go.
+   * `token: null` = not handed out.
    * `until`: the day it stops, with the invitation or with their access.
    */
   | {
       kind: "copyLink";
+      issue: InviteMailIssue;
       email: string;
       token: string | null;
       until: Date | null;
@@ -109,10 +126,7 @@ export type PageInvite =
   | { kind: "joined"; email: string }
   | { kind: "proposed"; email: string };
 
-export function pageInviteOf(
-  result: Out["sharePage"],
-  email: string
-): PageInvite {
+export function pageInviteOf(result: SharedAnswer, email: string): PageInvite {
   if (result.status === "proposed") return { kind: "proposed", email };
   const { person } = result;
   switch (person.status) {
@@ -122,12 +136,17 @@ export function pageInviteOf(
       return { kind: "alreadyInvited", email: result.email };
     case "invited":
       return person.emailSent
-        ? { kind: "emailed", email: result.email }
-        : {
-            kind: "copyLink",
+        ? {
+            kind: "emailed",
             email: result.email,
             token: person.token ?? null,
-            until: earliest(person.expiresAt, result.expiresAt),
+          }
+        : {
+            kind: "copyLink",
+            issue: person.emailIssue ?? "not_sent",
+            email: result.email,
+            token: person.token ?? null,
+            until: earliest(person.expiresAt, result.expiresAt ?? null),
           };
   }
 }

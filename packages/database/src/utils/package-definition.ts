@@ -11,6 +11,7 @@
  * for fine-grained operations. Templates use PackageDefinition.
  */
 
+import type { RecordClause } from "@synap-core/types/automations";
 import type { GuidanceDeclaration } from "@synap-core/types/guidance";
 import type { WorkspaceDefinitionInput } from "./create-workspace-from-definition.js";
 import type {
@@ -55,6 +56,7 @@ export interface PackageAutomation {
     eventPattern?: string;
     cron?: string;
     filters?: Record<string, unknown>;
+    record?: RecordClause;
   };
   flow?: {
     nodes: Array<Record<string, unknown>>;
@@ -117,6 +119,8 @@ export interface PackagePlaybook {
   expectedOutputs?: Array<Record<string, unknown>>;
   /** Free-form → `playbooks.metadata` (never a `marketSource` link). */
   metadata?: Record<string, unknown>;
+  /** Its own page: `cell:<slug>:<key>` of one of this package's `cells[]`. */
+  page?: string;
 }
 
 // ─── Loop seeding ──────────────────────────────────────────────────────────
@@ -371,14 +375,19 @@ export interface PackageCellDef {
   /** View types this cell can render — see `widget_definitions.view_renderer_view_types`. */
   viewTypes?: string[];
   /**
-   * Sandboxed-frame egress allowlist. A LIVE workspace's authoring door
-   * (`widgetDefinitions.upsert`) never lets an author set this — egress is a
-   * grant a human approves at INSTALL time, not something a Card's own author
-   * can widen — so an export of an authored Card carries this only if some
-   * other path (e.g. re-exporting an already-installed cell — see the
-   * exporter's authored-vs-installed note) ever populated it.
+   * Sandboxed-frame egress allowlist: the origins a person allowed, either when
+   * they installed the cell's package or when they saved the Card themselves
+   * (`widgetDefinitions.upsert`, never from an agent or a key). An export
+   * carries it as a declaration only: whoever installs the package is asked
+   * again.
    */
   externalHosts?: string[];
   /** Renderer slot (`ContentKind`) this cell fills. */
   contentKind?: string;
+  /**
+   * How a host presents it (`content`, `control`, or `page`: the cell IS the
+   * page of the record it is placed for). A template cell that is a kind's
+   * page declares `page`.
+   */
+  presentation?: "content" | "control" | "page";
 }

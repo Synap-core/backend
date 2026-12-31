@@ -33,6 +33,7 @@ import type {
   StepRunnerKindLabelRows,
   StepFieldLabelRows,
   DeviceStatusLabelRows,
+  CalendarPeriodLabelRows,
   NeedLabelRows,
   IntentLabelRows,
   AgentWakeStateLabelRows,
@@ -75,6 +76,8 @@ type WaitKindKey = `waitKind.${keyof WaitKindLabelRows & string}`;
 type StepRunnerKey = `stepRunner.${keyof StepRunnerKindLabelRows & string}`;
 type StepFieldKey = `stepField.${keyof StepFieldLabelRows & string}`;
 type DeviceStatusKey = `deviceStatus.${keyof DeviceStatusLabelRows & string}`;
+type CalendarPeriodKey =
+  `calendarPeriod.${keyof CalendarPeriodLabelRows & string}`;
 type NeedKey = `need.${keyof NeedLabelRows & string}`;
 type IntentKey = `intent.${keyof IntentLabelRows & string}`;
 type AgentWakeRefusalKey =
@@ -246,6 +249,7 @@ export const vocabularySentencesEn = {
   // `resolveGrantPermissionSentence`: a permission the person reads as its
   // act, not as a verb and a subject.
   "vocabulary.grant.packageInstall": "Add packs and templates to your pod",
+  "vocabulary.grant.libraryCreate": "Add to your Library",
   // `resolveNeedsYouItemCount` for a kind no table names: its words are a
   // humanized token, counted with English plural rules.
   "vocabulary.needsYou.count.uncurated":
@@ -400,6 +404,7 @@ export type VocabularyEn = Readonly<
     | StepRunnerKey
     | StepFieldKey
     | DeviceStatusKey
+    | CalendarPeriodKey
     | NeedKey
     | IntentKey
     | AgentWakeRefusalKey
@@ -427,6 +432,7 @@ export interface VocabularyTables {
   readonly stepRunners: Readonly<Record<string, string>>;
   readonly stepFields: Readonly<Record<string, string>>;
   readonly deviceStatuses: Readonly<Record<string, string>>;
+  readonly calendarPeriods: Readonly<Record<string, string>>;
   readonly needs: Readonly<Record<string, string>>;
   readonly intents: Readonly<Record<string, string>>;
   readonly agentWakeStates: Readonly<Record<string, string>>;
@@ -490,6 +496,9 @@ export function buildVocabularyEn(tables: VocabularyTables): VocabularyEn {
   }
   for (const [status, label] of Object.entries(tables.deviceStatuses)) {
     words[`deviceStatus.${status}`] = label;
+  }
+  for (const [period, label] of Object.entries(tables.calendarPeriods)) {
+    words[`calendarPeriod.${period}`] = label;
   }
   for (const [slug, label] of Object.entries(tables.needs)) {
     words[`need.${slug}`] = label;

@@ -97,6 +97,10 @@ export const en = {
   // What turning an ask down does, said in the Refuse sheet.
   "ask.refuseConsequence":
     "The request closes. The AI gets your reason in the conversation and picks its next step.",
+  // Where the question was asked: "On <document> · <heading>".
+  "ask.about": "On {title}",
+  "ask.about.document": "a document",
+  "ask.about.entity": "an item",
   // The why under the question, clamped to two lines, opened in place.
   "ask.whyMore": "Read more",
   "ask.whyLess": "Read less",
@@ -114,6 +118,14 @@ export const en = {
   "ask.messageSent":
     "Your message is in the conversation, where the AI reads it.",
   "ask.openConversation": "Open the conversation",
+  // The waiting document change a question is about, drawn with it.
+  "ask.draft.title": "The proposed change to “{title}”",
+  "ask.draft.show": "Show the change",
+  "ask.draft.hide": "Hide the change",
+  "ask.draft.open": "Review it on the page",
+  "ask.draft.more":
+    "{n, plural, one {# other change waits on this page.} other {# other changes wait on this page.}}",
+  "ask.draft.failed": "Couldn’t check “{title}” for a proposed change.",
   "ask.other": "Something else…",
   "ask.otherHint": "Answer in your own words",
   "ask.answerPlaceholder": "Write your answer for the AI",
@@ -265,6 +277,9 @@ export const fr: Catalog<typeof en> = {
     "L’IA dit l’avoir fait finalement. Vérifiez avant de répondre.",
   "ask.refuseConsequence":
     "La demande se ferme. L’IA reçoit votre raison dans la conversation et choisit la suite.",
+  "ask.about": "Sur {title}",
+  "ask.about.document": "un document",
+  "ask.about.entity": "un élément",
   "ask.whyMore": "Lire la suite",
   "ask.whyLess": "Réduire",
   "ask.whatToDo": "Ce qu’il faut faire",
@@ -280,6 +295,14 @@ export const fr: Catalog<typeof en> = {
   "ask.handedBack": "Rendu à l’IA",
   "ask.messageSent": "Votre message est dans la conversation, où l’IA le lit.",
   "ask.openConversation": "Ouvrir la conversation",
+  "ask.draft.title": "La modification proposée pour «\u00a0{title}\u00a0»",
+  "ask.draft.show": "Afficher la modification",
+  "ask.draft.hide": "Masquer la modification",
+  "ask.draft.open": "L’examiner sur la page",
+  "ask.draft.more":
+    "{n, plural, one {# autre modification attend sur cette page.} other {# autres modifications attendent sur cette page.}}",
+  "ask.draft.failed":
+    "Impossible de vérifier si une modification est proposée pour «\u00a0{title}\u00a0».",
   "ask.other": "Autre chose…",
   "ask.otherHint": "Répondez avec vos propres mots",
   "ask.answerPlaceholder": "Écrivez votre réponse pour l’IA",

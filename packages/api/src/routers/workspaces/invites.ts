@@ -50,6 +50,10 @@ import {
   getWorkspaceMembership,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
+import {
+  keysOfAgentsOf,
+  removeAgentsOfPerson,
+} from "../../services/agents-of-person.js";
 import { revokeAllPersonDevices } from "@synap/database/person-devices";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
@@ -67,6 +71,7 @@ import {
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
+import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
 import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
 import {
@@ -79,6 +84,7 @@ import { readPersonInviteSubject } from "../../services/sharing/share-service.js
 import {
   findInviteByToken,
   inviteTokenColumns,
+  inviteTokenDigest,
   newInviteToken,
 } from "./invite-token.js";
 import { disconnectAllUserConnections } from "../../services/capabilities/capability-nango-sync.js";
@@ -92,6 +98,8 @@ import {
   getAgentIdBySlug,
 } from "../../utils/personal-channel.js";
 import {
+  askCpInviteAccountStatus,
+  emailAnswer,
   emailInvite,
   INVITE_TTL_MS,
   logger,
@@ -792,9 +800,7 @@ export const inviteProcedures = {
         id: invite.id,
         token: invite.token,
         expiresAt: invite.expiresAt,
-        emailSent: email.sent,
-        // Why no email went — null when it did. The invite link still works.
-        emailError: email.sent ? null : email.reason,
+        ...emailAnswer(email),
       };
     }),
 
@@ -1099,8 +1105,7 @@ export const inviteProcedures = {
         // Shown once (decision B2): the owner copies it when no email went.
         token,
         expiresAt: invite.expiresAt,
-        emailSent: sent.sent,
-        emailError: sent.sent ? null : sent.reason,
+        ...emailAnswer(sent),
       };
     }),
 
@@ -1649,7 +1654,7 @@ export const inviteProcedures = {
           // pod-access floor is the guarantee (`access/pod-access.ts`); this
           // keeps the key list and "signed in on N devices" equal to it. A key
           // acting FOR them (`linked_user_id`) is theirs as much as one they
-          // own.
+          // own, and so is a key their agents hold in their own name.
           if (isOut) {
             // Before the keys: an app they are signed in to would otherwise
             // refresh its way to a new one, now or once they are back.
@@ -1658,7 +1663,8 @@ export const inviteProcedures = {
               where: and(
                 or(
                   eq(apiKeys.userId, input.userId),
-                  eq(apiKeys.linkedUserId, input.userId)
+                  eq(apiKeys.linkedUserId, input.userId),
+                  keysOfAgentsOf(input.userId)
                 ),
                 eq(apiKeys.isActive, true)
               ),
@@ -1703,10 +1709,17 @@ export const inviteProcedures = {
               "Failed to delete Kratos identity on pod removal — re-invite may not work"
             );
           }
-          await db.delete(users).where(eq(users.id, input.userId));
-          await db
-            .delete(podMembers)
-            .where(eq(podMembers.userId, input.userId));
+          // Their agents go with them, as when an account is deleted.
+          await db.transaction(async (tx) => {
+            await removeAgentsOfPerson(tx, input.userId, {
+              revokedBy: ctx.userId,
+              reason: "Removed from the pod",
+            });
+            await tx.delete(users).where(eq(users.id, input.userId));
+            await tx
+              .delete(podMembers)
+              .where(eq(podMembers.userId, input.userId));
+          });
           identity = "deleted";
         }
       }
@@ -1733,6 +1746,38 @@ export const inviteProcedures = {
         removedFromWorkspaces: removed.length,
         totalWorkspaces: toRemove.length,
         errors,
+      };
+    }),
+
+  /**
+   * Whether the invited address has a Synap Cloud account, for the invite
+   * page's "Continue with Synap Cloud" (sign-up for a newcomer, sign-in for a
+   * returning person). Only the token's holder can ask, only for a live
+   * pod/workspace invite (the kinds the Control Plane records); anything else,
+   * and any Control Plane failure, is `{ hasAccount: null }`: no hint, the
+   * person lands on sign-in. The Control Plane answers the calling pod about
+   * its own invite only. Never logged.
+   */
+  inviteAccountStatus: publicProcedure
+    .input(z.object({ token: z.string().min(1).max(512) }))
+    .query(async ({ input }) => {
+      // A small budget per invite, keyed on the token's digest (never the
+      // token); over it the answer is the same as any other: no hint.
+      try {
+        checkHubRateLimit(
+          inviteTokenDigest(input.token),
+          "inviteAccountStatus"
+        );
+      } catch {
+        return { hasAccount: null };
+      }
+      const invite = await findInviteByToken(input.token);
+      const live =
+        invite !== undefined &&
+        (invite.type === "pod" || invite.type === "workspace") &&
+        invite.expiresAt >= new Date();
+      return {
+        hasAccount: live ? await askCpInviteAccountStatus(input.token) : null,
       };
     }),
 

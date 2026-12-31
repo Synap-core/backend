@@ -89,6 +89,7 @@ import {
   reviewSessionOf,
   rejectedRows,
   rowsInView,
+  endedNotNeeded,
   summarizeBatch,
   type ProposalFacts,
   type ReviewDetail,
@@ -133,6 +134,7 @@ import {
   batchFailureReceipt,
   batchRejectReceipt,
   failureReceipt,
+  unmailedIn,
 } from "../../../_lib/receipt/decision-receipt";
 import { showReceipt } from "../../../_lib/receipt/decision-receipt-toast";
 
@@ -463,6 +465,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       batchApproveReceipt({
         approved: outcome.approved,
         failed: outcome.failures.length,
+        notNeeded: outcome.notNeeded,
+        unmailed: unmailedIn(res.results),
       })
     );
     setSelected(new Set());
@@ -487,11 +491,14 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       // The receipt of an "Approve everything": counted per item the pod
       // answered, with what stays said (the refused ones remain listed).
       const done = results.filter((r) => r.success).length;
+      const notNeeded = results.filter(endedNotNeeded).length;
       showReceipt(
         batchApproveReceipt({
-          approved: done,
+          approved: done - notNeeded,
           failed: results.length - done,
+          notNeeded,
           needsInput: confirmed.stays,
+          unmailed: unmailedIn(results),
         })
       );
     } else if (outcome.approved > 0 || outcome.failures.length === 0) {
@@ -499,6 +506,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         batchApproveReceipt({
           approved: outcome.approved,
           failed: outcome.failures.length,
+          notNeeded: outcome.notNeeded,
+          unmailed: unmailedIn(results),
         })
       );
     }

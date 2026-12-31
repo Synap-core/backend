@@ -69,6 +69,7 @@ export const SCHEDULED_ONLY_QUEUES: ReadonlySet<string> = new Set([
   "degraded-capture-sweep",
   "doc-autosave",
   "document-passages-sweep",
+  "document-purge",
   "event-sync-cron",
   "external-agent-poll",
   "federation-receipt-cleanup",

@@ -34,6 +34,17 @@ const LIMITS: Record<string, { windowMs: number; max: number }> = {
    * by a limit nobody could change.
    */
   mcp: { windowMs: 60_000, max: 300 },
+  /**
+   * Asking what an address would get of a view, and sending it (per person):
+   * both say whether it belongs to somebody here.
+   */
+  viewPerson: { windowMs: 600_000, max: 60 },
+  /**
+   * The invite page's "has this address an account?" question, per invite
+   * (keyed on the token's digest): one invite cannot spend the pod's budget
+   * with the Control Plane.
+   */
+  inviteAccountStatus: { windowMs: 60_000, max: 6 },
   default: { windowMs: 60_000, max: 300 },
 };
 

@@ -38,6 +38,7 @@ import type { ObjectNext, UnitTone } from "@synap-core/types/units";
 import {
   resolveActionLabel,
   resolveObjectNoun,
+  resolveRecordKind,
 } from "@synap-core/types/vocabulary";
 import { nextStepOf, type NextStep } from "../../_lib/object/next-step-model";
 import { objectReadsWide } from "../../_lib/object/object-width";
@@ -120,8 +121,11 @@ export interface ReviewMark {
  * Tone: a floor the ladder never lets a rule widen (or an ambiguous code,
  * failing closed) is a warning; anything else is quiet.
  */
-export function reasonMark(code: string | null | undefined): ReviewMark | null {
-  const named = governanceReasonMark(code);
+export function reasonMark(
+  code: string | null | undefined,
+  targetType?: string | null
+): ReviewMark | null {
+  const named = governanceReasonMark(code, { targetType });
   if (!named) return null;
   const reach = Object.hasOwn(GOVERNANCE_REASON_RULE_REACH, named.code)
     ? GOVERNANCE_REASON_RULE_REACH[
@@ -224,7 +228,11 @@ export function madeRows(
     kind: o.profileSlug || o.kind,
     openKind: o.kind,
     id: o.id,
-    title: o.name?.trim() || resolveObjectNoun(o.profileSlug || o.kind),
+    title:
+      o.name?.trim() ||
+      (o.profileSlug
+        ? resolveRecordKind(o.profileSlug)
+        : resolveObjectNoun(o.kind)),
     done: resolveActionLabel(LANDED_ROLE_VERB[o.role], "past"),
     step: nextStepOf(o, o.next, "row"),
   }));

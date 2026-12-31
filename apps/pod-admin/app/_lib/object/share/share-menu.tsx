@@ -205,7 +205,7 @@ export function WithShare({
    * printed as it is.
    */
   madePage?: boolean;
-  /** The view a person can be invited to read (a view with a project). */
+  /** The view that can be shared with a person. */
   subject?: PersonSubject | null;
   children: ShareChildren;
 }) {
@@ -260,8 +260,9 @@ export function ShareSections({
   const t = exportT();
   const linkHeadingId = useId();
   const { download, person } = share;
-  // Invite is the one filled action while the person form shows.
-  const inviteFilled = person?.view.kind === "form";
+  // The next move is the one filled action: Copy link, until there is a copy
+  // to send or somebody to add.
+  const inviteFilled = person?.hasNextMove ?? false;
   return (
     <div className="flex w-full flex-col gap-4">
       <section

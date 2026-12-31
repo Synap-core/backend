@@ -68,7 +68,7 @@ import { makeVaultReference } from "@synap-core/types/vault";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { displayNameForUser } from "./proposals/helper-functions.js";
 import { auditLog } from "../utils/audit-log.js";
-import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
+import { softDeleteSecret } from "../services/vault-secret-delete.js";
 import {
   assertMayDecideProposal,
   assertMayDecideProposalAt,
@@ -699,46 +699,19 @@ export const secretsVaultRouter = router({
   /**
    * Soft-delete a secret via the capability write-gate (used by the headless
    * Hub `DELETE /vault/secrets/:id` door). Unlike `delete` (owner-only), this
-   * keys off the LOADED row's workspaceId through `assertWorkspaceWrite`
+   * keys off the LOADED row's workspaceId through `softDeleteSecret`
    * (editor+ member of the row's workspace, or the owner for an ownerless
    * pod-wide secret). NEVER hard-deletes — grants/audit reference the row, and
    * `resolveVaultSecret` already returns null for a soft-deleted secret (lazy
    * grant death). Active grants therefore need no cascade.
+   *
+   * It deletes at once, so it is only ever run for the person: the Hub door
+   * asks the gate first and files an agent's call as a `secret/delete` proposal.
    */
   deleteSecret: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.userId;
-      const secret = await db.query.secrets.findFirst({
-        where: eq(secrets.id, input.id),
-        columns: { id: true, workspaceId: true, userId: true, deletedAt: true },
-      });
-      if (!secret || secret.deletedAt) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Secret not found" });
-      }
-
-      // Write-gate on the LOADED row's workspaceId (never a request-supplied
-      // one). For an ownerless pod-wide secret the owner is the secret's userId.
-      await assertWorkspaceWrite(db, userId, {
-        workspaceId: secret.workspaceId,
-        ownerId: secret.userId,
-      });
-
-      await db
-        .update(secrets)
-        .set({ deletedAt: new Date(), deletedBy: userId })
-        .where(eq(secrets.id, input.id));
-
-      auditLog({
-        subjectType: "secret",
-        action: "delete",
-        phase: "completed",
-        subjectId: input.id,
-        userId,
-        workspaceId: secret.workspaceId ?? undefined,
-        data: { id: input.id },
-      });
-
+      await softDeleteSecret(ctx.userId, input.id);
       return { success: true as const };
     }),
 

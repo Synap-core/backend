@@ -21,9 +21,13 @@
  *   - names: the one naming rule (`template-item-name.ts`),
  *     read once for the tick boxes, these lines and the apply
  *     (`template-apply/template-items.ts`).
- * Existing records: none. A space update that changes existing records is
- * refused for an agent before anything is filed (`fileSpaceUpdate`,
- * NEEDS_PERSON); the template's documents it adds are listed.
+ * Existing records: none is edited or deleted. A space update that changes
+ * existing records is refused for an agent before anything is filed
+ * (`fileSpaceUpdate`, NEEDS_PERSON); the template's documents it adds are
+ * listed. What a record shows can still change: a step it stands in may gain
+ * a requirement, and the records that lack it then wait on it. They are
+ * counted from the same pass (`requirement-waits.ts`); field names the
+ * template changed are that pass's too (`labelsChanged`).
  *
  * A part that could not be read is said so (`unread`), never shown as "no
  * change": an unread preview and an empty one are different facts.
@@ -46,6 +50,7 @@ import {
   type DeclaredAutomation,
 } from "../automations/template-automation-row.js";
 import { readMovedSchedules } from "../automations/moved-schedules.js";
+import { planPlaybookPage } from "../playbooks/playbook-page.js";
 import { planInstalledPlaybook } from "../playbooks/template-triggers.js";
 import {
   findArchivedTemplatePlaybookRow,
@@ -63,7 +68,12 @@ import {
   planTemplateHome,
   templateHomeLine,
 } from "../template-apply/template-home.js";
+import {
+  planTemplateKindPages,
+  templateKindPageLines,
+} from "../template-apply/template-kind-pages.js";
 import { readUpdateEnginePass } from "./update-engine-pass.js";
+import { requirementWaits } from "./requirement-waits.js";
 import {
   heldForAdminLines,
   templateWords,
@@ -177,10 +187,18 @@ async function playbookChanges(
       yours.push(p.name);
       continue;
     }
-    if (plan.applied.length > 0)
+    const page =
+      typeof p.page === "string"
+        ? await planPlaybookPage({ playbook: row, page: p.page })
+        : "same";
+    const updated = [
+      ...plan.applied,
+      ...(page === "set" || page === "replace" ? ["page"] : []),
+    ];
+    if (updated.length > 0)
       out.playbooksUpdated.push({
         name: p.name,
-        fields: plan.applied,
+        fields: updated,
         ...(plan.toolsAdded.length > 0 ? { toolsAdded: plan.toolsAdded } : {}),
       });
     if (plan.ownerOwned.length > 0)
@@ -231,6 +249,24 @@ async function homeChange(input: {
   });
   const line = templateHomeLine(plan);
   return line ? { home: line } : {};
+}
+
+/** The lines that name the pages the update gives, or takes back, for kinds. */
+async function kindPageChange(input: {
+  workspaceId: string;
+  slug: string;
+  definition: WorkspaceDefinitionInput;
+}): Promise<{ kindPages?: string[] }> {
+  const lines = templateKindPageLines(
+    await planTemplateKindPages({
+      workspaceId: input.workspaceId,
+      packageSlug: input.slug,
+      definition: input.definition,
+      // A cell the update ships is installed by it: counted as there.
+      shipped: new Set(),
+    })
+  );
+  return lines.length ? { kindPages: lines } : {};
 }
 
 /**
@@ -286,6 +322,7 @@ export async function previewSpaceTemplateUpdate(input: {
         .filter((l) => report.entityLinks.added.includes(templateLinkKey(l)))
         .map((l) => templateLinkWords(layerOne, l)),
       documentsAdded: report.documents.added,
+      documentsUpdated: report.documents.updated ?? [],
       ...(await automationChanges(
         input.workspaceId,
         input.slug,
@@ -311,6 +348,18 @@ export async function previewSpaceTemplateUpdate(input: {
         state,
       })),
       choicesChanged: report.properties.enumsUpdated.map(name.field),
+      requirementsAdded: await requirementWaits({
+        userId: input.userId,
+        workspaceId: input.workspaceId,
+        fields: report.properties.enumsUpdated,
+        kindName: name.kind,
+      }),
+      labelsChanged: (report.properties.labelsChanged ?? []).map((l) => ({
+        kind: name.kind(l.profile),
+        from: l.from,
+        to: l.to,
+        outcome: l.outcome,
+      })),
       pathsAdded: (report.properties.lifecycles?.declared ?? []).map((l) => ({
         kind: name.kind(l.profile),
         field: name.property(l.profile, l.property),
@@ -331,6 +380,11 @@ export async function previewSpaceTemplateUpdate(input: {
       notAdded: report.notAdded,
       layerTwo: await layerTwoLines(live, input),
       ...(await homeChange({
+        workspaceId: input.workspaceId,
+        slug: input.slug,
+        definition: layerOne,
+      })),
+      ...(await kindPageChange({
         workspaceId: input.workspaceId,
         slug: input.slug,
         definition: layerOne,

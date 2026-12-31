@@ -197,6 +197,26 @@ beforeEach(() => {
 
 const GATE_MESSAGE = "Only pod owners and admins can send pod invites";
 
+/** An agent the person made, holding a key in its own name. Returns the key. */
+async function agentWithOwnKey(
+  person: string
+): Promise<{ agent: string; key: string }> {
+  const agent = `agent-${person}`;
+  const key = randomUUID();
+  await q(
+    `insert into users (id, email, name, user_type, created_by_user_id) values ($1, $1 || '@x', $1, 'agent', $2)`,
+    [agent, person]
+  );
+  await q(
+    `insert into api_keys (id, user_id, linked_user_id, is_active) values ($1, $2, null, true)`,
+    [key, agent]
+  );
+  return { agent, key };
+}
+const keyLives = async (key: string) =>
+  (await q(`select 1 from api_keys where id = $1 and is_active`, [key]))
+    .length > 0;
+
 describe("createInvite type pod", () => {
   it("refuses a person who only owns an ordinary space", async () => {
     await expect(
@@ -259,6 +279,16 @@ describe("removeFromPod", () => {
     expect(
       await q(`select 1 from pod_members where user_id = $1`, [id])
     ).toHaveLength(0);
+  });
+
+  it("a pod admin's removal that deletes a person removes their agents and the agents' keys", async () => {
+    const id = randomUUID();
+    await personInWsA(id);
+    const { agent, key } = await agentWithOwnKey(id);
+    await as(POD_OWNER).removeFromPod({ userId: id });
+    expect(await userRow(id)).toHaveLength(0);
+    expect(await userRow(agent)).toHaveLength(0);
+    expect(await keyLives(key)).toBe(false);
   });
 
   it.each([
@@ -354,6 +384,17 @@ describe("removeFromPod ends pod access (0357)", () => {
     expect(await holdsAccess(id)).toBe(false);
     expect(await activeKeys(id)).toBe(0);
     expect(h.deleteIdentitySessions).toHaveBeenCalledWith({ id });
+  });
+
+  it("left with no space: a key their agent holds in its own name ends too", async () => {
+    const id = randomUUID();
+    await podInvitedPerson(id);
+    const { key } = await agentWithOwnKey(id);
+    expect(await keyLives(key)).toBe(true);
+    // A one-space admin: the identity is kept, the access ends.
+    await as(WS_ADMIN).removeFromPod({ userId: id });
+    expect(await userRow(id)).toHaveLength(1);
+    expect(await keyLives(key)).toBe(false);
   });
 
   /** Signed in to two apps: one live refresh token each, one already spent. */

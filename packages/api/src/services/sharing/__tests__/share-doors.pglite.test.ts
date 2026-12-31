@@ -88,6 +88,7 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import * as schema from "@synap/database/schema";
 import { entities } from "@synap/database/schema";
 import { ProjectRepository, WorkspaceRepository } from "@synap/database";
@@ -99,7 +100,6 @@ import { proposalExecRegistry } from "../../../routers/proposals/execution-regis
 import { resolveExposurePolicy } from "../exposure-policy.js";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerSharesRoutes } from "../../../routers/hub-protocol/rest/shares.js";
-import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 // The REAL Hub REST share routes, behind a stand-in for the auth middleware.
 function hubApp(ctx: Record<string, unknown>) {

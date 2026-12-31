@@ -5,7 +5,7 @@
  * `services/cells/cell-live-rule.ts` (an owner or admin of the cell's space,
  * a pod admin for a pod-wide cell; founder, 7 Dec 2026).
  *
- * A person's doors (Kratos session): an agent proposes a cell with
+ * A person's doors (Kratos session): an agent defines a cell with
  * `synap_create_cell` and is refused here.
  */
 

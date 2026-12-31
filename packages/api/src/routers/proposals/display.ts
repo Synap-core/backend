@@ -179,13 +179,15 @@ import {
   resolveFormerObjectNouns,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKind,
+  resolveRecordKindPlural,
 } from "@synap-core/types/vocabulary";
 import { installationTitleOf } from "../../services/installations/installation-title.js";
 import {
   projectProposalDataForViewer,
   projectProposalRowForViewer,
 } from "./failure-projection.js";
-import { buildProposalChanges } from "./changes.js";
+import { buildProposalChanges, type ReadsAs } from "./changes.js";
 import { resolveObjectRefs, type ProposalObjectRef } from "./object-refs.js";
 import {
   resolveLandedObjects,
@@ -2152,6 +2154,10 @@ export async function enrichProposalsForDisplay(
     // refs, so this row's title and pod admin's page cannot differ.
     const review = buildProposalReviewModel({
       row,
+      readsAs: {
+        you: row.subjectUserId === userId,
+        name: principal?.kind === "delegated" ? (principal.name ?? null) : null,
+      },
       request: {
         ...request,
         data: enrichedData,
@@ -2627,6 +2633,8 @@ function withEntityUpdateReads(
 
 function buildProposalReviewModel(params: {
   row: ProposalRow;
+  /** Whom the request is for, to this reader. */
+  readsAs: ReadsAs;
   request: UpdateRequest;
   authorName?: string;
   targetName?: string;
@@ -2753,7 +2761,11 @@ function buildProposalReviewModel(params: {
             previousData,
             // Drift is a question about a proposal NOT YET applied: once
             // applied, the live row holds the proposed value by construction.
-            { measureDrift: isLiveProposalStatus(row.status), targetBefore }
+            {
+              measureDrift: isLiveProposalStatus(row.status),
+              targetBefore,
+              readsAs: params.readsAs,
+            }
           ),
           row.proposalType,
           installReplaces
@@ -4018,6 +4030,8 @@ export function summaryNamesTheObject(
     if (!kind) continue;
     subtract(resolveObjectNoun(kind));
     subtract(resolveObjectNounPlural(kind));
+    subtract(resolveRecordKind(kind));
+    subtract(resolveRecordKindPlural(kind));
     subtract(humanizeToken(kind));
     subtract(kind);
     // A durable summary filed before a kind was renamed spells its OLD noun
@@ -4132,7 +4146,7 @@ export function buildProposalRemoval(params: {
     hasDocument: !!entity.documentId,
     ...(entity.documentId ? { documentId: entity.documentId } : {}),
     roles: uniqueStrings(roleSlugs ?? []).map((slug) =>
-      resolveObjectNoun(slug)
+      resolveRecordKind(slug)
     ),
   };
 }

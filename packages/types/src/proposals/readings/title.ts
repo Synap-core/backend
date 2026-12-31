@@ -117,6 +117,7 @@ const SPACE_FIELD_OPERATIONS = new Set([
   "set_primary_surface",
   "set_identity_icon",
   "set_intelligence_service",
+  "set_pod_visibility",
 ]);
 
 /**
@@ -149,6 +150,24 @@ function saysMoreThanTheGoal(payload: unknown): boolean {
   if (!payload || typeof payload !== "object") return false;
   const { movesTo, subProject } = payload as Record<string, unknown>;
   return typeof movesTo === "string" || typeof subProject === "string";
+}
+
+function viewCopyTitle(
+  p: { targetType?: string | null },
+  payload: unknown
+): string | null {
+  if (p.targetType !== "share" || !payload || typeof payload !== "object") {
+    return null;
+  }
+  const { op, viewName, inviteEmail } = payload as Record<string, unknown>;
+  return op === "share_view" &&
+    typeof viewName === "string" &&
+    typeof inviteEmail === "string"
+    ? proposalsT()("proposals.reading.viewCopy.heading", {
+        name: viewName,
+        email: inviteEmail,
+      })
+    : null;
 }
 
 export function proposalHeading(
@@ -262,6 +281,9 @@ export function proposalHeading(
     !special && name && readingKindOf(p) === "release"
       ? proposalsT()("proposals.reading.release.heading", { name })
       : null;
+  // A copy of a view for one person says what goes and to whom ("Send a copy
+  // of "Open deals" to zoe@example.com"), never "Create Share".
+  const viewCopy = !special ? viewCopyTitle(p, payload) : null;
   // A credential request says which one, and whether it adds or replaces.
   const credential =
     !special && readingKindOf(p) === "credentialUpdate"
@@ -305,6 +327,7 @@ export function proposalHeading(
     imported ??
     moveTitle ??
     releaseTitle ??
+    viewCopy ??
     credentialTitle ??
     goalAsk ??
     setTitle;
@@ -313,6 +336,7 @@ export function proposalHeading(
     buildObjectActionTitle({
       action,
       objectKind: kind,
+      ofRecord: p.targetType === "entity",
       objectName: name ?? undefined,
     });
   return {
@@ -330,6 +354,7 @@ export function proposalHeading(
       imported ??
       moveTitle ??
       releaseTitle ??
+      viewCopy ??
       credentialTitle ??
       goalAsk ??
       setTitle ??

@@ -21,6 +21,8 @@
 
 import {
   ASK_COPY,
+  type AskAbout,
+  type SlotAnchor,
   actView,
   askNextTimeView,
   answerProvenanceMark,
@@ -30,6 +32,7 @@ import {
   askOptionForChip,
   chooseRecommendation,
   chooseTakesOwnAnswer,
+  confirmTakesOwnAnswer,
   isRefusedAskField,
   relayRecordedAnswer,
   validateAnswerAgainstAsk,
@@ -83,6 +86,9 @@ export interface AskSlotSignal {
   paramName?: string | null;
   /** The slot's stored ask version (`Signal.askVersion`; an embed's slot). */
   askVersion?: number | null;
+  /** Where it was asked, and that object's title: only when the reader can read it. */
+  slotAnchor?: SlotAnchor | null;
+  slotAnchorTitle?: string | null;
 }
 
 /** One owed slot, as the detail reads it. */
@@ -116,6 +122,10 @@ export interface AskSlot {
   paramName?: string | null;
   /** The version of the question shown; absent when the slot stores none. */
   askVersion?: number;
+  /** Where it was asked (`Signal.slotAnchor`); absent when asked nowhere in particular. */
+  anchor?: SlotAnchor;
+  /** The anchored object's title, as the pod named it for this reader. */
+  anchorTitle?: string | null;
 }
 
 /**
@@ -150,6 +160,12 @@ export function askSlotOf(s: AskSlotSignal): AskSlot | null {
     keptOwedAt: s.keptOwedAt ?? null,
     paramName: s.paramName ?? null,
     ...(typeof s.askVersion === "number" ? { askVersion: s.askVersion } : {}),
+    ...(s.slotAnchor
+      ? {
+          anchor: s.slotAnchor,
+          anchorTitle: s.slotAnchorTitle?.trim() || null,
+        }
+      : {}),
   };
 }
 
@@ -215,7 +231,7 @@ export interface FormFieldView {
 
 export type AskControlView =
   /** Yes / No as the card draws them: icon, tone, recommended, consequence. */
-  | { mode: "confirm"; answers: AskCardAnswer[] }
+  | { mode: "confirm"; answers: AskCardAnswer[]; allowOther: boolean }
   | {
       mode: "choose";
       options: ChooseOptionView[];
@@ -264,8 +280,44 @@ export interface AskView {
   /** The collapsed note affordance's one label. */
   note: AskCardView["note"];
   claimedDone: boolean;
+  /** The document (or thing) it was asked on; null = asked nowhere in particular. */
+  about: AskAboutView | null;
   lookedAt: LookedAtItem[];
   control: AskControlView;
+}
+
+/** Where the question was asked, in words: the object's title and the passage. */
+export interface AskAboutView {
+  kind: "document" | "entity";
+  id: string;
+  /** The object's title; null = untitled (the line then names its kind). */
+  title: string | null;
+  /** The heading above it, else a clipped quote; null = none. */
+  passage: string | null;
+}
+
+const ABOUT_QUOTE_MAX = 80;
+
+function aboutViewOf(
+  about: AskAbout | undefined,
+  title: string | null | undefined
+): AskAboutView | null {
+  if (!about) return null;
+  const quote = about.quote?.replace(/\s+/g, " ").trim() ?? "";
+  const clipped =
+    quote.length > ABOUT_QUOTE_MAX
+      ? `${quote.slice(0, ABOUT_QUOTE_MAX).trimEnd()}…`
+      : quote;
+  return {
+    kind: about.kind,
+    id: about.id,
+    title: title?.trim() || null,
+    // An entity's "heading" is a field key: not a thing to read aloud.
+    passage:
+      about.kind === "document"
+        ? about.heading?.trim() || clipped || null
+        : null,
+  };
 }
 
 const NUMBER_TYPES = new Set(["number", "currency", "rating", "integer"]);
@@ -330,7 +382,12 @@ function controlOf(ask: Ask | null, card: AskCardView): AskControlView {
   if (!ask) return { mode: "legacy" };
   switch (ask.mode) {
     case "confirm":
-      return { mode: "confirm", answers: card.answers };
+      // The pod's rule, not the flag alone: open unless closed.
+      return {
+        mode: "confirm",
+        answers: card.answers,
+        allowOther: confirmTakesOwnAnswer(ask),
+      };
     case "choose": {
       const options = card.answers.map(
         ({ key, label, description, recommended, caution }) => ({
@@ -403,6 +460,7 @@ export function askView(slot: AskSlot, now: number = Date.now()): AskView {
     ageFate: card.ageFate,
     note: card.note,
     claimedDone: slot.claimedDone,
+    about: aboutViewOf(card.about, slot.anchorTitle),
     lookedAt: refs.map((r) => ({
       kind: r.kind,
       id: r.id,

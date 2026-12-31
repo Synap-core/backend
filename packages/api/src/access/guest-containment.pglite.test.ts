@@ -110,7 +110,7 @@ const D2 = randomUUID(); // unbound document (W)
 const DZ = randomUUID(); // Z's document in W2
 const EDGE_B = randomUUID(); // B -belongs_to_project-> P, owned by A
 const EDGE_R = randomUUID(); // U -related_to-> B, owned by A
-const CH_POD = randomUUID(); // pod-wide shared (external) channel
+const CH_POD = randomUUID(); // pod-wide shared (group) channel
 const CH_G = randomUUID(); // a channel the guest owns
 
 const q = (text: string, params?: unknown[]) => h.client!.query(text, params);
@@ -231,7 +231,7 @@ beforeAll(async () => {
     [randomUUID(), P, G, randomUUID(), PV]
   );
   await q(
-    `insert into channels (id, user_id, workspace_id, channel_type, title) values ($1,$2,null,'external','pod bridge'),($3,$4,null,'ai_thread','mine')`,
+    `insert into channels (id, user_id, workspace_id, channel_type, title) values ($1,$2,null,'group','pod room'),($3,$4,null,'ai_thread','mine')`,
     [CH_POD, A, CH_G, G]
   );
 

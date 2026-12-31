@@ -30,6 +30,7 @@ export {
   type LifecycleOptionRequirement,
   type LifecycleRequirementDirection,
   type LifecycleRequirementOwner,
+  requirementProperties,
   transitionWaitOf,
   type TransitionWait,
 } from "./option.js";

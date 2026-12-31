@@ -1226,3 +1226,48 @@ describe("adding another account (add=1)", () => {
     expect(readConnectParams(q("")).replaces).toBeUndefined();
   });
 });
+
+describe("an app's way back", () => {
+  const URL_ = "https://menteo.example/after";
+
+  it("`return` (https) + `app` is read as the app's, never as a path", () => {
+    const p = readConnectParams(
+      q(`return=${encodeURIComponent(URL_)}&app=app_1`)
+    );
+    expect(p.appReturn).toEqual({ app: "app_1", url: URL_ });
+    expect(p.returnTo).toBeNull();
+  });
+
+  it("is dropped without an app id, with a bad one, or when not https", () => {
+    const enc = encodeURIComponent(URL_);
+    expect(readConnectParams(q(`return=${enc}`)).appReturn).toBeNull();
+    expect(
+      readConnectParams(q(`return=${enc}&app=a%20b`)).appReturn
+    ).toBeNull();
+    expect(
+      readConnectParams(
+        q(`return=${encodeURIComponent("http://menteo.example/")}&app=app_1`)
+      ).appReturn
+    ).toBeNull();
+    expect(
+      readConnectParams(q(`return=%2F%2Fevil.example&app=app_1`)).appReturn
+    ).toBeNull();
+  });
+
+  it("a same-site path wins: an app address is not read beside it", () => {
+    const p = readConnectParams(q("return=%2Fsources&app=app_1"));
+    expect(p.returnTo).toBe("/sources");
+    expect(p.appReturn).toBeNull();
+  });
+
+  it("withReturn carries the app's address through the steps", () => {
+    const href = withReturn("/sources/add?step=grid", null, {
+      app: "app_1",
+      url: URL_,
+    });
+    const u = new URL(href, "http://x");
+    expect(u.searchParams.get("return")).toBe(URL_);
+    expect(u.searchParams.get("app")).toBe("app_1");
+    expect(withReturn("/sources/add", null, null)).toBe("/sources/add");
+  });
+});

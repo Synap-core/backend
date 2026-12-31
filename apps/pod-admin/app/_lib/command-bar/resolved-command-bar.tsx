@@ -46,7 +46,9 @@ import {
   heldSlot,
   type CommandBarSlot,
 } from "./command-bar-slot";
+import { useCommandBarHost } from "./command-bar-host";
 import {
+  COMMAND_BAR_WINDOW_HEIGHT,
   CommandBarFrame,
   type CommandBarFrameState,
 } from "./command-bar-frame";
@@ -187,6 +189,20 @@ export function ResolvedCommandBar({
     current: opening.current,
   });
   const shows = opening.current;
+
+  // The desktop app's window: the cell says its own height, the two other
+  // bars get the most. Pod admin's bar keeps no answer to come back to, and
+  // it may hold the microphone, so it closes when the person looks elsewhere.
+  const host = useCommandBarHost();
+  const app = host?.app ?? null;
+  const away = host?.away ?? false;
+  useEffect(() => {
+    if (shows === "starting" || shows === "builtin")
+      app?.size(COMMAND_BAR_WINDOW_HEIGHT);
+  }, [shows, app]);
+  useEffect(() => {
+    if (away && shows === "builtin") onClose();
+  }, [away, shows, onClose]);
 
   return (
     <>

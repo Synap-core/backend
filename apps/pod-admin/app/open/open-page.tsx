@@ -2,8 +2,7 @@
 
 /**
  * `PageReader` — a cell that IS its object's page (frame contract 37,
- * `presentation: page`: a channel's room, an entity drawn by its own
- * renderer) on `/open/<kind>/<id>`: the reader's fill body
+ * `presentation: page`: a channel's room, a cell chosen for an object) on `/open/<kind>/<id>`: the reader's fill body
  * (`readerLayout(kind, {drawn: true, page: true})`) with NO bar. The cell
  * gets the whole window and owns its scroll; the host keeps only its window
  * controls over the cell's top row (`page-window.ts`):

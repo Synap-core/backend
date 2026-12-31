@@ -24,6 +24,7 @@ import {
   frameCspHeaders,
   frameCspMode,
 } from "./frame-csp";
+import { CONNECT_FRAME_SANDBOX } from "./connect-frame";
 import { MATCHER_EXCLUDED_PREFIXES } from "./route-policy";
 
 const APP_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -181,6 +182,8 @@ describe("every frame the console draws keeps working under frame-src 'none'", (
 
   it("finds the console's frames (the inventory this policy was built on)", () => {
     expect([...new Set(frames.map((f) => f.file))].sort()).toEqual([
+      // The one frame with an address: allowed on its own page only (connect-frame.test.ts).
+      "app/_lib/connect/connect-frame.tsx",
       "app/_lib/object/content/html-frame.tsx",
       "app/_lib/object/content/module-frame.tsx",
     ]);
@@ -198,6 +201,13 @@ describe("every frame the console draws keeps working under frame-src 'none'", (
       }
     }
   );
+
+  it("the connect frame is sandboxed and cannot navigate the page", () => {
+    const mine = frames.filter((f) => f.file.includes("connect-frame"));
+    expect(mine).toHaveLength(1);
+    expect(mine[0]!.attrs).toMatch(/\bsandbox=\{CONNECT_FRAME_SANDBOX\}/);
+    expect(CONNECT_FRAME_SANDBOX).not.toMatch(/top-navigation|modals/);
+  });
 
   it("no frame is made from script either", () => {
     for (const file of appSources(APP_ROOT)) {

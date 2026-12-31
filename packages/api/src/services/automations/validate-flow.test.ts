@@ -739,6 +739,48 @@ describe("validateFlowDefinition — loop bindings", () => {
     expect(result.valid).toBe(true);
   });
 
+  it("compute and select read the item INSIDE the loop body → valid (L-loop)", () => {
+    const result = validateFlowDefinition({
+      nodes: [
+        {
+          id: "loop",
+          type: "loop",
+          position: { x: 0, y: 0 },
+          data: {
+            iteratorExpression: "trigger.payload.items",
+            itemVariable: "item",
+          },
+        },
+        {
+          id: "balance",
+          type: "compute",
+          position: { x: 0, y: 1 },
+          data: {
+            operation: "subtract",
+            left: "{{loop.item.amount}}",
+            right: "{{loop.item.received}}",
+          },
+        },
+        {
+          id: "who",
+          type: "select",
+          position: { x: 0, y: 2 },
+          data: {
+            when: "{{loop.item.vip}}",
+            ifTrue: "{{loop.item.contact}}",
+            ifFalse: "{{loop.item.accounts}}",
+          },
+        },
+      ],
+      edges: [
+        { id: "e1", source: "loop", target: "balance" },
+        { id: "e2", source: "balance", target: "who" },
+      ],
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.valid).toBe(true);
+  });
+
   it("capability NOT wired to the loop → invalid (loop_ref_outside_loop_body)", () => {
     const result = validateFlowDefinition(
       loopFlow([

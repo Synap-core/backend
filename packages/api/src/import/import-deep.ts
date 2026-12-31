@@ -1292,10 +1292,13 @@ export async function deepStructureImportItems(
    * decision 8; no invented field; identity), then merged and preflighted as
    * any record. Its passage is its unit, its claim the label's when the unit
    * says it, and it carries its unit's key. A unit left out is listed with its
-   * reason (decision 4). Then the people and organisations its kept units
-   * name, each made only when the identity rules pass (decision 1). The rules
-   * that made today's folds do not run: one record per section, the note's
-   * cap, restatement folds. Each record joins `localToRef`.
+   * reason (decision 4). A kept unit whose label `joins` an earlier unit
+   * makes no record: its text is added to the body of that unit's record
+   * (`joinTarget`, one record per idea). Then the people and organisations
+   * its kept units name, each made only when the identity rules pass
+   * (decision 1). The rules that made today's folds do not run: one record
+   * per section, the note's cap, restatement folds. Each record joins
+   * `localToRef`.
    */
   const drawUnitRecords = async (
     i: number,
@@ -1322,6 +1325,39 @@ export async function deepStructureImportItems(
       ...(srcRef ? { sourceTitle: item.title } : {}),
     };
     const named: Array<{ name: string; kind: string; unit: NoteUnit }> = [];
+    const unitByN = new Map(units.map((u) => [u.n, u] as const));
+    /**
+     * The record a unit's idea is in, by the unit's `n`, when its body is a
+     * unit's text: the unit made it, or joined it. A later unit may join it.
+     */
+    const recordOfUnit = new Map<
+      number,
+      {
+        op: Extract<CompositeProposalOperation, { op: "create_entity" }>;
+        ref: string;
+        texts: string[];
+      }
+    >();
+    /**
+     * The record unit `unit` joins when its label says it continues unit
+     * `m`, else undefined: m is an earlier unit of the note, under the same
+     * headings, whose idea is in a record this note made (never a unit
+     * skipped, merged into another record, or linked to a pod record). The
+     * IS checked the join; the pod does not trust it. A chain (3 joins 2,
+     * 2 joined 1) ends at the record of its first unit.
+     */
+    const joinTarget = (unit: NoteUnit, m: unknown) => {
+      if (typeof m !== "number" || !Number.isInteger(m) || m >= unit.n)
+        return undefined;
+      const earlier = unitByN.get(m);
+      if (
+        !earlier ||
+        earlier.headingPath.length !== unit.headingPath.length ||
+        earlier.headingPath.some((h, k) => h !== unit.headingPath[k])
+      )
+        return undefined;
+      return recordOfUnit.get(m);
+    };
     for (const unit of units) {
       extractedDrawn++;
       counts.units++;
@@ -1353,6 +1389,24 @@ export async function deepStructureImportItems(
       for (const n of label.names ?? [])
         if (typeof n?.name === "string" && typeof n.kind === "string")
           named.push({ name: n.name.trim(), kind: n.kind, unit });
+      // One record per idea (founder, round 37): a unit that only continues
+      // an earlier unit's idea adds its text to that record's body, after a
+      // blank line, and makes no record of its own; the record keeps its
+      // title, kind, claim and fields. A join the pod refuses, or one the IS
+      // dropped (its `join_dropped` flag), leaves the unit its own record.
+      const joins = label.joins;
+      const asksJoin = joins !== undefined && joins !== null;
+      const joined = asksJoin ? joinTarget(unit, joins) : undefined;
+      if (joined) {
+        joined.texts.push(unit.text.trim());
+        joined.op.content = joined.texts.join("\n\n");
+        recordOfUnit.set(unit.n, joined);
+        localToRef.set(`unit:${unit.n}`, joined.ref);
+        counts.joined++;
+        continue;
+      }
+      if (asksJoin || label.flags?.includes("join_dropped"))
+        counts.joinRefused++;
       // An alias of a vault note is that note's subject, under its name.
       const title = aliasTitleByNorm.get(normTitle(shortTitle)) ?? shortTitle;
       // A kind the model was not offered is made as a note, and counted as
@@ -1488,6 +1542,9 @@ export async function deepStructureImportItems(
       if (content) {
         op.content = content;
         documentCount++;
+        // A later unit may join it while its body is its unit.
+        if (content === unit.text.trim())
+          recordOfUnit.set(unit.n, { op, ref, texts: [content] });
       }
       // Any other kind says its claim as its description, when it says more
       // than the title and is not the whole body.

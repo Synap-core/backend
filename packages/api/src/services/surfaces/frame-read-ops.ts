@@ -36,6 +36,7 @@ import {
   DATA_MAP_MAX_NODES,
   GRAPH_SKELETON_VERSION_MAX,
   RELATIONS_FROM_PAGE_MAX,
+  RELATIONS_MEMBERS_PAGE_MAX,
   relationsFromAnswer,
   ENTITIES_WINDOW_FRAME_MAX_LIMIT,
   EVENTS_WINDOW_MAX_LIMIT,
@@ -78,6 +79,7 @@ import {
   SEARCH_RECORDS_COLLECTIONS,
   PALETTE_MAX_LIMIT,
   paletteSearchAnswer,
+  paletteRouteAnswer,
   spaceHealthAnswer,
   RECENT_OPENED_KINDS,
   RECENT_OPENED_MAX,
@@ -90,6 +92,9 @@ import {
   SESSION_OPEN_ASKS_SCAN_MAX,
   sessionOpenAsksAnswer,
   type SessionOpenAsksAnswer,
+  documentThreadsAnswer,
+  documentThreadsAuthorIds,
+  type DocumentThreadsAnswer,
   type CellBridgeParamValue,
   type CellBridgeReadOp,
 } from "@synap-core/types/cell-bridge";
@@ -338,7 +343,11 @@ function entitiesCountParams(op: string, p: Params) {
 function entitiesAggregateParams(op: string, p: Params) {
   return {
     profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
-    field: required(op, "a field", str(p.field)),
+    // `count` reads no number field; the procedure asks for one otherwise.
+    field:
+      str(p.fn) === "count"
+        ? str(p.field)
+        : required(op, "a field", str(p.field)),
     // The procedure validates it (`ENTITY_AGGREGATE_FNS`).
     fn: required(op, "a fn", str(p.fn)) as EntityAggregateFn,
     statuses: listOfKnown(p.statuses),
@@ -643,6 +652,11 @@ export async function runFrameReadOp(
     inSpaces?: readonly string[];
     /** The reader is the command bar: `palette.search` names every space. */
     commandBar?: boolean;
+    /**
+     * The document the frame is drawn for (frame contract 68), as the door
+     * took it from the surface (`frameSurfaceDocumentId`), never a param.
+     */
+    documentId?: string;
   }
 ): Promise<unknown> {
   if (projectFilter) {
@@ -915,6 +929,30 @@ export async function runFrameReadOp(
       });
       return read;
     }
+    // The picture of an HTML page (frame contract 67): the procedure's own
+    // floor, `documents.get`'s; a refused document answers as it does there.
+    case "documents.picture": {
+      const { documentsRouter } = await import("../../routers/documents.js");
+      return documentsRouter.createCaller(ctx).picture({
+        documentId: required(op, "a documentId", str(p.documentId)),
+        theme: str(p.theme) === "light" ? "light" : "dark",
+      });
+    }
+    // The comment threads of the document the frame is drawn for (frame
+    // contract 68): the SURFACE's document, never a param (a frame does not
+    // read another object's comments); a surface with none is refused.
+    case "comments.threads": {
+      if (!surface?.documentId) {
+        throw badRequest(
+          `"${op}" reads the comments of the document this frame is drawn for, and this frame is drawn for none.`
+        );
+      }
+      return readDocumentThreads(
+        ctx,
+        surface.documentId,
+        str(p.state) === "resolved" ? "resolved" : "open"
+      );
+    }
     // One object by its id: the procedure its own page reads, unlensed (the
     // pod floors it to the viewer).
     // The lean read, and the process its run follows (frame contract 43,
@@ -1098,6 +1136,21 @@ export async function runFrameReadOp(
       const { relationsRouter } = await import("../../routers/relations.js");
       return relationsRouter.createCaller(ctx).listTypes();
     }
+    case "relations.members": {
+      // One record's members in the service's order (frame contract 71):
+      // `relations.members`, the one read (`readMembers`) the record's own page
+      // makes, with its floors: an edge or a record the viewer may not read is
+      // neither returned nor counted. A page at a time; a refused or failed
+      // read is thrown, never an empty list. The lens is the door's.
+      const { relationsRouter } = await import("../../routers/relations.js");
+      return relationsRouter.createCaller(ctx).members(
+        defined({
+          entityId: required(op, "an id", str(p.id)),
+          limit: int(p.limit, 1, RELATIONS_MEMBERS_PAGE_MAX),
+          offset: int(p.offset, 0, 100_000) ?? 0,
+        })
+      );
+    }
     case "events.window": {
       // What happened in a window (frame contract 33): THE events door
       // (`events.window`, the floored read `events.search` makes), lean and
@@ -1268,6 +1321,18 @@ export async function runFrameReadOp(
                 everySpace: surface?.commandBar === true,
               }
             : { kind: "pod" },
+          p
+        )
+      );
+    }
+    case "palette.route": {
+      // WHERE a typed line could be sent (frame contract 69): at most three of
+      // the viewer's live sessions, each with its reason. Same lens as
+      // `palette.search`; it only suggests.
+      return paletteRouteAnswer(
+        await runPaletteRoute(
+          viewerCtx,
+          workspaceId ? { kind: "space", workspaceId } : { kind: "pod" },
           p
         )
       );
@@ -2091,6 +2156,46 @@ async function readOpenAsks(
 }
 
 /**
+ * The document a frame is drawn for (frame contract 68), from its SURFACE
+ * only: an html page (`{kind: "document", id}`) is its own; a cell or a
+ * draft takes the host's `documentId` (the document page's own, whose room
+ * it relays); any other surface has none. Never the frame's params. PURE.
+ */
+export function frameSurfaceDocumentId(
+  surface: { kind: string; id?: string },
+  hostDocumentId?: string | null
+): string | null {
+  if (surface.kind === "document") return surface.id || null;
+  if (surface.kind === "cell" || surface.kind === "draft") {
+    return hostDocumentId || null;
+  }
+  return null;
+}
+
+/**
+ * `comments.threads` (frame contract 68): ONE document's threads in `state`,
+ * through the viewer's own `comments.list` (`listObjectComments`: the
+ * document's read floor and its room's visibility; a document the viewer
+ * cannot read is its NOT_FOUND, never an empty list), each author named
+ * (`resolveActorNames`), projected lean (`documentThreadsAnswer`).
+ */
+async function readDocumentThreads(
+  ctx: Context,
+  documentId: string,
+  state: "open" | "resolved"
+): Promise<DocumentThreadsAnswer> {
+  const { commentsRouter } = await import("../../routers/comments.js");
+  const listing = await commentsRouter.createCaller(ctx).list({
+    object: { type: "document", id: documentId },
+    state,
+  });
+  const { resolveActorNames } =
+    await import("../../utils/resolve-actor-names.js");
+  const names = await resolveActorNames(documentThreadsAuthorIds(listing));
+  return documentThreadsAnswer(listing, state, names);
+}
+
+/**
  * The questions waiting on the viewer in a project's sessions (frame contract
  * 63, `CELL_BRIDGE_PROJECT_MERGED_OPS`): read ONCE by the sessions' own
  * project, never per space. No space lens (an absent one would fall back to
@@ -2188,6 +2293,60 @@ async function runPaletteSearch(
         ? { limit: int(p.limit, 1, PALETTE_MAX_LIMIT) }
         : {}),
     }
+  );
+}
+
+/** `palette.route`'s read from a frame's params, in the lens given. */
+async function runPaletteRoute(
+  viewerCtx: Context,
+  scope: import("../palette-search/palette-search.js").PaletteScope,
+  p: Params
+) {
+  const [{ paletteRoute }, { defaultPaletteRouteDeps }, { callerPrincipal }] =
+    await Promise.all([
+      import("../palette-route/palette-route.js"),
+      import("../palette-route/palette-route.deps.js"),
+      import("./frame-read.js"),
+    ]);
+  const viewer = viewerOf(viewerCtx);
+  // The line may be empty when the page gives an anchor (both names, or none).
+  const anchorKind = str(p.anchorKind);
+  const anchorId = str(p.anchorId);
+  return paletteRoute(
+    callerPrincipal({
+      userId: viewer.userId,
+      agentUserId: viewer.agentUserId,
+      keyWorkspaceId: viewerCtx.keyWorkspaceId,
+    }),
+    {
+      query: str(p.query)?.trim() ?? "",
+      scope,
+      anchor:
+        anchorKind && anchorId ? { kind: anchorKind, id: anchorId } : null,
+    },
+    defaultPaletteRouteDeps
+  );
+}
+
+/**
+ * `palette.route` under a project LENS (`CELL_BRIDGE_PROJECT_MERGED_OPS`):
+ * ONE read over the sessions of the project's spaces the caller reads; the
+ * project is the lens' too, so a session of it touched today may be offered.
+ */
+export async function readProjectPaletteRoute(
+  viewerCtx: Context,
+  projectId: string,
+  spaces: readonly string[],
+  limited: boolean,
+  lens: string | null,
+  p: Params
+): Promise<unknown> {
+  return paletteRouteAnswer(
+    await runPaletteRoute(
+      viewerCtx,
+      { kind: "project", projectId, spaceIds: spaces, limited, lens },
+      p
+    )
   );
 }
 

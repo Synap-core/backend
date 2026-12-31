@@ -22,10 +22,11 @@
  * release" guessed here: they send what they previewed. Making the page again
  * changes nothing for the person until the owner sends the new version.
  *
- * JOINING. The person is invited by one `page` invite (`invites`, 7 days,
- * its link copied by the sharer) and accepts through the one accept door. That
- * writes `grantee_user_id` on the row and nothing else: no space, pod or
- * project seat.
+ * JOINING. The person is invited by one `page` invite (`invites`, 7 days),
+ * emailed ONCE, when it is made, by the pod's one mailer (`emailInvite`); when
+ * no email went the sharer copies its link. Sharing again while it is open
+ * emails nobody. They accept through the one accept door, which writes
+ * `grantee_user_id` on the row and nothing else: no space, pod or project seat.
  */
 
 import { TRPCError } from "@trpc/server";
@@ -33,6 +34,7 @@ import { randomUUID } from "node:crypto";
 import {
   getDb,
   getRequestApiKeyId,
+  drizzleSql,
   and,
   desc,
   eq,
@@ -46,20 +48,27 @@ import {
   invites,
   resourceShares,
   users,
+  views,
   workspaces,
 } from "@synap/database/schema";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
 import { auditLog } from "../../utils/audit-log.js";
+import { getPodAdminRole } from "../../utils/workspace-role.js";
 import {
   inviteTokenColumns,
   newInviteToken,
 } from "../../routers/workspaces/invite-token.js";
-import { INVITE_TTL_MS } from "../../routers/workspaces/helpers.js";
+import {
+  emailInvite,
+  INVITE_TTL_MS,
+  type InviteEmailIssue,
+} from "../../routers/workspaces/helpers.js";
 import { isFramePage } from "../surfaces/frame-read.js";
 import {
   assertMaySharePage,
+  assertMayShareView,
   liveShareWhere,
   openNowWhere,
   pageInviteWhere,
@@ -78,7 +87,7 @@ import {
   PUBLISHED_PAGE_KEY,
   buildPublishedPage,
   composePublishedPage,
-  pageReadsForReview,
+  pageAsAsked,
   readPublishedPagePayload,
 } from "./published-page.js";
 import {
@@ -89,24 +98,16 @@ import {
   type ShareActor,
 } from "./share-service.js";
 
-const badRequest = (message: string) =>
+export const badRequest = (message: string) =>
   new TRPCError({ code: "BAD_REQUEST", message });
 
 const shareNotFound = () =>
   new TRPCError({ code: "NOT_FOUND", message: "Share not found" });
 
-/**
- * No email goes yet: the Control Plane's mailer does not know a `page` invite,
- * and it is not sent an address and a live link only to refuse them. When it
- * does, this is `emailInvite({ type: "page", … })` (`helpers.ts`).
- */
-export const PAGE_INVITE_NOT_EMAILED =
-  "Emailing a page invite is not available yet. Copy the link and send it yourself.";
-
 /** The most people one page's list returns. */
 export const PAGE_SHARE_LIST_CAP = 100;
 
-const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // ── Who may ──────────────────────────────────────────────────────────────────
 
@@ -272,6 +273,11 @@ export interface PagePersonInvite {
   emailSent: boolean;
   /** Why the email of a NEW invite did not go; the link is then copied. */
   emailError: string | null;
+  /**
+   * `emailError` as a key: this pod cannot send, nobody answered in time (the
+   * email may still arrive), or it did not go. Null when it went or none was due.
+   */
+  emailIssue: InviteEmailIssue | null;
   /** The invite link's token: ONCE, to a signed-in person's fresh invite only. */
   token?: string;
 }
@@ -323,8 +329,9 @@ export async function sharePageWithPerson(
       resourceId: plan.page.id,
       workspaceId: plan.page.workspaceId,
       // What the reviewer decides on: the page, the version, the person and
-      // the data that will be frozen into their copy.
-      pageTitle: plan.page.title,
+      // the data that will be frozen into their copy. The page's name, its reads
+      // and what holds the approval to both come from one read of it.
+      ...(await pageAsAsked(database, plan.page.id)),
       versionId: plan.versionId,
       versionNumber: plan.versionNumber,
       inviteEmail: plan.email,
@@ -333,7 +340,6 @@ export async function sharePageWithPerson(
         ? { expiresAt: plan.expiresAt?.toISOString() ?? null }
         : {}),
       ...(req.shareId ? { shareId: req.shareId } : {}),
-      pageReads: await pageReadsForReview(database, plan.page.id),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -360,6 +366,8 @@ export async function applyPageShare(
     /** The key the agent's proposal was filed with: its grant bounds the reads. */
     agentApiKeyId?: string | null;
     sourceProposalId?: string;
+    /** The page as an approved request asked for it (`pageAsAsked`). */
+    askedFingerprint?: string;
     mintToken: boolean;
   }
 ): Promise<Exclude<PageShareResult, { status: "proposed" }>> {
@@ -385,6 +393,20 @@ export async function applyPageShare(
                 apiKeyId: opts.agentApiKeyId ?? null,
               }
             : null,
+          ...(opts.askedFingerprint !== undefined
+            ? {
+                asked: {
+                  fingerprint: opts.askedFingerprint,
+                  title: plan.page.title,
+                  changed: () =>
+                    new TRPCError({
+                      code: "CONFLICT",
+                      message:
+                        "This page changed since it was asked to be shared (its name, its space or what it reads), so nothing was sent. Reject this request and ask to share it again to send the page as it is now.",
+                    }),
+                },
+              }
+            : {}),
         });
   const frozen = payload && {
     publishedDocumentVersionId: plan.versionId,
@@ -394,9 +416,87 @@ export async function applyPageShare(
     } as Record<string, unknown>,
   };
 
+  const written = await writePersonShare(database, {
+    resource: {
+      type: "document",
+      id: plan.page.id,
+      rowWorkspaceId: plan.page.workspaceId,
+      workspaceId: plan.page.workspaceId,
+    },
+    op: "share_page",
+    email: plan.email,
+    live,
+    same,
+    expiresAt,
+    frozen,
+    ...opts,
+  });
+
+  return {
+    ...written,
+    email: plan.email,
+    versionId: plan.versionId,
+    expiresAt,
+    frozen: payload && {
+      reads: payload.reads.length,
+      failed: payload.reads.filter((r) => !r.ok).length,
+    },
+  };
+}
+
+/** What a person share keeps of what is sent: 0588 pins a page, 0601 a view's rows. */
+export interface FrozenShare {
+  publishedDocumentVersionId: string | null;
+  publishedProperties: Record<string, unknown>;
+}
+
+export type LivePersonShare = NonNullable<
+  Awaited<ReturnType<typeof loadLiveShare>>
+>;
+
+/**
+ * THE one write of a share with one person, for a page or a copy of a view:
+ * the row, its one invite, the one email. The caller has authorized it.
+ */
+export async function writePersonShare(
+  database: Db,
+  args: {
+    resource: {
+      type: "document" | "view";
+      id: string;
+      /** The share row's own space: NULL for a view (0601). */
+      rowWorkspaceId: string | null;
+      /** Where the thing shared sits, for the audit line. */
+      workspaceId: string | null;
+    };
+    op: "share_page" | "share_view";
+    email: string;
+    live: LivePersonShare | undefined;
+    /** The live row already says exactly this: nothing is written on it. */
+    same: boolean;
+    expiresAt: Date | null;
+    /** Null keeps what the live row holds. */
+    frozen: FrozenShare | null;
+    userId: string;
+    agentUserId?: string | null;
+    sourceProposalId?: string;
+    mintToken: boolean;
+  }
+): Promise<{
+  status: "created" | "updated" | "exists";
+  shareId: string;
+  person: PagePersonInvite;
+  rowsWritten: number;
+}> {
+  const { resource, email, live, same, expiresAt, frozen } = args;
   const now = new Date();
   const token = newInviteToken();
   const written = await database.transaction(async (tx) => {
+    // One share of this page with this address at a time: two at once after
+    // the invite ran out would each make, and email, a new one.
+    await tx.execute(
+      drizzleSql`select pg_advisory_xact_lock(hashtext(${`page-invite:${resource.id}:${email}`}))`
+    );
     let shareId: string;
     let joined: boolean;
     if (live) {
@@ -407,7 +507,10 @@ export async function applyPageShare(
             .update(resourceShares)
             .set({
               ...(frozen ?? {}),
-              ...(frozen ? { publishedAt: now, publishedBy: opts.userId } : {}),
+              ...(frozen ? { publishedAt: now, publishedBy: args.userId } : {}),
+              // A row in no space is read by its creator only: it follows whose
+              // rows it holds now.
+              ...(resource.type === "view" ? { createdBy: args.userId } : {}),
               expiresAt,
               updatedAt: now,
             })
@@ -428,17 +531,17 @@ export async function applyPageShare(
       const [row] = await tx
         .insert(resourceShares)
         .values({
-          resourceType: "document",
-          resourceId: plan.page.id,
-          workspaceId: plan.page.workspaceId,
+          resourceType: resource.type,
+          resourceId: resource.id,
+          workspaceId: resource.rowWorkspaceId,
           audience: "person",
-          granteeEmail: plan.email,
+          granteeEmail: email,
           state: "published",
           publishedAt: now,
-          publishedBy: opts.userId,
+          publishedBy: args.userId,
           ...frozen!,
           expiresAt,
-          createdBy: opts.userId,
+          createdBy: args.userId,
           permissions: { read: true },
         })
         .onConflictDoNothing()
@@ -453,28 +556,30 @@ export async function applyPageShare(
       .select({ id: invites.id, expiresAt: invites.expiresAt })
       .from(invites)
       .where(
-        and(
-          pageInviteWhere(plan.page.id, plan.email),
-          gt(invites.expiresAt, now)
-        )
+        and(pageInviteWhere(resource.id, email), gt(invites.expiresAt, now))
       )
       .limit(1);
     if (open) {
+      // The invitation names who sent what it opens now.
+      await tx
+        .update(invites)
+        .set({ invitedBy: args.userId })
+        .where(eq(invites.id, open.id));
       return { shareId, invite: open, status: "already_invited" as const };
     }
     // A dead link leaves with the new one: one invite per page and address.
-    await tx.delete(invites).where(pageInviteWhere(plan.page.id, plan.email));
+    await tx.delete(invites).where(pageInviteWhere(resource.id, email));
     const [invite] = await tx
       .insert(invites)
       .values({
         type: "page",
         workspaceId: null,
-        resourceType: "document",
-        resourceId: plan.page.id,
-        email: plan.email,
+        resourceType: resource.type,
+        resourceId: resource.id,
+        email,
         role: "guest",
         ...inviteTokenColumns(token),
-        invitedBy: opts.userId,
+        invitedBy: args.userId,
         expiresAt: new Date(now.getTime() + INVITE_TTL_MS),
       })
       .returning({ id: invites.id, expiresAt: invites.expiresAt });
@@ -488,40 +593,50 @@ export async function applyPageShare(
     action: live ? "update" : "create",
     phase: "completed",
     subjectId: written.shareId,
-    userId: opts.userId,
-    agentUserId: opts.agentUserId ?? undefined,
-    proposalId: opts.sourceProposalId,
-    workspaceId: plan.page.workspaceId,
+    userId: args.userId,
+    agentUserId: args.agentUserId ?? undefined,
+    proposalId: args.sourceProposalId,
+    workspaceId: resource.workspaceId,
     // Ids only: the space's members read this line, and the address is the
     // owner's to show.
     data: {
-      op: "share_page",
+      op: args.op,
       shareId: written.shareId,
-      resourceType: "document",
-      resourceId: plan.page.id,
-      versionId: plan.versionId,
+      resourceType: resource.type,
+      resourceId: resource.id,
+      versionId: frozen?.publishedDocumentVersionId ?? live?.versionId ?? null,
       inviteId: written.invite?.id ?? null,
       outcome: status,
     },
   });
 
+  // After the commit: a failed email never undoes the share, and its link is
+  // still handed over below. The title is the frozen one, as the link shows.
+  const mail = fresh
+    ? await emailInvite({
+        type: "page",
+        email,
+        role: "guest",
+        inviteToken: token,
+        inviterUserId: args.userId,
+        resourceTitle: publicTitleAndProperties(
+          frozen?.publishedProperties ?? live?.snapshot
+        ).title,
+        accessEndsAt: expiresAt,
+      })
+    : null;
+
   return {
     status,
     shareId: written.shareId,
-    email: plan.email,
-    versionId: plan.versionId,
-    expiresAt,
     person: {
       status: written.status,
       inviteId: written.invite?.id ?? null,
       expiresAt: written.invite?.expiresAt ?? null,
-      emailSent: false,
-      emailError: fresh ? PAGE_INVITE_NOT_EMAILED : null,
-      ...(fresh && opts.mintToken ? { token } : {}),
-    },
-    frozen: payload && {
-      reads: payload.reads.length,
-      failed: payload.reads.filter((r) => !r.ok).length,
+      emailSent: mail?.sent ?? false,
+      emailError: mail && !mail.sent ? mail.reason : null,
+      emailIssue: mail && !mail.sent ? mail.issue : null,
+      ...(fresh && args.mintToken ? { token } : {}),
     },
     rowsWritten: status === "exists" ? 0 : 1,
   };
@@ -533,13 +648,18 @@ const concurrentChange = () =>
     message: "This share just changed. Open the list again, then try again.",
   });
 
-async function loadLiveShare(database: Db, pageId: string, email: string) {
+export async function loadLiveShare(
+  database: Db,
+  pageId: string,
+  email: string
+) {
   const [row] = await database
     .select({
       id: resourceShares.id,
       versionId: resourceShares.publishedDocumentVersionId,
       expiresAt: resourceShares.expiresAt,
       granteeUserId: resourceShares.granteeUserId,
+      snapshot: resourceShares.publishedProperties,
     })
     .from(resourceShares)
     .where(liveShareWhere(pageId, email))
@@ -558,7 +678,9 @@ export async function updatePageShare(
 ): Promise<PageShareResult> {
   const database = await getDb();
   const share = await loadManagedShare(database, actor.userId, req.shareId);
-  if (share.revokedAt) throw shareNotFound();
+  if (share.revokedAt || share.resourceType !== "document") {
+    throw shareNotFound();
+  }
   return sharePageWithPerson(actor, {
     documentId: share.pageId,
     versionId: req.versionId,
@@ -570,8 +692,10 @@ export async function updatePageShare(
 // ── Stop ─────────────────────────────────────────────────────────────────────
 
 /**
- * A share the caller may manage. An id that names no share and one the caller
- * may not manage are the SAME answer: the person it was sent to knows its id.
+ * A share the caller may manage, of a page or of a view. An id that names no
+ * share and one the caller may not manage are the SAME answer: the person it
+ * was sent to knows its id. A copy of a view may also be stopped by the pod's
+ * owner: what left the pod is theirs to end, whoever sent it.
  */
 async function loadManagedShare(
   database: Db,
@@ -579,8 +703,10 @@ async function loadManagedShare(
   shareId: string
 ): Promise<{
   id: string;
+  resourceType: "document" | "view";
+  /** The page, or the view. */
   pageId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   email: string;
   revokedAt: Date | null;
 }> {
@@ -593,38 +719,57 @@ async function loadManagedShare(
       email: resourceShares.granteeEmail,
       revokedAt: resourceShares.revokedAt,
       ownerId: documents.userId,
+      resourceType: resourceShares.resourceType,
+      createdBy: resourceShares.createdBy,
+      viewOwnerId: views.userId,
+      viewWorkspaceId: views.workspaceId,
     })
     .from(resourceShares)
-    // A deleted page's shares can still be stopped.
+    // A deleted page's (or view's) shares can still be stopped.
     .leftJoin(documents, eq(documents.id, resourceShares.resourceId))
+    .leftJoin(views, eq(views.id, resourceShares.resourceId))
     .where(eq(resourceShares.id, shareId))
     .limit(1);
-  if (!row || row.audience !== "person" || !row.workspaceId || !row.email) {
-    throw shareNotFound();
-  }
+  if (!row || row.audience !== "person" || !row.email) throw shareNotFound();
+  const isView = row.resourceType === "view";
   try {
-    await assertMaySharePage(database, userId, {
-      workspaceId: row.workspaceId,
-      ownerId: row.ownerId ?? "",
-    });
+    if (isView && (await getPodAdminRole(userId)) === "owner") {
+      // Nothing of the view itself is said to them.
+    } else if (isView) {
+      // A deleted view leaves its shares to the person who made them.
+      await assertMayShareView(database, userId, {
+        workspaceId: row.viewWorkspaceId,
+        userId: row.viewOwnerId ?? row.createdBy,
+      });
+    } else {
+      if (!row.workspaceId) throw shareNotFound();
+      await assertMaySharePage(database, userId, {
+        workspaceId: row.workspaceId,
+        ownerId: row.ownerId ?? "",
+      });
+    }
   } catch (err) {
-    if (err instanceof TRPCError && err.code === "FORBIDDEN") {
+    if (
+      err instanceof TRPCError &&
+      (err.code === "FORBIDDEN" || err.code === "NOT_FOUND")
+    ) {
       throw shareNotFound();
     }
     throw err;
   }
   return {
     id: row.id,
+    resourceType: isView ? "view" : "document",
     pageId: row.pageId,
-    workspaceId: row.workspaceId,
+    workspaceId: isView ? row.viewWorkspaceId : row.workspaceId,
     email: row.email,
     revokedAt: row.revokedAt,
   };
 }
 
 /**
- * Stop sharing a page with one person, permanently: their next open is "not
- * found" and an unused invite link is dead, in one transaction. Direct for
+ * Stop sharing a page, or a copy of a view, with one person, permanently: their
+ * next open is "not found" and an unused invite link is dead, in one transaction. Direct for
  * everyone (it only narrows), inside a key's grant. A copy already open in a
  * tab cannot be taken back.
  */
@@ -653,9 +798,9 @@ export async function unsharePage(
     agentUserId: agentOf(actor) ?? undefined,
     workspaceId: share.workspaceId,
     data: {
-      op: "unshare_page",
+      op: share.resourceType === "view" ? "unshare_view" : "unshare_page",
       shareId,
-      resourceType: "document",
+      resourceType: share.resourceType,
       resourceId: share.pageId,
       revoked: true,
     },
@@ -672,6 +817,8 @@ export interface SharedPage {
   /** Who sent it, by name; null when the account has none. Never an address. */
   sharedBy: string | null;
   sharedAt: Date;
+  /** A copy of a view: how many rows it holds, and whether the view has more. */
+  copy: { rows: number; more: boolean } | null;
 }
 
 /**
@@ -731,6 +878,7 @@ export async function openSharedPage(
     page: redactInternalIds(composePublishedPage(pinned.body.content, payload)),
     sharedBy: row.sharedBy?.trim() || null,
     sharedAt: row.publishedAt,
+    copy: null,
   };
 }
 

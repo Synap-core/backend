@@ -134,6 +134,10 @@ const SCHEDULES: Record<string, Declared> = {
     kind: "retention",
     why: "keeps 24 hours of write receipts",
   },
+  DOCUMENT_PURGE_QUEUE: {
+    kind: "retention",
+    why: "removes documents deleted over 30 days ago, with their files",
+  },
   PUSH_DEVICE_SWEEP_QUEUE: {
     kind: "retention",
     why: "stops pushing to phones unused for 90 days",
@@ -392,11 +396,6 @@ const INTERVALS: Record<string, Declared & { count: number }> = {
     count: 1,
     kind: "cache",
     why: "evicts rate entries",
-  },
-  "packages/api/src/event-stream-manager.ts": {
-    count: 1,
-    kind: "heartbeat",
-    why: "keeps streams open",
   },
   "packages/api/src/utils/event-stream-relay.ts": {
     count: 1,
