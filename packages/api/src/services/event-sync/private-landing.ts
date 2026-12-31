@@ -438,7 +438,10 @@ const REF_FIELDS = [
   "toEntityRef",
 ] as const;
 
-/** The existing record an op would change or attach to, when it names one by id. */
+/**
+ * The existing record an op would change or attach to, when it names one by id.
+ * `create_link` is not judged: it joins steps of a plan, and an import never files one.
+ */
 function existingRecordOf(op: CompositeProposalOperation): string | null {
   const id =
     op.op === "create_entity"

@@ -530,7 +530,7 @@ function describeNameMatchedText(plan: NameMatchTextPlan): string {
 /** How many items a personal connection's pull left alone at filing: a number only. */
 function describeLeftAlone(n: number): string {
   if (n === 0) return "";
-  return `${n} ${n === 1 ? "item" : "items"} left alone (matched to ${n === 1 ? "a record" : "records"} others read)`;
+  return `${n} ${n === 1 ? "item" : "items"} left alone (${n === 1 ? "its record isn't" : "their records aren't"} yours to change)`;
 }
 
 /** Each file of the run (`input.items`) → the hash of the text it sent. */

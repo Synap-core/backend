@@ -259,7 +259,7 @@ describe("materializeCompositeGraph — a personal connection's rule on a retry 
       expect.objectContaining({
         opIndex: 2,
         outcome: "skipped",
-        reason: expect.stringContaining("read by others"),
+        reason: expect.stringContaining("yours to change"),
       })
     );
   });

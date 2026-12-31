@@ -1692,7 +1692,7 @@ export async function materializeCompositeGraph(
         heldRefs.add(op.ref);
         leaveOut(
           i,
-          "This record is read by others, so nothing was written on it."
+          "This record isn't yours to change, so nothing was written on it."
         );
         return;
       }
@@ -2071,7 +2071,7 @@ export async function materializeCompositeGraph(
           if (asFiled.ref) heldRefs.add(asFiled.ref);
           leaveOut(
             i,
-            "This record is read by others, so nothing was written on it."
+            "This record isn't yours to change, so nothing was written on it."
           );
           await settle("entities", "skipped");
           continue;
@@ -2183,7 +2183,7 @@ export async function materializeCompositeGraph(
               if (op.ref) heldRefs.add(op.ref);
               leaveOut(
                 i,
-                "This record is read by others, so nothing was written on it."
+                "This record isn't yours to change, so nothing was written on it."
               );
               await settle("entities", "skipped");
               continue;
@@ -2298,7 +2298,7 @@ export async function materializeCompositeGraph(
               if (op.ref) heldRefs.add(op.ref);
               leaveOut(
                 i,
-                "This record is read by others, so nothing was written on it."
+                "This record isn't yours to change, so nothing was written on it."
               );
               await settle("entities", "skipped");
               continue;
@@ -2751,7 +2751,7 @@ export async function materializeCompositeGraph(
         opIndex: index,
         outcome: "skipped",
         reason:
-          "This record is read by others, so no connection was added to it.",
+          "This record isn't yours to change, so no connection was added to it.",
       });
       await settle("relations", "skipped");
     }
@@ -2793,7 +2793,7 @@ export async function materializeCompositeGraph(
             outcome === "failed"
               ? relationError
               : why === "held"
-                ? "This record is read by others, so no connection was added to it."
+                ? "This record isn't yours to change, so no connection was added to it."
                 : outcome === "skipped"
                   ? "It would connect a record to itself."
                   : undefined;
@@ -3103,7 +3103,7 @@ export async function materializeCompositeGraph(
             heldRefs.add(op.ref);
             leaveOut(
               i,
-              "This record is read by others, so nothing was written on it."
+              "This record isn't yours to change, so nothing was written on it."
             );
             continue;
           }

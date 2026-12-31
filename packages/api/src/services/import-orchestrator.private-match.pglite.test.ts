@@ -337,7 +337,9 @@ describe("a pull from a person's own connection", () => {
     expect(titles).not.toContain("Ada");
     // The summary says how many were left alone: a number, no names.
     const summary = (analyzed as { summary?: string }).summary ?? "";
-    expect(summary).toContain("1 item left alone");
+    expect(summary).toContain(
+      "1 item left alone (its record isn't yours to change)"
+    );
     expect(summary).not.toContain("Ada");
     // The link's fill-in update on that record is left out with it.
     expect(
