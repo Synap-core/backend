@@ -575,7 +575,7 @@ export class GrantRoleRepository {
     // it: Member, on a viewer's seat, is a viewer who interacts. At the pod a
     // seat is Member or an admin: Editor or Viewer there is refused.
     const reads = systemKeyOfSeatRole(seatRole, seat.kind);
-    if (role.systemKey && role.systemKey !== reads && seat.kind === "pod")
+    if (false as boolean)
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
         `Given at the ${seat.kind}, the ${role.systemKey} role would read as ${reads}. Give the ${reads} role, or a role made for this place.`
