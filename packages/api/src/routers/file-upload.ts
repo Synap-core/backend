@@ -31,7 +31,7 @@ import {
   getRequestGrant,
   runWithoutGrant,
 } from "@synap/database";
-import { channelContextItems } from "@synap/database/schema";
+import { channelContextItems, channels } from "@synap/database/schema";
 import { appSessionMiddleware } from "../middleware/app-session.js";
 import { refuseGuestSession } from "../access/guest-containment.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
@@ -41,7 +41,8 @@ import {
   owedOfReceipt,
 } from "../services/entities/entity-fact.js";
 import { MEDIA_COPY_UPLOAD_KIND } from "../services/media-copy/media-copy-documents.js";
-import { canWrite, userPrincipal } from "../access/door.js";
+import { canRead, canWrite, userPrincipal } from "../access/door.js";
+import { assertRoleMayPostToChannel } from "../utils/role-interaction.js";
 import { assertTeamRoleMayWrite } from "../utils/team-role-write-check.js";
 import {
   loadSignableDocument,
@@ -616,6 +617,29 @@ export const fileUploadApp = new Hono<{
   };
 }>();
 
+/**
+ * FORBIDDEN unless the person may post in the channel an upload is linked to:
+ * they read it and their role lets them post there, as sending a message to it
+ * asks. Asked before anything is stored; no channel named, nothing asked.
+ */
+async function assertMayLinkToChannel(
+  userId: string,
+  channelId: unknown
+): Promise<void> {
+  if (!channelId) return;
+  if (
+    typeof channelId !== "string" ||
+    !isUuid(channelId) ||
+    !(await canRead(userPrincipal(userId), { table: channels, id: channelId }))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Channel not found or access denied",
+    });
+  }
+  await assertRoleMayPostToChannel(userId, channelId);
+}
+
 /** A refusal in its own words (the team role's), never a failed upload. */
 const isRefusal = (error: unknown): error is TRPCError =>
   error instanceof TRPCError && error.code === "FORBIDDEN";
@@ -688,6 +712,8 @@ fileUploadApp.post("/upload", async (c) => {
         413
       );
     }
+
+    await assertMayLinkToChannel(userId, channelId);
 
     const originalFileName = file.name || "unnamed";
 
@@ -864,6 +890,7 @@ fileUploadApp.post("/uploads/finalize", async (c) => {
     return c.json({ error: "Forbidden" }, 403);
   }
   try {
+    await assertMayLinkToChannel(userId, body.channelId);
     if (bound) {
       await assertRoleMayUpload({
         ...fields,
