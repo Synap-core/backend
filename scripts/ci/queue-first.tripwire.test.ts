@@ -8,7 +8,9 @@
  *      never carries a required check's name (a skipped job counts as passed).
  * The bot's pass that calls the release: merge-bot.tripwire.test.ts (H).
  * NOT COVERED: GitHub's own evaluation of the `if:` and `name:` expressions
- * (read as text), and what a re-run does with them.
+ * (read as text). Seen on backend#3236, run 52876220577: a waiting draft ran
+ * "What changed" and Preflight only, and GitHub reported each renamed job
+ * under its `name:` expression's own text, unevaluated.
  */
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,7 +55,7 @@ describe("1. the hold", () => {
       expect(queueLength(bad), JSON.stringify(bad)).toBeNull();
   });
 
-  const run = async (fetchFn: unknown) => {
+  const run = async (fetchFn: unknown, wait = true) => {
     const dir = mkdtempSync(join(tmpdir(), "queue-first-"));
     try {
       const log: string[] = [];
@@ -68,6 +70,7 @@ describe("1. the hold", () => {
         env,
         log: (l: string) => log.push(l),
         fetchFn,
+        wait,
       });
       const file = (p: string) => {
         try {
@@ -97,6 +100,13 @@ describe("1. the hold", () => {
     expect(r).toMatchObject({ busy: true, out: "busy=true\n" });
     expect(r.held).toContain("The merge queue has 2 PR(s)");
     expect(r.summary).toContain("### Not tested yet: merge queue first");
+  });
+  it("switched off: the queue is not even read", async () => {
+    const r = await run(async () => {
+      throw new Error("read");
+    }, false);
+    expect(r).toMatchObject({ busy: false, out: "busy=false\n", held: null });
+    expect(r.log).not.toContain("::warning::");
   });
   it.each([
     ["empty", ok(reply(0))],

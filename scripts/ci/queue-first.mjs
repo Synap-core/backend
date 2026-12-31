@@ -20,8 +20,9 @@
  *    attempt asks the queue again, so it can be held again.
  *
  * ── LIMITS ───────────────────────────────────────────────────────────────────
- * - No time limit: a queue that never empties holds drafts as long. A PR
- *   marked ready is never held.
+ * - No time limit: a queue that never empties holds drafts as long (28-31 Dec
+ *   2026: it was busy 53 of 70 hours, once 13 h in a row). A PR marked ready
+ *   is never held. DRAFTS_WAIT turns the whole rule off.
  * - A held run still uses one short job per workflow, and ci.yml's Preflight.
  * - A draft whose base is not main keeps its Release gate (ci.yml holds only
  *   what scripts/ci-changes.mjs calls "draft", never "stacked").
@@ -43,6 +44,12 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 
+/**
+ * THE KILL SWITCH: false = no draft waits, as before 2026-12-31 (the bot still
+ * starts the runs already held). A constant, not a repository variable:
+ * turning it off is a reviewed one-line PR.
+ */
+export const DRAFTS_WAIT = false;
 /** The artifact a held run leaves (one name in both workflows). */
 export const HELD_ARTIFACT = "waits-for-merge-queue";
 /** The workflows that hold a draft's run. */
@@ -229,7 +236,13 @@ export async function main({
   env = process.env,
   log = console.log,
   fetchFn,
+  wait = DRAFTS_WAIT,
 } = {}) {
+  if (!wait) {
+    log("drafts do not wait (DRAFTS_WAIT is off)");
+    appendFileSync(env.GITHUB_OUTPUT, "busy=false\n");
+    return false;
+  }
   const n = await readQueueLength({
     repo: env.GITHUB_REPOSITORY,
     token: env.GITHUB_TOKEN,
