@@ -2931,9 +2931,11 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
     userId,
     agentUserId: input.agentUserId,
     workspaceId: input.workspaceId,
+    // A way to connect has no capability link of its own: its anchor does, and
+    // the anchor is what the gate approved.
     boundToCallingCapability: await isOwnCapabilityKey(
       secretRow,
-      tool.id,
+      tool.methodOf ?? tool.id,
       userId
     ),
   });
