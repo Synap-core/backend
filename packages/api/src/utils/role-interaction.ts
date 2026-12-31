@@ -24,6 +24,7 @@ import {
   eq,
   isNull,
   projectIdsOfRecord,
+  ne,
   roleAnswerOf,
   type TeamRoleAnswer,
 } from "@synap/database";
@@ -32,6 +33,9 @@ import {
   entities,
   focusSessions,
   projectTracks,
+  ChannelMemberKind,
+  channelMembers,
+  ChannelType,
 } from "@synap/database/schema";
 import type { InteractionRoleAct } from "@synap-core/types/grants";
 import { TRPCError } from "@trpc/server";
@@ -89,6 +93,57 @@ export async function assertRoleMayInteract(
     });
 }
 
+/** A channel, as a post into it is judged. */
+export type PostedChannel = Pick<
+  typeof channels.$inferSelect,
+  "id" | "userId" | "channelType" | "workspaceId" | "projectId"
+>;
+
+const PRIVATE_TYPES: readonly string[] = [
+  ChannelType.THREAD,
+  ChannelType.PERSONAL,
+  ChannelType.SUB_THREAD,
+];
+
+/** A kind of conversation only its owner is in, until they seat somebody. */
+export function isPrivateChannelType(type: string): boolean {
+  return PRIVATE_TYPES.includes(type);
+}
+
+/**
+ * A person's OWN conversation with their AI, which nobody else is in: talking
+ * there is no post in the space it was opened from, whatever their role there.
+ * One that seats another person is a room like any other.
+ */
+async function isOwnPrivateThread(
+  personId: string,
+  channel: PostedChannel
+): Promise<boolean> {
+  if (channel.userId !== personId || !isPrivateChannelType(channel.channelType))
+    return false;
+  const [other] = await db
+    .select({ id: channelMembers.id })
+    .from(channelMembers)
+    .where(
+      and(
+        eq(channelMembers.channelId, channel.id),
+        ne(channelMembers.memberId, personId),
+        eq(channelMembers.memberKind, ChannelMemberKind.HUMAN)
+      )
+    )
+    .limit(1);
+  return !other;
+}
+
+/** May they post into this channel (`message.post`, at its own place)? */
+export async function assertRoleMayPostIn(
+  personId: string,
+  channel: PostedChannel
+): Promise<void> {
+  if (await isOwnPrivateThread(personId, channel)) return;
+  await assertRoleMayInteract(personId, "message.post", channel);
+}
+
 /**
  * The projects an object belongs to: a record's, a document's (its records'),
  * a goal's own. A role given on one of them answers for a comment there,
@@ -139,6 +194,9 @@ export async function assertRoleMayPostToChannel(
 ): Promise<void> {
   const [channel] = await db
     .select({
+      id: channels.id,
+      userId: channels.userId,
+      channelType: channels.channelType,
       workspaceId: channels.workspaceId,
       projectId: channels.projectId,
     })
@@ -146,7 +204,7 @@ export async function assertRoleMayPostToChannel(
     .where(eq(channels.id, channelId))
     .limit(1);
   if (!channel) return;
-  await assertRoleMayInteract(personId, "message.post", channel);
+  await assertRoleMayPostIn(personId, channel);
 }
 
 /**

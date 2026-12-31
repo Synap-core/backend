@@ -79,6 +79,7 @@ function selectChain(): any {
 vi.mock("../../utils/role-interaction.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   assertRoleMayInteract: async () => undefined,
+  assertRoleMayPostIn: async () => undefined,
   assertRoleMayPostToChannel: async () => undefined,
   assertRoleMayAnswerSession: async () => undefined,
 }));

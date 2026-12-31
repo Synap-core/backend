@@ -82,6 +82,7 @@ import { emitAiCorrection } from "../utils/ai-feedback-events.js";
 import { AI_KIND } from "../lib/ai-events.js";
 import { auditLog } from "../utils/audit-log.js";
 import { addProjectMemberOwing } from "../services/project-member-fact.js";
+import { PROJECT_VIEWER_NOTE } from "../services/team-roles.js";
 import { resolveFanOutOrigin } from "../utils/fan-out-origin.js";
 import { commitEntityWrite } from "../services/entities/entity-fact.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
@@ -857,7 +858,12 @@ export const relationsRouter = router({
           role: input.role,
         },
       });
-      return { status: "created" as const, memberId: member.id };
+      return {
+        status: "created" as const,
+        memberId: member.id,
+        // Said to whoever gives it: a role on a project only limits further.
+        ...(input.role === "viewer" ? { note: PROJECT_VIEWER_NOTE } : {}),
+      };
     }),
 
   create: protectedProcedure

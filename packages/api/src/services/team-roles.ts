@@ -81,7 +81,7 @@ import {
   assertMayManageMember,
   podAdminRoleOutranks,
 } from "../utils/workspace-role.js";
-import { assertAnchorAdmin } from "./sharing/anchor-admin.js";
+import { assertAnchorAdmin, isAnchorAdmin } from "./sharing/anchor-admin.js";
 import { auditLog } from "../utils/audit-log.js";
 
 /** Where a role is given, as the doors name it. */
@@ -141,6 +141,19 @@ const ownOf = (held: HeldTeamRole): Own => ({
   role: held.role,
 });
 
+async function administersProject(
+  conn: RoleConn,
+  actorId: string,
+  at: Extract<TeamRoleGivenAt, { kind: "project" }>
+): Promise<boolean> {
+  const [project] = await conn
+    .select({ workspaceId: projects.workspaceId, userId: projects.userId })
+    .from(projects)
+    .where(eq(projects.id, at.projectId))
+    .limit(1);
+  return !!project && (await isAnchorAdmin(conn, actorId, project));
+}
+
 async function ownAt(
   actorId: string,
   at: TeamRoleGivenAt,
@@ -158,7 +171,17 @@ async function ownAt(
       "owner"
   )
     return OWNER;
-  const held = await teamRoleOf(conn, actorId, place);
+  const seated = await teamRoleOf(conn, actorId, place);
+  // Whoever administers a project (its maker, its space's admins) holds it as
+  // its owner does, with or without a seat on it.
+  const held =
+    at.kind === "project" && (await administersProject(conn, actorId, at))
+      ? {
+          role: await systemTeamRole(conn, "owner"),
+          seat: "project" as const,
+          seatRole: "owner",
+        }
+      : seated;
   // A role on the project gives no more than the one that limits them in its
   // space, or at the pod: what they give is within both.
   let beneath: Own | undefined;
@@ -180,6 +203,10 @@ async function ownAt(
   if (!held) return null;
   return { ...ownOf(held), ...(beneath ? { beneath } : {}) };
 }
+
+/** What a Viewer's seat on a project does, for whoever gives it. */
+export const PROJECT_VIEWER_NOTE =
+  "On this project they only view: no messages, comments, sessions or changes there, even where their role in the space allows them.";
 
 /** `data.reasonCode` of the refusal of a role wider than the giver's own. */
 export const ROLE_WIDER_THAN_GIVER = "ROLE_WIDER_THAN_GIVER";
@@ -399,7 +426,10 @@ function namedByInvite(
 ): boolean {
   return invite.teamRoleId
     ? invite.teamRoleId === role.id
-    : systemKeyOfSeatRole(invite.role, at.kind) === role.systemKey;
+    : // As Viewer it gives Member (`inviteTeamRoleOf`).
+      (invite.role === "viewer"
+        ? "member"
+        : systemKeyOfSeatRole(invite.role, at.kind)) === role.systemKey;
 }
 
 /**

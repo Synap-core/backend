@@ -870,11 +870,11 @@ describe("somebody limited in the space, on a project they own", () => {
       [project, other]
     );
     await expect(
-      roles(me).seatTeamRole({
-        at: { kind: "project", projectId: project },
+      roles(me).give({
+        roleId: wider,
         userId: other,
-        teamRoleId: wider,
-      } as never)
+        at: { kind: "project", projectId: project },
+      })
     ).rejects.toMatchObject(WIDER);
   });
 
