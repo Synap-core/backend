@@ -151,7 +151,11 @@ vi.mock("../../../services/capabilities/gate-capability-execution.js", () => ({
 vi.mock("../../playbooks.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   playbooksRouter: {
-    createCaller: (ctx: { userId: string }) => ({
+    createCaller: (ctx: { userId: string; rulesOwnerUserId?: string }) => ({
+      update: async () => {
+        h.started.push(ctx.rulesOwnerUserId ?? ctx.userId);
+        return { status: "updated" };
+      },
       run: async () => {
         h.started.push(ctx.userId);
         return { status: "running", session: { id: "s" }, run: { id: "r" } };
@@ -195,6 +199,7 @@ import {
   db,
   encryptServerSide,
   eq,
+  NOBODY_MAY_APPROVE_MESSAGE,
   proposals,
   REQUEST_OF_NOBODY_MESSAGE,
   runAsApprovedRequest,
@@ -207,7 +212,11 @@ import {
   triggerProviderAction,
 } from "../../../connectors/external-dispatch.js";
 import { runApprovalJob } from "../../../services/proposals/approval-runs.js";
+import { applyPlaybookActivators } from "../../../services/playbooks/playbook-activators.js";
+import { createRuleGoverned } from "../../../services/rules/create.js";
 import { runSkill } from "../../../services/skills/run-skill.js";
+import { buildRuleLoopCallers } from "../../../utils/rule-loop-callers.js";
+import { toolsRouter } from "../../tools.js";
 import { completeProposalApproval } from "../apply-approval.js";
 import { resolveViewerReviewVerdicts } from "../review-authority.js";
 
@@ -431,7 +440,7 @@ async function approve(
 }
 /** The sentence as an approval's failure carries it. */
 const REFUSED = expect.stringContaining(
-  ACCOUNT_OF_ANOTHER_MESSAGE.slice(0, -1)
+  "This request uses somebody's own account"
 );
 
 /** The same refusal, in the words of either rule (`askers-account.ts`). */
@@ -678,6 +687,14 @@ describe("a key somebody else holds", () => {
     ).toEqual([]);
   });
 
+  it("serves nobody through a tool that is off until it is reviewed", async () => {
+    const tool = randomUUID();
+    await keyOf(BEN, false, { space: SPACE, by: BEN, tool });
+    await q(`update tools set approved=false where id=$1`, [tool]);
+    expect(await approve(await call(tool), BEN)).toEqual(REFUSED);
+    expect(h.sent).toEqual([]);
+  });
+
   it("a pod-wide key serves whoever approves", async () => {
     expect(await approve(await call(await keyOf(CARL, true)), BEN)).toBe(
       "applied"
@@ -784,6 +801,108 @@ describe("a run that applies no request", () => {
   });
 });
 
+describe("a tool names only a key its maker may use", () => {
+  const toolsOf = (userId: string) =>
+    toolsRouter.createCaller({
+      db,
+      authenticated: true,
+      userId,
+      workspaceId: SPACE,
+    } as never);
+  const named = async (name: string) =>
+    (await q(`select created_by from tools where name=$1`, [name])).length;
+  const NOT_THEIRS = /names a saved key you cannot use/;
+
+  it("when it is made: their own, a pod-wide or a granted one", async () => {
+    const make = (name: string, credentialRef: string) =>
+      toolsOf(ANA).create({
+        name,
+        kind: "api",
+        credentialRef,
+        workspaceId: SPACE,
+      });
+    const granted = await keyOf(CARL);
+    await grant(granted, { person: ANA });
+    for (const [name, ref] of [
+      ["own", await keyOf(ANA)],
+      ["pod-wide", await keyOf(CARL, true)],
+      ["granted", granted],
+    ] as const) {
+      await make(name, ref);
+      expect(await named(name)).toBe(1);
+    }
+    await expect(make("carls", await keyOf(CARL))).rejects.toThrow(NOT_THEIRS);
+    expect(await named("carls")).toBe(0);
+  });
+
+  it("when one of its ways to connect holds it", async () => {
+    await expect(
+      toolsOf(ANA).create({
+        name: "ways",
+        kind: "api",
+        workspaceId: SPACE,
+        methods: [
+          {
+            key: "token",
+            label: "Token",
+            credentialRef: await keyOf(CARL),
+            authBinding: "static",
+            config: {},
+            acts: "person",
+            gives: [],
+            podWide: false,
+            rank: 0,
+          },
+        ] as never,
+      })
+    ).rejects.toThrow(NOT_THEIRS);
+    expect(await named("ways")).toBe(0);
+  });
+
+  it("when its key is changed", async () => {
+    const tool = randomUUID();
+    const was = await keyOf(ANA, false, { space: SPACE, by: ANA, tool });
+    await expect(
+      toolsOf(ANA).update({ id: tool, credentialRef: await keyOf(CARL) })
+    ).rejects.toThrow(NOT_THEIRS);
+    expect(
+      await q(`select credential_ref, approved from tools where id=$1`, [tool])
+    ).toEqual([{ credential_ref: was, approved: true }]);
+  });
+
+  it("when an approval makes it: the request's person, not the approver", async () => {
+    const make = (name: string, credentialRef: string) =>
+      ask(
+        "create",
+        { data: { name, kind: "api", credentialRef, workspaceId: SPACE } },
+        ANA,
+        { target: "tool", agent: ANAS_AGENT }
+      );
+    expect(await approve(await make("bens", await keyOf(BEN)), BEN)).toMatch(
+      NOT_THEIRS
+    );
+    expect(await named("bens")).toBe(0);
+    expect(await approve(await make("anas", await keyOf(ANA)), BEN)).toBe(
+      "applied"
+    );
+    expect(await named("anas")).toBe(1);
+  });
+
+  it("a changed way to connect turns its tool off until it is reviewed", async () => {
+    const [anchor, way] = [randomUUID(), randomUUID()];
+    await keyOf(BEN, false, { space: SPACE, by: BEN, tool: anchor });
+    await keyOf(BEN, false, { space: SPACE, by: BEN, tool: way });
+    await q(`update tools set method_of=$1 where id=$2`, [anchor, way]);
+    await toolsOf(BEN).update({
+      id: way,
+      config: { baseUrl: "https://api.other.test" },
+    });
+    expect(await q(`select approved from tools where id=$1`, [anchor])).toEqual(
+      [{ approved: false }]
+    );
+  });
+});
+
 describe("what an approval starts is its person's", () => {
   const start = (
     target: string,
@@ -822,6 +941,114 @@ describe("what an approval starts is its person's", () => {
         proposal.targetId,
       ])
     ).toEqual([{ user_id: ANA }]);
+  });
+
+  const SENTENCE = {
+    trigger: {
+      triggerType: "event",
+      subjectCategory: "entity",
+      actionVerb: "created",
+    },
+    conditions: [],
+    actions: [{ type: "notify", config: { message: "Look" } }],
+  };
+  const scope = { kind: "workspace" as const, workspaceId: SPACE };
+  const ownersOf = async (ruleId: string) => ({
+    rule: (await q(`select user_id from skills where id=$1`, [ruleId]))[0],
+    automations: await q(
+      `select created_by from automations where metadata->>'ruleId'=$1 and status='active'`,
+      [ruleId]
+    ),
+  });
+
+  it("a rule and its automation", async () => {
+    const intent = "Tell me when a record is added";
+    const proposal = await start("rule", "create", {
+      intent,
+      scope,
+      sentence: SENTENCE,
+    });
+    expect(await approve(proposal, BEN)).toBe("applied");
+    const [rule] = await q<{ id: string }>(
+      `select id from skills where body=$1`,
+      [intent]
+    );
+    expect(await ownersOf(rule!.id)).toEqual({
+      rule: { user_id: ANA },
+      automations: [{ created_by: ANA }],
+    });
+  });
+
+  it("the automation an edited rule makes; the rule keeps its owner", async () => {
+    const made = await createRuleGoverned({
+      userId: BEN,
+      workspaceId: SPACE,
+      intent: "Be brief",
+      scope,
+    });
+    const { ruleId } = made as { ruleId: string };
+    const proposal = await start("rule", "update", {
+      id: ruleId,
+      intent: "Tell me about records",
+      scope,
+      sentence: SENTENCE,
+    });
+    expect(await approve(proposal, BEN)).toBe("applied");
+    expect(await ownersOf(ruleId)).toEqual({
+      rule: { user_id: BEN },
+      automations: [{ created_by: ANA }],
+    });
+  });
+
+  it("a rule in a reviewed pack", async () => {
+    const { ruleCaller } = buildRuleLoopCallers({
+      database: db,
+      userId: BEN,
+      ownerUserId: ANA,
+      workspaceId: SPACE,
+      auditSource: "test",
+      skillAuthor: { agentUserId: ANAS_AGENT, personApproved: true },
+    } as Parameters<typeof buildRuleLoopCallers>[0]);
+    const { id } = await ruleCaller!.create({
+      op: "create_rule",
+      intent: "Keep it short",
+      scope,
+      automationIds: [],
+    } as never);
+    expect((await ownersOf(id)).rule).toEqual({ user_id: ANA });
+  });
+
+  it("the rules an edited playbook makes", async () => {
+    const edit = await start("playbook", "update", {
+      id: PLAYBOOK,
+      name: "Tidy up",
+    });
+    await approve(edit, BEN);
+    expect(h.started).toEqual([ANA]);
+
+    await q(`update playbooks set subject_profile=$2::jsonb where id=$1`, [
+      PLAYBOOK,
+      JSON.stringify({
+        activators: [
+          {
+            on: "schedule",
+            cron: "0 9 * * *",
+            timezone: "Europe/Paris",
+            mode: "propose",
+          },
+        ],
+      }),
+    ]);
+    const { outcomes } = (await applyPlaybookActivators({
+      playbookId: PLAYBOOK,
+      userId: BEN,
+      ownerUserId: ANA,
+    })) as { outcomes: Array<{ status: string; ruleId?: string }> };
+    expect(outcomes).toMatchObject([{ status: "created" }]);
+    expect(await ownersOf(outcomes[0]!.ruleId!)).toEqual({
+      rule: { user_id: ANA },
+      automations: [{ created_by: ANA }],
+    });
   });
 
   it("nothing starts for a person who may not run it there, or for nobody", async () => {
@@ -877,6 +1104,17 @@ describe("what an approval starts is its person's", () => {
 });
 
 describe("a request on a person's own account", () => {
+  it("says so when its person may not approve it here, and nobody can", async () => {
+    // The space leaves approvals to its admins; Ana is an editor.
+    expect(await approve(await call(await keyOf(BEN)), BEN)).toContain(
+      NOBODY_MAY_APPROVE_MESSAGE.slice(0, -1)
+    );
+    expect(await approve(await call("nango://mail"), BEN)).toMatch(
+      /may not approve it here, so nobody can\. .+ can do it themselves/
+    );
+    expect(h.sent).toEqual([]);
+  });
+
   it("is decided by its person under an admins-only policy, never by their agent", async () => {
     const row = await message();
     const decides = async (userId: string) =>
