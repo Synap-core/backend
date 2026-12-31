@@ -123,9 +123,6 @@ export function agentListName(
   return row.name ?? row.email ?? words.synapAi;
 }
 
-/** What a pause does, in one line: the fact a person needs before pausing. */
-export const AGENT_PAUSE_NOTE = "Takes no new work until you resume it.";
-
 /** Paused by its owner or a pod admin: it takes no work until resumed. */
 export function isAgentPaused(row: Pick<AgentRosterRowLike, "pausedAt">) {
   return row.pausedAt != null;
@@ -249,12 +246,6 @@ export function buildAgentRoster<R extends AgentRosterRowLike>(
     if (sa !== sb) return sa < sb ? 1 : -1;
     return (a.row.name ?? "").localeCompare(b.row.name ?? "");
   });
-}
-
-/** "79% approved of 120 reviewed" — `null` when nothing was decided yet. */
-export function standingLine(s: AgentStandingLike | null): string | null {
-  if (!s || s.scoredTotal === 0) return null;
-  return `${Math.round(s.approveRate * 100)}% approved of ${s.scoredTotal} reviewed`;
 }
 
 /** "2 live · 1 waiting · 3 revoked" — only the non-zero parts. */
@@ -401,17 +392,6 @@ export function agentWakeView(
     fixHref: door?.href ?? null,
     fixKind: door?.kind ?? null,
   };
-}
-
-/**
- * "Claude Code · Can’t start: No computer" — `null` when nothing is known. An
- * agent with no template names none (the pod's own agents need none); when
- * that is why it can't wake, the reason says so.
- */
-export function agentWakeLine(view: AgentWakeView): string | null {
-  if (view.kind !== "known") return null;
-  const state = view.why ? `${view.state}: ${view.why}` : view.state;
-  return view.template ? `${view.template} · ${state}` : state;
 }
 
 // ─── The list, grouped by how each agent runs (variant A, 10–11 Dec 2026) ──
