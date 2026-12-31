@@ -135,7 +135,11 @@ import type {
   HubHono,
   HubVariables,
 } from "../routers/hub-protocol/rest/_shared.js";
-import { readableObjectIds } from "@synap/database/channel-visibility";
+import {
+  channelVisibilityWhere,
+  readableObjectIds,
+} from "@synap/database/channel-visibility";
+import { channels } from "@synap/database/schema";
 import { hashToken } from "../utils/share-token.js";
 import { listChannelAudienceUserIds } from "../utils/channel-visibility.js";
 import { canJoinRoom, userPrincipal } from "./door.js";
@@ -501,6 +505,66 @@ describe("a record's own conversation is read as the record is", () => {
       await q(`delete from channel_members where id = $1`, [seat]);
       await q(`delete from channels where id = $1`, [read.room]);
       await q(`delete from entities where id = $1`, [read.record]);
+    }
+  });
+
+  it("a limited person seated by hand in a room of the space: out of its list, its audience and its join for a record they do not read, in them for one they do", async () => {
+    const deal = { room: randomUUID(), seat: randomUUID() };
+    const visit = {
+      room: randomUUID(),
+      seat: randomUUID(),
+      record: randomUUID(),
+    };
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+       values ($1,$2,$3,$4,'engagement','Site visit','{}'::jsonb,'{}'::jsonb)`,
+      [visit.record, OWNER, W, ENGAGEMENT]
+    );
+    // Two rooms OF THE SPACE, the person seated in both by hand.
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title, context_object_type, context_object_id) values
+         ($1,$3,$4,'group','workspace','active','About the contract','entity',$5),
+         ($2,$3,$4,'group','workspace','active','About the visit','entity',$6)`,
+      [deal.room, visit.room, OWNER, W, DEAL1, visit.record]
+    );
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role) values
+         ($1,$3,$5,'human','member'), ($2,$4,$5,'human','member')`,
+      [deal.seat, visit.seat, deal.room, visit.room, FW]
+    );
+    const listFor = (person: string) =>
+      runWithPersonGrantOf(person, async () =>
+        (
+          await db
+            .select({ id: channels.id })
+            .from(channels)
+            .where(channelVisibilityWhere(person))
+        ).map((r) => r.id)
+      );
+    try {
+      const mine = await listFor(FW);
+      expect(mine).not.toContain(deal.room);
+      expect(mine).toContain(visit.room);
+      expect(await listChannelAudienceUserIds(db, deal.room)).not.toContain(FW);
+      expect(await listChannelAudienceUserIds(db, visit.room)).toContain(FW);
+      expect(await canJoinRoom(userPrincipal(FW), `channel:${deal.room}`)).toBe(
+        false
+      );
+      expect(
+        await canJoinRoom(userPrincipal(FW), `channel:${visit.room}`)
+      ).toBe(true);
+      // CONTROL: the colleague with no role of their own reads both.
+      const theirs = await listFor(ED);
+      expect(theirs).toContain(deal.room);
+      expect(theirs).toContain(visit.room);
+    } finally {
+      await q(`delete from channel_members where id = any($1)`, [
+        [deal.seat, visit.seat],
+      ]);
+      await q(`delete from channels where id = any($1)`, [
+        [deal.room, visit.room],
+      ]);
+      await q(`delete from entities where id = $1`, [visit.record]);
     }
   });
 
