@@ -487,7 +487,7 @@ describe("what everybody may open", () => {
       );
   });
 
-  it("one statement a kind, for thirty people as for one", async () => {
+  it("the same few statements a kind, for thirty people as for one", async () => {
     const people = [OLIVE, BEN, ...Array.from({ length: 28 }, id)];
     const spy = vi.spyOn(h.client!, "query");
     const asked = async (kind: "entity" | "document", readers: string[]) => {
@@ -496,8 +496,11 @@ describe("what everybody may open", () => {
       return spy.mock.calls.length;
     };
     for (const kind of ["entity", "document"] as const) {
-      expect(await asked(kind, [OLIVE])).toBe(1);
-      expect(await asked(kind, people)).toBe(1);
+      // The cost does not follow the number of readers: what they hold is one
+      // read for them all (`personRoleProbes`), then the one statement.
+      const one = await asked(kind, [OLIVE]);
+      expect(one).toBeLessThanOrEqual(2);
+      expect(await asked(kind, people)).toBe(one);
     }
     spy.mockRestore();
   });
