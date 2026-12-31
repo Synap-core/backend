@@ -88,6 +88,7 @@ import {
 import { objectRoomOf } from "../../../services/focus-sessions/session-room.js";
 import { ORIGIN_CHANNEL_META_KEY } from "../../../services/focus-sessions/session-metadata.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { approvedSessionGoal } from "../../../services/focus-sessions/session-update-goal.js";
 import { isUndoableSessionPatch } from "../../../services/focus-sessions/session-undo.js";
@@ -242,8 +243,24 @@ export function registerFocusSessionExecutors(): void {
         };
       }
 
-      // The session is its person's; the approver only lets it start.
+      // The session is its person's, who is in the space and may open the
+      // project; the right to start it is the approver's.
       const ownerId = await personInRequestSpace(proposal, userId);
+      if (proposal.workspaceId) {
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: proposal.workspaceId,
+        });
+      }
+      if (
+        proposal.projectId &&
+        !(await loadVisibleProject(db, proposal.projectId, ownerId))
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "The person this request is for cannot open its project, so nothing was started.",
+        });
+      }
 
       // TRACK — re-checked at approval: the proposal sat in the queue, and the
       // track may since have been archived or deleted. A track that no longer

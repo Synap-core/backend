@@ -159,6 +159,8 @@ export const en = {
     "This request is another person's. Skills run on a service here that cannot be kept to their own accounts, so nothing ran.",
   "refusal.notInSpace":
     "The person this request is for is not in this space, so nothing was started.",
+  "refusal.projectNotTheirs":
+    "The person this request is for cannot open its project, so nothing was started.",
   "refusal.sessionsOfAnother":
     "These sessions belong to the person who asked: only they can approve this. Nothing was started.",
   "refusal.cannotOpenRun":
@@ -646,6 +648,8 @@ export const fr: Catalog<typeof en> = {
     "Cette demande est celle d’une autre personne. Ici, les compétences tournent sur un service qui ne peut pas s’en tenir à ses comptes : rien n’a été lancé.",
   "refusal.notInSpace":
     "La personne pour qui cette demande est faite n’est pas dans cet espace, rien n’a donc été lancé.",
+  "refusal.projectNotTheirs":
+    "La personne pour qui cette demande est faite ne peut pas ouvrir son projet, rien n’a donc été lancé.",
   "refusal.sessionsOfAnother":
     "Ces sessions sont celles de la personne qui a fait la demande : elle seule peut l’approuver. Rien n’a été lancé.",
   "refusal.cannotOpenRun":

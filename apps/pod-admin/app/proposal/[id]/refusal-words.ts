@@ -8,6 +8,7 @@ const REFUSALS = [
   "refusal.mayNotStart",
   "refusal.wrongRuntime",
   "refusal.notInSpace",
+  "refusal.projectNotTheirs",
   "refusal.sessionsOfAnother",
   "refusal.cannotOpenRun",
   "refusal.homeNotTheirs",
