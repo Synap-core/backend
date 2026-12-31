@@ -40,6 +40,7 @@ import {
   observationTrustClass,
   entities,
   isNull,
+  readableObjectIds,
 } from "@synap/database";
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
@@ -1577,6 +1578,62 @@ export async function dropAudienceOutsideOwnerFloor<
 }
 
 /**
+ * A RELATION event names two records. When an end is a record in no space,
+ * only an automation whose person reads it may start: the run keeps the ids.
+ * The event's own person needs no read. No floor registered, or an owner that
+ * stands for no person, drops the automation. A failed read throws.
+ */
+export async function dropNotReadingTheLinkedRecords<
+  T extends { id: string; createdBy: string },
+>(
+  candidates: T[],
+  eventActorIds: readonly string[],
+  eventType: string,
+  data: Record<string, unknown> | null | undefined
+): Promise<T[]> {
+  if (!eventType.startsWith("relation.")) return candidates;
+  const actors = new Set(eventActorIds);
+  const foreign = candidates.filter((a) => !actors.has(a.createdBy));
+  if (foreign.length === 0) return candidates;
+  const ends = [
+    data?.sourceEntityId ?? data?.fromEntityId,
+    data?.targetEntityId ?? data?.toEntityId,
+  ].filter((id): id is string => typeof id === "string" && isUuid(id));
+  if (ends.length === 0) return candidates;
+  const spaceless = (
+    await db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(and(inArray(entities.id, ends), isNull(entities.workspaceId)))
+  ).map((r) => r.id);
+  if (spaceless.length === 0) return candidates;
+
+  const persons = await personsOfOwners(
+    db,
+    foreign.map((a) => a.createdBy)
+  );
+  const reads = new Map<string, boolean>();
+  for (const person of new Set(persons.values())) {
+    if (!person) continue;
+    const readable = await readableObjectIds(db, "entity", person, spaceless);
+    reads.set(
+      person,
+      spaceless.every((id) => readable.has(id))
+    );
+  }
+  return candidates.filter((a) => {
+    if (actors.has(a.createdBy)) return true;
+    const person = persons.get(a.createdBy);
+    if (person && reads.get(person)) return true;
+    logger.info(
+      { automationId: a.id },
+      "Skipping automation — the person it runs for does not read a linked record"
+    );
+    return false;
+  });
+}
+
+/**
  * Main handler: match an event against all active automations in the workspace.
  */
 export async function handleAutomationTriggerMatch(job: {
@@ -1940,6 +1997,18 @@ export async function handleAutomationTriggerMatch(job: {
       eventActorIds,
       workspaceId ?? null
     );
+  }
+
+  // ── A link to a record its person cannot read starts nothing ──────────
+  if (allAutomations.length > 0) {
+    const kept = await dropNotReadingTheLinkedRecords(
+      [...allAutomations],
+      eventActorIds,
+      eventType,
+      data
+    );
+    allAutomations.length = 0;
+    allAutomations.push(...kept);
   }
 
   if (allAutomations.length === 0 && webhookAutomations.length === 0) return;
