@@ -13,12 +13,6 @@
 import {
   and,
   connectionSyncState,
-  entities,
-  isNull,
-  ne,
-  notAnAppAgent,
-  runOutsideRequestContext,
-  users,
   DIRECT_IMPORT_CONNECTION_ID,
   drizzleSql,
   eq,
@@ -28,9 +22,8 @@ import {
   secrets,
 } from "@synap/database";
 
-import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { chosenSpaceOf } from "../event-sync/declared-record-kinds.js";
-import { othersReadSpace } from "../event-sync/private-landing.js";
+import { classifyRecords } from "../event-sync/private-landing.js";
 import { linkDoorFor, type LinkDoor } from "./external-target.js";
 
 export interface StoredLink {
@@ -82,63 +75,35 @@ export interface LinkedRecord {
   workspaceId: string | null;
 }
 
-const READ_ASKS_AT_ONCE = 8;
-
 /**
- * Does anybody but the record's owner (or an agent the owner created, an
- * app's agent excepted) read the record? A space the record is in, read by
- * another member, answers at once; else the entity read floor is asked for
- * each other account, outside the request that asks (a key grant never
- * narrows another reader). A failed read throws: it never reads as "nobody".
+ * Which of these records nobody but their owner's person reads (the verdict
+ * `own` of `classifyRecords`, the one rule of who else reads a record). Asked
+ * per owner, in one batch each. A failed read throws.
  */
-async function othersReadRecord(record: LinkedRecord): Promise<boolean> {
-  const owner = record.userId;
-  if (!owner) return true;
-  if (
-    record.workspaceId &&
-    (await othersReadSpace(record.workspaceId, owner))
-  ) {
-    return true;
+async function readByOwnerAlone(
+  records: readonly LinkedRecord[],
+  readerPerson: string
+): Promise<Set<string>> {
+  const byOwner = new Map<string, Set<string>>();
+  for (const r of records) {
+    if (!r.userId) continue;
+    byOwner.set(r.userId, (byOwner.get(r.userId) ?? new Set()).add(r.id));
   }
-  return runOutsideRequestContext(async () => {
-    const database = await getDb();
-    const ownAgents = database
-      .select({ id: users.id })
-      .from(users)
-      .where(
-        and(
-          eq(users.createdByUserId, owner),
-          eq(users.userType, "agent"),
-          notAnAppAgent(users.id)
-        )
-      );
-    const others = await database
-      .select({ id: users.id })
-      .from(users)
-      .where(
-        and(ne(users.id, owner), drizzleSql`${users.id} NOT IN (${ownAgents})`)
-      );
-    for (let i = 0; i < others.length; i += READ_ASKS_AT_ONCE) {
-      const asked = await Promise.all(
-        others.slice(i, i + READ_ASKS_AT_ONCE).map(async ({ id }) => {
-          const rows = await database
-            .select({ id: entities.id })
-            .from(entities)
-            .where(
-              and(
-                eq(entities.id, record.id),
-                isNull(entities.deletedAt),
-                entityReadVisibleWhere(id)
-              )
-            )
-            .limit(1);
-          return rows.length > 0;
-        })
-      );
-      if (asked.some(Boolean)) return true;
-    }
-    return false;
-  });
+  const database = await getDb();
+  const alone = new Set<string>();
+  for (const [owner, ids] of byOwner) {
+    const verdicts = await classifyRecords(
+      database,
+      {
+        owner,
+        reader: readerPerson,
+        connectionId: DIRECT_IMPORT_CONNECTION_ID,
+      },
+      [...ids]
+    );
+    for (const [id, verdict] of verdicts) if (verdict === "own") alone.add(id);
+  }
+  return alone;
 }
 
 /**
@@ -218,25 +183,22 @@ export async function readableLinks<L extends { nangoConnectionId: string }>(
     if (space) chosen.set(row.id, (chosen.get(row.id) ?? new Set()).add(space));
   }
   const byId = new Map(connections.map((c) => [c.id, c]));
-  const shared = new Map<string, Promise<boolean>>();
-  const sharedRecord = (record: LinkedRecord) => {
-    if (!shared.has(record.id)) shared.set(record.id, othersReadRecord(record));
-    return shared.get(record.id)!;
-  };
+  const unknown = rows.filter((r) => !byId.has(r.link.nangoConnectionId));
+  const ownerReads: LinkedRecord[] = [];
+  for (const { record } of unknown) {
+    if (await isReader(record.userId)) ownerReads.push(record);
+  }
+  const alone = await readByOwnerAlone(ownerReads, readerPerson);
 
   const kept: L[] = [];
   for (const { link, record } of rows) {
     const c = byId.get(link.nangoConnectionId);
-    let show: boolean;
-    if (!c) {
-      show = (await isReader(record.userId)) && !(await sharedRecord(record));
-    } else {
-      show =
-        (await isReader(c.owner)) ||
+    const show = c
+      ? (await isReader(c.owner)) ||
         c.podWide ||
         (record.workspaceId !== null &&
-          !!chosen.get(c.id)?.has(record.workspaceId));
-    }
+          !!chosen.get(c.id)?.has(record.workspaceId))
+      : alone.has(record.id);
     if (show) kept.push(link);
   }
   return kept;
