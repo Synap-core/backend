@@ -63,6 +63,13 @@ vi.mock("@synap/database", async (importOriginal) => {
         workspaceMembers: { findFirst: vi.fn(async () => undefined) },
         workspaces: { findMany: vi.fn(async () => []) },
       },
+      // The role the invite gives is read first, its row locked; this pod has
+      // none. Against real rows: `workspaces.accept-invite-door.pglite.test.ts`.
+      select: () => ({
+        from: () => ({
+          where: () => ({ limit: () => ({ for: async () => [] }) }),
+        }),
+      }),
       delete: dbDelete,
       insert: dbInsert,
     },

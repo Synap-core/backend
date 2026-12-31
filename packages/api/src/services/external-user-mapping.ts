@@ -181,9 +181,9 @@ if (typeof lastUsedAtGcInterval.unref === "function") {
  *   - "first" (DEFAULT) — a seat in ONE space: the one the key is bound to, or
  *     the one an admin names (`seatWorkspaceId`). See {@link mayGiveSeatIn}.
  *     None named: no seat.
- *   - "all" — a seat in every space the parent owner manages and holds at
- *     least an editor's role in, members-only ones included; never a system space or
- *     an archived one. Opt-in.
+ *   - "all" — a seat in every space the parent owner is in and holds at least
+ *     an editor's role in (the seat given is an editor's), members-only ones
+ *     included; never a system space or an archived one. Opt-in.
  *   - "none" — never a seat; people are invited to a space by hand.
  */
 export type WorkspaceStrategy = "first" | "all" | "none";
@@ -294,10 +294,18 @@ async function holdsEditorIn(
   );
 }
 
-/** Strategy "all": every space the key's owner is in and may seat an editor in, as `addMember` asks it. */
+/**
+ * Strategy "all": every working space the key's owner is in and holds as much as
+ * the seat given in. The pod chose it for all of them, so managing each is not
+ * asked, unlike a space a key is made for (`mayGiveSeatIn`).
+ */
 async function everySeatSpace(byUserId: string): Promise<string[]> {
   const rows = await db
-    .select({ id: workspaces.id })
+    .select({
+      id: workspaces.id,
+      systemSlug: workspaces.systemSlug,
+      settings: workspaces.settings,
+    })
     .from(workspaceMembers)
     .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
     .where(
@@ -305,7 +313,8 @@ async function everySeatSpace(byUserId: string): Promise<string[]> {
     );
   const spaces: string[] = [];
   for (const space of rows)
-    if (await mayGiveSeatIn(space.id, byUserId)) spaces.push(space.id);
+    if (!isSystemWorkspace(space) && (await holdsEditorIn(space.id, byUserId)))
+      spaces.push(space.id);
   return spaces;
 }
 

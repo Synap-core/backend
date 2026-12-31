@@ -161,7 +161,13 @@ beforeAll(async () => {
     `insert into profiles (id, slug, display_name, profile_kind, scope) values (gen_random_uuid(), 'note', $1, 'kind', 'system')`,
     [MARK]
   );
-  await q(`update profiles set semantic_slug = 'note' where slug = 'note'`);
+  // A kind of the space: a member asking by meaning is answered with their
+  // spaces' own kinds.
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, workspace_id, semantic_slug, is_active)
+     values (gen_random_uuid(), 'space-note', $1, 'kind', 'workspace', $2, 'space-note', true)`,
+    [MARK, OPEN]
+  );
   await q(
     `insert into property_defs (id, slug, value_type) values (gen_random_uuid(), 'marked-field', 'string')`
   );
@@ -285,7 +291,7 @@ describe("an account with no seat", () => {
   it.each<[string, unknown, string]>([
     ["profiles.list", undefined, MARK],
     ["profiles.listMulti", {}, MARK],
-    ["profiles.getBySemanticSlug", { semanticSlug: "note" }, MARK],
+    ["profiles.getBySemanticSlug", { semanticSlug: "space-note" }, MARK],
     ["profiles.get", { identifier: "note" }, MARK],
     ["propertyDefs.get", { slug: "marked-field" }, "marked-field"],
     ["agents.list", {}, MARK],

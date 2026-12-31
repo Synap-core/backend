@@ -54,13 +54,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
+  // Every table, as the pod's own client has: a read of what a person's role
+  // lets them see asks more than the session's.
+  const schema = await import("@synap/database/schema");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   return {
     ...actual,
-    db: drizzle(client, {
-      schema: { focusSessions: actual.focusSessions as never },
-    }),
+    db: drizzle(client, { schema }),
     getParentSessionId: async () => null,
     getParentSessionIds: async () => new Map(),
   };
