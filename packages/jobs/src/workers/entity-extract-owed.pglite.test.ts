@@ -52,11 +52,16 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
   getDefaultActiveService: async () => ({ endpoint: "", apiKey: "" }),
 }));
 
-import { is } from "drizzle-orm";
+import { eq, is } from "drizzle-orm";
 import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
 import { handleEntityExtract } from "./entity-extract-worker.js";
+import { registerEntityWriteFloor } from "@synap/database/channel-visibility";
+
+// Stand-in for the API's entity write floor (this package cannot load it): a
+// rediscovered item is the follower's own record, which they may change.
+registerEntityWriteFloor((userId) => eq(schema.entities.userId, userId));
 
 const OWNER = randomUUID();
 const SOURCE = randomUUID();

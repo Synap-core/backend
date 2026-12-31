@@ -187,6 +187,12 @@ import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { ImportOrchestrator } from "../import-orchestrator.js";
 import { runConnectionSync } from "./connection-sync.js";
 import { recordKindLookup } from "./declared-record-kinds.js";
+import { registerEntityWriteFloor } from "@synap/database/channel-visibility";
+import { entityWriteVisibleWhere } from "../../access/entity-read-floor.js";
+
+// The API's entity write floor, as a running pod registers it: a sync uses a
+// matched record only when its owner may change it.
+registerEntityWriteFloor(entityWriteVisibleWhere);
 
 const PROVIDER_A = "acme-music";
 const PROVIDER_B = "other-music";
