@@ -64,6 +64,7 @@ import { proposalsRouter } from "../../proposals.js";
 import { othersMayOpenSession } from "../../../access/session-visibility.js";
 import { emitAiCorrection } from "../../../utils/ai-feedback-events.js";
 import { ordinaryApprovalVerdict } from "../../../services/proposals/ordinary-approval.js";
+import { pauseEarnedRuleAfterReverts } from "../../../services/proposals/recommend-tighten.js";
 import { loadDecisions } from "../../../services/session-document/closing-report.js";
 import { channelsRouter } from "../../channels.js";
 
@@ -559,5 +560,38 @@ describe("deciding a personal request tells nobody else", () => {
       ok: false,
       why: "not_an_app_person",
     });
+  });
+});
+
+describe("an earned rule of Ana's agent", () => {
+  /** A rule for an agent of `person`, with three undone receipts of Ana's. */
+  const ruleOf = async (person: string) => {
+    const [agent, rule] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [agent, `${agent}@x.test`, person]
+    );
+    await q(
+      `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, target_kind, target_pattern, verdict, source_proposal_id, created_by)
+       values ($1,'agent',$2,'pod','action','messaging.send','auto',$3,$4)`,
+      [rule, agent, randomUUID(), person]
+    );
+    for (let i = 0; i < 3; i++) {
+      await q(
+        `insert into proposals (id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, reviewed_at)
+         values ($1,'messaging',$1,'messaging.send',$2::jsonb,'reverted',$3,$3,now())`,
+        [
+          randomUUID(),
+          JSON.stringify({ _autoApprove: { governanceRuleId: rule } }),
+          ANA,
+        ]
+      );
+    }
+    return rule;
+  };
+
+  it("pauses on her own undos, and never on another's", async () => {
+    expect(await pauseEarnedRuleAfterReverts(await ruleOf(ANA))).toBe(true);
+    expect(await pauseEarnedRuleAfterReverts(await ruleOf(BEN))).toBe(false);
   });
 });
