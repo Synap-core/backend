@@ -165,7 +165,7 @@ describe("a full reindex by pages", () => {
     const all = ids(1, 201);
     for (const id of all) {
       await h.client!.query(
-        `insert into agents (id, name, slug, owner_type) values ($1, 'a', $2, 'system')`,
+        `insert into agents (id, name, agent_slug, owner_type) values ($1, 'a', $2, 'system')`,
         [id, id]
       );
     }
