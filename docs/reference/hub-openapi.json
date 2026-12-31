@@ -11493,7 +11493,16 @@
                 "description": "The chart's options as published (never an internal id)."
               },
               "data": {
-                "description": "The rows, in the shape the cellKey draws (e.g. [{x, y}] for chart-line)."
+                "description": "The rows, in the shape the cellKey draws (e.g. [{x, y}] for chart-line). null only when `unavailable` says why there are none."
+              },
+              "unavailable": {
+                "type": "object",
+                "properties": {
+                  "code": { "type": "string", "enum": ["publisher_left"] },
+                  "message": { "type": "string" }
+                },
+                "required": ["code", "message"],
+                "description": "Present when a live chart can no longer be read. Show `message` in place of the chart."
               },
               "capturedAt": {
                 "type": "string",
