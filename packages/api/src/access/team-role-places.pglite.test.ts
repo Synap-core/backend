@@ -285,6 +285,17 @@ const CASES = PLACE_CASES.map(
 );
 
 describe("the same table answers for reading and for changing", () => {
+  it("has cases on both sides, and marks only those another rule would change", () => {
+    expect(CASES.length).toBeGreaterThan(50);
+    expect(PLACE_CASES.some((c) => c.allowed)).toBe(true);
+    expect(PLACE_CASES.some((c) => !c.allowed)).toBe(true);
+    const marked = PLACE_CASES.filter(
+      (c) => c.ifProjectOnlyLimits !== undefined
+    );
+    expect(marked.length).toBeGreaterThan(0);
+    expect(marked.every((c) => c.ifProjectOnlyLimits !== c.allowed)).toBe(true);
+  });
+
   it.each(CASES)("reads: %s", async (_title, c) => {
     const { person, id } = await world(c);
     expect(await reads(c, person, id)).toBe(c.allowed);

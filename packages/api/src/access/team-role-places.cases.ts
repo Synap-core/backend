@@ -52,6 +52,11 @@ export interface PlaceCase {
   /** The default Viewer row, as an owner edited it (what a guest holds). */
   viewer?: readonly string[];
   allowed: boolean;
+  /**
+   * The answer if a role on a project could only limit FURTHER than the role in
+   * the space, never answer in front of it. Set only where that differs.
+   */
+  ifProjectOnlyLimits?: boolean;
 }
 
 const deal = (space: Space, ...filed: Project[]): PlaceCase["record"] => ({
@@ -74,6 +79,11 @@ const when = (
   rows: Array<[string, PlaceCase["record"], boolean]>
 ): PlaceCase[] =>
   rows.map(([name, record, allowed]) => ({ name, seats, record, allowed }));
+
+const ifProjectOnlyLimits = (
+  answer: boolean,
+  cases: PlaceCase[]
+): PlaceCase[] => cases.map((c) => ({ ...c, ifProjectOnlyLimits: answer }));
 
 export const PLACE_CASES: readonly PlaceCase[] = [
   ...when({ A: "tasks", B: "documents" }, [
@@ -107,8 +117,13 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ["filed in both: each must allow it", deal("A", "P", "Q"), false],
     ["filed in both: a task passes both", task("A", "P", "Q"), true],
   ]),
+  ...ifProjectOnlyLimits(
+    false,
+    when({ A: "tasks", P: "documents" }, [
+      ["filed in P: P's role answers before the space's", deal("A", "P"), true],
+    ])
+  ),
   ...when({ A: "tasks", P: "documents" }, [
-    ["filed in P: P's role answers before the space's", deal("A", "P"), true],
     [
       "filed in P and in R, no seat in R: the space answers for R",
       deal("A", "P", "R"),
@@ -116,8 +131,13 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ],
     ["filed in R alone: the space answers", deal("A", "R"), false],
   ]),
+  ...ifProjectOnlyLimits(
+    false,
+    when({ A: "tasks", P: "default" }, [
+      ["a default seat on P answers before the space's", deal("A", "P"), true],
+    ])
+  ),
   ...when({ A: "tasks", P: "default" }, [
-    ["a default seat on P answers before the space's", deal("A", "P"), true],
     ["and for what is filed in P alone", deal("A"), false],
   ]),
   ...when({ A: "tasks", B: "default" }, [
