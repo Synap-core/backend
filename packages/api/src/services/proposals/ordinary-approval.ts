@@ -26,6 +26,9 @@
  *             records / documents, no pinning elsewhere, undoable
  *   classes   not sensitive (`SENSITIVE_APPROVALS`, read WITHOUT the pod's
  *             switched-off rows), not filed as the person, no page-only reason
+ *   filing    approving it files its records in no project ({@link
+ *             requestFilingFor}); one that does, or could not be checked, is
+ *             told on its page
  *   undo      the pod's own undo planner says it can be undone
  *   authority the person may decide this proposal themselves
  *
@@ -76,6 +79,7 @@ import {
 import { sensitiveApprovalReason } from "@synap-core/types/presence";
 import { hasAppliedItems } from "@synap-core/types/proposals/item-pack";
 import {
+  filingAsksFirst,
   isCompositeProposalData,
   proposalPageOnlyReason,
 } from "@synap-core/types/proposals";
@@ -98,6 +102,7 @@ import {
   isOrdinaryRunShape,
   isRunDoor,
 } from "./ordinary-run.js";
+import { requestFilingFor } from "./request-filing.js";
 
 /** The permission a connection must hold, in each space, for this lane. */
 export const ORDINARY_APPROVAL_PERMISSION = "proposal.approve_ordinary";
@@ -474,6 +479,18 @@ export async function ordinaryApprovalVerdict(
   }
   const decides = await mayDecideHere(args, "approve");
   if (!decides.ok) return decides;
+  // Where it files its records is told on its page, as for a proposal card.
+  if (
+    filingAsksFirst(
+      await requestFilingFor(
+        await getDb(),
+        { ...p, projectId: p.projectId ?? null },
+        args.userId
+      )
+    )
+  ) {
+    return refuse("needs_its_page");
+  }
   // Last, because it reads the playbook: what this run could reach.
   if (isRun && !(await isOrdinaryRun(p, args.userId))) {
     return refuse("run_needs_the_sheet");

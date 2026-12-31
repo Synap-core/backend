@@ -136,12 +136,14 @@ async function file(
     workspaceId?: string | null;
     status?: string;
     revisions?: number;
+    projectId?: string;
+    sessionId?: string;
   } = {}
 ): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, created_at, updated_at)
-     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, now(), now())`,
+    `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, project_id, session_id, created_at, updated_at)
+     values ($1, $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, $7::jsonb, $8, $9, $10, now(), now())`,
     [
       id,
       over.status ?? ProposalStatus.PENDING,
@@ -155,6 +157,8 @@ async function file(
       ),
       JSON.stringify(Array.from({ length: over.revisions ?? 0 }, () => ({}))),
       over.workspaceId === undefined ? W : over.workspaceId,
+      over.projectId ?? null,
+      over.sessionId ?? null,
     ]
   );
   return id;
@@ -512,6 +516,61 @@ describe("hostile: everything else opens the pod's confirm sheet", () => {
       last = await tap(id).catch((e) => e);
     }
     expect(last).toMatchObject({ code: "TOO_MANY_REQUESTS" });
+  });
+});
+
+describe("where approving it files its records", () => {
+  const reads = grantOf(["proposal.approve_ordinary", "project.read"]);
+  beforeAll(async () => {
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', $2, '{}'::jsonb)`,
+      [W, randomUUID()]
+    );
+  });
+  beforeEach(async () => {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), W, PERSON]
+    );
+  });
+  const project = async () => {
+    const id = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Offsite')`,
+      [id, PERSON, W]
+    );
+    return id;
+  };
+  const session = async (projectId: string | null) => {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, project_id, title, goal) values ($1, $2, $3, $4, 'Plan', 'Plan')`,
+      [id, PERSON, W, projectId]
+    );
+    return id;
+  };
+
+  it("a project it names, or its session's: opened on the pod's page", async () => {
+    const id = await file({ projectId: await project() });
+    await opensSheet(tap(id, { grant: reads }), id);
+    const ofSession = await file({ sessionId: await session(await project()) });
+    await opensSheet(tap(ofSession, { grant: reads }), ofSession);
+  });
+
+  it("could not be checked: opened on the pod's page", async () => {
+    const id = await file({ sessionId: await session(null) });
+    await q(`alter table focus_sessions rename to focus_sessions_away`);
+    try {
+      await opensSheet(tap(id, { grant: reads }), id);
+    } finally {
+      await q(`alter table focus_sessions_away rename to focus_sessions`);
+    }
+  });
+
+  it("no project: still approved by the tap", async () => {
+    const id = await file({ sessionId: await session(null) });
+    expect((await tap(id, { grant: reads })).success).toBe(true);
+    expect(h.ran).toEqual([id]);
   });
 });
 
