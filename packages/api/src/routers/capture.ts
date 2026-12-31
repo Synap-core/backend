@@ -5590,7 +5590,8 @@ const captureBaseRouter = router({
         tempId: string;
         entityId: string;
         profileSlug: string;
-        action: "created" | "updated" | "matched" | "linked";
+        /** `held`: a record the person reads and may not change: nothing written. */
+        action: "created" | "updated" | "matched" | "linked" | "held";
       }> = [];
 
       for (const entity of input.entities) {
@@ -5760,6 +5761,7 @@ const captureBaseRouter = router({
           entitiesMatched: created.filter((c) => c.action === "matched").length,
           entitiesUpdated: created.filter((c) => c.action === "updated").length,
           entitiesLinked: created.filter((c) => c.action === "linked").length,
+          entitiesHeld: created.filter((c) => c.action === "held").length,
           relationsCreated: createdRelations.length,
         },
         "Capture executeWithSchema completed"

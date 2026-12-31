@@ -10,15 +10,7 @@
  * NEGATIVE CONTROL: treat a record linked to somebody else as a match and
  * "already linked to somebody else" fails.
  */
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
@@ -166,7 +158,5 @@ describe("the team-person bridge under the match verdict", () => {
 });
 
 describe("a sync's held match", () => {
-  it.todo(
-    "plans no update on a record its owner reads but may not change"
-  );
+  it.todo("plans no update on a record its owner reads but may not change");
 });

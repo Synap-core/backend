@@ -23,6 +23,12 @@ const h = vi.hoisted(() => ({
   resolveIdentity: vi.fn(),
 }));
 
+// Judging the matched record is not what is tested: the person may change it.
+vi.mock("../utils/match-verdicts.js", () => ({
+  matchVerdicts: async (_db: unknown, _asker: string, ids: string[]) =>
+    new Map(ids.map((id) => [id, "own"])),
+}));
+
 vi.mock("./facet-resolution-service.js", () => ({
   resolveRolePayload: vi.fn(async () => null),
 }));

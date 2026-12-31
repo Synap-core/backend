@@ -216,7 +216,7 @@ async function ensureTeamPersonForMemberInner(
       }
       if (matched && !linkedElsewhere) {
         // Strong signal (external_id / email) → same human. Link, never create.
-        entityId = matched.id;
+        entityId = resolution.entity!.id;
         action = "linked";
       } else {
         const silentEventRepo = createSilentEventRepo();
