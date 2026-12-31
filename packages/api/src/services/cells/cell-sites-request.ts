@@ -12,8 +12,12 @@
  * Every yes is a person's, signed in to pod admin in a browser
  * ({@link assertPodAdminPerson}), an owner or admin of the cell's space, and
  * goes through `resolveCellSites`: tied to exactly this source with exactly
- * this list. New code from an agent loses its sites (`losesItsSites`), so it
+ * this list. New code from an agent loses its sites (`sitesAsWritten`), so it
  * asks again for the whole list.
+ *
+ * A NO HOLDS: only an open request stands in place of the cell. Once a person
+ * declined, or took a site back, the cell is drawn with that site blocked and
+ * the page offers it quietly ({@link CellSitesView.proposalId} null).
  */
 import { TRPCError } from "@trpc/server";
 import {
@@ -32,18 +36,16 @@ import {
 } from "@synap/database";
 import { widgetDefinitions } from "@synap/database/schema";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
-import type { Context } from "../../context.js";
 import { openLink } from "../../utils/deep-links.js";
-import { isBrowserPersonSession } from "../../utils/device-session.js";
-import { isPodAdminOrigin } from "../../utils/pod-admin-origin.js";
-import { isSignedInPerson } from "../../utils/signed-in-person.js";
 import { cellContentFingerprint } from "./cell-content-fingerprint.js";
 import { cellLiveRefusal } from "./cell-live-authority.js";
-import { MAX_CELL_SITES, resolveCellSites } from "./cell-sites.js";
+import { MAX_CELL_SITES } from "./cell-site-rules.js";
+import { resolveCellSites } from "./cell-sites.js";
 import { cellSitesNote } from "./cell-sites-note.js";
 import {
   defineCell,
   emitCellWritten,
+  takeBackSites,
   type DefinedCell,
 } from "./define-cell.js";
 import type { DbOrTx } from "./place-cell-on-view.js";
@@ -233,34 +235,13 @@ function askOf(stored: unknown): {
   };
 }
 
-/** Is this request a person's own, made from pod admin in their browser? */
-export function isPodAdminPerson(ctx: Context): boolean {
-  return (
-    isSignedInPerson(ctx) &&
-    isBrowserPersonSession() &&
-    !!ctx.req &&
-    isPodAdminOrigin(ctx.req.headers.get("origin"), ctx.req.url)
-  );
-}
-
-/** {@link isPodAdminPerson}, or refused with where to go. */
-export function assertPodAdminPerson(ctx: Context): void {
-  if (isPodAdminPerson(ctx)) return;
-  throw new TRPCError({
-    code: "FORBIDDEN",
-    message:
-      "Only a person can choose which websites a cell reaches, signed in to pod admin in a browser. Open the request there. Nothing was changed.",
-    cause: { reasonCode: "CELL_SITES_PERSON_ONLY" },
-  });
-}
-
 /**
  * Write the websites a cell may reach, as a person: the ONE writer of that
  * list on its own. The row is locked, so the code the yes is about is the code
  * that is written back.
  *
  *   - taking sites back (`sites` within what it reaches today) needs no second
- *     step;
+ *     step and always works (`takeBackSites`);
  *   - allowing one goes through `resolveCellSites`, which refuses anything but
  *     the exact list and code the fingerprint names (`CellSitesError`).
  *
@@ -272,7 +253,7 @@ export async function setCellSites(input: {
   approvedContentSha256: string | undefined;
   userId: string;
   proposalId?: string;
-}): Promise<DefinedCell> {
+}): Promise<Pick<DefinedCell, "id" | "typeKey" | "changeType">> {
   const db = await getDb();
   const { cell, workspaceId } = await db.transaction(async (tx) => {
     const row = await readCell(tx, input.at, true);
@@ -293,20 +274,30 @@ export async function setCellSites(input: {
       });
     }
     const stored = row.externalHosts ?? [];
-    const allAllowed = input.sites.every((s) => stored.includes(s));
-    const externalHosts = allAllowed
-      ? // A request whose sites were all allowed meanwhile takes none back.
-        [...(input.proposalId ? stored : input.sites)]
-      : resolveCellSites({
-          sites: input.sites,
-          approvedContentSha256: input.approvedContentSha256,
-          stored,
-          source: row.rendererSource,
-          rendererType: row.rendererType,
-          deps: row.deps ?? undefined,
-          reads: row.reads,
-          isPerson: true,
-        });
+    if (input.sites.every((s) => stored.includes(s))) {
+      // A request whose sites were all allowed meanwhile takes none back.
+      if (!input.proposalId) {
+        await takeBackSites(tx, row.id, input.sites, input.userId);
+      }
+      return {
+        cell: {
+          id: row.id,
+          typeKey: row.typeKey,
+          changeType: "updated" as const,
+        },
+        workspaceId: row.workspaceId,
+      };
+    }
+    const externalHosts = resolveCellSites({
+      sites: input.sites,
+      approvedContentSha256: input.approvedContentSha256,
+      stored,
+      source: row.rendererSource,
+      rendererType: row.rendererType,
+      deps: row.deps ?? undefined,
+      reads: row.reads,
+      isPerson: true,
+    });
     const written = await defineCell({
       tx,
       name: row.name,
@@ -319,11 +310,10 @@ export async function setCellSites(input: {
       // Kept as stored: undefined is silence, the row keeps its slot.
       contentKind: undefined,
       externalHosts,
+      sitesAllowedBy: "person",
       // What it reads stays exactly as stored: silence would add to it.
       reads: row.reads ?? [],
       bundleReads: true,
-      // The code is the stored one, so it still names a site just taken back.
-      declaredSites: stored,
       ...(input.proposalId ? { proposalId: input.proposalId } : {}),
       userId: input.userId,
     });

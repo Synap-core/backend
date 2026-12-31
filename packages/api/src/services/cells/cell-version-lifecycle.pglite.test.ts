@@ -314,17 +314,25 @@ describe("only an owner or admin makes a draft live", () => {
     }
   );
 
+  const SITE = "https://api.example.org";
   it.each([
-    ["other code", { rendererSource: MODULE_V2 }, null],
-    ["more reads", { reads: [{ op: "documents.get" }] }, null],
-    ["another name only", { name: "Renamed" }, ["https://api.example.org"]],
-  ] as const)(
-    "approved with %s: the websites it had stay only when its code and reads did not move",
-    async (_what, changes, kept) => {
+    ["other code", { rendererSource: MODULE_V2 }, undefined, null],
+    ["more reads", { reads: [{ op: "documents.get" }] }, undefined, null],
+    ["another name only", { name: "Renamed" }, undefined, [SITE]],
+    [
+      "other code, its review listing the site",
+      { rendererSource: MODULE_V2 },
+      { externalHosts: [SITE], sitesAllowedBy: "person" as const },
+      [SITE],
+    ],
+  ])(
+    "made live with %s: the websites the cell had stay only as the rule says",
+    async (_what, changes, allowed, kept) => {
+      vi.stubEnv("PUBLIC_URL", "https://pod.acme.example");
       const cell = await liveCell(WS);
       await q(
         `update widget_definitions set external_hosts = $1 where id = $2`,
-        [JSON.stringify(["https://api.example.org"]), cell.id]
+        [JSON.stringify([SITE]), cell.id]
       );
       await saveCellDraft({
         cellId: cell.id,
@@ -333,7 +341,12 @@ describe("only an owner or admin makes a draft live", () => {
       });
       h.role = "owner";
       await runAsBrowserPerson(() =>
-        approveCellDraft({ cellId: cell.id, version: 2, userId: "owner-1" })
+        approveCellDraft({
+          cellId: cell.id,
+          version: 2,
+          userId: "owner-1",
+          allowed,
+        })
       );
       const { rows } = await q<{ external_hosts: string[] | null }>(
         `select external_hosts from widget_definitions where id = $1`,

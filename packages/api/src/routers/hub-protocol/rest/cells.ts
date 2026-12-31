@@ -3,10 +3,8 @@
  */
 
 import { z } from "zod";
-import {
-  CellSitesError,
-  readAskedSites,
-} from "../../../services/cells/cell-sites.js";
+import { CellSitesError } from "../../../services/cells/cell-site-rules.js";
+import { readAskedSites } from "../../../services/cells/cell-sites.js";
 import { requestCellSites } from "../../../services/cells/cell-sites-request.js";
 import { getDb, and, eq, inArray, isNull, or } from "@synap/database";
 import { widgetDefinitions, CONTENT_KINDS } from "@synap/database/schema";

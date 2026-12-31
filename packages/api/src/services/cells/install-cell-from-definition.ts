@@ -20,6 +20,7 @@
  */
 
 import { defineCell } from "./define-cell.js";
+import { askForLostSites } from "./ask-for-lost-sites.js";
 import { refuseAgentCell } from "./refuse-agent-cell.js";
 import type { DbOrTx } from "./place-cell-on-view.js";
 import {
@@ -220,7 +221,7 @@ export async function installCellFromDefinition(
       `Cell "${input.name}" has no key — a package cell needs a stable key to install under`
     );
   }
-  return defineCell({
+  const cell = await defineCell({
     name: input.name,
     description: input.description,
     rendererSource: definition.code,
@@ -237,13 +238,15 @@ export async function installCellFromDefinition(
     viewTypes: Array.isArray(definition.viewTypes)
       ? definition.viewTypes
       : undefined,
-    // Undefined (not `[]`) when the payload says nothing about egress, so a
-    // re-install from a source-only payload cannot silently REVOKE a declared
-    // grant — the same omit-is-silence contract as `viewTypes`. An explicit
-    // `[]` in the package DOES clear it.
-    externalHosts: Array.isArray(definition.externalHosts)
-      ? definition.externalHosts
-      : undefined,
+    // The websites it declares are the list a person accepts with it. When it
+    // names none, an update with other code or more reads loses the ones a
+    // person had allowed (`sitesAsWritten`): a silent update keeps no grant.
+    ...(Array.isArray(definition.externalHosts)
+      ? {
+          externalHosts: definition.externalHosts,
+          sitesAllowedBy: "package" as const,
+        }
+      : {}),
     contentKind: resolveCellContentKind(
       definition.contentKind,
       definition.viewTypes
@@ -289,4 +292,7 @@ export async function installCellFromDefinition(
         : {}),
     userId: input.userId,
   });
+  // Not inside a bundle's own transaction: its cell is not there yet.
+  if (!input.tx) await askForLostSites(cell, input.userId);
+  return cell;
 }

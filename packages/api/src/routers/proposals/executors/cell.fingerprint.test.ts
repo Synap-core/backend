@@ -10,6 +10,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { withCellContentFingerprint } from "../../../services/cells/cell-content-fingerprint.js";
+import { runAsBrowserPerson } from "../../../utils/device-session.js";
 
 const h = vi.hoisted(() => ({
   defineCalls: [] as Array<Record<string, unknown>>,
@@ -72,8 +73,18 @@ registerCellExecutors();
 
 const WS = "11111111-1111-4111-8111-111111111111";
 
-async function approve(innerData: Record<string, unknown>) {
+/** A person signed in to pod admin, in their browser. */
+const PERSON = {
+  userId: "u-1",
+  session: { id: "s-1" },
+  req: new Request("https://pod.acme.example/trpc", {
+    headers: { origin: "https://pod-admin.acme.example" },
+  }),
+};
+
+async function approve(innerData: Record<string, unknown>, ctx: unknown = {}) {
   return h.registered.get("cell/define")!.execute({
+    ctx,
     proposal: { workspaceId: WS, data: { data: innerData } },
     userId: "u-1",
     input: { proposalId: "p-1" },
@@ -87,6 +98,8 @@ const FILED = {
 };
 
 beforeEach(() => {
+  vi.stubEnv("PUBLIC_URL", "https://pod.acme.example");
+  vi.stubEnv("POD_ADMIN_URL", "https://pod-admin.acme.example");
   h.defineCalls.length = 0;
   h.transitions = 0;
   h.stored = null;
@@ -135,10 +148,23 @@ describe("cell/define executor — approval per fingerprint", () => {
       rendererType: "builtin",
       externalHosts: ["https://api.vendor.com"],
     };
+    const stamped = withCellContentFingerprint(FILED, h.stored);
+    // It keeps a website: that yes is a person's, from pod admin.
+    await expect(approve(stamped, PERSON)).rejects.toThrow(/Only a person/);
     await expect(
-      approve(withCellContentFingerprint(FILED, h.stored))
+      runAsBrowserPerson(() => approve(stamped, { ...PERSON, keyType: "pat" }))
+    ).rejects.toThrow(/Only a person/);
+    expect(h.defineCalls).toHaveLength(0);
+    h.storedReads.length = 0;
+
+    await expect(
+      runAsBrowserPerson(() => approve(stamped, PERSON))
     ).resolves.toMatchObject({ success: true });
     expect(h.defineCalls).toHaveLength(1);
+    expect(h.defineCalls[0]).toMatchObject({
+      externalHosts: ["https://api.vendor.com"],
+      sitesAllowedBy: "person",
+    });
     // Read at the scope the proposal was reviewed at, where it writes.
     expect(h.storedReads).toEqual([WS]);
   });

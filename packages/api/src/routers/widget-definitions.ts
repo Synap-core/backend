@@ -33,19 +33,21 @@ import {
 import { refuseAgentCell } from "../services/cells/refuse-agent-cell.js";
 import {
   CellSitesError,
-  resolveCellSites,
   type CellSitesRefusalCode,
-} from "../services/cells/cell-sites.js";
+} from "../services/cells/cell-site-rules.js";
 import {
-  assertPodAdminPerson,
   readCellSites,
   setCellSites,
 } from "../services/cells/cell-sites-request.js";
 import { withReadsNamedInSource } from "@synap-core/types/cell-bridge";
+import { resolveCellSites } from "../services/cells/cell-sites.js";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { isBrowserPersonSession } from "../utils/device-session.js";
-import { isPodAdminOrigin } from "../utils/pod-admin-origin.js";
+import {
+  assertPodAdminPerson,
+  isPodAdminPerson,
+} from "../services/cells/pod-admin-person.js";
 // The typeKey PROVENANCE FLOOR, shared with the Hub REST cell-define door. It
 // used to live here as a private function while `POST /cells/define` had no
 // guard at all; one implementation is the point.
@@ -554,9 +556,8 @@ export const widgetDefinitionsRouter = router({
       }
 
       // Another site on the pod's domain shares the person's sign-in.
-      const fromPodAdmin =
-        !!ctx.req &&
-        isPodAdminOrigin(ctx.req.headers.get("origin"), ctx.req.url);
+      const signedIn = isSignedInPerson(ctx) && isBrowserPersonSession();
+      const byPerson = isPodAdminPerson(ctx);
       try {
         const stored = await readStoredCellContent({
           name: input.name,
@@ -580,10 +581,7 @@ export const widgetDefinitionsRouter = router({
           // device token, a session of its own kind, fails the second. A list
           // is taken from pod admin only: from elsewhere on the pod's domain
           // it would be a yes with nothing shown.
-          isPerson:
-            isSignedInPerson(ctx) &&
-            isBrowserPersonSession() &&
-            (input.externalHosts === undefined || fromPodAdmin),
+          isPerson: byPerson || (input.externalHosts === undefined && signedIn),
         });
         await defineCell({
           typeKey: input.typeKey,
@@ -600,10 +598,14 @@ export const widgetDefinitionsRouter = router({
           // Validated inside `defineCell` (`validateDeps`) — the whole point of
           // the consolidation.
           deps: input.deps,
-          // Undefined leaves the stored list as it is; the row returned below
-          // says what the cell may reach now.
-          externalHosts,
-          ...(fromPodAdmin ? {} : { listUnseen: true as const }),
+          // The list the person said yes to; or, saving from pod admin with no
+          // word on it, the one the cell has: the row returned below says it.
+          ...(byPerson
+            ? {
+                externalHosts: externalHosts ?? stored?.externalHosts ?? [],
+                sitesAllowedBy: "person" as const,
+              }
+            : {}),
           // `undefined` here is SILENCE, not "clear": `defineCell` leaves a
           // stored affinity untouched, and normalises `[]` → null, so the two
           // encodings this router used to maintain its own copy of are now
