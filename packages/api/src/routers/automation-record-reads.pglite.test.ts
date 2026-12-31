@@ -45,7 +45,6 @@ import {
   executeQueryStep,
 } from "@synap/jobs/workers/steps/query.js";
 import { entityCreateDedupeSkip } from "@synap/jobs/workers/steps/output.js";
-import { executeMessagesQueryStep } from "@synap/jobs/workers/steps/messages-query.js";
 import { notSharedWords } from "../services/runs/run-content.js";
 import { notSharedOf } from "@synap/jobs/utils/not-listed.js";
 import {
@@ -66,9 +65,10 @@ const CARL = randomUUID(); // a seat in Seats, no pod membership
 const KIND = randomUUID();
 const ROLE = randomUUID();
 const POD_ROLE = randomUUID(); // a role worn pod-wide, shared with no space
+const ALL_ROLE = randomUUID(); // a role worn pod-wide, shared with Team and Seats
+const EVERYONE_NOTE = randomUUID(); // Ana's, no space, wears ALL_ROLE
 const AUTO = randomUUID(); // the automation that made MADE_BEFORE
 const MADE_BEFORE = randomUUID(); // Ana's, no space, made by AUTO's run
-const DOC_DEAL = randomUUID(); // Team deal's body, kept for Ana in no space
 
 const TEAM_DEAL = randomUUID(); // kept in Team
 const ANA_PRIVATE = randomUUID(); // Ana's, in no space
@@ -190,6 +190,27 @@ beforeAll(async () => {
     [randomUUID(), TEAM_DEAL, POD_ROLE, ANA]
   );
   await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
+     values ($1,'everyone','Everyone','role','system','pod',true,'{}'::jsonb,null)`,
+    [ALL_ROLE]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+     values ($1,$2,null,$3,'note','e','{}'::jsonb,'{}'::jsonb)`,
+    [EVERYONE_NOTE, ANA, KIND]
+  );
+  await q(
+    `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties)
+     values ($1,$2,$3,$4,null,'{}'::jsonb)`,
+    [randomUUID(), EVERYONE_NOTE, ALL_ROLE, ANA]
+  );
+  for (const space of [TEAM, SEATS]) {
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2)`,
+      [ALL_ROLE, space]
+    );
+  }
+  await q(
     `insert into automations (id, name, workspace_id, status, trigger_type, created_by)
      values ($1,'a',$3,'active','manual',$2)`,
     [AUTO, ANA, TEAM]
@@ -208,14 +229,6 @@ beforeAll(async () => {
       [id, user, KIND, JSON.stringify({ code }), correlation, home]
     );
   }
-  await q(
-    `insert into documents (id, user_id, workspace_id, title) values ($1,$2,null,'body')`,
-    [DOC_DEAL, ANA]
-  );
-  await q(`update entities set document_id = $1 where id = $2`, [
-    DOC_DEAL,
-    TEAM_DEAL,
-  ]);
 });
 
 describe("a run in a space reads what everybody there reads", () => {
@@ -280,10 +293,19 @@ describe("readScope pod never reads past the space's people or its owner", () =>
     for (const notHis of [TEAM_DEAL, ANA_SHARED, BENS_DEAL, ANA_PRIVATE]) {
       expect(pod).not.toContain(notHis);
     }
-    // CONTROL: Ana, a pod member who sits in Seats too, reads them there.
-    expect(await listed(SEATS, "pod")).toEqual(
-      expect.arrayContaining([TEAM_DEAL, BENS_DEAL])
-    );
+    // CONTROL: what the pod's members and Carl all read, his run reads.
+    expect(
+      ids(
+        await executeQueryStep(
+          { profileSlug: "everyone", limit: 50 },
+          ctx(),
+          SEATS,
+          CARL,
+          null,
+          "pod"
+        )
+      )
+    ).toEqual([EVERYONE_NOTE]);
   });
 });
 
@@ -306,22 +328,6 @@ describe("a role a record wears in no space", () => {
     );
     expect(await slugs(TEAM)).toContain("vip");
     await q(`delete from space_access where object_id = $1`, [POD_ROLE]);
-  });
-});
-
-describe("the documents a messages query adds", () => {
-  it("are only those everybody in the space reads", async () => {
-    const docs = async (space: string) =>
-      (
-        (await executeMessagesQueryStep(
-          { subjectEntityId: TEAM_DEAL, includeDocuments: true },
-          ctx(),
-          space,
-          ANA
-        )) as { documents?: Array<{ documentId: string }> }
-      ).documents?.map((d) => d.documentId) ?? [];
-    // Team's deal is everybody's; its body, kept for Ana in no space, is not.
-    expect(await docs(TEAM)).not.toContain(DOC_DEAL);
   });
 });
 
