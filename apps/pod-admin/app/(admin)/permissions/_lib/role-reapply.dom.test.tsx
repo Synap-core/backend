@@ -4,8 +4,9 @@
  * decision D2): the pod's reads and both writes are stubs; each write is
  * recorded. Rows: the box shows only while an agent holds the role exactly
  * (a customised one does not count), it is on by default, a changed level
- * then calls `grantRoles.reapply` with what the role gave BEFORE, and
- * unchecked it only saves the role. Not covered: the look, the toasts.
+ * that gives more waits for Save under its warning, then calls
+ * `grantRoles.reapply` with what the role gave BEFORE; unchecked, it saves
+ * at once and only the role. Not covered: the look, the toasts.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -155,6 +156,14 @@ async function changeALevel() {
   await act(async () => radio!.click());
 }
 
+const press = async (label: string) => {
+  const button = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === label
+  );
+  expect(button, label).toBeTruthy();
+  await act(async () => button!.click());
+};
+
 describe("a role edit can reach the agents that hold it", () => {
   it("offers it, on, for the agents that hold it exactly, and reapplies with what the role gave before", async () => {
     answer(["holds", "holds", "customised"]);
@@ -164,6 +173,12 @@ describe("a role edit can reach the agents that hold it", () => {
     );
     expect(box()?.checked).toBe(true);
     await changeALevel();
+    expect(document.body.textContent).toContain(
+      "The 2 agents that hold it will be able to do more."
+    );
+    expect(h.sent).toEqual([]);
+    await press("Save");
+    expect(document.body.textContent).toContain("Saved");
     expect(h.sent.map((s) => s.path)).toEqual([
       "grantRoles.update",
       "grantRoles.reapply",

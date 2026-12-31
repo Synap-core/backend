@@ -1,13 +1,14 @@
 /**
  * .github/workflows/draft-tests.yml gives a DRAFT PR two answers before it is
- * marked ready (scripts/ci/draft-tests.mjs header): every tripwire judged
- * against the Full suite's baseline (shadow), and, with the label
+ * marked ready (scripts/ci/draft-tests.mjs header): every tripwire and every
+ * guard of a changed file judged against the Full suite's baseline, and, with the label
  * `run-tests`, the targeted tests against Postgres. Pinned here:
  *   1. ONE targeted selection: a negctl branch (ci-changes.mjs decide()) and
  *      a labelled draft read the same targetedTests(), and the two workflow
  *      loops that run it are the same lines;
- *   2. the early selection is every tripwire of this checkout, in one shard,
- *      a plan the ratchet's judge accepts (selectionProblems);
+ *   2. the early selection is every tripwire of this checkout plus the tests
+ *      that read a changed file, in one shard, a plan the ratchet's judge
+ *      accepts (selectionProblems);
  *   3. the report reads the judge's own problem list (never a test's output
  *      above it), and an unknown exit code is never green;
  *   4. the workflow can never pass for CI: not named CI, no job named like
@@ -24,7 +25,15 @@
  * first run: setup 4 min, packages/api's 417 tripwires 642 s in one vitest).
  * Named `*.tripwire.test.ts` so `pnpm tripwires` (CI) runs it.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -34,6 +43,7 @@ import {
   earlyHint,
   earlyPostPayload,
   earlyReport,
+  guardTests,
   tripwireSelection,
   // @ts-expect-error — plain ESM script, no declarations
 } from "./draft-tests.mjs";
@@ -52,6 +62,8 @@ import { suiteDirs } from "./affected.mjs";
 import { selectionProblems } from "../test-ratchet-shards.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { discoverTripwires } from "../tripwire-discovery.mjs";
+// @ts-expect-error — plain ESM script, no declarations
+import { buildGraph } from "./import-graph.mjs";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const read = (p: string) => readFileSync(join(REPO, p), "utf8");
@@ -179,6 +191,62 @@ describe("2. the early selection: every tripwire, one shard, a plan the judge ac
   });
 });
 
+describe("2b. the guards: tests that read a changed file by path", () => {
+  // A checkout in memory: `graph` has the shape of import-graph.mjs's.
+  const edges = (o: Record<string, string[]>) =>
+    new Map(Object.entries(o).map(([k, v]) => [k, new Set(v)]));
+  const graph = {
+    files: [
+      "p/a.test.ts",
+      "p/dir.test.ts",
+      "p/gone.test.ts",
+      "p/helper.test.ts",
+      "p/imports-only.test.ts",
+      "p/test-utils/read.ts",
+      "p/src/x.ts",
+    ],
+    fileSet: new Set(["p/src/x.ts"]),
+    reads: edges({
+      "p/a.test.ts": ["p/src/x.ts"],
+      "p/test-utils/read.ts": ["p/src/x.ts"],
+    }),
+    readDirs: edges({ "p/dir.test.ts": ["p/src"] }),
+    missingReads: edges({ "p/gone.test.ts": ["p/old.sql"] }),
+    imports: edges({
+      "p/helper.test.ts": ["p/test-utils/read.ts"],
+      "p/imports-only.test.ts": ["p/src/x.ts"],
+    }),
+  };
+
+  it("by file, by directory, through a test helper; an import is no read", () => {
+    expect(guardTests(["p/src/x.ts"], graph)).toEqual([
+      "p/a.test.ts",
+      "p/dir.test.ts",
+      "p/helper.test.ts",
+    ]);
+  });
+
+  it("a deleted file selects the test that still reads it", () => {
+    expect(guardTests(["p/old.sql"], graph)).toEqual(["p/gone.test.ts"]);
+    expect(guardTests([], graph)).toEqual([]);
+  });
+
+  it("on this checkout: finds a guard that is no tripwire, and the plan runs it", () => {
+    const guard = "packages/database/src/__tests__/channel-type-canon.test.ts";
+    const guards: string[] = guardTests(
+      ["packages/database/src/schema/channels.ts"],
+      buildGraph(REPO)
+    );
+    expect(guards).toContain(guard);
+    const sel = tripwireSelection({
+      tripwires: [],
+      guards,
+      suiteDirs: suiteDirs(REPO),
+    });
+    expect(sel.tests).toContain(guard);
+  }, 60_000);
+});
+
 describe("3. the report: the judge's own problem list; no exit code is never green", () => {
   const red = [
     "─── scripts (exit 1, 12s) ───",
@@ -213,10 +281,10 @@ describe("3. the report: the judge's own problem list; no exit code is never gre
       },
     ]);
     expect(r.annotations[0]).toMatch(
-      /^::error file=scripts\/agnostic-backend\.tripwire\.test\.ts,title=Early tripwire \(draft%2C shadow\)::/
+      /^::error file=scripts\/agnostic-backend\.tripwire\.test\.ts,title=Early tripwire \(draft\)::/
     );
-    expect(r.summary).toContain("### Early tripwires (draft, shadow): red");
-    expect(r.summary).toContain("Shadow stage");
+    expect(r.summary).toContain("### Early tripwires (draft): red");
+    expect(r.summary).toContain("fails unless the verdict is green");
   });
 
   it("green on exit 0; crashed when the judge printed no verdict or no exit code is known", () => {
@@ -380,15 +448,37 @@ describe("4. the workflow can never pass for CI", () => {
     expect(early).not.toContain("pod-observation.mjs");
   });
 
-  it("the early job never fails on the verdict (shadow)", () => {
+  it("the early job fails on a red or crashed verdict", () => {
     const early = JOBS.find((j) => j.id === "early-tripwires")?.block ?? "";
     expect(early).toContain(
       'node scripts/test-ratchet.mjs --select="$RUNNER_TEMP/early/selection.json"'
     );
-    expect(early).toContain("set +e");
+    // The ratchet step only records the exit code; the report step judges it.
     expect(early).toMatch(
       /echo "exit=\$\{PIPESTATUS\[0\]\}" >> "\$GITHUB_OUTPUT"\n\s+exit 0\n/
     );
+    expect(early).not.toContain("continue-on-error");
+    expect(early).toContain(
+      "BASE_SHA: ${{ github.event.pull_request.base.sha }}"
+    );
+    const dir = mkdtempSync(join(tmpdir(), "early-report-"));
+    const report = (log: string, exit: string) => {
+      writeFileSync(join(dir, "log"), log);
+      return spawnSync(
+        process.execPath,
+        [
+          join(REPO, "scripts/ci/draft-tests.mjs"),
+          "report",
+          `--log=${join(dir, "log")}`,
+          `--exit=${exit}`,
+        ],
+        { env: { ...process.env, GITHUB_STEP_SUMMARY: "" } }
+      ).status;
+    };
+    expect(report("ok", "0")).toBe(0);
+    expect(report(`${RED_MARKER}\n  [new-failure]\n`, "1")).toBe(1);
+    expect(report("boom", "1")).toBe(1);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

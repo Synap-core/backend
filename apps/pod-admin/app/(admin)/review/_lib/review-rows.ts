@@ -10,7 +10,8 @@
  *   Access  — who may act: `access-request` rows (a pending issuer, an app's
  *             origin) and proposal clusters of class `access` (an agent or
  *             app connecting, a role, a key). Decided one at a time, in the
- *             drawer: never inline, never batched. One exception (Access P3):
+ *             drawer: never inline, never batched (THE sweep rule's `access`
+ *             hold, the same on a session's page). One exception (Access P3):
  *             a request to widen an existing key opens its own page and may
  *             be allowed from the row (`inlineAllow`), still never batched.
  *   Changes — every other pending proposal cluster. A group's Approve all
@@ -49,7 +50,6 @@ import type { Locale } from "@synap-core/types/i18n";
 import { nameWithKind } from "@synap-core/types/vocabulary";
 import { askTextRestates, type Ask } from "@synap-core/types/ask";
 import {
-  REVIEW_PACKAGE_ORDER,
   isReviewPackage,
   reviewPackageOf,
   type ReviewPackage,
@@ -87,6 +87,7 @@ import type { UndecidableRequest } from "../../../_lib/request/cannot-decide";
 import { readableError } from "../../../../lib/format";
 import { releaseFactsOf, type ReleaseFacts } from "./review-release";
 import type { DoorContext } from "../../../_lib/needs-you/door-route";
+import { signalIdOf } from "./request-signals";
 
 export { isRemoval };
 
@@ -232,9 +233,13 @@ export interface ProposalFacts {
   revisionHistory?: unknown;
   /** …the pod's decision class… */
   class?: string | null;
+  /** …its lifetime… */
+  lifetimeHours?: number | null;
   /** …and whether approving it can be undone. */
   revertable?: boolean;
   createdAt?: Date | string | null;
+  /** The list left part of it out (`listOmitted`): its review reads it whole. */
+  cut?: boolean;
 }
 
 /** What the row's one verb opens. */
@@ -335,7 +340,7 @@ export interface ReviewRow {
   /**
    * The row's MAIN door when it stands for ONE request about one object: that
    * object's page, the change drawn there (`proposalOpenPath`, founder 7 Dec
-   * 2026). The decision then stays a shortcut (`detail`, the dock), kept for
+   * 2026). The decision then stays a shortcut (`detail`, the drawer), kept for
    * a quick look and beside the batch. Absent: the row opens its decision.
    */
   objectHref?: string | null;
@@ -345,6 +350,11 @@ export interface ReviewRow {
    * takes nothing away.
    */
   inlineApprove: boolean;
+  /**
+   * Its request is long and the list carries only part of it: the row says
+   * so, and offers no Approve of its own.
+   */
+  cut?: boolean;
   /**
    * An "Approve all" over a group takes it: every member is swept by the
    * same rule the session page's Approve all reads (`sweepPlan`).
@@ -478,23 +488,6 @@ function ownProjectOf(
   return own.size === 1 ? ([...own][0] ?? null) : null;
 }
 
-/**
- * The requests these signals show that the newest-first list read did not
- * carry (it stops at its page). Without their facts a row on screen has no
- * verdict, so "Approve all" would leave it out without a word: the page reads
- * them by id. Sorted, so the same set is the same read; at most `max`.
- */
-export function unreadProposalIds(
-  signals: readonly ReviewSignal[],
-  read: ReadonlySet<string>,
-  max: number
-): string[] {
-  const missing = new Set<string>();
-  for (const s of signals)
-    for (const id of wholeCluster(s) ?? []) if (!read.has(id)) missing.add(id);
-  return [...missing].sort().slice(0, max);
-}
-
 /** A row's kind-specific half; `title` only when it is not the signal's. */
 type RowShape = Omit<
   ReviewRow,
@@ -529,6 +522,7 @@ const SAID_HOLDS: ReadonlySet<SweepHold> = new Set([
   "undecidable",
   "needs_input",
   "unnamed",
+  "access",
 ]);
 
 function proposalRow(
@@ -601,11 +595,15 @@ function proposalRow(
     // that its own page need not decide, that takes nothing away. "Approve
     // all" takes every member the sweep rule takes (decision d3bf0b7b).
     inlineApprove:
-      pickable && !onItsPage && sample !== undefined && !isRemoval(sample),
+      pickable &&
+      !onItsPage &&
+      sample !== undefined &&
+      !sample.cut &&
+      !isRemoval(sample),
+    cut: sample?.cut === true,
     sweep: pickable,
-    hold: changes ? hold : null,
-    undecidable:
-      changes && hold === "undecidable" ? (memberFacts[heldAt] ?? null) : null,
+    hold,
+    undecidable: hold === "undecidable" ? (memberFacts[heldAt] ?? null) : null,
     mark: changes ? mark : null,
     batchIds: pickable ? members : null,
     inlineAllow: null,
@@ -841,88 +839,20 @@ function packageOf(
   });
 }
 
-// ── Grouping (founder B-1 / B-4) ─────────────────────────────────────────────
+// ── Counting and grouping ─────────────────────────────────────────────
 
 /** How many things rows stand for — a cluster counts its members. */
 export function itemCount(rows: readonly ReviewRow[]): number {
   return rows.reduce((n, r) => n + r.count, 0);
 }
 
-/** The oldest `occurredAt` of rows (ISO), or null when none is known. */
-export function oldestAt(rows: readonly ReviewRow[]): string | null {
-  let oldest: string | null = null;
-  for (const r of rows)
-    if (r.occurredAt && (oldest === null || r.occurredAt < oldest))
-      oldest = r.occurredAt;
-  return oldest;
-}
-
-/** One package's rows, in the page's order. */
-export interface PackageGroup {
-  package: ReviewPackage;
-  rows: ReviewRow[];
-}
-
-/**
- * Rows by PACKAGE, in the fixed order (stakes first); a package with no row
- * is left out. Inside a package the server's order (newest first) holds.
- */
-export function packageGroups(rows: readonly ReviewRow[]): PackageGroup[] {
-  return REVIEW_PACKAGE_ORDER.map((pkg) => ({
-    package: pkg,
-    rows: rows.filter((r) => r.package === pkg),
-  })).filter((g) => g.rows.length > 0);
-}
-
-/** A block of rows under one session or one agent. */
-export interface RowGroup {
-  /** The session or agent id; `null` for the rows that have none. */
+/** A block of rows under one project (or none). */
+export interface ProjectGroup {
+  /** The project's id; `null` for the rows that have none. */
   id: string | null;
-  /** Its name; `null` for the rows that have none (the page words it). */
+  /** Its name, when this viewer may read it. */
   title: string | null;
   rows: ReviewRow[];
-}
-
-function groupBy(
-  rows: readonly ReviewRow[],
-  keyOf: (r: ReviewRow) => { id: string; title: string | null } | null
-): RowGroup[] {
-  const groups = new Map<string, RowGroup>();
-  const loose: ReviewRow[] = [];
-  for (const r of rows) {
-    const key = keyOf(r);
-    if (!key) {
-      loose.push(r);
-      continue;
-    }
-    const g = groups.get(key.id);
-    if (g) {
-      g.rows.push(r);
-      g.title ??= key.title;
-    } else groups.set(key.id, { id: key.id, title: key.title, rows: [r] });
-  }
-  // First appearance = the server's newest-first order; the loose rows last.
-  const out = [...groups.values()];
-  if (loose.length > 0) out.push({ id: null, title: null, rows: loose });
-  return out;
-}
-
-/** Rows by SESSION ("Group by Work", and Bookkeeping's fold). */
-export function sessionGroups(rows: readonly ReviewRow[]): RowGroup[] {
-  return groupBy(rows, (r) =>
-    r.sessionId ? { id: r.sessionId, title: r.sessionTitle } : null
-  );
-}
-
-/** Rows by the AGENT that asked ("Group by Agent", and Hand-offs' fold). */
-export function agentGroups(rows: readonly ReviewRow[]): RowGroup[] {
-  return groupBy(rows, (r) =>
-    r.agent ? { id: r.agent.id, title: r.agent.label } : null
-  );
-}
-
-/** A block of rows under one project (or none). */
-export interface ProjectGroup extends RowGroup {
   /**
    * The name is one this viewer may read: a section with an id and no
    * readable name is drawn as "Another project", with no name and no door.
@@ -931,7 +861,7 @@ export interface ProjectGroup extends RowGroup {
 }
 
 /**
- * Rows by PROJECT ("Group by Project"): one block per project, in the
+ * Rows by PROJECT ("By project"): one block per project, in the
  * server's newest-first order, the rows with no project LAST. `names` is the
  * viewer's own projects read (`projects.list`, their visibility): a project
  * the viewer cannot read is never named here, whatever a row carries; a
@@ -943,82 +873,29 @@ export function projectGroups(
   rows: readonly ReviewRow[],
   names: ReadonlyMap<string, string> | null
 ): ProjectGroup[] {
-  return groupBy(rows, (r) =>
-    r.projectId
-      ? {
-          id: r.projectId,
-          title: names?.get(r.projectId)?.trim() || r.projectName || null,
-        }
-      : null
-  ).map((g) => ({ ...g, named: g.id === null || g.title !== null }));
-}
-
-/**
- * What a page-level or per-project "Approve all" takes: every row the sweep
- * rule takes (`sweep` + `batchIds`), with NO cap of its own: the sweep sends
- * them in calls of `PROPOSAL_BATCH_MAX` (`runSweep`), each id bound to its
- * revision. `left` is how many rows it does not take.
- */
-export function sweepAllOf(rows: readonly ReviewRow[]): {
-  rows: ReviewRow[];
-  proposalIds: string[];
-  left: number;
-} {
-  const picked = rows.filter((r) => r.sweep && r.batchIds);
-  return {
-    rows: picked,
-    proposalIds: picked.flatMap((r) => r.batchIds ?? []),
-    left: rows.length - picked.length,
-  };
-}
-
-/** The rows "Approve all" takes first, each half in the server's order. */
-export function approvableFirst(rows: readonly ReviewRow[]): ReviewRow[] {
-  const takes = (r: ReviewRow) => r.sweep && r.batchIds !== null;
-  return [...rows.filter(takes), ...rows.filter((r) => !takes(r))];
-}
-
-/**
- * What "Keep all" / "Allow all" over a set of rows approves: the rows the ONE
- * sweep rule takes (`sweep`, the session page's `sweepPlan` rule: everything
- * the viewer may decide, decision d3bf0b7b), in order, while their members
- * fit ONE batch (`BATCH_MAX`). A row that needs the person's input, one
- * whose change no row names, an access row or an expired one is never swept
- * in. `left` is how many rows the action does NOT take.
- */
-export function keepAllOf(rows: readonly ReviewRow[]): {
-  rows: ReviewRow[];
-  proposalIds: string[];
-  left: number;
-} {
-  const picked: ReviewRow[] = [];
-  const proposalIds: string[] = [];
-  for (const r of rows) {
-    if (!r.sweep || !r.batchIds) continue;
-    if (proposalIds.length + r.batchIds.length > BATCH_MAX) break;
-    picked.push(r);
-    proposalIds.push(...r.batchIds);
+  const groups = new Map<string | null, ProjectGroup>();
+  for (const row of rows) {
+    const id = row.projectId;
+    const title = id ? names?.get(id)?.trim() || row.projectName || null : null;
+    const group = groups.get(id);
+    if (group) {
+      group.rows.push(row);
+      group.title ??= title;
+      group.named = id === null || group.title !== null;
+    } else
+      groups.set(id, {
+        id,
+        title,
+        rows: [row],
+        named: id === null || title !== null,
+      });
   }
-  return { rows: picked, proposalIds, left: rows.length - picked.length };
-}
-
-/**
- * The ONE suggestion Review offers (optional, last in the brief): agents'
- * notes on their own sessions that can all be kept at once. Offered when
- * Bookkeeping holds at least two items and "Keep all" takes every row.
- */
-export function bookkeepingSuggestion(
-  rows: readonly ReviewRow[]
-): { count: number; sessions: number; rows: ReviewRow[] } | null {
-  const books = rows.filter((r) => r.package === "bookkeeping");
-  const keep = keepAllOf(books);
-  const count = itemCount(keep.rows);
-  if (count < 2 || keep.left > 0) return null;
-  return {
-    count,
-    sessions: sessionGroups(keep.rows).length,
-    rows: keep.rows,
-  };
+  // First appearance = the server's newest-first order; "No project" last.
+  const all = [...groups.values()];
+  return [
+    ...all.filter((g) => g.id !== null),
+    ...all.filter((g) => g.id === null),
+  ];
 }
 
 /** The live question an open ask detail names, or null once it moved on. */
@@ -1037,45 +914,6 @@ export function liveAskSlot(
   return null;
 }
 
-/** Rows per chip: All and each group — every listed row, Review later too. */
-export function reviewCounts(
-  rows: readonly ReviewRow[]
-): Record<"all" | ReviewGroup, number> {
-  const out = { all: 0, access: 0, changes: 0, asks: 0 };
-  for (const r of rows) {
-    out.all += 1;
-    out[r.group] += 1;
-  }
-  return out;
-}
-
-/**
- * What each chip SAYS — one number, one source (ui-composition §11). All is
- * the pod's count (`signals.count`: the badge's `needsYou` plus its
- * `reviewLater`, since the list holds both) when Review is not narrowed; a group is counted from the page read, which stops at
- * `NEEDS_YOU_PAGE_LIMIT`: on a full page a group's count is a floor ("N+"),
- * and a group with none on it is unknown (no count), never "0".
- */
-export function reviewChipCounts(
-  rows: readonly ReviewRow[],
-  total: { needsYou: number; reviewLater: number; truncated: boolean } | null
-): Record<"all" | ReviewGroup, string | undefined> {
-  const counts = reviewCounts(rows);
-  const full = rows.length >= NEEDS_YOU_PAGE_LIMIT;
-  const floor = (n: number): string | undefined =>
-    !full ? String(n) : n > 0 ? `${n}+` : undefined;
-  return {
-    all: total
-      ? total.truncated
-        ? `${total.needsYou + total.reviewLater}+`
-        : String(total.needsYou + total.reviewLater)
-      : floor(counts.all),
-    access: floor(counts.access),
-    changes: floor(counts.changes),
-    asks: floor(counts.asks),
-  };
-}
-
 /**
  * What a needs-you view shows ("history" is not one): ONE list, Review later
  * rows in it, in the read's order.
@@ -1087,34 +925,31 @@ export function rowsInView(
   return filter === "all" ? [...rows] : rows.filter((r) => r.group === filter);
 }
 
-/** The row a `?focus=<id>` names — by signal, target or member proposal id. */
+/**
+ * The row a `?focus=<id>` names: by signal, target or member proposal id, or
+ * by the signal it was split from (`request-signals.ts`: its first member).
+ */
 export function focusedRow(
   rows: readonly ReviewRow[],
   focusId: string | null
 ): ReviewRow | null {
   if (!focusId) return null;
-  return rows.find((r) => r.ids.includes(focusId)) ?? null;
+  return (
+    rows.find((r) => r.ids.includes(focusId)) ??
+    rows.find((r) => signalIdOf(r.key) === focusId) ??
+    null
+  );
 }
 
-/** The most proposals one batch call takes (`proposals.batchApprove`). */
-export const BATCH_MAX = 50;
-
 /**
- * What a batch over the selected rows acts on: only batchable rows (never an
- * access row, never one the viewer may not approve whole), their member ids
- * flattened. `tooMany` past the batch door's limit.
+ * The ticked rows that can be decided together: never an access row, never
+ * one the viewer may not approve whole.
  */
-export function batchOf(
+export function pickedRows(
   rows: readonly ReviewRow[],
   selected: ReadonlySet<string>
-): { rows: ReviewRow[]; proposalIds: string[]; tooMany: boolean } {
-  const picked = rows.filter((r) => selected.has(r.key) && r.batchIds);
-  const proposalIds = picked.flatMap((r) => r.batchIds ?? []);
-  return {
-    rows: picked,
-    proposalIds,
-    tooMany: proposalIds.length > BATCH_MAX,
-  };
+): ReviewRow[] {
+  return rows.filter((r) => selected.has(r.key) && r.batchIds);
 }
 
 /** One per-proposal outcome of `proposals.batchApprove`. */
@@ -1122,9 +957,15 @@ export interface BatchItemResult {
   proposalId: string;
   success: boolean;
   error?: string;
+  /** Nothing was applied: the request was no longer needed. */
+  effect?: { applied: string };
   /** A share's new invitation: did its email go (`unmailedIn`). */
   invitation?: InvitationAnswer;
 }
+
+/** The request ended with nothing applied: it was no longer needed. */
+export const endedNotNeeded = (r: BatchItemResult): boolean =>
+  r.success && r.effect?.applied === "none";
 
 /**
  * A batch reject's count, per ROW like `summarizeBatch`: a row is rejected
@@ -1145,27 +986,36 @@ export function rejectedRows(
  * A batch approve's outcome, per ROW: a row is approved when every member
  * landed; a failed member names its row's title and the pod's own reason. A
  * member the answer does not mention did not land: it is never counted as
- * approved.
+ * approved. A row whose every member ended as no longer needed is counted
+ * apart: nothing was approved and nothing failed.
  */
 export function summarizeBatch(
   rows: ReadonlyArray<Pick<ReviewRow, "title" | "batchIds">>,
   results: readonly BatchItemResult[]
-): { approved: number; failures: Array<{ title: string; error: string }> } {
+): {
+  approved: number;
+  notNeeded: number;
+  failures: Array<{ title: string; error: string }>;
+} {
   const byId = new Map(results.map((r) => [r.proposalId, r]));
   let approved = 0;
+  let notNeeded = 0;
   const failures: Array<{ title: string; error: string }> = [];
   for (const row of rows) {
-    const failed = (row.batchIds ?? [])
-      .map((id) => byId.get(id) ?? { proposalId: id, success: false })
-      .find((r) => !r.success);
+    const members: BatchItemResult[] = (row.batchIds ?? []).map(
+      (id) => byId.get(id) ?? { proposalId: id, success: false }
+    );
+    const failed = members.find((r) => !r.success);
     if (failed) {
       failures.push({
         title: row.title,
         error: readableError(failed.error) ?? "It could not be approved.",
       });
+    } else if (members.length > 0 && members.every(endedNotNeeded)) {
+      notNeeded += 1;
     } else approved += 1;
   }
-  return { approved, failures };
+  return { approved, notNeeded, failures };
 }
 
 /**

@@ -73,6 +73,7 @@ import {
   drizzleSql,
   entities,
   relations,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   COPY_IMAGE_MAX_BYTES,
@@ -432,7 +433,13 @@ async function postsLinkedTo(
         )
       )
     )
-    .where(and(eq(entities.type, "post"), isNull(entities.deletedAt)));
+    .where(
+      and(
+        eq(entities.type, "post"),
+        isNull(entities.deletedAt),
+        liveRelationWhere()
+      )
+    );
   const out = new Map<string, Set<string>>();
   for (const r of rows) {
     const bookmark = r.post === r.source ? r.target : r.source;

@@ -33,6 +33,7 @@ import {
   conditionClauses,
   propertyLabel,
 } from "./rule-sentence-words.js";
+import { recordClauseWords } from "./record-clause.js";
 import { flowToConditions } from "./sentence.js";
 
 /**
@@ -254,7 +255,7 @@ export function ruleWhenWords(
     typeof config.eventPattern === "string" ? config.eventPattern : "";
   const filters = (config.filters ?? {}) as Record<string, unknown>;
   const service = serviceOf(pattern, config);
-  const onlyIf = onlyIfClauses(filters);
+  const onlyIf = [...onlyIfClauses(filters), ...recordClauseWords(config)];
   const [subject = "", action = ""] = pattern.split(".");
   const firstParty =
     pattern.endsWith(".completed") || action === "*" || pattern.endsWith(".*");

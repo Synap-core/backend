@@ -29,6 +29,7 @@ import {
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { isUuid } from "../../lib/format";
 import { agentHref, navHref } from "../../lib/console-nav";
+import { versionHref } from "../_lib/object/views/versions-address";
 
 export const HOST_TYPES = [
   "entity",
@@ -182,21 +183,30 @@ export function openRedirect(
   parsed: ParsedOpen,
   viewerIsPodAdmin: boolean,
   layer: string | null = null,
-  link: { surface?: string | null; tab?: string | null } = {}
+  link: {
+    surface?: string | null;
+    tab?: string | null;
+    /** The link opens the object's normal version (`opensNormal`). */
+    normal?: boolean;
+  } = {}
 ): string | null {
   const focus = layer ? `?layer=${encodeURIComponent(layer)}` : "";
   if (parsed.status === "host") {
     if (!viewerIsPodAdmin) return null;
     if (parsed.type === "agent") return agentHref(parsed.id);
     // An automation and a process (a playbook) have a full console page
-    // (with the sidebar) that neither reads a query param nor draws an
-    // attached surface: a `?surface=` link stays on `/open`.
+    // (with the sidebar) that draws no attached surface: a `?surface=` link
+    // stays on `/open`. A link into the normal version opens it there too.
     if (parsed.type === "automation" || parsed.type === "playbook") {
       if (link.surface) return null;
       const base = navHref(
         parsed.type === "automation" ? "automations" : "processes"
       );
-      return `${base}/${encodeURIComponent(parsed.id)}`;
+      return versionHref(
+        `${base}/${encodeURIComponent(parsed.id)}`,
+        null,
+        link.normal ? "normal" : "page"
+      );
     }
     if (parsed.type === "project") {
       if (link.surface) return null;

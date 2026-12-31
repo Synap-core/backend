@@ -1,42 +1,53 @@
 /**
  * "Add exception" — the pure half: who (every agent, or one), what (document
- * edits, or one tool), where (everywhere, or one space) and how (Asks first ·
+ * edits, new cells, or one tool), where (everywhere, or one space) and how (Asks first ·
  * Goes ahead · Never), as the `governanceRules.create` input the page sends through its
  * proof of presence (`useCreateGovernanceRule`). The pod still decides: who
  * may, and whether the tool may ever go ahead (a public post always asks);
  * its refusal is shown as it said it.
  *
- * An AI's document edit is not a tool run: it is the action
- * `document.update`, so it is written as an action rule, not a tool rule.
+ * An AI's document edit or new cell is not a tool run: it is an action
+ * (`document.update`, `cell.define`), so it is written as an action rule, not
+ * a tool rule.
  */
 
 import type { ActionRunMode } from "@synap-core/types/governance-rules";
 import { isUuid } from "@synap-core/types/property-render";
 
+/** What an exception can be about besides a tool: the event key the pod gates it on. */
+const TARGET_ACTION = {
+  documentEdits: "document.update",
+  newCells: "cell.define",
+} as const;
+type ActionTargetKind = keyof typeof TARGET_ACTION;
+
 /** What an exception is about. */
 export type ExceptionTarget =
-  | { kind: "documentEdits" }
+  | { kind: ActionTargetKind }
   /** `toolId`: the tool's container id (the catalog card's `id`). */
   | { kind: "tool"; toolId: string };
 
-/** The event key the pod gates an AI's document edit on. */
-const DOCUMENT_EDIT_ACTION = "document.update";
-
 /**
  * The What select's keys (the form only, never sent). A tool's is prefixed,
- * so no tool id can be read as document edits.
+ * so no tool id can be read as one of the others.
  */
 export const DOCUMENT_EDITS_KEY = "document-edits";
+export const NEW_CELLS_KEY = "new-cells";
+const ACTION_TARGET_KEY: Record<ActionTargetKind, string> = {
+  documentEdits: DOCUMENT_EDITS_KEY,
+  newCells: NEW_CELLS_KEY,
+};
 const TOOL_KEY_PREFIX = "tool:";
 
 export function targetKey(what: ExceptionTarget): string {
   return what.kind === "tool"
     ? `${TOOL_KEY_PREFIX}${what.toolId}`
-    : DOCUMENT_EDITS_KEY;
+    : ACTION_TARGET_KEY[what.kind];
 }
 
 export function targetFromKey(key: string | undefined): ExceptionTarget | null {
   if (key === DOCUMENT_EDITS_KEY) return { kind: "documentEdits" };
+  if (key === NEW_CELLS_KEY) return { kind: "newCells" };
   return key?.startsWith(TOOL_KEY_PREFIX)
     ? { kind: "tool", toolId: key.slice(TOOL_KEY_PREFIX.length) }
     : null;
@@ -95,7 +106,7 @@ export function createExceptionInput(
       : {}),
     ...(d.what.kind === "tool"
       ? { targetKind: "capability", targetPattern: d.what.toolId }
-      : { targetKind: "action", targetPattern: DOCUMENT_EDIT_ACTION }),
+      : { targetKind: "action", targetPattern: TARGET_ACTION[d.what.kind] }),
     verdict: VERDICT[d.mode],
   };
 }

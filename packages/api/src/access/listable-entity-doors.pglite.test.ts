@@ -132,32 +132,7 @@ import {
   resolveEventProjectIds,
   resolveEventSampleProjectIds,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "is_active"
-          ? " default true"
-          : // Literal defaults (e.g. `entities.version` = 1): without them a
-            // seeded row is NULL where a real one never is, and an output
-            // schema (EntitySchema.version: number) rejects the listing.
-            typeof c.default === "number" || typeof c.default === "boolean"
-            ? ` default ${c.default}`
-            : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const A = randomUUID();
 const W = randomUUID();
@@ -217,7 +192,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   await q(`insert into users (id, email) values ($1, $2)`, [
     A,
@@ -819,6 +794,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/capture.ts": "searchCollection for capture dedup",
   "routers/channels/messaging.ts": "messages collection, not entities",
   "routers/entities.ts": "`get` — by id",
+  "routers/entities/admin.ts":
+    "operator data tool (adminList, WITHHELD above): every row is listed, probe and demo included, so it can be inspected and deleted; the read floor here only decides whose content the admin sees and searches",
   "routers/entities/create.ts": "create: replay + identity dedup",
   "routers/entities/facets.ts": "facet writes: target gates",
   "routers/entities/mutate.ts": "write targets",
@@ -994,11 +971,11 @@ const WITHHELD_JOBS_FILES: Record<string, string> = {
   "utils/enqueue-entity-embeddings.ts":
     "operator re-enqueue of embedding jobs over every live entity: a maintenance write that shows nobody a list (like workers/entity-embedding.ts)",
   "utils/process-sync.ts": "one subject, by id",
+  "utils/record-clause.ts":
+    "an event's own records, by id: whether a rule's filter matches them, for an owner who may read them; their rows go to nobody, not even the run",
   "utils/run-space.ts":
     "write target: may a run in no space change this one record, by id; its row goes to nobody, only a reason without its name",
   "workers/ai-workers.ts": "one entity, by id",
-  "workers/automation-trigger-matcher.ts":
-    "one created record, by id: whether a rule's field filter matches it, for an owner who may read it; its row goes to nobody, not even the run",
   "workers/automation-dry-run.ts":
     "an edit's before-state: one entity, by id, in the run's space",
   "workers/closed-files-in-search.ts":

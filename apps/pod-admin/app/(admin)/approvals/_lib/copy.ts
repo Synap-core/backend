@@ -1,7 +1,7 @@
 /**
- * The Approvals page's words, as catalogs (`@synap-core/types/i18n`): English
- * is the source and the type. The page's title is the vocabulary's
- * (`APPROVALS_TITLE`, the `governance_rule` kind), never written here. Who,
+ * The Exceptions page's words, as catalogs (`@synap-core/types/i18n`): English
+ * is the source and the type. Its object is an "exception"; its effects are
+ * Never · Asks first · Goes ahead. Who,
  * what and where a row names come from `@synap-core/types/governance-rules`,
  * its verdict from `resolveActionRunModeLabel`. DRAFT French ("vous"),
  * awaiting the founder's review.
@@ -11,7 +11,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   description: "Where a role is not enough on its own.",
   // The three tabs of Exceptions (founder, 10–11 Dec 2026): its list, then
-  // its two tuning pages. The list's word is the vocabulary's (Approvals).
+  // its two tuning pages. The list's tab is named like its view (`view.list`).
   "tabs.label": "Exceptions",
   "tabs.limits": "Limits",
   "tabs.calibration": "To review",
@@ -26,6 +26,7 @@ export const en = {
   "add.agentsFailed": "Couldn’t load the agents.",
   "add.what": "What",
   "add.documentEdits": "Document edits",
+  "add.newCells": "New cells",
   "add.tool": "Tool",
   "add.toolsFailed": "Couldn’t load the tools.",
   "add.where": "Where",
@@ -43,11 +44,11 @@ export const en = {
   "view.work": "By work",
   "filter.agent": "Agent",
   "filter.tool": "Tool",
-  "filter.verdict": "Type",
+  "filter.verdict": "How",
   "filter.space": "Space",
   "filter.anyAgent": "All agents",
   "filter.anyTool": "All tools",
-  "filter.anyVerdict": "All types",
+  "filter.anyVerdict": "All effects",
   "filter.anySpace": "All spaces",
   "space.pod": "Everywhere",
   "space.unknown": "A space",
@@ -64,7 +65,7 @@ export const en = {
   "origin.playbook": "A playbook pre-approval",
   "origin.pod-default": "A pod default",
   "origin.posture": "The agent’s posture",
-  "origin.computer": "Its computer, copied from an agent’s approval",
+  "origin.computer": "Its computer, copied from an agent’s exception",
   "origin.tool-page": "The tool’s page",
   "origin.person": "Set by a person",
   "origin.pod": "Set up by the pod",
@@ -73,30 +74,30 @@ export const en = {
   "takeBack.aria": "Take back: {what}, for {who}",
   "takeBack.settings": "Change the switch",
   "takeBack.agent": "Change on its page",
-  "takeBack.source": "Its approval",
+  "takeBack.source": "Its exception",
   "takeBack.title": "Take back “{what}”?",
   "takeBack.auto":
     "From now on {who} asks you first before doing this. Nothing it already did is undone.",
   "takeBack.deny":
     "From now on {who} may ask you again to do this. Nothing is run without your answer.",
   "takeBack.propose":
-    "This line stops applying. A broader approval, if one exists, decides instead.",
+    "This line stops applying. A broader exception, if one exists, decides instead.",
   "takeBack.done": "Taken back: {what}",
   "takeBack.failed": "Couldn’t take it back",
   "grid.agents": "Agents and how their writes land",
   "toolsGrid.who": "Who",
   "toolsGrid.everyAi": "Every AI",
   "toolsGrid.why":
-    "Approvals on tools only. Each cell is that agent’s own approvals on that tool. An empty cell has none: it follows Every AI. Open a tool to change or take one back.",
+    "Exceptions on tools only. Each cell is that agent’s own exceptions on that tool. An empty cell has none: it follows Every AI. Open a tool to change or take one back.",
   // The rows that name no tool (`ToolsGrid.offTools`), with a door to the List.
   "toolsGrid.offTools":
     "{n, plural, one {# exception is on one of the pod’s own actions, not on a tool.} other {# exceptions are on the pod’s own actions, not on a tool.}}",
   "toolsGrid.offToolsOpen":
     "{n, plural, one {See it in the List} other {See them in the List}}",
-  "toolsGrid.follows": "No approval of its own: it follows Every AI",
+  "toolsGrid.follows": "No exception of its own: it follows Every AI",
   "toolsGrid.cellAria": "{who}: {mode}. Open the tool",
-  "toolsGrid.empty": "No approval names a tool yet.",
-  "toolsGrid.failed": "Couldn’t load the tools these approvals name.",
+  "toolsGrid.empty": "No exception names a tool yet.",
+  "toolsGrid.failed": "Couldn’t load the tools these exceptions name.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -115,6 +116,7 @@ export const fr: Catalog<typeof en> = {
   "add.agentsFailed": "Impossible de charger les agents.",
   "add.what": "Quoi",
   "add.documentEdits": "Modifications de documents",
+  "add.newCells": "Nouvelles cellules",
   "add.tool": "Outil",
   "add.toolsFailed": "Impossible de charger les outils.",
   "add.where": "Où",
@@ -132,11 +134,11 @@ export const fr: Catalog<typeof en> = {
   "view.work": "Par travail",
   "filter.agent": "Agent",
   "filter.tool": "Outil",
-  "filter.verdict": "Type",
+  "filter.verdict": "Comment",
   "filter.space": "Espace",
   "filter.anyAgent": "Tous les agents",
   "filter.anyTool": "Tous les outils",
-  "filter.anyVerdict": "Tous les types",
+  "filter.anyVerdict": "Tous les effets",
   "filter.anySpace": "Tous les espaces",
   "space.pod": "Partout",
   "space.unknown": "Un espace",
@@ -152,7 +154,7 @@ export const fr: Catalog<typeof en> = {
   "origin.playbook": "Une pré-approbation de playbook",
   "origin.pod-default": "Un réglage par défaut du pod",
   "origin.posture": "La posture de l’agent",
-  "origin.computer": "Son ordinateur, copié depuis l’approbation d’un agent",
+  "origin.computer": "Son ordinateur, copiée depuis l’exception d’un agent",
   "origin.tool-page": "La page de l’outil",
   "origin.person": "Réglée par une personne",
   "origin.pod": "Mise en place par le pod",
@@ -161,28 +163,28 @@ export const fr: Catalog<typeof en> = {
   "takeBack.aria": "Retirer : {what}, pour {who}",
   "takeBack.settings": "Changer le réglage",
   "takeBack.agent": "Changer sur sa page",
-  "takeBack.source": "Son approbation",
+  "takeBack.source": "Son exception",
   "takeBack.title": "Retirer « {what} » ?",
   "takeBack.auto":
     "Désormais {who} vous demande d’abord avant de le faire. Rien de ce qui a déjà été fait n’est annulé.",
   "takeBack.deny":
     "Désormais {who} peut vous redemander de le faire. Rien ne s’exécute sans votre réponse.",
   "takeBack.propose":
-    "Cette ligne cesse de s’appliquer. Une approbation plus large, s’il en existe une, décide à sa place.",
+    "Cette ligne cesse de s’appliquer. Une exception plus large, s’il en existe une, décide à sa place.",
   "takeBack.done": "Retirée : {what}",
   "takeBack.failed": "Impossible de la retirer",
   "grid.agents": "Les agents et la façon dont leurs écritures s’appliquent",
   "toolsGrid.who": "Qui",
   "toolsGrid.everyAi": "Toutes les IA",
   "toolsGrid.why":
-    "Approbations sur les outils seulement. Chaque case montre les approbations propres de cet agent sur cet outil. Une case vide n’en a aucune\u00a0: il suit Toutes les IA. Ouvrez un outil pour en changer ou en retirer une.",
+    "Exceptions sur les outils seulement. Chaque case montre les exceptions propres de cet agent sur cet outil. Une case vide n’en a aucune\u00a0: il suit Toutes les IA. Ouvrez un outil pour en changer ou en retirer une.",
   "toolsGrid.offTools":
     "{n, plural, one {# exception porte sur une action du pod lui-même, pas sur un outil.} other {# exceptions portent sur des actions du pod lui-même, pas sur un outil.}}",
   "toolsGrid.offToolsOpen":
     "{n, plural, one {La voir dans la Liste} other {Les voir dans la Liste}}",
-  "toolsGrid.follows": "Aucune approbation propre\u00a0: il suit Toutes les IA",
+  "toolsGrid.follows": "Aucune exception propre\u00a0: il suit Toutes les IA",
   "toolsGrid.cellAria": "{who}\u00a0: {mode}. Ouvrir l’outil",
-  "toolsGrid.empty": "Aucune approbation ne nomme encore d’outil.",
+  "toolsGrid.empty": "Aucune exception ne nomme encore d’outil.",
   "toolsGrid.failed":
-    "Impossible de charger les outils que ces approbations nomment.",
+    "Impossible de charger les outils que ces exceptions nomment.",
 };

@@ -5,13 +5,14 @@ name: Draft tests
 # "catch backend test-ratchet reds while the PR is still a draft", phase 1).
 # The rules live in scripts/ci/draft-tests.mjs; the tripwire is
 # scripts/ci/draft-tests.tripwire.test.ts.
-#   - Early tripwires (SHADOW; on opened, reopened and converted_to_draft, and
+#   - Early tripwires (on opened, reopened and converted_to_draft, and
 #     on a later push only while the `run-tests` label is on; a plain draft
 #     push no longer runs them, to save CI minutes; mark the PR ready for the
-#     full CI): every tripwire through the
+#     full CI): every tripwire, and every
+#     test that reads a changed file by path, through the
 #     Full suite's own judge and baseline (scripts/test-ratchet.mjs --select,
 #     scripts/test-ratchet-baseline.txt), one shard. The verdict goes to the
-#     job summary and file annotations; the job never fails on it. A RED
+#     job summary and file annotations; the job FAILS unless it is green. A RED
 #     verdict reaches the PR author's pod session through
 #     draft-tests-post.yml (the verdict file is an artifact; untrusted there).
 #   - Targeted tests (label `run-tests`, sticky: every push while it is on):
@@ -98,11 +99,11 @@ jobs:
           overwrite: true
 
   early-tripwires:
-    name: Early tripwires (draft, shadow)
+    name: Early tripwires (draft)
     needs: queue-first
     if: ${{ !cancelled() && needs.queue-first.outputs.held != 'true' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && github.event.action != 'labeled' && (github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'run-tests')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     # One run per PR; a newer push cancels the older one. A `labeled` event, or
     # a `synchronize` push without the `run-tests` label, skips this job and
     # gets its own group, so it never cancels a running one.
@@ -128,6 +129,9 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # `git diff base...head` needs the merge base.
+          fetch-depth: 0
 
       - name: Monorepo layout + dependencies
         uses: ./.github/actions/monorepo-setup
@@ -142,15 +146,20 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
 
-      - name: Plan every tripwire (one shard)
+      - name: Plan every tripwire and every guard of a changed file (one shard)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci/draft-tests.mjs tripwires --out="$RUNNER_TEMP/early/selection.json"
 
       # The Full suite's judge on that selection: it runs the shard, retries
       # each new failure once, then judges against the baseline. Its exit
-      # code is the verdict; this step never fails on it (shadow).
+      # code is the verdict; the report step below fails the job on it, after
+      # writing the summary and the verdict file.
       - name: Every tripwire, judged against the Full suite's baseline
         id: ratchet
-        timeout-minutes: 20
+        # A migration change selects ~140 pglite guards on top of the tripwires.
+        timeout-minutes: 30
         shell: bash
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synap_test
@@ -162,7 +171,7 @@ jobs:
           echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
-      - name: Report (job summary and annotations; shadow, never red)
+      - name: Report (job summary and annotations; red unless the verdict is green)
         if: ${{ !cancelled() }}
         env:
           EXIT: ${{ steps.ratchet.outputs.exit }}

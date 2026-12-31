@@ -95,19 +95,19 @@ export function LocalPackBanner() {
     state === "refused";
   return (
     // Above a board's own tool bar, which sits at the bottom of the window. ONE
-    // line at every width: the words give way (whole in their tooltip), never
-    // the acts.
+    // line: the words give way (whole in their tooltip), never the acts. On a
+    // phone the acts take a line of their own, so none is cut off.
     <div
       role={alert ? "alert" : "status"}
-      className="fixed inset-x-2 bottom-24 z-50 mx-auto flex w-fit max-w-2xl flex-col gap-1 rounded-large border border-divider bg-content1 px-3 py-1 text-small"
+      className="fixed inset-x-2 bottom-24 z-50 mx-auto flex w-fit max-w-[min(42rem,calc(100vw-1rem))] flex-col gap-1 rounded-large border border-divider bg-content1 px-3 py-1 text-small"
       data-local-pack-state={state}
     >
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 items-center gap-x-3 max-sm:flex-wrap">
         <span className="shrink-0 font-medium">
           {t("localPack.banner.label")}
         </span>
         <span
-          className={`min-w-0 truncate ${alert ? "text-danger" : "text-foreground-500"}`}
+          className={`min-w-0 truncate max-sm:grow max-sm:basis-40 ${alert ? "text-danger" : "text-foreground-500"}`}
           title={line}
         >
           {line}

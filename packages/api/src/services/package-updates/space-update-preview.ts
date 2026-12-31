@@ -50,6 +50,7 @@ import {
   type DeclaredAutomation,
 } from "../automations/template-automation-row.js";
 import { readMovedSchedules } from "../automations/moved-schedules.js";
+import { planPlaybookPage } from "../playbooks/playbook-page.js";
 import { planInstalledPlaybook } from "../playbooks/template-triggers.js";
 import {
   findArchivedTemplatePlaybookRow,
@@ -186,10 +187,18 @@ async function playbookChanges(
       yours.push(p.name);
       continue;
     }
-    if (plan.applied.length > 0)
+    const page = await planPlaybookPage({
+      playbook: row,
+      page: typeof p.page === "string" ? p.page : undefined,
+    });
+    const updated = [
+      ...plan.applied,
+      ...(["set", "replace", "take-back"].includes(page) ? ["page"] : []),
+    ];
+    if (updated.length > 0)
       out.playbooksUpdated.push({
         name: p.name,
-        fields: plan.applied,
+        fields: updated,
         ...(plan.toolsAdded.length > 0 ? { toolsAdded: plan.toolsAdded } : {}),
       });
     if (plan.ownerOwned.length > 0)

@@ -16,10 +16,11 @@ import {
   entityIdentitySignals,
   withSpaceGrants,
 } from "@synap/database";
+import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
 import {
-  workspaceLensWhere,
-  ownerPrivateVisibleWhere,
-} from "../../utils/user-visible-where.js";
+  entityLensWhere,
+  entityReadVisibleWhere,
+} from "../../access/entity-read-floor.js";
 import {
   normalizeLinkTargetName,
   toSlug,
@@ -935,10 +936,8 @@ export async function linkExistingImportTargets(
 ): Promise<number> {
   const { userId, workspaceId } = ctx;
   const scope = workspaceId
-    ? workspaceLensWhere(entities.workspaceId, userId, workspaceId, {
-        includeGlobals: true,
-      })
-    : ownerPrivateVisibleWhere(entities.workspaceId, entities.userId, userId);
+    ? entityLensWhere(userId, workspaceId, { includePodWide: true })
+    : entityReadVisibleWhere(userId);
 
   const byKind = new Map<string, ImportItem[]>();
   for (const item of targets) {

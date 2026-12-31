@@ -50,6 +50,12 @@ export interface MarketSource {
    * stops in between owes them; nothing else gives one back.
    */
   grantsOwed?: true;
+  /**
+   * Playbooks: the identity of the page this template last gave it
+   * (`playbooks/playbook-page.ts`). It stays when a person takes the page off,
+   * which is what says they did.
+   */
+  page?: string;
   /** The package version the row last converged to (install, or a reconcile
    *  pass whose managed fields all matched it), or null when unknown. */
   packageVersion: string | null;
@@ -63,6 +69,12 @@ export interface MarketSource {
   comparatorVersion?: number;
   /** The fields whose catalog value a person said no to on an update's page. */
   saidNo?: string[];
+  /**
+   * The LABEL the template last gave the row's name, in the pod's content
+   * language (`template-item-name.ts`): `baseline.name` keeps the template's
+   * own word. Kept through every rewrite of the link.
+   */
+  label?: string;
   /** ISO timestamp of install. Supplied by the caller (this module reads no clock). */
   installedAt: string;
   /**
@@ -168,6 +180,7 @@ export function readMarketSource(
     ...(typeof s.key === "string" ? { key: s.key } : {}),
     ...(s.created === true ? { created: true as const } : {}),
     ...(s.grantsOwed === true ? { grantsOwed: true as const } : {}),
+    ...(typeof s.page === "string" ? { page: s.page } : {}),
     packageVersion:
       typeof s.packageVersion === "string" ? s.packageVersion : null,
     ...(typeof s.comparatorVersion === "number"
@@ -176,6 +189,7 @@ export function readMarketSource(
     ...(Array.isArray(s.saidNo) && s.saidNo.length > 0
       ? { saidNo: s.saidNo.filter((k) => typeof k === "string") }
       : {}),
+    ...(typeof s.label === "string" ? { label: s.label } : {}),
     installedAt: typeof s.installedAt === "string" ? s.installedAt : "",
     baseline: s.baseline as Record<string, unknown>,
   };
