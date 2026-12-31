@@ -14,6 +14,7 @@ import {
   BROWSER_GLOBAL_NAMES,
   CELL_CODE_NAMES_MAX_CHARS,
   checkCellCode,
+  checkPageCode,
 } from "./index.js";
 
 const refused = (source: string) =>
@@ -246,5 +247,98 @@ describe("a very large source", () => {
   it("nested deeper than the parser follows: let through, not an error", () => {
     const deep = `export default () => ${"[".repeat(200_000)}${"]".repeat(200_000)};`;
     expect(checkCellCode(deep)).toEqual(CLEAN);
+  });
+});
+
+describe("calls the host does not do", () => {
+  const cell = (body: string) => `${body}\nexport default () => null;`;
+  const page = (script: string) =>
+    `<!doctype html>\n<p>x</p>\n<script>\n${script}\n</script>`;
+
+  it.each([
+    ["the global", 'SynapWidget.navigate({ entityId: "e" });'],
+    ["window", 'window.synap?.navigate?.({ entityId: "e" });'],
+    [
+      "a name that holds it",
+      'const W = typeof window !== "undefined" ? window.SynapWidget : null;\nW.navigate({ entityId: "e" });',
+    ],
+    [
+      "a function that answers it",
+      'const bridge = () => window.SynapWidget;\nbridge().navigate({ entityId: "e" });',
+    ],
+  ])("an older call through %s: advice with the one call", (_label, code) => {
+    for (const { refusals, advice } of [
+      checkCellCode(cell(code)),
+      checkPageCode(page(code)),
+    ]) {
+      expect(refusals).toEqual([]);
+      expect(advice.map((a) => a.code)).toEqual(["older_call"]);
+      expect(advice[0]!.fix).toContain("window.synap.open(kind, id)");
+    }
+  });
+
+  it("the same word on anything else is not the host's", () => {
+    for (const code of [
+      'router.navigate({ entityId: "e" }); store.toast("x"); db.mutate("pod__update_entity");',
+      // One letter that is the bridge here and something else there.
+      'const a = window.SynapWidget; function f(a) { a.navigate("/x"); }',
+      'function g(SynapWidget) { SynapWidget.toast("x"); }',
+    ])
+      expect(checkPageCode(page(code))).toEqual(CLEAN);
+  });
+
+  it("a call nothing answers is advice, once, on its line in the page", () => {
+    const { refusals, advice } = checkPageCode(
+      page('SynapWidget.toast("a");\nSynapWidget.toast("b");') +
+        '\n<script>SynapWidget.toast("c"); SynapWidget.onUpdate(() => {});</script>'
+    );
+    expect(refusals).toEqual([]);
+    expect(advice.map((a) => [a.code, a.line])).toEqual([
+      ["unanswered_call", 4],
+      ["unanswered_call", 7],
+    ]);
+    expect(advice.map((a) => a.message).join()).toMatch(/toast.*onUpdate/s);
+  });
+
+  it("a module hears its updates: onUpdate is not advised there", () => {
+    expect(checkCellCode(cell("SynapWidget.onUpdate(() => {});"))).toEqual(
+      CLEAN
+    );
+  });
+
+  it("a write no frame has is refused, with the name it has", () => {
+    const code =
+      'const W = window.SynapWidget;\nW.mutate("pod__update_entity", { id: "e" });';
+    expect(refused(cell(code))).toEqual([["unknown_write", 2]]);
+    expect(checkCellCode(cell(code)).refusals[0]!.fix).toContain(
+      'mutate("update_entity"'
+    );
+    expect(
+      checkCellCode(cell('synap.mutate("pod__link_entities", {});'))
+        .refusals[0]!.fix
+    ).toContain('mutate("create_relation"');
+    expect(checkPageCode(page(code)).refusals).toHaveLength(1);
+  });
+
+  it("a write a frame has: nothing from a module, advice from a page", () => {
+    const code = 'SynapWidget.mutate("update_entity", { id: "e" });';
+    expect(checkCellCode(cell(code))).toEqual(CLEAN);
+    const { refusals, advice } = checkPageCode(page(code));
+    expect(refusals).toEqual([]);
+    expect(advice.map((a) => a.code)).toEqual(["page_write"]);
+  });
+
+  it("a name built at run time is not guessed at", () => {
+    expect(
+      checkCellCode(cell("const op = String(1);\nsynap.mutate(op, {});"))
+    ).toEqual(CLEAN);
+  });
+
+  it("data in a page, and a script that does not parse, are not read", () => {
+    expect(
+      checkPageCode(
+        '<script type="application/json">{"a":"SynapWidget.toast(1)"}</script><script>SynapWidget.toast(</script>'
+      )
+    ).toEqual(CLEAN);
   });
 });

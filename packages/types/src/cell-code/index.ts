@@ -20,6 +20,12 @@
  * know, behind its own test. Not said at all: a name the source tests with
  * `typeof`, or uses inside a `try`.
  *
+ * The calls to the host are read too, in a module and in an HTML page's inline
+ * scripts (`checkPageCode`): a write the frame has no name for is refused (it
+ * can never be made), an older or unanswered call is advice with what to use.
+ * Only on an object followed back to the frame's bridge (`SynapWidget`,
+ * `window.synap`, or a name that only ever holds it).
+ *
  * It cannot see: a component that is undefined at run time, a crash on real
  * data, a value changed without a redraw.
  */
@@ -28,6 +34,11 @@ import * as acorn from "acorn";
 import * as acornWalk from "acorn-walk";
 import { collectPatternNames } from "../skill-code/index.js";
 import type { CellSourceFinding } from "../renderables/cell-source-checks.js";
+import { frameInlineScripts } from "../cell-bridge/network-loads.js";
+import {
+  CELL_BRIDGE_WRITE_OPS,
+  isCellBridgeWriteOp,
+} from "../cell-bridge/write-ops.js";
 import { BROWSER_GLOBAL_NAMES } from "./browser-globals.js";
 
 export { BROWSER_GLOBAL_NAMES } from "./browser-globals.js";
@@ -37,10 +48,16 @@ export type CellCodeRefusalCode =
   | "not_javascript"
   | "no_default_export"
   | "default_not_component"
-  | "undefined_name";
+  | "undefined_name"
+  | "unknown_write";
 
 /** What may stop later, never a refusal. */
-export type CellCodeAdviceCode = "undefined_name_later" | "names_not_checked";
+export type CellCodeAdviceCode =
+  | "undefined_name_later"
+  | "names_not_checked"
+  | "older_call"
+  | "unanswered_call"
+  | "page_write";
 
 export interface CellCodeCheck {
   refusals: CellSourceFinding<CellCodeRefusalCode>[];
@@ -106,6 +123,178 @@ function calleeName(call: Node): string | null {
   if (callee.type === "MemberExpression" && !callee.computed)
     return (callee.property as Node).name as string;
   return null;
+}
+
+const BRIDGE_NAMES: ReadonlySet<string> = new Set([
+  "SynapWidget",
+  "synap",
+  "SynapView",
+]);
+const OPEN_FIX =
+  'Write `window.synap.open(kind, id)`, from a click: `window.synap.open("entity", id)` opens a record.';
+const OLDER_CALLS: ReadonlySet<string> = new Set(["navigate", "openPanel"]);
+/** What pod admin does nothing with, and what to do instead. */
+const UNANSWERED_CALLS: Readonly<Record<string, string>> = {
+  toast: "Show the message in the cell itself.",
+  updateContext: "Leave it out: no page listens to it.",
+};
+/** The same, from an HTML page only. */
+const UNANSWERED_IN_PAGE: Readonly<Record<string, string>> = {
+  ...UNANSWERED_CALLS,
+  onUpdate: "Leave it out: nothing calls it in an HTML page.",
+};
+
+/** The frame's bridge, however the source names it. */
+function bridgeReader(program: Node): (n: Node | null | undefined) => boolean {
+  // How many times each name is bound: one that also names something else
+  // (a minifier reuses letters) is not followed.
+  const bindings = new Map<string, number>();
+  const holds = new Map<string, number>();
+  const answers = new Map<string, number>();
+  const isBridge = (n: Node | null | undefined): boolean => {
+    if (!n) return false;
+    switch (n.type) {
+      case "Identifier":
+        return BRIDGE_NAMES.has(n.name as string)
+          ? !bindings.has(n.name as string)
+          : isOnly(holds, n.name as string);
+      case "MemberExpression":
+        return (
+          !n.computed &&
+          ["window", "globalThis", "self"].includes(
+            (n.object as Node).name as string
+          ) &&
+          BRIDGE_NAMES.has((n.property as Node).name as string)
+        );
+      case "ChainExpression":
+        return isBridge(n.expression as Node);
+      case "LogicalExpression":
+        return isBridge(n.left as Node) || isBridge(n.right as Node);
+      case "ConditionalExpression":
+        return isBridge(n.consequent as Node) || isBridge(n.alternate as Node);
+      case "CallExpression":
+        return (
+          (n.callee as Node).type === "Identifier" &&
+          isOnly(answers, (n.callee as Node).name as string)
+        );
+      default:
+        return false;
+    }
+  };
+  const isOnly = (as: Map<string, number>, name: string) =>
+    as.has(name) && as.get(name) === bindings.get(name);
+  const count = (map: Map<string, number>, name: string) =>
+    map.set(name, (map.get(name) ?? 0) + 1);
+  const bind = (pattern: Node | null) => {
+    const names = new Set<string>();
+    collectPatternNames(pattern, names);
+    for (const name of names) count(bindings, name);
+  };
+  const answer = (fn: Node): Node | null => {
+    const body = fn.body as Node;
+    if (body.type !== "BlockStatement") return body;
+    const [only, ...more] = body.body as Node[];
+    return only?.type === "ReturnStatement" && more.length === 0
+      ? (only.argument as Node | null)
+      : null;
+  };
+  const found: Array<() => void> = [];
+  acornWalk.full(program, (visited) => {
+    const n = visited as Node;
+    if (n.type === "VariableDeclarator") {
+      bind(n.id as Node);
+      const id = n.id as Node;
+      const init = n.init as Node | null;
+      if (id.type !== "Identifier" || !init) return;
+      const name = id.name as string;
+      if (isFunction(init))
+        found.push(() => isBridge(answer(init)) && count(answers, name));
+      else found.push(() => isBridge(init) && count(holds, name));
+    } else if (isFunction(n)) {
+      for (const p of n.params as Node[]) bind(p);
+      if (n.type === "FunctionDeclaration" && n.id) {
+        const name = (n.id as Node).name as string;
+        count(bindings, name);
+        found.push(() => isBridge(answer(n)) && count(answers, name));
+      }
+    } else if (n.type === "AssignmentExpression") {
+      if ((n.left as Node).type === "Identifier") bind(n.left as Node);
+    }
+  });
+  for (const read of found) read();
+  return isBridge;
+}
+
+/** What the source asks of its host that the host does not do. Each once. */
+function readHostCalls(
+  program: Node,
+  page: boolean,
+  lineAt: (index: number) => number,
+  out: CellCodeCheck
+): void {
+  const isBridge = bridgeReader(program);
+  const unanswered = page ? UNANSWERED_IN_PAGE : UNANSWERED_CALLS;
+  const said = new Set<string>();
+  acornWalk.full(program, (visited) => {
+    const n = visited as Node;
+    if (n.type !== "CallExpression") return;
+    const callee = n.callee as Node;
+    if (callee.type !== "MemberExpression" || callee.computed) return;
+    const call = (callee.property as Node).name as string;
+    const asked = (n.arguments as Node[])[0];
+    const op =
+      call === "mutate" &&
+      asked?.type === "Literal" &&
+      typeof asked.value === "string"
+        ? asked.value
+        : null;
+    const older = OLDER_CALLS.has(call);
+    const instead = Object.hasOwn(unanswered, call) ? unanswered[call] : null;
+    if (!older && !instead && op === null) return;
+    const known = op !== null && isCellBridgeWriteOp(op);
+    if (known && !page) return;
+    const key = known ? "mutate" : `${call} ${op ?? ""}`;
+    if (said.has(key) || !isBridge(callee.object as Node)) return;
+    said.add(key);
+    const line = lineAt((callee.property as Node).start);
+    if (older)
+      out.advice.push({
+        code: "older_call",
+        line,
+        message: `Line ${line} calls \`${call}\`, an older way to open something.`,
+        fix: OPEN_FIX,
+      });
+    else if (instead)
+      out.advice.push({
+        code: "unanswered_call",
+        line,
+        message: `Line ${line} calls \`${call}\`, which does nothing in pod admin.`,
+        fix: instead,
+      });
+    else if (known)
+      out.advice.push({
+        code: "page_write",
+        line,
+        message: `Line ${line} changes data from an HTML page, which may only read in pod admin.`,
+        fix: "Write the cell as an ES module that default-exports a React component: that one may ask for a change.",
+      });
+    else
+      out.refusals.push({
+        code: "unknown_write",
+        line,
+        message: `Line ${line} asks for the change \`${op}\`, which no frame can make: it is denied every time.`,
+        fix: writeFix(op!),
+      });
+  });
+}
+
+/** The name the frame has for a write named as another door names it. */
+function writeFix(op: string): string {
+  const bare = op.replace(/^(?:pod__|synap_)/, "");
+  const name = bare === "link_entities" ? "create_relation" : bare;
+  return isCellBridgeWriteOp(name)
+    ? `Write \`mutate("${name}", …)\` with { ${Object.keys(CELL_BRIDGE_WRITE_OPS[name]).join(", ")} }.`
+    : "Use a change a frame has: `create_entity`, `update_entity`, `delete_entity`, `create_relation`, `run_playbook` or `run_capability`.";
 }
 
 interface ModuleShape {
@@ -408,6 +597,11 @@ export function checkCellCode(source: string): CellCodeCheck {
       return { refusals, advice };
     }
 
+    readHostCalls(program, false, (i) => lineOf(source, i), {
+      refusals,
+      advice,
+    });
+
     let stopping = 0;
     let later = 0;
     for (const [name, { index, stops }] of freeNames(program, shape)) {
@@ -434,4 +628,40 @@ export function checkCellCode(source: string): CellCodeCheck {
     if (err instanceof RangeError) return { refusals: [], advice: [] };
     throw err;
   }
+}
+
+/** A script a browser does not run: its type is neither JavaScript nor a module. */
+const NOT_RUN =
+  /\btype\s*=\s*["']?(?!module\b|text\/javascript|application\/javascript)[^"'\s>]/i;
+const IS_MODULE = /\btype\s*=\s*["']?module\b/i;
+
+/**
+ * Read an HTML page's inline scripts for the calls its host does not do. A
+ * script that does not parse, or a page over the limit, is not read.
+ */
+export function checkPageCode(html: string): CellCodeCheck {
+  const out: CellCodeCheck = { refusals: [], advice: [] };
+  if (html.length > CELL_CODE_NAMES_MAX_CHARS) return out;
+  const said = new Set<string>();
+  for (const { attrs, body, bodyAt } of frameInlineScripts(html)) {
+    if (NOT_RUN.test(attrs) || !body.trim()) continue;
+    const found: CellCodeCheck = { refusals: [], advice: [] };
+    try {
+      const program = acorn.parse(body, {
+        ecmaVersion: "latest",
+        sourceType: IS_MODULE.test(attrs) ? "module" : "script",
+      }) as Node;
+      readHostCalls(program, true, (i) => lineOf(html, bodyAt + i), found);
+    } catch (err) {
+      if (err instanceof SyntaxError || err instanceof RangeError) continue;
+      throw err;
+    }
+    const first = (f: CellSourceFinding) => {
+      const key = `${f.code} ${f.message.replace(/^Line \d+/, "")}`;
+      return !said.has(key) && Boolean(said.add(key));
+    };
+    out.refusals.push(...found.refusals.filter(first));
+    out.advice.push(...found.advice.filter(first));
+  }
+  return out;
 }

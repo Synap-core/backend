@@ -131,6 +131,14 @@ describe("defineCell refuses what cannot mount", () => {
       },
       "Line 2 uses `Card`",
     ],
+    [
+      "an HTML page asking for a change no frame has",
+      {
+        rendererSource:
+          '<p>x</p>\n<script>SynapWidget.mutate("pod__update_entity", {})</script>',
+      },
+      "Line 2 asks for the change `pod__update_entity`",
+    ],
   ])("%s", async (_label, extra, expected) => {
     const err = await defineCell(base(extra)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CellSourceRefusedError);

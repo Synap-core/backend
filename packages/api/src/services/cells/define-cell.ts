@@ -39,6 +39,7 @@ import {
 } from "@synap-core/types/renderables";
 import {
   checkCellCode,
+  checkPageCode,
   type CellCodeAdviceCode,
   type CellCodeRefusalCode,
 } from "@synap-core/types/cell-code";
@@ -230,7 +231,7 @@ export async function assertCellSourceMounts(
   const code =
     mechanism === "frame"
       ? checkCellCode(input.rendererSource)
-      : { refusals: [], advice: [] };
+      : checkPageCode(input.rendererSource);
   if (first.refusals.length === 0 && code.refusals.length === 0)
     return [...first.advice, ...code.advice];
   if (explicit !== undefined && input.externalHosts !== undefined) {

@@ -357,6 +357,17 @@ function walkMarkup(html: string): MarkupWalk {
   return walk;
 }
 
+/** An HTML page's scripts: each one's attributes, body and the body's offset. Never throws. */
+export function frameInlineScripts(
+  html: string
+): { attrs: string; body: string; bodyAt: number }[] {
+  return walkMarkup(html).scripts.map(({ attrs, body, bodyAt }) => ({
+    attrs,
+    body,
+    bodyAt,
+  }));
+}
+
 /** Every load an HTML page asks for, in source order. Never throws. */
 export function frameMarkupLoads(html: string): FrameLoad[] {
   const walk = walkMarkup(html);
