@@ -47,14 +47,16 @@ import { matchMessageShape, type MessageEnvelope } from "@synap/database";
 import {
   canUserSeeChannel,
   channelsEverybodyReads,
-  everybodyReadsWhere,
+  everybodyReadsClause,
   readableObjectIds,
 } from "@synap/database/channel-visibility";
 import { tellLeftOut } from "../utils/left-out-conversations.js";
 import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
 import { evaluateTriggerFilterValue } from "@synap-core/types/automations/filter-operators";
 import {
+  DEFAULT_AUTOMATION_READ_SCOPE,
   readAutomationAudience,
+  readAutomationReadScope,
   readTriggerRecordClause,
   readWebhookFilter,
   webhookActionOf,
@@ -97,7 +99,7 @@ import {
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
-import { runEntityVisibilityWhere } from "./entity-query-scope.js";
+import { runEntityVisibilityWhere, runReaders } from "./entity-query-scope.js";
 
 const logger = createLogger({ module: "automation-trigger-matcher" });
 
@@ -1626,54 +1628,56 @@ export async function dropNotReadingTheRecord<
 
 /**
  * Of those automations, the ones a RECORD's event may start in the space they
- * would run in: everybody there reads the record too (`everybodyReadsWhere`,
- * what the run's own reads ask), or its person is alone there. A run in a space
- * is read by its people, and its input names the record; so this holds for the
- * record's own person as well. A run in no space is its person's alone: kept.
- * A failed read throws, as above.
+ * would run in: everybody who reads what the run writes reads the record too
+ * (`runReaders`, who the run's own reads ask: the space's people, and the pod's
+ * members for one that reads the whole pod), or its person is alone there. A
+ * run in a space is read by its people, and its input names the record; so this
+ * holds for the record's own person as well. A run in no space is its person's
+ * alone: kept. A failed read throws, as above.
  */
-export async function dropRecordNotReadByItsSpace<
-  T extends { id: string; createdBy: string },
+export async function dropRecordNotReadByItsReaders<
+  T extends { id: string; createdBy: string; triggerConfig: unknown },
 >(
   candidates: T[],
   recordId: string | undefined,
   runsIn: (automation: T) => string | null
 ): Promise<T[]> {
-  if (!recordId || !isUuid(recordId) || candidates.length === 0) {
-    return candidates;
-  }
-  const persons = await personsOfOwners(
-    db,
-    candidates.map((a) => a.createdBy)
-  );
-  // One read per distinct (space, person).
+  if (!recordId || !isUuid(recordId)) return candidates;
+  // One read per distinct (space, owner, read scope).
   const reads = new Map<string, boolean>();
   const kept: T[] = [];
   for (const automation of candidates) {
-    const space = runsIn(automation);
-    const knownReader =
-      persons.get(automation.createdBy) ?? automation.createdBy;
-    const key = `${space ?? ""}|${knownReader}`;
-    if (space && !reads.has(key)) {
-      const everybody = await everybodyReadsWhere(db, "entity", entities.id, {
-        readers: { space },
-        knownReader,
+    const workspaceId = runsIn(automation);
+    const scope = readAutomationReadScope(automation.triggerConfig);
+    // One the doors would refuse reads as the default, as in the executor.
+    const readScope = scope.ok ? scope.value : DEFAULT_AUTOMATION_READ_SCOPE;
+    const key = `${workspaceId ?? ""}|${automation.createdBy}|${readScope}`;
+    if (!reads.has(key)) {
+      const people = await runReaders({
+        workspaceId,
+        ownerId: automation.createdBy,
+        readScope,
       });
-      const found = everybody
+      const found = people
         ? await db
             .select({ id: entities.id })
             .from(entities)
-            .where(and(eq(entities.id, recordId), everybody))
+            .where(
+              and(
+                eq(entities.id, recordId),
+                everybodyReadsClause("entity", entities.id, people)
+              )
+            )
         : null;
       reads.set(key, found === null || found.length > 0);
     }
-    if (!space || reads.get(key)) {
+    if (reads.get(key)) {
       kept.push(automation);
       continue;
     }
     logger.info(
-      { automationId: automation.id, workspaceId: space },
-      "Skipping automation — not everybody in the space it runs in reads this record"
+      { automationId: automation.id, workspaceId },
+      "Skipping automation — not everybody who would read its run reads this record"
     );
   }
   return kept;
@@ -2246,7 +2250,7 @@ export async function handleAutomationTriggerMatch(job: {
       conversationJudged(eventType, data) === undefined
         ? deriveEventScopeEntityId({ eventType, subjectId, data })
         : undefined;
-    const keptEvent = await dropRecordNotReadByItsSpace(
+    const keptEvent = await dropRecordNotReadByItsReaders(
       await dropNotReadingTheRecord(
         [...allAutomations],
         eventActorIds,

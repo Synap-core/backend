@@ -306,6 +306,30 @@ describe("an event about a record kept for its person", () => {
     expect([fired(mine), fired(theirs), fired(everyone)]).toEqual([1, 1, 1]);
   });
 
+  it("one that reads the whole pod starts only on a record the pod's members read too", async () => {
+    const MEMBER = randomUUID(); // on the pod, with no seat in the space
+    const pod = await automation({ filters: {}, config: { readScope: "pod" } });
+    const space = await automation({ filters: {} });
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'm@x.test', 'human')`,
+      [MEMBER]
+    );
+    await q(`insert into pod_members (user_id) values ($1)`, [MEMBER]);
+    try {
+      await announce(CREATE, await record(WS), WS);
+      expect([fired(pod), fired(space)]).toEqual([0, 1]);
+      // CONTROL: once they sit in the space, they read its records.
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
+        [randomUUID(), WS, MEMBER]
+      );
+      await announce(CREATE, await record(WS), WS);
+      expect([fired(pod), fired(space)]).toEqual([1, 2]);
+    } finally {
+      await q(`delete from pod_members where user_id = $1`, [MEMBER]);
+    }
+  });
+
   it("starts its person's automation in no space, and in a space where they are alone", async () => {
     const noSpace = await automation({ workspaceId: null, filters: {} });
     await announce(CREATE, await record(null), null);
