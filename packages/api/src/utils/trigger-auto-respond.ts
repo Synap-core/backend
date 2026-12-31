@@ -37,6 +37,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import type { RunToolProfile } from "@synap/intelligence-client";
 import { resolveTurnPrincipal } from "../services/messaging/turn-principal.js";
+import { conversationSessionWhere } from "../services/focus-sessions/session-room.js";
 
 const logger = createLogger({ module: "trigger-auto-respond" });
 
@@ -170,16 +171,25 @@ async function startAutoRespond(params: {
     return { status: "skipped", reason: "capture_part" };
   }
   try {
-    // The room's own active session (the channel may have an explicit
-    // user-visible session the IS needs to know about), and the session the
-    // poster's request belongs to (`focusSessionId`): the turn runs in the
-    // STRICTER of the two, so an open poster never starts an unheld turn in a
-    // room whose session asks first, and a run posting into a branch with no
-    // session of its own keeps its rule (`stricterTurnSession`).
+    // WHO the turn runs as (founder decision D): the SUMMONER, never the room
+    // owner on someone else's behalf. The IS turns this `userId` into its
+    // X-Delegated-Operator-Id, i.e. the read floor and the governance operator
+    // of every Hub call it makes — see `turn-principal.ts`. Owner flows (slot
+    // answers, delegated outputs) pass the owner and are unchanged.
+    const principal = await resolveTurnPrincipal({
+      roomOwnerId: channel.userId,
+      summonerId: params.sourceUserId,
+    });
+    // The room's own active session (found for the turn's principal only, so
+    // a session found by its origin channel is that person's own), and the
+    // session the poster's request belongs to (`focusSessionId`): the turn runs
+    // in the STRICTER of the two, so an open poster never starts an unheld turn
+    // in a room whose session asks first, and a run posting into a branch with
+    // no session of its own keeps its rule (`stricterTurnSession`).
     const roomSessionId = (
       await db.query.focusSessions.findFirst({
         where: and(
-          eq(focusSessions.channelId, params.channelId),
+          conversationSessionWhere(params.channelId, principal.userId),
           eq(focusSessions.status, "active")
         ),
         columns: { id: true },
@@ -190,15 +200,6 @@ async function startAutoRespond(params: {
       params.focusSessionId,
       roomSessionId
     );
-    // WHO the turn runs as (founder decision D): the SUMMONER, never the room
-    // owner on someone else's behalf. The IS turns this `userId` into its
-    // X-Delegated-Operator-Id, i.e. the read floor and the governance operator
-    // of every Hub call it makes — see `turn-principal.ts`. Owner flows (slot
-    // answers, delegated outputs) pass the owner and are unchanged.
-    const principal = await resolveTurnPrincipal({
-      roomOwnerId: channel.userId,
-      summonerId: params.sourceUserId,
-    });
     const { resolveIntelligenceService } =
       await import("./intelligence-routing.js");
     const { getBoss, A2AI_TRIGGER_QUEUE, A2AI_TRIGGER_JOB_OPTIONS } =

@@ -4,7 +4,11 @@
  * Creates a focus session (goal-bound work session) with governance gating.
  * Idempotent by correlationId. Emits realtime events for browser mirroring.
  */
-import { START_STANDING_META_KEY } from "./session-metadata.js";
+import {
+  ORIGIN_CHANNEL_META_KEY,
+  START_STANDING_META_KEY,
+} from "./session-metadata.js";
+import { objectRoomOf, ownRoomNote } from "./session-room.js";
 import { bornAsksFirst } from "../../utils/session-governance.js";
 import {
   openStageSession,
@@ -14,7 +18,6 @@ import {
   db,
   focusSessions,
   playbooks,
-  channels,
   eq,
   and,
   drizzleSql,
@@ -637,6 +640,8 @@ export type CreateFocusSessionResult =
   | {
       status: "created";
       session: typeof focusSessions.$inferSelect;
+      /** Present iff the channel asked for is an object's conversation. */
+      roomNote?: string;
       /** Guidelines for any slot declared already blocked on the human. */
       blockGuidelines?: BlockGuidance;
       /** Present iff a `parentSessionId` was given. */
@@ -716,6 +721,8 @@ export type CreateFocusSessionResult =
   | {
       status: "proposed";
       proposalId: string;
+      /** As on `created`. */
+      roomNote?: string;
       /**
        * Which proposed outcome this is: a CONTENT proposal, or a workspace-JOIN
        * gate filed INSTEAD of the write. Callers derive their sentence from it
@@ -782,7 +789,7 @@ export async function createFocusSession(
     goal,
     agentUserId,
     correlationId,
-    channelId = null,
+    channelId: askedChannelId = null,
     agentIds: requestedAgentIds = [],
     templateId: requestedTemplateId = null,
     expectedOutputs: declaredOutputs = [],
@@ -931,31 +938,26 @@ export async function createFocusSession(
   // read it AS the session's. A caller-supplied room the caller cannot read is
   // refused here — the canonical channel read floor, NOT_FOUND so existence is
   // not revealed — before any read, dedup or the membrane, for every door.
-  if (channelId && !(await canUserSeeChannel(db, channelId, userId))) {
+  if (
+    askedChannelId &&
+    !(await canUserSeeChannel(db, askedChannelId, userId))
+  ) {
     throw new TRPCError({
       code: "NOT_FOUND",
-      message: `No channel ${channelId} you can access`,
+      message: `No channel ${askedChannelId} you can access`,
     });
   }
 
-  // A goal's conversation is never a session's room: everyone who reads the
-  // goal reads it, and the pod writes a session's private record into its room.
-  if (channelId) {
-    const [goalRoom] = await db
-      .select({ id: channels.id })
-      .from(channels)
-      .where(
-        and(eq(channels.id, channelId), eq(channels.contextObjectType, "track"))
-      )
-      .limit(1);
-    if (goalRoom) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message:
-          "A goal's conversation is not a session's room: start without channelId, then take charge with synap_update_session holds.",
-      });
-    }
-  }
+  // An object's conversation is never the room (`session-room.ts`): the session
+  // gets its own, keeps where it was asked, and the reply says so.
+  const objectRoom = askedChannelId
+    ? await objectRoomOf(db, askedChannelId)
+    : null;
+  const channelId = objectRoom ? null : askedChannelId;
+  const originChannel = objectRoom
+    ? { [ORIGIN_CHANNEL_META_KEY]: askedChannelId }
+    : {};
+  const roomNote = objectRoom ? { roomNote: ownRoomNote(objectRoom) } : {};
 
   // A subject named by an identity (`subject-ref.ts`): one way to name it per
   // call, refused in words otherwise.
@@ -1168,7 +1170,8 @@ export async function createFocusSession(
       userId,
       explicitProjectId: pinnedProjectId,
       parentSessionId,
-      channelId,
+      // The conversation asked from still places the session in its project.
+      channelId: askedChannelId,
       subjectEntityId,
       focusProjectId:
         !pinnedProjectId && agentUserId
@@ -1555,7 +1558,8 @@ export async function createFocusSession(
         ? { trackParams: trackParamResolution.declaredValues }
         : {}),
       ...(subjectEntityId ? { subjectEntityId } : {}),
-      ...(channelId ? { channelId } : {}),
+      // As asked: the approval applies the same room rule.
+      ...(askedChannelId ? { channelId: askedChannelId } : {}),
       // Which rung placed it: the approval stamps it on the row as the direct
       // insert does (`proposal.workspaceId` carries the space itself).
       ...(workspacePlacement.workspaceId && workspacePlacement.rung
@@ -1624,6 +1628,7 @@ export async function createFocusSession(
   if ("proposalId" in perm) {
     return {
       status: "proposed",
+      ...roomNote,
       ...(await goalCriteriaSaid(sessionCriteria)),
       proposalId: perm.proposalId,
       proposalType: perm.proposalType,
@@ -1874,6 +1879,7 @@ export async function createFocusSession(
             {
               clientKey,
               adoptedAt: new Date().toISOString(),
+              ...originChannel,
               ...(fitting ? { [START_STANDING_META_KEY]: fitting.say } : {}),
               ...stepTimeMeta,
               ...(governance ? { governance } : {}),
@@ -1956,6 +1962,7 @@ export async function createFocusSession(
           ...(clientKey
             ? { clientKey, ...conversationCwdPatch(clientKey) }
             : {}),
+          ...originChannel,
           // The agent that starts it (orient's `handedToYou` leaves it out).
           ...startedByAgentPatch(agentUserId),
           // The role the agents it starts handed to wear (`handedRole`).
@@ -2432,6 +2439,7 @@ export async function createFocusSession(
   return {
     status: "created",
     session: sessionOut,
+    ...roomNote,
     ...(offers ? { offers } : {}),
     ...(await goalCriteriaSaid(sessionOut.criteria)),
     ...(handOffs.length > 0 ? { handOffs } : {}),

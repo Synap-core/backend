@@ -85,6 +85,8 @@ import {
   findOpenSessionTwin,
   sessionTwinLockKey,
 } from "../../../services/focus-sessions/find-open-session-twin.js";
+import { objectRoomOf } from "../../../services/focus-sessions/session-room.js";
+import { ORIGIN_CHANNEL_META_KEY } from "../../../services/focus-sessions/session-metadata.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { approvedSessionGoal } from "../../../services/focus-sessions/session-update-goal.js";
@@ -394,6 +396,8 @@ export function registerFocusSessionExecutors(): void {
               await import("../../../services/focus-sessions/hand-role.js")
             ).roleAtApproval(userId, innerData, criteriaRefusals)
           : null;
+      // The start's room, by the direct door's rule (`session-room.ts`).
+      const proposedRoom = await proposedSessionRoom(innerData.channelId);
       let asked: OwedEvent[] = [];
       const insertProposedSession = async (
         database: typeof db,
@@ -418,6 +422,7 @@ export function registerFocusSessionExecutors(): void {
           ...(trackParamValues
             ? { [RUN_PARAMS_METADATA_KEY]: trackParamValues }
             : {}),
+          ...proposedRoom.origin,
           // The proposing agent started it (orient's `handedToYou` leaves it out).
           ...startedByAgentPatch(proposal.agentUserId),
           ...bornGovernance,
@@ -501,7 +506,7 @@ export function registerFocusSessionExecutors(): void {
                 provenance: { askedBy: proposal.agentUserId },
               }
             ),
-            channelId: (innerData.channelId as string | undefined) ?? null,
+            channelId: proposedRoom.channelId,
             agentIds: (innerData.agentIds as string[] | undefined) ?? [],
             criteria,
             metadata,
@@ -1929,6 +1934,7 @@ async function instantiateApprovedPlaybook(args: {
     playbookId: args.playbookId,
     workspaceId: args.workspaceId,
   });
+  const room = await proposedSessionRoom(innerData.channelId);
   const row = await instantiateSessionRow({
     id: args.sessionId,
     holdAsked: args.holdAsked,
@@ -1948,8 +1954,7 @@ async function instantiateApprovedPlaybook(args: {
       typeof innerData.subjectEntityId === "string"
         ? innerData.subjectEntityId
         : null,
-    channelId:
-      typeof innerData.channelId === "string" ? innerData.channelId : null,
+    channelId: room.channelId,
     agentIds: Array.isArray(innerData.agentIds)
       ? innerData.agentIds.filter((id): id is string => typeof id === "string")
       : [],
@@ -1976,6 +1981,7 @@ async function instantiateApprovedPlaybook(args: {
     // P4 / B5: born planned with its time, as the direct start.
     status: approvedStepBirth(innerData).status,
     metadata: {
+      ...room.origin,
       ...startedByAgentPatch(args.startedByAgentId),
       ...args.bornGovernance,
       ...args.handedRole,
@@ -1987,6 +1993,15 @@ async function instantiateApprovedPlaybook(args: {
     },
   });
   return row ? [row] : [];
+}
+
+/** The room a proposed start asked for, as the approval applies it. */
+async function proposedSessionRoom(asked: unknown) {
+  const channelId = typeof asked === "string" ? asked : null;
+  const objectRoom = channelId ? await objectRoomOf(db, channelId) : null;
+  return objectRoom
+    ? { channelId: null, origin: { [ORIGIN_CHANNEL_META_KEY]: channelId } }
+    : { channelId, origin: {} };
 }
 
 /**
