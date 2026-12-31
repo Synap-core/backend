@@ -9,8 +9,8 @@
  *   - a conversation with somebody outside (mail, LinkedIn, Telegram, an
  *     imported chat): whoever has it, and whom they add;
  *   - a meeting's transcript: filed on a MEETING, whoever reads the meeting;
- *     filed on anything else (a client above all), as a conversation; not filed
- *     yet, its space;
+ *     filed on anything else (a client above all), or not filed yet, as a
+ *     conversation;
  *   - a room of a Discord SERVER: linked to a record, whoever reads the record;
  *     else its space, or the pod when it has none.
  */
@@ -70,7 +70,6 @@ export function outsideTreatment(): SQL<OutsideTreatment | null> {
   return drizzleSql<OutsideTreatment | null>`(case
     when ${channels.channelType} <> ${ChannelType.EXTERNAL} then null
     when ${serverRoom} then case when ${on} then 'with_the_record' else 'with_the_space' end
-    when ${transcript} and ${channels.contextObjectId} is null and ${channels.workspaceId} is not null then 'with_the_space'
     when ${transcript} and ${on} and ${onAMeeting()} then 'with_the_record'
     else 'with_who_has_it' end)`;
 }
