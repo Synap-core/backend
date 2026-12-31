@@ -3,14 +3,16 @@
  * approved what a run filed in a goal proposed, so the goal's counted checks
  * are measured again shortly after (`@synap/jobs` `goal-count-worker`, which
  * runs `recheckGoal`). Nothing for a proposal with no session, a session in no
- * goal, a goal that is over, one that counts nothing, or a personal request.
+ * goal, a goal that is over, one that counts nothing, or a
+ * personal request when somebody else reads the goal.
  */
 import {
   db,
   eq,
   focusSessions,
-  isPersonalRequest,
   personalRequestDataSql,
+  personalRequestOwner,
+  personOfOwner,
   projectTracks,
   proposals,
 } from "@synap/database";
@@ -18,6 +20,7 @@ import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import { LIVE_TRACK_STATUSES } from "@synap-core/types/units";
 import { readGoalCriteria } from "../tracks/goal-content.js";
 import { goalCountOf } from "../tracks/goal-count-reader.js";
+import { readBySomebodyElse } from "../../utils/read-by-all.js";
 import { enqueueGoalCount } from "../tracks/goal-recheck.js";
 
 export const countGoalReactionEffect: ReactionEffect = {
@@ -46,14 +49,20 @@ export const countGoalReactionEffect: ReactionEffect = {
       .innerJoin(projectTracks, eq(projectTracks.id, focusSessions.trackId))
       .where(eq(proposals.id, fact.subjectId))
       .limit(1);
-    // A personal request is its person's: it moves nothing a goal's people see.
-    if (!row || isPersonalRequest(row)) return [];
+    if (!row) return [];
     if (!(LIVE_TRACK_STATUSES as readonly string[]).includes(row.status))
       return [];
     const counts = readGoalCriteria(row.criteria).some(
       (c) => goalCountOf(c.check)?.trackId === row.trackId
     );
     if (!counts) return [];
+    // A personal request is its person's: it moves nothing anybody else sees.
+    const owner = personalRequestOwner(row);
+    if (owner !== undefined) {
+      const person = owner && (await personOfOwner(db, owner));
+      if (!person || (await readBySomebodyElse("track", row.trackId, person)))
+        return [];
+    }
     return [
       {
         kind: "act",

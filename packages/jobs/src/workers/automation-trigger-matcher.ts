@@ -34,6 +34,7 @@ import {
   podVisibleWorkspaceWhere,
   sampleProjectIdsOfEntity,
   actorsOfSamePerson,
+  personOfOwner,
   personsOfOwners,
   personalRequestOwner,
   podWideAutomationAnswersTo,
@@ -45,6 +46,7 @@ import { matchMessageShape, type MessageEnvelope } from "@synap/database";
 import {
   canUserSeeChannel,
   channelsEverybodyReads,
+  peopleReadingSpace,
 } from "@synap/database/channel-visibility";
 import { tellLeftOut } from "../utils/left-out-conversations.js";
 import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
@@ -1406,7 +1408,8 @@ export async function resolveEventSampleProjectIds(
 
 /**
  * What a personal request's events may start: its own person's all-spaces
- * automations. A space's rule never starts on one (`personalRequestOwner`).
+ * automations, and a space's when that person is the only one who reads the
+ * space, so what it writes is theirs alone (`personalRequestOwner`).
  */
 export async function onlyItsPersonsAutomations<
   T extends { createdBy: string; workspaceId: string | null },
@@ -1431,11 +1434,21 @@ export async function onlyItsPersonsAutomations<
     db,
     candidates.map((a) => a.createdBy)
   );
-  return candidates.filter(
-    (a) =>
-      owner !== null &&
-      a.workspaceId === null &&
-      persons.get(a.createdBy) === owner
+  const person = owner && (await personOfOwner(db, owner));
+  if (!person) return [];
+  const theirsAlone = new Map<string, boolean>();
+  for (const { workspaceId } of candidates) {
+    if (!workspaceId || theirsAlone.has(workspaceId)) continue;
+    const readers = await peopleReadingSpace(db, workspaceId);
+    theirsAlone.set(
+      workspaceId,
+      readers.every((reader) => reader === person)
+    );
+  }
+  return candidates.filter((a) =>
+    a.workspaceId
+      ? theirsAlone.get(a.workspaceId)
+      : persons.get(a.createdBy) === person
   );
 }
 

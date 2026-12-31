@@ -8,6 +8,7 @@ import {
   automations,
   db,
   documents,
+  drizzleSql,
   entities,
   focusSessions,
   getActingAgentUserId,
@@ -29,6 +30,7 @@ import {
   sessionReadableWhere,
   sessionReportReadableWhere,
 } from "../access/session-visibility.js";
+import { peopleReadingSpace } from "@synap/database/channel-visibility";
 import { listChannelAudienceUserIds } from "./channel-visibility.js";
 import { loadReadableDocumentTitles } from "./document-edit-access.js";
 import { documentReadableWhere } from "./object-room-floors.js";
@@ -83,6 +85,38 @@ export async function readByAll(
       )
     );
   return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * May anybody but `person` read this thing now? Every other person of the pod
+ * is asked, guests included, in one statement. False when it is not there.
+ */
+export async function readBySomebodyElse(
+  kind: keyof typeof TABLES,
+  id: string,
+  person: string
+): Promise<boolean> {
+  const others = (await peopleReadingSpace(db, null)).filter(
+    (other) => other !== person
+  );
+  if (others.length === 0) return false;
+  const table = TABLES[kind];
+  const rows = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(
+      and(
+        inArray(table.id, [id]),
+        // No clause = that kind is open to them.
+        or(
+          ...others.map(
+            (other) => readableWhere(kind, other) ?? drizzleSql`true`
+          )
+        )
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** A body follows its record, a canvas its view, a report its session. */
