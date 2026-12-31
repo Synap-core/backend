@@ -56,6 +56,7 @@ import type { AccessContext } from "../../access/context.js";
 import type { Principal } from "../../access/door.js";
 import { getUserWorkspaceIds } from "../../utils/workspace-membership.js";
 import { rowsOf } from "../../utils/execute-rows.js";
+import { releasedBodyFor } from "../document-patch/read-document-at.js";
 import {
   callerPrincipal,
   callerReadsLens,
@@ -193,6 +194,8 @@ interface Page {
   storageKey: string | null;
   size: number;
   metadata: Record<string, unknown> | null;
+  /** The release's text, for a reader of released versions only; else null. */
+  releasedText: string | null;
 }
 
 interface Target {
@@ -206,12 +209,17 @@ interface Target {
   logSpace: string | null;
 }
 
+/**
+ * The page at the version its reader gets (`releasedBodyFor`): with no release
+ * for a reader of releases only, the read's own NOT_FOUND (NO_RELEASE).
+ */
 async function loadPage(
   access: AccessContext,
   documentId: string
 ): Promise<Page | null> {
   const doc = await scopedDb(access).findFirst<{
     id: string;
+    userId: string;
     title: string;
     type: string;
     mimeType: string | null;
@@ -224,6 +232,7 @@ async function loadPage(
     where: eq(documents.id, documentId),
     columns: {
       id: true,
+      userId: true,
       title: true,
       type: true,
       mimeType: true,
@@ -242,13 +251,15 @@ async function loadPage(
         "This document is not a page: only an HTML page (type html) runs in a frame and can be inspected.",
     });
   }
+  const released = await releasedBodyFor(access.userId, doc);
   return {
     id: doc.id,
     title: doc.title,
     workspaceId: doc.workspaceId,
     storageKey: doc.storageKey,
-    size: doc.size,
+    size: released ? Buffer.byteLength(released.content) : doc.size,
     metadata: (doc.metadata ?? null) as Record<string, unknown> | null,
+    releasedText: released?.content ?? null,
   };
 }
 
@@ -742,9 +753,11 @@ async function lintSources(target: Target): Promise<{
       });
     } else {
       try {
-        const text = (
-          await storage.downloadBuffer(target.page.storageKey)
-        ).toString("utf-8");
+        const text =
+          target.page.releasedText ??
+          (await storage.downloadBuffer(target.page.storageKey)).toString(
+            "utf-8"
+          );
         sources.push({ label, text, language: "html" });
       } catch (err) {
         notLinted.push({

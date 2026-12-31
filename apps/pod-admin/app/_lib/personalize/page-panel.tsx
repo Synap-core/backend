@@ -9,7 +9,7 @@
  *   2 preview   what it will look like, its settings, Enlarge, and SAVE
  *
  * Saving opens the page itself, and the page is where it is shared
- * (`made-page-share.tsx`): there is no Share before a page exists. Sharing the
+ * (`page-share.tsx`): there is no Share before a page exists. Sharing the
  * document as it is stays one quiet button away, until a page is chosen.
  *
  * It draws a `PanelState`; `page-door.tsx` holds it. ONE filled button a step,
@@ -17,7 +17,6 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
 import { Button } from "@heroui/react";
 import { X } from "lucide-react";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
@@ -43,7 +42,7 @@ import { TemplateGallery } from "./template-gallery";
 import { TypeTabs } from "./type-tabs";
 import { useMyTemplates } from "./use-my-templates";
 import { WhoCanSee } from "./who-can-see";
-import { templateWord, typeWord, usePageLanguage } from "./words";
+import { pageName, usePageLine } from "./words";
 
 export interface PagePanelProps {
   state: PanelState;
@@ -134,7 +133,7 @@ export function PagePanel(props: PagePanelProps) {
   const { state, made, onClose } = props;
   const t = useT(PERSONALIZE_CATALOGS);
   switch (state.step) {
-    case "start":
+    case "start": {
       if (!made.pages && !made.failed) {
         return (
           <Shell title={t("panel.title")} onClose={onClose}>
@@ -146,11 +145,15 @@ export function PagePanel(props: PagePanelProps) {
           </Shell>
         );
       }
-      return made.pages?.length ? (
-        <ItsPages {...props} pages={made.pages} />
+      // A save renews the person's own pages only; every page is opened from
+      // the document switch (`document-switch.tsx`), never from here.
+      const yours = made.pages?.filter((p) => p.mine) ?? [];
+      return yours.length > 0 ? (
+        <YourPages {...props} pages={yours} />
       ) : (
         <Choose {...props} />
       );
+    }
     case "choose":
       return <Choose {...props} />;
     case "preview":
@@ -179,26 +182,15 @@ function AsItIs({ onMove }: Pick<PagePanelProps, "onMove">) {
 /** Pages shown before "Show all". */
 const PAGES_SHOWN = 3;
 
-function ItsPages({
+function YourPages({
   pages,
   onMove,
   onClose,
 }: PagePanelProps & { pages: readonly MadePage[] }) {
   const t = useT(PERSONALIZE_CATALOGS);
-  const lang = usePageLanguage();
-  // With the time: two made the same day are told apart.
-  const when = new Intl.DateTimeFormat(lang === "fr" ? "fr-FR" : "en-GB", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  const lineOf = usePageLine();
   const [all, setAll] = useState(false);
   const shown = all ? pages : pages.slice(0, PAGES_SHOWN);
-  const said = (p: MadePage): string | null =>
-    p.public === "live"
-      ? t("start.public")
-      : p.public === "unknown"
-        ? t("start.unknown")
-        : null;
   return (
     <Shell
       title={t("start.title")}
@@ -218,45 +210,27 @@ function ItsPages({
     >
       <ul
         className="flex flex-col divide-y divide-foreground/[0.06]"
-        data-its-pages=""
+        data-your-pages=""
       >
         {shown.map((p) => (
           <li key={p.pageId} className="flex items-center gap-2 py-2">
-            <Link
-              href={`/open/document/${p.pageId}`}
-              className="min-w-0 flex-1 rounded-lg text-foreground underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
-            >
+            <div className="min-w-0 flex-1 text-foreground">
               <span className="type-caption block truncate">
-                {typeWord(t, p.recipe.type)} ·{" "}
-                {templateWord(t, p.recipe.template)}
+                {pageName(t, p.recipe)}
               </span>
               <span className="type-meta block text-foreground/65">
-                {[
-                  when.format(p.changedAt),
-                  p.pdf ? t("start.pdf") : null,
-                  p.mine ? null : t("start.others"),
-                  said(p),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+                {lineOf(p)}
               </span>
-            </Link>
-            {/* A save renews the person's own pages only. */}
-            {p.mine && (
-              <Button
-                size="sm"
-                variant="flat"
-                onPress={() =>
-                  onMove({
-                    do: "update",
-                    pageId: p.pageId,
-                    recipe: p.recipe,
-                  })
-                }
-              >
-                {t("start.update")}
-              </Button>
-            )}
+            </div>
+            <Button
+              size="sm"
+              variant="flat"
+              onPress={() =>
+                onMove({ do: "update", pageId: p.pageId, recipe: p.recipe })
+              }
+            >
+              {t("start.update")}
+            </Button>
           </li>
         ))}
       </ul>
@@ -350,7 +324,7 @@ function PreviewStep(props: PagePanelProps) {
   const [naming, setNaming] = useState(false);
   return (
     <Shell
-      title={`${typeWord(t, recipe.type)} · ${templateWord(t, recipe.template)}`}
+      title={pageName(t, recipe)}
       step={2}
       holdsFocus={naming}
       onClose={onClose}

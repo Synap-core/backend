@@ -46,6 +46,7 @@ import {
   type CellBridgeEventLike,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
+  type CellBridgeWriteOp,
   type CellFrameHostInset,
   type CellFrameHostModules,
   type CellFrameViewNarrow,
@@ -265,8 +266,9 @@ export function createModuleFrameHost(options: {
    * The frame may send a block's action (`act`, frame contract 23): only
    * for a cell whose INSTALLED row declares it (`cellMayAct`), which
    * only a renderer bundle from Synap may. Absent: every `act` is denied.
+   * A LIST allows those person-gesture ops alone (the bar's `send_line`).
    */
-  acts?: boolean;
+  acts?: boolean | readonly CellBridgeWriteOp[];
   /**
    * The command bar slot's host (frame contract 39): the frame's
    * `lens: "pod"` on a search reaches the door as `podWide`. Absent: the ask
@@ -344,7 +346,7 @@ export function createModuleFrameHost(options: {
   return createCellFrameHost({
     frameWindow: options.frameWindow,
     mechanism: options.mechanism ?? "module",
-    ...(options.acts === true ? { acts: true } : {}),
+    ...(options.acts ? { acts: options.acts } : {}),
     ...(options.podLens === true ? { podLens: true } : {}),
     lens,
     // Named in the leaf's read-budget warning (observe only).

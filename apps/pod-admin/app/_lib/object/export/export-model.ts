@@ -125,8 +125,8 @@ const TEXT_ITEMS: DownloadItem[] = [
   },
 ];
 
-/** Why a made page has no PDF here: a frame cannot print it instead. */
-export function madePageReason(
+/** Why a web page has no PDF here: a frame cannot print it instead. */
+export function webPageReason(
   engine: PdfEngineRead,
   keep: PdfKeepRead
 ): ExportCopyKey | null {
@@ -139,17 +139,17 @@ export function madePageReason(
 
 export function downloadState(input: {
   document: ExportDocumentRead;
-  /** A page made from a document: the pod's PDF is the one copy it offers. */
-  madePage?: boolean;
+  /** A web page opened as itself: the pod's PDF is the one copy it offers. */
+  webPage?: boolean;
   engine: PdfEngineRead;
   running: boolean;
   /** Absent until read (the engine's own state says "checking" meanwhile). */
   keep?: PdfKeepRead;
 }): DownloadState {
   const page =
-    input.madePage === true && exportableBody(input.document) === "page";
+    input.webPage === true && exportableBody(input.document) === "page";
   const body = page
-    ? madePageReason(input.engine, input.keep)
+    ? webPageReason(input.engine, input.keep)
     : bodyReason(input.document);
   // The browser instead of the pod, and why: a reader who may not add to the
   // space first (true whatever the engine says), then the engine, then a

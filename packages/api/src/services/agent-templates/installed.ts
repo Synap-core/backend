@@ -152,6 +152,7 @@ export async function loadAgentTemplateCards() {
         harness: agentTemplates.harness,
         worker: agentTemplates.worker,
         mark: agentTemplates.mark,
+        installPackage: agentTemplates.installPackage,
         connect: agentTemplates.connect,
       })
       .from(agentTemplates),
@@ -181,6 +182,7 @@ export async function loadAgentTemplateCards() {
       tags: found?.tags ?? [],
       worker: r.worker,
       mark: r.mark ?? null,
+      installPackage: r.installPackage ?? null,
       connect: r.connect ?? null,
     };
   });
@@ -313,6 +315,7 @@ export async function loadServedAgentTemplates(slug?: string) {
         worker: r.worker,
         tried: triedHere || triedByCatalog,
         detect: r.detect ?? null,
+        installPackage: r.installPackage ?? null,
         mcp: r.mcp ?? null,
         home: r.home ?? null,
         accepts: readAgentAccepts(r.accepts) ?? null,
@@ -358,6 +361,7 @@ export const LEAN_AGENT_TEMPLATE_FIELDS = [
   "worker",
   "tried",
   "detect",
+  "installPackage",
   "mcp",
   "home",
   "accepts",

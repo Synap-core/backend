@@ -55,6 +55,23 @@ const PERSONALITY = {
 
 /** One real-shaped row per reading kind: a new kind must bring its own. */
 const FIXTURES: Record<ReadingKind, ProposalReadingRow> = {
+  fields: {
+    targetType: "entity",
+    targetName: "Acme",
+    proposalType: "update",
+    request: { data: { properties: { city: "Bordeaux" } } },
+    review: {
+      changes: [
+        {
+          path: "properties.city",
+          label: "City",
+          operation: "update",
+          before: "Lyon",
+          after: "Bordeaux",
+        },
+      ],
+    },
+  },
   statusMove: {
     targetType: "entity",
     targetName: "lab/dev-flow-lab#7",
@@ -369,11 +386,21 @@ const KEYED: Record<string, ProposalReadingRow> = {
   },
 };
 
+/** The same row filed under another of the types read field by field. */
+function filedAs(key: string, row: ProposalReadingRow): ProposalReadingRow {
+  const [targetType, proposalType] = key.split("/");
+  return proposalType === undefined
+    ? { ...row, targetType: null, proposalType: key }
+    : { ...row, targetType, proposalType };
+}
+
 describe("the registry and the readers agree", () => {
   it("every registered key reads its kind on a real-shaped row", () => {
     expect(Object.keys(PROPOSAL_READINGS).length).toBeGreaterThan(0);
     for (const [key, kind] of Object.entries(PROPOSAL_READINGS)) {
-      const fixture = KEYED[key] ?? FIXTURES[kind];
+      const fixture =
+        KEYED[key] ??
+        (kind === "fields" ? filedAs(key, FIXTURES.fields) : FIXTURES[kind]);
       expect(readingKeyOf(fixture), kind).toBe(key);
       expect(readProposal(fixture).body.kind, key).toBe(kind);
     }

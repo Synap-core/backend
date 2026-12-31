@@ -10,13 +10,11 @@
  * the catalog: founder decision 99fec634). A reader takes them from the
  * installed templates first, field by field, and from this list second
  * ({@link resolveHarnessFacts}): it is the floor for a pod whose catalog has
- * not installed its templates yet, and for a field the catalog does not
- * publish yet. `harness-floor.test.ts` pins every row to the official yaml
- * (`../agent-template/official-agents.ts`): one row per official template,
- * its label = `meta.name`, its launch, reopen and doors = the yaml's where
- * the yaml has them. Where the yaml has none yet, the value below is the one
- * this registry always held, and that test lists each such field by name.
- * `surface` and `cliTarget` are no template field: they stay here.
+ * not installed its templates yet. A row's label, launch and reopen are READ
+ * from the official templates (`../agent-template/official-agents.ts`), never
+ * written here. `doors` stays written (the control plane reads it from this
+ * source) and `harness-floor.test.ts` holds it equal to the template's.
+ * `surface`, `cliTarget` and `coding` are no template field: they stay here.
  *
  * Each row says which doors the client supports (`doors`) and which `synap
  * connect` writer configures it (`cliTarget`); the CLI does not import the
@@ -33,6 +31,7 @@ import type {
   AgentTemplateLaunch,
   AgentTemplateReopen,
 } from "../agent-template/index.js";
+import { OFFICIAL_AGENT_TEMPLATES } from "../agent-template/official-agents.js";
 
 /** A value the shell takes as one plain word; anything else is quoted. */
 const PLAIN_WORD = /^[A-Za-z0-9._:/@=-]+$/;
@@ -73,6 +72,37 @@ export interface HarnessReopen {
   args: readonly string[];
   /** The shell command that reopens it, on the computer it ran on. */
   command: (conversationId: string) => string;
+}
+
+/**
+ * A row's type. What a template states is data, so only Claude Code's launch
+ * and reopen are typed as present: a reader takes that row by name and uses
+ * its command (`harness-floor.test.ts` holds that the template states both).
+ * Any other row is read as an {@link AgentHarness}, where both are optional.
+ */
+type FloorRow<R> = R & { label: string } & (R extends { slug: "claude-code" }
+    ? { launch: HarnessLaunch; reopen: HarnessReopen }
+    : unknown);
+
+/**
+ * A floor row: what is written here, plus the label, launch and reopen of the
+ * official template of the same harness. A row with no template is a mistake
+ * in this file, said as soon as it loads.
+ */
+function fromTemplate<
+  const R extends Omit<AgentHarness, "label" | "launch" | "reopen">,
+>(row: R): FloorRow<R> {
+  const t = OFFICIAL_AGENT_TEMPLATES.find((o) => o.spec.harness === row.slug);
+  if (!t) throw new Error(`No official agent template for "${row.slug}".`);
+  const { launch, reopen } = t.spec;
+  return {
+    ...row,
+    label: t.name,
+    ...(launch ? { launch } : {}),
+    ...(launch && reopen
+      ? { reopen: harnessReopen(launch.program, reopen) }
+      : {}),
+  } as unknown as FloorRow<R>;
 }
 
 /**
@@ -151,153 +181,128 @@ export const AGENT_HARNESSES = [
   // confirms it (plan f61a20a5, "Open questions"); add `account` to a row
   // only with that evidence. claude.ai has no row: it runs on no computer
   // and holds no key, and its pod identity is the account connector's agent.
-  {
+  fromTemplate({
     slug: "claude-code",
-    label: "Claude Code",
     surface: true,
-    reopen: harnessReopen("claude", {
-      idPattern:
-        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-      args: ["--resume", "{id}"],
-    }),
-    launch: { program: "claude", modelFlag: "--model" },
     doors: ["account", "pod"],
     cliTarget: "claude-code",
     coding: true,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "claude-desktop",
-    label: "Claude Desktop",
     surface: true,
     doors: ["pod"],
     cliTarget: "claude-desktop",
-  },
-  {
+  }),
+  fromTemplate({
     slug: "cursor",
-    label: "Cursor",
     surface: true,
     doors: ["account", "pod"],
     cliTarget: "cursor",
     coding: true,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "raycast",
-    label: "Raycast",
     surface: true,
     doors: ["pod"],
     cliTarget: "raycast",
-  },
-  {
+  }),
+  fromTemplate({
     slug: "codex",
-    label: "Codex",
     surface: true,
-    launch: { program: "codex", modelFlag: "--model" },
     doors: ["pod"],
     cliTarget: "codex",
     coding: true,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "openwebui",
-    label: "Open WebUI",
     surface: true,
     doors: ["pod"],
     cliTarget: "openwebui",
-  },
+  }),
   // Discord and Proton hold a pod key, but no `synap connect` writer.
-  {
+  fromTemplate({
     slug: "discord",
-    label: "Discord",
     surface: true,
     doors: ["pod"],
     cliTarget: null,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "proton",
-    label: "Proton",
     surface: true,
     doors: ["pod"],
     cliTarget: null,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "generic",
-    label: "Generic",
     surface: true,
     doors: ["pod"],
     cliTarget: "generic",
-  },
+  }),
   // The other clients `synap connect` mints a key for under their own name
   // (synap-cli TARGETS, 4 Nov 2026). Without a row here the setup door
   // refused them to an agent key (SURFACE_AGENT_TYPE_REQUIRED). ChatGPT is
   // minted as `chatgpt`, never `generic`.
-  {
+  fromTemplate({
     slug: "chatgpt",
-    label: "ChatGPT",
     surface: true,
     doors: ["account", "pod"],
     cliTarget: "chatgpt",
-  },
-  {
+  }),
+  fromTemplate({
     slug: "opencode",
-    label: "OpenCode",
     surface: true,
     doors: ["pod"],
     cliTarget: "opencode",
     coding: true,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "windsurf",
-    label: "Windsurf",
     surface: true,
     doors: ["pod"],
     cliTarget: "windsurf",
     coding: true,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "goose",
-    label: "Goose",
     surface: true,
     doors: ["pod"],
     cliTarget: "goose",
-  },
-  {
+  }),
+  fromTemplate({
     slug: "zed",
-    label: "Zed",
     surface: true,
     doors: ["pod"],
     cliTarget: "zed",
     coding: true,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "vscode",
-    label: "VS Code",
     surface: true,
     doors: ["pod"],
     cliTarget: "vscode",
     coding: true,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "grok",
-    label: "Grok",
     surface: true,
     doors: ["pod"],
     cliTarget: "grok",
-  },
+  }),
   // Official templates with no `synap connect` TARGETS writer: `synap agents add`
   // / `synap connect` configures them from their template's `mcp` block.
-  {
+  fromTemplate({
     slug: "hermes",
-    label: "Hermes Agent",
     surface: true,
     doors: ["pod"],
     cliTarget: null,
-  },
-  {
+  }),
+  fromTemplate({
     slug: "antigravity",
-    label: "Antigravity",
     surface: true,
     doors: ["pod"],
     cliTarget: null,
-  },
+  }),
 ] as const satisfies readonly AgentHarness[];
 
 export type AgentHarnessSlug = (typeof AGENT_HARNESSES)[number]["slug"];

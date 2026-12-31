@@ -216,7 +216,7 @@ export const LinkTransitionPayload = z.looseObject({
 
 /** The status watcher's signal (`services/status/watcher.ts` `raise`). */
 export const StatusSignalPayload = z.looseObject({
-  /** stuck | late | approaching | hold_review_due | a dev signal. */
+  /** stuck | late | approaching | hold_review_due | quiet | a dev signal. */
   signal: z.string(),
   subjectType: z.string(),
   subjectId: id,

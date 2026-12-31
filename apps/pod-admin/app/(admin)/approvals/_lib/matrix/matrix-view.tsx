@@ -6,10 +6,11 @@
  * `governanceRules.matrix({ lens: "pod" })` (pod admins only — the `(admin)`
  * proxy gate and the procedure's own `assertPodAdmin`):
  *
- *   ?view=work             the pod default, the agents (how each one's writes
- *                          land, its page, "Why, per space") and every agent ×
- *                          each space's processes, its Other work and the
- *                          locked platform floors (type → computer → agent);
+ *   ?view=work             the pod default, then every agent × each space's
+ *                          processes, its Other work and the locked platform
+ *                          floors (type → computer → agent), then the agents
+ *                          (how each one's writes land, its page, "Why, per
+ *                          space");
  *   ?view=work&agent=<id>  that agent's row of the grid alone, each cell
  *                          opening WHY (Widen / Revoke).
  *
@@ -99,14 +100,15 @@ export function ApprovalsGrid({
             />
           ) : (
             <>
+              {/* The grid comes first: the default it follows, then it. */}
               <PodDefaultLine />
-              <AgentList
-                agents={matrixAgents(matrix)}
-                whyHref={(id) => agentsAndWorkHref(base, { agentUserId: id })}
-              />
               <WholeGrid
                 matrix={matrix}
                 onRefetch={() => void query.refetch()}
+              />
+              <AgentList
+                agents={matrixAgents(matrix)}
+                whyHref={(id) => agentsAndWorkHref(base, { agentUserId: id })}
               />
             </>
           )}
@@ -218,8 +220,6 @@ function WholeGrid({
 
   return (
     <>
-      {hasNoProcesses(matrix) && <NoProcesses />}
-
       <Legend />
 
       <MatrixGrid
@@ -247,6 +247,8 @@ function WholeGrid({
           </Button>
         </div>
       )}
+
+      {hasNoProcesses(matrix) && <NoProcesses />}
 
       <WhyDrawer
         target={whyTarget}

@@ -22,9 +22,9 @@
  * one version shows one circle. A long stretch of drafts folds
  * (`foldLine`); older rows load from the gap that stands for them.
  *
- * It leads the document's time panel (`time-panel.tsx`), the one place the
- * versions are drawn in full; the page's header shows only where they stand
- * (`version-chip.tsx`). Before a first release the flag is a labelled button.
+ * It fills the drawer of the version column (`version-column.tsx`) and leads
+ * the document's time panel (`time-panel.tsx`); the column itself shows only
+ * where the versions stand. Before a first release the flag is a labelled button.
  */
 
 import {

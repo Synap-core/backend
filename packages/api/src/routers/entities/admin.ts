@@ -3,6 +3,14 @@
  *
  * `adminList`, `adminGet`, `adminDelete`, `adminBatchDelete`,
  * `adminListProfiles` — hard-delete + inspection doors, pod-admin only.
+ *
+ * What a pod admin sees of a record: every record's existence (id, kind,
+ * owner, space, stage, dates), and its content (title, preview, properties,
+ * system data, body) only when the admin reads it through the normal entity
+ * read floor (`readableIds`, the access door). A record that is someone
+ * else's, and not shared with the admin, comes back with `contentWithheld:
+ * true` and its content fields empty; search matches inside content only on
+ * records the admin reads (`entityReadVisibleWhere`, the same floor).
  */
 
 import { z } from "zod";
@@ -10,6 +18,8 @@ import { archiveObjectChannels } from "../../services/comments/object-channel.js
 import { reclaimableDocumentIds } from "../../utils/entity-reclaimable-documents.js";
 import { purgeEntityForGood } from "../../services/entities/purge-entity.js";
 import { podAdminProcedure } from "../../trpc.js";
+import { readableIds, userPrincipal } from "../../access/door.js";
+import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import {
   db,
   eq,
@@ -41,7 +51,7 @@ export const adminProcs = {
         offset: z.number().int().min(0).default(0),
       })
     )
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const conditions: any[] = [isNull(entities.deletedAt)];
 
       if (input.workspaceId === null) {
@@ -60,11 +70,15 @@ export const adminProcs = {
 
       if (input.search && input.search.trim().length > 0) {
         const term = `%${input.search.trim()}%`;
+        // Content is searched only where the admin reads it.
         conditions.push(
-          or(
-            drizzleSql`${entities.title} ILIKE ${term}`,
-            drizzleSql`${entities.preview} ILIKE ${term}`,
-            drizzleSql`${entities.properties}::text ILIKE ${term}`
+          and(
+            entityReadVisibleWhere(ctx.userId),
+            or(
+              drizzleSql`${entities.title} ILIKE ${term}`,
+              drizzleSql`${entities.preview} ILIKE ${term}`,
+              drizzleSql`${entities.properties}::text ILIKE ${term}`
+            )
           )
         );
       }
@@ -112,9 +126,15 @@ export const adminProcs = {
             })
           : [];
       const wsNameById = new Map(wsRows.map((w) => [w.id, w.name]));
+      const readable = await readableIds(
+        userPrincipal(ctx.userId),
+        entities,
+        rows.map((r) => r.id)
+      );
 
       // Truncate properties to keep payload small
       const items = rows.map((r) => {
+        const contentWithheld = !readable.has(r.id);
         const propsString = JSON.stringify(r.properties ?? {});
         const truncated =
           propsString.length > 240
@@ -122,8 +142,8 @@ export const adminProcs = {
             : propsString;
         return {
           id: r.id,
-          title: r.title,
-          preview: r.preview,
+          title: contentWithheld ? null : r.title,
+          preview: contentWithheld ? null : r.preview,
           /** The record's lifecycle stage key; null when its kind declares none. */
           status: r.status ?? null,
           profileSlug: r.type,
@@ -134,7 +154,9 @@ export const adminProcs = {
           userId: r.userId,
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
-          propertiesPreview: truncated,
+          propertiesPreview: contentWithheld ? null : truncated,
+          /** True when the record is someone else's and not shared with the admin. */
+          contentWithheld,
         };
       });
 
@@ -142,7 +164,7 @@ export const adminProcs = {
     }),
   adminGet: podAdminProcedure
     .input(z.object({ id: z.string().uuid() }))
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const row = await db.query.entities.findFirst({
         where: eq(entities.id, input.id),
       });
@@ -157,11 +179,28 @@ export const adminProcs = {
           })
         : null;
 
+      const readable = await readableIds(userPrincipal(ctx.userId), entities, [
+        row.id,
+      ]);
+      if (!readable.has(row.id)) {
+        return {
+          ...row,
+          title: null,
+          preview: null,
+          documentId: null,
+          properties: {},
+          systemData: {},
+          workspaceName: ws?.name ?? null,
+          contentWithheld: true,
+        };
+      }
+
       return {
         ...row,
         properties: row.properties ?? {},
         systemData: row.systemData ?? {},
         workspaceName: ws?.name ?? null,
+        contentWithheld: false,
       };
     }),
 

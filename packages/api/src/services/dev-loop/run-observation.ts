@@ -58,6 +58,7 @@ import {
   sweepMergedPullRequest,
   type MergeSweepOutcome,
 } from "./merge-sweeper.js";
+import type { UncheckedWhy } from "../../connectors/github-change.js";
 import { waitToAsk } from "../observations/wait-before-asking.js";
 import {
   judgeAssertedFact,
@@ -107,6 +108,9 @@ const SWEEPS = {
     kind: "closed",
   },
 } as const;
+
+/** The facts whose truth GitHub can be asked: a change merged, or closed. */
+export const CHECKED_FACT_TYPES: string[] = Object.keys(SWEEPS);
 
 const sweepOf = (type: string) =>
   Object.hasOwn(SWEEPS, type) ? SWEEPS[type as keyof typeof SWEEPS] : null;
@@ -161,7 +165,9 @@ export async function runDevLoopObservation(
 }
 
 /** An unverified fact as the judge reads it; null when its payload no longer parses. */
-function assertedInputOf(fact: FollowedFact): ProposeAssertedInput | null {
+export function assertedInputOf(
+  fact: FollowedFact
+): ProposeAssertedInput | null {
   const entry = sweepOf(fact.eventType);
   const parsed = entry ? pullRequestEventSchema.safeParse(fact.data) : null;
   if (parsed && !parsed.success) return null;
@@ -220,13 +226,17 @@ export async function waitThenAskAboutUnverifiedFact(
  * No verified copy came: ONE proposal for the person when something STILL would
  * act on the fact, and nothing moves (`propose-asserted-pr.ts`).
  */
-export async function askAboutUnverifiedFact(fact: FollowedFact): Promise<{
+export async function askAboutUnverifiedFact(
+  fact: FollowedFact,
+  /** GitHub could not be asked: it joins its repository's one request. */
+  unchecked?: UncheckedWhy
+): Promise<{
   outcomes: MergeSweepOutcome[];
   proposal: { id: string; created: boolean } | null;
 }> {
   const input = assertedInputOf(fact);
   if (!input) return { outcomes: [], proposal: null };
-  const asked = await proposeAssertedFact(input);
+  const asked = await proposeAssertedFact(input, unchecked);
   await postUnverifiedNotices(input, asked.outcomes);
   return asked;
 }

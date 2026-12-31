@@ -30,7 +30,7 @@ const row = (id: string, over: Partial<SweepRow> = {}): SweepRow => ({
 });
 
 describe("sweepPlan — what one press takes", () => {
-  it("takes everything the viewer may decide; only what needs input is apart (decision d3bf0b7b)", () => {
+  it("takes everything the viewer may decide but what needs input or gives access (d3bf0b7b, 46d7b423)", () => {
     const twin = {
       duplicateCheck: {
         status: "possible",
@@ -63,16 +63,23 @@ describe("sweepPlan — what one press takes", () => {
         row("twin", { targetType: "entity", data: twin }),
         row("theirs", { viewerCanReview: false }),
         row("unloaded", { revisionHistory: undefined }),
+        // Its class's lifetime passed: history the pod has not swept yet.
+        row("lapsed", {
+          createdAt: "2020-01-01T10:00:00.000Z",
+          lifetimeHours: 168,
+        }),
       ],
       null
     );
     expect(plan.sweep.map((r) => r.id).sort()).toEqual(
-      ["archive", "delete", "doc", "grant", "pack", "send", "skill"].sort()
+      ["archive", "delete", "doc", "pack", "send", "skill"].sort()
     );
     expect(plan.apart.map((a) => [a.row.id, a.reason])).toEqual([
+      ["grant", "access"],
       ["twin", "needs_input"],
       ["theirs", "undecidable"],
       ["unloaded", "not_loaded"],
+      ["lapsed", "expired"],
     ]);
   });
 
@@ -101,7 +108,6 @@ describe("sweepPlan — what one press takes", () => {
         row("delete", { targetType: "entity", proposalType: "delete" })
       )
     ).toBe("high_risk");
-    expect(sweepMarkOf(row("grant", { class: "access" }))).toBe("high_risk");
     expect(sweepMarkOf(row("doc"))).toBeNull();
   });
 
@@ -239,6 +245,7 @@ describe("runSweep — merge-queue style", () => {
     );
     expect(outcome).toEqual({
       approved: 2,
+      notNeeded: 0,
       failures: [
         {
           title: "Doc a",

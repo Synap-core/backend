@@ -65,6 +65,7 @@ import {
   actsOnTrust,
   retireAcceptFactProposals,
 } from "./accept-unverified-fact.js";
+import { dropListedFact } from "./accept-fact-list.js";
 import { cancelWaitsToAsk } from "./wait-before-asking.js";
 import type { ReactionEffect } from "@synap/jobs/utils/reaction-effects.js";
 import {
@@ -659,13 +660,15 @@ export async function recordObservation(
   // cost the fact).
   if (actsOnTrust(trust) && recorded.factKey) {
     await cancelWaitsToAsk({ userId, factKey: recorded.factKey });
-    await retireAcceptFactProposals({
+    const settled = {
       userId,
       factKey: recorded.factKey,
       ...(input.acceptedProposalId
         ? { exceptProposalId: input.acceptedProposalId }
         : {}),
-    });
+    };
+    await retireAcceptFactProposals(settled);
+    await dropListedFact({ ...settled, why: "record_landed" });
   }
   return {
     id: owed.id,

@@ -494,6 +494,8 @@ export function KnowhowHeaderDoors({
       await Promise.all([
         utils.skills.get.invalidate({ id }),
         utils.skills.list.invalidate(),
+        utils.knowhow.reachesNow.invalidate({ skillId: id }),
+        utils.knowhow.overview.invalidate(),
       ]);
     },
     onError: (err) => setNote(readableError(err.message) ?? t("edit.failed")),
@@ -559,7 +561,7 @@ export function KnowhowHeaderDoors({
           kind === "rule" ? t("edit.turnOffRule") : t("edit.turnOffSkill")
         }
         confirmLabel={t("edit.turnOff")}
-        confirmColor="warning"
+        confirmColor="primary"
         isPending={turnOff.isPending}
       >
         {note && <p className="type-meta text-status-down">{note}</p>}

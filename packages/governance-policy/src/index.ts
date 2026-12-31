@@ -934,10 +934,11 @@ type StructureDoor = Extract<
 
 /**
  * AGENT STRUCTURE WRITES — an agent adding to what the pod DOES or how it is
- * ORGANISED always proposes (D1/D2): a workspace, a cell definition or
- * placement, a renderer promotion, a playbook, an automation or its activation.
- * The narrow doors (Raycast, claude.ai) expose these, so the pod guarantees
- * review before any door does.
+ * ORGANISED proposes (D1/D2): a workspace, a cell definition or placement, a
+ * renderer promotion, a playbook, an automation or its activation. The pod's
+ * own switches yield the floor (`floorsYield`: an optimistic pod); no rule does.
+ * The narrow doors (Raycast, claude.ai) expose these, so the pod decides
+ * before any door does.
  *
  * Sibling of rung 2.08 with the same guarantees (above rules 2.8, ownership 3,
  * DEFAULT_AUTO_APPROVE 8; humans never reach the engine). Its

@@ -67,6 +67,9 @@ const RATE_LIMITS = {
   // see observations.ts. 120/min ≈ 2 matches/s sustained: ample for real dev
   // tooling, a hard ceiling for a flood.
   "observation-trigger": { limit: 120, window: 60000 }, // 120/min per (producer, namespace)
+  // Unverified claims checked on the person's code host, per person: a claim
+  // can come from anyone, and the pod shares one hourly budget of reads.
+  "code-host-check": { limit: 60, window: 60 * 60000 }, // 60/hour
 } as const;
 
 /**
@@ -760,10 +763,7 @@ export class ApiKeyService {
    * @param action - Action type ('generate', 'request', or 'submit')
    * @returns true if within limit, false if exceeded
    */
-  checkRateLimit(
-    keyId: string,
-    action: "generate" | "request" | "submit" | "observation-trigger"
-  ): boolean {
+  checkRateLimit(keyId: string, action: keyof typeof RATE_LIMITS): boolean {
     const config = RATE_LIMITS[action];
     const now = Date.now();
     const cacheKey = `${keyId}:${action}`;

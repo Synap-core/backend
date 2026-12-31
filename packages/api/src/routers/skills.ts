@@ -83,7 +83,11 @@ import {
 import { parseBoxDeclaration } from "../services/box-runs/box-spec.js";
 import { noteBuiltInRemoved } from "../services/capabilities/built-in-tools-seeded.js";
 import { declaredReadOnly } from "../services/capabilities/capability-drift.js";
-import { checkPodFilesAtAsk } from "../services/capabilities/file-parameters.js";
+import {
+  checkPodFilesAtAsk,
+  requiredToolIdsOf,
+} from "../services/capabilities/file-parameters.js";
+import { reviewedKeysFor } from "../connectors/external-dispatch.js";
 import { describeParameterRepair } from "../services/capabilities/validate-verb-parameters.js";
 import { isQueuedBoxRunResult } from "../services/box-runs/box-runs.js";
 import { auditLog } from "../utils/audit-log.js";
@@ -2582,6 +2586,11 @@ export const skillsRouter = router({
             capabilityId: skill.id,
             input: input.input ?? {},
             workspaceId: skill.workspaceId,
+            // The key each of its tools is reviewed with (`reviewed-keys.ts`).
+            reviewedKeys: await reviewedKeysFor(
+              await requiredToolIdsOf(skill.id),
+              { userId, verb: skill.name }
+            ),
             // The pod files it would send, named for the reviewer (ids only).
             ...(podFiles.files.length > 0 ? { files: podFiles.files } : {}),
           },

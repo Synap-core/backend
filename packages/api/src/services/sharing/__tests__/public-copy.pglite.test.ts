@@ -296,6 +296,8 @@ describe("Share › Public copy, from the popover to the stranger's page", () =>
       refusal: null,
       workspaceId: W,
       canAllowInSpace: true,
+      canTurnOffInSpace: false,
+      askWho: null,
       publicPagesOn: true,
       publication: null,
     });
@@ -317,6 +319,8 @@ describe("Share › Public copy, from the popover to the stranger's page", () =>
       refusal: "not_allowed",
       workspaceId: null,
       canAllowInSpace: false,
+      canTurnOffInSpace: false,
+      askWho: null,
       publicPagesOn: null,
       publication: null,
     });

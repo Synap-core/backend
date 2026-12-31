@@ -526,7 +526,8 @@ export async function checkLiveClaimedRun(p: {
     .select({
       epoch: sessionRunners.runEpoch,
       live: drizzleSql<boolean>`bool_or(${runnerLiveSql()})`,
-      ended: drizzleSql<boolean>`bool_or(${sessionRunners.state} = 'ended')`,
+      // A subagent's end is its own, never its lead's run's (`runEndedSql`).
+      ended: drizzleSql<boolean>`bool_or(${sessionRunners.state} = 'ended' AND ${sessionRunners.harness} NOT LIKE '%-subagent')`,
     })
     .from(sessionRunners)
     .where(and(ofRun(run), isNotNull(sessionRunners.runEpoch)))

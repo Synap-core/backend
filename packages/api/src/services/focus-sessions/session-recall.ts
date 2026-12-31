@@ -49,14 +49,15 @@
  *
  * ── PRIVACY: never show a room what a member could not open ───────────────
  * Recall runs as the session OWNER, pod-wide, and both the stored list and the
- * room message are read by whoever can read the session. So when anyone else
- * can — another person in the session's room, or another person in its
- * workspace — only items IN the session's workspace (which its members can
- * open) are recalled; the owner's private captures are not. A shared session
- * with no workspace recalls nothing (`skipped: shared_without_workspace`).
- * Owner-private items are recalled only for a session only its owner reads.
- * (Agent-users in the room or workspace do not count as "anyone else": they act
- * for a person who is counted on their own.)
+ * room message are read by others than the owner once the session is shared.
+ * With a room, its readers are the channel read rule's audience; with none,
+ * the other people of the session's workspace. Shared: only items IN the
+ * session's workspace are recalled, never the owner's private captures; and
+ * when a reader of the room is not in that workspace (or the readers cannot be
+ * read), nothing is posted. A shared session with no workspace recalls nothing
+ * (`skipped: shared_without_workspace`).
+ * (Agent-users do not count as "anyone else": they act for a person who is
+ * counted on their own.)
  *
  * ── COST: a session an automation started gets no automatic recall ─────────
  * Each recall costs embeddings and a retrieval and may post into a room nobody
@@ -91,7 +92,6 @@ import {
   ne,
   inArray,
   drizzleSql,
-  channelMembers,
   entities,
   entityVectors,
   focusSessions,
@@ -101,6 +101,7 @@ import {
   workspaceMembers,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
+import { listChannelAudienceUserIds } from "../../utils/channel-visibility.js";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import {
   isTerminalSessionStatus,
@@ -291,12 +292,16 @@ export interface RecallDeps {
     content: string;
     idempotencyKey: string;
   }) => Promise<unknown>;
-  /** Can a PERSON other than the owner read this session? See PRIVACY. */
+  /**
+   * Can a PERSON other than the owner read what recall writes? See PRIVACY.
+   * `beyond_space`: someone who reads the room is not in the session's space,
+   * so no item is known to be theirs to open and nothing is posted.
+   */
   sharedWithOthers: (session: {
     userId: string;
     channelId: string | null;
     workspaceId: string | null;
-  }) => Promise<boolean>;
+  }) => Promise<boolean | "beyond_space">;
   now?: () => Date;
 }
 
@@ -389,24 +394,12 @@ async function defaultSharedWithOthers(session: {
   userId: string;
   channelId: string | null;
   workspaceId: string | null;
-}): Promise<boolean> {
-  if (session.channelId) {
-    const [other] = await db
-      .select({ id: channelMembers.id })
-      .from(channelMembers)
-      .where(
-        and(
-          eq(channelMembers.channelId, session.channelId),
-          ne(channelMembers.memberId, session.userId),
-          eq(channelMembers.memberKind, "human")
-        )
-      )
-      .limit(1);
-    if (other) return true;
-  }
-  if (session.workspaceId) {
-    const [other] = await db
-      .select({ id: workspaceMembers.id })
+}): Promise<boolean | "beyond_space"> {
+  // The other PEOPLE of the space; an agent reads as its person.
+  const spacePeople = async () => {
+    if (!session.workspaceId) return new Set<string>();
+    const rows = await db
+      .select({ id: workspaceMembers.userId })
       .from(workspaceMembers)
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
       .where(
@@ -415,11 +408,34 @@ async function defaultSharedWithOthers(session: {
           ne(workspaceMembers.userId, session.userId),
           ne(users.userType, "agent")
         )
-      )
-      .limit(1);
-    if (other) return true;
+      );
+    return new Set(rows.map((r) => r.id));
+  };
+  if (!session.channelId) return (await spacePeople()).size > 0;
+
+  // With a room, the readers are the room's: the one channel read rule.
+  try {
+    // An object room's audience follows its object: the floors must be there.
+    await import("../../utils/object-room-floors.js");
+    const audience = await listChannelAudienceUserIds(db, session.channelId);
+    // A room nobody reads is one this read did not see.
+    if (audience.length === 0) return "beyond_space";
+    const others = audience.filter((id) => id !== session.userId);
+    if (others.length === 0) return false;
+    const readers = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(inArray(users.id, others), ne(users.userType, "agent")));
+    if (readers.length === 0) return false;
+    const members = await spacePeople();
+    return readers.every((r) => members.has(r.id)) ? true : "beyond_space";
+  } catch (err) {
+    logger.warn(
+      { err, channelId: session.channelId },
+      "session recall: the room's readers could not be read — treated as shared, nothing posted"
+    );
+    return "beyond_space";
   }
-  return false;
 }
 
 const DEFAULT_DEPS: RecallDeps = {
@@ -519,11 +535,12 @@ export async function runSessionRecall(
       return await skip("agent_session");
     }
     // PRIVACY: who else reads this session decides what may be recalled.
-    const shared = await d.sharedWithOthers({
+    const audience = await d.sharedWithOthers({
       userId: session.userId,
       channelId: session.channelId ?? null,
       workspaceId: session.workspaceId ?? null,
     });
+    const shared = audience !== false;
     if (shared && !session.workspaceId) {
       return await skip("shared_without_workspace");
     }
@@ -608,7 +625,7 @@ export async function runSessionRecall(
     if (recalled.length === 0) return { status: "empty" };
 
     let posted = false;
-    if (session.channelId) {
+    if (session.channelId && audience !== "beyond_space") {
       await d.post({
         channelId: session.channelId,
         userId: session.userId,
