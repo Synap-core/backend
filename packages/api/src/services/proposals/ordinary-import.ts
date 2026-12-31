@@ -35,6 +35,7 @@ import {
   proposalProjectExplicitOnly,
   resolveProjectPlacement,
 } from "@synap/database";
+import { permits } from "@synap/governance-policy/grants";
 import { createLogger } from "@synap-core/core";
 import { normaliseDependencyRelation } from "@synap-core/types/connections";
 import { isUuid } from "@synap-core/types/property-render";
@@ -43,6 +44,7 @@ import { grantDeniedKey } from "../../utils/grant-write-check.js";
 import { EXPOSURE_RELATION_TYPES } from "../../utils/project-scope.js";
 import { GOVERNANCE_DECISION_KEY } from "../../utils/proposal-governance-decision.js";
 import { listEffectiveRelationTypes } from "../../utils/relation-types.js";
+import { resolveVisibleRelationEndpoints } from "../links/relation-writer.js";
 import { mayWriteStoredRow } from "../../utils/stored-row-write.js";
 import { completeKnowledgeProposalProperties } from "./complete-knowledge-proposal.js";
 import {
@@ -309,11 +311,28 @@ async function importMayLandOnATap(
       grant
     );
     if (denied) return false;
+    // A link is made only between records the app may read: one it may not is
+    // left out, and the person would get less than they were shown.
+    for (const op of plain.creates) {
+      const readable = grant.scopes.some((scope) =>
+        permits(scope, {
+          subject: "entity",
+          qualifier: op.profileSlug as string,
+          action: "read",
+          workspaceId,
+          entityId: null,
+          projectIds: null,
+        })
+      );
+      if (!readable) return false;
+    }
   }
 
-  // A record that was already there: live, in this space or in none, and the
+  // A record that was already there: live, within the app's own sight, in this space or in none, and the
   // person's to write.
   if (targets.size > 0) {
+    // Throws for one out of sight, as the link's own door does.
+    await resolveVisibleRelationEndpoints(db, userId, [...targets]);
     const rows = await db
       .select({
         id: entities.id,

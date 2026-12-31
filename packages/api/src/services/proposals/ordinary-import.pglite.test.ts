@@ -137,10 +137,21 @@ function uniqueIndexesFor(table: PgTable): string[] {
     });
 }
 
-const ALL = ["proposal.approve_ordinary", "entity.*.create", "relation.create"];
+const ALL = [
+  "proposal.approve_ordinary",
+  "entity.*.create",
+  "entity.*.read",
+  "relation.create",
+];
 const grantOf = (permissions = ALL): KeyGrant => ({
   clientId: APP,
   scopes: [{ permissions, workspaceIds: [W] }],
+});
+
+/** The same connection, that may also read records kept in no space. */
+const readsPodWide = (): KeyGrant => ({
+  clientId: APP,
+  scopes: [...grantOf().scopes, { permissions: ["entity.*.read"] }],
 });
 
 async function kind(
@@ -377,7 +388,10 @@ describe("one simple import: it lands with a tap, and the pod can undo it", () =
 
   it("a link to a record that was already there, the person's to write", async () => {
     await admitted(rowOf([create("a"), link("a", await record(W))]));
-    await admitted(rowOf([create("a"), link("a", await record(null))]));
+    await admitted(
+      rowOf([create("a"), link("a", await record(null))]),
+      readsPodWide()
+    );
     await admitted(
       rowOf([create("a", { properties: { site: await record(W) } })])
     );
@@ -526,9 +540,23 @@ describe("the pod as it is now", () => {
       await record(W, { deleted: true }),
       randomUUID(),
     ]) {
-      await refused(rowOf([create("a"), link("a", id)]), NO);
-      await refused(rowOf([create("a", { properties: { site: id } })]), NO);
+      await refused(rowOf([create("a"), link("a", id)]), NO, readsPodWide());
+      await refused(
+        rowOf([create("a", { properties: { site: id } })]),
+        NO,
+        readsPodWide()
+      );
     }
+  });
+
+  it("a link the app could not see both ends of", async () => {
+    await refused(
+      rowOf(PLAIN()),
+      NO,
+      grantOf(ALL.filter((p) => p !== "entity.*.read"))
+    );
+    // Its own connection reads this space only.
+    await refused(rowOf([create("a"), link("a", await record(null))]), NO);
   });
 
   it("a person who only reads the space", async () => {
@@ -549,12 +577,12 @@ describe("the pod as it is now", () => {
     await refused(
       rowOf(PLAIN()),
       NO,
-      grantOf(["proposal.approve_ordinary", "relation.create"])
+      grantOf(ALL.filter((p) => p !== "entity.*.create"))
     );
     await refused(
       rowOf(PLAIN()),
       NO,
-      grantOf(["proposal.approve_ordinary", "entity.*.create"])
+      grantOf(ALL.filter((p) => p !== "relation.create"))
     );
     await admitted(
       rowOf([create("a")]),
