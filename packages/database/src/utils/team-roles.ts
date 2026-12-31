@@ -469,13 +469,18 @@ export async function roleAnswerOf(
   const roles = [];
   for (const seat of await nearestSeats(database, personId, place))
     roles.push(await roleOfSeat(database, seat));
-  // No role on a project loosens what a role limits in the space, or at the
-  // pod: that role answers too.
+  // A role on a project only limits further: the seat in the space, or at the
+  // pod, answers too, a default one included. Only a plain pod member's does
+  // not: with no seat in the space, there the project's is the one they hold.
   if (roles.some((r) => r.seat === "project")) {
     const beneath = await teamRoleOf(database, personId, {
       workspaceId: place.workspaceId,
     });
-    if (beneath && mayNarrow(beneath.role)) roles.push(beneath);
+    const plainMember =
+      beneath?.seat === "pod" &&
+      beneath.role.systemKey === "member" &&
+      !mayNarrow(beneath.role);
+    if (beneath && !plainMember) roles.push(beneath);
   }
   let held: TeamRoleAnswer | null = null;
   for (const { role, seat } of roles) {

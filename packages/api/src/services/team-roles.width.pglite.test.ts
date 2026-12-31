@@ -85,6 +85,7 @@ import {
 import { entities } from "@synap/database/schema";
 import { personGrantReadClause } from "../access/grant-read.js";
 import { teamRoleWriteDenial } from "../utils/team-role-write-check.js";
+import { mayDeleteProject } from "./projects/may-delete-project.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { grantRolesRouter } from "../routers/grant-roles.js";
 import { relationsRouter } from "../routers/relations.js";
@@ -854,6 +855,44 @@ describe("somebody limited in the space, on a project they own", () => {
       [project, me]
     );
     await expect(give(await person(), "editor")).rejects.toMatchObject(WIDER);
+  });
+
+  it("nor by a wider role they hold there", async () => {
+    const { me, project } = await owns(await role(JOBS));
+    const wider = await role(["entity.*.read", "entity.*.update"]);
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values (gen_random_uuid(), $1, $2, 'editor', $3)`,
+      [project, me, wider]
+    );
+    const other = await person();
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), $1, $2, 'viewer')`,
+      [project, other]
+    );
+    await expect(
+      roles(me).seatTeamRole({
+        at: { kind: "project", projectId: project },
+        userId: other,
+        teamRoleId: wider,
+      } as never)
+    ).rejects.toMatchObject(WIDER);
+  });
+
+  it("they delete the project they made only as their role allows", async () => {
+    const may = async (teamRole: string | null) => {
+      const { me, project } = await owns(teamRole);
+      return mayDeleteProject(
+        { id: project, userId: me, workspaceId: JOBS_SPACE },
+        me
+      );
+    };
+    expect(await may(null)).toEqual({ allowed: true });
+    expect(
+      await may(await role(["project.read", "project.update"]))
+    ).toMatchObject({
+      allowed: false,
+      reason: expect.stringContaining("project.delete"),
+    });
   });
 
   it("CONTROL: with no limiting role, nothing changes for them", async () => {

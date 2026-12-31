@@ -387,7 +387,7 @@ describe("what a role answers reaches only who holds it", () => {
 });
 
 describe("the nearest place", () => {
-  it("several project seats: the strictest answers", async () => {
+  it("the space's seat and the project seats: the strictest answers", async () => {
     const crew = await repo.create(ADMIN, crewInput); // never
     const loose = await repo.create(ADMIN, {
       ...crewInput,
@@ -405,7 +405,7 @@ describe("the nearest place", () => {
           projectIds: [PROJECT],
         })
       )?.answer
-    ).toBe("goes_ahead");
+    ).toBe("asks_first");
     expect(
       (
         await roleAnswerOf(db, "record.delete", ANA, {
