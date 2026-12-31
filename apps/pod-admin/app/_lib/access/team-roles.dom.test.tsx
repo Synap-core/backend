@@ -31,6 +31,9 @@ const h = vi.hoisted(() => ({
   /** Reads that fail: path → isError, with no data. */
   failing: new Set<string>(),
   refetched: [] as string[],
+  /** With `defer`, a write waits: the test settles each one, in any order. */
+  defer: false,
+  waiting: [] as Array<(ok: boolean) => void>,
 }));
 
 vi.mock("@heroui/react", async (importOriginal) => {
@@ -91,6 +94,18 @@ vi.mock("../../../lib/trpc", async () => {
               isError,
               mutate: (input: unknown) => {
                 h.sent.push({ path, input });
+                if (h.defer) {
+                  h.waiting.push((ok) => {
+                    setError(!ok);
+                    if (ok) opts?.onSuccess?.({ status: "done" }, input);
+                    else
+                      opts?.onError?.(
+                        { message: "no", data: { code: "FORBIDDEN" } },
+                        input
+                      );
+                  });
+                  return;
+                }
                 const refusal = h.refuse.get(path);
                 setError(Boolean(refusal));
                 if (refusal) opts?.onError?.(refusal, input);
@@ -235,6 +250,8 @@ afterEach(() => {
   h.params = {};
   h.failing.clear();
   h.refetched.length = 0;
+  h.defer = false;
+  h.waiting.length = 0;
 });
 
 const button = (label: string) =>
@@ -768,6 +785,32 @@ describe("a role's page: a change that gives more waits for Save", () => {
     await act(async () => box("Task: Delete")!.click());
     expect(h.sent).toHaveLength(2);
     expect(h.sent[1]!.input).toMatchObject({
+      grant: { permissions: ["entity.task.read"] },
+    });
+  });
+
+  it("two saves in flight, the first refused after the second landed: no Saved, and the next edit builds on the newer list", async () => {
+    mountField([
+      "entity.task.read",
+      "entity.task.update",
+      "entity.task.delete",
+    ]);
+    h.defer = true;
+    await act(async () => box("Task: Change")!.click());
+    await act(async () => box("Task: Delete")!.click());
+    expect(h.sent.map((s) => s.input)).toMatchObject([
+      { grant: { permissions: ["entity.task.read", "entity.task.delete"] } },
+      { grant: { permissions: ["entity.task.read"] } },
+    ]);
+    // The second answers first, then the first is refused.
+    await act(async () => h.waiting[1]!(true));
+    await act(async () => h.waiting[0]!(false));
+    expect(document.querySelector('[role="status"]')).toBeNull();
+    h.defer = false;
+    await rename("Field crew");
+    // What the newer save removed is not sent back.
+    expect(h.sent[2]!.input).toMatchObject({
+      name: "Field crew",
       grant: { permissions: ["entity.task.read"] },
     });
   });

@@ -49,7 +49,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
 import {
@@ -178,9 +178,11 @@ export function TeamRolePage({
   const failed = (
     e: Parameters<typeof redirectToLoginIfUnauthorized>[0] & {
       message?: string;
-    }
+    },
+    sent?: readonly string[]
   ) => {
     if (redirectToLoginIfUnauthorized(e)) return;
+    setFailedSave(true);
     addToast({
       title: tr("team.saveFailed"),
       description: readableError(e?.message),
@@ -188,8 +190,9 @@ export function TeamRolePage({
     });
     setName(role.name);
     setDescription(role.description ?? "");
-    // What was sent did not land: the list's own permissions stand.
-    setSentPermissions(null);
+    // What was sent did not land: the list's own permissions stand, unless a
+    // newer save has gone out since (it carries the newer list).
+    if (!sent || sent === latestSent.current) setSentPermissions(null);
   };
   // A change that gives MORE waits here until an explicit Save; any other
   // applies at once and says "Saved" in place.
@@ -198,6 +201,8 @@ export function TeamRolePage({
     acts?: TeamRoleActs;
   } | null>(null);
   const [savedOnce, setSavedOnce] = useState(false);
+  const [failedSave, setFailedSave] = useState(false);
+  const latestSent = useRef<readonly string[] | null>(null);
   // The permissions last sent, held until the list shows them: a second edit
   // in between builds on them, never on the list's older copy.
   const [sentPermissions, setSentPermissions] = useState<string[] | null>(null);
@@ -207,7 +212,7 @@ export function TeamRolePage({
   };
   const update = trpc.grantRoles.update.useMutation({
     onSuccess: stored,
-    onError: failed,
+    onError: (e, vars) => failed(e, vars?.grant?.permissions),
   });
   const setActs = trpc.grantRoles.setActs.useMutation({
     onSuccess: stored,
@@ -233,9 +238,10 @@ export function TeamRolePage({
   const shownPermissions = pending?.permissions ?? permissions;
   const shownActs = pending?.acts ?? (role.acts as TeamRoleActs);
   // "Saved" shows only while neither of the two writes has failed.
-  const saved = savedOnce && !update.isError && !setActs.isError;
+  const saved = savedOnce && !failedSave;
   const edit = (next: { permissions?: string[]; acts?: TeamRoleActs }) => {
     setSavedOnce(false);
+    setFailedSave(false);
     const widens =
       (next.permissions ? roleWidens(permissions, next.permissions) : false) ||
       (next.acts
@@ -265,7 +271,9 @@ export function TeamRolePage({
       addToast({ title: t("role.atLeastOne"), color: "warning" });
       return;
     }
+    setFailedSave(false);
     setSentPermissions(perms);
+    latestSent.current = perms;
     update.mutate({
       id: role.id,
       name: (next.name ?? name).trim() || role.name,
