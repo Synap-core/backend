@@ -139,6 +139,7 @@ export * from "./utils/marketplace-sources.js";
 export * from "./utils/official-catalog-digests.js";
 export * from "./utils/cp-relay-credential.js";
 export * from "./utils/pod-identity.js";
+export { stableStringify } from "./utils/stable-stringify.js";
 export * from "./utils/pod-cp-auth.js";
 export * from "./utils/control-plane-link.js";
 export * from "./utils/onboarding-milestones.js";
@@ -1015,12 +1016,6 @@ export {
 // Database client
 export * from "./client.js";
 export type { EventHook } from "./repositories/event-repository.js";
-export type {
-  VectorSearchParams,
-  VectorSearchRow,
-  VectorRepositoryDatabase,
-} from "./repositories/vector-repository.js";
-export { searchEntityVectorsRaw } from "./repositories/vector-repository.js";
 
 // Export projectors (event handlers for materialized views)
 export * from "./projectors/index.js";
