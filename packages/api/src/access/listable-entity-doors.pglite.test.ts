@@ -836,6 +836,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "notifications/run-subject-refused-notice.ts":
     "the title of one run's subject, by id, for the one person told, when they read it",
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
+  "services/event-sync/private-landing.ts":
+    "a sync's matching: one candidate record asked by id under the person's floor, not a listing",
   "services/event-sync/declared-record-kinds.ts":
     "the record that holds a universal code (dedup)",
   "services/team-roster-context.ts":
