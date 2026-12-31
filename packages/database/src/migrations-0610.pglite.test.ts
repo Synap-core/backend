@@ -11,6 +11,7 @@ import { dirname, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { skills } from "./schema/skills.js";
+import { pgliteTableDdl } from "./testing/pglite-table-ddl.js";
 import { REQUIRED_COLUMNS } from "./utils/schema-coherence.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -22,7 +23,8 @@ describe("0610 what a verb offers", () => {
   it("adds the column, NULL on what is there, and runs twice", async () => {
     const pg = new PGlite();
     await pg.exec(
-      `CREATE TABLE skills (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL);
+      `${pgliteTableDdl(skills)}
+       ALTER TABLE skills DROP COLUMN offer;
        INSERT INTO skills (name) VALUES ('gmail_send');`
     );
     await pg.exec(read(FILE));
