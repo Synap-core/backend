@@ -31,7 +31,8 @@
  *   workspace = the gate's workspaceId on a create. On any other write,
  *               WHERE THE ROW SITS (`writeSpaceOf`), read from the stored
  *               row whatever space the door names, and where a move takes it
- *               (`movesTo`) besides. For a row in no space a key keeps the
+ *               (`movesTo`) besides. A key must be allowed in the space its
+ *               door names as well. For a row in no space a key keeps the
  *               space its door names; a row it cannot read stays unknown
  *               (undefined) when none is named, which every pinned scope
  *               refuses. Since the POD PLACE (decision
@@ -594,6 +595,19 @@ export async function grantRequestsForWrite(
   const requests = convertsTo
     ? [req, { ...req, qualifier: convertsTo }]
     : [req];
+  // A key: the space its door names must allow it too, not only the one the row
+  // sits in. What a door does around the write (whose role it asks, where a
+  // request is filed) happens in the space it names.
+  const named = input.workspaceId;
+  if (
+    !opts.forPerson &&
+    parentSpace === undefined &&
+    isChange(action) &&
+    storedSpace &&
+    named &&
+    named !== storedSpace
+  )
+    requests.push(...requests.map((r) => ({ ...r, workspaceId: named })));
   // The record AND the role's own row, each where it sits.
   if (opts.forPerson && roleRowSpace)
     requests.push({ ...req, workspaceId: roleRowSpace, projectIds: null });

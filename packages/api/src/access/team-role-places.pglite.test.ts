@@ -468,9 +468,13 @@ describe("a stored row is judged where it sits, whatever space the door names", 
       expect(
         await grantWriteDenial(write(subject, action, inA, SPACES.B), key)
       ).not.toBeNull();
-      // CONTROL: a row of B, whatever is named.
+      // Nor through a door that names a space the key does not cover.
       expect(
         await grantWriteDenial(write(subject, action, inB, SPACES.A), key)
+      ).not.toBeNull();
+      // CONTROL: a row of B, through a door of B.
+      expect(
+        await grantWriteDenial(write(subject, action, inB, SPACES.B), key)
       ).toBeNull();
     }
   );
@@ -484,7 +488,9 @@ describe("a stored row is judged where it sits, whatever space the door names", 
     expect(await grantWriteDenial(run, key(SPACES.A))).not.toBeNull();
     const change = write("playbook", "update", id, SPACES.B);
     expect(await grantWriteDenial(change, key(SPACES.B))).not.toBeNull();
-    expect(await grantWriteDenial(change, key(SPACES.A))).toBeNull();
+    expect(await grantWriteDenial(change, key(SPACES.A))).not.toBeNull();
+    const there = write("playbook", "update", id, SPACES.A);
+    expect(await grantWriteDenial(there, key(SPACES.A))).toBeNull();
   });
 
   describe("taking a project out of its parent, as the parent's editor", () => {
