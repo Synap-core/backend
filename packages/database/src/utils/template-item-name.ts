@@ -16,6 +16,13 @@
  * `ui_hints.nameFromCatalog`, a view `metadata.nameFromTemplate`, a playbook
  * `metadata.marketSource.baseline.name`.
  *
+ * A LABEL (the item in the pod's content language, `template-labels.ts`) is a
+ * name the template gives too. A space's and a kind's stamp holds it like any
+ * name. A view's and a playbook's stamp is how the template FINDS its row, so
+ * it keeps the template's own word, and the label it last gave is kept beside
+ * it (a view `metadata.labelFromTemplate`, a playbook
+ * `metadata.marketSource.label`): the live name is compared with that one.
+ *
  * Pure.
  */
 
@@ -29,10 +36,27 @@ export const TEMPLATE_ITEMS_MAX = 500;
 /** `ui_hints` / `metadata` key holding the name the template last gave. */
 export const KIND_NAME_STAMP_KEY = "nameFromCatalog";
 export const VIEW_NAME_STAMP_KEY = "nameFromTemplate";
+/** `metadata` key holding the LABEL the template last gave a view. */
+export const VIEW_LABEL_STAMP_KEY = "labelFromTemplate";
 
 /** The name the template last gave a view, off its metadata. */
 export function viewNameStamp(metadata: unknown): string | null {
   const s = (metadata as Record<string, unknown> | null)?.[VIEW_NAME_STAMP_KEY];
+  return typeof s === "string" ? s : null;
+}
+
+/** The label the template last gave a view, off its metadata. */
+export function viewLabelStamp(metadata: unknown): string | null {
+  const s = (metadata as Record<string, unknown> | null)?.[
+    VIEW_LABEL_STAMP_KEY
+  ];
+  return typeof s === "string" ? s : null;
+}
+
+/** The label the template last gave a playbook, off its `marketSource`. */
+export function playbookLabelStamp(metadata: unknown): string | null {
+  const source = (metadata as Record<string, unknown> | null)?.marketSource;
+  const s = (source as Record<string, unknown> | null | undefined)?.label;
   return typeof s === "string" ? s : null;
 }
 
@@ -156,8 +180,15 @@ export function decideTemplateName(input: {
   formerNames: readonly string[];
   /** The name the template last wrote on this row, when it is known. */
   stamp?: string | null;
+  /**
+   * The LABEL the template last gave a view or a playbook (whose `stamp` keeps
+   * the template's own word): when there is one, the live name is compared
+   * with it, so a row that shows the label is still the template's.
+   */
+  label?: string | null;
 }): TemplateNameDecision {
-  const { live, declared, formerNames, stamp } = input;
+  const { live, declared, formerNames } = input;
+  const stamp = input.label ?? input.stamp;
   if (live.trim() === declared.trim()) return "same";
   if (formerNames.length === 0) return "unasked";
   if (stamp && templateNameKey(stamp) !== templateNameKey(live)) return "yours";
@@ -174,10 +205,17 @@ export function decideTemplateName(input: {
  * nothing else counts), else by stamp, then by name, then by a former name.
  * A row said NOT to be this package's (`made: false`) is never matched by a
  * former name: that name alone would hand the template a person's own item. `rows` is in the caller's order of preference (oldest first).
+ * An unstamped row that shows one of the item's `labels` (its words in other
+ * languages) is the item too, like one with a former name.
  */
 export function pickTemplateItemRow<R>(
   all: readonly R[],
-  item: { name: string; formerNames: readonly string[]; key?: string | null },
+  item: {
+    name: string;
+    formerNames: readonly string[];
+    key?: string | null;
+    labels?: readonly string[];
+  },
   read: (row: R) => {
     name: string;
     stamp?: string | null;
@@ -192,7 +230,9 @@ export function pickTemplateItemRow<R>(
   // A row with another key is another item, whatever it is called.
   const rows = item.key ? all.filter((r) => !read(r).key) : all;
   const own = templateNameKey(item.name);
-  const former = new Set(item.formerNames.map(templateNameKey));
+  const former = new Set(
+    [...item.formerNames, ...(item.labels ?? [])].map(templateNameKey)
+  );
   const stampOf = (r: R) => {
     const s = read(r).stamp;
     return s ? templateNameKey(s) : null;
@@ -242,6 +282,21 @@ export interface TemplateNameChange {
   declined?: true;
   /** A view: the space's menu or opening board names it, and moves with it. */
   menuFollows?: true;
+  /**
+   * A view or a playbook: the template's own word for it, which its stamp
+   * keeps (`to` is a LABEL when it differs, recorded beside the stamp).
+   */
+  templateName?: string;
+  /**
+   * A view: what its menu item's own label and its Home block's title take
+   * with it (label keys `menu.<view>`, `home.views.<view>`). Each changes only
+   * where it still shows one of `words`, the template's: a label the person
+   * wrote stays theirs. `null`: the block shows the view's name again.
+   */
+  follows?: {
+    menu?: { to: string; words: string[] };
+    homeTitle?: { to: string | null; words: string[] };
+  };
   /** A kind other spaces use too: how many. */
   otherSpaces?: number;
   /** A kind: the space already has another one with the new name. */

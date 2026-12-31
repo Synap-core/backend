@@ -138,6 +138,7 @@ export async function requestCellSites(input: {
     rendererSource: cell.rendererSource,
     deps: cell.deps,
     externalHosts: sites,
+    reads: cell.reads,
   });
   const proposed = (id: string, reviewUrl?: string): CellSitesRequested => ({
     status: "proposed",
@@ -147,8 +148,8 @@ export async function requestCellSites(input: {
     message: `The cell is made. It cannot reach ${added.map(nameOf).join(", ")} until the person allows it: give them the reviewUrl, do not retry.`,
   });
 
-  // One open request per cell: the same ask is reused, one about other code or
-  // another list is moot (its yes would be refused) and ends here.
+  // One open request per cell: the same ask is reused, one about other code,
+  // other reads or another list is moot (its yes would be refused) and ends here.
   const pending = await pendingRequests(db, cell.id);
   const same = pending.find((p) => p.contentSha256 === contentSha256);
   const moot = pending.filter((p) => p !== same).map((p) => p.id);
@@ -184,7 +185,7 @@ export async function requestCellSites(input: {
       name: cell.name,
       sites,
       newSites: added,
-      sitesNote: cellSitesNote(cell.reads),
+      sitesNote: await cellSitesNote(cell.reads, cell.workspaceId),
       contentSha256,
     },
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
@@ -303,6 +304,7 @@ export async function setCellSites(input: {
           source: row.rendererSource,
           rendererType: row.rendererType,
           deps: row.deps ?? undefined,
+          reads: row.reads,
           isPerson: true,
         });
     const written = await defineCell({
@@ -317,6 +319,9 @@ export async function setCellSites(input: {
       // Kept as stored: undefined is silence, the row keeps its slot.
       contentKind: undefined,
       externalHosts,
+      // What it reads stays exactly as stored: silence would add to it.
+      reads: row.reads ?? [],
+      bundleReads: true,
       // The code is the stored one, so it still names a site just taken back.
       declaredSites: stored,
       ...(input.proposalId ? { proposalId: input.proposalId } : {}),
@@ -369,6 +374,11 @@ export interface CellSitesView {
   proposalId: string | null;
   /** What allowing them would let out, in words. */
   note: string;
+  /**
+   * What a yes to `allowed` and `missing` together names (`setSites`): this
+   * code, what it reads and that list, as this answer shows them.
+   */
+  contentSha256: string;
   /** May this person allow them, or take one back? */
   mayChange: boolean;
 }
@@ -409,17 +419,26 @@ export async function readCellSites(input: {
         rendererSource: cell.rendererSource,
         deps: cell.deps,
         externalHosts: ask.sites,
+        reads: cell.reads,
       });
   const needs = union(
     union(current ? ask.sites : [], await reachedBefore(db, cell)),
     cellOutsideOrigins(cell.rendererSource, allowed)
   );
+  const missing = needs.filter((s) => !allowed.includes(s));
   return {
     allowed,
-    missing: needs.filter((s) => !allowed.includes(s)),
+    missing,
+    contentSha256: cellContentFingerprint({
+      rendererType: cell.rendererType,
+      rendererSource: cell.rendererSource,
+      deps: cell.deps,
+      externalHosts: union(allowed, missing),
+      reads: cell.reads,
+    }),
     proposalId:
       current && last!.status === ProposalStatus.PENDING ? last!.id : null,
-    note: cellSitesNote(cell.reads),
+    note: await cellSitesNote(cell.reads, cell.workspaceId),
     mayChange: (await cellLiveRefusal(input.userId, cell.workspaceId)) === null,
   };
 }

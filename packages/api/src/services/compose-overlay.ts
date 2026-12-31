@@ -60,6 +60,8 @@ import {
   applyTemplateNames,
   overriddenKeys,
   HOME_OVERRIDE,
+  isLabelsOnly,
+  readLabels,
   type ReconcileReport,
   type TemplatePackEntry,
   type WorkspaceDefinitionInput,
@@ -103,6 +105,12 @@ export type ComposeReport = ReconcileReport & {
    * converged. Absent when nothing was recorded as a pack.
    */
   pendingPack?: { slug: string; version: string };
+  /**
+   * The first time this package landed on the space: the caller gives its
+   * names in the pod's language once layer 2 made its playbooks
+   * (`giveFirstInstallNames`).
+   */
+  firstInstall?: true;
 };
 
 /**
@@ -304,6 +312,11 @@ export async function composeOntoBaseWorkspace(
     // The names and Home it overrides, recorded on its pack entry so the
     // base's own updates leave them (`template-overrides.ts`).
     const overrides = overriddenKeys(definition.overrides);
+    // Its labels, recorded the same way: the base's own updates and the other
+    // layers then name its items in its words (`template-labels.ts`). `null`:
+    // a version that dropped them takes them away.
+    const labels = readLabels(definition.labels) ?? null;
+    const labelsOnly = isLabelsOnly(definition);
     // Before the first write: one that stops half way is offered again. With no
     // version nothing records its end, so nothing records its start.
     const tracked = recordPack && !stampIdentity && !!input.overlay?.version;
@@ -317,6 +330,8 @@ export async function composeOntoBaseWorkspace(
           // The entry is born here: the mark is only taken by a new one.
           firstInstall: firstInstallMark(input.overlay),
           overrides,
+          labels,
+          labelsOnly,
         },
         { userId }
       );
@@ -390,6 +405,8 @@ export async function composeOntoBaseWorkspace(
                     slug: overlaySlug,
                     firstInstall: firstInstallMark(input.overlay),
                     overrides,
+                    labels,
+                    labelsOnly,
                   },
                   new Date().toISOString()
                 )
@@ -403,6 +420,8 @@ export async function composeOntoBaseWorkspace(
             slug: overlaySlug,
             firstInstall: firstInstallMark(input.overlay),
             overrides,
+            labels,
+            labelsOnly,
           },
           { userId }
         );
@@ -442,6 +461,7 @@ export async function composeOntoBaseWorkspace(
         identityStamped: stampIdentity,
         ...leftOutItems(leftOut),
         ...(pendingPack ? { pendingPack } : {}),
+        ...(firstInstall ? { firstInstall: true as const } : {}),
       };
     // The pass weighed each one, unless this is the space's own template.
     const weighed = recordPack && !stampIdentity ? report.items : undefined;
@@ -476,6 +496,7 @@ export async function composeOntoBaseWorkspace(
       identityStamped: stampIdentity,
       ...leftOutItems(leftOut),
       ...(pendingPack ? { pendingPack } : {}),
+      ...(firstInstall ? { firstInstall: true as const } : {}),
     };
   } catch (e) {
     throw new ComposeOverlayError((e as Error).message, { cause: e });

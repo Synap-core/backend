@@ -41,6 +41,7 @@ import {
   readCellSites,
   setCellSites,
 } from "../services/cells/cell-sites-request.js";
+import { withReadsNamedInSource } from "@synap-core/types/cell-bridge";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { isBrowserPersonSession } from "../utils/device-session.js";
@@ -570,6 +571,11 @@ export const widgetDefinitionsRouter = router({
           source: input.rendererSource,
           rendererType: input.rendererType,
           deps: input.deps,
+          // As `defineCell` writes them: this door states none.
+          reads: withReadsNamedInSource(
+            stored?.reads ?? null,
+            input.rendererSource
+          ),
           // A key, an agent and a hub call fail the first; a Synap app's
           // device token, a session of its own kind, fails the second. A list
           // is taken from pod admin only: from elsewhere on the pod's domain

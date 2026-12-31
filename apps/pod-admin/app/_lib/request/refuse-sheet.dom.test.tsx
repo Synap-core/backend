@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
-import { RefuseSheet, RefuseTrigger } from "./refuse-sheet";
+import { AskChangeSheet, RefuseSheet, RefuseTrigger } from "./refuse-sheet";
 import { ApproveConfirm } from "../../proposal/[id]/ApproveConfirm";
 
 (
@@ -114,5 +114,45 @@ describe("the focus comes back, and an irreversible approve holds it on Cancel",
     expect(document.activeElement?.hasAttribute("data-approve-cancel")).toBe(
       true
     );
+  });
+});
+
+describe("Ask for a change", () => {
+  const type = (value: string) => {
+    const field = host.querySelector("textarea")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value"
+      )!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const send = () =>
+    [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Send back"
+    )!;
+
+  it("sends the person's words, says what it does, and sends nothing without words", () => {
+    const onSend = vi.fn();
+    const onCancel = vi.fn();
+    act(() =>
+      root!.render(
+        <AskChangeSheet
+          busy={false}
+          pending={false}
+          onSend={onSend}
+          onCancel={onCancel}
+        />
+      )
+    );
+    expect(document.activeElement).toBe(host.querySelector("textarea"));
+    expect(host.textContent).toContain("This request closes");
+    expect(send().disabled).toBe(true);
+    type("  Keep the old phone number  ");
+    act(() => send().click());
+    expect(onSend.mock.calls).toEqual([["Keep the old phone number"]]);
+    escape(host.querySelector("textarea")!);
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });

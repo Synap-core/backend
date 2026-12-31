@@ -1326,3 +1326,65 @@ describe("a run in no space saves to the space its automation names", () => {
     expect(rows[0]!.expected_outputs.map((o) => o.label)).toEqual(["Recap"]);
   });
 });
+
+describe("a step that starts another automation", () => {
+  const OTHER = "99999999-9999-4999-8999-999999999999";
+  const childRuns = async () =>
+    (
+      await q<{ id: string }>(
+        "select id from automation_runs where automation_id = $1",
+        [CHILD]
+      )
+    ).rows.length;
+  const status = async (runId: string) =>
+    (
+      await q<{ status: string }>(
+        "select status from automation_runs where id = $1",
+        [runId]
+      )
+    ).rows[0]!.status;
+  const parentFlow = chain([
+    { id: "sub", type: "sub_automation", data: { automationId: CHILD } },
+  ]);
+
+  it("starts its own person's automation", async () => {
+    const runId = await liveRun(await automation(parentFlow));
+    expect(await status(runId)).toBe("completed");
+    expect(await childRuns()).toBe(1);
+  });
+
+  it("an agent's automation starts its person's automation", async () => {
+    const parent = await automation(parentFlow);
+    await q("update automations set created_by = $2 where id = $1", [
+      parent,
+      AGENT,
+    ]);
+    await liveRun(parent);
+    expect(await childRuns()).toBe(1);
+  });
+
+  it("does not start another person's automation, and writes no run for it", async () => {
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'other@x.test', 'human')`,
+      [OTHER]
+    );
+    await q("update automations set created_by = $2 where id = $1", [
+      CHILD,
+      OTHER,
+    ]);
+    const parent = await automation(parentFlow);
+    // A refused step fails the run; whether the worker also rethrows is the
+    // queue's business, not this rule's.
+    await liveRun(parent).catch(() => undefined);
+    const parentRuns = await q<{
+      status: string;
+      error_message: string | null;
+    }>(
+      "select status, error_message from automation_runs where automation_id = $1",
+      [parent]
+    );
+    expect(parentRuns.rows).toHaveLength(1);
+    expect(parentRuns.rows[0]!.status).not.toBe("completed");
+    expect(await childRuns()).toBe(0);
+  });
+});

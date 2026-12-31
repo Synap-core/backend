@@ -33,8 +33,10 @@ import {
   leftSays,
   overriddenKeys,
   ownKind,
+  readLabels,
   profiles,
   readTemplateNames,
+  recordTemplateLabels,
   readTemplateState,
   reconcileWorkspaceFromDefinition,
   saidNoTo,
@@ -336,11 +338,23 @@ export async function readTemplateItems(input: {
     const e = v as { formerNames?: unknown; movedFrom?: unknown } | null;
     return !!(e?.formerNames || e?.movedFrom);
   };
+  const [ws] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  const state = readTemplateState(ws?.settings);
   const named =
     !!template.formerWorkspaceNames ||
     !!template.formerBentoNames ||
     // An overlay's override renames what holds the base's name.
     overriddenKeys(template.overrides).length > 0 ||
+    // A label names an item in the pod's language, or gives its word back
+    // when the language changes (`template-labels.ts`): of this template, the
+    // space's own, or an extension of it.
+    !!readLabels(template.labels) ||
+    !!readLabels(state?.labels) ||
+    !!state?.packs?.some((p) => !!p.labels) ||
     [template.profiles, template.views, template.playbooks].some((l) =>
       l?.some(renames)
     );
@@ -389,12 +403,7 @@ export async function readTemplateItems(input: {
     await readTemplateSkillReach(workspaceId, input.capabilities),
     input.userId
   );
-  const [ws] = await db
-    .select({ settings: workspaces.settings })
-    .from(workspaces)
-    .where(eq(workspaces.id, workspaceId))
-    .limit(1);
-  return withTheirNos(readTemplateState(ws?.settings)?.declinedItems ?? [], {
+  return withTheirNos(state?.declinedItems ?? [], {
     names: names.changes,
     left: left.left,
     reach,
@@ -1042,6 +1051,46 @@ async function renameTicked(
     throw new TRPCError({ code: "CONFLICT", message, cause: err });
   });
   await dispatchOwed(owed ?? []);
+}
+
+/**
+ * A first install's names: what an update would tick for the person
+ * (`suggested`), given at once. On a pod whose content language the template
+ * labels, the items it just made take their labels there
+ * (`template-labels.ts`); a name the person gave, one other spaces would see
+ * or one already taken stays as it is, offered by the next update. Runs once
+ * layer 2 made the playbooks. The space's own template's labels are recorded
+ * on it first, so its extensions know them.
+ */
+export async function giveFirstInstallNames(input: {
+  workspaceId: string;
+  packageSlug: string;
+  userId: string;
+  /** Layer 1's definition with layer 2's playbooks. */
+  template: TemplateNamesSource;
+}): Promise<TemplateNameChange[]> {
+  const { workspaceId, packageSlug, userId, template } = input;
+  const [ws] = await db
+    .select({ settings: workspaces.settings })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  if (readTemplateState(ws?.settings)?.slug === packageSlug)
+    await recordTemplateLabels(db, workspaceId, template.labels);
+  const names = await readTemplateNames(db, {
+    workspaceId,
+    packageSlug,
+    template,
+  });
+  const given = names.changes.filter(
+    (n) => n.outcome === "offered" && n.suggested
+  );
+  await renameTicked(
+    userId,
+    given,
+    new Map(given.map((n) => [n.id, workspaceId]))
+  );
+  return given;
 }
 
 /**
