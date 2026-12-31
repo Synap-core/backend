@@ -129,12 +129,11 @@ describe("focus_session/create approval — parent edge floor", () => {
     );
   });
 
-  it("refuses the edge (reported, not written) when the proposal records no subject", async () => {
+  it("starts nothing when the proposal records no person", async () => {
     const executor = proposalExecRegistry.resolveExact("focus_session/create");
-    const result = (await executor!.execute(args(null))) as {
-      refusals?: string[];
-    };
+    await expect(executor!.execute(args(null))).rejects.toThrow(
+      /does not say whose it is/
+    );
     expect(h.spawnCalls).toHaveLength(0);
-    expect(result.refusals?.join(" ")).toMatch(/records no owner/);
   });
 });

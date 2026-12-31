@@ -36,6 +36,10 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     /** Everything a provider received. */
     sent: [] as string[],
+    /** Whom each started run, goal or orchestrator belongs to. */
+    started: [] as string[],
+    /** Does the messaging connector say it needs an account? */
+    needsAccount: true,
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -134,7 +138,7 @@ vi.mock("../../../connectors/index.js", async (importOriginal) => ({
     },
   }),
   getMessagingConnector: async () => ({
-    requiresAccount: () => true,
+    requiresAccount: () => h.needsAccount,
     sendMessage: async (accountId: string) => {
       h.sent.push(accountId);
       return { messageId: "m-1" };
@@ -143,6 +147,40 @@ vi.mock("../../../connectors/index.js", async (importOriginal) => ({
 }));
 vi.mock("../../../services/capabilities/gate-capability-execution.js", () => ({
   gateCapabilityExecution: async () => ({ decision: "run" }),
+}));
+vi.mock("../../playbooks.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  playbooksRouter: {
+    createCaller: (ctx: { userId: string }) => ({
+      run: async () => {
+        h.started.push(ctx.userId);
+        return { status: "running", session: { id: "s" }, run: { id: "r" } };
+      },
+    }),
+  },
+}));
+vi.mock(
+  "../../../services/tracks/tracks-service.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    startTrack: async (p: { actor: { userId: string } }) => {
+      h.started.push(p.actor.userId);
+      return { status: "created" };
+    },
+  })
+);
+vi.mock("../../../services/focus-sessions/start-orchestrator.js", () => ({
+  applyOrchestration: async (p: { ownerId: string }) => {
+    h.started.push(p.ownerId);
+    return {};
+  },
+}));
+vi.mock("../../../services/box-runs/box-runs.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  enqueueBoxRun: async (p: { userId: string }) => {
+    h.sent.push(`computer-${p.userId}`);
+    return { ok: true, result: { status: "queued" } };
+  },
 }));
 vi.mock("../../../services/skills/execute-skill-via-is.js", () => ({
   executeSkillViaIS: async () => {
@@ -158,11 +196,15 @@ import {
   encryptServerSide,
   eq,
   proposals,
+  REQUEST_OF_NOBODY_MESSAGE,
   runAsApprovedRequest,
   runInsideAutomationRun,
 } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
-import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
+import {
+  sendExternalMessage,
+  triggerProviderAction,
+} from "../../../connectors/external-dispatch.js";
 import { runApprovalJob } from "../../../services/proposals/approval-runs.js";
 import { runSkill } from "../../../services/skills/run-skill.js";
 import { completeProposalApproval } from "../apply-approval.js";
@@ -179,7 +221,11 @@ const ANAS_AGENT = randomUUID();
 const BEN = randomUUID();
 /** In neither. */
 const CARL = randomUUID();
+/** Works for Ben. */
+const BENS_AGENT = randomUUID();
 const SPACE = randomUUID();
+const OTHER_SPACE = randomUUID();
+const PLAYBOOK = randomUUID();
 
 beforeAll(async () => {
   await h.init();
@@ -189,9 +235,21 @@ beforeAll(async () => {
       id,
       `${id}@x.test`,
     ]);
+  for (const [agent, person] of [
+    [ANAS_AGENT, ANA],
+    [BENS_AGENT, BEN],
+  ])
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [agent, `${agent}@x.test`, person]
+    );
   await q(
-    `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
-    [ANAS_AGENT, `${ANAS_AGENT}@x.test`, ANA]
+    `insert into workspaces (id, name, owner_id) values ($1,'Other',$2)`,
+    [OTHER_SPACE, BEN]
+  );
+  await q(
+    `insert into playbooks (id, name, created_by, workspace_id, status, goal_template) values ($1,'Tidy up',$2,$3,'active','Tidy up')`,
+    [PLAYBOOK, BEN, SPACE]
   );
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Shared',$2,$3::jsonb)`,
@@ -233,10 +291,16 @@ afterAll(() => {
 });
 beforeEach(() => {
   h.sent.length = 0;
+  h.started.length = 0;
+  h.needsAccount = true;
 });
 
 /** A saved key of `owner`, used by a tool of its own; the tool's ref. */
-async function keyOf(owner: string, podWide = false): Promise<string> {
+async function keyOf(
+  owner: string,
+  podWide = false,
+  placed?: { space: string; by: string; tool: string }
+): Promise<string> {
   const id = randomUUID();
   const blob = encryptServerSide("sk-1", {
     column: "secrets.encrypted_data",
@@ -247,13 +311,14 @@ async function keyOf(owner: string, podWide = false): Promise<string> {
     [id, owner, blob.encryptedData, blob.iv, blob.authTag, podWide]
   );
   await q(
-    `insert into tools (id, created_by, name, kind, executor, approved, credential_ref, auth_binding, config) values ($1,$2,$3,'provider','is-agent',true,$4,'static',$5::jsonb)`,
+    `insert into tools (id, created_by, name, kind, executor, approved, credential_ref, auth_binding, config, workspace_id) values ($1,$2,$3,'provider','is-agent',true,$4,'static',$5::jsonb,$6)`,
     [
-      randomUUID(),
-      owner,
+      placed?.tool ?? randomUUID(),
+      placed?.by ?? owner,
       `key-${id}`,
       `vault://${id}`,
       JSON.stringify({ baseUrl: "https://api.key.test" }),
+      placed?.space ?? null,
     ]
   );
   return `vault://${id}`;
@@ -288,26 +353,34 @@ const usesOf = async (grantId: string) =>
 async function ask(
   proposalType: string,
   data: Record<string, unknown>,
-  person: string = ANA
+  person: string | null = ANA,
+  at: { target?: string; agent?: string } = {}
 ): Promise<typeof proposals.$inferSelect> {
   const id = randomUUID();
   await q(
-    `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
-     values ($1,$2,'pending',$3,$4,$5,$6::jsonb,$7,$7)`,
+    `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id, agent_user_id)
+     values ($1,$2,'pending',$3,$4,$5,$6::jsonb,$7,$7,$8)`,
     [
       id,
       SPACE,
       proposalType,
-      proposalType.startsWith("messaging") ? "messaging" : "provider",
+      at.target ??
+        (proposalType.startsWith("messaging") ? "messaging" : "provider"),
       randomUUID(),
       JSON.stringify(data),
       person,
+      at.agent ?? null,
     ]
   );
   const [row] = await db.select().from(proposals).where(eq(proposals.id, id));
   return row!;
 }
-const call = (provider: string, person?: string) =>
+const call = (
+  provider: string,
+  person?: string | null,
+  agent?: string,
+  workspaceId = SPACE
+) =>
   ask(
     "provider.action",
     {
@@ -316,9 +389,10 @@ const call = (provider: string, person?: string) =>
       path: provider.startsWith("code-host")
         ? "/repos/acme/site"
         : "/v1/things",
-      workspaceId: SPACE,
+      workspaceId,
     },
-    person
+    person,
+    { agent }
   );
 const message = (accountId?: string) =>
   ask("messaging.external.send", {
@@ -389,6 +463,51 @@ describe("each account a run can use", () => {
     expect(h.sent).toEqual([`mail-${ANA}`]);
   });
 
+  it("a mailbox behind a bridge is a person's too", async () => {
+    h.needsAccount = false;
+    expect(await approve(await message(), BEN)).toEqual(REFUSED);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("a request that records no person uses nobody's", async () => {
+    expect(await approve(await call("nango://mail", null), ANA)).toEqual(
+      expect.stringContaining(REQUEST_OF_NOBODY_MESSAGE.slice(0, -1))
+    );
+    expect(h.sent).toEqual([]);
+  });
+
+  it("a script runs on the computer of the request's person only", async () => {
+    const skillId = randomUUID();
+    await q(
+      `insert into skills (id, user_id, name, kind, execution_mode) values ($1,$2,'b','code','box')`,
+      [skillId, ANA]
+    );
+    const approvedBy = (person: string) =>
+      runAsApprovedRequest(
+        { approvedBy: person, personId: ANA, workspaceId: SPACE },
+        () => runSkill({ skillId, userId: person })
+      );
+    expect((await approvedBy(BEN)).success).toBe(false);
+    expect(h.sent).toEqual([]);
+    expect((await approvedBy(ANA)).success).toBe(true);
+    expect(h.sent).toEqual([`computer-${ANA}`]);
+  });
+
+  it("a refusal is not tried again: the request waits for its person", async () => {
+    const proposal = await call("nango://mail");
+    expect(await approve(proposal, BEN)).toEqual(REFUSED);
+    const [after] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, proposal.id));
+    expect(after).toMatchObject({
+      status: "approval_failed",
+      data: { failure: { errorClass: "permission" } },
+    });
+    expect(await approve(after!, ANA)).toBe("applied");
+    expect(h.sent).toEqual([`mail-${ANA}`]);
+  });
+
   it("an account a third person holds is not used", async () => {
     expect(await approve(await message(`chat-${CARL}`), ANA)).not.toBe(
       "applied"
@@ -417,6 +536,58 @@ describe("a key somebody else holds", () => {
     expect(await approve(await call(ref), BEN)).toEqual(REFUSED);
     expect(h.sent).toEqual([]);
     expect(await usesOf(id)).toBe(0);
+  });
+
+  it("serves it through a grant to the person's agent that filed it, not to the approver's", async () => {
+    const theirs = await keyOf(CARL);
+    await grant(theirs, { person: ANAS_AGENT });
+    expect(await approve(await call(theirs, ANA, ANAS_AGENT), ANA)).toBe(
+      "applied"
+    );
+    h.sent.length = 0;
+    const approvers = await keyOf(CARL);
+    await grant(approvers, { person: BENS_AGENT });
+    expect(await approve(await call(approvers, ANA, ANAS_AGENT), BEN)).toEqual(
+      REFUSED
+    );
+    expect(h.sent).toEqual([]);
+  });
+
+  it("serves the requests of the space its owner placed the tool in, no other's", async () => {
+    const [here, elsewhere, notTheirs] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    await keyOf(BEN, false, { space: SPACE, by: BEN, tool: here });
+    expect(await approve(await call(here), BEN)).toBe("applied");
+    expect(h.sent).toEqual(["api.key.test"]);
+    h.sent.length = 0;
+    await keyOf(BEN, false, { space: OTHER_SPACE, by: BEN, tool: elsewhere });
+    expect(
+      await approve(await call(elsewhere, ANA, undefined, OTHER_SPACE), BEN)
+    ).toEqual(REFUSED);
+    // A tool somebody else pointed at Ben's key.
+    await keyOf(BEN, false, { space: SPACE, by: ANA, tool: notTheirs });
+    expect(await approve(await call(notTheirs), BEN)).toEqual(REFUSED);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("is asked of the request's person: nobody else answers with theirs", async () => {
+    const secretId = (await keyOf(BEN)).slice("vault://".length);
+    for (const [type, data] of [
+      ["vault.request", { secretId, ttl: 5 }],
+      ["grant", { secretId, scope: "once", grantedTo: ANAS_AGENT }],
+    ] as const) {
+      const proposal = await ask(type, { data }, ANA, {
+        target: "vault",
+        agent: ANAS_AGENT,
+      });
+      expect(await approve(proposal, BEN)).toBe("Proposal not found");
+    }
+    expect(
+      await q(`select 1 from vault_grants where grantable_id=$1`, [secretId])
+    ).toEqual([]);
   });
 
   it("a pod-wide key serves whoever approves", async () => {
@@ -462,7 +633,7 @@ describe("where the request goes with its run", () => {
     expect(h.sent).toEqual([]);
   });
 
-  it("a code skill of an approved request runs on the pod only", async () => {
+  it("a code skill of another person's request runs on the pod only", async () => {
     const skillId = randomUUID();
     await q(
       `insert into skills (id, user_id, name, kind) values ($1,$2,'s','code')`,
@@ -472,11 +643,16 @@ describe("where the request goes with its run", () => {
     try {
       const run = () => runSkill({ skillId, userId: ANA });
       const approved = await runAsApprovedRequest(
-        { approvedBy: ANA, personId: ANA, workspaceId: null },
+        { approvedBy: ANA, personId: BEN, workspaceId: null },
         run
       );
       expect(approved.success).toBe(false);
       expect(h.sent).toEqual([]);
+      const own = await runAsApprovedRequest(
+        { approvedBy: ANA, personId: ANA, workspaceId: null },
+        run
+      );
+      expect(own.success).toBe(true);
       // Ana running it herself.
       expect((await run()).success).toBe(true);
     } finally {
@@ -499,6 +675,17 @@ describe("a run that applies no request", () => {
     expect(h.sent).toEqual([`mail-${ANA}`]);
   });
 
+  it("a person sending their own message uses their account", async () => {
+    const out = await sendExternalMessage({
+      userId: ANA,
+      threadId: "t-1",
+      accountId: `chat-${ANA}`,
+      body: "Hello",
+    });
+    expect(out.success).toBe(true);
+    expect(h.sent).toEqual([`chat-${ANA}`]);
+  });
+
   it("a person's automation uses its owner's account, whoever approved what started it", async () => {
     const out = await runAsApprovedRequest(
       { approvedBy: BEN, personId: BEN, workspaceId: SPACE },
@@ -506,6 +693,65 @@ describe("a run that applies no request", () => {
     );
     expect(out.success).toBe(true);
     expect(h.sent).toEqual([`mail-${ANA}`]);
+  });
+});
+
+describe("what an approval starts is its person's", () => {
+  const start = (
+    target: string,
+    type: string,
+    data: Record<string, unknown>,
+    person: string | null = ANA
+  ) => ask(type, { data }, person, { target, agent: ANAS_AGENT });
+
+  it.each([
+    [
+      "a playbook run",
+      () => start("playbook", "run", { playbookId: PLAYBOOK }),
+    ],
+    [
+      "a goal",
+      () => start("track", "create", { projectId: randomUUID(), name: "G" }),
+    ],
+    [
+      "an orchestrator",
+      () =>
+        start("focus_session", "orchestrate", {
+          goal: "Run these",
+          sessionIds: [randomUUID()],
+        }),
+    ],
+  ])("%s", async (_what, file) => {
+    await approve(await file(), BEN);
+    expect(h.started).toEqual([ANA]);
+  });
+
+  it("a session", async () => {
+    const proposal = await start("focus_session", "create", { goal: "Sort" });
+    await approve(proposal, BEN);
+    expect(
+      await q(`select user_id from focus_sessions where id=$1`, [
+        proposal.targetId,
+      ])
+    ).toEqual([{ user_id: ANA }]);
+  });
+
+  it("nothing starts for a person who may not run it there, or for nobody", async () => {
+    const carls = await start(
+      "playbook",
+      "run",
+      { playbookId: PLAYBOOK },
+      CARL
+    );
+    expect(await approve(carls, BEN)).toMatch(/may not start it in this space/);
+    const nobodys = await start(
+      "playbook",
+      "run",
+      { playbookId: PLAYBOOK },
+      null
+    );
+    expect(await approve(nobodys, BEN)).toMatch(/does not say whose it is/);
+    expect(h.started).toEqual([]);
   });
 });
 

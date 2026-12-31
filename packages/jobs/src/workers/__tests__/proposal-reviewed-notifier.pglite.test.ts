@@ -44,6 +44,8 @@ async function proposal(
     sourceMessageId?: string;
     /** A message going out from a person's own account. */
     message?: boolean;
+    /** Another request about that account. */
+    accountAct?: string;
   } = {}
 ): Promise<string> {
   const id = randomUUID();
@@ -56,8 +58,8 @@ async function proposal(
       over.sessionId === undefined ? SESSION : over.sessionId,
       over.threadId ?? null,
       over.sourceMessageId ?? null,
-      over.message ? "messaging" : "entity",
-      over.message ? "messaging.external.send" : "create",
+      over.message || over.accountAct ? "messaging" : "entity",
+      over.accountAct ?? (over.message ? "messaging.external.send" : "create"),
     ]
   );
   return id;
@@ -143,6 +145,10 @@ describe("the proposal decision line", () => {
     await notify(id, "approved");
     expect(await lines(id)).toEqual([]);
     expect(emit).not.toHaveBeenCalled();
+    // Any other request about the account keeps its line.
+    const other = await proposal({ accountAct: "import_history" });
+    await notify(other, "approved");
+    expect(await lines(other)).toHaveLength(1);
   });
 
   it("posts once when the thread is the session's room", async () => {

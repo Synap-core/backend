@@ -527,6 +527,7 @@ describe("startTrack", () => {
         sessionId: null,
         projectId: PROJECT,
         agentUserId: AGENT,
+        subjectUserId: USER,
         sourceMessageId: null,
         data: { data },
       },
@@ -786,6 +787,7 @@ describe("startTrack with NO method — a stage-less track (W1)", () => {
           sessionId: null,
           projectId: LASTING,
           agentUserId: AGENT,
+          subjectUserId: USER,
           sourceMessageId: null,
           data: { data },
         },
@@ -1387,6 +1389,7 @@ describe("a GOAL TEMPLATE (project scope, no stages) is copied, never run", () =
         sessionId: null,
         projectId: HOME,
         agentUserId: AGENT,
+        subjectUserId: USER,
         sourceMessageId: null,
         // As stored: a round trip through jsonb.
         data: JSON.parse(JSON.stringify({ data })),
