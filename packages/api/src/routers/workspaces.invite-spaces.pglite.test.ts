@@ -282,7 +282,33 @@ describe("sending it", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
-  it("the Control Plane hears one plain pod invitation, with the lowest right", async () => {
+  const roleKept = async (id: string) =>
+    (
+      await q<{ role: string }>(`select role from invites where email = $1`, [
+        `${id}@example.test`,
+      ])
+    )[0]!.role;
+
+  it("its one role is editor only when every open space is listed as editor", async () => {
+    const all = await person();
+    await invite(all, [
+      { id: SITES, role: "editor" },
+      { id: MEETINGS, role: "editor" },
+      { id: MONEY, role: "viewer" },
+    ]);
+    expect(await roleKept(all)).toBe("editor");
+    const leftOut = await person();
+    await invite(leftOut, [{ id: SITES, role: "editor" }]);
+    expect(await roleKept(leftOut)).toBe("viewer");
+    const viewing = await person();
+    await invite(viewing, [
+      { id: SITES, role: "editor" },
+      { id: MEETINGS, role: "viewer" },
+    ]);
+    expect(await roleKept(viewing)).toBe("viewer");
+  });
+
+  it("the Control Plane hears one plain pod invitation, with the lower right", async () => {
     const id = await person();
     const { token } = await invite(id, [
       { id: SITES, role: "editor" },
@@ -303,6 +329,48 @@ describe("sending it", () => {
       workspaceName: null,
     });
     expect(sync).not.toHaveProperty("spaces");
+  });
+});
+
+describe("a new link for it", () => {
+  const rowOf = async (inviteId: string) =>
+    (await q(`select * from invites where id = $1`, [inviteId]))[0];
+
+  it("a pod admin who may not give one of its spaces gets none; the inviter does", async () => {
+    const sent = await invite(await person(), [{ id: MONEY, role: "viewer" }]);
+    const before = await rowOf(sent.id);
+    await expect(
+      as(ADMIN).regenerateInvite({ id: sent.id })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await rowOf(sent.id)).toEqual(before);
+    await expect(
+      as(OWNER).regenerateInvite({ id: sent.id })
+    ).resolves.toMatchObject({ token: expect.any(String) });
+  });
+
+  it("an invitation with no list is renewed by any pod admin", async () => {
+    const id = await person();
+    const sent = await as(OWNER).createInvite({
+      type: "pod",
+      email: `${id}@example.test`,
+    });
+    await expect(
+      as(ADMIN).regenerateInvite({ id: sent.id })
+    ).resolves.toMatchObject({ token: expect.any(String) });
+  });
+
+  it("a space archived since does not stop it", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Gone', $2, '{}'::jsonb)`,
+      [space, OWNER]
+    );
+    await seat(space, OWNER, "owner");
+    const sent = await invite(await person(), [{ id: space, role: "editor" }]);
+    await q(`update workspaces set archived_at = now() where id = $1`, [space]);
+    await expect(
+      as(OWNER).regenerateInvite({ id: sent.id })
+    ).resolves.toMatchObject({ token: expect.any(String) });
   });
 });
 

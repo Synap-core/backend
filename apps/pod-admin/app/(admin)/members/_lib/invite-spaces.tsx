@@ -144,6 +144,7 @@ export function InviteSpaces({
           : closed.length === 0
             ? t("add.spaces.all")
             : t("add.spaces.closed", {
+                n: closed.length,
                 names: closed.map((space) => space.name).join(", "),
               })}
       </p>

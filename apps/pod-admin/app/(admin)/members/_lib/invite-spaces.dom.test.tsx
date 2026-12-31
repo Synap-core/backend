@@ -193,7 +193,7 @@ describe("the spaces of one invitation", () => {
     await email();
     await act(async () => box("Money").click());
     await type(right("Money")!, "viewer");
-    expect(said()).toContain("These stay closed: Clients.");
+    expect(said()).toContain("This one stays closed: Clients.");
     await act(async () => inviteButton().click());
     expect(h.sent).toEqual([
       {
@@ -235,6 +235,16 @@ describe("the spaces of one invitation", () => {
     await draw(modal({ spaceId: "s2" }));
     expect(box("Money").checked).toBe(true);
     expect(box("Clients").checked).toBe(false);
+  });
+
+  it("opened from a space they may not give: says so, sends nothing", async () => {
+    await draw(modal({ spaceId: "s9", spaceName: "Board" }));
+    await email();
+    expect(said()).toContain("You can’t give access to Board.");
+    expect(host.querySelector("input[type=checkbox]")).toBeNull();
+    expect(inviteButton().disabled).toBe(true);
+    await act(async () => inviteButton().click());
+    expect(h.sent).toEqual([]);
   });
 
   it("opened from a person's page, their spaces are not offered", async () => {

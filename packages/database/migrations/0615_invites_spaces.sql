@@ -9,5 +9,6 @@
 --
 -- NULL = no list, the invitation keeps its meaning (the spaces open to the
 -- pod). EXPAND only: a release that does not read the column gives the
--- invite's `role`, which is the lowest right of the list, in the open spaces.
+-- invite's `role` in every open space: it is "editor" only when each of them is
+-- in the list as editor, else "viewer".
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "spaces" jsonb;

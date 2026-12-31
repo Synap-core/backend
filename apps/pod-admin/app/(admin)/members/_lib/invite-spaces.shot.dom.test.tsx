@@ -40,8 +40,8 @@ import { renderShot } from "../../../_lib/__shots__/shot-harness";
 import { AddPeopleModal } from "./add-people-modal";
 
 const WORDS = {
-  en: ["Invite to the team", "Can edit", "These stay closed: Money"],
-  fr: ["Inviter dans l’équipe", "Peut modifier", "Restent fermés : Money"],
+  en: ["Invite to the team", "Can edit", "This one stays closed: Money"],
+  fr: ["Inviter dans l’équipe", "Peut modifier", "Reste fermé : Money"],
 } as const;
 
 describe("the invitation window on a phone", () => {

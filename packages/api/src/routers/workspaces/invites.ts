@@ -76,6 +76,7 @@ import {
 } from "./accept-invite-for.js";
 import {
   assertMayInviteInto,
+  assertMayRenewInviteInto,
   listInviteSpaces,
   roleOfSeats,
 } from "./invite-spaces.js";
@@ -785,7 +786,7 @@ export const inviteProcedures = {
         if (input.spaces) await assertMayInviteInto(ctx.userId, input.spaces);
       }
       const spaces = input.type === "pod" ? (input.spaces ?? null) : null;
-      const role = spaces ? roleOfSeats(spaces) : input.role;
+      const role = spaces ? await roleOfSeats(spaces) : input.role;
 
       // An existing account for this email is never touched here. Naming an
       // email must not let an inviter delete, or later re-password, an account
@@ -1012,6 +1013,10 @@ export const inviteProcedures = {
       if (!invite)
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
       await assertCanManageInvite(invite, ctx.userId);
+      // A link is what gives the spaces: one for a named list is made only for
+      // somebody who may give them.
+      if (invite.spaces)
+        await assertMayRenewInviteInto(ctx.userId, invite.spaces);
 
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);

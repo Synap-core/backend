@@ -111,14 +111,48 @@ export async function seatsStillGiven(invite: {
 }
 
 /**
- * The invitation's one `role` when it names its spaces: the lowest right in the
- * list. It is what the email says, and all a release that does not read the
- * list would give.
+ * A new link for a named list asks the same of whoever asks for it: every space
+ * in it must be theirs to give. A space deleted or archived since gives nobody
+ * anything, so it is not asked about.
  */
-export function roleOfSeats(
+export async function assertMayRenewInviteInto(
+  userId: string,
   seats: readonly InviteSpaceSeat[]
-): InviteSpaceSeat["role"] {
-  return seats.length > 0 && seats.every((seat) => seat.role === "editor")
+): Promise<void> {
+  if (seats.length === 0) return;
+  const live = await db
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(
+      and(
+        inArray(
+          workspaces.id,
+          seats.map((seat) => seat.id)
+        ),
+        isNull(workspaces.archivedAt)
+      )
+    );
+  const liveIds = new Set(live.map((space) => space.id));
+  await assertMayInviteInto(
+    userId,
+    seats.filter((seat) => liveIds.has(seat.id))
+  );
+}
+
+/**
+ * The invitation's one `role` when it names its spaces: what a release that does
+ * not read the list would give, and it gives it in EVERY space open to the pod.
+ * So "editor" only when each of those is in the list as editor, else "viewer".
+ * It is also what the email says.
+ */
+export async function roleOfSeats(
+  seats: readonly InviteSpaceSeat[]
+): Promise<InviteSpaceSeat["role"]> {
+  const editor = new Set(
+    seats.filter((seat) => seat.role === "editor").map((seat) => seat.id)
+  );
+  const open = await listPodInviteSpaces(db);
+  return seats.length > 0 && open.every((space) => editor.has(space.id))
     ? "editor"
     : "viewer";
 }

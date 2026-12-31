@@ -44,6 +44,7 @@ export function AddPeopleModal({
   isOpen,
   onClose,
   spaceId = null,
+  spaceName,
   email: initialEmail = "",
   excludeSpaceIds,
 }: {
@@ -51,6 +52,8 @@ export function AddPeopleModal({
   onClose: () => void;
   /** Opened from a space's people: that space is already ticked. */
   spaceId?: string | null;
+  /** That space's name, to say it cannot be given. */
+  spaceName?: string;
   /** Opened from a person's page: their address. */
   email?: string;
   /** Spaces they are already in: not offered. */
@@ -80,6 +83,10 @@ export function AddPeopleModal({
   // is already in all of them has nothing left to be given.
   const joinsPodOnly =
     spaces?.length === 0 && (excludeSpaceIds?.length ?? 0) === 0;
+
+  // Opened for a space the reader may not give: nothing is sent without it.
+  const refused =
+    !!spaceId && !!spaces && !spaces.some((space) => space.id === spaceId);
 
   const createInvite = trpc.workspaces.createInvite.useMutation();
 
@@ -115,7 +122,10 @@ export function AddPeopleModal({
   }
 
   const canSubmit =
-    !!email.trim() && !sending && (seats.length > 0 || joinsPodOnly);
+    !!email.trim() &&
+    !sending &&
+    !refused &&
+    (seats.length > 0 || joinsPodOnly);
 
   return (
     <Modal
@@ -164,7 +174,13 @@ export function AddPeopleModal({
                 isDisabled={sending}
               />
 
-              {spaces && spaces.length > 0 ? (
+              {refused ? (
+                <p role="alert" className="type-meta text-foreground/80">
+                  {t("add.spaces.refused", {
+                    name: spaceName ?? t("add.spaces.thisOne"),
+                  })}
+                </p>
+              ) : spaces && spaces.length > 0 ? (
                 <InviteSpaces
                   spaces={spaces}
                   choice={choice}

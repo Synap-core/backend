@@ -184,7 +184,7 @@ describe("Add people in a French console", () => {
       "Cette personne pourra ouvrir",
       "Ouvert à tout le pod",
       "Peut modifier",
-      "Restent fermés : Argent.",
+      "Reste fermé : Argent.",
       "Annuler",
     ])
       expect(said()).toContain(words);

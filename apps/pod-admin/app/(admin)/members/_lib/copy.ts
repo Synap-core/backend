@@ -22,7 +22,10 @@ export const en = {
   "add.email.placeholder": "colleague@example.com",
   "add.spaces": "This person can open",
   "add.spaces.open": "Open to the whole pod",
-  "add.spaces.closed": "These stay closed: {names}.",
+  "add.spaces.closed":
+    "{n, plural, one {This one stays closed: {names}.} other {These stay closed: {names}.}}",
+  "add.spaces.refused": "You can’t give access to {name}.",
+  "add.spaces.thisOne": "this space",
   "add.spaces.all": "Access to every space in this list.",
   "add.spaces.pick": "Pick at least one space.",
   "add.spaces.none":
@@ -145,7 +148,10 @@ export const fr: Catalog<typeof en> = {
   "add.email.placeholder": "collegue@example.com",
   "add.spaces": "Cette personne pourra ouvrir",
   "add.spaces.open": "Ouvert à tout le pod",
-  "add.spaces.closed": "Restent fermés : {names}.",
+  "add.spaces.closed":
+    "{n, plural, one {Reste fermé : {names}.} other {Restent fermés : {names}.}}",
+  "add.spaces.refused": "Vous ne pouvez pas donner accès à {name}.",
+  "add.spaces.thisOne": "cet espace",
   "add.spaces.all": "Accès à tous les espaces de cette liste.",
   "add.spaces.pick": "Choisissez au moins un espace.",
   "add.spaces.none":
