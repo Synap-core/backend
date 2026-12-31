@@ -79256,6 +79256,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				cursor?: string | undefined;
 				detail?: "full" | "lean" | "summary" | undefined;
 				excludeBookkeeping?: boolean | undefined;
+				excludeDraftSessions?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
 				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
