@@ -35,6 +35,7 @@
  *   // result.action = 'created' | 'updated'
  */
 
+import { writableEntityIds } from "../utils/channel-visibility.js";
 import { eq, and, inArray } from "drizzle-orm";
 import { entityExternalLinks, entities } from "../schema/index.js";
 import type { getDb } from "../client-pg.js";
@@ -347,6 +348,13 @@ export class EntityUpsertService {
     const adoptMatch = async (
       entity: NonNullable<Awaited<ReturnType<typeof strongMatch>>>
     ): Promise<EntityUpsertResult> => {
+      // Readable is not writable: a record this person may only read is
+      // answered as the match, with nothing written on it.
+      const writable = await writableEntityIds(this.db, input.userId, [
+        entity.id,
+      ]);
+      if (!writable.has(entity.id))
+        return { entity: entity as Entity, action: "matched", changed: false };
       // Register this external link so future re-imports are exact-matched (Step 1)
       await this.registerExternalLink(
         entity.id,

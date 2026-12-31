@@ -35,7 +35,11 @@ import {
   projectTracks,
   views,
 } from "@synap/database/schema";
-import { registerObjectRoomFloor } from "@synap/database/channel-visibility";
+import {
+  registerEntityWriteFloor,
+  registerObjectRoomFloor,
+} from "@synap/database/channel-visibility";
+import { entityWriteVisibleWhere } from "../access/entity-read-floor.js";
 // The access index (not its leaf modules): importing it runs the registry, so
 // the `documents` / `views` / `entities` rules exist whenever a floor runs.
 import {
@@ -117,6 +121,7 @@ export function goalReadableWhere(
   );
 }
 
+registerEntityWriteFloor(entityWriteVisibleWhere);
 registerObjectRoomFloor("document", (userId, objectId) =>
   documentReadableWhere(userId, objectId as AnyPgColumn)
 );

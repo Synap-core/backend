@@ -6,7 +6,10 @@
 import { and, inArray, not, type SQL } from "drizzle-orm";
 import { unlistableEntityIds, type RelationFilterFloor } from "@synap/database";
 import { entities } from "@synap/database/schema";
-import { accessScopeWhere } from "../utils/project-scope.js";
+import {
+  accessScopeWhere,
+  BELONGS_TO_PROJECT,
+} from "../utils/project-scope.js";
 import { entityReadFloorArgs } from "./entity-read-floor-args.js";
 
 // READ variant of the entity floor — the SAME resolver as `entityWriteVisibleWhere`
@@ -60,4 +63,20 @@ export function relationFilterFloor(userId: string): RelationFilterFloor {
       }),
       not(inArray(other.id, unlistableEntityIds()))
     ) as SQL;
+}
+
+// The entity WRITE floor — what a caller may TARGET for a mutation. It is the
+// floor above minus `visible_to`: sharing a record with a project grants READ,
+// never write, to anyone who reaches it only through that share (a guest, or a
+// project member). Narrowing the exposure branch to `belongs_to_project` also
+// drops the guest-anchor branch entirely (guests only ever hold `visible_to`),
+// and a project editor keeps writing the project's own filed entities.
+export function entityWriteVisibleWhere(userId: string) {
+  return accessScopeWhere({
+    workspaceIdColumn: entities.workspaceId,
+    entityIdColumn: entities.id,
+    ownerColumn: entities.userId,
+    userId,
+    exposureRelationTypes: [BELONGS_TO_PROJECT],
+  });
 }

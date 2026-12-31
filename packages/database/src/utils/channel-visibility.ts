@@ -178,6 +178,31 @@ const OBJECT_ROOM_TABLES = {
   track: projectTracks,
 } satisfies Record<ObjectRoomType, unknown>;
 
+let entityWriteFloor: ((userId: string) => SQL) | undefined;
+
+/** Register who may CHANGE a record (the api's entity write floor). */
+export function registerEntityWriteFloor(floor: (userId: string) => SQL): void {
+  entityWriteFloor = floor;
+}
+
+/**
+ * Which of `ids` `userId` may change. Reading is not changing: a matched record
+ * a person only reads is linked, never written on. No floor registered in this
+ * process → none (fail closed).
+ */
+export async function writableEntityIds(
+  database: Pick<typeof Db, "select">,
+  userId: string,
+  ids: readonly string[]
+): Promise<Set<string>> {
+  if (!entityWriteFloor || ids.length === 0) return new Set();
+  const rows = await database
+    .select({ id: entities.id })
+    .from(entities)
+    .where(and(inArray(entities.id, [...ids]), entityWriteFloor(userId)));
+  return new Set(rows.map((r) => r.id));
+}
+
 /**
  * Which of `ids` `userId` may read, by the registered floor of `type`: a
  * person's own rule for a reader below the API (an automation run). No floor

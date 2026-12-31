@@ -24,6 +24,7 @@
  * the write-shape invariants, not the permission decision.
  */
 
+import { writableEntityIds } from "./channel-visibility.js";
 import { and, eq } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import { entities } from "../schema/entities.js";
@@ -233,6 +234,12 @@ export async function materializeEntity(
           where: eq(entities.id, resolution.entity.id),
         });
         if (existing) {
+          // Readable is not writable: nothing is written on (and no project
+          // opened to) a record this person may only read.
+          const writable = (
+            await writableEntityIds(db, input.userId, [existing.id])
+          ).has(existing.id);
+          if (!writable) return { entity: existing, reused: true };
           // Enrich: register any signals this record carries that the matched
           // entity didn't already own (onConflictDoNothing — idempotent).
           await registerIdentitySignals(
