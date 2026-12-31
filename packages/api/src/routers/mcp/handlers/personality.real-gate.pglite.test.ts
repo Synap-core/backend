@@ -124,9 +124,9 @@ import { registerPersonalityExecutors } from "../../proposals/executors/personal
 import {
   applyPersonalityArchive,
   applyPersonalityUpsert,
-  PERSONALITY_CONTEXT_KINDS,
   resolveTurnPersonality,
 } from "../../../services/personalities/personalities.js";
+import { PERSONALITY_CONTEXT_KINDS } from "@synap/database/schema";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS = resolve(HERE, "../../../../../database/migrations");
