@@ -120,7 +120,6 @@ export function leanWithoutWords(
         "label",
         "url",
         "state",
-        "prState",
       ]),
       room: WITHHELD,
       gates: WITHHELD,
