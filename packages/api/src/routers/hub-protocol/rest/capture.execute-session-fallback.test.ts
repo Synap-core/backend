@@ -8,9 +8,9 @@
  * raw note landed outside the run and the rerun door (`replace`) could not
  * replace it.
  *
- * DB-free door test: the REAL route and the REAL `resolveVerifiedSessionId` /
- * `ownsFocusSession` run; only the focus-session row lookup underneath is
- * stubbed, so a body handle the caller does not own is really refused.
+ * DB-free door test: the REAL route and the REAL `requireOwnedSessionHandle`
+ * run; only the focus-session row lookup underneath is stubbed, so a body
+ * handle the caller does not own is really refused (403, nothing executed).
  *
  * NOT covered: the session middleware's own header verification (it sets
  * `c.get("sessionId")`, simulated here) and execute's own session handling.
@@ -39,6 +39,8 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: {
       select: () => ({
         from: () => ({
+          // The room read joins the session's channel; no row here has one.
+          innerJoin: () => ({ where: () => ({ limit: async () => [] }) }),
           where: (cond: { vals: unknown[] }) => ({
             limit: async () =>
               cond.vals.includes(OWNED_SESSION) && cond.vals.includes(USER_ID)
@@ -124,21 +126,25 @@ beforeEach(() => {
   executeMock.mockResolvedValue({ created: [] });
 });
 
-describe("POST /capture/execute — session handle: header wins, else an OWNED body handle", () => {
+describe("POST /capture/execute — session handle: an OWNED body handle, else the header's; any other body handle is refused", () => {
   it("a body sessionId the caller owns reaches execute", async () => {
     const res = await execute(buildApp(), { sessionId: OWNED_SESSION });
     expect(res.status).toBe(200);
     expect(forwardedSession()).toBe(OWNED_SESSION);
   });
 
-  it("a body sessionId the caller does NOT own is dropped, not trusted", async () => {
+  it("a body sessionId the caller does NOT own is refused, never dropped", async () => {
     const res = await execute(buildApp(), { sessionId: FOREIGN_SESSION });
-    expect(res.status).toBe(200);
-    expect(forwardedSession()).toBeUndefined();
+    expect(res.status).toBe(403);
+    expect(executeMock).not.toHaveBeenCalled();
   });
 
-  it("the verified header wins over a body handle", async () => {
+  it("the body's own session is the more exact of the two; the header is the session when the body names none", async () => {
     await execute(buildApp(HEADER_SESSION), { sessionId: OWNED_SESSION });
+    expect(forwardedSession()).toBe(OWNED_SESSION);
+    vi.clearAllMocks();
+    executeMock.mockResolvedValue({ created: [] });
+    await execute(buildApp(HEADER_SESSION));
     expect(forwardedSession()).toBe(HEADER_SESSION);
   });
 
