@@ -1172,7 +1172,12 @@
     }
   },
   "surfaces/make-a-board": {
-    "teachesTools": ["read_board", "place_on_board"],
+    "teachesTools": [
+      "read_board",
+      "place_on_board",
+      "get_whiteboard_state",
+      "place_on_whiteboard"
+    ],
     "skillGroup": "build",
     "alwaysOn": false,
     "summary": "Before you make or change a whiteboard: is a board right, one message, layouts, what draws, spacing, colour, and looking before handing over.",

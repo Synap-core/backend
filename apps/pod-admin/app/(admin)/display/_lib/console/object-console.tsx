@@ -6,8 +6,8 @@
  * phone-only Back link to its section; the item's mark and name as the page's
  * h1, ONE state badge, at most one primary and a ⋯ menu), the CANVAS (the thing itself, with a
  * switch between its views) and ONE inspector beside it (tabs by type; in
- * each tab the first section open, the others folded). From 1024 px (`LG_UP`,
- * the Review page's breakpoint) the inspector is docked beside the canvas,
+ * each tab the first section open, the others folded). From 1024 px (`LG_UP`)
+ * the inspector is docked beside the canvas,
  * sticky and scrolling on its own; below, it is a drawer opened from the
  * header (Esc and the ✕ close it, HeroUI's drawer keeps the focus inside
  * while it is open): an editing inspector over a narrow canvas, where the
@@ -59,9 +59,7 @@ import { FOCUS_OUTLINE } from "../focus";
 import { ResourceRowError } from "../../../components/resource-row";
 
 /**
- * From this window width the inspector is docked; below, a drawer. The
- * Review page docks its detail at the same width: one breakpoint for both
- * list-and-detail pages.
+ * From this window width the inspector is docked; below, a drawer.
  */
 export const INSPECTOR_DOCKED = LG_UP;
 

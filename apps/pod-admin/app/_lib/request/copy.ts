@@ -43,6 +43,7 @@ export const en = {
   "row.quickLook": "Quick look",
   "row.quickLookOne": "Quick look: {title}",
   "row.select": "Select {title}",
+  "row.cut": "Long: open it to read all of it",
   "row.oneAtATimeAccess": "Access requests are reviewed one at a time",
   "row.oneAtATimeAsk": "Questions are answered one at a time",
   "row.approveOne": "Approve {title}",
@@ -89,6 +90,12 @@ export const en = {
     "{verb, select, reject {Nothing is applied. The request closes as rejected, your reason goes in the conversation, the AI picks another route.} other {Nothing is shared. The request closes as refused, your reason goes in the conversation, the AI picks another route.}}",
   "refuse.proposalConsequence":
     "If you reject it, nothing is applied and {who} sees your reason.",
+  // Ask for a change: a rejection that says what should differ.
+  "change.ask": "Ask for a change…",
+  "change.label": "What should be different? The AI reads this.",
+  "change.consequence":
+    "Nothing is applied. This request closes, and the AI can ask again with your change.",
+  "change.send": "Send back",
   // ── The ask ────────────────────────────────────────────────────────────
   "ask.showCurrent": "Show the current question",
   "ask.movedOnBody": "It was answered, handed back, or the job ended.",
@@ -228,6 +235,7 @@ export const fr: Catalog<typeof en> = {
   "row.quickLook": "Aperçu",
   "row.quickLookOne": "Aperçu : {title}",
   "row.select": "Sélectionner {title}",
+  "row.cut": "Longue : ouvrez-la pour tout lire",
   "row.oneAtATimeAccess": "Les demandes d’accès se décident une par une",
   "row.oneAtATimeAsk": "Les questions se répondent une par une",
   "row.approveOne": "Approuver {title}",
@@ -270,6 +278,11 @@ export const fr: Catalog<typeof en> = {
     "{verb, select, reject {Rien n’est appliqué. La demande est close comme rejetée, votre raison va dans la conversation, l’IA prend une autre voie.} other {Rien n’est partagé. La demande est close comme refusée, votre raison va dans la conversation, l’IA prend une autre voie.}}",
   "refuse.proposalConsequence":
     "Si vous la rejetez, rien n’est appliqué et {who} voit votre raison.",
+  "change.ask": "Demander un changement…",
+  "change.label": "Qu’est-ce qui doit être différent ? L’IA le lit.",
+  "change.consequence":
+    "Rien n’est appliqué. Cette demande est close, et l’IA peut redemander avec votre changement.",
+  "change.send": "Renvoyer",
   "ask.showCurrent": "Voir la question actuelle",
   "ask.movedOnBody":
     "Elle a reçu une réponse, a été rendue, ou le travail s’est terminé.",

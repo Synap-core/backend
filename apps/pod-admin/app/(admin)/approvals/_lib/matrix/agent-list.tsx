@@ -5,8 +5,8 @@
  * writes land (the choice in force and the pod's own sentence). The row opens
  * the agent's page, where the ONE control for it lives
  * (`agentUsers.setPosture`); "Why, per space" opens the grid narrowed to that
- * agent. Above them, the pod default those rows follow, with
- * its door to Settings. The full grid follows it.
+ * agent. Above the grid, the pod default those rows follow, with
+ * its door to Settings. The list follows the grid.
  */
 
 import { Button } from "@heroui/react";

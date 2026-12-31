@@ -11,12 +11,13 @@
 import { addToast, Button } from "@heroui/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { agentHref, settingsHref } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import { AccessPanel } from "../../../_lib/access/access-panel";
-import { podRoleName } from "../../../_lib/access/roles";
+import { podRoleName, type PodRole } from "../../../_lib/access/roles";
 import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
 import { AgentMark } from "../../../_lib/object/provenance-chips";
 import { personError } from "../../../_lib/person-error";
@@ -25,10 +26,15 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../components/resource-row";
+import { agentListName } from "../../agents/_lib/agent-roster";
+import { en as agentsEn, fr as agentsFr } from "../../agents/_lib/copy";
 import { en, fr } from "./copy";
-import type { PodRole } from "./use-pod-roles";
 
 const CATALOGS = { en, fr };
+const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
+
+/** AIs listed before "Show all N". */
+const AI_CAP = 5;
 
 export function PersonMayDo({
   userId,
@@ -62,7 +68,7 @@ export function PersonMayDo({
         ) : undefined
       }
     >
-      <TheirAi userId={userId} />
+      <TheirAi userId={userId} name={name} isSelf={isSelf} />
     </AccessPanel>
   );
 }
@@ -96,10 +102,12 @@ function PodRoleLead({
         color: "default",
       });
     },
-    onError: (err) => {
+    onError: (err, vars) => {
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
-        title: t("owner.failed"),
+        title: vars.admin
+          ? t("admin.makeFailed", { name })
+          : t("admin.removeFailed", { name }),
         description: personError(err),
         color: "danger",
       });
@@ -146,8 +154,18 @@ function PodRoleLead({
 }
 
 /** The person's AI, each a door: it acts within what they can do. */
-function TheirAi({ userId }: { userId: string }) {
+function TheirAi({
+  userId,
+  name,
+  isSelf,
+}: {
+  userId: string;
+  name: string;
+  isSelf: boolean;
+}) {
   const t = useT(CATALOGS);
+  const ta = useT(AGENTS_CATALOGS);
+  const [all, setAll] = useState(false);
   const router = useRouter();
   const agents = trpc.agentUsers.list.useQuery(
     { includeComputers: false },
@@ -174,8 +192,11 @@ function TheirAi({ userId }: { userId: string }) {
         </p>
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
-          {theirs.map((a) => {
-            const label = a.name ?? a.email ?? "";
+          {(all ? theirs : theirs.slice(0, AI_CAP)).map((a) => {
+            const label = agentListName(a, isSelf ? userId : null, () => name, {
+              synapAi: ta("synapAi.name"),
+              synapAiOf: (owner) => ta("synapAi.of", { owner }),
+            });
             return (
               <ResourceRow
                 key={a.id}
@@ -193,6 +214,17 @@ function TheirAi({ userId }: { userId: string }) {
           })}
         </div>
       )}
+      {theirs.length > AI_CAP ? (
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          className="self-start"
+          onPress={() => setAll((v) => !v)}
+        >
+          {all ? t("list.showFewer") : t("list.showAll", { n: theirs.length })}
+        </Button>
+      ) : null}
     </section>
   );
 }

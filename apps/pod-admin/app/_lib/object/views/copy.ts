@@ -288,21 +288,64 @@ export const en = {
   "proposed.showAll": "Show all {n}",
   "sweep.apart": "Needs your input",
   "sweep.apartHint":
-    "Not part of Approve all: each asks you to choose, or to see what it changes, before it can apply. Open it to answer.",
+    "Not part of Approve all: each needs a choice or a look from you, or gives access. Open it to decide.",
   "sweep.hold.not_a_proposal": "Not a request",
   "sweep.hold.cluster": "Stands for several requests",
   "sweep.hold.undecidable": "You can’t decide this one",
   "sweep.hold.needs_input": "Asks you to choose",
   "sweep.hold.unnamed": "Open it to see what it changes",
   "sweep.hold.not_loaded": "Not loaded yet",
+  "sweep.hold.access": "Gives access: decided one at a time",
+  "sweep.hold.expired": "Its time ran out",
   "sweep.hold.high_risk": "Removes something or changes access",
   "sweep.hold.irreversible": "Can’t be undone",
+  "sweep.all": "Approve all {n}",
   "sweep.failed": "Not approved",
+  // The one confirm before "Approve all" (`sweep-confirm.tsx`).
+  "sweep.confirm.title":
+    "{n, plural, one {Approve # request?} other {Approve # requests at once?}}",
+  "sweep.confirm.titleFrom": "Approve {n} from “{name}”?",
+  "sweep.confirm.go": "Approve {n}",
+  "sweep.confirm.cancel": "Cancel",
+  "sweep.confirm.nothing": "Nothing here can be approved in one press.",
+  "sweep.confirm.yesTo": "What your yes does",
+  "sweep.confirm.forever": "Can’t be undone:",
+  "sweep.confirm.long": "Long, and not all shown here. Read them first:",
+  "sweep.confirm.highRisk":
+    "{n, plural, one {# of them removes something or changes a rule.} other {# of them remove something or change a rule.}}",
+  "sweep.confirm.release":
+    "{n, plural, one {# release: your yes is recorded, nothing is published.} other {# releases: your yes is recorded, nothing is published.}}",
+  "sweep.confirm.stays":
+    "{n, plural, one {# thing stays for you} other {# things stay for you}}",
+  "sweep.confirm.nothingStays": "Nothing is left out.",
+  "sweep.confirm.questions":
+    "{n, plural, one {# question stops a job} other {# questions stop a job}}",
+  "sweep.confirm.canWait":
+    "{n, plural, one {# question can wait} other {# questions can wait}}",
+  "sweep.confirm.canWaitWhy": "Those jobs went on without an answer.",
+  "sweep.confirm.onlyYou": "Only you can answer.",
+  "sweep.confirm.news":
+    "{n, plural, one {# other thing} other {# other things}}",
+  "sweep.confirm.newsWhy": "Not a request: open it to see what it needs.",
+  "sweep.confirm.unread":
+    "{n, plural, one {# request could not be read} other {# requests could not be read}}",
+  "sweep.confirm.unreadWhy": "Try again once the list has loaded.",
+  "sweep.confirm.each":
+    "Each one is applied on its own. One that changed since you read it stays here.",
+  // Why each request left out stays: a full sentence, beside its title.
+  "sweep.stay.access": "It gives access, so you decide it alone.",
+  "sweep.stay.needs_input": "It needs a choice from you first.",
+  "sweep.stay.unnamed": "Its title does not say what it changes. Open it.",
+  "sweep.stay.undecidable": "You can’t decide this one.",
+  "sweep.stay.expired": "Its time ran out.",
+  "sweep.stay.not_loaded": "It could not be read. Try again.",
+  "sweep.stay.not_a_proposal": "It is not a request.",
+  "sweep.stay.cluster": "It stands for several requests. Open it.",
   "sweep.gone":
     "{n, plural, one {# of this set no longer waits for you} other {# of this set no longer wait for you}}",
   "set.title": "Requests to decide",
   "set.description":
-    "An AI gathered these for you. Approve all takes only ordinary changes that can be undone; each of the others is decided on its own page.",
+    "An AI gathered these for you. Approve all takes every change you may decide; what needs a choice or gives access is decided on its own page.",
   "set.heading": "This set",
   "set.ignored":
     "{n, plural, one {# part of the link was not a request and was left out} other {# parts of the link were not requests and were left out}}",
@@ -352,6 +395,43 @@ export const en = {
   "act.room":
     "It needs your answer to finish filing what you captured. Its question is in the conversation.",
   "act.room.open": "Open the conversation",
+  "agent.loading": "Loading agent…",
+  "agent.notVisible":
+    "It works in spaces you are not in, so only its scorecard and governance show here.",
+  "agent.ids.agent": "Agent id",
+  "agent.ids.owner": "Owner id",
+  "agent.paused.note": "Takes no new work until you resume it.",
+  "agent.this": "this agent",
+  "agent.thisPerson": "this person",
+  "agent.disconnect.done": "Agent disconnected",
+  "agent.disconnect.revoked":
+    "{n, plural, one {# key revoked.} other {# keys revoked.}}",
+  "agent.disconnect.failed": "Couldn’t disconnect the agent",
+  "agent.disconnect.title": "Disconnect {agent}?",
+  "agent.disconnect.body":
+    "Revokes every key it holds ({live} live). It stops reaching the pod immediately.",
+  "agent.disconnect.bodyWaiting":
+    "Revokes every key it holds ({live} live, {waiting} waiting). It stops reaching the pod immediately.",
+  "agent.disconnect.viaAccount":
+    "It reaches the pod through your Synap account: its key is cut here, and the AI client stops reaching this pod. The agent stays listed with its history and governance. Connecting the client to your Synap account again gives it a fresh key.",
+  "agent.disconnect.reconnect":
+    "The agent stays listed with its history and governance. Running {command} on its computer again connects it with a fresh key.",
+  "agent.remove.done":
+    "{n, plural, one {Agent removed} other {Agents removed}}",
+  "agent.remove.doneDetail":
+    "Removed {agents, plural, one {# agent} other {# agents}} and revoked {keys, plural, one {# key} other {# keys}}.",
+  "agent.remove.failed": "Couldn’t remove the agent",
+  "agent.remove.title": "Remove {agent}?",
+  "agent.remove.titleAll": "Remove every agent {creator} created?",
+  "agent.remove.body":
+    "This removes agents by who created them, not one at a time: every agent {creator} created goes, its keys are revoked and its space memberships dropped. It cannot be undone.",
+  "agent.remove.one":
+    "That is: {names}. Agents in spaces you cannot see are removed too, and so are the computers {creator} connected (listed under Computers).",
+  "agent.remove.including":
+    "Including: {names}. Agents in spaces you cannot see are removed too, and so are the computers {creator} connected (listed under Computers).",
+  "agent.remove.keeps":
+    "Data these agents already wrote stays on the pod — this removes the identities, not their work.",
+  "agent.remove.confirmAll": "Remove all",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -643,21 +723,64 @@ export const fr: Catalog<typeof en> = {
   "proposed.showAll": "Tout afficher ({n})",
   "sweep.apart": "Attend votre réponse",
   "sweep.apartHint":
-    "Hors de « Tout approuver » : chacune vous demande de choisir, ou de voir ce qu’elle change, avant de s’appliquer. Ouvrez-la pour répondre.",
+    "Hors de « Tout approuver » : chacune attend un choix ou un regard de votre part, ou donne un accès. Ouvrez-la pour décider.",
   "sweep.hold.not_a_proposal": "Ce n’est pas une demande",
   "sweep.hold.cluster": "Regroupe plusieurs demandes",
   "sweep.hold.undecidable": "Vous ne pouvez pas décider de celle-ci",
   "sweep.hold.needs_input": "Vous demande de choisir",
   "sweep.hold.unnamed": "Ouvrez-la pour voir ce qu’elle change",
   "sweep.hold.not_loaded": "Pas encore chargée",
+  "sweep.hold.access": "Donne un accès : à décider une par une",
+  "sweep.hold.expired": "Son délai est passé",
   "sweep.hold.high_risk": "Retire quelque chose ou change un accès",
   "sweep.hold.irreversible": "Irréversible",
+  "sweep.all": "Tout approuver ({n})",
   "sweep.failed": "Non approuvées",
+  "sweep.confirm.title":
+    "{n, plural, one {Approuver # demande ?} other {Approuver # demandes d’un coup ?}}",
+  "sweep.confirm.titleFrom": "En approuver {n} dans « {name} » ?",
+  "sweep.confirm.go": "Approuver {n}",
+  "sweep.confirm.cancel": "Annuler",
+  "sweep.confirm.nothing": "Rien ici ne peut être approuvé d’un seul geste.",
+  "sweep.confirm.yesTo": "Ce que fait votre accord",
+  "sweep.confirm.forever": "Irréversible :",
+  "sweep.confirm.long":
+    "Longues, et pas entièrement affichées ici. À lire d’abord :",
+  "sweep.confirm.highRisk":
+    "{n, plural, one {# d’entre elles supprime quelque chose ou change une règle.} other {# d’entre elles suppriment quelque chose ou changent une règle.}}",
+  "sweep.confirm.release":
+    "{n, plural, one {# mise en production : votre accord est enregistré, rien n’est publié.} other {# mises en production : votre accord est enregistré, rien n’est publié.}}",
+  "sweep.confirm.stays":
+    "{n, plural, one {# élément reste pour vous} other {# éléments restent pour vous}}",
+  "sweep.confirm.nothingStays": "Rien n’est laissé de côté.",
+  "sweep.confirm.questions":
+    "{n, plural, one {# question arrête un travail} other {# questions arrêtent un travail}}",
+  "sweep.confirm.canWait":
+    "{n, plural, one {# question peut attendre} other {# questions peuvent attendre}}",
+  "sweep.confirm.canWaitWhy": "Ces travaux ont continué sans réponse.",
+  "sweep.confirm.onlyYou": "Votre réponse est nécessaire.",
+  "sweep.confirm.news":
+    "{n, plural, one {# autre élément} other {# autres éléments}}",
+  "sweep.confirm.newsWhy":
+    "Ce n’est pas une demande : ouvrez-le pour voir ce qu’il attend.",
+  "sweep.confirm.unread":
+    "{n, plural, one {# demande n’a pas pu être lue} other {# demandes n’ont pas pu être lues}}",
+  "sweep.confirm.unreadWhy": "Réessayez une fois la liste chargée.",
+  "sweep.confirm.each":
+    "Chacune est appliquée séparément. Une demande modifiée depuis votre lecture reste ici.",
+  "sweep.stay.access": "Elle donne un accès : à décider seule.",
+  "sweep.stay.needs_input": "Elle attend d’abord un choix de votre part.",
+  "sweep.stay.unnamed": "Son titre ne dit pas ce qu’elle change. Ouvrez-la.",
+  "sweep.stay.undecidable": "Vous ne pouvez pas décider de celle-ci.",
+  "sweep.stay.expired": "Son délai est passé.",
+  "sweep.stay.not_loaded": "Elle n’a pas pu être lue. Réessayez.",
+  "sweep.stay.not_a_proposal": "Ce n’est pas une demande.",
+  "sweep.stay.cluster": "Elle regroupe plusieurs demandes. Ouvrez-la.",
   "sweep.gone":
     "{n, plural, one {# demande de cet ensemble ne vous attend plus} other {# demandes de cet ensemble ne vous attendent plus}}",
   "set.title": "Demandes à décider",
   "set.description":
-    "Une IA les a réunies pour vous. « Tout approuver » ne prend que les changements ordinaires qui peuvent être annulés ; chacune des autres se décide sur sa propre page.",
+    "Une IA les a réunies pour vous. « Tout approuver » prend chaque changement que vous pouvez décider ; ce qui demande un choix ou donne un accès se décide sur sa propre page.",
   "set.heading": "Cet ensemble",
   "set.ignored":
     "{n, plural, one {# élément du lien n’était pas une demande et a été écarté} other {# éléments du lien n’étaient pas des demandes et ont été écartés}}",
@@ -708,6 +831,43 @@ export const fr: Catalog<typeof en> = {
   "act.room":
     "Elle a besoin de votre réponse pour finir de classer ce que vous avez capturé. Sa question est dans la conversation.",
   "act.room.open": "Ouvrir la conversation",
+  "agent.loading": "Chargement de l’agent…",
+  "agent.notVisible":
+    "Il travaille dans des espaces où vous n’êtes pas : seuls son bilan et sa gouvernance apparaissent ici.",
+  "agent.ids.agent": "Identifiant de l’agent",
+  "agent.ids.owner": "Identifiant du propriétaire",
+  "agent.paused.note":
+    "Ne prend aucun nouveau travail tant que vous ne l’avez pas repris.",
+  "agent.this": "cet agent",
+  "agent.thisPerson": "cette personne",
+  "agent.disconnect.done": "Agent déconnecté",
+  "agent.disconnect.revoked":
+    "{n, plural, one {# clé révoquée.} other {# clés révoquées.}}",
+  "agent.disconnect.failed": "Impossible de déconnecter l’agent",
+  "agent.disconnect.title": "Déconnecter {agent} ?",
+  "agent.disconnect.body":
+    "Révoque toutes ses clés (actives : {live}). Il n’atteint plus le pod dès maintenant.",
+  "agent.disconnect.bodyWaiting":
+    "Révoque toutes ses clés (actives : {live}, en attente : {waiting}). Il n’atteint plus le pod dès maintenant.",
+  "agent.disconnect.viaAccount":
+    "Il atteint le pod par votre compte Synap : sa clé est coupée ici et le client d’IA n’atteint plus ce pod. L’agent reste dans la liste avec son historique et sa gouvernance. Reconnecter le client à votre compte Synap lui donne une nouvelle clé.",
+  "agent.disconnect.reconnect":
+    "L’agent reste dans la liste avec son historique et sa gouvernance. Relancer {command} sur son ordinateur le reconnecte avec une nouvelle clé.",
+  "agent.remove.done": "{n, plural, one {Agent retiré} other {Agents retirés}}",
+  "agent.remove.doneDetail":
+    "{agents, plural, one {# agent retiré} other {# agents retirés}} et {keys, plural, one {# clé révoquée} other {# clés révoquées}}.",
+  "agent.remove.failed": "Impossible de retirer l’agent",
+  "agent.remove.title": "Retirer {agent} ?",
+  "agent.remove.titleAll": "Retirer tous les agents créés par {creator} ?",
+  "agent.remove.body":
+    "Les agents sont retirés selon la personne qui les a créés, pas un par un : tous les agents créés par {creator} sont retirés, leurs clés révoquées et leurs accès aux espaces supprimés. C’est irréversible.",
+  "agent.remove.one":
+    "Il s’agit de : {names}. Les agents des espaces que vous ne voyez pas sont aussi retirés, de même que les ordinateurs connectés par {creator} (listés sous Ordinateurs).",
+  "agent.remove.including":
+    "Dont : {names}. Les agents des espaces que vous ne voyez pas sont aussi retirés, de même que les ordinateurs connectés par {creator} (listés sous Ordinateurs).",
+  "agent.remove.keeps":
+    "Les données déjà écrites par ces agents restent sur le pod : seules les identités sont retirées, pas leur travail.",
+  "agent.remove.confirmAll": "Tout retirer",
 };
 
 /** The object views' translator, in the ambient catalog locale. */

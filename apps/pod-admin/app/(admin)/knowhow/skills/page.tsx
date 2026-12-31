@@ -314,7 +314,17 @@ function SkillsInner() {
 
           {body()}
 
-          <ReachGapLine unread={overview.data?.unreadAgents} />
+          <ReachGapLine
+            unread={overview.data?.unreadAgents}
+            capped={
+              overview.data?.capped
+                ? {
+                    read: overview.data.agents.length,
+                    total: overview.data.agentsTotal,
+                  }
+                : null
+            }
+          />
         </>
       )}
     </PageShell>

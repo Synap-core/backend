@@ -17,6 +17,7 @@ import {
   projects,
   entities,
   workspaces,
+  liveRelationWhere,
   relations,
   documents,
   documentVersions,
@@ -572,7 +573,8 @@ export function registerProjectsRoutes(app: HubHono): void {
           .where(
             and(
               eq(relations.type, BELONGS_TO_PROJECT),
-              eq(relations.targetEntityId, id)
+              eq(relations.targetEntityId, id),
+              liveRelationWhere()
             )
           );
         const memberEntityIds = Array.from(
@@ -610,7 +612,8 @@ export function registerProjectsRoutes(app: HubHono): void {
                     relations.sourceEntityId,
                     podWide.map((e) => e.id)
                   ),
-                  ne(relations.targetEntityId, id)
+                  ne(relations.targetEntityId, id),
+                  liveRelationWhere()
                 )
               );
             const sharedIds = new Set(sharedRows.map((r) => r.sourceEntityId));

@@ -132,32 +132,7 @@ import {
   resolveEventProjectIds,
   resolveEventSampleProjectIds,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : c.name === "is_active"
-          ? " default true"
-          : // Literal defaults (e.g. `entities.version` = 1): without them a
-            // seeded row is NULL where a real one never is, and an output
-            // schema (EntitySchema.version: number) rejects the listing.
-            typeof c.default === "number" || typeof c.default === "boolean"
-            ? ` default ${c.default}`
-            : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const A = randomUUID();
 const W = randomUUID();
@@ -217,7 +192,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   await q(`insert into users (id, email) values ($1, $2)`, [
     A,

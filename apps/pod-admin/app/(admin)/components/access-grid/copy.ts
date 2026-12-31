@@ -54,7 +54,6 @@ export const en = {
   "grid.differs.customised": "customised",
   "grid.differs.narrowed": "narrowed",
   "grid.cell.differs": "{cell}, {state} from its role",
-  "grid.hosted": "on {computer}",
   "grid.capped": "Capped by {name}",
 
   // States.
@@ -66,7 +65,6 @@ export const en = {
 
   // The Why drawer (a cell).
   "why.inSpace": "{area}, in {space}",
-  "why.level": "Level",
   "why.where": "Where",
   "why.from": "From",
   "why.heldBy": "Held by",
@@ -126,7 +124,6 @@ export const fr: Catalog<typeof en> = {
   "grid.differs.customised": "personnalisé",
   "grid.differs.narrowed": "restreint",
   "grid.cell.differs": "{cell}, {state} par rapport à son rôle",
-  "grid.hosted": "sur {computer}",
   "grid.capped": "Limité par {name}",
 
   "state.loading": "Lecture de qui peut faire quoi",
@@ -136,7 +133,6 @@ export const fr: Catalog<typeof en> = {
   "state.clear": "Afficher tout le monde",
 
   "why.inSpace": "{area}, dans {space}",
-  "why.level": "Niveau",
   "why.where": "Où",
   "why.from": "Via",
   "why.heldBy": "Retenu par",

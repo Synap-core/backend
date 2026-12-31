@@ -6763,7 +6763,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "File EXISTING records into a project (entity --belongs_to_project--> project), so the project's members see them. Use this — not link_entities (refused for this edge) and not a projectId property (it files nothing). You must be able to write every record; one refused record refuses the batch. A proposal for an agent, one for the whole batch — `proposed` is success, surface reviewUrl — EXCEPT your own records from the last 24 hours, untouched by a person, filed into a project the person named (your project focus, or the project of the session you name in `sessionId`): those are filed directly, with a receipt and Undo, unless the person switched that off in Approvals. remove:true un-files them instead.",
+        "File EXISTING records into a project (entity --belongs_to_project--> project), so the project's members see them. Use this — not link_entities (refused for this edge) and not a projectId property (it files nothing). You must be able to write every record; one refused record refuses the batch. A proposal for an agent, one for the whole batch — `proposed` is success, surface reviewUrl — EXCEPT your own records from the last 24 hours, untouched by a person, filed into a project the person named (your project focus, or the project of the session you name in `sessionId`): those are filed directly, with a receipt and Undo, unless the person switched that off in Settings › How your AIs act. remove:true un-files them instead.",
       input: z.object({
         projectId: z
           .string()
@@ -7093,6 +7093,12 @@ export function toolDefinitions() {
                 .enum(["open", "active", "paused", "done", "lost"])
                 .optional(),
               label: z.string().optional().describe("The words people read."),
+              quietAfterDays: z
+                .number()
+                .optional()
+                .describe(
+                  "Days with no contact before a thing here is quiet (as in synap_declare_lifecycle)."
+                ),
             })
           )
           .describe(
@@ -7159,6 +7165,12 @@ export function toolDefinitions() {
                 .optional()
                 .describe(
                   "Days in this option before a thing is stuck (open, active or paused options only)."
+                ),
+              quietAfterDays: z
+                .number()
+                .optional()
+                .describe(
+                  "Days with no meeting, dated conversation or sent message before a thing here is quiet; edits do not count."
                 ),
             })
           )
@@ -7397,6 +7409,7 @@ export function toolDefinitions() {
       // room floor; it returns ids only. Same as Hub POST
       // /whiteboards/:viewId/placements (GATED_ELSEWHERE in the tripwire).
       access: fence.WRITE,
+      teaches: ["place_on_whiteboard"],
       annotations: {
         title: "Place on a whiteboard",
         readOnlyHint: false,

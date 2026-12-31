@@ -13,7 +13,8 @@ export const en = {
   "owner.line": "Owns this pod",
   "owner.read.failed": "Couldn’t read who owns this pod.",
   "owner.change": "Change the owner",
-  "owner.failed": "That didn’t work",
+  "owner.pending.linkFailed": "Couldn’t make a new link",
+  "owner.pending.revokeFailed": "Couldn’t cancel the change of owner",
   "owner.dialog.title": "Change the owner",
   "owner.dialog.lead": "They will own this pod. You will stay as an admin.",
   "owner.dialog.how":
@@ -46,7 +47,9 @@ export const fr: Catalog<typeof en> = {
   "owner.line": "Possède ce pod",
   "owner.read.failed": "Impossible de lire à qui appartient ce pod.",
   "owner.change": "Changer de propriétaire",
-  "owner.failed": "Cela n’a pas fonctionné",
+  "owner.pending.linkFailed": "Impossible de créer un nouveau lien",
+  "owner.pending.revokeFailed":
+    "Impossible d’annuler le changement de propriétaire",
   "owner.dialog.title": "Changer de propriétaire",
   "owner.dialog.lead":
     "Cette personne deviendra propriétaire de ce pod. Vous resterez administrateur.",

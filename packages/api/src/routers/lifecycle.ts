@@ -117,6 +117,8 @@ const lifecycleOptionWire = z.object({
    * `LifecycleOption` — surfaces assign one to the other.
    */
   stuckAfterDays: z.number().optional(),
+  /** Days with no exchange before a thing here is quiet; absent = no rule. */
+  quietAfterDays: z.number().optional(),
   /** The date property the option is bound to (late / approaching); absent = none. */
   dateBinding: z.string().optional(),
   /** The wait the step declares (`LifecycleOptionWaits`); absent = none. */

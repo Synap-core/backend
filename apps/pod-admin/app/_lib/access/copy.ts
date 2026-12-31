@@ -67,12 +67,10 @@ export const en = {
   "access.panel.nothing.title": "Can’t touch anything yet",
   "access.panel.whoMay": "Only its owner or a pod admin can change this.",
   "access.panel.loadFailed": "Couldn’t read what it can do.",
-  "access.panel.retry": "Try again",
   "access.panel.loading": "Reading what it can do",
   "access.panel.showAll": "Show all {n}",
   "access.panel.app.changeOnPage": "An app’s access is changed on its page.",
   "access.panel.app.open": "Open {app}",
-  "access.panel.lines": "Where it comes from",
 
   // A device: the limit on the agents it hosts.
   "access.device.ceiling.title": "Agents here can have at most this",
@@ -220,13 +218,11 @@ export const fr: Catalog<typeof en> = {
   "access.panel.whoMay":
     "Seul son propriétaire ou un administrateur du pod peut modifier cela.",
   "access.panel.loadFailed": "Impossible de lire ce qu’il peut faire.",
-  "access.panel.retry": "Réessayer",
   "access.panel.loading": "Lecture de ce qu’il peut faire",
   "access.panel.showAll": "Tout afficher ({n})",
   "access.panel.app.changeOnPage":
     "L’accès d’une application se modifie sur sa page.",
   "access.panel.app.open": "Ouvrir {app}",
-  "access.panel.lines": "D’où cela vient",
 
   "access.device.ceiling.title": "Les agents ici ont au plus cet accès",
   "access.device.ceiling.body":

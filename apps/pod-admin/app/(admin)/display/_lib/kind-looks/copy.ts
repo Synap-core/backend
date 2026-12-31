@@ -1,5 +1,5 @@
 /**
- * A kind's look (its Default view and Building blocks › In use): its words, as catalogs (`@synap-core/types/i18n`).
+ * A kind's look (Building blocks › In use and "Use it for…"): its words, as catalogs (`@synap-core/types/i18n`).
  * English is the source and the type. DRAFT French ("vous"), awaiting the
  * founder's review.
  */
@@ -24,8 +24,6 @@ export const en = {
   "builtIn.card": "Synap default",
   "builtIn.page": "Synap default",
   "action.more": "More for {name}",
-  "action.resetCard": "Reset card to default",
-  "action.resetDetail": "Reset detail to default",
   "action.openRequest": "Open request",
   "state.sentForReview": "Sent for review",
   "state.custom": "Custom",
@@ -134,8 +132,6 @@ export const fr: Catalog<typeof en> = {
   "builtIn.card": "Par défaut de Synap",
   "builtIn.page": "Par défaut de Synap",
   "action.more": "Plus pour {name}",
-  "action.resetCard": "Remettre la carte par défaut",
-  "action.resetDetail": "Remettre le détail par défaut",
   "action.openRequest": "Ouvrir la demande",
   "state.sentForReview": "Envoyé en relecture",
   "state.custom": "Personnalisée",

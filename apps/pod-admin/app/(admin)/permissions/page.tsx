@@ -7,7 +7,7 @@
  * grid (Who can do what, `/access`) is one click down in the header.
  *
  *   banner      the viewer's own Synap AI has no access yet: Connect with
- *               Standard (`synap-ai-banner.tsx`)
+ *               Normal (`synap-ai-banner.tsx`)
  *   agents      a card per role an agent can be given (built-in, then
  *               custom): its name, one line of what it allows, its holders
  *               where today's data proves them (an agent whose limits equal
@@ -47,7 +47,10 @@ import {
 } from "../../_lib/access/roles";
 import { VerdictMark } from "../components/verdict-mark";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
-import { ResourceRowError } from "../components/resource-row";
+import {
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../components/resource-row";
 import { PERMISSIONS_CATALOGS } from "./_lib/copy";
 import { ROLE_GRID, RoleCard } from "./_lib/role-card";
 import { SynapAiBanner } from "./_lib/synap-ai-banner";
@@ -223,7 +226,9 @@ function PermissionsInner() {
               );
             })}
           </div>
-        ) : null}
+        ) : (
+          <ResourceRowSkeleton count={2} />
+        )}
       </Section>
 
       <Section

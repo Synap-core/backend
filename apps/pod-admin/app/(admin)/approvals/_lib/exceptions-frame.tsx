@@ -11,7 +11,6 @@
 
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { APPROVALS_TITLE } from "@synap-core/types/governance-rules";
 import { navHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { PageHeader } from "../../components/page-header";
@@ -23,12 +22,16 @@ const CATALOGS = { en, fr };
 export type ExceptionsTab = "approvals" | "limits" | "calibration";
 
 /** The tabs, in order: the list, then its two tuning pages. */
-export function exceptionsTabs(words: { limits: string; calibration: string }) {
+export function exceptionsTabs(words: {
+  list: string;
+  limits: string;
+  calibration: string;
+}) {
   return [
     {
       key: "approvals" as const,
       href: navHref("approvals"),
-      label: APPROVALS_TITLE,
+      label: words.list,
     },
     {
       key: "limits" as const,
@@ -61,6 +64,7 @@ export function ExceptionsHeader({
       >
         <ul className="flex min-w-0 gap-4 overflow-x-auto">
           {exceptionsTabs({
+            list: t("view.list"),
             limits: t("tabs.limits"),
             calibration: t("tabs.calibration"),
           }).map((x) => (

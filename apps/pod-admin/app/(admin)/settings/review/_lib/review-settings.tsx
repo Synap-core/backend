@@ -5,8 +5,6 @@
  * own. What the pod sets for everyone is on Purpose and defaults, which an
  * admin gets a door to (an older app's "pod defaults" link lands here).
  *
- *   Group by           Package (default) · Work · Agent · Time
- *   Layout per package for each package that has a second layout
  *   Hand-offs          (admin console only) the agents the person always
  *                      lets take hand-offs:
  *                      one `governance_rules` row each, created and revoked
@@ -17,9 +15,6 @@
  *                      person-only door `preferences.setAgentCodePush`, so a
  *                      member's too)
  *   Your approvals     what they answered always or never (`request-rules.tsx`)
- *
- * The first two read and write `uiPreferences.review` through
- * `useReviewPreferences` — the one door all three surfaces share.
  */
 
 import { useEffect, useState } from "react";
@@ -27,29 +22,17 @@ import { SlidersHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Switch, addToast } from "@heroui/react";
 import { TRPCClientError } from "@trpc/client";
-import {
-  REVIEW_GROUP_BYS,
-  REVIEW_PACKAGES,
-  REVIEW_PACKAGE_LAYOUTS,
-} from "@synap-core/types/proposals/review-package";
-import {
-  resolveObjectNoun,
-  resolveReviewGroupByLabel,
-  resolveReviewLayoutLabel,
-  resolveReviewPackageLabel,
-} from "@synap-core/types/vocabulary";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { PageHeader, PageShell } from "../../../components/page-header";
 import { SectionCard } from "../../../components/section-card";
-import { SegmentedChoice } from "../../../components/segmented-choice";
 import {
   ResourceRow,
   ResourceRowEmpty,
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../../components/resource-row";
-import { useReviewPreferences } from "../../../review/_lib/review-preferences";
 import {
   handOffRuleFor,
   isHandOffRule,
@@ -66,21 +49,10 @@ import { useConsoleRole } from "../../../components/side-nav-role";
 const CATALOGS = { en, fr };
 const SHELL = { en: shellEn, fr: shellFr };
 
-/** What each grouping does — one line under the control. */
-const GROUP_BY_HINT = {
-  package: "groupBy.hint.package",
-  work: "groupBy.hint.work",
-  agent: "groupBy.hint.agent",
-  time: "groupBy.hint.time",
-  project: "groupBy.hint.project",
-} as const;
-
 export function ReviewSettings() {
   const t = useT(CATALOGS);
   const shell = useT(SHELL);
   const router = useRouter();
-  const prefs = useReviewPreferences();
-  const utils = trpc.useUtils();
   // Hand-off rules are a power-user choice: only whoever is shown the admin
   // console sets them (founder, 15 Dec 2026, managed pods U5).
   const isAdmin = useConsoleRole() === "admin";
@@ -91,60 +63,6 @@ export function ReviewSettings() {
         description={t("description")}
       />
       <div className="flex flex-col gap-4">
-        <SectionCard
-          title={t("groupBy.title")}
-          hint={t(GROUP_BY_HINT[prefs.groupBy])}
-        >
-          {prefs.isLoading ? (
-            <ResourceRowSkeleton count={1} />
-          ) : prefs.isError ? (
-            <ResourceRowError
-              message={t("groupBy.unread")}
-              onRetry={() => void utils.preferences.get.invalidate()}
-            />
-          ) : (
-            <SegmentedChoice
-              ariaLabel={t("groupBy.title")}
-              className=""
-              active={prefs.groupBy}
-              options={REVIEW_GROUP_BYS.map((g) => ({
-                key: g,
-                label: resolveReviewGroupByLabel(g),
-              }))}
-              onSelect={prefs.setGroupBy}
-            />
-          )}
-        </SectionCard>
-
-        <SectionCard title={t("layout.title")} hint={t("layout.hint")}>
-          <ul className="-mx-2 divide-y divide-foreground/[0.05]">
-            {REVIEW_PACKAGES.filter(
-              (pkg) => REVIEW_PACKAGE_LAYOUTS[pkg].length > 1
-            ).map((pkg) => (
-              <li
-                key={pkg}
-                className="flex min-h-12 flex-wrap items-center gap-3 px-3 py-2"
-              >
-                <span className="min-w-0 flex-1 type-caption font-medium text-foreground">
-                  {resolveReviewPackageLabel(pkg)}
-                </span>
-                <SegmentedChoice
-                  ariaLabel={t("layout.aria", {
-                    name: resolveReviewPackageLabel(pkg),
-                  })}
-                  className=""
-                  active={prefs.layoutOf(pkg)}
-                  options={REVIEW_PACKAGE_LAYOUTS[pkg].map((l) => ({
-                    key: l,
-                    label: resolveReviewLayoutLabel(l),
-                  }))}
-                  onSelect={(l) => prefs.setLayout(pkg, l)}
-                />
-              </li>
-            ))}
-          </ul>
-        </SectionCard>
-
         {isAdmin && <HandOffRules />}
         <AgentCodePushCard />
         <RequestRules />
