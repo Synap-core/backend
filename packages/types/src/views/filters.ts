@@ -38,6 +38,7 @@ import { z } from "zod";
 import type { PropertyValueType } from "../profiles/index.js";
 import { LIFECYCLE_CATEGORIES } from "../lifecycle/option.js";
 import type { EntityFilter } from "./query.js";
+import { addCalendarDays, todayInTimeZone } from "../time/zone.js";
 
 /** The canonical operator set, in menu order. */
 export const VIEW_FILTER_OPERATORS = [
@@ -368,6 +369,26 @@ export const ViewFilterSchema = z.preprocess(
         });
         return;
       }
+      // A relative day compares a date: never a set, a substring or a status.
+      const named = Array.isArray(filter.value) ? filter.value : [filter.value];
+      if (
+        named.some(isRelativeDayValue) &&
+        (!isRelativeDayValue(filter.value) ||
+          !RELATIVE_DAY_OPERATORS.includes(filter.operator) ||
+          isViewFilterStatusField(filter.field) ||
+          !(
+            filter.field === "createdAt" ||
+            filter.field === "updatedAt" ||
+            PROPERTY_FIELD.test(filter.field)
+          ))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["value"],
+          message: `"${String(named.find(isRelativeDayValue))}" is a day: compare a date field (createdAt, updatedAt or a date property) with ${RELATIVE_DAY_OPERATORS.join(", ")}`,
+        });
+        return;
+      }
       // A category is a closed set: an unknown one is a typo, refused — never
       // a filter that silently matches nothing. (A `status` VALUE is declared
       // per lifecycle, so an unknown one matches no row, like any column.)
@@ -393,6 +414,61 @@ export const ViewFilterSchema = z.preprocess(
 export const ViewFiltersSchema = z.array(ViewFilterSchema);
 
 export type ViewFilter = z.infer<typeof ViewFilterSchema>;
+
+// ─── A day relative to today ────────────────────────────────────────────────
+
+/**
+ * A filter value that names a day RELATIVE TO TODAY: `@today`, `@today-7`
+ * (a week ago), `@today+30`. "Due before today" is
+ * `{field: "properties.dueDate", operator: "less_than", value: "@today"}`.
+ * Stored as written (a saved view or a goal's check stays relative), and
+ * resolved when it is read, to a calendar day in the READER's time zone (a
+ * goal: its owner's), by `resolveRelativeDays`. The day then compares as any
+ * date-only value does (by day). The `@` keeps a text field's own word
+ * "today" a word.
+ */
+const RELATIVE_DAY = /^@today(?:([+-])(\d{1,4}))?$/;
+
+/** The fields a relative day may be compared with: dates. */
+const RELATIVE_DAY_OPERATORS: readonly FilterOperator[] = [
+  "equals",
+  "not_equals",
+  "greater_than",
+  "greater_than_or_equal",
+  "less_than",
+  "less_than_or_equal",
+];
+
+/** Is this value a day relative to today (`@today`, `@today-7`)? */
+export function isRelativeDayValue(value: unknown): value is string {
+  return typeof value === "string" && RELATIVE_DAY.test(value);
+}
+
+/** Does any of these filters still name a relative day? */
+export function hasRelativeDays(
+  filters: ReadonlyArray<{ value?: unknown }>
+): boolean {
+  return filters.some((f) => isRelativeDayValue(f.value));
+}
+
+/**
+ * The filters with each relative day replaced by the calendar day it names
+ * in `timeZone` (`@today-1` read in Paris at 00:30 is Paris's yesterday).
+ * Pure; every other filter is returned as it is.
+ */
+export function resolveRelativeDays<T extends { value?: unknown }>(
+  filters: readonly T[],
+  timeZone: string,
+  now: Date = new Date()
+): T[] {
+  const today = todayInTimeZone(timeZone, now);
+  return filters.map((f) => {
+    if (!isRelativeDayValue(f.value)) return f;
+    const [, sign, days] = RELATIVE_DAY.exec(f.value)!;
+    const delta = days ? Number(days) * (sign === "-" ? -1 : 1) : 0;
+    return { ...f, value: addCalendarDays(today, delta) };
+  });
+}
 
 // ─── Stored-filter repair (legacy rows) ─────────────────────────────────────
 

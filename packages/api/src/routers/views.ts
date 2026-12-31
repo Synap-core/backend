@@ -80,6 +80,7 @@ import { resolveFacetVisibilityScope } from "../utils/workspace-membership.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { projectLensWhere, accessScopeWhere } from "../utils/project-scope.js";
 import { relationFilterFloor } from "../access/entity-read-floor.js";
+import { withReaderDays } from "../utils/entity-list-filters.js";
 import { membersOfWhere, readMembersOf } from "../utils/members-of-scope.js";
 import { escapeLikePattern } from "../utils/like-pattern.js";
 import {
@@ -1577,7 +1578,8 @@ export const viewsRouter = router({
         const filterCompiler = new ViewFilterCompiler(dbInstance);
         try {
           const compiledFilters = await filterCompiler.compileFilters(
-            filters,
+            // A day relative to today is the viewer's day, in their zone.
+            await withReaderDays(filters, ctx.userId),
             view.scopeProfileIds,
             propertyMetaMap,
             ctx.workspaceId,

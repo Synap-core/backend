@@ -31,6 +31,9 @@ const _NOT_LAYER_TWO_CONTENT = [
   "_meta",
   // The caller's engagement project, never the template's.
   "projectId",
+  // The template's items in other languages: how layer 2 words its
+  // playbooks' criteria, not content of its own (`template-labels.ts`).
+  "labels",
 ] as const satisfies ReadonlyArray<keyof PackagePostWorkspaceBody>;
 
 type _Classified =

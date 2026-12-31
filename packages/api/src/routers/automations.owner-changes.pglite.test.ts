@@ -16,11 +16,18 @@
  *   - `trigger`: the editor runs it as it stands, on a record they can
  *     read; a payload of their own, or a record only the owner reads, is
  *     refused and nothing starts; the owner gives any input;
+ *   - `trigger` of a flow that works with the owner's accounts (a saved key,
+ *     a playbook step): only the owner, or their agent, starts it; the editor,
+ *     their agent's approved run and a pod admin are refused by name and
+ *     nothing starts;
  *   - a channel re-run (`signal.channelRerun`) composes its run's input
  *     itself: the editor re-runs an automation that fires for a channel they
  *     read; params of their own, or an automation that does not fire for
  *     that channel, are refused and nothing starts;
- *   - `move`: only the owner moves it, alone or carried by a playbook.
+ *   - `move`: only the owner moves it, alone or carried by a playbook;
+ *   - a flow that starts another automation names only its own person's:
+ *     the editor's create naming the owner's automation is refused, the
+ *     owner's is not.
  *
  * Stubbed: the chat-door gate (`checkPermissionOrPropose`: the agent's rules
  * let it through), the tRPC read-only and audit middlewares.
@@ -102,6 +109,7 @@ import {
   eq,
   resolveAutomationPrincipal,
   runWithActingAgent,
+  SUB_AUTOMATION_OTHER_OWNER,
 } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
@@ -112,6 +120,7 @@ import { signalRouter } from "./signal.js";
 import {
   OWNER_CHANGES_AUTOMATION_MESSAGE,
   OWNER_GIVES_RUN_INPUT_MESSAGE,
+  ownerStartsAutomationMessage,
 } from "../services/automations/owner-rule.js";
 import { moveObjectDoor } from "../services/workspace-ops-doors.js";
 import type { Context } from "../types/context.js";
@@ -521,6 +530,157 @@ describe("a run started by someone who is not the owner", () => {
   });
 });
 
+describe("a flow that works with the owner's accounts", () => {
+  const runs = async () =>
+    (await q<{ id: string }>(`select id from automation_runs`)).rows.length;
+  const refused = {
+    code: "FORBIDDEN",
+    message: ownerStartsAutomationMessage("Olivia"),
+  };
+  const trigger = {
+    id: "n1",
+    type: "trigger",
+    position: { x: 0, y: 0 },
+    data: { triggerType: "manual", label: "Manual", config: {} },
+  };
+  /** A webhook that signs with one of the owner's saved keys. */
+  const withSavedKey = {
+    nodes: [
+      trigger,
+      {
+        id: "out",
+        type: "output",
+        position: { x: 0, y: 100 },
+        data: {
+          label: "Post it",
+          outputType: "webhook",
+          config: {
+            url: "https://hooks.example.test/in",
+            headers: { Authorization: `vault://${randomUUID()}` },
+          },
+        },
+      },
+    ],
+    edges: [{ id: "e1", source: "n1", target: "out" }],
+  };
+  /** A playbook step: it runs on whatever the owner can reach. */
+  const withPlaybook = {
+    nodes: [
+      trigger,
+      {
+        id: "pb",
+        type: "playbook_run",
+        position: { x: 0, y: 100 },
+        data: { label: "Run it", playbookId: randomUUID() },
+      },
+    ],
+    edges: [{ id: "e1", source: "n1", target: "pb" }],
+  };
+  const useFlow = (f: unknown) =>
+    q(`update automations set flow_definition = $2::jsonb where id = $1`, [
+      AUTOMATION,
+      JSON.stringify(f),
+    ]);
+
+  beforeEach(async () => {
+    await q(`update users set name = 'Olivia' where id = $1`, [OWNER]);
+  });
+
+  it("the editor is refused by the owner's name, for each such flow, and nothing starts", async () => {
+    for (const f of [withSavedKey, withPlaybook]) {
+      await useFlow(f);
+      await expect(
+        caller(EDITOR).trigger({ id: AUTOMATION })
+      ).rejects.toMatchObject(refused);
+    }
+    expect(await runs()).toBe(0);
+    expect(h.sends).toEqual([]);
+  });
+
+  it("a pod admin who is not the owner is refused like the editor", async () => {
+    await useFlow(withSavedKey);
+    await expect(
+      caller(POD_ADMIN).trigger({ id: AUTOMATION })
+    ).rejects.toMatchObject(refused);
+    expect(await runs()).toBe(0);
+  });
+
+  it("the editor's agent is refused before anything is proposed", async () => {
+    await useFlow(withSavedKey);
+    await expect(
+      runWithActingAgent(EDITOR_AGENT, () =>
+        caller(EDITOR, {
+          agentUserId: EDITOR_AGENT,
+        } as Partial<Context>).trigger({ id: AUTOMATION })
+      )
+    ).rejects.toMatchObject(refused);
+    expect((await q<{ id: string }>(`select id from proposals`)).rows).toEqual(
+      []
+    );
+    expect(await runs()).toBe(0);
+  });
+
+  it("an approved run replays as its approver: the editor approving starts nothing", async () => {
+    await useFlow(withSavedKey);
+    const exec = proposalExecRegistry.resolve("automation/execute");
+    if (!exec) throw new Error("no automation/execute executor");
+    const proposalId = randomUUID();
+    const data = {
+      targetType: "automation",
+      changeType: "execute",
+      data: { automationId: AUTOMATION },
+    };
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, created_by, agent_user_id, subject_user_id, data)
+       values ($1, $2, 'automation', $3, 'execute', 'pending', $4, $4, $5, $6::jsonb)`,
+      [proposalId, WS, AUTOMATION, EDITOR_AGENT, EDITOR, JSON.stringify(data)]
+    );
+    await expect(
+      exec.execute({
+        proposal: {
+          id: proposalId,
+          targetType: "automation",
+          targetId: AUTOMATION,
+          proposalType: "execute",
+          workspaceId: WS,
+          sessionId: null,
+          projectId: null,
+          agentUserId: EDITOR_AGENT,
+          createdBy: EDITOR_AGENT,
+          subjectUserId: EDITOR,
+          sourceMessageId: null,
+          data,
+        },
+        payload: data.data,
+        userId: EDITOR,
+        input: { proposalId },
+        ctx: {} as never,
+        deps: {
+          reportProposalOutcome: () => undefined,
+          emitProposalReviewed: () => undefined,
+        },
+      } as never)
+    ).rejects.toMatchObject(refused);
+    expect(await runs()).toBe(0);
+  });
+
+  it("the owner, and an agent working for the owner, start it", async () => {
+    await useFlow(withSavedKey);
+    expect((await caller(OWNER).trigger({ id: AUTOMATION })).status).toBe(
+      "triggered"
+    );
+    await useFlow(withPlaybook);
+    const byAgent = await runWithActingAgent(OWNER_AGENT, () =>
+      caller(OWNER, { agentUserId: OWNER_AGENT } as Partial<Context>).trigger({
+        id: AUTOMATION,
+      })
+    );
+    // The owner's agent keeps its governed path (stubbed gate: granted).
+    expect(byAgent.status).toBe("triggered");
+    expect(await runs()).toBe(2);
+  });
+});
+
 describe("a channel re-run by someone who is not the owner", () => {
   const CHANNEL = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   const BOUND = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
@@ -592,6 +752,54 @@ describe("a channel re-run by someone who is not the owner", () => {
     expect(
       (await q<{ id: string }>(`select id from automation_runs`)).rows
     ).toEqual([]);
+  });
+});
+
+describe("a flow that starts another automation", () => {
+  const starting = (childId: string) => ({
+    nodes: [
+      {
+        id: "n1",
+        type: "trigger",
+        position: { x: 0, y: 0 },
+        data: { triggerType: "manual", label: "Manual", config: {} },
+      },
+      {
+        id: "sub",
+        type: "sub_automation",
+        position: { x: 0, y: 100 },
+        data: { label: "Then", automationId: childId },
+      },
+    ],
+    edges: [{ id: "e1", source: "n1", target: "sub" }],
+  });
+  const create = (userId: string) =>
+    caller(userId).create({
+      workspaceId: WS,
+      name: "Chain",
+      triggerType: "manual",
+      triggerConfig: {},
+      flowDefinition: starting(AUTOMATION),
+      status: "draft",
+    });
+
+  it("the editor's flow may not start the owner's automation, and nothing is saved", async () => {
+    await expect(create(EDITOR)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: SUB_AUTOMATION_OTHER_OWNER,
+    });
+    expect(
+      (
+        await q<{ id: string }>(
+          `select id from automations where name = 'Chain'`
+        )
+      ).rows
+    ).toEqual([]);
+  });
+
+  it("the owner's flow starts the owner's automation", async () => {
+    const out = await create(OWNER);
+    expect(out.status).toBe("created");
   });
 });
 

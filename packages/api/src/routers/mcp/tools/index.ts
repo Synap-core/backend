@@ -5100,7 +5100,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Create a reusable playbook (staged process/session template) for a repeatable workflow — discoverable via synap_list_playbooks, started via synap_start_session (templateId; launch: true runs it). goalTemplate may reference a declared param as {name} — a playbook run fills it; an undeclared name, or {{name}}, is refused. Declare params to make the method self-onboarding: required params become questions for the person when the track starts. A PROCESS on a kind or role: set subjectProfileSlug; it FOLLOWS the lifecycle the profile declares (omit statusProperty, or name that same property — never a second status field). Give each stage the subjectStatus it moves the thing to (an existing option), gates at the commitments, onFail loops, typed expectedOutputs, plus workers (activators: on, size, mode) — load_skill system/synap/processes (model: system/synap/work-model) first. On a clock: a schedule activator (cron + timezone, default the owner\'s zone). An agent call ALWAYS lands as a proposal: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. The reply field `nextSurface` says which surface to propose for it.',
+        'Create a reusable playbook (staged process/session template) for a repeatable workflow — discoverable via synap_list_playbooks, started via synap_start_session (templateId; launch: true runs it). goalTemplate may reference a declared param as {name} — a playbook run fills it; an undeclared name, or {{name}}, is refused. Declare params to make the method self-onboarding: required params become questions for the person when the track starts. A PROCESS on a kind or role: set subjectProfileSlug; it FOLLOWS the lifecycle the profile declares (omit statusProperty, or name that same property — never a second status field). Give each stage the subjectStatus it moves the thing to (an existing option), gates at the commitments, onFail loops, typed expectedOutputs, plus workers (activators: on, size, mode) — load_skill system/synap/processes (model: system/synap/work-model) first. On a clock: a schedule activator (cron + timezone, default the owner\'s zone). Made at once, or proposed when the pod settings ask first: status="proposed" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. Creates it on this pod only; an official template is written in the catalog (synap-app/packages/workspace-templates); landing it on app-bases main publishes it. The reply field `nextSurface` says which surface to propose for it.',
       input: z.object({
         reasoning: z
           .string()
@@ -5168,7 +5168,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        "Edit an EXISTING playbook's definition: pass `playbookId` (from synap_list_playbooks) and ONLY the fields to change; a list you pass (stages, params, criteria, guidance, expectedOutputs, activators, triggers) REPLACES the stored one. Validated like synap_create_playbook. An agent call ALWAYS lands as a proposal: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. To change a playbook proposal that is still PENDING, revise it with synap_revise_proposal (patch {kind:'inner', fields}) instead. Edits it on this pod only; an official template is changed in the catalog.",
+        "Edit an EXISTING playbook's definition: pass `playbookId` (from synap_list_playbooks) and ONLY the fields to change; a list you pass (stages, params, criteria, guidance, expectedOutputs, activators, triggers) REPLACES the stored one. Validated like synap_create_playbook. Made at once, or proposed when the pod settings ask first: status=\"proposed\" is SUCCESS — say it is awaiting review, pass on reviewUrl, do not retry. To change a playbook proposal that is still PENDING, revise it with synap_revise_proposal (patch {kind:'inner', fields}) instead. Edits it on this pod only; an official template is changed in the catalog.",
       input: z.object({
         playbookId: z
           .string()
@@ -6913,7 +6913,7 @@ export function toolDefinitions() {
         openWorldHint: false,
       },
       description:
-        'Set what a Space, Project or goal opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name one of workspaceId, projectId, trackId (a goal) and one page; one that cannot open is refused before filing. Same Home as synap_attach_surface with slot "detail". Governed: an agent always proposes — `proposed` is success.',
+        "Set what a Space, Project or goal opens on, its Home: a view (viewId: a bento, board or whiteboard), a document (documentId: a markdown or HTML page, shown full page), a cell (cellKey, from synap_list_cells; a space only), a website (url; with podAppClientId for a pod app; a space only), or clear:true for none. Name one of workspaceId, projectId, trackId (a goal) and one page; one that cannot open is refused before filing. Same Home as synap_attach_surface with slot \"detail\". A space's Home always waits for the person; a project's or goal's is set at once, or proposed when the pod settings ask first. `proposed` is success.",
       input: z.object({
         workspaceId: z.string().optional().describe("The space (UUID)."),
         projectId: z
@@ -7093,6 +7093,12 @@ export function toolDefinitions() {
                 .enum(["open", "active", "paused", "done", "lost"])
                 .optional(),
               label: z.string().optional().describe("The words people read."),
+              quietAfterDays: z
+                .number()
+                .optional()
+                .describe(
+                  "Days with no contact before a thing here is quiet (as in synap_declare_lifecycle)."
+                ),
             })
           )
           .describe(
@@ -7159,6 +7165,12 @@ export function toolDefinitions() {
                 .optional()
                 .describe(
                   "Days in this option before a thing is stuck (open, active or paused options only)."
+                ),
+              quietAfterDays: z
+                .number()
+                .optional()
+                .describe(
+                  "Days with no meeting, dated conversation or sent message before a thing here is quiet; edits do not count."
                 ),
             })
           )
@@ -7397,6 +7409,7 @@ export function toolDefinitions() {
       // room floor; it returns ids only. Same as Hub POST
       // /whiteboards/:viewId/placements (GATED_ELSEWHERE in the tripwire).
       access: fence.WRITE,
+      teaches: ["place_on_whiteboard"],
       annotations: {
         title: "Place on a whiteboard",
         readOnlyHint: false,

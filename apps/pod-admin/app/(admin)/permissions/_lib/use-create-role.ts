@@ -83,7 +83,7 @@ export function useCreateRole(roles: readonly Pick<GrantRole, "name">[]) {
   };
 }
 
-/** "Standard (copy)", else "Standard (copy) 2"… the first name not taken. */
+/** "Normal (copy)", else "Normal (copy) 2"… the first name not taken. */
 function nextCopyName(
   base: string,
   roles: readonly Pick<GrantRole, "name">[]

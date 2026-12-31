@@ -29,6 +29,7 @@
 
 import { randomUUID } from "crypto";
 import { eq, and, isNull } from "drizzle-orm";
+import { TRPCError } from "@trpc/server";
 
 import {
   db,
@@ -545,25 +546,32 @@ export async function resolveExistingExternalUser(
   };
 }
 
+export const OWN_ACCOUNT_ONLY =
+  "A person must link their own account: an outside account cannot be linked for someone else.";
+
 /**
  * Explicitly link an external user id to an EXISTING Synap user.
  *
  * Distinct from `provisionMapping` (which creates a NEW user): this maps the
- * external id onto a Synap user the caller already chose. The route layer is
- * responsible for authorizing the caller (workspace owner/admin) AND for
- * verifying `targetUserId` is a legitimate member of the acting workspace —
- * this function does NOT re-check authorization (it would need the request
- * context). It is idempotent: if a mapping already exists it is returned
- * unchanged (no silent re-pointing to a different user).
+ * external id onto an existing person, and only that person may do it:
+ * `actingUserId` is the person the request acts for (null when there is none)
+ * and any other `targetUserId` is refused. The route layer is responsible for
+ * the workspace owner/admin role AND for verifying `targetUserId` is a member
+ * of the acting workspace. It is idempotent: if a mapping already exists it is
+ * returned unchanged (no silent re-pointing to a different user).
  *
  * Returns null only on DB failure.
  */
 export async function linkExternalUserToExisting(
   parentKeyId: string,
   externalUserId: string,
+  actingUserId: string | null,
   targetUserId: string,
   opts: { source?: string; displayName?: string } = {}
 ): Promise<ExternalUserMappingResult | null> {
+  if (targetUserId !== actingUserId) {
+    throw new TRPCError({ code: "FORBIDDEN", message: OWN_ACCOUNT_ONLY });
+  }
   try {
     // Idempotency: never overwrite an existing link (anti-impersonation —
     // re-pointing a Discord id at a different Synap user is a privilege change,

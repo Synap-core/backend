@@ -48228,7 +48228,7 @@
       "post": {
         "tags": ["Discord", "Identity"],
         "summary": "Link a Discord user to a Synap identity (admin-gated)",
-        "description": "Creates the Discord→Synap mapping. mode='existing' maps onto an existing workspace member (impersonation — admin-only). mode='new' provisions a fresh Synap user + team membership (account creation — admin-only). Authorized by the acting context's workspace role (owner/admin), never a caller-supplied flag.",
+        "description": "Creates the Discord→Synap mapping. mode='existing' links the caller's own account: targetUserId must be the person the request acts for, and a person must link their own account. mode='new' provisions a fresh Synap user + team membership. Both are admin-only, authorized by the acting context's workspace role (owner/admin), never a caller-supplied flag.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -66059,6 +66059,7 @@
                     }
                   },
                   "slot": { "type": "string", "maxLength": 40 },
+                  "replaceSlot": { "type": "boolean" },
                   "label": { "type": "string", "maxLength": 120 },
                   "userId": { "type": "string" },
                   "agentUserId": { "type": "string", "format": "uuid" },
