@@ -15,13 +15,13 @@
  *    stamped `data.actsWithAccountOf` by the ONE insert door from a typed
  *    input (`insertPendingProposal`), never from the caller's `data`: the
  *    person's id, or `null` when the run uses nobody's account.
- *  - a capability run still waiting with NO stamp (filed before the stamp
- *    existed, or one the filing door could not read) is judged as its own
- *    person's until it is read: the page, the apply door and the expiry sweep
- *    read it with the same function the filing door uses and write the
- *    answer (`services/proposals/settle-personal-requests.ts`, @synap/api).
- *    So the lists (this SQL) and the page (this code) read the same stored
- *    answer, and agree on an unread one by treating it the same way.
+ *  - a capability run with NO reading (one the filing door could not read)
+ *    is judged as its own person's, in every status, until it is read: the
+ *    page, the apply door and the expiry sweep read it with the same function
+ *    the filing door uses and write the answer
+ *    (`services/proposals/settle-personal-requests.ts`, @synap/api). So the
+ *    lists (this SQL) and the page (this code) read the same stored answer,
+ *    and agree on an unread one by treating it the same way.
  *
  * A personal request is that person's alone, whatever space it is filed in:
  * nobody else reads its content, nobody else decides it, and so it only ever
@@ -32,7 +32,6 @@
  */
 
 import { sql, type SQL } from "drizzle-orm";
-import { UNDECIDED_PROPOSAL_STATUSES } from "@synap-core/types/proposals/attention";
 import { proposals } from "../schema/proposals.js";
 import { readConnectionSync } from "./connection-governance.js";
 
@@ -60,7 +59,6 @@ export type PersonalRequestRow = {
   targetType: string | null;
   proposalType: string | null;
   subjectUserId: string | null;
-  status: string;
   data: unknown;
 };
 
@@ -71,13 +69,13 @@ function stampedAccountOf(data: unknown): string | null {
 }
 
 /**
- * A capability run still waiting whose account was never read (no stamp at
- * all; a stamp of `null` is a reading: nobody's account).
+ * A capability run whose account was never read, whatever its status (no
+ * stamp at all; a stamp of `null` is a reading: nobody's account). Deciding
+ * it does not read it, so it stays its person's until it is read.
  */
 export function isUnreadRunRequest(row: PersonalRequestRow): boolean {
   return (
     row.proposalType === RUN_REQUEST_TYPE &&
-    (UNDECIDED_PROPOSAL_STATUSES as readonly string[]).includes(row.status) &&
     !(
       !!row.data &&
       typeof row.data === "object" &&
@@ -157,10 +155,6 @@ export function personalRequestSql(): SQL {
     OR ${stampedSql()}
     OR (
       ${proposals.proposalType} = ${sql.raw(`'${RUN_REQUEST_TYPE}'`)}
-      AND ${proposals.status} IN (${sql.join(
-        UNDECIDED_PROPOSAL_STATUSES.map((st) => sql`${st}`),
-        sql`, `
-      )})
       AND (${proposals.data} -> ${KEY}) IS NULL
     )
   ), false)`;

@@ -7,8 +7,8 @@
  * broker connection is listed for them, a `per_user` / `per_agent` binding
  * reads their own key, a picked connection must be theirs. So a request whose
  * run reaches one of those acts with the account of the person it was asked
- * for, and approving it as anyone else would act with THAT person's account
- * instead. The request is theirs to read and to decide, and it runs as them.
+ * for: only its person can approve it, it is theirs to read, and it runs as
+ * them.
  *
  * A credential that does not resolve per person (a tool's own key, a key per
  * record) is the same whoever approves, and leaves the request as it was.

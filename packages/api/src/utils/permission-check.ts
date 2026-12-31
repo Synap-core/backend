@@ -4417,36 +4417,42 @@ export async function notifyProposalCreated(
     typeof input.data.requestId === "string"
       ? input.data.requestId
       : proposal.id;
+  // A personal request (`personalRequestOwner`) is told to its person only:
+  // the account's holder, who may not be who asked. With nobody recorded as
+  // its person, to nobody.
+  const personalOwner = personalRequestOwner(proposal);
+  const toldUserId = personalOwner === undefined ? input.userId : personalOwner;
   // Fire-and-forget: the proposal is already durably committed above. The
   // realtime broadcast is a best-effort nudge and must NOT block the response —
   // awaiting it hangs every proposal for the full fetch timeout (~5s) whenever
   // the realtime service is unreachable. Mirrors the fire-and-forget pattern
   // used for NotificationService.fromProposal below.
-  void broadcastNotification({
-    userId: input.userId,
-    requestId,
-    message: {
-      type: "proposal:created",
-      data: {
-        proposalId: proposal.id,
-        targetType: input.targetType,
-        targetId: input.targetId,
-        changeType: input.proposalType,
-        status: ProposalStatus.PENDING,
-      },
+  if (toldUserId)
+    void broadcastNotification({
+      userId: toldUserId,
       requestId,
-      status: "success",
-      timestamp: new Date().toISOString(),
-    },
-  }).catch(() => {
-    // Broadcast failure is non-critical.
-  });
+      message: {
+        type: "proposal:created",
+        data: {
+          proposalId: proposal.id,
+          targetType: input.targetType,
+          targetId: input.targetId,
+          changeType: input.proposalType,
+          status: ProposalStatus.PENDING,
+        },
+        requestId,
+        status: "success",
+        timestamp: new Date().toISOString(),
+      },
+    }).catch(() => {
+      // Broadcast failure is non-critical.
+    });
 
-  if (input.workspaceId) {
+  if (input.workspaceId && toldUserId) {
     NotificationService.fromProposal({
       proposalId: proposal.id,
       workspaceId: input.workspaceId,
-      userId: input.userId,
+      userId: toldUserId,
       proposalType: `${input.targetType}.${input.proposalType}`,
       description:
         input.notificationDescription ??
@@ -4464,9 +4470,6 @@ export async function notifyProposalCreated(
   // fan-out race the idempotency SELECT and the human gets told twice. A
   // WORKSPACE proposal passes `podWide: null`: its attention is
   // `NotificationService.fromProposal` above, and the reactor bails on it.
-  // A personal request (`personalRequestOwner`) is told to its person only,
-  // and with nobody recorded as its person, to nobody.
-  const personalOwner = personalRequestOwner(proposal);
   await notifyProposalCreatedOrdered({
     podWide:
       input.workspaceId || personalOwner === null
