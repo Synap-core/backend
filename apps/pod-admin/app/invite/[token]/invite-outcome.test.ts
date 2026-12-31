@@ -179,6 +179,15 @@ describe("a pod invite names the spaces it opens", () => {
     expect(
       inviteSpacesLine({ type: "pod", spaceNames: ["Studio", "Library"] })
     ).toBe("You get into: Studio, Library.");
+    expect(
+      inviteSpacesLine({
+        type: "pod",
+        spaces: [
+          { name: "Studio", role: "editor" },
+          { name: "Money", role: "viewer" },
+        ],
+      })
+    ).toBe("You get into: Studio, Money (view only).");
     expect(inviteSpacesLine({ type: "pod", spaceNames: [] })).toBe(
       "You join the pod first; its people then invite you to their spaces."
     );

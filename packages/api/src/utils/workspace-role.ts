@@ -314,20 +314,29 @@ export async function isLastOwner(args: {
 
 /**
  * Who brings people into a space: its owners and admins, whether they add a
- * member or send an invite. Called by both doors, so the two cannot disagree;
- * an approved request is asked as its approver. Throws FORBIDDEN; a failed
- * read throws.
+ * member or send an invite. A failed read throws, it is never "no".
  */
-export async function assertMayAddPeople(args: {
+export async function mayAddPeople(args: {
   actorId: string;
   workspaceId: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const actor = await getWorkspaceMembership(
     db,
     args.workspaceId,
     args.actorId
   );
-  if (!isSpaceManageRole(actor?.role)) {
+  return isSpaceManageRole(actor?.role);
+}
+
+/**
+ * {@link mayAddPeople} or FORBIDDEN. Called by both doors, so the two cannot
+ * disagree; an approved request is asked as its approver.
+ */
+export async function assertMayAddPeople(args: {
+  actorId: string;
+  workspaceId: string;
+}): Promise<void> {
+  if (!(await mayAddPeople(args))) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Only the space's owners and admins can add people to it.",

@@ -23,6 +23,7 @@ export const en = {
   "done.yourSynap": "your company’s Synap",
   "done.in": "You’re in {name}",
   "done.gave": "You can now work in {names}.",
+  "done.gaveOpen": "You can now open {names}.",
   "done.gaveNone":
     "No space is shared with you yet. Ask {inviter}, who invited you, to add you to one.",
   "done.apps.title": "The apps your team uses",
@@ -54,7 +55,9 @@ export const en = {
   "invite.join.spaceLine":
     "{inviter} invited you to the {obj} {name} as {role}.",
   "invite.join.podLine": "{inviter} invited you to this pod as {role}.",
+  "invite.join.podLineOnly": "{inviter} invited you to this pod.",
   "invite.spaces.some": "You get into: {names}.",
+  "invite.spaces.viewOnly": "{name} (view only)",
   "invite.spaces.none":
     "You join the pod first; its people then invite you to their spaces.",
   "invite.joined.read": "You can now read {what}",
@@ -138,6 +141,7 @@ export const fr: Catalog<typeof en> = {
   "done.yourSynap": "le Synap de votre entreprise",
   "done.in": "Vous êtes dans {name}",
   "done.gave": "Vous pouvez maintenant travailler dans {names}.",
+  "done.gaveOpen": "Vous pouvez maintenant ouvrir : {names}.",
   "done.gaveNone":
     "Aucun espace n’est encore partagé avec vous. Demandez à {inviter}, qui vous a invité, de vous en ouvrir un.",
   "done.apps.title": "Les apps de votre équipe",
@@ -167,7 +171,9 @@ export const fr: Catalog<typeof en> = {
     "{inviter} vous invite dans {objV, select, yes {l’{obj}} other {{objG, select, f {la {obj}} other {le {obj}}}}} {name} avec le rôle {role}.",
   "invite.join.podLine":
     "{inviter} vous invite sur ce pod avec le rôle {role}.",
+  "invite.join.podLineOnly": "{inviter} vous invite sur ce pod.",
   "invite.spaces.some": "Vous aurez accès à : {names}.",
+  "invite.spaces.viewOnly": "{name} (lecture seule)",
   "invite.spaces.none":
     "Vous rejoignez d’abord le pod ; ses membres vous inviteront ensuite dans leurs espaces.",
   "invite.joined.read": "Vous pouvez maintenant lire {what}",

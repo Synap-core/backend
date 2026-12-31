@@ -40,8 +40,10 @@ vi.mock("../../../../lib/trpc", () => {
             expiresAt: new Date(Date.now() + 86_400_000),
           },
         ]),
-        adminListAll: query([]),
-        podInviteSpaces: query([{ name: "Studio" }]),
+        podInviteSpaces: query([
+          { id: "s1", name: "Studio", description: null, openToPod: true },
+          { id: "s2", name: "Argent", description: null, openToPod: false },
+        ]),
         createInvite: { useMutation: () => ({ mutateAsync: vi.fn() }) },
         revokeInvite: {
           useMutation: () => ({ mutate: vi.fn(), isPending: false }),
@@ -178,16 +180,16 @@ describe("Add people in a French console", () => {
       </ReaderLocaleScope>
     );
     for (const words of [
-      "Ajouter des personnes",
-      "Tout le pod",
-      "Certains espaces",
-      "Envoyer l’invitation",
+      "Inviter dans l’équipe",
+      "Cette personne pourra ouvrir",
+      "Ouvert à tout le pod",
+      "Peut modifier",
+      "Restent fermés : Argent.",
       "Annuler",
-      "Cette personne entre dans les espaces ouverts à tout le pod : Studio",
     ])
       expect(said()).toContain(words);
     expect(said()).not.toMatch(
-      /Add people|Pod-wide|workspaces|Send|Cancel|They get into|links are valid/
+      /Invite to|can open|Open to|Can edit|stay closed|Send|Cancel|link works/
     );
   });
 });

@@ -140,7 +140,7 @@ export function PendingInvitesSection() {
               <ResourceRow
                 Icon={Clock}
                 primary={inv.email}
-                secondary={`${resolveMemberRoleLabel(inv.role, locale)} · ${inviteExpiry(inv.expiresAt)}`}
+                secondary={`${inv.spaces ? t("invites.spaces", { n: inv.spaces.length }) : resolveMemberRoleLabel(inv.role, locale)} · ${inviteExpiry(inv.expiresAt)}`}
                 status={{ kind: "unknown", label: t("invites.pending") }}
                 actions={
                   <div className="flex items-center gap-1">

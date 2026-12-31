@@ -180,6 +180,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "invites_token_digest_key" ON "invites" ("toke
 -- earlier_token_digests (migration 0612): the earlier links that still open a
 -- pending pod or space invite. Not written "-- 0612:" (see token_digest).
 ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "earlier_token_digests" text[];
+-- spaces (migration 0614): the spaces a pod invite names, each with its right.
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "spaces" jsonb;
 -- project_id / resource_type / resource_id (migration 0529): a 'project'
 -- invite seats a guest on one project and names the shared record. Its FK to
 -- `projects` is added by 0529 itself (`projects` is created later, by 0151).

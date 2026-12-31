@@ -55,6 +55,17 @@ describe("the invite page in French", () => {
     expect(inviteSpacesLine({ ...POD, spaceNames: ["Studio"] })).toBe(
       "Vous aurez accès à : Studio."
     );
+    const mixed = {
+      ...POD,
+      spaces: [
+        { name: "Studio", role: "editor" },
+        { name: "Argent", role: "viewer" },
+      ],
+    };
+    expect(inviteLine(mixed)).toBe("Alice vous invite sur ce pod.");
+    expect(inviteSpacesLine(mixed)).toBe(
+      "Vous aurez accès à : Studio, Argent (lecture seule)."
+    );
     expect(joinedHeadline(SPACE, undefined)).toBe(
       "Vous avez rejoint Studio sur ce pod"
     );

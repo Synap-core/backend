@@ -14,7 +14,9 @@
  * invite seats the person in the spaces open to the pod only
  * (`listPodInviteSpaces`: never a members-only space, never a system space such
  * as pod-admin), and `pod_members` records the
- * person as a plain member whatever the invite's role.
+ * person as a plain member whatever the invite's role. One that NAMES its
+ * spaces (`invites.spaces`, 0614) seats them in those instead, each with its
+ * own right, as far as the inviter may still give them (`seatsStillGiven`).
  *
  * A PROJECT invite (0529: a record shared with a person by email, written only
  * by the share door) seats the person as a GUEST of its project and nothing
@@ -82,6 +84,7 @@ import {
   notifyCpInviteLifecycle,
   type CpOwnershipChange,
 } from "./helpers.js";
+import { seatsStillGiven } from "./invite-spaces.js";
 import { unknownInviteTypeError } from "./invite-type.js";
 import { acceptPageInvite } from "../../services/sharing/page-share-rows.js";
 
@@ -95,8 +98,8 @@ export type InviteAccepted =
       type: "pod";
       /** The seats this accept made (one already held is not counted). */
       workspacesJoined: number;
-      /** The spaces open to the pod, which the person is now in. */
-      spaces?: Array<{ id: string; name: string }>;
+      /** The invite's spaces, which the person is now in, with their role. */
+      spaces?: Array<{ id: string; name: string; role: string }>;
       /** An ownership invite: the person now owns the pod. */
       becameOwner?: true;
       /**
@@ -167,22 +170,25 @@ export async function acceptInviteFor(
   // its emitCompleted() append would silently never reach the
   // realtime/materialization/sync hooks.
   const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepository);
-  const role = invite.role as MemberRole;
 
   /**
-   * One space joined: the member event, the person bridge, the audit line.
+   * One space joined: the member event, the person bridge, the audit line. A
+   * seat already held is kept as it is, and its role answered.
    * Not named `join`: the credential-doors tripwire resolves calls by name,
    * and every `Array.prototype.join()` would then "reach" this write.
    */
-  const joinSpace = async (workspaceId: string): Promise<boolean> => {
+  const joinSpace = async (
+    workspaceId: string,
+    role: MemberRole
+  ): Promise<{ joined: boolean; role: string }> => {
     const already = await db.query.workspaceMembers.findFirst({
       where: and(
         eq(workspaceMembers.workspaceId, workspaceId),
         eq(workspaceMembers.userId, user.id)
       ),
-      columns: { id: true },
+      columns: { role: true },
     });
-    if (already) return false;
+    if (already) return { joined: false, role: already.role };
     const member = await memberRepo.add(
       { workspaceId, userId: user.id, role },
       user.id
@@ -206,12 +212,12 @@ export async function acceptInviteFor(
       userId: user.id,
       workspaceId,
       data: {
-        role: invite.role,
+        role,
         invitedBy: invite.invitedBy,
         inviteId: invite.id,
       },
     });
-    return true;
+    return { joined: true, role };
   };
 
   let accepted: InviteAccepted;
@@ -219,7 +225,7 @@ export async function acceptInviteFor(
     if (!invite.workspaceId) {
       throw new Error(`Workspace invite ${invite.id} names no workspace`);
     }
-    await joinSpace(invite.workspaceId);
+    await joinSpace(invite.workspaceId, invite.role as MemberRole);
     accepted = {
       status: "accepted",
       type: "workspace",
@@ -229,9 +235,9 @@ export async function acceptInviteFor(
     accepted = await seatProjectGuest(invite, user.id);
   } else if (invite.type === "pod") {
     // Pod invite: durable pod membership (always a plain member), then the
-    // spaces open to the pod only — a members-only space is entered by its own
-    // invite, and a system space (pod-admin) never, so an invite's role can
-    // never become pod admin. A person removed before
+    // spaces it names, or the spaces open to the pod when it names none. A
+    // system space (pod-admin) never, so an invite's role can never become pod
+    // admin. A person removed before
     // (`removed_at`, 0357) is let back in by this invite: the row is revived,
     // its role and history kept.
     await db
@@ -248,11 +254,13 @@ export async function acceptInviteFor(
       .where(
         and(eq(podMembers.userId, user.id), isNotNull(podMembers.removedAt))
       );
-    // `db` named on purpose: the helpers default to the database package's
-    // own client, and the accept reads and writes through ONE connection.
-    const spaces = await listPodInviteSpaces(db);
+    const spaces: Array<{ id: string; name: string; role: string }> = [];
     let seated = 0;
-    for (const space of spaces) if (await joinSpace(space.id)) seated += 1;
+    for (const space of await seatsOfPodInvite(invite)) {
+      const seat = await joinSpace(space.id, space.role);
+      if (seat.joined) seated += 1;
+      spaces.push({ id: space.id, name: space.name, role: seat.role });
+    }
     accepted = {
       status: "accepted",
       type: "pod",
@@ -268,7 +276,11 @@ export async function acceptInviteFor(
   await db.delete(invites).where(eq(invites.id, invite.id));
   // A project invite is pod-local: the CP holds no record of it.
   if (invite.type === "project") return accepted;
-  await endSameInvites(invite, user.id);
+  await endSameInvites(
+    invite,
+    user.id,
+    accepted.type === "pod" ? (accepted.spaces ?? []) : []
+  );
   if (invite.type === "pod" && accepted.type === "pod") {
     // The CP records the person's Synap Cloud access itself when it is certain
     // who they are (never on this pod's word alone). A failed read or notice
@@ -311,16 +323,40 @@ export async function acceptInviteFor(
 }
 
 /**
+ * The seats a pod invite gives today: the spaces it names, as far as they can
+ * still be given, or the spaces open to the pod when it names none. The one
+ * answer, for the accept and for the invitation page.
+ */
+export async function seatsOfPodInvite(
+  invite: Pick<InviteRow, "spaces" | "role" | "invitedBy">
+): Promise<Array<{ id: string; name: string; role: MemberRole }>> {
+  if (invite.spaces)
+    return seatsStillGiven({
+      invitedBy: invite.invitedBy,
+      spaces: invite.spaces,
+    });
+  // `db` named on purpose: the helper defaults to the database package's own
+  // client, and the accept reads and writes through ONE connection.
+  return (await listPodInviteSpaces(db)).map((space) => ({
+    ...space,
+    role: invite.role as MemberRole,
+  }));
+}
+
+/**
  * The same person invited twice to the same place (each invite makes its own
  * row): once they are in, the others offer nothing, so they go too and stop
- * being listed as pending. Never an invite to OWN the pod, which offers more.
+ * being listed as pending. Never an invite to OWN the pod, which offers more,
+ * nor a pod invite that gives a space this one did not (`joined`).
  */
 async function endSameInvites(
   invite: InviteRow,
-  userId: string
+  userId: string,
+  joined: ReadonlyArray<{ id: string }>
 ): Promise<void> {
-  const ended = await db
-    .delete(invites)
+  const others = await db
+    .select({ id: invites.id, spaces: invites.spaces })
+    .from(invites)
     .where(
       and(
         eq(invites.type, invite.type),
@@ -329,6 +365,23 @@ async function endSameInvites(
           : isNull(invites.workspaceId),
         eq(drizzleSql`lower(${invites.email})`, invite.email.toLowerCase()),
         ne(invites.role, "owner")
+      )
+    );
+  let spent = others;
+  if (invite.type === "pod" && others.length > 0) {
+    const has = new Set(joined.map((space) => space.id));
+    const open = await listPodInviteSpaces(db);
+    spent = others.filter((other) =>
+      (other.spaces ?? open).every((space) => has.has(space.id))
+    );
+  }
+  if (spent.length === 0) return;
+  const ended = await db
+    .delete(invites)
+    .where(
+      inArray(
+        invites.id,
+        spent.map((other) => other.id)
       )
     )
     .returning({ token: invites.token });
