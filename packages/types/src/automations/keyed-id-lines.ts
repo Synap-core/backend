@@ -9,8 +9,9 @@
  * any case), then `<Key>:`, then ids separated by commas, semicolons or
  * spaces: a full uuid or a hex prefix of at least {@link KEYED_ID_MIN_PREFIX}
  * characters. Backticks, emphasis and closing punctuation around an id are
- * ignored; any other token is skipped. Prose that merely mentions an id, or a
- * key mid-line, does not count.
+ * ignored; any other token is skipped. A line whose value starts with `none`
+ * (`Fixes-finding: none (<reason>)`) names no id. Prose that merely mentions
+ * an id, or a key mid-line, does not count.
  */
 
 /** The shortest id prefix a keyed line may name. */
@@ -57,6 +58,9 @@ export function parseKeyedIdLines(
   const line = new RegExp(`^[ \\t>*-]*${key}:[ \\t]*(.*)$`, "gim");
   const ids = new Set<string>();
   for (const match of text.matchAll(line)) {
+    // `none (<reason>)` says there is no id: its reason is prose, never an id
+    // (a reason that is all hex, like "decade", would read as one).
+    if (/^none\b/i.test((match[1] ?? "").replace(/^[*_`\s]+/, ""))) continue;
     for (const raw of (match[1] ?? "").split(/[\s,;]+/)) {
       const token = stripMarks(raw).toLowerCase();
       if (

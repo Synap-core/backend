@@ -1,7 +1,7 @@
 /**
  * A document's versions as one line, oldest first (versions plan b24e4f1a),
  * and where they stand, for the page's chip. Pure: `use-document-versions`
- * reads, this folds, `version-circles.tsx` and `version-chip.tsx` draw.
+ * reads, this folds, `version-circles.tsx` and `version-column.tsx` draw.
  *
  * Two reads of the ONE version list (`documents.versions.list`):
  *   - its releases (`kind: "release"`), so no release is ever dropped by a
@@ -107,7 +107,7 @@ export interface VersionsModel {
   nextReleaseNumber: number;
 }
 
-/** Where a document's versions stand, for the chip on its page. */
+/** Where a document's versions stand, for the narrow chip on its page (`version-column.tsx`). */
 export type VersionChipState =
   /** Not read yet, or the read failed (the panel says which). */
   | { kind: "unread" }

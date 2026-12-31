@@ -4047,6 +4047,13 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
     table: "skills",
     column: "input_map",
     addedBy: "0368_intent_input_schema.sql",
+  },
+  // What a verb offers for something typed (0610): every read of a skill row
+  // selects it, so a missing column fails the whole registry.
+  {
+    table: "skills",
+    column: "offer",
+    addedBy: "0610_skill_offer.sql",
   }, // "Later" on a request (0381): the needs-you read joins it on every
   // Review page and count, so a missing table fails every needs-you read.
   {
