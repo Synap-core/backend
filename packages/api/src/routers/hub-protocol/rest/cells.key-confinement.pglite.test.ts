@@ -137,7 +137,6 @@ import { hubWidgetDefinitionsRouter } from "../widget-definitions.js";
 import { hubViewsRouter } from "../views.js";
 import { runAsBrowserPerson } from "../../../utils/device-session.js";
 import { reviseProposal } from "../../../services/proposals/proposals-service.js";
-import { installCellFromDefinition } from "../../../services/cells/install-cell-from-definition.js";
 import {
   readCellSites,
   setCellSites,

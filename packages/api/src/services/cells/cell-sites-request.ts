@@ -37,6 +37,7 @@ import {
 import { widgetDefinitions } from "@synap/database/schema";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
 import { openLink } from "../../utils/deep-links.js";
+import { settleSupersededProposals } from "../proposals/settle-superseded.js";
 import { cellContentFingerprint } from "./cell-content-fingerprint.js";
 import { cellLiveRefusal } from "./cell-live-authority.js";
 import { MAX_CELL_SITES } from "./cell-site-rules.js";
@@ -164,6 +165,11 @@ export async function requestCellSites(input: {
       set: { ...endedByNoPersonSet(), updatedAt: new Date() },
       where: inArray(proposals.id, moot),
     });
+    // The queue drops them. (This request never carries a file.)
+    await settleSupersededProposals(
+      moot.map((id) => ({ id, workspaceId: cell.workspaceId, data: null })),
+      input.userId
+    );
   }
   if (same) return proposed(same.id);
 
@@ -203,7 +209,13 @@ export async function requestCellSites(input: {
 /** The open requests about one cell, newest first. */
 async function pendingRequests(db: DbOrTx, cellId: string) {
   const rows = await db
-    .select({ id: proposals.id, data: proposals.data })
+    .select({
+      id: proposals.id,
+      // One key of the payload, never the whole of it (nested or flat, `askOf`).
+      contentSha256: drizzleSql<
+        string | null
+      >`coalesce(${proposals.data} -> 'data', ${proposals.data}) ->> 'contentSha256'`,
+    })
     .from(proposals)
     .where(
       and(
@@ -214,7 +226,7 @@ async function pendingRequests(db: DbOrTx, cellId: string) {
       )
     )
     .orderBy(desc(proposals.createdAt));
-  return rows.map((r) => ({ id: r.id, ...askOf(r.data) }));
+  return rows;
 }
 
 /** What a stored request asks for (the gate keeps the door's payload under `data`). */
