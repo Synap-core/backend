@@ -11,8 +11,8 @@
  *    (rules out two concurrent Homes), and the first view still exists;
  *  - an attachment with no slot is never the Home, and is kept;
  *  - someone who sees the goal but holds no seat in its project's space is
- *    refused; a viewer of the space changes nothing (their choice is refused in
- *    words, never filed); a stranger does not find it;
+ *    refused; a viewer of the space changes nothing (their request is filed
+ *    for the owner, as for a project's Home); a stranger does not find it;
  *  - an agent's choice is a pending proposal, nothing written;
  *  - APPROVING an agent's choice replaces the Home the goal had (one, not two);
  *  - a Home the reader cannot open is SAID (never "no Home"), with nothing
@@ -288,12 +288,9 @@ describe("a goal owns ONE Home (its detail slot), on the real gate", () => {
     expect(await homeOf(GOAL)).toEqual([COCKPIT]);
   });
 
-  it("a viewer of the space changes nothing: their choice is refused in words, never filed", async () => {
-    // A role on Viewer never changes a record (one table, 0608): refused, not
-    // sent to the owner as a request.
-    await expect(setHome(surfaces(VIEWER), BOARD)).rejects.toMatchObject({
-      code: "FORBIDDEN",
-      message: expect.stringContaining("Your role may not do this here"),
+  it("a viewer of the space changes nothing: their choice waits for the owner", async () => {
+    expect(await setHome(surfaces(VIEWER), BOARD)).toMatchObject({
+      status: "proposed",
     });
     expect(await homeOf(GOAL)).toEqual([COCKPIT]);
   });

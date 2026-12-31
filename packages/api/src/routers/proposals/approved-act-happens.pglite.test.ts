@@ -114,9 +114,9 @@ const [OWNER, ADMIN, EDITOR, EDITOR_2, VIEWER, MAKER] = Array.from(
   { length: 6 },
   () => randomUUID()
 ) as [string, string, string, string, string, string];
-const [MONEY, OTHER, KIND, LEAD, CAUTIOUS] = Array.from({ length: 5 }, () =>
+const [MONEY, OTHER, KIND, LEAD] = Array.from({ length: 4 }, () =>
   randomUUID()
-) as [string, string, string, string, string];
+) as [string, string, string, string];
 
 const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
   (await h.client!.query<T>(sql, p)).rows;
@@ -143,10 +143,8 @@ beforeAll(async () => {
       [ADMIN, "admin"],
       [EDITOR, "editor"],
       [EDITOR_2, "editor"],
-      // Where the record is kept, an editor whose role asks first for every
-      // change and deletion (a viewer never asks: its write is refused in
-      // words, one table 0608); where it may go, a plain editor.
-      [VIEWER, "editor"],
+      // A viewer where the record is kept, an editor where it may go.
+      [VIEWER, ws === MONEY ? "viewer" : "editor"],
       [MAKER, "viewer"],
     ])
       await q(
@@ -154,15 +152,6 @@ beforeAll(async () => {
         [randomUUID(), ws, user, role]
       );
   }
-  await q(
-    `insert into grant_roles (id, name, permissions, for_people, base, acts, came_from)
-     values ($1, 'Asks first', array['*'], true, 'editor', '{"record.change":"asks_first","record.delete":"asks_first"}'::jsonb, 'person')`,
-    [CAUTIOUS]
-  );
-  await q(
-    `update workspace_members set team_role_id = $2 where workspace_id = $1 and user_id = $3`,
-    [MONEY, CAUTIOUS, VIEWER]
-  );
   await q(
     `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active)
      values ($1, 'invoice', 'Invoice', 'system', 'kind', 'workspace', true),
@@ -436,14 +425,6 @@ it("where any editor may decide, an editor who may decide it is named too", asyn
       (err: unknown) => String(err)
     );
   await q(`update users set name = 'Bea' where id = $1`, [EDITOR_2]);
-  // Names are given for up to three people: the editor whose role asks first
-  // reads as a plain viewer here, so the people who may decide stay three.
-  const seat = (role: string) =>
-    q(
-      `update workspace_members set role = $3 where workspace_id = $1 and user_id = $2`,
-      [MONEY, VIEWER, role]
-    );
-  await seat("viewer");
   try {
     const act = ACTS.delete!;
     const mine = await asked(act, EDITOR);
@@ -460,13 +441,12 @@ it("where any editor may decide, an editor who may decide it is named too", asyn
     await approve(EDITOR_2, mine.proposalId);
     expect(await act.happened(mine.id)).toBe(true);
   } finally {
-    await seat("editor");
     await policy({});
     await q(`update users set name = null where id = $1`, [EDITOR_2]);
   }
 });
 
-describe("a change somebody whose role asks first makes", () => {
+describe("a change a viewer asks for", () => {
   const change = {
     ask: async (records: Entities, ids: string[]) =>
       ids.length === 1
