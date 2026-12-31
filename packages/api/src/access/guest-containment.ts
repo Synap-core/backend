@@ -48,6 +48,7 @@
  * ({@link podAccessReportMiddleware}); wave B3 refuses it there.
  */
 
+import { maskJsonResponse } from "./hidden-fields.js";
 import { runWithPersonGrantOf } from "./person-grant.js";
 import { TRPCError } from "@trpc/server";
 import type { MiddlewareHandler } from "hono";
@@ -201,6 +202,13 @@ export const podAccessReportMiddleware = t.middleware(
  * `authMiddleware` (which sets `userId`). A guest gets the one refusal, 403. A
  * failed audience probe throws (a 5xx), never a pass. A principal with no pod
  * access is REPORTED (B1, `access/pod-access.ts`).
+ *
+ * The rest of the request runs under the person's TEAM ROLES (0597), as a
+ * tRPC or Hub REST request does, and its JSON answer leaves without the fields
+ * hidden from them. Entered HERE because every session door must mount this
+ * (tripwires `guest-containment-session-doors`, `session-doors-refuse-guests`),
+ * so a new one cannot forget it. It is not a mask EXIT (`runMaskedExit`): the
+ * chat door calls tRPC, whose own exit masks what it streams.
  */
 export const refuseGuestSession: MiddlewareHandler = async (c, next) => {
   const userId = (c.get as (key: string) => unknown)("userId");
@@ -217,6 +225,10 @@ export const refuseGuestSession: MiddlewareHandler = async (c, next) => {
     ) {
       return c.json(NO_SEAT_REFUSED_BODY, 403);
     }
+    return runWithPersonGrantOf(userId, async () => {
+      await next();
+      await maskJsonResponse(c);
+    });
   }
   return next();
 };

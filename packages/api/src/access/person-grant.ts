@@ -15,10 +15,14 @@
  *  - the request doors: tRPC (`protectedProcedure`, `scopedProcedure`, a
  *    request served over HTTP: `runPersonGrantIfServed`), Hub REST
  *    (`personGrantHubMiddleware`, after auth: a key, an app's person token, a
- *    session, an AI-service turn), MCP (the HTTP handler), the external API;
+ *    session, an AI-service turn), MCP (the HTTP handler), the external API,
+ *    and every session door beside them (`refuseGuestSession`: files, chat,
+ *    captures, dictation);
+ *  - a capability link that reads as its person (the calendar feed);
  *  - every run that acts for a person outside a request with a key's grant
  *    (`runForPerson`: a replayed write, an import, a PR observation, a turn's
- *    inputs, a published page's reads) and an automation run (jobs);
+ *    inputs, a published page's reads, the morning brief, a session's recall,
+ *    each reader of a live push) and an automation run (jobs);
  *  - the access door (`door.ts`) for the principal it judges: realtime rooms.
  *
  * Imports only packages realtime ships: `door.ts` is vendored into it.

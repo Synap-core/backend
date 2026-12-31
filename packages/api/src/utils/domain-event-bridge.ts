@@ -51,6 +51,8 @@ import { entityToWire } from "../routers/hub-protocol/rest/_codecs/entity.js";
 // Subpath: no boss/db side effects.
 import { validateEmitPayload } from "@synap/events/realtime-schemas";
 import { entityAudience } from "../services/status/status-floor.js";
+import { maskAnswer } from "../access/hidden-fields.js";
+import { runWithPersonGrantOf } from "../access/person-grant.js";
 
 const logger = createLogger({ module: "domain-event-bridge" });
 
@@ -322,6 +324,9 @@ export function emitDomainEventToRealtime(event: EventRecord): Promise<void> {
  * it to write it; a create read before its row is visible, or a row already
  * hard-deleted, still reaches them). A failed audience read reaches the
  * writer only, logged: never everyone. Never rejects.
+ *
+ * Each recipient gets it without the fields their team roles hide from them
+ * (0597), as every answer leaves; one whose roles cannot be read gets nothing.
  */
 async function sendToEntityReaders(
   event: EventRecord,
@@ -346,12 +351,16 @@ async function sendToEntityReaders(
       (id): id is string => typeof id === "string" && id.length > 0
     )
   );
-  try {
-    for (const userId of recipients) {
-      postToBridge(JSON.stringify({ event: socketEvent, data, userId }), ctx);
+  for (const userId of recipients) {
+    try {
+      const seen = await runWithPersonGrantOf(userId, () => maskAnswer(data));
+      postToBridge(
+        JSON.stringify({ event: socketEvent, data: seen, userId }),
+        ctx
+      );
+    } catch (err) {
+      logger.warn({ ...ctx, entityId, err }, "pod-wide entity push not sent");
     }
-  } catch (err) {
-    logger.warn({ ...ctx, entityId, err }, "pod-wide entity push not sent");
   }
 }
 

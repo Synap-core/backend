@@ -48,7 +48,7 @@ const MASKS = /trpcMaskedExit\(|runMaskedExit\(|maskAnswer\(|maskToolResult\(/;
 /** 1. Person-grant entries that are not an answer's exit, with why. */
 const ENTRY_NOT_AN_EXIT: Record<string, string> = {
   "packages/api/src/access/guest-containment.ts":
-    "defines `runPersonGrantIfServed`; its callers (trpc.ts, api-key-auth.ts) mask",
+    "defines `runPersonGrantIfServed`, whose callers (trpc.ts, api-key-auth.ts) mask; the session doors' `refuseGuestSession` masks its JSON (`maskJsonResponse`)",
   "packages/api/src/access/door.ts":
     "realtime rooms: a masked person is refused the room (`personSeesWholeStream`)",
   "packages/api/src/routers/hub-protocol-rest.ts":

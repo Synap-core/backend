@@ -10,6 +10,7 @@
  * unknown).
  */
 
+import { TRPCError } from "@trpc/server";
 import { Hono } from "hono";
 import { randomUUID } from "crypto";
 import { createLogger } from "@synap-core/core";
@@ -41,6 +42,7 @@ import {
 } from "../services/entities/entity-fact.js";
 import { MEDIA_COPY_UPLOAD_KIND } from "../services/media-copy/media-copy-documents.js";
 import { canWrite, userPrincipal } from "../access/door.js";
+import { assertTeamRoleMayWrite } from "../utils/team-role-write-check.js";
 import {
   loadSignableDocument,
   loadSignableFileEntity,
@@ -378,6 +380,35 @@ export async function storeDocumentFromBuffer(params: {
 }
 
 /**
+ * FORBIDDEN, in the refusal's words, when the person's TEAM ROLE (0597) does
+ * not let them make the record this upload makes. Asked as the gate asks an
+ * `entities.create`: the record's kind, where it lands, the fields it names.
+ * For the doors that create the entity directly (`materializeEntity`), BEFORE
+ * anything is stored; the governed ones ask it at their gate.
+ */
+async function assertRoleMayUpload(p: {
+  userId: string;
+  workspaceId: string | null;
+  profileSlug?: string;
+  properties?: Record<string, unknown>;
+  projectId?: string;
+}): Promise<void> {
+  const profileSlug = p.profileSlug || "file";
+  const placement = await resolveImportEntityPlacement(db, {
+    userId: p.userId,
+    profileSlug,
+    sourceWorkspaceId: p.workspaceId,
+  });
+  await assertTeamRoleMayWrite(p.userId, {
+    subjectType: "entity",
+    action: "create",
+    workspaceId: placement.workspaceId,
+    projectId: p.projectId ?? null,
+    data: { profileSlug, properties: p.properties ?? {} },
+  });
+}
+
+/**
  * Core upload → document → file-entity pipeline, shared by the Kratos-authed
  * `POST /upload` multipart route AND the Hub-Protocol (API-key) attachment route.
  *
@@ -417,6 +448,7 @@ export async function uploadBufferAsFileEntity(params: {
   /** File the entity into this project (see {@link UploadEntityFields.projectId}). */
   projectId?: string;
 }): Promise<UploadedFileEntity> {
+  await assertRoleMayUpload(params);
   const stored = await storeDocumentFromBuffer({
     userId: params.userId,
     workspaceId: params.workspaceId,
@@ -584,7 +616,12 @@ export const fileUploadApp = new Hono<{
   };
 }>();
 
-// Auth: a Kratos session or a Synap app's device token (app-session.ts)
+/** A refusal in its own words (the team role's), never a failed upload. */
+const isRefusal = (error: unknown): error is TRPCError =>
+  error instanceof TRPCError && error.code === "FORBIDDEN";
+
+// Auth: a Kratos session or a Synap app's device token (app-session.ts). The
+// guest refusal also enters the person's team roles for the rest of the request.
 fileUploadApp.use("/*", appSessionMiddleware());
 fileUploadApp.use("/*", refuseGuestSession);
 
@@ -698,6 +735,7 @@ fileUploadApp.post("/upload", async (c) => {
       })
     );
   } catch (error) {
+    if (isRefusal(error)) return c.json({ error: error.message }, 403);
     logger.error({ err: error }, "File upload failed");
     return c.json({ error: "File upload failed" }, 500);
   }
@@ -826,6 +864,13 @@ fileUploadApp.post("/uploads/finalize", async (c) => {
     return c.json({ error: "Forbidden" }, 403);
   }
   try {
+    if (bound) {
+      await assertRoleMayUpload({
+        ...fields,
+        userId,
+        workspaceId: bound.workspaceId,
+      });
+    }
     const fin = await storeDocumentFromPresignedUpload({
       userId,
       uploadToken,
@@ -862,6 +907,7 @@ fileUploadApp.post("/uploads/finalize", async (c) => {
       })
     );
   } catch (error) {
+    if (isRefusal(error)) return c.json({ error: error.message }, 403);
     logger.error({ err: error }, "Presigned upload finalize failed");
     return c.json({ error: "File upload failed" }, 500);
   }

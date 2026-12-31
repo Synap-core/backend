@@ -24,6 +24,12 @@ vi.mock("../services/status/status-floor.js", () => ({
     return audience.readers;
   }),
 }));
+// Nobody here holds a team role (read from the DB): what a role hides from a
+// reader is pinned in access/person-grant-outside-doors.pglite.test.ts.
+vi.mock("../access/person-grant.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  runWithPersonGrantOf: async (_id: unknown, fn: () => unknown) => fn(),
+}));
 
 /** The log row `emitLifecycleTransition` appends for a kind's move. */
 function transitionRow(overrides: Partial<EventRecord> = {}): EventRecord {

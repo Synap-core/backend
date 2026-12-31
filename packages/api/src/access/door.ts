@@ -97,6 +97,10 @@ export type ReadTarget =
 /**
  * May `p` read `target`? A failed read throws: it is never "no".
  * A room it cannot parse, or of a prefix it does not know, is not readable.
+ *
+ * A ROOM is read under the person's team roles (0597), entered here: the
+ * realtime server asks outside any request, at the join and at every sweep of
+ * the open sockets, and both must answer the same.
  */
 export async function canRead(
   p: Principal,
@@ -106,7 +110,7 @@ export async function canRead(
     return (await readRow(p, target.table, target.id)) !== null;
   }
   if ("workspace" in target) return readsWorkspace(p, target.workspace);
-  return readsRoom(p, target.room);
+  return runWithPersonGrantOf(p.userId, () => readsRoom(p, target.room));
 }
 
 /**
@@ -118,11 +122,7 @@ export async function canJoinRoom(
   roomId: string
 ): Promise<boolean> {
   try {
-    // The realtime server asks outside any request: it enters the person's
-    // team roles (0597) itself, so a room reads as that person's reads do.
-    return await runWithPersonGrantOf(p.userId, () =>
-      canRead(p, { room: roomId })
-    );
+    return await canRead(p, { room: roomId });
   } catch (err) {
     console.error(`[access-door] room check failed: ${roomId}`, err);
     return false;
@@ -283,7 +283,7 @@ async function readsWorkspace(
 
 /**
  * Does the person read the whole live stream of a space (null: the pod)?
- * Under the person grant in force: `canJoinRoom` enters `p`'s own.
+ * Under the person grant in force: `canRead` enters `p`'s own for a room.
  */
 function personReadsWholeStreamOf(
   _p: Principal,
