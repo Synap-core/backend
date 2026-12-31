@@ -20,7 +20,9 @@
  *    last request's receipt is anyone's");
  *  - requests of the same rule share one receipt (rules out "a receipt per
  *    call");
- *  - a session the client started itself is never changed.
+ *  - a session the client started is never changed: a client that named it
+ *    (its conversation) has the request filed there, one that only shares the
+ *    agent's key gets a receipt of its own.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -72,7 +74,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db };
 });
 
-import { runWithNamedSession } from "@synap/database";
+import { runWithClientKey, runWithNamedSession } from "@synap/database";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { resolveAgentRunReceipt } from "./permission-check.js";
 
@@ -167,14 +169,32 @@ describe("an agent receipt keeps the rule of the request that opens it", () => {
     expect(await receiptIn(OPEN, agent)).toBe(await receiptIn(OPEN, agent));
   });
 
-  it("a session the client started itself is not changed by a request that asks first", async () => {
-    const agent = await newAgent();
-    const started = randomUUID();
+  const startedSession = async (clientKey: string) => {
+    const id = randomUUID();
     await q(
       `insert into focus_sessions (id, user_id, title, goal, status, metadata) values ($1, $2, 'Started', 'Its own work', 'active', $3::jsonb)`,
-      [started, USER, JSON.stringify({ clientKey: `agent:${agent}` })]
+      [id, USER, JSON.stringify({ clientKey })]
     );
-    expect(await receiptIn(FORCED, agent)).toBe(started);
+    return id;
+  };
+
+  it("a client that started a session of its own conversation: a request that asks first files there and leaves its rule alone", async () => {
+    const agent = await newAgent();
+    const clientKey = `claude-code:${randomUUID()}|conv:${randomUUID()}`;
+    const started = await startedSession(clientKey);
+    const id = await runWithClientKey(clientKey, () =>
+      receiptIn(FORCED, agent)
+    );
+    expect(id).toBe(started);
+    expect(await asksFirst(started)).toBe(false);
+  });
+
+  it("a client that only shares the agent's key, and named no session: a request that asks first gets a receipt of its own, and the client's session is unchanged", async () => {
+    const agent = await newAgent();
+    const started = await startedSession(`agent:${agent}`);
+    const id = await receiptIn(FORCED, agent);
+    expect(id).not.toBe(started);
+    expect(await asksFirst(id)).toBe(true);
     expect(await asksFirst(started)).toBe(false);
   });
 });
