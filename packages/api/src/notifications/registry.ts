@@ -1530,6 +1530,23 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     ttl: 0,
   },
   {
+    // People who joined before roles existed wait for their owner's answer
+    // (`services/roles-to-answer/roles-to-answer-notice.ts`): once per owner,
+    // in their language; closed once nobody is left. Opens People.
+    type: "roles.to_answer",
+    category: "system",
+    label: "People waiting for a role",
+    icon: "users",
+    priority: "normal",
+    needsYou: "item",
+    staysUntilAnswered: true,
+    titleTemplate: "{{title}}",
+    bodyTemplate: "{{body}}",
+    dedupeWindowMs: 60 * 60 * 1000,
+    defaultChannels: ["in_app"],
+    ttl: 0,
+  },
+  {
     // An update of a space waits, said to whoever can accept it
     // (`services/package-updates/space-update-notices.ts`): ONE open notice
     // per admin for the whole pod, and one per space to its owner where no

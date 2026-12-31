@@ -34,6 +34,7 @@ const HEADLINE_TYPES = [
   "pod.update_rollback_failed",
   "proposal.approval_failed",
   "proposal.created",
+  "roles.to_answer",
   "session.arm_unmatched",
   "session.blocker_goal_ended",
   "space.update_waiting",

@@ -641,6 +641,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
         const {
           reconcileChangedCapabilityTemplates,
           syncSpaceUpdateNotices,
+          syncRolesToAnswerNotices,
           installOfficialAgentTemplates,
           selfHealAgentTemplateLinks,
           syncRendererBundleUpdates,
@@ -684,6 +685,8 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
             // An update may have just arrived: who can say yes is told, in one
             // line. Never throws.
             await syncSpaceUpdateNotices();
+            // The message about roles follows what was answered elsewhere.
+            await syncRolesToAnswerNotices();
           }
         });
         log.info("Registered catalog-synced reconcile handler (IoC)");

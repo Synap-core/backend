@@ -46,6 +46,7 @@ import {
   selfHealAgentTemplateLinks,
   backfillCapabilityEmits,
   syncSpaceUpdateNotices,
+  syncRolesToAnswerNotices,
   normalizeIssuerUrl,
   fetchFederationMetadata,
   syncTrustedIssuerScopeRequest,
@@ -1189,6 +1190,10 @@ async function runStartupHooksInner(): Promise<void> {
   // What waits after the passes above: the people who can say yes are told, in
   // one line. Never throws.
   await syncSpaceUpdateNotices();
+
+  // People who joined before roles existed: their owner is asked, once. Never
+  // throws.
+  await syncRolesToAnswerNotices();
 
   // The catalog installs every official agent template on every pod (founder
   // decision D8) — from the cached catalog, so a restart installs what the

@@ -337,6 +337,11 @@ describe("packageUpdateOpenPath — the links the CLI and agents print", () => {
     expect(packageUpdateOpenPath(["updates"])).toBe("/marketplace?tab=updates");
   });
 
+  it("sends /open/people to People", () => {
+    expect(packageUpdateOpenPath(["people"])).toBe("/members");
+    expect(packageUpdateOpenPath(["people", "x"])).toBeNull();
+  });
+
   it("leaves every other address to the object routes", () => {
     expect(packageUpdateOpenPath(["entity", ID])).toBeNull();
     expect(packageUpdateOpenPath([ID])).toBeNull();

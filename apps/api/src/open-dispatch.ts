@@ -175,8 +175,9 @@ export function packageUpdateOpenTarget(
   /** `?space=<id>`: the update as that space's owner accepts it. */
   space?: string
 ): string | null {
-  if (type === undefined && id === "updates") {
-    return new URL("/open/updates", adminBase).toString();
+  // `/open/people`: the People page, by the same rule.
+  if (type === undefined && (id === "updates" || id === "people")) {
+    return new URL(`/open/${id}`, adminBase).toString();
   }
   if (type === "update" && PACKAGE_SLUG_RE.test(id)) {
     return new URL(

@@ -749,6 +749,12 @@ describe("packageUpdateOpenTarget — template updates' links", () => {
     );
   });
 
+  it("sends /open/people to the same path on pod-admin", () => {
+    expect(packageUpdateOpenTarget(undefined, "people", ADMIN)).toBe(
+      `${ADMIN}/open/people`
+    );
+  });
+
   it("sends /open/updates to the same path on pod-admin", () => {
     expect(packageUpdateOpenTarget(undefined, "updates", ADMIN)).toBe(
       `${ADMIN}/open/updates`

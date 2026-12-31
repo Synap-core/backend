@@ -35,6 +35,7 @@
  *    project seat), `projectSeats` (a person's).
  */
 
+import { syncRolesToAnswerNotices } from "../services/roles-to-answer/roles-to-answer-notice.js";
 import {
   answerRoles,
   peopleToAnswer,
@@ -611,7 +612,9 @@ export const grantRolesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       assertPersonActs(ctx);
-      return answerRoles({ personId: ctx.userId, ...input });
+      const done = await answerRoles({ personId: ctx.userId, ...input });
+      await syncRolesToAnswerNotices();
+      return done;
     }),
 
   /**
