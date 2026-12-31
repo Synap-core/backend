@@ -61,8 +61,10 @@ import {
   SEVERAL_PEOPLE,
   users,
   views,
+  type SQL,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { readersAmong } from "../../utils/read-by-all.js";
 
 type Reader = Pick<typeof db, "select">;
@@ -106,7 +108,7 @@ const CREATE_OPS = new Set([
  * access registry's `ownerPrivate` tables (a file is a record). Who reads one
  * is asked through `readersAmong`, by the same kind.
  */
-const KINDS = {
+const KINDS_OF = {
   entity: {
     table: entities,
     owner: entities.userId,
@@ -150,12 +152,22 @@ const KINDS = {
   },
 } as const;
 
+/** Each kind's table as one plain shape: a read over any kind is typed once. */
+const KINDS = KINDS_OF as Record<
+  keyof typeof KINDS_OF,
+  {
+    table: PgTable & { id: AnyPgColumn };
+    owner: AnyPgColumn;
+    space: AnyPgColumn;
+  }
+>;
+
 /**
  * Configuration that may be one person's own, with its owner and when it is
  * theirs. A setting is never a private thing: one that is not a person's own,
  * or cannot be read, is the admins' to decide, never the asker's alone.
  */
-const SETTINGS = {
+const SETTINGS_OF = {
   skill: {
     table: skills,
     owner: skills.userId,
@@ -172,6 +184,14 @@ const SETTINGS = {
     ownersOnly: drizzleSql<boolean>`${personalities.scope} = 'person'`,
   },
 } as const;
+const SETTINGS = SETTINGS_OF as Record<
+  keyof typeof SETTINGS_OF,
+  {
+    table: PgTable & { id: AnyPgColumn };
+    owner: AnyPgColumn;
+    ownersOnly: SQL<boolean>;
+  }
+>;
 export type SettingKind = keyof typeof SETTINGS;
 
 /** A setting a request names. */

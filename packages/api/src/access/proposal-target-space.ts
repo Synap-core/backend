@@ -41,6 +41,7 @@ import {
   workspaces,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import { visibleSkillsWhere } from "../services/skills/visibility.js";
 import { readByAll } from "../utils/read-by-all.js";
 import { isOwnSetting } from "../services/proposals/own-records.js";
@@ -110,7 +111,11 @@ async function placeOf(
   id: string,
   userId: string
 ): Promise<Row | null> {
-  const table = PLACED[kind];
+  // One plain shape: a read over any kind is typed once.
+  const table = PLACED[kind] as PgTable & {
+    id: AnyPgColumn;
+    workspaceId: AnyPgColumn;
+  };
   const [row] = await db
     .select({ workspaceId: table.workspaceId })
     .from(table)
