@@ -59,6 +59,7 @@ import {
 import { assertMayDecidePersonalRequest } from "../../../utils/proposal-visibility.js";
 import { completeProposalApproval } from "../apply-approval.js";
 import { registerProposalExecutor } from "../execution-registry.js";
+import { settlePersonalRequests } from "../../../services/proposals/settle-personal-requests.js";
 
 const client = (
   database as unknown as {
@@ -669,6 +670,49 @@ describe("a request in no space about records only their owner reads", () => {
       code: "FORBIDDEN",
     });
     await expect(refusesAs(ADMIN, row!)).resolves.toBeUndefined();
+    // The app finds Refuse, and says why Approve is not there.
+    expect(
+      (
+        await resolveViewerReviewVerdicts({
+          userId: ADMIN,
+          roster: true,
+          rows: [row!],
+        })
+      ).get(id)
+    ).toEqual({
+      viewerCanReview: false,
+      viewerCanReviewReason: "refuse-only",
+      viewerCanRefuse: true,
+    });
     expect((await sees(BEN, id)).batch).toBe(false);
+  });
+
+  it("one filed in a space before its reading, about his private record, shows no words to the space's owner until it is read, then is his alone", async () => {
+    const id = randomUUID();
+    const WORDS_OF_IT = "Rename to the lease draft";
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id)
+       values ($1,$2,'pending','update','entity',$3,$4::jsonb,$5,$5,$6)`,
+      [
+        id,
+        SHARED,
+        BENS_RECORD,
+        JSON.stringify({
+          changeType: "update",
+          data: { id: BENS_RECORD, title: WORDS_OF_IT },
+        }),
+        BENS_AGENT,
+        BEN,
+      ]
+    );
+    const before = JSON.stringify(await doors["the list"]!(ANA));
+    expect(before).toContain(id);
+    expect(before).not.toContain(WORDS_OF_IT);
+    expect(JSON.stringify(await doors["the list"]!(BEN))).toContain(
+      WORDS_OF_IT
+    );
+    await settlePersonalRequests();
+    expect(JSON.stringify(await doors["the list"]!(ANA))).not.toContain(id);
+    expect((await sees(BEN, id)).page).toBe(true);
   });
 });
