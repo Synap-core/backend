@@ -261,7 +261,10 @@ function ReaderFrame({
             }}
             data-reader-back=""
           >
-            <span className="sm:hidden">{t("reader.look.back.short")}</span>
+            {/* A phone keeps the room for the title. */}
+            <span className="sm:hidden">
+              {modes.options.find((o) => o.key === "read")?.label}
+            </span>
             <span className="max-sm:hidden">{t("reader.look.back")}</span>
           </Button>
         )}

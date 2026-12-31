@@ -126,7 +126,6 @@ export const en = {
   "reader.trail.aria": "Breadcrumb",
   "reader.edit.done": "Done",
   "reader.look.back": "Back to reading",
-  "reader.look.back.short": "Back",
   "reader.signedInAs": "Signed in as {who}",
 } as const;
 
@@ -246,7 +245,6 @@ export const fr: Catalog<typeof en> = {
   "reader.trail.aria": "Fil d’Ariane",
   "reader.edit.done": "Terminé",
   "reader.look.back": "Retour à la lecture",
-  "reader.look.back.short": "Retour",
   "reader.signedInAs": "Connecté en tant que {who}",
 };
 

@@ -9,7 +9,8 @@
  *    are behind the chevron, only when there are several;
  *  - unsaved work holds the way out; the keyboard goes the whole way;
  *  - no page yet: it leads to making one;
- *  - Edit is a button of its own beside Share, not one of the ways to read.
+ *  - Edit is a button of its own beside Share; the source is an entry of the
+ *    bar's menu, with a visible way back to reading.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
@@ -560,36 +561,81 @@ describe("the switch, on a page made from it", () => {
   });
 });
 
-describe("Edit, on slides", () => {
-  const edit = () => host.querySelector("[data-reader-edit]");
-  const reading = () =>
-    [...host.querySelectorAll("header [role=radio]")].map((r) => r.textContent);
-
-  it("is a button of its own, not one of the ways to read; Done goes back", async () => {
-    onDeck([made(DECK)]);
-    h.answers["renderers.status"] = SLIDES_PACK;
-    await show(DECK);
-    expect(edit()?.textContent).toBe("Edit");
-    expect(reading()).toEqual(["Read", "Source"]);
-    const read = () => host.querySelector("[data-document-read]")!;
-    expect(read().hasAttribute("hidden")).toBe(false);
-    await press(edit());
-    expect(edit()!.textContent).toBe("Done");
-    expect(read().hasAttribute("hidden")).toBe(true);
-    expect(reading()).toEqual([]);
-    await press(edit());
-    expect(read().hasAttribute("hidden")).toBe(false);
-  });
-
-  it("is not there for who may not edit", async () => {
+describe("reading, editing and the source, on slides", () => {
+  const edit = () => host.querySelector<HTMLElement>("[data-reader-edit]");
+  const back = () => host.querySelector<HTMLElement>("[data-reader-back]");
+  const more = () =>
+    host.querySelector<HTMLElement>("[aria-label^='More about']");
+  /** The looks in the bar's menu, once it is open. */
+  const looks = () => [
+    ...document.querySelectorAll<HTMLElement>("[data-reader-look]"),
+  ];
+  const isReading = () =>
+    !host.querySelector("[data-document-read]")!.hasAttribute("hidden");
+  const source = () => host.querySelector("[data-document-source]");
+  const onSlides = async (canEdit = true) => {
     onDeck([made(DECK)]);
     h.answers["renderers.status"] = SLIDES_PACK;
     h.answers["documents.get"] = {
       ...(h.answers["documents.get"] as object),
-      canEdit: false,
+      canEdit,
     };
     await show(DECK);
+  };
+
+  it("Edit is a button of its own; Done goes back", async () => {
+    await onSlides();
+    expect(edit()?.textContent).toBe("Edit");
+    expect(isReading()).toBe(true);
+    await press(edit());
+    expect(edit()!.textContent).toBe("Done");
+    expect(isReading()).toBe(false);
+    // Edited, it offers no other look: Done first.
+    await press(more());
+    expect(looks()).toEqual([]);
+    await key(document.activeElement!, "Escape");
+    await press(edit());
+    expect(isReading()).toBe(true);
+  });
+
+  it("the source is an entry of the menu, never a tab; the button in Edit's place leads back", async () => {
+    await onSlides();
+    expect(host.querySelector("[role=radio]")).toBeNull();
+    expect(back()).toBeNull();
+    await press(more());
+    expect(looks().map((l) => l.textContent)).toEqual(["View source"]);
+    await press(looks()[0]);
+    expect(more()!.getAttribute("aria-expanded")).toBe("false");
+    expect(source()).toBeTruthy();
+    expect(isReading()).toBe(false);
     expect(edit()).toBeNull();
-    expect(reading()).toEqual(["Read", "Source"]);
+    await press(back());
+    expect(source()).toBeNull();
+    expect(isReading()).toBe(true);
+    expect(edit()).toBeTruthy();
+    // The button went with the source: the focus is not lost.
+    expect(document.activeElement).toBe(more());
+  });
+
+  it("the same entry leads back too", async () => {
+    await onSlides();
+    await press(more());
+    await press(looks()[0]);
+    await press(more());
+    expect(looks().map((l) => l.textContent)).toEqual(["Back to reading"]);
+    await press(looks()[0]);
+    expect(source()).toBeNull();
+    expect(isReading()).toBe(true);
+  });
+
+  it("who may not edit has the source and the way back, and no Edit", async () => {
+    await onSlides(false);
+    expect(edit()).toBeNull();
+    await press(more());
+    await press(looks()[0]);
+    expect(source()).toBeTruthy();
+    await press(back());
+    expect(isReading()).toBe(true);
+    expect(edit()).toBeNull();
   });
 });
