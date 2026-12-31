@@ -190,7 +190,7 @@ export function refuseWithheldRecord(
   }
   if (input?.[RECORD_WITHHELD_KEY] !== true || !RECORD_PATHS.has(path)) return;
   throw new Error(
-    `This step uses {{${path}}}, the record this message is filed on, and the person this automation runs for cannot read that record. Share the record with them, or check that it is there before this step.`
+    `This step uses {{${path}}}, the record this message is filed on, and not everybody who reads this run can read that record. Share the record with everybody there, or check that it is there before this step.`
   );
 }
 

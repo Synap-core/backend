@@ -1441,7 +1441,9 @@ describe("a run handed a message without the record it is filed on", () => {
         chain([{ id: "save", type: "output", data: saves(`About ${ref}`) }])
       );
       expect(out.status).toBe("failed");
-      expect(out.error_message).toMatch(/cannot read that record/);
+      expect(out.error_message).toMatch(
+        /not everybody who reads this run can read that record/
+      );
       expect(out.saved).toEqual([]);
     }
   );
@@ -1458,7 +1460,9 @@ describe("a run handed a message without the record it is filed on", () => {
       ])
     );
     expect(out.status).toBe("failed");
-    expect(out.error_message).toMatch(/cannot read that record/);
+    expect(out.error_message).toMatch(
+      /not everybody who reads this run can read that record/
+    );
     expect(out.saved).toEqual([]);
   });
 
