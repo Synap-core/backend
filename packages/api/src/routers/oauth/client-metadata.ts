@@ -718,8 +718,9 @@ async function readLogo(
 ): Promise<string | null | undefined> {
   if (!logoUri) return null;
   try {
-    const target = await resolvePublicIssuerEndpoint(logoUri, deps.lookup);
-    const { pathname, search } = new URL(logoUri);
+    const { origin, pathname, search } = new URL(logoUri);
+    // The host is what is checked and pinned: the resolver refuses a query.
+    const target = await resolvePublicIssuerEndpoint(origin, deps.lookup);
     const { statusCode, bytes } = await pinnedHttpsGet(
       target,
       pathname + search,
