@@ -71,6 +71,7 @@ vi.mock("../../_lib/presence/use-request-doors", () => ({
 import { ReaderLocaleScope } from "../../../lib/i18n/locale-provider";
 import {
   APPEARS_AFTER_MS,
+  GIVE_UP_AFTER_MS,
   SLOW_AFTER_MS,
 } from "../../_lib/app-opening/app-opening";
 import * as openingCopy from "../../_lib/app-opening/copy";
@@ -312,6 +313,69 @@ describe("an app that is approved or remembered", () => {
       podApproved: true,
     });
     expect(text()).not.toContain("didn’t open");
+  });
+});
+
+describe("nothing answers", () => {
+  const succeed = () =>
+    act(async () => {
+      (h.sent.at(-1)!.cb as Callbacks).onSuccess({ redirectTo: "#done" });
+    });
+
+  it("an Allow still out: failed after 20 s, and the retry reads again without sending a second", async () => {
+    await draw(read(SILENT));
+    await wait(GIVE_UP_AFTER_MS - 1);
+    expect(button("Try again")).toBeUndefined();
+    await wait(1);
+    expect(text()).toContain(`${NAME} didn’t open`);
+    expect(text()).toContain("Your account didn’t answer.");
+    await press("Try again");
+    expect(h.refetched).toBe(1);
+    expect(h.sent).toHaveLength(1);
+    expect($("[data-app-opening]")!.dataset.appOpening).toBe("app");
+    // It gets the same patience again.
+    await wait(GIVE_UP_AFTER_MS);
+    expect(button("Try again")).toBeDefined();
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it("an Allow that answered and left the page here: the retry reads again, then sends", async () => {
+    await draw(read(SILENT));
+    await succeed();
+    await wait(GIVE_UP_AFTER_MS);
+    await press("Try again");
+    expect(h.refetched).toBe(1);
+    expect(h.sent).toHaveLength(2);
+  });
+
+  it("the retry's read does not answer: nothing is sent, and it says so again", async () => {
+    await draw(read(SILENT));
+    await succeed();
+    await wait(GIVE_UP_AFTER_MS);
+    h.refetch = async () => ({
+      ...read(SILENT),
+      isError: true,
+      error: UNANSWERED.error,
+    });
+    await press("Try again");
+    expect(text()).toContain(`${NAME} didn’t open`);
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it("a first read that never answers: failed after 20 s, Try again reads again", async () => {
+    await draw(LOADING);
+    await wait(GIVE_UP_AFTER_MS);
+    expect(text()).toContain("The page didn’t open");
+    await press("Try again");
+    expect(h.refetched).toBe(1);
+    expect(h.sent).toEqual([]);
+  });
+
+  it("speaks French", async () => {
+    await draw(read(SILENT), "fr");
+    await wait(GIVE_UP_AFTER_MS);
+    expect(text()).toContain(`${NAME} ne s’est pas ouvert`);
+    expect(button("Réessayer")).toBeDefined();
   });
 });
 

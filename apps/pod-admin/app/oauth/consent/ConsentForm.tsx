@@ -11,7 +11,10 @@ import {
 } from "react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
-import { AppOpening } from "../../_lib/app-opening/app-opening";
+import {
+  AppOpening,
+  GIVE_UP_AFTER_MS,
+} from "../../_lib/app-opening/app-opening";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { PresetRadio } from "../../_lib/access/access-preset-radio";
 import { AGENT_ACCESS_CATALOGS } from "../../_lib/access/agent-access-copy";
@@ -329,10 +332,15 @@ export function ConsentForm({
   // a retry. `decideHere`: the pod took the approval back, the screen decides.
   const [openFailed, setOpenFailed] = useState<{ line?: string } | null>(null);
   const [decideHere, setDecideHere] = useState(false);
+  // The pod-approved Allow is out and not answered: never send a second one.
+  const approving = useRef(false);
+  // Nothing answered for `GIVE_UP_AFTER_MS`.
+  const [stalled, setStalled] = useState(false);
 
   const act = useCallback(
     (approve: boolean, opts?: { podApproved?: boolean }) => {
       setStep({ kind: "working", approve });
+      if (opts?.podApproved) approving.current = true;
       decide.mutate(
         opts?.podApproved && podApprovedInput
           ? // The server gives what the approval gives, in the person's own
@@ -353,12 +361,17 @@ export function ConsentForm({
             },
         {
           onSuccess: ({ redirectTo }) => {
+            if (opts?.podApproved) approving.current = false;
             // Built server-side from the client's REGISTERED redirect_uri, so
             // this is never an attacker-chosen destination. Top-level navigate
             // (not router.push) — the target is off-origin.
             window.location.href = redirectTo;
           },
           onError: (err) => {
+            if (opts?.podApproved) {
+              approving.current = false;
+              setStalled(false);
+            }
             if (isLoginRequired(err)) {
               setStep({ kind: "reconfirming" });
               signInAgain();
@@ -462,13 +475,40 @@ export function ConsentForm({
   const unread =
     !context.data &&
     (context.isLoading || context.isFetching || isTransient(context.error));
-  if (
+  const quiet =
     (opening || unread) &&
     !reconfirming &&
     !podCredential &&
-    step.kind !== "denied"
-  ) {
-    const readFailed = unread && context.isError && !context.isFetching;
+    step.kind !== "denied";
+  const readFailed = unread && context.isError && !context.isFetching;
+  const waiting = quiet && !stalled && !readFailed && !(opening && openFailed);
+  // Each wait has its own patience: the read, then the Allow, then a retry.
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setStalled(true), GIVE_UP_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, opening]);
+
+  // Read where things stand first. An Allow still out is left to answer: it is
+  // never sent twice.
+  const retryOpening = () => {
+    setStalled(false);
+    setOpenFailed(null);
+    void context.refetch().then((again) => {
+      if (approving.current) return;
+      if (again.isError && isTransient(again.error)) {
+        setOpenFailed({});
+        return;
+      }
+      if (again.isError || again.data?.podConsent?.decision !== "silent") {
+        setDecideHere(true);
+        return;
+      }
+      act(true, { podApproved: true });
+    });
+  };
+
+  if (quiet) {
     return (
       <AppOpening
         app={
@@ -481,17 +521,14 @@ export function ConsentForm({
             : null
         }
         failure={
-          opening && openFailed
-            ? {
-                line: openFailed.line,
-                onRetry: () => {
-                  setOpenFailed(null);
-                  act(true, { podApproved: true });
-                },
-              }
-            : readFailed
+          opening && (openFailed || stalled)
+            ? { line: openFailed?.line, onRetry: retryOpening }
+            : readFailed || stalled
               ? {
-                  onRetry: () => void context.refetch(),
+                  onRetry: () => {
+                    setStalled(false);
+                    void context.refetch();
+                  },
                   busy,
                   other: {
                     label: t("readFailed.decline"),

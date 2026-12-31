@@ -8,7 +8,8 @@
  *   not known yet   an empty plate and "One moment…" (`app` null);
  *   opening         the app's mark and its name;
  *   slow            one more line, in a space already kept for it;
- *   failed          the same place, one plain line, a retry.
+ *   failed          the same place, one plain line, a retry. The caller comes
+ *                   here too when nothing answered for `GIVE_UP_AFTER_MS`.
  *
  * Nothing is drawn for the first `APPEARS_AFTER_MS`: a quick pass shows no
  * screen at all. `app` is given ONLY when the server said the app is approved
@@ -25,6 +26,8 @@ const CATALOGS = { en, fr };
 
 export const APPEARS_AFTER_MS = 300;
 export const SLOW_AFTER_MS = 5_000;
+/** No answer by then: the caller shows the failed state, with a retry. */
+export const GIVE_UP_AFTER_MS = 20_000;
 
 export interface OpeningFailure {
   /** Why, in one plain line; absent = the pod did not answer. */

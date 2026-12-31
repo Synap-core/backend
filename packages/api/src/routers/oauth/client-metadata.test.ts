@@ -639,6 +639,15 @@ describe("CIMD — document validation", () => {
       });
     });
 
+    it("is asked with the query its address carries", async () => {
+      const body = JSON.stringify(doc({ logo_uri: `${LOGO}?v=3&size=64` }));
+      await logoAfter({ body }, { body: PNG });
+      expect(m.httpsRequest.mock.calls[1]![0]).toMatchObject({
+        hostname: PUBLIC_IP,
+        path: "/icon.png?v=3&size=64",
+      });
+    });
+
     it("is typed by its bytes: an SVG or a page is no picture", async () => {
       const svg = {
         headers: { "content-type": "image/png" },

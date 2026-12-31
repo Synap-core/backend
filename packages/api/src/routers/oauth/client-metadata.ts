@@ -719,9 +719,10 @@ async function readLogo(
   if (!logoUri) return null;
   try {
     const target = await resolvePublicIssuerEndpoint(logoUri, deps.lookup);
+    const { pathname, search } = new URL(logoUri);
     const { statusCode, bytes } = await pinnedHttpsGet(
       target,
-      new URL(logoUri).pathname,
+      pathname + search,
       {
         timeoutMs: LOGO_TIMEOUT_MS,
         maxBytes: LOGO_MAX_BYTES,
