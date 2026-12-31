@@ -3816,7 +3816,8 @@
             "type": "string",
             "enum": ["applied", "proposed", "duplicate-ignored"]
           },
-          "result": {}
+          "result": {},
+          "hint": { "type": "string" }
         },
         "required": [
           "status",
