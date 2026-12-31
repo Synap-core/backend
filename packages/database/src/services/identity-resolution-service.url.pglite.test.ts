@@ -22,7 +22,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
-import { entities, entityIdentitySignals } from "../schema/index.js";
+import { users, entities, entityIdentitySignals } from "../schema/index.js";
 import {
   extractIdentitySignals,
   registerIdentitySignals,
@@ -66,7 +66,7 @@ let db: any;
 
 beforeAll(async () => {
   pg = new PGlite();
-  for (const t of [entities, entityIdentitySignals]) {
+  for (const t of [users, entities, entityIdentitySignals]) {
     await pg.exec(ddlFor(t as unknown as PgTable));
   }
   await pg.exec(

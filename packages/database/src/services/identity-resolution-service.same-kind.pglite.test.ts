@@ -27,6 +27,7 @@ import { SQL, eq } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../schema/index.js";
 import {
+  users,
   entities,
   entityIdentitySignals,
   entityPropertyIndex,
@@ -78,6 +79,7 @@ beforeAll(async () => {
   pg = new PGlite();
   // The weak (name) path also reads property_defs + entity_property_index.
   for (const t of [
+    users,
     entities,
     entityIdentitySignals,
     profiles,

@@ -49,9 +49,47 @@ import {
   propertyDefs,
 } from "../schema/index.js";
 import type * as schema from "../schema/index.js";
-import { readableObjectIds } from "../utils/channel-visibility.js";
+import {
+  hasObjectRoomFloor,
+  readableObjectIds,
+} from "../utils/channel-visibility.js";
+import { personOfOwner } from "../utils/owner-person.js";
+import { createLogger } from "@synap-core/core";
 
 type Db = PostgresJsDatabase<typeof schema>;
+
+const logger = createLogger({ module: "identity-resolution" });
+let warnedNoFloor = false;
+
+/**
+ * Which signal holders the person behind `userId` may read. An agent stands for
+ * its person; an agent nobody owns matches nothing. No read floor registered in
+ * this process → nothing, said once: every match would become a new record.
+ */
+async function readableHolders(
+  db: Db,
+  userId: string,
+  holderIds: string[]
+): Promise<string[]> {
+  if (!hasObjectRoomFloor("entity")) {
+    if (!warnedNoFloor) {
+      warnedNoFloor = true;
+      logger.warn(
+        "No entity read floor is registered in this process: identity matching finds nothing"
+      );
+    }
+    return [];
+  }
+  const person = await personOfOwner(db, userId);
+  if (person === null) return [];
+  const readable = await readableObjectIds(
+    db,
+    "entity",
+    person ?? userId,
+    holderIds
+  );
+  return holderIds.filter((id) => readable.has(id));
+}
 
 /** Identity atoms that are globally unique per subject → auto-resolve. */
 export type StrongSignalType =
@@ -654,18 +692,10 @@ export async function resolveIdentity(
         ...(await legacyUrlAtOwners(db, normalizedSignals)),
       ]),
     ];
-    // The read floor is registered by the layer that owns it (the api's entity
-    // rule). Not registered in this process → nothing is readable → no match.
-    let ownerIds = holderIds;
-    if (!params.podWideBecause && holderIds.length > 0) {
-      const readable = await readableObjectIds(
-        db,
-        "entity",
-        params.userId,
-        holderIds
-      );
-      ownerIds = holderIds.filter((id) => readable.has(id));
-    }
+    const ownerIds =
+      params.podWideBecause || holderIds.length === 0
+        ? holderIds
+        : await readableHolders(db, params.userId, holderIds);
 
     if (ownerIds.length > 0) {
       // A signal pointing at a deleted/missing row is ignored (falls through).
