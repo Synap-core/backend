@@ -62,6 +62,7 @@ import {
   type BindingRung,
   type BindingSituation,
 } from "./resolve-binding-rung.js";
+import { subjectFilterVerdicts } from "../playbooks/subject-filter.js";
 
 const logger = createLogger({ module: "bind-on-facts" });
 
@@ -166,6 +167,18 @@ export async function loadBindingFacts(input: {
         title: row.title ?? null,
         preview: row.preview ?? null,
         properties: (row.properties as Record<string, unknown> | null) ?? {},
+        filterVerdicts: await subjectFilterVerdicts({
+          recordId: input.subjectEntityId,
+          userId: input.userId,
+          // Only its own kind's playbooks can bind it by subject.
+          playbooks: pool.filter((p) => {
+            const sp = p.subjectProfile as {
+              filter?: unknown;
+              profileSlug?: unknown;
+            } | null;
+            return sp?.filter != null && sp.profileSlug === row.kind;
+          }),
+        }),
         path: at.ok
           ? { current: at.target.current, options: at.target.lifecycle.options }
           : null,

@@ -16,9 +16,12 @@ import {
   profiles,
   relations,
   automationClaims,
-  drizzleSql,
 } from "@synap/database";
 import { entityInRunSpace, inRunSpace } from "../../utils/run-space.js";
+import {
+  fieldIs,
+  storedFiltersWhere,
+} from "../../utils/stored-filter-words.js";
 import { resolveTemplate, resolveBoundValue } from "../template-resolve.js";
 import type { StepContext } from "../automation-executor-types.js";
 
@@ -167,19 +170,19 @@ export async function executeRelatedEntitiesStep(
     entityInRunSpace(workspaceId, ownerId),
     ...(ownerReads ? [ownerReads] : []),
   ];
-  for (const [key, rawValue] of Object.entries(data.propertyEquals ?? {})) {
-    const value = resolveBoundValue(rawValue, context);
-    conditions.push(
-      drizzleSql`${entities.properties}->>${key} = ${String(value)}`
-    );
-  }
-  const anyPropertyMatches = Object.entries(
-    data.propertyAnyEquals ?? {}
-  ).flatMap(([key, rawValues]) =>
-    rawValues.map((rawValue) => {
-      const value = resolveBoundValue(rawValue, context);
-      return drizzleSql`${entities.properties}->>${key} = ${String(value)}`;
-    })
+  const equals = Object.entries(data.propertyEquals ?? {}).map(([key, raw]) =>
+    fieldIs(key, resolveBoundValue(raw, context))
+  );
+  if (equals.length > 0)
+    conditions.push(await storedFiltersWhere({ stored: equals }));
+  const anyPropertyMatches = await Promise.all(
+    Object.entries(data.propertyAnyEquals ?? {}).flatMap(([key, rawValues]) =>
+      rawValues.map((raw) =>
+        storedFiltersWhere({
+          stored: [fieldIs(key, resolveBoundValue(raw, context))],
+        })
+      )
+    )
   );
   if (anyPropertyMatches.length > 0)
     conditions.push(or(...anyPropertyMatches)!);

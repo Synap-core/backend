@@ -250,12 +250,7 @@ export { executeTransformStep } from "./steps/transform.js";
 export { executeMessagesQueryStep } from "./steps/messages-query.js";
 export {
   resolveQueryProfileSlug,
-  parseQueryFilterConditions,
   parseQueryOrderBy,
-  QueryFilterParseError,
-  type QueryPropertyCondition,
-  type QueryColumnCondition,
-  type QueryCondition,
   type QueryOrderBy,
 } from "./query-dsl.js";
 export { executeGuardStep, executeSelectStep } from "./steps/control-flow.js";
@@ -1746,6 +1741,7 @@ async function executeAutomationFlow(params: {
                         childOutput = await executeQueryStep(
                           childNode.data as {
                             profileSlug?: string;
+                            filters?: unknown;
                             filter?: string | Record<string, unknown>;
                             limit: number;
                             scope?: string;

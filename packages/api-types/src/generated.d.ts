@@ -8572,8 +8572,8 @@ export type WorkerActivatorMode = (typeof WORKER_ACTIVATOR_MODES)[number];
 /** A declared status: one value, or (schedule only) a list. */
 export type WorkerStatusSpec = string | string[];
 /**
- * "Unless the thing carries `property`": present = a value that is not null,
- * not an empty string and not an empty list. One shape on purpose: the
+ * "Unless the thing carries `property`": it is filled (`is_empty` does not
+ * hold: not absent, null, "" or []). One shape on purpose: the
  * activator's other rules are read off its trigger, and this one is read off
  * the thing itself when the worker fires (the trigger's payload does not carry
  * the thing's properties).
@@ -8584,9 +8584,8 @@ export interface WorkerUnless {
 }
 /**
  * "Only a thing whose `property` is one of `in`": read off the thing when the
- * worker fires, like {@link WorkerUnless}. Values compare trimmed and without
- * case ("Short Video" = "short video"); a list property is kept when any of its
- * items is listed. A thing with no value for it is left out.
+ * worker fires, like {@link WorkerUnless}: the filter operator `in`, so a value
+ * matches as written. A thing with no value for it is left out.
  */
 export interface WorkerOnly {
 	property: string;
@@ -8881,7 +8880,10 @@ export interface QueryNodeDef extends AutomationNodeBase {
 	data: {
 		/** Optional per-node error handling */
 		errorHandling?: NodeErrorHandling;
-		filter: string;
+		/** The older words for the same thing (`{"field": value | {"$gte": …}}`). */
+		filter?: string;
+		/** Which records: the filters lists and views take, all must hold. */
+		filters?: ViewFilter[];
 		label: string;
 		limit: number;
 		/**
@@ -9378,6 +9380,11 @@ export interface PlaybookRunWorkerSpec {
 	 * when the activator declares none.
 	 */
 	only?: WorkerOnly;
+	/**
+	 * The activator's `record`: the runner keeps only a subject that matches
+	 * these shared filters. Omitted when the activator declares none.
+	 */
+	record?: RecordClause;
 }
 export type AutomationNode = TriggerNodeDef | CommandNodeDef | ConditionNodeDef | DelayNodeDef | OutputNodeDef | LoopNodeDef | TransformNodeDef | FetchNodeDef | QueryNodeDef | EntityReadNodeDef | RelatedEntitiesNodeDef | ComputeNodeDef | SelectNodeDef | ClaimNodeDef | GuardNodeDef | MessagesQueryNodeDef | RunsQueryNodeDef | ProposalsQueryNodeDef | SwitchNodeDef | SkillNodeDef | CapabilityNodeDef | SubAutomationNodeDef | PlaybookRunNodeDef;
 export interface AutomationEdge {
@@ -10090,6 +10097,7 @@ export interface AttachedLooks {
 declare const RENDERER_SINGLE_CONTENT_TYPES: readonly [
 	"document",
 	"slides",
+	"page",
 	"entity-card",
 	"entity-detail",
 	"playbook",
@@ -10275,7 +10283,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit"
 	];
 	readonly "files.image": readonly [
-		"id"
+		"id",
+		"large"
 	];
 	readonly "find.things": readonly [
 		"query",
@@ -10340,6 +10349,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"documentId",
 		"op",
 		"params"
+	];
+	readonly "pageLayout.get": readonly [
+		"documentId"
 	];
 	readonly "palette.route": readonly [
 		"query",
@@ -10596,6 +10608,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly run_playbook: {
 		readonly params: "object";
 		readonly playbookId: "uuid!";
+	};
+	readonly save_page: {
+		readonly baseRevision: "posint!";
+		readonly documentId: "uuid!";
+		readonly page: "structure!";
 	};
 	readonly save_slides: {
 		readonly baseRevision: "posint!";
@@ -14920,6 +14937,8 @@ export interface RendererBundleDefaultsRow {
 	document?: string;
 	/** The cell slides are edited in (frame contract 66). */
 	slides?: string;
+	/** The cell a made page is edited in (frame contract 73). */
+	page?: string;
 }
 declare const GOVERNANCE_CEILING_AXES: [
 	"daily_write_count",
@@ -21387,6 +21406,12 @@ export interface PlaybookActivator {
 		in: string[];
 		property: string;
 	};
+	/**
+	 * per_thing `created` / `enters_status` / `schedule`: keep only a thing that
+	 * matches these shared filters (lists, views, goal checks and automation
+	 * triggers read the same). Replaces `unless` / `only` for new starts.
+	 */
+	record?: RecordClause;
 	/**
 	 * Answers to the playbook's declared params that this start fixes (and
 	 * `subjectId`: one fixed thing to work on). Passed to every run it starts.
@@ -46409,6 +46434,21 @@ export interface GoalMoveState {
 	/** Workers a move left paused; `null` = one they cannot open. */
 	pausedWorkers: Array<string | null>;
 }
+export type SessionHoldResult = {
+	holds: ObjectRef & {
+		channelId: string;
+	};
+	status: "held";
+} | {
+	status: "released";
+} | {
+	proposalId: string;
+	reviewUrl?: string;
+	status: "proposed";
+} | {
+	error: string;
+	status: "refused";
+};
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -59605,6 +59645,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: MakePageResult;
 		}>;
+		pageLayout: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				page: unknown;
+				revision: number;
+				state: "ready";
+			} | {
+				revision: number;
+				state: "page_changed";
+			} | {
+				revision: number;
+				state: "too_large";
+			} | {
+				state: "not_a_page";
+			};
+		}>;
 		pageSource: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -59663,6 +59722,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				message: string;
 				status: string;
+			};
+		}>;
+		savePageLayout: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				baseRevision: number;
+				documentId: string;
+				page: unknown;
+			};
+			meta: object;
+			output: {
+				revision: number;
 			};
 		}>;
 		saveSlides: import("@trpc/server").TRPCMutationProcedure<{
@@ -73382,6 +73452,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					outcome?: "done" | "not_done" | undefined;
 					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
+					record?: unknown;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
 					status?: string | string[] | undefined;
@@ -74123,6 +74194,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						outcome?: "done" | "not_done" | undefined;
 						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
+						record?: unknown;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
 						status?: string | string[] | undefined;
@@ -74945,6 +75017,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					outcome?: "done" | "not_done" | undefined;
 					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
+					record?: unknown;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
 					status?: string | string[] | undefined;
@@ -75683,6 +75756,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						outcome?: "done" | "not_done" | undefined;
 						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
+						record?: unknown;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
 						status?: string | string[] | undefined;
@@ -85587,6 +85661,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					status: string;
 					title: string;
 				} | null | undefined;
+				led?: boolean | undefined;
 				loop: GoalLoopSettings;
 				methodVersion: string;
 				movedAt?: string | null;
@@ -85771,6 +85846,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "unchanged" | "updated";
 				track: TrackView;
 			};
+		}>;
+		setLead: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+				lead: boolean;
+				sessionId: string;
+			};
+			meta: object;
+			output: SessionHoldResult;
 		}>;
 		setParams: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -88154,6 +88238,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							outcome?: "done" | "not_done" | undefined;
 							params?: Record<string, string> | undefined;
 							playbook?: string | undefined;
+							record?: unknown;
 							size?: "per_moment" | "per_thing" | undefined;
 							startsPaused?: true | undefined;
 							status?: string | string[] | undefined;
@@ -88891,6 +88976,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								outcome?: "done" | "not_done" | undefined;
 								params?: Record<string, string> | undefined;
 								playbook?: string | undefined;
+								record?: unknown;
 								size?: "per_moment" | "per_thing" | undefined;
 								startsPaused?: true | undefined;
 								status?: string | string[] | undefined;

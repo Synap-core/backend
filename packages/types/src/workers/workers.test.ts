@@ -9,57 +9,13 @@ import {
   WORKER_TARGET_ROLE,
   effectiveWorkerSize,
   readWorkerTargetMetadata,
-  skippedByOnly,
-  skippedByUnless,
 } from "./index.js";
-
-describe("skippedByUnless (an activator's unless)", () => {
-  const unless = { property: "post-copy-of", present: true as const };
-  it("leaves out a thing that carries the property", () => {
-    expect(skippedByUnless(unless, { "post-copy-of": "post-0" })).toBe(true);
-    expect(skippedByUnless(unless, { "post-copy-of": ["a"] })).toBe(true);
-    expect(skippedByUnless(unless, { "post-copy-of": 0 })).toBe(true);
-  });
-  it("keeps a thing whose value is absent or empty, and every thing when there is no unless", () => {
-    expect(skippedByUnless(unless, {})).toBe(false);
-    expect(skippedByUnless(unless, { "post-copy-of": null })).toBe(false);
-    expect(skippedByUnless(unless, { "post-copy-of": " " })).toBe(false);
-    expect(skippedByUnless(unless, { "post-copy-of": [] })).toBe(false);
-    expect(skippedByUnless(unless, null)).toBe(false);
-    expect(skippedByUnless(undefined, { "post-copy-of": "post-0" })).toBe(
-      false
-    );
-  });
-});
-
-describe("skippedByOnly (an activator's only)", () => {
-  const only = { property: "post-format", in: ["Short Video", "Long Video"] };
-  it("keeps a thing whose value is listed, trimmed and in any case, or a list holding one", () => {
-    expect(skippedByOnly(only, { "post-format": "Short Video" })).toBe(false);
-    expect(skippedByOnly(only, { "post-format": " long video " })).toBe(false);
-    expect(
-      skippedByOnly(only, { "post-format": ["Carousel", "Short Video"] })
-    ).toBe(false);
-  });
-  it("leaves out a thing whose value is not listed, empty, absent or not text", () => {
-    expect(skippedByOnly(only, { "post-format": "Carousel" })).toBe(true);
-    expect(skippedByOnly(only, { "post-format": "" })).toBe(true);
-    expect(skippedByOnly(only, { "post-format": [] })).toBe(true);
-    expect(skippedByOnly(only, { "post-format": 3 })).toBe(true);
-    expect(skippedByOnly(only, {})).toBe(true);
-    expect(skippedByOnly(only, null)).toBe(true);
-  });
-  it("keeps every thing when the activator declares no only", () => {
-    expect(skippedByOnly(undefined, { "post-format": "Carousel" })).toBe(false);
-    expect(skippedByOnly(undefined, null)).toBe(false);
-  });
-});
 
 describe("worker skip reasons", () => {
   it("every worker skip reason is an automation skip reason (one run-row vocabulary)", () => {
     const automation = new Set<string>(Object.values(AUTOMATION_SKIP_REASONS));
     const worker = Object.values(WORKER_SKIP_REASONS);
-    expect(worker.length).toBe(9);
+    expect(worker.length).toBe(10);
     for (const r of worker) expect(automation.has(r)).toBe(true);
   });
 

@@ -91,7 +91,10 @@ vi.mock("@synap/storage", () => ({
   },
 }));
 
-import { FILE_IMAGE_FRAME_MAX_BYTES } from "@synap-core/types/cell-bridge";
+import {
+  FILE_IMAGE_FRAME_LARGE_MAX_BYTES,
+  FILE_IMAGE_FRAME_MAX_BYTES,
+} from "@synap-core/types/cell-bridge";
 import {
   readChatProposals,
   readChatSlashables,
@@ -221,6 +224,17 @@ describe("one stored image (files.image)", () => {
     h.readable = file({ size: 10 });
     h.bytes = Buffer.alloc(FILE_IMAGE_FRAME_MAX_BYTES + 1);
     await expect(readFrameImage(viewer, FILE)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+  });
+
+  it("hands a larger one over when the frame makes it smaller itself, up to its own cap", async () => {
+    h.readable = file({ size: FILE_IMAGE_FRAME_MAX_BYTES + 1 });
+    await expect(readFrameImage(viewer, FILE, true)).resolves.toMatchObject({
+      id: FILE,
+    });
+    h.readable = file({ size: FILE_IMAGE_FRAME_LARGE_MAX_BYTES + 1 });
+    await expect(readFrameImage(viewer, FILE, true)).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });
   });

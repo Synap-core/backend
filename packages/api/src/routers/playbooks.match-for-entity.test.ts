@@ -100,6 +100,12 @@ vi.mock("../access/index.js", () => ({
   scopedDb: mockScopedDb,
 }));
 
+// The verdicts themselves run on SQL (services/rules/record-clause.pglite.test.ts).
+vi.mock("../services/playbooks/subject-filter.js", () => ({
+  subjectFilterVerdicts: async (i: { playbooks: Array<{ id: string }> }) =>
+    new Map(i.playbooks.map((p) => [p.id, p.id.replace("filter-", "")])),
+}));
+
 import { playbooksRouter } from "./playbooks.js";
 import { compactPlaybookMatches } from "./mcp/handlers/match-playbooks-compact.js";
 import { PLAYBOOK_DESCRIPTION_CAP } from "../services/playbooks/playbook-search-text.js";

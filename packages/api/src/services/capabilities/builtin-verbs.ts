@@ -21,6 +21,10 @@
 
 import { withoutUnlistableEntityHits } from "../retrieval/listable-search-hits.js";
 import { searchPrincipal } from "../retrieval/readable-search-hits.js";
+import {
+  readStoredFilter,
+  storedFiltersWhere,
+} from "@synap/jobs/utils/stored-filter-words.js";
 import { z } from "zod";
 import {
   CLEANUP_PACK_ACTIONS,
@@ -1008,7 +1012,7 @@ const entityQueryParams = z
      * set, not an error. Mutually exclusive with `profileSlug`.
      */
     roleCategory: z.string().min(1).max(200).optional(),
-    /** Optional JSONB property equality filter: { key: value } pairs. */
+    /** Optional: `{ field: value }` or `{ field: { "$gte": value } }`, all must hold. */
     filter: z.record(z.string(), z.unknown()).optional(),
     /** Optional workspace lens; omit for the full user floor (pod-wide). */
     workspaceId: z.string().uuid().optional(),
@@ -1083,13 +1087,13 @@ const entityQueryHandler: BuiltinVerbHandler = async (params, ctx) => {
     );
   }
   const conditions: SQL[] = [scopeCondition];
-  // JSONB property equality — mirror executeQueryStep's filter semantics.
-  for (const [key, value] of Object.entries(input.filter ?? {})) {
-    if (value !== undefined && value !== null) {
-      conditions.push(
-        drizzleSql`${entities.properties}->>${key} = ${String(value)}`
-      );
-    }
+  // The find step's older words, through its own reader: the two list tools
+  // cannot disagree on what a filter means.
+  const stored = readStoredFilter(input.filter);
+  if (stored.length > 0) {
+    conditions.push(
+      await storedFiltersWhere({ stored, kind: input.profileSlug })
+    );
   }
 
   const rows = await scoped.findMany<{

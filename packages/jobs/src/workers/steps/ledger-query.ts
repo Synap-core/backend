@@ -28,7 +28,7 @@ import {
   proposalsQueryVisibilityWhere,
 } from "../ledger-query-scope.js";
 import { resolveTemplate } from "../template-resolve.js";
-import { coerceDateFilterValue } from "../query-dsl.js";
+import { coerceDateFilterValue } from "../../utils/stored-filter-words.js";
 import { logger } from "../automation-executor-logger.js";
 import { runErrorShown } from "../../utils/run-error-shown.js";
 import type { StepContext } from "../automation-executor-types.js";

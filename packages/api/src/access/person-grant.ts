@@ -45,7 +45,6 @@ import {
   permits,
   type GrantScope,
 } from "@synap/governance-policy/grants";
-import { namesSubject } from "@synap-core/types/grants";
 import { maskJsonResponse, runMaskedExit } from "./hidden-fields.js";
 
 /** Run `fn` with the person's grant in force (see the head). */
