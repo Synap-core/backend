@@ -327,7 +327,7 @@ describe("an event about a record kept for its person", () => {
         );
       return id;
     };
-    const closes = (id: string) =>
+    const closes = (id: string, about: string | null = null) =>
       handleAutomationTriggerMatch({
         data: {
           eventType: CLOSED,
@@ -337,8 +337,13 @@ describe("an event about a record kept for its person", () => {
           eventId: randomUUID(),
           data: {
             sessionId: id,
+            subjectId: about,
             goal: "Plan the offsite",
+            summary: "We chose the lake house",
+            closedNotDone: { reason: "Too expensive" },
             status: "completed",
+            closedAs: "done",
+            verdict: { total: 2, passed: 1, state: "failing" },
           },
         } as never,
       });
@@ -351,6 +356,142 @@ describe("an event about a record kept for its person", () => {
       expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
       await closes(await session([OTHER]));
       expect([fired(mine), fired(theirs)]).toEqual([2, 1]);
+    });
+
+    const inputsOf = async (automationId: string) =>
+      (
+        await q<{ input: Record<string, unknown> }>(
+          `select trigger_payload as input from automation_runs where automation_id = $1`,
+          [automationId]
+        )
+      ).rows.map((r) => r.input);
+
+    it("in a space where others do not read it, its person's run is handed what it is, not its words", async () => {
+      const mine = await onClose(PERSON);
+      const [id, about] = [await session([]), await record(null)];
+      await closes(id, about);
+      const [input] = await inputsOf(mine);
+      expect(input).toMatchObject({ subjectId: id, wordsWithheld: true });
+      expect(input!.data).toEqual({
+        sessionId: id,
+        subjectId: about,
+        status: "completed",
+        closedAs: "done",
+        verdict: { total: 2, passed: 1, state: "failing" },
+      });
+    });
+
+    it("where everybody reads it, and in no space, the input is whole", async () => {
+      const mine = await onClose(PERSON);
+      await closes(await session([OTHER]));
+      const noSpace = await automation({
+        workspaceId: null,
+        filters: {},
+        config: { eventPattern: CLOSED },
+      });
+      const id = await session([]);
+      await handleAutomationTriggerMatch({
+        data: {
+          eventType: CLOSED,
+          subjectId: id,
+          userId: PERSON,
+          workspaceId: null,
+          eventId: randomUUID(),
+          data: { sessionId: id, goal: "Plan the offsite" },
+        } as never,
+      });
+      const inputs = [...(await inputsOf(mine)), ...(await inputsOf(noSpace))];
+      expect(inputs).toHaveLength(2);
+      for (const input of inputs) {
+        expect(input.data).toMatchObject({ goal: "Plan the offsite" });
+        expect(input).not.toHaveProperty("wordsWithheld");
+      }
+    });
+
+    it.each(["slot.transition.completed", "playbook_run.transition.completed"])(
+      "an event of its output or its run follows the session: %s",
+      async (type) => {
+        const config = { eventPattern: type };
+        const mine = await automation({ filters: {}, config });
+        const theirs = await automation({
+          createdBy: OTHER,
+          filters: {},
+          config,
+        });
+        const id = await session([]);
+        const named = `${id}/lake-house-booking`;
+        await handleAutomationTriggerMatch({
+          data: {
+            eventType: type,
+            subjectId: named,
+            userId: PERSON,
+            workspaceId: WS,
+            eventId: randomUUID(),
+            data: {
+              sessionId: id,
+              subjectId: named,
+              slotKey: "lake-house-booking",
+              reason: "The lake house is free",
+              to: "done",
+            },
+          } as never,
+        });
+        expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
+        const [input] = await inputsOf(mine);
+        expect(input).toMatchObject({ subjectId: id });
+        expect(input!.data).toEqual({ sessionId: id, to: "done" });
+      }
+    );
+
+    it("a goal's event follows who reads the goal", async () => {
+      const type = "track.signal.completed";
+      const config = { eventPattern: type };
+      const mine = await automation({ filters: {}, config });
+      const theirs = await automation({
+        createdBy: OTHER,
+        filters: {},
+        config,
+      });
+      const [project, goal] = [randomUUID(), randomUUID()];
+      await q(
+        `insert into projects (id, user_id, name, status) values ($1, $2, 'Offsite', 'active')`,
+        [project, PERSON]
+      );
+      await q(
+        `insert into project_tracks (id, project_id, user_id, name) values ($1, $2, $3, 'Book the lake house')`,
+        [goal, project, PERSON]
+      );
+      const signals = () =>
+        handleAutomationTriggerMatch({
+          data: {
+            eventType: type,
+            subjectId: goal,
+            userId: PERSON,
+            workspaceId: WS,
+            eventId: randomUUID(),
+            data: {
+              subjectId: goal,
+              signal: "late",
+              headline: "Book the lake house is late",
+            },
+          } as never,
+        });
+      await signals();
+      expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
+      expect((await inputsOf(mine))[0]!.data).toEqual({
+        subjectId: goal,
+        signal: "late",
+      });
+
+      await q(
+        `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, 'viewer')`,
+        [randomUUID(), project, OTHER]
+      );
+      await signals();
+      expect([fired(mine), fired(theirs)]).toEqual([2, 1]);
+      expect((await inputsOf(theirs))[0]!.data).toMatchObject({
+        headline: "Book the lake house is late",
+      });
     });
 
     it("one that is gone starts nobody else's", async () => {
