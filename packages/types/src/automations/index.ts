@@ -335,6 +335,16 @@ export {
 } from "./stored-rule-words.js";
 export type { RuleWhenWords, RuleThenWords } from "./stored-rule-words.js";
 
+// ── "...and the record matches" (a trigger's `record` clause) ──────────────
+export {
+  RECORD_EVENT_FAMILIES,
+  readRecordClause,
+  readTriggerRecordClause,
+  keepRecordClause,
+  recordClauseWords,
+} from "./record-clause.js";
+export type { RecordClause, RecordClauseRead } from "./record-clause.js";
+
 // ── A text-matcher reading → a rule sentence (composer + parse door) ───────
 export {
   sentenceFromTextMatch,

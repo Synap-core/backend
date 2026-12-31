@@ -44,7 +44,9 @@ import {
   proposalClusterMutes,
   eq,
   and,
+  asc,
   desc,
+  gt,
   inArray,
   isNull,
   isNotNull,
@@ -58,6 +60,7 @@ import {
   getWorkspaceMembership,
   unmergeEntities,
   drizzleSql,
+  type SQL,
   type MergeMaterializedStamp,
   transitionProposal,
   declinedStateSet,
@@ -139,6 +142,7 @@ import {
   assertRevisedProposalBound,
 } from "../utils/reviewed-revision.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { allById, WHOLE_LIST_MAX } from "../utils/pages-by-id.js";
 import {
   PROPOSAL_KEPT_KEY,
   reconciledWaitId,
@@ -965,6 +969,12 @@ type ApproveManyItem = {
   relationsFailed?: ProposalExecutorResult["relationsFailed"];
   /** Parts the executor declined to apply, each a reviewer sentence — see ProposalExecutorResult. */
   refusals?: ProposalExecutorResult["refusals"];
+  /**
+   * Set only when the request ended with nothing applied because it was no
+   * longer needed (`applied: "none"`, with why): counted apart from the
+   * approved and the failed. `approveSession` goes on past such a step.
+   */
+  effect?: { applied: "none"; reason: string };
   /** A new invitation's email: did it go — see ProposalExecutorResult. */
   invitation?: ProposalExecutorResult["invitation"];
   /**
@@ -1210,6 +1220,16 @@ async function approveOneOfMany(args: {
         reasonCode: "PARTIAL_APPLY",
         partial: result.partial,
       };
+    } else if (result.effect?.applied === "none") {
+      // Nothing was applied, on purpose, and the executor says why (a request
+      // whose records moved on): nothing went wrong, so it is not a failure,
+      // and `effect` says it is not an approval either.
+      return {
+        proposalId,
+        success: true,
+        effect: result.effect,
+        refusals: [result.effect.reason],
+      };
     } else {
       // The shared door returned a falsy `success` WITHOUT throwing, so
       // there is no `TRPCError` to read a code off. This is the one
@@ -1319,6 +1339,14 @@ export const proposalsRouter = router({
          */
         excludeBookkeeping: z.boolean().optional(),
         /**
+         * Leave out proposals filed under an undecided agent DRAFT session,
+         * as `groups` does for the needs-you count
+         * (`notUnderTriagePendingSessionWhere`, the one triage rule): a queue
+         * that lists or approves everything waiting must not reach into a
+         * draft nobody accepted. In SQL, so drafts never fill the page.
+         */
+        excludeDraftSessions: z.boolean().optional(),
+        /**
          * Filter to proposals produced by a specific automation's runs.
          * Resolved through `automation_step_runs`/`automation_runs`
          * (`proposals.stepRunId` → `runId` → `automationId`) — `proposals`
@@ -1399,6 +1427,10 @@ export const proposalsRouter = router({
 
       if (input.excludeBookkeeping) {
         conditions.push(notSessionBookkeepingWhere());
+      }
+
+      if (input.excludeDraftSessions) {
+        conditions.push(notUnderTriagePendingSessionWhere(proposals.sessionId));
       }
 
       /** Filter to proposals with a specific correlationId (used to link back to focus sessions) */
@@ -1746,8 +1778,10 @@ export const proposalsRouter = router({
     )
     .query(async ({ input, ctx }) => {
       const userId = requireUserId(ctx.userId);
-      const limit = input.limit ?? 50;
-      const scanLimit = input.scanLimit ?? 1000;
+      const limit = ctx.wholeList ? WHOLE_LIST_MAX : (input.limit ?? 50);
+      const scanLimit = ctx.wholeList
+        ? WHOLE_LIST_MAX
+        : (input.scanLimit ?? 1000);
 
       // Shared with `list` — see scope-conditions.ts. The two doors must never
       // disagree on which rows a given scope admits.
@@ -1789,39 +1823,47 @@ export const proposalsRouter = router({
         await assertProposalWorkspaceRead(input.workspaceId, userId);
       }
 
-      const rows = await db
-        .select({
-          id: proposals.id,
-          status: proposals.status,
-          proposalType: proposals.proposalType,
-          targetType: proposals.targetType,
-          targetId: proposals.targetId,
-          data: proposals.data,
-          agentUserId: proposals.agentUserId,
-          // The key that filed it names the computer (B7) — "on MacBook".
-          apiKeyId: proposals.apiKeyId,
-          sessionId: proposals.sessionId,
-          stepRunId: proposals.stepRunId,
-          workspaceId: proposals.workspaceId,
-          createdAt: proposals.createdAt,
-          // The escalation cause. NOT type-determined — an `entity/update` that
-          // reached review only because rung 2.55 flagged its instruction as
-          // untrusted-origin fingerprints identically to a routine one, so
-          // without this column a cluster cannot warn that it contains an item
-          // the injection floor exists to surface.
-          governanceReason: proposals.governanceReason,
-          // Review later: THE count predicate, in SQL — the same
-          // clause orient's `pendingReview` reads. Pending queue only: a
-          // rejected proposal has no fate.
-          reviewLater:
-            input.status === "pending"
-              ? reviewLaterProposalWhere(new Date())
-              : drizzleSql<boolean>`false`,
-        })
-        .from(proposals)
-        .where(and(...conditions))
-        .orderBy(desc(proposals.createdAt))
-        .limit(scanLimit);
+      const read = (after: string | null, order: SQL, size: number) =>
+        db
+          .select({
+            id: proposals.id,
+            status: proposals.status,
+            proposalType: proposals.proposalType,
+            targetType: proposals.targetType,
+            targetId: proposals.targetId,
+            data: proposals.data,
+            agentUserId: proposals.agentUserId,
+            // The key that filed it names the computer (B7) — "on MacBook".
+            apiKeyId: proposals.apiKeyId,
+            sessionId: proposals.sessionId,
+            stepRunId: proposals.stepRunId,
+            workspaceId: proposals.workspaceId,
+            createdAt: proposals.createdAt,
+            // The escalation cause. NOT type-determined — an `entity/update` that
+            // reached review only because rung 2.55 flagged its instruction as
+            // untrusted-origin fingerprints identically to a routine one, so
+            // without this column a cluster cannot warn that it contains an item
+            // the injection floor exists to surface.
+            governanceReason: proposals.governanceReason,
+            // Review later: THE count predicate, in SQL — the same
+            // clause orient's `pendingReview` reads. Pending queue only: a
+            // rejected proposal has no fate.
+            reviewLater:
+              input.status === "pending"
+                ? reviewLaterProposalWhere(new Date())
+                : drizzleSql<boolean>`false`,
+          })
+          .from(proposals)
+          .where(
+            and(...conditions, after ? gt(proposals.id, after) : undefined)
+          )
+          .orderBy(order)
+          .limit(size);
+      const rows = ctx.wholeList
+        ? (
+            await allById((after, size) => read(after, asc(proposals.id), size))
+          ).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        : await read(null, desc(proposals.createdAt), scanLimit);
 
       // Resolve provenance labels ONCE, batched, so the pure collapse stays
       // DB-free: stepRunId → automationId (the workflow-attribution chain) and

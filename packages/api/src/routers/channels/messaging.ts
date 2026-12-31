@@ -18,7 +18,10 @@ import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { emitChatMessageChanged } from "../../utils/chat-message-changed.js";
 
-import { queryChannelMessages } from "../../utils/query-channel-messages.js";
+import {
+  messagesForReader,
+  queryChannelMessages,
+} from "../../utils/query-channel-messages.js";
 
 import { TRPCError } from "@trpc/server";
 import {
@@ -675,7 +678,13 @@ export const messagingProcedures = {
         userId: ctx.userId,
       });
 
-      return { message: updated };
+      const [message] = await messagesForReader(
+        db,
+        msg.channelId,
+        [updated],
+        ctx.userId
+      );
+      return { message };
     }),
 
   /**
@@ -838,7 +847,13 @@ export const messagingProcedures = {
         userId: ctx.userId,
       });
 
-      return { success: true as const, message: updated };
+      const [message] = await messagesForReader(
+        db,
+        msg.channelId,
+        [updated],
+        ctx.userId
+      );
+      return { success: true as const, message };
     }),
 
   /**

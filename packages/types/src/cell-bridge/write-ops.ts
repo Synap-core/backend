@@ -110,7 +110,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // Neither is a person-gesture op: both are governed by the view's trust.
   capture_text: { text: "text!" },
   keep_link: { url: "text!" },
-  // THE BAR SPEAKS FOR THE PERSON (frame contract 70: ⌘K sends a typed line
+  // THE BAR SPEAKS FOR THE PERSON (frame contract 72: ⌘K sends a typed line
   // into a conversation). `send_line` → sendLine.send (`targetKind`: one of
   // `SEND_LINE_TARGET_KINDS`; `targetId`: the goal, record, document or
   // session; `text`: the line, as typed; `clientRequestId`: ONE id per
@@ -151,6 +151,13 @@ export const CELL_BRIDGE_WRITE_OPS = {
     baseRevision: "posint!",
     deck: "structure!",
   },
+  // A PAGE edited by hand, saved whole (frame contract 73; `pageLayout.get`
+  // reads it): a deck's own rules, for its sections, columns and blocks.
+  save_page: {
+    documentId: "uuid!",
+    baseRevision: "posint!",
+    page: "structure!",
+  },
 } as const;
 
 export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
@@ -162,7 +169,7 @@ export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
  * `capture.submit` gives its structurer 45 s (`STRUCTURE_TIMEOUT_MS`), then a
  * quick retry and the filing, so 90 s. `keep_link` reads the page for its
  * title and picture before it answers, so a slow site gets 30 s. `send_line`
- * (frame contract 70) stores the line and then wakes the room's agent, queued
+ * (frame contract 72) stores the line and then wakes the room's agent, queued
  * and never awaited, so it answers fast: 30 s leaves room for a slow pod. Every
  * other op keeps the usual wait.
  */
@@ -191,8 +198,9 @@ export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
     CELL_BRIDGE_ACT_OP,
     "attach_file",
     "save_slides",
-    // Frame contract 70: the bar sends a line in the person's name.
+    // Frame contract 72: the bar sends a line in the person's name.
     "send_line",
+    "save_page",
   ]);
 
 /** True only for a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`). */
@@ -244,7 +252,7 @@ export const CELL_BRIDGE_WRITE_ONE_OF: Readonly<
   update_entity: ["title", "properties"],
 };
 /**
- * A field's rule. `!` = required. `uuid` an optional id (frame contract 70:
+ * A field's rule. `!` = required. `uuid` an optional id (frame contract 72:
  * absent is fine, a value that is not an id refuses the whole write). `text` a longer text (an answer's words,
  * a session's goal, a rule's words), at most `CELL_BRIDGE_MAX_WRITE_TEXT`
  * characters. `base64!` a file's bytes as base64 (frame contract 50), at
@@ -360,7 +368,7 @@ export type CaptureTextAnswerData =
 export type KeepLinkAnswerData = { itemId: string; deduplicated: boolean };
 
 /**
- * What a line may be sent to (frame contract 70): the targets the pod's
+ * What a line may be sent to (frame contract 72): the targets the pod's
  * `sendLine` door takes (a test pins it equal to the service's own list).
  */
 export const SEND_LINE_TARGET_KINDS = [
@@ -390,7 +398,7 @@ export const CELL_BRIDGE_MAX_PROPERTY_KEYS = 50;
 export const CELL_BRIDGE_MAX_PROPERTIES_CHARS = 32 * 1024;
 /**
  * A `structure!` field: at most this many characters of JSON. The pod's own
- * reader of it may hold less (`MAX_DECK_CHARS`, `@synap-core/markdown-core/slides`).
+ * reader of it may hold less (`MAX_DECK_CHARS`, `MAX_PAGE_CHARS`, `@synap-core/markdown-core`).
  */
 export const CELL_BRIDGE_MAX_STRUCTURE_CHARS = 1_000_000;
 /** A string field: at most this many characters. */
@@ -408,6 +416,11 @@ export const CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS =
   Math.ceil(CELL_BRIDGE_MAX_ATTACH_BYTES / 3) * 4;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const MAX_DEPTH = 12;
+/**
+ * A `structure!` field nests deeper: the words of a page stand 13 levels in
+ * (section, row, column, block, line, run, each with its list).
+ */
+const MAX_STRUCTURE_DEPTH = 20;
 
 const SLUG64 = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor"]);
@@ -435,16 +448,17 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 function jsonProblem(
   value: unknown,
   path: string,
-  depth: number
+  depth: number,
+  deepest = MAX_DEPTH
 ): string | null {
-  if (depth > MAX_DEPTH) return `${path} is nested too deeply.`;
+  if (depth > deepest) return `${path} is nested too deeply.`;
   if (value === null || typeof value === "string" || typeof value === "boolean")
     return null;
   if (typeof value === "number")
     return Number.isFinite(value) ? null : `${path} is not a finite number.`;
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
-      const p = jsonProblem(value[i], `${path}[${i}]`, depth + 1);
+      const p = jsonProblem(value[i], `${path}[${i}]`, depth + 1, deepest);
       if (p) return p;
     }
     return null;
@@ -452,7 +466,7 @@ function jsonProblem(
   if (isPlainObject(value)) {
     for (const key of Object.keys(value)) {
       if (FORBIDDEN_KEYS.has(key)) return `${path} has a "${key}" key.`;
-      const p = jsonProblem(value[key], `${path}.${key}`, depth + 1);
+      const p = jsonProblem(value[key], `${path}.${key}`, depth + 1, deepest);
       if (p) return p;
     }
     return null;
@@ -588,7 +602,7 @@ export function pickBridgeFields(
         break;
       case "structure!": {
         const problem = isPlainObject(value)
-          ? jsonProblem(value, field, 0)
+          ? jsonProblem(value, field, 0, MAX_STRUCTURE_DEPTH)
           : `${field} must be an object.`;
         if (problem) return { ok: false, error: problem };
         const json = JSON.stringify(value);

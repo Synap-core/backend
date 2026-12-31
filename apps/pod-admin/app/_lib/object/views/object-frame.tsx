@@ -11,7 +11,7 @@
  * crumbs lead back, and where another object of a kind opens in it.
  *
  * A cell that IS the object's page (`presentation: page`, frame contract 37:
- * the room, an entity drawn by its own renderer) is placed by `page`: the
+ * the room, a cell chosen for an object, `object-versions.tsx`) is placed by `page`: the
  * frame draws no object page around it (no header, facts, Advanced, linked
  * object or fixed-height box), only its WINDOW controls overlaid on the
  * cell's top row (`page-window.ts`), and tells the cell where it sits and
@@ -42,6 +42,12 @@ export interface ObjectFramePage {
 }
 
 export interface ObjectFrame {
+  /**
+   * This frame is the object's FULL page, so the object has its two versions
+   * here (`object-versions.tsx`): the whole `window` (`/open`), or the
+   * `console`'s region beside its navigation. Absent: beside a page, in a card.
+   */
+  full?: "window" | "console";
   loading: (label: string) => ReactNode;
   failure: (args: {
     kind: string;
@@ -100,6 +106,7 @@ export function consoleFrame(list: {
     { label: title },
   ];
   return {
+    full: "console",
     breadcrumb: crumbs,
     pathFor: (_kind, id) => `${list.href}/${encodeURIComponent(id)}`,
     loading: (label) => (

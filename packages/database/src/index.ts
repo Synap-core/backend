@@ -427,6 +427,11 @@ export {
 // or the page it ships (documentSlug → id, from the space's template documents).
 export { resolveWorkspacePrimarySurface } from "./utils/workspace-primary-surface.js";
 export { templateDocumentsOfSpace } from "./utils/template-documents.js";
+export {
+  registerTemplateBodyWriter,
+  writeTemplateDocumentBody,
+  type TemplateBodyWrite,
+} from "./utils/template-body-writer.js";
 
 // A template's `meta.intent` → `settings.intent` (object-first homes).
 export {
@@ -460,6 +465,13 @@ export {
   podHasDomainSpace,
 } from "./utils/ensure-general-space.js";
 export {
+  POD_CONTENT_LANGUAGE_SETTING,
+  claimPodContentLanguage,
+  contentLanguageIsSet,
+  contentLanguageOf,
+  readPodContentLanguage,
+} from "./utils/pod-content-language.js";
+export {
   seedRefAliasIndex,
   seedKindTitleKey,
   type SeedRefShape,
@@ -480,6 +492,7 @@ export {
 export { layerOneUnconvergedLines } from "./utils/lifecycle-convergence.js";
 export {
   FORMER_NAMES_MAX,
+  VIEW_LABEL_STAMP_KEY,
   VIEW_NAME_STAMP_KEY,
   TEMPLATE_ITEMS_MAX,
   decideTemplateName,
@@ -488,13 +501,35 @@ export {
   sureFormerNames,
   templateNameKey,
   templateNamesOffered,
+  playbookLabelStamp,
+  viewLabelStamp,
   viewNameStamp,
   type TemplateNameChange,
 } from "./utils/template-item-name.js";
 export {
+  isLabelsOnly,
+  labelLayers,
+  labelWords,
+  readLabels,
+  resolveLabel,
+  resolveLabels,
+  type LabelLayer,
+  type ResolvedLabel,
+} from "./utils/template-labels.js";
+export {
+  decideFieldLabel,
+  definitionInLanguage,
+  playbookInLanguage,
+  readTemplateLabelsHere,
+  type TemplateLabelsHere,
+} from "./utils/template-definition-labels.js";
+export {
   TemplateNameMovedError,
   applyTemplateNames,
+  blocksWithTitle,
+  layoutWithMenuLabel,
   readTemplateNames,
+  recordTemplateLabels,
   rememberDeclinedItems,
   stampTemplateNames,
   type TemplateNames,
@@ -522,7 +557,10 @@ export {
   recordTemplateGiven,
   saidNoTo,
   setTemplateGivenValue,
+  removeTemplateGivenValue,
   START_HOME_KEY,
+  KIND_PAGE_PREFIX,
+  kindPageKey,
   saysPrint,
   undatedNos,
   templateItemChoiceId,
@@ -557,6 +595,9 @@ export {
 } from "./utils/resolve-profile-for-apply.js";
 export {
   markProfileRetired,
+  addProfileSynonyms,
+  synonymsWith,
+  PROFILE_SYNONYMS_MAX,
   setProfilePresentation,
   PRESENTATION_FROM_CATALOG_KEY,
   withCatalogPresentationStamp,
@@ -669,6 +710,7 @@ export {
   settleObservationKey,
   supersedeObservationKey,
   findObservationCopy,
+  hasActingObservation,
   lockLegacyObservationKey,
   observationCopiesOfUser,
   recordObservationCopy,

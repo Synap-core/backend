@@ -110,7 +110,11 @@ vi.mock("../../../lib/trpc", async () => {
           getAt: { invalidate: async (i: unknown) => void h.stale.push(i) },
           list: nothing,
         },
-        shares: { publicCopy: nothing, listPageShares: nothing },
+        shares: {
+          publicCopy: nothing,
+          listPageShares: nothing,
+          pageSending: nothing,
+        },
         preferences: { pageTemplates: { setData: () => {} } },
       }),
       shares: {
@@ -209,6 +213,7 @@ vi.mock("../../../lib/trpc", async () => {
                 document: {
                   type: documentId === PAGE ? "html" : "markdown",
                   title: "Launch plan",
+                  contentRevision: 1,
                 },
                 content: h.body,
                 canShare: true,
@@ -240,6 +245,7 @@ vi.mock("../../../lib/trpc", async () => {
         exportStatus: {
           useQuery: () => query({ pdfEngine: h.engine, keep: "ok" }),
         },
+        saveVersion: { useMutation: () => ({}) },
         exportPdf: {
           useMutation: () => ({
             isPending: h.pdfRunning,
@@ -594,7 +600,7 @@ import {
   type PageSettings,
 } from "../object/content/made-page";
 import { ShareLiveRegion, WithShare } from "../object/share/share-menu";
-import { MadePageShare } from "./made-page-share";
+import { PageShare } from "./page-share";
 import { PageMenu } from "./page-door";
 import { addLeaveHold } from "../object/content/leave-holds";
 import { SourceChangedNote } from "./source-changed-note";
@@ -776,8 +782,8 @@ describe("the button", () => {
   });
 });
 
-describe("its pages first, when the document has some", () => {
-  const rows = () => [...panel().querySelectorAll("[data-its-pages] li")];
+describe("your pages first, when you made some", () => {
+  const rows = () => [...panel().querySelectorAll("[data-your-pages] li")];
 
   it("none: straight to choosing, with no Share of a page that does not exist", async () => {
     await open();
@@ -786,9 +792,10 @@ describe("its pages first, when the document has some", () => {
     expect(named("Share…", panel())).toBeUndefined();
   });
 
-  it("open each, update your own, or make another: 10 controls, ONE filled", async () => {
+  it("yours to update, or make another; none is opened from here: 6 controls, ONE filled", async () => {
     h.pages.list = [
       held({ public: "live" }),
+      // Somebody else's: a save of yours would not renew it.
       held({ pageId: "p2", recipe: defaultRecipe("slides"), mine: false }),
       held({ pageId: "p3", pdf: true, public: "unknown" }),
       held({
@@ -798,34 +805,28 @@ describe("its pages first, when the document has some", () => {
     ];
     await open();
     expect(filled()).toEqual(["Make another"]);
-    expect(
-      rows().map((r) => [
-        r.querySelector("a")!.getAttribute("href"),
-        r.textContent,
-      ])
-    ).toEqual([
-      [
-        "/open/document/" + PAGE,
-        "Page · Report26 Dec 2026, 10:00 · Anyone with the linkUpdate",
-      ],
-      // Somebody else's: a save of yours would not renew it.
-      [
-        "/open/document/p2",
-        "Slides · Pitch26 Dec 2026, 10:00 · Made by someone else",
-      ],
-      [
-        "/open/document/p3",
-        "Page · Report26 Dec 2026, 10:00 · Laid out as a PDF · Not checked: whether it is publicUpdate",
-      ],
+    expect(rows().map((r) => r.textContent)).toEqual([
+      "Page · Report26 Dec 2026, 10:00 · Anyone with the linkUpdate",
+      "Page · Report26 Dec 2026, 10:00 · Laid out as a PDF · Not checked: whether it is publicUpdate",
+      "Page · Memo26 Dec 2026, 10:00Update",
     ]);
-    // Three rows (one is not yours), Show all, as it is, another, Close.
-    expect(count()).toBe(9);
-    await click(named("Show all 4"));
-    expect(rows()).toHaveLength(4);
+    // The document switch opens them (`document-switch.tsx`), never two ways.
+    expect(panel().querySelector("a")).toBeNull();
+    // Three to update, as it is, another, Close.
+    expect(count()).toBe(6);
     expect(h.sent).toEqual([]);
   });
 
-  it("three of your own and more: 10 controls", async () => {
+  it("only somebody else's: straight to choosing", async () => {
+    h.pages.list = [held({ mine: false })];
+    await open();
+    expect(panel().textContent).toContain("Step 1 of 2");
+    await click(named("Close", panel()));
+    await click(named("Page"));
+    expect(panel().textContent).toContain("Step 1 of 2");
+  });
+
+  it("three of your own and more: 7 controls, and Show all", async () => {
     h.pages.list = ["report", "update", "blank", "onepager"].map(
       (template, i) =>
         held({
@@ -834,8 +835,10 @@ describe("its pages first, when the document has some", () => {
         })
     );
     await open();
-    expect(count()).toBe(10);
+    expect(count()).toBe(7);
     expect(filled()).toEqual(["Make another"]);
+    await click(named("Show all 4"));
+    expect(rows()).toHaveLength(4);
   });
 
   it("Update opens that page's own settings, and Save says it updates", async () => {
@@ -1313,7 +1316,7 @@ describe("Save", () => {
     h.pages.list = [held({ pageId: "a" }), held({ pageId: "b" })];
     await open();
     const update = (row: number) =>
-      click(panel().querySelectorAll("[data-its-pages] li button")[row]);
+      click(panel().querySelectorAll("[data-your-pages] li button")[row]);
     await update(0);
     await click(named("Update the page"));
     await click(named("Back"));
@@ -1428,19 +1431,18 @@ describe("Share, on the page", () => {
   const who = () => panel().querySelector("[data-share-who]")!;
   const openPageShare = async (
     recipe = defaultRecipe("page"),
-    paper: PageSettings | null = null
+    paper: PageSettings | null = null,
+    views?: string[]
   ) => {
     mount(
-      <WithShare documentId={PAGE} madePage>
+      <WithShare documentId={PAGE} webPage>
         {(share) => (
           <>
             <ShareLiveRegion share={share} />
-            <MadePageShare
+            <PageShare
               share={share}
               pageId={PAGE}
-              sourceId={DOC}
-              recipe={recipe}
-              paper={paper}
+              made={{ sourceId: DOC, recipe, paper, views }}
               workspaceId={SPACE}
               spaceName="Menteo"
             />
@@ -1461,10 +1463,22 @@ describe("Share, on the page", () => {
     expect(h.published).toEqual([]);
   });
 
+  it("says which titles a reader sees of the page's Synap views", async () => {
+    await openPageShare(undefined, null, ["Bookings", "Staff"]);
+    expect(panel().querySelector("[data-shown-views]")!.textContent).toContain(
+      "each Synap view: Bookings, Staff"
+    );
+  });
+
+  it("says nothing of views on a page without any", async () => {
+    await openPageShare();
+    expect(panel().querySelector("[data-shown-views]")).toBeNull();
+  });
+
   it("everything the panel's Share step did: link, one person, end date, public copy, PDF and the other files", async () => {
     await openPageShare();
     expect(named("Copy link", panel())).toBeTruthy();
-    expect(named("Publish a copy", panel())).toBeTruthy();
+    expect(named("Create a public link", panel())).toBeTruthy();
     expect(panel().textContent).toContain("Download a copy");
     expect(named("PDF", panel())).toBeTruthy();
     const email = panel().querySelector<HTMLInputElement>(
@@ -1515,7 +1529,7 @@ describe("Share, on the page", () => {
     // Back in Share, with the keyboard still in it.
     expect(panel().querySelector("[data-pdf-step]")).toBeNull();
     expect(panel().contains(document.activeElement)).toBe(true);
-    expect(filled()).toEqual(["Copy link"]);
+    expect(filled()).toEqual([]);
   });
 
   it.each(["a4", "a4-landscape", "letter", "letter-landscape"])(
@@ -1558,7 +1572,7 @@ describe("Share, on the page", () => {
     await openPageShare();
     expect(named("Close", panel())).toBeTruthy();
     expect(named("Copy link", panel())).toBeTruthy();
-    expect(filled()).toEqual(["Copy link"]);
+    expect(filled()).toEqual([]);
     await click(named("PDF", panel()));
     expect(named("Make the PDF")).toBeTruthy();
     await click(named("Close", panel()));
@@ -1609,9 +1623,13 @@ describe("Share, on the page", () => {
   it("can be published, and the once-shown link outlives the popover", async () => {
     await openPageShare();
     h.publicCopy = { ...h.publicCopy, publication: LIVE };
-    await click(named("Publish a copy"));
+    await click(named("Create a public link"));
     expect(h.published).toEqual([
-      { resourceType: "document", resourceId: PAGE },
+      {
+        resourceType: "document",
+        resourceId: PAGE,
+        shown: { versionId: "v1", pageFingerprint: "f1" },
+      },
     ]);
     expect(who().getAttribute("data-share-who")).toBe("anyone");
     expect(named("Copy public link")).toBeTruthy();
@@ -1642,19 +1660,27 @@ describe("Share, on the page", () => {
   });
 
   it.each([
-    ["not published", null, 0, 4],
-    ["not published, shared with two people", null, 2, 6],
-    ["public, shared with two people", "live", 2, 7],
-  ])("%s: %i controls, ONE filled", async (_, live, n, expected) => {
-    h.people = people(n);
-    if (live) h.publicCopy = { ...h.publicCopy, publication: LIVE };
-    await openPageShare();
-    expect(count()).toBe(expected);
-    expect(filled()).toEqual(["Copy link"]);
-  });
+    ["not published", null, 0, 5],
+    ["not published, shared with two people", null, 2, 7],
+    ["public, shared with two people", "live", 2, 8],
+  ])(
+    "%s: %i controls, none filled until somebody is named",
+    async (_, live, n, expected) => {
+      h.people = people(n);
+      if (live) h.publicCopy = { ...h.publicCopy, publication: LIVE };
+      await openPageShare();
+      expect(count()).toBe(expected);
+      expect(filled()).toEqual([]);
+    }
+  );
 
-  it("the fullest: public, many people, five other public pages: 15 at most, whatever is under way", async () => {
-    h.publicCopy = { ...h.publicCopy, publication: LIVE };
+  it("the fullest: public, many people, six other public pages: 15 at most, whatever is under way", async () => {
+    // The space's owner, who may also turn public links off.
+    h.publicCopy = {
+      ...h.publicCopy,
+      publication: LIVE,
+      canTurnOffInSpace: true,
+    };
     h.people = people(5, { expiresAt: new Date(2099, 5, 1) });
     h.pages.list = Array.from({ length: 6 }, (_, i) =>
       held({ pageId: `o${i}`, mine: false, public: "live" })
@@ -1663,8 +1689,14 @@ describe("Share, on the page", () => {
     const email = () =>
       panel().querySelector<HTMLInputElement>("[aria-label='Email address']")!;
     const counts: Record<string, number> = { atRest: count() };
+    expect(named("Turn them off", panel())).toBeTruthy();
+    // A link just handed out has its own button, whatever comes after.
+    await click(named("Update the copy", panel()));
+    expect(named("Copy public link", panel())).toBeTruthy();
+    counts.linkHeld = count();
     await type(email(), "p0@x.io");
     counts.inviting = count();
+    expect(filled()).toEqual(["Invite"]);
     await click(named("Invite", panel()));
     counts.linkGiven = count();
     await click(named("Copy invite link", panel()));
@@ -1677,12 +1709,13 @@ describe("Share, on the page", () => {
     counts.stopping = count();
     expect(counts).toEqual({
       atRest: 13,
-      inviting: 14,
-      linkGiven: 14,
-      linkByHand: 14,
-      stopping: 14,
+      linkHeld: 14,
+      inviting: 15,
+      linkGiven: 15,
+      linkByHand: 15,
+      stopping: 15,
     });
-    expect(filled()).toEqual(["Copy link"]);
+    expect(filled()).toEqual([]);
   });
 
   it("names every other public page of the document, with a door to each, never this one", async () => {
@@ -2305,13 +2338,10 @@ describe("the note on a made page", () => {
     expect(host.textContent).toBe("");
   });
 
-  it("names the source with a door and no Regenerate while it is current", () => {
+  it("says nothing while the page is current: the bar's switch leads to its document", () => {
     h.source = made();
     mount(<SourceChangedNote pageId={PAGE} />);
-    expect(
-      host.querySelector(`a[href="/open/document/${DOC}"]`)?.textContent
-    ).toBe("Launch plan");
-    expect(host.textContent).not.toContain("Regenerate");
+    expect(host.innerHTML).toBe("");
   });
 
   it("offers Regenerate only when the source moved, with the recipe it was made with", async () => {

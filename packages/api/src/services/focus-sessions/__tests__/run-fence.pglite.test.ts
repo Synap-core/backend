@@ -56,6 +56,7 @@ import {
 } from "../../../__tests__/pglite-ddl.js";
 import {
   assertRunNotFenced,
+  checkLiveClaimedRun,
   claimRun,
   fencedProcessesAmong,
   readRequestRunFence,
@@ -411,6 +412,46 @@ describe("the claim (option B)", () => {
       status: "claimed",
       epoch: 2,
     });
+  });
+
+  it("a subagent's end ends its own rows only: its lead and the other subagents of the process go on", async () => {
+    const mine = await session();
+    const lead = await session();
+    const p = proc("laptop");
+    const helper = (n: number) => `claude-code-subagent:${CONV}/agent-${n}/x`;
+    const add = (s: string, name: string) =>
+      q(
+        `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, state, first_seen_at, last_seen_at)
+         values ($1, $2, $3, $4, $5, split_part($6::text, ':', 1), split_part($6::text, ':', 2), $7, 'busy', now(), now())`,
+        [s, `key:${KEY}|conv:${name}`, OWNER, AGENT, KEY, name, p]
+      );
+    await add(lead, `claude-code:${CONV}`);
+    await add(lead, helper(1));
+    await add(mine, helper(1));
+    await add(mine, helper(2));
+    const says = (name: string) =>
+      runWithCallingKey(KEY, () =>
+        runWithClientKey(
+          `key:${KEY}|conv:${name}`,
+          () => reportRunnerState({ personId: OWNER, agentUserId: AGENT }),
+          null,
+          p,
+          "ended"
+        )
+      );
+    const live = async () =>
+      (
+        await q<{ client_key: string }>(
+          `select client_key from session_runners where process_key = $1 and state = 'busy' order by client_key`,
+          [p]
+        )
+      ).map((r) => r.client_key.split("|conv:")[1]);
+
+    expect(await says(helper(1))).toBe(2);
+    expect(await live()).toEqual([`claude-code:${CONV}`, helper(2)].sort());
+    // The lead's own end is the process's: nothing of it is left running.
+    expect(await says(`claude-code:${CONV}`)).toBe(2);
+    expect(await live()).toEqual([]);
   });
 
   it("a process with an ended row is never the one holding the session, whatever row of it is still in the window", async () => {
@@ -873,6 +914,36 @@ describe("who else fences", () => {
       actor: workUnitActorOf(OWNER, null),
     });
     expect((await fenceOf(s, done))!.fenced_by).toBeNull();
+  });
+
+  it("a subagent's end is not its lead's run's: the run still holds the session, passes the live check, and is fenced by the close", async () => {
+    const s = await session();
+    const p = proc("laptop");
+    await row({ session: s, proc: p, epoch: 1, seenSecondsAgo: 5 });
+    const name = `claude-code-subagent:${CONV}/agent-1/x`;
+    await q(
+      `insert into session_runners (session_id, client_key, user_id, agent_user_id, api_key_id, harness, conversation_id, process_key, run_epoch, state, first_seen_at, last_seen_at)
+       values ($1, $2, $3, $4, $5, split_part($6::text, ':', 1), split_part($6::text, ':', 2), $7, 1, 'ended', now(), now())`,
+      [s, `key:${KEY}|conv:${name}`, OWNER, AGENT, KEY, name, p]
+    );
+    expect(await claim(s, proc("devbox"))).toMatchObject({ status: "held" });
+    expect(
+      await checkLiveClaimedRun({
+        sessionId: s,
+        ownerId: OWNER,
+        agentUserId: AGENT,
+        apiKeyId: KEY,
+        processKey: p,
+        epoch: 1,
+      })
+    ).toEqual({ status: "live", epoch: 1 });
+    await setSessionStatus(db(), {
+      sessionId: s,
+      from: "active",
+      to: "closed",
+      actor: workUnitActorOf(OWNER, null),
+    });
+    expect((await fenceOf(s, p))!.fenced_by).toBe("closed");
   });
 
   it("a wholesale roster replace is ONE update of the session: the hand marks ride it", async () => {

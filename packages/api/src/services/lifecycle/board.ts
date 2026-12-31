@@ -30,6 +30,7 @@ import {
 } from "./status-groups.js";
 import { escapeLikePattern } from "../../utils/like-pattern.js";
 import { entityListFiltersWhere } from "../../utils/entity-list-filters.js";
+import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import type { ViewFilter } from "@synap-core/types";
 import { loadWorkedBy } from "./worked-by.js";
 
@@ -144,20 +145,33 @@ export async function readBoard(
   const searchLike = input.search
     ? `%${escapeLikePattern(input.search)}%`
     : null;
+  // No space (a goal's project across spaces): every space's declarations,
+  // as the list reads them; `null` would see the kind's base fields only.
+  const filterWorkspaceId =
+    input.workspaceId !== undefined
+      ? input.workspaceId
+      : (ctx.workspaceId ?? undefined);
   const filtersWhere =
     filters && filters.length > 0
       ? await entityListFiltersWhere({
           filters,
           profileSlug: input.profileSlug,
-          // A role's properties live on its facet: none to filter here.
+          // A role's properties live on its facet: read there, under the
+          // facet lens the role's conditions use (`roleVisibilityConditions`).
           kindProfileIds: subject.kind === "kind" ? subject.profileIds : [],
-          // No space (a goal's project across spaces): every space's
-          // declarations, as the list reads them; `null` would see the
-          // kind's base fields only.
-          workspaceId:
-            input.workspaceId !== undefined
-              ? input.workspaceId
-              : (ctx.workspaceId ?? undefined),
+          workspaceId: filterWorkspaceId,
+          readerUserId: ctx.userId,
+          ...(subject.kind === "role"
+            ? {
+                statusSubject: {
+                  roleProfileIds: subject.profileIds,
+                  facetScope: await resolveFacetVisibilityScope(
+                    ctx.userId,
+                    projectId ? undefined : filterWorkspaceId
+                  ),
+                },
+              }
+            : {}),
         })
       : null;
   const conditions = [

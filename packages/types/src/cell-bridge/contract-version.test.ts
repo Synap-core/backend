@@ -62,6 +62,7 @@ import {
   FRAME_ROOM_EVENT_TYPE,
   SURFACE_CONTEXT_FIELDS,
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
+  ENTITY_AGGREGATE_FNS,
   FRAME_CONNECT_SOURCE_KIND,
   parseFrameOpen,
 } from "./index.js";
@@ -179,9 +180,13 @@ import {
  * 68 adds a document's comment threads (`comments.threads`).
  * 69 adds where a typed line could be sent and what the command bar keeps
  * (`palette.route`, `capture_text`, `keep_link`).
- * 70 adds the line the bar sends into a conversation (`sendLine.preview`,
+ * 70 adds `entities.aggregate`'s `count`, and from 70 also the aggregate's
+ * fns (`aggregateFns`).
+ * 71 adds the ordered members of a record (`relations.members`).
+ * 72 adds the line the bar sends into a conversation (`sendLine.preview`,
  * `send_line`).
- * 71 adds one image of a markdown document (`documents.image`).
+ * 73 adds a page edited by hand (`pageLayout.get`, `save_page`).
+ * 74 adds one image of a markdown document (`documents.image`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -268,10 +273,20 @@ const RECORDED_SHAPES: Record<number, string> = {
   68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
   // 69: printed by this test in backend#3136's draft run.
   69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
-  // 70: printed by this test in backend#3158's draft run.
-  70: "2287d44e884f802bd23d5a8f1fc8cb08244a9292346d7e9e961b764c797607a0",
-  // 71: printed by this test in backend#3073's draft run.
-  71: "240c139ce059cd684ccb7c15baea66c7f618ad840c7f020ffde0283da4c92071",
+  // 70 adds the aggregate's fns (`count`): this test's own shape code run with
+  // node on the devbox over the built types (the same script reproduces the
+  // recorded 69 hash); the devbox run checks it.
+  70: "058808cae03388934d9562c5ef5c46a80fc0502c371db1ac6c4f4cc73fd41af0",
+  // 71: printed by this test in backend#3187's draft run.
+  71: "a42357eaa7cb673ac20e38d6e0b7be3db33e8b33666d3ef56aa306d97cdaf448",
+  // 72: printed by this test on the devbox, on top of #3187.
+  72: "780f30fbd8eda9b8bb7dd09a17bcc35a7251e0e2dc4bc29f60bbc1d99b281b99",
+  // 73: this test's own shape code run in Node (the same script reproduces the
+  // recorded 72 hash); CI checks it.
+  73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
+  // 74: this test's own shape code run in Node (the same script reproduces the
+  // recorded 73 hash); CI checks it.
+  74: "28f1ce1cc069db66c00630327311fc8c382360a81a1c4ae72c60f4ca5e438909",
 };
 
 describe("the frame contract's version", () => {
@@ -344,6 +359,7 @@ describe("the frame contract's version", () => {
             ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
             FRAME_CONNECT_SOURCE_KIND,
           ],
+          aggregateFns: ENTITY_AGGREGATE_FNS,
         })
       )
       .digest("hex");
@@ -537,7 +553,7 @@ describe("the frame contract's version", () => {
     ]);
     expect(CELL_BRIDGE_READ_OPS["chat.slashables"]).toEqual(["limit"]);
     expect(CELL_BRIDGE_READ_OPS["users.me"]).toEqual([]);
-    expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id"]);
+    expect(CELL_BRIDGE_READ_OPS["files.image"]).toContain("id");
     expect(CELL_BRIDGE_READ_OPS["sessions.outputs"]).toEqual(["id"]);
     expect(CELL_BRIDGE_READ_OPS["chat.memberCandidates"]).toEqual([
       "channelId",
@@ -640,6 +656,22 @@ describe("the frame contract at 69 (routes)", () => {
   });
 });
 
+describe("the frame contract at 70 (members)", () => {
+  it("is at least 70 from where a record's members could be read on (relations.members: the record and a page; unaffected by a project filter)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
+    expect(CELL_BRIDGE_READ_OPS["relations.members"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+    ]);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["relations.members"]).toBe(
+      "unaffected"
+    );
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("relations.members")).toBe(false);
+    expect(CELL_BRIDGE_POD_LENS_OPS.has("relations.members")).toBe(false);
+  });
+});
+
 describe("the frame contract at 69 (keeps)", () => {
   it("is at least 69 from what the bar keeps on (capture_text, keep_link: the words alone, governed by the view's trust)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(69);
@@ -653,9 +685,9 @@ describe("the frame contract at 69 (keeps)", () => {
   });
 });
 
-describe("the frame contract at 70 (the bar sends a line)", () => {
-  it("is at least 70 from who runs a conversation on (sendLine.preview: the target, Synap-only, read by id on the viewer's floor)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
+describe("the frame contract at 72 (the bar sends a line)", () => {
+  it("is at least 72 from who runs a conversation on (sendLine.preview: the target, Synap-only, read by id on the viewer's floor)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(72);
     expect(CELL_BRIDGE_READ_OPS["sendLine.preview"]).toEqual([
       "targetKind",
       "targetId",
@@ -668,8 +700,8 @@ describe("the frame contract at 70 (the bar sends a line)", () => {
     expect(CELL_BRIDGE_POD_LENS_OPS.has("sendLine.preview")).toBe(false);
   });
 
-  it("is at least 70 from a sent line on (send_line: the target, the words, one request id, the answered question; 30 s)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
+  it("is at least 72 from a sent line on (send_line: the target, the words, one request id, the answered question; 30 s)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(72);
     expect(CELL_BRIDGE_WRITE_OPS.send_line).toEqual({
       targetKind: "string!",
       targetId: "uuid!",
@@ -808,9 +840,23 @@ describe("the frame contract at 68", () => {
   });
 });
 
-describe("the frame contract at 71", () => {
-  it("is at least 71 from a document's images on (documents.image)", () => {
-    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(71);
+describe("the frame contract at 73", () => {
+  it("is at least 73 from a page edited by hand on (its read, and its save by the person)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(73);
+    expect(CELL_BRIDGE_READ_OPS["pageLayout.get"]).toEqual(["documentId"]);
+    expect(CELL_BRIDGE_READ_OPS["files.image"]).toEqual(["id", "large"]);
+    expect(isCellBridgeSynapOnlyReadOp("pageLayout.get")).toBe(true);
+    expect(CELL_BRIDGE_WRITE_OPS.save_page).toEqual({
+      documentId: "uuid!",
+      baseRevision: "posint!",
+      page: "structure!",
+    });
+  });
+});
+
+describe("the frame contract at 74", () => {
+  it("is at least 74 from a document's images on (documents.image)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(74);
     expect(CELL_BRIDGE_READ_OPS["documents.image"]).toEqual([
       "src",
       "documentId",

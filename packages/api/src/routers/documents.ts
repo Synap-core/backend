@@ -51,7 +51,9 @@ import {
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
 import { isAgentCaller } from "../services/library/agent-door.js";
+import { checkpointDraftBase } from "../services/document-patch/draft-merge.js";
 import {
+  PAGE_BASE_MESSAGE,
   isSourceChanged,
   makePageFromDocument,
   PageEditedError,
@@ -511,20 +513,50 @@ export const documentsRouter = router({
       if (!parsed.ok) {
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
       }
-      const source = await loadReadableDocument(userId, input.documentId);
-      // The page lands where its document lives; writing there is checked on
-      // that space, never on a request-supplied id.
-      await assertWorkspaceWrite(db, userId, {
-        workspaceId: source.workspaceId,
-        ownerId: userId,
-      });
-      const body = await readCurrentDocumentBody(source);
-      if (body.omitted || !readsAsMarkdown(source, body.content)) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `A ${source.type} document cannot be made into a page: only a text document can.`,
+      const readSource = async () => {
+        // The version its maker may read, as `get` answers it: the release for
+        // who reads releases only (none yet: NO_RELEASE), else the text as it is.
+        const {
+          document: source,
+          at,
+          ...body
+        } = await readDocumentAt(userId, input.documentId, undefined);
+        // What is written is the PAGE, which is its maker's (`ownerId`) and lands
+        // where its document lives: writing there is checked on that space, never
+        // on a request-supplied id. Who may only read a document in no space
+        // makes a page of their own.
+        await assertWorkspaceWrite(db, userId, {
+          workspaceId: source.workspaceId,
+          ownerId: userId,
         });
-      }
+        if (body.omitted || !readsAsMarkdown(source, body.content)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `A ${source.type} document cannot be made into a page: only a text document can.`,
+          });
+        }
+        // The very text the page is drawn from. A release is a version already;
+        // a working text is kept as one only by who may edit the document: a
+        // reader's page has no base, and leaves no trace in its history.
+        const keeps =
+          source.storageKey !== null &&
+          at.versionId === null &&
+          (await canEditDocument(userId, source)).allowed;
+        const base = keeps
+          ? await checkpointDraftBase(
+              source,
+              source.contentRevision,
+              PAGE_BASE_MESSAGE[parsed.recipe.type][input.lang]
+            )
+          : at.versionId;
+        return { source, body, base };
+      };
+      let read = await readSource();
+      // Undefined: it was saved meanwhile. Read again; a document that never
+      // rests still makes its page.
+      for (let i = 0; i < 3 && read.base === undefined; i += 1)
+        read = await readSource();
+      const { source, body, base } = read;
       const result = await makePageFromDocument({
         userId,
         sessionId: ctx.sessionId ?? null,
@@ -535,6 +567,7 @@ export const documentsRouter = router({
           contentRevision: source.contentRevision,
           variables: await pageVariables(source),
         },
+        baseVersionId: base ?? null,
         markdown: readableMarkdown(body.content),
         recipe: parsed.recipe,
         lang: input.lang,
@@ -567,7 +600,13 @@ export const documentsRouter = router({
    * them anyone can open (`services/make-page/made-pages.ts`).
    */
   madePages: protectedProcedure
-    .input(z.object({ documentId: z.string().uuid() }))
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        /** Which exist, and nothing of who can open them: one query. */
+        names: z.boolean().optional(),
+      })
+    )
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       await loadReadableDocument(userId, input.documentId);
@@ -578,7 +617,8 @@ export const documentsRouter = router({
           source: ctx.source ?? null,
           keyType: ctx.keyType ?? null,
         },
-        input.documentId
+        input.documentId,
+        { names: input.names }
       );
     }),
 
@@ -1502,7 +1542,7 @@ export const documentsRouter = router({
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
 
-  /** A deck edited by hand: read it, save it (`document-slides.ts`). */
+  /** Slides and pages edited by hand: read, save (`document-slides.ts`). */
   ...documentSlidesProcedures,
 
   // Versions and releases (versions plan b24e4f1a): list, promote.

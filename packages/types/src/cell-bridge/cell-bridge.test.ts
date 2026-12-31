@@ -546,6 +546,8 @@ describe("the read allowlist", () => {
         "relations.from",
         // Frame contract 61.
         "relations.types",
+        // Frame contract 71.
+        "relations.members",
         "events.window",
         "entities.window",
         "chat.channel",
@@ -568,7 +570,7 @@ describe("the read allowlist", () => {
         "palette.search",
         // Frame contract 69: where a typed line could be sent.
         "palette.route",
-        // Frame contract 70: who runs the conversation it would go to.
+        // Frame contract 72: who runs the conversation it would go to.
         "sendLine.preview",
         // Frame contract 60: what a board places.
         "cellInstances.get",
@@ -580,7 +582,9 @@ describe("the read allowlist", () => {
         "slides.get",
         // Frame contract 67: the picture of an HTML page.
         "documents.picture",
-        // Frame contract 71: one image of a markdown document.
+        // Frame contract 73: a page edited by hand.
+        "pageLayout.get",
+        // Frame contract 74: one image of a markdown document.
         "documents.image",
       ].sort()
     );

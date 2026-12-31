@@ -27,6 +27,7 @@ import {
   selfRoomsOf,
 } from "./presence-auth.js";
 import { startPresenceSweep, type SweptSocket } from "./presence-sweep.js";
+import { startYjsSweep } from "./yjs-sweep.js";
 import { isAllowedRealtimeOrigin } from "./realtime-origin.js";
 
 const PORT = parseInt(process.env.REALTIME_PORT || "4001", 10);
@@ -154,6 +155,10 @@ presenceNamespace.on("connection", (socket) => {
     socket.disconnect();
     return;
   }
+
+  // The desktop app says what it is: it opens what an agent shows, where a
+  // browser tab does not (`GET /bridge/screens`).
+  socket.data.desktop = socket.handshake.auth.client === "desktop";
 
   const { userId } = principal;
   const isServiceAccount = principal.kind === "service";
@@ -373,6 +378,8 @@ startTicketSocketSweep();
 startPresenceSweep(
   () => presenceNamespace.sockets.values() as Iterable<SweptSocket>
 );
+// Every open /yjs socket: its session and its room access, likewise.
+startYjsSweep(() => yjsServer.openSockets());
 
 /**
  * Graceful shutdown

@@ -34,6 +34,7 @@ import {
   entities,
   relations,
   getWorkspaceMembership,
+  liveRelationWhere,
 } from "@synap/database";
 import { capabilities } from "@synap/database/schema";
 import {
@@ -578,7 +579,8 @@ async function projectOf(designId: string): Promise<string | null> {
     .where(
       and(
         eq(relations.sourceEntityId, designId),
-        eq(relations.type, BELONGS_TO_PROJECT)
+        eq(relations.type, BELONGS_TO_PROJECT),
+        liveRelationWhere()
       )
     )
     .limit(1);

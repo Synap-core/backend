@@ -16,10 +16,9 @@
  * records and their links (a plan, skills, rules, views…) is not read as a
  * capture either: "Save 3 decisions" would hide the rest.
  *
- * TITLE. The agent's own summary when it names what is saved (it quotes the
- * title of a record it creates); else one record by its kind and name
- * (`Save Decision "X"`), one kind counted ("Save 3 decisions"), two kinds
- * counted ("Save 3 decisions and 2 notes"), more as items ("Save 6 items").
+ * TITLE. One record by its kind and name (`Save Decision "X"`), one kind
+ * counted ("Save 3 decisions"), two kinds counted ("Save 3 decisions and 2
+ * notes"), more as items ("Save 6 items"). Never the agent's own summary.
  * Verb and nouns come from the vocabulary door; the sentences from the
  * proposals catalog.
  */
@@ -28,7 +27,7 @@ import {
   buildObjectActionTitle,
   nounParams,
   resolveActionLabel,
-  resolveNoun,
+  resolveRecordNoun,
 } from "../../vocabulary/index.js";
 import { proposalsT } from "../copy.js";
 
@@ -100,40 +99,13 @@ export function captureView(
   return { groups };
 }
 
-/** Does the agent's summary name what is saved (it quotes one record's title)? */
-function summaryNamesThem(summary: string, view: CaptureView): boolean {
-  const said = summary.toLowerCase();
-  return view.groups.some((g) =>
-    g.names.some(
-      (name) => name.length >= 3 && said.includes(name.toLowerCase())
-    )
-  );
-}
-
 /**
  * What approving a capture does, in words: `heading` the sentence, `title`
- * the header's words beside the kind's glyph (the kind said once).
- *
- * A fixed point over its own words: the pod's display door titles a capture
- * with this heading and serves it as the request's summary, which a client
- * hands back here. A summary that IS this heading is not the agent's: the
- * reading stands, with its own `title` (`Save "X"`, the kind said once),
- * never the heading repeated as the title.
+ * the header's words beside the kind's glyph (the kind said once). From its
+ * records alone: a summary that quotes one of them ("Harmless note about X")
+ * is still only what the agent says.
  */
-export function captureTitle(
-  view: CaptureView,
-  summary: string | null | undefined
-): { heading: string; title: string } {
-  const own = derivedCaptureTitle(view);
-  const said = str(summary);
-  if (said && said !== own.heading && summaryNamesThem(said, view)) {
-    return { heading: said, title: said };
-  }
-  return own;
-}
-
-/** The capture's title from its records alone. */
-function derivedCaptureTitle(view: CaptureView): {
+export function captureTitle(view: CaptureView): {
   heading: string;
   title: string;
 } {
@@ -147,6 +119,7 @@ function derivedCaptureTitle(view: CaptureView): {
       heading: buildObjectActionTitle({
         action: SAVE,
         objectKind: first!.kind,
+        ofRecord: true,
         objectName: name,
       }),
       title: buildObjectActionTitle({ action: SAVE, objectName: name }),
@@ -154,7 +127,7 @@ function derivedCaptureTitle(view: CaptureView): {
   }
   // The whole noun bundle (`obj`, `objs`, and the French grammar a catalog
   // with `{obj}` may use: `Obj`, `objG`, `objV`), never a hand-picked part.
-  const nouns = (kind: string) => nounParams(resolveNoun(kind));
+  const nouns = (kind: string) => nounParams(resolveRecordNoun(kind));
   const count = (g: CaptureGroup) =>
     t("proposals.reading.capture.count", {
       n: g.names.length,

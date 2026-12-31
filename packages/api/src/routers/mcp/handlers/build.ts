@@ -35,7 +35,11 @@ import {
 } from "../../hub-protocol/rest/_shared.js";
 import { revisionReplyFields } from "../../hub-protocol/rest/_codecs/proposal.js";
 import { proposals } from "@synap/database/schema";
-import { checkCellPlacement } from "../../../services/cells/place-cell-on-view.js";
+import {
+  agentMayPlace,
+  checkCellPlacement,
+  requestCellPlacement,
+} from "../../../services/cells/place-cell-on-view.js";
 import type { RendererRef } from "@synap/database";
 import {
   RENDERER_TARGETS,
@@ -615,9 +619,14 @@ export const buildHandlers = {
         ...(advice.length > 0 ? { advice } : {}),
       });
     }
-    // Granted (operator authority) → apply inline via the ONE door.
+    // Granted (by the person's role, or by the pod's settings for an agent) →
+    // apply inline via the ONE door.
     const { defineCell } =
       await import("../../../services/cells/define-cell.js");
+    // The tile changes a view: for an agent, the settings on that decide.
+    const placeNow = placeOn
+      ? await agentMayPlace(placeOn, { userId, agentUserId })
+      : false;
     const result = await defineCell({
       name: args.name,
       rendererSource: args.rendererSource,
@@ -625,11 +634,32 @@ export const buildHandlers = {
       description: args.description,
       viewTypes: args.viewTypes,
       contentKind: args.contentKind,
-      placeOn: args.placeOn,
+      placeOn: placeNow ? args.placeOn : undefined,
       ...declaredFields,
       userId,
     });
-    return ok({ status: result.changeType, ...result });
+    const placement =
+      placeOn && !placeNow
+        ? await requestCellPlacement({
+            viewId: placeOn.viewId,
+            cellId: result.id,
+            typeKey: result.typeKey,
+            userId,
+            updateView: (change) =>
+              ctx.caller.views.updateView({
+                ...change,
+                ...(agentUserId ? { agentUserId } : {}),
+                ...(readReasoning(args)
+                  ? { reasoning: readReasoning(args) }
+                  : {}),
+              }),
+          })
+        : undefined;
+    return ok({
+      status: result.changeType,
+      ...result,
+      ...(placement ? { placement } : {}),
+    });
   },
   synap_promote_cell_to_renderer: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId, caller } = ctx;
@@ -863,6 +893,34 @@ export const buildHandlers = {
             ...(args.position !== undefined ? { position: args.position } : {}),
           });
     return surfaceAnswer(toolName, outcome);
+  },
+  /**
+   * Put something on the person's screen: `showSurface`, the service Hub
+   * `POST /ui/focus` calls. The person is the key's, never an argument.
+   */
+  synap_show_surface: async (ctx) => {
+    const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
+    requireScope(apiKeyScopes, "mcp.write", toolName);
+    const { showSurface, surfaceOf } =
+      await import("../../../services/surfaces/show.js");
+    const result = await showSurface(
+      { userId, agentUserId: agentUserId ?? null, keyType: ctx.keyType },
+      surfaceOf(args.kind, args.id.trim())
+    );
+    if (!result.ok) return toolError(`Tool '${toolName}': ${result.message}`);
+    return ok({
+      shown: result.shown,
+      ...(result.shown === "sent_to_screen"
+        ? {
+            note: "Sent to their desktop app. That is not proof they saw it.",
+          }
+        : {
+            note:
+              result.shown === "no_screen"
+                ? "No desktop app of theirs is connected: give them the link or the answer in your reply."
+                : "The pod could not tell whether a screen is connected: also say it in your reply.",
+          }),
+    });
   },
   synap_propose_app_from_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, agentUserId } = ctx;
@@ -1311,9 +1369,10 @@ export const buildHandlers = {
   },
   /**
    * Edit an EXISTING playbook through the governed `playbooks.update` (via
-   * `updatePlaybookDoor`) — always a proposal for an agent. Every field is
-   * passed through for that procedure's `updateInputSchema` and the shared
-   * definition check to validate: a malformed field is refused, never dropped.
+   * `updatePlaybookDoor`) — an agent's edit is applied or proposed, as the
+   * pod's settings say. Every field is passed through for that procedure's
+   * `updateInputSchema` and the shared definition check to validate: a
+   * malformed field is refused, never dropped.
    */
   synap_update_playbook: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes } = ctx;

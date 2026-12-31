@@ -73,6 +73,9 @@ proposal; the review is the catalog commit.
 Human moments use an `ask` on an owed slot: `confirm` / `choose` (one `recommended`) / `form` / `act` / `provide`
 (connection, file or secret through the vault). Never ask for a secret in a form.
 
+A start keeps only the things it is for with `record: { filters: [{ field, operator, value }] }`: the filters lists and
+views take, on a `per_thing` `created`, `enters_status` or `schedule`. `only` / `unless` are its older words.
+
 Validation: `synap catalog validate` (process contract, goal grammar, lifecycle coverage ratchet — the count of
 lifecycle kinds with no process may only go down).
 

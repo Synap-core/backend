@@ -67,6 +67,9 @@ concurrency:
   # ONE group: two passes never run at once, so a PR is never enqueued twice
   # and a victim never run twice. A newer pending pass replaces an older one;
   # a PR's own pass lost that way is judged by the next sweep (<= 15 min).
+  # The same rule can replace every waiting sweep on a busy day, so a PR's own
+  # pass is a sweep when none has finished in the last 15 min (merge-bot.mjs,
+  # sweepIsDue).
   # A comment's pass (only dequeues, never enqueues) has its own group per
   # PR: every PR comment starts a run, most skipped by the job's `if`, and a
   # skipped run would otherwise take the one pending slot of the enqueue
@@ -111,6 +114,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/merge-bot.mjs
+            scripts/ci/fix-names.mjs
             scripts/ci/queue-verdict.mjs
             scripts/ci/release-gate-wait.mjs
             scripts/layout/hold.mjs

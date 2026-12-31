@@ -119,8 +119,6 @@ import {
   WORKER_BATCH_LIMIT,
   WORKER_SKIP_REASONS,
   isScheduleActivatorKey,
-  skippedByOnly,
-  skippedByUnless,
   workerStatuses,
   type WorkerSkipReason,
 } from "@synap-core/types/workers";
@@ -136,6 +134,7 @@ import { assertRunSubjectMatchesPlaybook } from "./assert-subject-kind.js";
 import { findUnenabledPlaybookSkills } from "./playbook-skill-preflight.js";
 import { refuseRunMissingTools } from "./run-tools-missing.js";
 import { readPlaybookProcess } from "../../schemas/playbook-process.js";
+import { leftWorkerStatus } from "./start-moved-on.js";
 import { proposeCapabilityEnable } from "../capabilities/propose-capability-enable.js";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
@@ -161,7 +160,13 @@ import {
   loadVisibleEntityIds,
   storedFilterSql,
 } from "./pinned-subject-query.js";
-import { QueryFilterParseError } from "@synap/jobs/workers/query-dsl.js";
+import { recordClauseSql } from "@synap/jobs/utils/record-clause.js";
+import {
+  QueryFilterParseError,
+  startConditions,
+  storedFiltersWhere,
+} from "@synap/jobs/utils/stored-filter-words.js";
+import { recordClauseWhere } from "../../utils/record-clause-where.js";
 import { trialSessionMetadata, type TrialRunInput } from "./trial-run.js";
 import {
   decidePreApprovedRun,
@@ -3075,12 +3080,9 @@ interface WorkerBatch {
  *      today plus still pending. This only stops a NEW run; every send inside
  *      one is checked again at the send door (`worker-send-ceiling.ts`);
  *   3. `stale_transition` — a per_thing worker on a status: the subject is no
- *      longer in it (it moved on between the event and this run). Where the
- *      status lives decides what is read: a DECLARED lifecycle's status
- *      column (the board's own read), else the playbook's `statusProperty`
- *      on the thing's properties — a kind with no declared lifecycle has a
- *      NULL column, and reading it skipped every fire. No property to read
- *      ⇒ the check passes.
+ *      longer in it (it moved on between the event and this run):
+ *      `leftWorkerStatus` (`start-moved-on.ts`), which the approval of a
+ *      waiting request asks too.
  * Both counts need the enablement's automation; a worker fired outside one
  * (a manual test run) has nothing to count and skips them.
  */
@@ -3104,43 +3106,17 @@ export async function gateWorkerRun(
       return WORKER_SKIP_REASONS.volumeCeiling;
     }
   }
-  const statuses = workerStatuses(worker.status);
-  if (worker.size === "per_thing" && statuses.length && input.subjectId) {
-    const { readSubjectProfile } = await import("./playbook-activators.js");
-    const { lifecycleProperty } = await readSubjectProfile(
-      worker.profileSlug,
-      input.workspaceId
+  if (worker.size === "per_thing" && input.subjectId) {
+    const left = await leftWorkerStatus(
+      worker,
+      {
+        subjectIds: [input.subjectId],
+        userId: input.userId,
+        workspaceId: input.workspaceId,
+      },
+      process
     );
-    const statusProperty = process.statusProperty ?? lifecycleProperty;
-    if (!lifecycleProperty || statusProperty !== lifecycleProperty) {
-      if (!statusProperty) return null;
-      const db = await getDb();
-      const [thing] = await db
-        .select({
-          value: drizzleSql<
-            string | null
-          >`${entities.properties}->>${statusProperty}`,
-        })
-        .from(entities)
-        .where(eq(entities.id, input.subjectId))
-        .limit(1);
-      return thing?.value && statuses.includes(thing.value)
-        ? null
-        : WORKER_SKIP_REASONS.staleTransition;
-    }
-    const { listThingsInStatus } = await loadStatusGroups();
-    const still = await listThingsInStatus({
-      profileSlug: worker.profileSlug,
-      status: worker.status,
-      userId: input.userId,
-      workspaceId: input.workspaceId,
-      limit: 1,
-      onlyIds: [input.subjectId],
-      // "Is THIS subject still in the status?" is a by-id question: a demo
-      // subject of a demo-scoped rule must not read as gone (M9).
-      byId: true,
-    });
-    if (still.items.length === 0) return WORKER_SKIP_REASONS.staleTransition;
+    if (left.size > 0) return WORKER_SKIP_REASONS.staleTransition;
   }
   return null;
 }
@@ -3207,19 +3183,13 @@ async function runWorkerEach(
 /** The most runs ONE per_thing tick starts (the kind-bound schedule's cap). */
 const WORKER_EACH_LIMIT = 100;
 /**
- * HIDDEN LIMIT: `only` / `unless` are read off each thing after the listing,
- * so a set they narrow lists this many times its cap first.
- */
-const WORKER_SET_SCAN_FACTOR = 4;
-
-/**
  * THE set a worker works over, for a per_moment batch and a per_thing tick
  * alike: the things of its kind under its scope (the board's own base set,
  * `listThingsInStatus`) in its status — the lifecycle column when the status
  * lives there, else the playbook's `statusProperty` — and matching the
- * playbook's stored `subjectProfile.filter`, both in the query; then kept by
- * `only` / `unless`, read off each thing. `total` counts the query's set
- * (before `only` / `unless`).
+ * playbook's stored `subjectProfile.filter` and the start's own conditions
+ * (`unless` / `only` / `record`), all in the query, so `total` counts exactly
+ * what the start is for.
  */
 async function workerSet(
   playbook: Playbook,
@@ -3245,57 +3215,46 @@ async function workerSet(
     lifecycleProperty;
   const statuses = workerStatuses(worker.status);
   const onColumn = !statusProperty || statusProperty === lifecycleProperty;
+  const kind = worker.profileSlug;
   const where = [
-    ...storedFilterSql(
-      (playbook.subjectProfile as { filter?: unknown } | null)?.filter
-    ),
+    ...(await storedFilterSql(
+      (playbook.subjectProfile as { filter?: unknown } | null)?.filter,
+      kind
+    )),
     ...(!onColumn && statuses.length > 0
       ? [
-          inArray(
-            drizzleSql`${entities.properties}->>${statusProperty}`,
-            statuses
-          ),
+          await storedFiltersWhere({
+            stored: [
+              {
+                field: `properties.${statusProperty}`,
+                operator: "in",
+                value: statuses,
+              },
+            ],
+            kind,
+          }),
         ]
       : []),
   ];
-  const perThing = !!worker.only || !!worker.unless;
+  for (const { clause } of startConditions(worker)) {
+    where.push(
+      await recordClauseSql(clause, input.userId, {
+        compile: recordClauseWhere,
+      })
+    );
+  }
   const { listThingsInStatus } = await loadStatusGroups();
-  const set = await listThingsInStatus({
+  return listThingsInStatus({
     profileSlug: worker.profileSlug,
     status: onColumn ? statuses : null,
     userId: input.userId,
     workspaceId: input.workspaceId,
     projectId: filing.projectId,
-    limit: perThing ? opts.limit * WORKER_SET_SCAN_FACTOR : opts.limit,
+    limit: opts.limit,
     excludeIds: opts.excludeIds,
     onlyIds: opts.onlyIds,
     where,
   });
-  if (!perThing || set.items.length === 0) return set;
-  const db = await getDb();
-  const rows = await db
-    .select({ id: entities.id, properties: entities.properties })
-    .from(entities)
-    .where(
-      inArray(
-        entities.id,
-        set.items.map((i) => i.id)
-      )
-    );
-  const props = new Map(
-    rows.map((r) => [r.id, (r.properties as Record<string, unknown>) ?? {}])
-  );
-  return {
-    items: set.items
-      .filter((i) => {
-        const p = props.get(i.id) ?? {};
-        return (
-          !skippedByOnly(worker.only, p) && !skippedByUnless(worker.unless, p)
-        );
-      })
-      .slice(0, opts.limit),
-    total: set.total,
-  };
 }
 
 /**

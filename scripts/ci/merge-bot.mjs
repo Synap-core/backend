@@ -188,7 +188,11 @@
  * ── WHEN ─────────────────────────────────────────────────────────────────────
  * .github/workflows/merge-bot.yml: on every completed CI run (a PR's run
  * judges that PR only; a main push run sweeps), every 15 min and on demand
- * (sweep). One concurrency group, so two passes never run at once. A sweep
+ * (sweep). One concurrency group, so two passes never run at once. Its one
+ * pending slot goes to the newest pass, so on a busy day every waiting sweep
+ * is replaced by a PR's pass (30 Dec: none finished for 2 h, green PRs waited
+ * outside the queue): a PR's pass judges every PR when no sweep has finished
+ * in the last 15 min (sweepIsDue). A sweep
  * runs E, D, A, then F over every open PR. A maintainer's comment holding a
  * `/hold` line starts a pass at once (issue_comment) that runs E ONLY: it has
  * its own concurrency group (one per PR, so an unrelated comment's skipped
@@ -221,6 +225,7 @@ import {
   verdictOf,
 } from "../layout/layout.mjs";
 import { podSessionFromBody } from "../pod-observation.mjs";
+import { sayFixNames } from "./fix-names.mjs";
 import { CI_WORKFLOW, REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 
 /** The GitHub Actions app: the only integration whose checks the ruleset reads. */
@@ -229,6 +234,10 @@ export const GITHUB_ACTIONS_APP_ID = 15368;
 export const RERUN_CHECK_NAME = "Re-run after main green";
 /** A red window older than this is history: no victim is looked for. */
 export const WINDOW_MAX_AGE_HOURS = 24;
+/** A sweep must have finished within this time, else a PR's own pass is one. */
+export const SWEEP_EVERY_MS = 15 * 60_000;
+/** The events whose pass is always a sweep (merge-bot.yml). */
+const SWEEP_EVENTS = new Set(["schedule", "workflow_dispatch", "push"]);
 /** At most this many victims get a fresh run per sweep (~6 jobs each, 20-job cap). */
 export const MAX_TOGGLES_PER_SWEEP = 5;
 /**
@@ -1420,7 +1429,7 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
     pullRequests(states: OPEN, first: 50, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        id number title body state isDraft baseRefName headRefName headRefOid
+        id number title body state isDraft baseRefName headRefName headRefOid createdAt
         isCrossRepository mergeable isInMergeQueue
         author { login }
         labels(first: 20) { nodes { name } }
@@ -1428,7 +1437,10 @@ const PRS_QUERY = `query($owner: String!, $name: String!, $after: String) {
         lastCommit: commits(last: 1) {
           nodes { commit { oid committedDate parents(first: 1) { nodes { oid } } statusCheckRollup { state } } }
         }
-        comments(last: 50) { nodes { body createdAt authorAssociation author { login } } }
+        comments(last: 50) { totalCount nodes { body createdAt authorAssociation author { login } } }
+        readied: timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT]) {
+          nodes { ... on ReadyForReviewEvent { createdAt } }
+        }
         timelineItems(last: 20, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
           nodes { ... on RemovedFromMergeQueueEvent { createdAt reason } }
         }
@@ -1548,6 +1560,40 @@ export const layoutCompanions = (env) => layoutResults(env, parseCompanions);
  * `dependsOf(pr, repo)` → the resolver's results (default: layout);
  * `companionsOf(pr, repo)` → the same for its `Companion:` lines.
  */
+/**
+ * Has no sweep FINISHED in the last {@link SWEEP_EVERY_MS}? `runs`: this
+ * workflow's runs. Only a success counts: a sweep replaced in the concurrency
+ * group ends `cancelled`. A PR's pass that acted as a sweep looks like any
+ * other PR's pass and does not count: the next one is a sweep too, which costs
+ * seconds, until a real one finishes. Pure.
+ */
+export function sweepIsDue(runs, now) {
+  return !(runs ?? []).some(
+    (r) =>
+      r?.conclusion === "success" &&
+      SWEEP_EVENTS.has(r.event) &&
+      Date.parse(r.updated_at ?? "") >= now - SWEEP_EVERY_MS
+  );
+}
+
+/** {@link sweepIsDue}, read live. Unreadable = due: judging every PR is safe. */
+function readSweepIsDue(gh, repo, token, now, log) {
+  // Created up to 2 h ago: a pass can wait that long for a runner.
+  const since = new Date(now - 2 * 3_600_000).toISOString().slice(0, 19);
+  try {
+    const runs = gh.rest(
+      `repos/${repo}/actions/workflows/merge-bot.yml/runs?status=success&created=%3E%3D${since}Z&per_page=100`,
+      { token }
+    )?.workflow_runs;
+    return sweepIsDue(runs, now);
+  } catch (e) {
+    log(
+      `::warning::could not read the bot's last sweeps (${e.message}): judging every PR`
+    );
+    return true;
+  }
+}
+
 export async function runBot({
   env = process.env,
   argv = process.argv,
@@ -1590,9 +1636,11 @@ export async function runBot({
   const depends = dependsOf ?? layoutDepends(env);
   const companions = companionsOf ?? layoutCompanions(env);
 
-  // A PR's own CI run judges that PR only; anything else sweeps.
+  // A PR's own CI run judges that PR only, unless a sweep is due; anything
+  // else sweeps.
   const wr = payload.workflow_run;
-  const prMode = event === "workflow_run" && wr?.event === "pull_request";
+  const prRun = event === "workflow_run" && wr?.event === "pull_request";
+  const prMode = prRun && !readSweepIsDue(gh, repo, readToken, now, log);
   let prs;
   try {
     prs = listOpenPrs(gh, repo, readToken);
@@ -1656,7 +1704,7 @@ export async function runBot({
   );
   if (prMode) prs = prs.filter((p) => p.headRefOid === wr.head_sha);
   log(
-    `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${event})`}: ${prs.length} open PR(s)`
+    `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${prRun ? "none finished in the last 15 min" : event})`}: ${prs.length} open PR(s)`
   );
 
   if (!prMode && mainRuns) {
@@ -1697,8 +1745,23 @@ export async function runBot({
   const ordered = [...prs].sort((a, b) => Number(jumps(b)) - Number(jumps(a)));
   const ctx = { riding, mainRed, whileRed };
   const ctxWrite = { dryRun, token: botToken, log };
+  // A `fix` PR that names no problem it closes, or the third fix of one
+  // subject, is told once, whatever else holds it (scripts/ci/fix-names.mjs).
+  const fixNames = {
+    ...ctxWrite,
+    readToken,
+    now,
+    cache: {},
+    skip: isDependabot,
+    hasMarker: (p, marker) => hasMarker(gh, repo, p, marker, readToken),
+  };
   for (const pr of ordered) {
     const tag = `#${pr.number}`;
+    try {
+      sayFixNames(gh, repo, pr, fixNames);
+    } catch (e) {
+      log(`::warning::${tag}: the fix-names warning failed (${e.message})`);
+    }
     const shared = sharedCommitOf(pr, carriers);
     const cheap = enqueueReasons({ pr, shared, ...ctx });
     if (cheap.length) {
@@ -1786,9 +1849,10 @@ export async function runBot({
     } else if (entered === "unmergeable") out.unmergeable.push(pr.number);
     else out.failures++;
   }
-  // F: the stale-PR sweep, on sweeps only. Its failure is a warning: it
-  // never turns the pass red and never undoes what A-E did.
-  if (!prMode) {
+  // F: the stale-PR sweep, on a real sweep only (never faster than every 15
+  // min: it adds CI load). Its failure is a warning: it never turns the pass
+  // red and never undoes what A-E did.
+  if (!prRun) {
     try {
       out.swept = staleSweep({
         gh,
@@ -1817,12 +1881,38 @@ export async function runBot({
   return out;
 }
 
+/**
+ * Did the bot already post the comment that starts with `marker` on this PR?
+ * ONE reader for every once-only comment. The listing holds the last 50
+ * comments: on a longer thread the marker may lie before them, so then the
+ * whole thread is read (REST, 100 a page, 10 pages). A thread that cannot be
+ * read counts as "told": a comment said twice is worse than one not said.
+ */
+export function hasMarker(gh, repo, pr, marker, token) {
+  const starts = (c) => String(c?.body ?? "").startsWith(marker);
+  const nodes = pr.comments?.nodes ?? [];
+  if (nodes.some(starts)) return true;
+  if ((pr.comments?.totalCount ?? nodes.length) <= nodes.length) return false;
+  for (let page = 1; page <= 10; page++) {
+    let batch;
+    try {
+      batch = gh.rest(
+        `repos/${repo}/issues/${pr.number}/comments?per_page=100&page=${page}`,
+        { token }
+      );
+    } catch {
+      return true;
+    }
+    if (!Array.isArray(batch)) return true;
+    if (batch.some(starts)) return true;
+    if (batch.length < 100) return false;
+  }
+  return true;
+}
+
 /** Tell a companion-held PR why, once per PR. A failed comment is only logged. */
 function sayCompanionHold(gh, repo, pr, held, { dryRun, token, log }) {
-  const told = (pr.comments?.nodes ?? []).some((c) =>
-    String(c?.body ?? "").startsWith(COMPANION_MARKER)
-  );
-  if (told) return;
+  if (hasMarker(gh, repo, pr, COMPANION_MARKER, token)) return;
   if (dryRun) {
     log(`#${pr.number} WOULD be told its Companion holds it`);
     return;

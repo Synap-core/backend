@@ -26,7 +26,7 @@
  * (`inlinePictureSrc`), anything else draws the caller's `fallback`.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Button,
   Modal,
@@ -268,14 +268,26 @@ export function MediaDraw({
   size,
   onRetry,
   onMediaError,
+  onViewerChange,
 }: {
   draw: ImageDraw;
   alt: string;
   size: MediaSize;
   onRetry?: () => void;
   onMediaError?: (src: string) => void;
+  /**
+   * The full-size viewer opens (told before it does) or is gone: a popover
+   * that holds the picture stays open under it. Pass a stable function.
+   */
+  onViewerChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const showViewer = (next: boolean) => {
+    onViewerChange?.(next);
+    setOpen(next);
+  };
+  // Removed while its viewer is open: the viewer is gone too.
+  useEffect(() => () => onViewerChange?.(false), [onViewerChange]);
   // Only the full-size viewer needs a name here; the frame defaults its own by
   // what it draws (an image, a video or a recording).
   const name = alt.trim() || "Image";
@@ -287,15 +299,18 @@ export function MediaDraw({
         alt={alt}
         size={size}
         onRetry={onRetry}
-        onOpen={() => setOpen(true)}
+        onOpen={() => showViewer(true)}
         onMediaError={onMediaError}
       />
       {draw.state === "image" && (
         <Modal
           isOpen={open}
-          onClose={() => setOpen(false)}
+          onClose={() => showViewer(false)}
           size="5xl"
           scrollBehavior="inside"
+          // Above a popover that holds the picture: react-aria puts every
+          // popover at 100000, a modal at 50.
+          classNames={{ wrapper: "z-[100001]", backdrop: "z-[100001]" }}
         >
           <ModalContent>
             <ModalHeader className="flex items-center justify-between gap-3 pr-12 type-row-title font-semibold">
@@ -335,11 +350,14 @@ export function MediaView({
   alt,
   size,
   viaEntityId,
+  onViewerChange,
 }: {
   media: MediaRef;
   alt: string;
   size: MediaSize;
   viaEntityId?: string | null;
+  /** See `MediaDraw`. */
+  onViewerChange?: (open: boolean) => void;
 }) {
   const stored = media.via === "stored" ? media : null;
   const sign = useStoredMedia(stored, { viaEntityId });
@@ -360,6 +378,7 @@ export function MediaView({
         sign.refetch();
       }}
       onMediaError={setBrokenSrc}
+      onViewerChange={onViewerChange}
     />
   );
 }

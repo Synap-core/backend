@@ -49,7 +49,10 @@ import { SOURCE_FEED_MAX_LIMIT } from "../../../services/event-sync/source-feed.
 import { readSourceItems } from "../../../services/event-sync/source-items.js";
 import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
 import { PROVIDER_PATH_MAX_CHARS } from "../../../connectors/provider-path.js";
-import { materializeConnectorTools } from "../../../connectors/materialize-tools.js";
+import {
+  materializeConnectorTools,
+  providersAwaitingInstall,
+} from "../../../connectors/materialize-tools.js";
 import {
   disconnectOwnedConnection,
   reconcileLiveConnections,
@@ -270,6 +273,13 @@ const AppToolSchema = z
     name: z.string(),
     state: z.enum(["connected", "not_connected", "expired"]),
     connectUrl: z.string().nullable(),
+    /**
+     * Present (true) only while the account IS connected but its install
+     * waits on a pod admin's approval. Optional on purpose: `state` keeps its
+     * three values, so an app that never heard of this field reads "connected"
+     * as before; one that has can say "waiting for an admin".
+     */
+    awaitingAdmin: z.literal(true).optional(),
   })
   .openapi("ConnectorAppTool");
 
@@ -410,6 +420,11 @@ export function registerConnectorsRoutes(app: HubHono): void {
         // Offered tools plus the accounts the person already holds, whoever
         // they are: an app shows the team's list, never a pod admin's own.
         const team = await readTeamTools();
+        // Read-only: which of the held accounts wait on an admin's approval.
+        // A failed read says nothing extra, never "connected" differently.
+        const awaiting = await providersAwaitingInstall(
+          listed.connections.map((conn) => conn.provider)
+        ).catch(() => new Set<string>());
         const tools = visibleProviders(
           declared.integrations.map((i) => ({
             id: i.uniqueKey,
@@ -443,6 +458,9 @@ export function registerConnectorsRoutes(app: HubHono): void {
                   service: t.id,
                   appReturn: back ? { appId, url: back } : null,
                 }),
+                ...(mine.length > 0 && awaiting.has(t.id)
+                  ? { awaitingAdmin: true as const }
+                  : {}),
               };
             }),
             nangoStatus: "ok" as const,

@@ -88,7 +88,9 @@ jobs:
             echo "::error::PR #${N} is from a fork (${HEAD_REPO}); a preview builds only this repository's own branches"
             exit 1
           fi
-          if ! gh api --paginate "repos/${REPO}/pulls/${N}/files" --jq '.[].filename' | grep -q '^apps/pod-admin/'; then
+          # Not `grep -q`: it stops at the first match, the read of page 2 then dies
+          # (pipefail), and a PR of more than 100 files read as "does not touch".
+          if ! gh api --paginate "repos/${REPO}/pulls/${N}/files" --jq '.[].filename' | grep '^apps/pod-admin/' > /dev/null; then
             echo "::error::PR #${N} does not touch apps/pod-admin/**"
             exit 1
           fi
@@ -116,7 +118,7 @@ jobs:
           set -euo pipefail
           MARK='<!-- pod-admin-preview -->'
           ID="$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
-            --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | head -n1)"
+            --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | sed -n 1p)"
           LIVE=""
           PREV_URL=""
           if [ -n "$ID" ]; then
@@ -358,7 +360,7 @@ jobs:
           [[ "$PR" =~ ^[0-9]+$ ]] || exit 1
           MARK='<!-- pod-admin-preview -->'
           ID="$(gh api --paginate "repos/${REPO}/issues/${PR}/comments" \
-            --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | head -n1)"
+            --jq "map(select(.user.type==\"Bot\" and (.body|contains(\"${MARK}\")))) | .[0].id // empty" | sed -n 1p)"
           LIVE=""
           PREV_URL=""
           if [ -n "$ID" ]; then

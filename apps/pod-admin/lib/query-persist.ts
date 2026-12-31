@@ -123,6 +123,8 @@ const NEVER_PERSIST_FRAME_OPS: ReadonlySet<string> = new Set([
   "graph.skeleton",
   // A deck holds its speaker's notes, and is read anew each time it opens.
   "slides.get",
+  // A page as it is edited: read anew each time it opens, its pictures with it.
+  "pageLayout.get",
   ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
 ]);
 

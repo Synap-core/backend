@@ -89,6 +89,36 @@ export async function ownedByPerson(
   return (await personOfOwner(database, ownerId)) === personId;
 }
 
+/** Why a step cannot start an automation another person owns. */
+export const SUB_AUTOMATION_OTHER_OWNER =
+  "This step starts an automation that belongs to someone else, and it would run as them. Only your own automations can be started from a flow.";
+
+/** Why a step cannot start an automation in a space its owner left. */
+export const SUB_AUTOMATION_SPACE_LEFT =
+  "This step starts an automation in a space its owner is no longer a member of.";
+
+/**
+ * Do two owner ids stand for the same person? The same id always does; else
+ * both must resolve to one person (an agent stands for the human who created
+ * it). An owner with no person (a system owner, an agent nobody owns) matches
+ * only itself. One automation starting another (`sub_automation`) asks this:
+ * the child runs as ITS owner, so only the same person's automations may be
+ * started from a flow.
+ */
+export async function samePersonOwns(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  ownerA: string,
+  ownerB: string
+): Promise<boolean> {
+  if (ownerA === ownerB) return true;
+  const [a, b] = await Promise.all([
+    personOfOwner(database, ownerA),
+    personOfOwner(database, ownerB),
+  ]);
+  return !!a && a === b;
+}
+
 /**
  * {@link ownedByPerson} in SQL, for a read or write over many rows:
  * `ownerColumn` is `personId` or one of the agents `personId` created.

@@ -591,7 +591,19 @@
  *
  *      A bundle that reads `palette.route` or declares either write needs 69:
  *      a pod on 68 refuses the op, so it holds the bundle.
- *  70  the command bar sends a line. The read `sendLine.preview` (`targetKind`:
+ *  70  `entities.aggregate` counts: `fn: "count"` (`ENTITY_AGGREGATE_FNS`),
+ *      how many records match its statuses, filters and dates, each once,
+ *      with no `field`. A bundle that asks for a count needs 70; a pod on 69
+ *      refuses the fn, so it holds the bundle. From 70 the shape also holds
+ *      the aggregate's fns.
+ *  71  the ordered members of a record in a frame: the read `relations.members`
+ *      (`id` the record, `limit` up to `RELATIONS_MEMBERS_PAGE_MAX`, `offset`:
+ *      `relations.members`' own answer, a playlist's songs in the order the
+ *      service lists them, one page at a time, any length). Only the members
+ *      the viewer may read are returned and counted. A bundle that reads it
+ *      needs 71; a pod on 70 refuses it, so it holds the bundle.
+ *
+ *  72  the command bar sends a line. The read `sendLine.preview` (`targetKind`:
  *      `track`, `entity`, `document` or `session`; `targetId`): who runs that
  *      conversation and the question waiting in it, answered as the pod gives
  *      it (`SendLinePreview`: `name`, `conversationId` (null while nobody has
@@ -618,12 +630,24 @@
  *      declares it (`cellMaySendPersonOp`): never `act` with it.
  *
  *      A bundle that reads `sendLine.preview` or declares `send_line` needs
- *      70: a pod on 69 refuses the op, so it holds the bundle.
- *  71  one image of a markdown document: the read `documents.image` (`src`:
+ *      72: a pod on 71 refuses the op, so it holds the bundle.
+ *
+ *  73  a page edited by hand, as slides are: the read `pageLayout.get`
+ *      (`documentId`: its sections, columns and blocks, and the revision to
+ *      save against, for who may edit it; Synap-only) and the person-gesture
+ *      write `save_page` (`documentId`, `baseRevision`, `page`), sent only
+ *      for the document the frame was opened on, answered `{ revision }`, or
+ *      denied with `data.result: "conflict"` when the page changed since. A
+ *      bundle's `defaults.page` names the cell a page opens in. A bundle that
+ *      declares `save_page` needs 73: an older pod refuses the op and the
+ *      default, so it holds the bundle. And `files.image` takes `large`: a
+ *      picture up to 10 MB, for a frame that makes it smaller itself.
+ *
+ *  74  one image of a markdown document: the read `documents.image` (`src`:
  *      the address in the text, `documentId`, `load`: the person asked for
  *      another site's image), answered with the bytes, `external` or `failed`
  *      with why (`document-image.ts`), read only by Synap's own cells. A
- *      bundle that reads it needs 71; a pod before it refuses it, so it holds
+ *      bundle that reads it needs 74; a pod before it refuses it, so it holds
  *      the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 71;
+export const CELL_BRIDGE_CONTRACT_VERSION = 74;

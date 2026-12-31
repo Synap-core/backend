@@ -166,13 +166,17 @@ export function startOfWeekIn(
   return dayStartIn(addCalendarDays(today, -back), tz);
 }
 
-/** A calendar period a count is bucketed by. */
-export type CalendarPeriod = "day" | "week" | "month";
+/** A calendar period a count is bucketed by, or a goal counts over. */
+export type CalendarPeriod = "day" | "week" | "month" | "quarter" | "year";
+
+/** How many months a period of months spans. */
+const PERIOD_MONTHS = { month: 1, quarter: 3, year: 12 } as const;
 
 /**
  * The first instant of the `period` that `at` falls in, in `tz`: its day,
- * its week (Monday first), or its month. What a "per day / week / month"
- * count keys its buckets by.
+ * its week (Monday first), its month, its quarter (January, April, July,
+ * October) or its calendar year. What a "per day / week / month" count keys
+ * its buckets by, and where a goal's "this month" begins.
  */
 export function periodStartIn(
   at: Date,
@@ -181,7 +185,14 @@ export function periodStartIn(
 ): Date {
   if (period === "week") return startOfWeekIn(tz, at);
   const day = calendarDayIn(at.getTime(), tz);
-  return dayStartIn(period === "month" ? `${day.slice(0, 8)}01` : day, tz);
+  if (period === "day") return dayStartIn(day, tz);
+  const span = PERIOD_MONTHS[period];
+  const month = Number(day.slice(5, 7)) - 1;
+  const first = month - (month % span) + 1;
+  return dayStartIn(
+    `${day.slice(0, 5)}${String(first).padStart(2, "0")}-01`,
+    tz
+  );
 }
 
 /** The start of the `period` `amount` periods after the one `at` falls in, in `tz`. */
@@ -197,7 +208,10 @@ export function shiftPeriodIn(
     return dayStartIn(addCalendarDays(day, amount * 7), tz);
   }
   const months =
-    Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1 + amount;
+    Number(day.slice(0, 4)) * 12 +
+    Number(day.slice(5, 7)) -
+    1 +
+    amount * PERIOD_MONTHS[period];
   const year = Math.floor(months / 12);
   const month = months - year * 12 + 1;
   return dayStartIn(

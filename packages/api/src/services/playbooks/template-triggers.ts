@@ -13,6 +13,8 @@ import {
   db,
   eq,
   personTimeZone,
+  playbookInLanguage,
+  readTemplateLabelsHere,
   templateItemKey,
   workspaces,
 } from "@synap/database";
@@ -135,11 +137,24 @@ export type InstalledPlaybookPlan = PlaybookReconcilePlan & {
 
 /** The ONE plan of an installed playbook: the preview, the boxes, the writes. */
 export async function planInstalledPlaybook(
-  args: Omit<
+  declared: Omit<
     Parameters<typeof planPlaybookReconcile>[0],
     "keepTriggers" | "takeTriggers"
   >
 ): Promise<InstalledPlaybookPlan> {
+  // Its criteria in the pod's content language, by the labels the space
+  // recorded (`template-definition-labels.ts`): the statements the apply made
+  // and stamped, so a start-up pass, a preview and an update weigh the same.
+  const args = {
+    ...declared,
+    templateElement: playbookInLanguage(
+      declared.templateElement,
+      await readTemplateLabelsHere(db, {
+        workspaceId: (declared.row.workspaceId as string | null) ?? null,
+        packageSlug: declared.packageSlug,
+      })
+    ),
+  };
   const plan = planPlaybookReconcile(args);
   // Edited in the playbook itself: the merge keeps it, and the template's is
   // offered when it changed too.

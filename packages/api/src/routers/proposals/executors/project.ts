@@ -11,6 +11,7 @@ import {
   inArray,
   drizzleSql,
   workspaces,
+  liveRelationWhere,
   relations,
   projectMembers,
   focusSessions,
@@ -597,7 +598,8 @@ export function registerProjectExecutors(): void {
         .where(
           and(
             eq(relations.targetEntityId, projectId),
-            eq(relations.type, "belongs_to_project")
+            eq(relations.type, "belongs_to_project"),
+            liveRelationWhere()
           )
         );
       const [{ memberCount }] = await db

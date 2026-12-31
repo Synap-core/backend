@@ -119,6 +119,8 @@ export async function goalHomesInWords<
       data: {
         ...(row.data as Record<string, unknown>),
         summary: title,
+        // Read first: a revise's own words must not stand in its place.
+        _summary: title,
         data: { ...data, [GOAL_HOME_WORDS_KEY]: line },
       },
       ...("revisionHistory" in row

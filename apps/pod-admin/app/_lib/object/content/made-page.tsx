@@ -16,7 +16,9 @@
 
 import { useMemo, type ReactNode } from "react";
 import { useTheme } from "next-themes";
+import { buildPrintedPageCsp } from "@synap-core/types/cell-bridge";
 import {
+  afterDoctype,
   forPaper,
   pageOutline,
   renderPage,
@@ -44,6 +46,7 @@ export {
   recipeKey,
   settingsOf,
   sheetSize,
+  shownViews,
   templatesOf,
   type PageLanguage,
   type PageRecipe,
@@ -250,8 +253,8 @@ function Picture({
 }
 
 /**
- * A page already made, small, as the pod stores it: what somebody changed by
- * hand is in it. As its PDF will be (`forPaper`): light, on white, whatever
+ * A stored page, small, as the pod holds it: what somebody changed by hand is
+ * in it. As its PDF will be (`forPaper`): light, on white, whatever
  * the console wears; `paper` laid out for that sheet, else slides.
  */
 export function StoredPagePreview({
@@ -277,7 +280,11 @@ export function StoredPagePreview({
   const { resolvedTheme } = useTheme();
   const page = useMemo(
     () =>
-      withoutLinks(forPaper(html, paper ?? null, title)) +
+      // Nothing in it runs, as when it is printed (`page-print.ts`).
+      afterDoctype(
+        withoutLinks(forPaper(html, paper ?? null, title)),
+        `<meta http-equiv="Content-Security-Policy" content="${buildPrintedPageCsp()}">`
+      ) +
       STILL +
       (paper ? STILL_PAPER : ""),
     [html, paper, title]

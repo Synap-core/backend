@@ -1,5 +1,5 @@
 /**
- * One image of a markdown document (`documents.image`, frame contract 71). A
+ * One image of a markdown document (`documents.image`, frame contract 74). A
  * renderer frame has no network (`img-src data: blob:`), so an image in a
  * document is read here as its bytes and drawn from a `blob:` address; pod
  * admin's own reader asks the same read. The document keeps the address its

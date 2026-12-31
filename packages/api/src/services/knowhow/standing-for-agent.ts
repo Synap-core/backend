@@ -85,6 +85,7 @@ export type StandingRead =
  * @param keyPersonUserId the person the calling key acts for.
  * @param readInputs this agent's turn inputs, when the caller already reads
  *   them (`readTurnInputs` with this agent as the wearer): Know-how's reach.
+ * @param author `me`: only the rules the person wrote (`./own-rules.ts`).
  * @throws when the row read fails for another reason than the grant: with
  *   no rows there is no answer, never an empty one.
  */
@@ -94,6 +95,7 @@ export async function readStandingForAgent(input: {
   grant: KeyGrant | null;
   keyPersonUserId: string;
   readInputs?: () => ReturnType<typeof readTurnInputs>;
+  author?: "me";
 }): Promise<StandingRead> {
   const answer = await prepareInstructionPack({
     ...input,

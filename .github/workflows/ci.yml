@@ -694,7 +694,7 @@ jobs:
     name: Full suite (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
     needs: [changes, preflight]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.suites == 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SHARD_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     strategy:
       # Merge queue only: a shard with a certain red (the step after the
@@ -702,6 +702,13 @@ jobs:
       # reports red without waiting for them. PRs keep every shard's red list.
       # Kill switch: repo variable QUEUE_FAIL_FAST=off.
       fail-fast: ${{ github.event_name == 'merge_group' && vars.QUEUE_FAIL_FAST != 'off' }}
+      # A pull request runs at most 4 shards at a time, so its runs never take
+      # more than a bounded share of the org's 60 concurrent jobs and the merge
+      # queue's shards always get runners (measured 23 Dec 2026: 60 running, 58
+      # queued, about 1,000 PR runs a day). merge_group and push keep every
+      # shard in parallel (the plan has at most 12). To undo: replace the line
+      # below with `max-parallel: 12`.
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 12 }}
       matrix:
         shard: ${{ fromJSON(needs.changes.result == 'success' && needs.changes.outputs.shards || '[1,2,3,4,5,6,7,8]') }}
 
@@ -874,7 +881,7 @@ jobs:
     name: Full suite re-run (shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.shard_count || 8 }})
     needs: [changes, preflight, full-suite-infra]
     if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && needs.full-suite-infra.result == 'success' && needs.full-suite-infra.outputs.rerun != '' && needs.full-suite-infra.outputs.rerun != '[]' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_SHARD_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -1698,6 +1705,24 @@ jobs:
           node scripts/ci/person-doors.mjs check --root .. \
             --head-dts "$T/head.d.ts" --base-dts "$T/base.d.ts" \
             --head-list "$T/head.json" --base-list "$T/base.json"
+
+      # The pod's built-in agent templates are written from app-bases
+      # (scripts/ci/official-agents.mjs, its header says how). app-bases is laid
+      # out here at main, so this is where the two are compared: a difference
+      # fails only a change that touches the copy or the script, and warns on
+      # any other. The copy is read with `git show`, as above.
+      - name: Built-in agent templates (the catalog's own, not a stale copy)
+        if: ${{ !cancelled() && env.RUN_WORK == 'true' && needs.preflight.outputs.hold != 'true' }}
+        run: |
+          set -euo pipefail
+          T="$RUNNER_TEMP/official-agents"
+          mkdir -p "$T"
+          BASE=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
+          [ -n "$BASE" ] || { echo "::error::the tested commit has no parent to compare with"; exit 1; }
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$BASE"
+          git show "HEAD:packages/types/src/agent-template/official-agents.generated.ts" > "$T/copy.ts"
+          git diff --no-renames --name-only "$BASE" HEAD > "$T/changed.txt"
+          node scripts/ci/official-agents.mjs check --copy "$T/copy.ts" --changed "$T/changed.txt"
 
       # CONTROL PLANE PARITY (founder, 1 Dec 2026, option D of proposal
       # 0478d70c; finding 5d17588f). control-plane-api's parity and drift

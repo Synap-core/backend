@@ -273,7 +273,7 @@ beforeAll(async () => {
   );
 });
 
-describe("the frame contract's targets (frame contract 70)", () => {
+describe("the frame contract's targets (frame contract 72)", () => {
   it("are the service's own kinds, in order: the bar names no kind the door refuses", () => {
     expect([...SEND_LINE_TARGET_KINDS]).toEqual([...SEND_LINE_KINDS]);
   });

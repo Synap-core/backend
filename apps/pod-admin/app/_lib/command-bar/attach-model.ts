@@ -14,6 +14,7 @@
  * The checks here only spare a round trip; each door decides again.
  */
 
+import { isInlineImage } from "../media/stored-media-model";
 import type { CommandBarCopyKey } from "./copy";
 
 const MB = 1024 * 1024;
@@ -50,6 +51,20 @@ export function attachmentProblem(file: {
     };
   }
   return null;
+}
+
+/**
+ * The same, where only a picture makes sense (a comment on a screen): an
+ * image the console can draw back (`isInlineImage`).
+ */
+export function pictureProblem(file: {
+  name: string;
+  size: number;
+  type: string;
+}): Words | null {
+  return isInlineImage(file.type)
+    ? attachmentProblem(file)
+    : { key: "attach.notPicture", vars: { name: file.name } };
 }
 
 /** The type the doors are told: the browser's, else plain bytes. */

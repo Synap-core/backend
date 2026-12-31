@@ -97,7 +97,9 @@ import {
   type PlaybookStageCategory,
 } from "@synap/playbooks";
 import { playbookStagesSchema } from "../schemas/playbook-stage.js";
-import { evaluateSubjectFilter } from "../services/playbooks/subject-filter.js";
+import type { RecordClause } from "@synap-core/types/automations";
+import { clauseRefusal } from "../utils/record-clause-where.js";
+import { subjectFilterVerdicts } from "../services/playbooks/subject-filter.js";
 import {
   carryProcessOver,
   foldProcessIntoSubjectProfile,
@@ -198,6 +200,7 @@ import {
 import { loadVisibleEntitiesById } from "../services/playbooks/pinned-subject-query.js";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import { assertKnownProfileSlug } from "../utils/assert-known-profile-slug.js";
+import { assertStatusesAreOptions } from "../services/playbooks/assert-status-options.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { findDuplicateCandidates } from "../services/duplicates/find-duplicate-candidates.js";
@@ -915,6 +918,8 @@ export async function assertRevisedPlaybookPayload(
     subjectProfile?: unknown;
     criteria?: unknown;
     metadata?: unknown;
+    stages?: unknown;
+    activators?: unknown;
   };
   await assertPlaybookDefinitionWritable(
     database,
@@ -924,6 +929,13 @@ export async function assertRevisedPlaybookPayload(
       subjectProfile: data.subjectProfile,
       criteria: data.criteria,
       metadata: data.metadata,
+      stages: data.stages,
+      activators: data.activators,
+      // An update names its row's space; a pending create's payload may carry
+      // it (else the kind is read as the pod sees it, pod-wide first).
+      workspaceId:
+        previous?.workspaceId ??
+        (typeof payload.workspaceId === "string" ? payload.workspaceId : null),
     },
     previous
   );
@@ -1752,6 +1764,10 @@ async function assertSubjectProfileResolves(
  * pending playbook proposal (the shared revise core), so a bad definition is
  * refused with the same message wherever it is written:
  *   - a `subjectProfile` the write carries must name a kind that resolves;
+ *   - a status the write names (a stage's `subjectStatus` / `onApproved`, an
+ *     activator's `status`) must be an option of the kind's declared
+ *     lifecycle, judged over what this write INTRODUCES
+ *     (see {@link assertStatusesAreOptions});
  *   - the goal's placeholders must be declared in `params` — over the MERGED
  *     row (`previous` = the stored row on update), and only for what this
  *     write INTRODUCES (see {@link assertGoalPlaceholdersDeclared});
@@ -1763,6 +1779,44 @@ async function assertSubjectProfileResolves(
  * The field SHAPES are the procedures' own input schemas
  * (`createInputSchema` / `updateInputSchema`); this is what they cannot say.
  */
+/**
+ * A start's `record` filters compile on its kind: an unknown or a secret field
+ * is refused here, never found out when the start fires. One the stored
+ * playbook already has never blocks another edit.
+ */
+async function assertStartRecordsReadable(
+  write: { subjectProfile?: unknown; activators?: unknown },
+  previous: { subjectProfile?: unknown } | undefined,
+  reader: { userId: string } | undefined
+): Promise<void> {
+  const startsOf = (list: unknown) =>
+    (Array.isArray(list) ? list : []).flatMap((a) => {
+      const record = (a as { record?: RecordClause } | null)?.record;
+      return record ? [record] : [];
+    });
+  const nested = (sp: unknown) =>
+    (sp as { activators?: unknown } | null | undefined)?.activators;
+  const records = startsOf(write.activators ?? nested(write.subjectProfile));
+  if (records.length === 0) return;
+  const before = new Set(
+    startsOf(nested(previous?.subjectProfile)).map((r) => JSON.stringify(r))
+  );
+  const kind = (
+    (write.subjectProfile ?? previous?.subjectProfile) as {
+      profileSlug?: string;
+    } | null
+  )?.profileSlug;
+  for (const record of records) {
+    if (before.has(JSON.stringify(record))) continue;
+    const refusal = await clauseRefusal(
+      { ...(kind ? { profileSlug: kind } : {}), ...record },
+      reader?.userId ?? "",
+      "activators.record"
+    );
+    if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
+  }
+}
+
 export async function assertPlaybookDefinitionWritable(
   database: Parameters<typeof assertKnownProfileSlug>[0],
   write: {
@@ -1771,12 +1825,19 @@ export async function assertPlaybookDefinitionWritable(
     subjectProfile?: unknown;
     criteria?: unknown;
     metadata?: unknown;
+    stages?: unknown;
+    /** The top-level spelling, when the write is not yet folded (a revision). */
+    activators?: unknown;
+    /** The space it is written in: its own profile of a kind wins. */
+    workspaceId?: string | null;
   },
   previous?: {
     goalTemplate: unknown;
     params: unknown;
     criteria?: unknown;
     metadata?: unknown;
+    stages?: unknown;
+    subjectProfile?: unknown;
   },
   /** The writer, whose floor a dedicated record is read under. */
   reader?: { userId: string }
@@ -1784,6 +1845,12 @@ export async function assertPlaybookDefinitionWritable(
   if (write.subjectProfile !== undefined) {
     await assertSubjectProfileResolves(database, write.subjectProfile, reader);
   }
+  await assertStartRecordsReadable(write, previous, reader);
+  await assertStatusesAreOptions({
+    write,
+    previous,
+    workspaceId: write.workspaceId,
+  });
   if (write.criteria !== undefined || write.metadata !== undefined) {
     // An update's `metadata` is a PATCH merged onto the stored bag.
     const stored =
@@ -1940,17 +2007,17 @@ export async function matchPlaybooks(
   // Ranked with a human-readable `reason` (suggest-and-confirm): intent
   // words (rarity-weighted over this pool) first, then kind, then facet.
   // Ties break by relevance, never by updatedAt (suggest-routes.ts).
-  // The subject filter is the pod's to judge (`evaluateSubjectFilter`):
-  // read the entity's properties once, only when a candidate has a filter.
-  const subjectFilterOf = (row: Playbook): unknown =>
-    (row.subjectProfile as { filter?: unknown } | null)?.filter;
-  let entityProperties: Record<string, unknown> | null = null;
-  if (
-    input.entityId &&
-    rows.some((r) => subjectFilterOf(r as Playbook) != null)
-  ) {
-    const [ent] = await database
-      .select({ properties: entities.properties })
+  // The subject filter is the pod's to judge (`subjectFilterVerdicts`): read
+  // only when a candidate has one. A record the caller cannot see passes none.
+  const filtered = input.entityId
+    ? (rows as Playbook[]).filter(
+        (r) => (r.subjectProfile as { filter?: unknown } | null)?.filter != null
+      )
+    : [];
+  let verdicts: Awaited<ReturnType<typeof subjectFilterVerdicts>> | null = null;
+  if (input.entityId && filtered.length > 0) {
+    const [seen] = await database
+      .select({ id: entities.id })
       .from(entities)
       .where(
         and(
@@ -1959,8 +2026,13 @@ export async function matchPlaybooks(
         )
       )
       .limit(1);
-    entityProperties =
-      (ent?.properties as Record<string, unknown> | null) ?? {};
+    verdicts = seen
+      ? await subjectFilterVerdicts({
+          recordId: input.entityId,
+          userId: ctx.userId,
+          playbooks: filtered,
+        })
+      : new Map(filtered.map((p) => [p.id, "fail" as const]));
   }
   const forStrip = input.purpose === "entity-actions";
   // Usable in the entity's space: home or pod-wide, else a share (whose
@@ -1994,11 +2066,8 @@ export async function matchPlaybooks(
     // A playbook dedicated to one record is offered for that record only.
     const dedicated = dedicatedSubjectId(row.subjectProfile);
     if (dedicated && dedicated !== input.entityId?.toLowerCase()) return false;
-    if (entityProperties) {
-      const verdict = evaluateSubjectFilter(
-        subjectFilterOf(row),
-        entityProperties
-      );
+    const verdict = verdicts?.get(row.id);
+    if (verdict) {
       if (verdict === "fail") return false;
       if (forStrip && verdict === "unreadable") return false;
     }
@@ -2537,6 +2606,8 @@ export const playbooksRouter = router({
           subjectProfile: input.subjectProfile,
           criteria: input.criteria,
           metadata: input.metadata,
+          stages: input.stages,
+          workspaceId: ctx.workspaceId,
         },
         undefined,
         { userId: ctx.userId }
@@ -3029,6 +3100,8 @@ export const playbooksRouter = router({
           subjectProfile: input.subjectProfile,
           criteria: input.criteria,
           metadata: input.metadata,
+          stages: input.stages,
+          workspaceId: existing.workspaceId,
         },
         existing,
         { userId: ctx.userId }

@@ -8,7 +8,12 @@ import {
   commandBarMessage,
 } from "@synap-core/types/cell-bridge";
 
-import { hostItems, runHostItem, type HostItemsWords } from "./host-items";
+import {
+  desktopSubjectOf,
+  hostItems,
+  runHostItem,
+  type HostItemsWords,
+} from "./host-items";
 
 const words: HostItemsWords = {
   theme: { light: "Light", dark: "Dark", system: "Device" },
@@ -16,6 +21,8 @@ const words: HostItemsWords = {
   themeKeywords: ["theme"],
   apps: "Your apps",
   pinned: "Pinned",
+  cells: "Cells",
+  asDesktop: "Open as a desktop",
 };
 
 const app = (n: number) => ({
@@ -58,6 +65,26 @@ describe("the theme switch", () => {
     expect(d.setTheme).not.toHaveBeenCalled();
     expect(d.push).not.toHaveBeenCalled();
     expect(d.openExternal).not.toHaveBeenCalled();
+  });
+});
+
+describe("cells", () => {
+  it("a kept one is found by its name and opens its own page; Synap's own are not rows", () => {
+    const { items, targets } = hostItems({
+      theme: "system",
+      pinned: [],
+      external: [],
+      cells: [
+        { typeKey: "episode-x7k2", name: "Random episode", workspaceId: "s1" },
+        { typeKey: "entity-card", name: "Card", workspaceId: null },
+      ],
+      words,
+    });
+    const cells = items.filter((i) => i.group === "Cells");
+    expect(cells.map((i) => i.label)).toEqual(["Random episode"]);
+    const d = doors();
+    for (const i of cells) runHostItem(targets, i.id, d);
+    expect(d.push.mock.calls).toEqual([["/open/cell/episode-x7k2"]]);
   });
 });
 
@@ -111,5 +138,44 @@ describe("the person's apps and pins", () => {
       commandBarMessage(true, context, undefined, undefined, undefined, items)
         .items
     ).toEqual(items);
+  });
+});
+
+describe("open as a desktop", () => {
+  const build = (asDesktop: Parameters<typeof hostItems>[0]["asDesktop"]) =>
+    hostItems({
+      theme: "dark",
+      pinned: [],
+      external: [],
+      asDesktop,
+      words,
+    });
+
+  it("a session's page and a goal's page have one; no other page does", () => {
+    expect(desktopSubjectOf({ kind: "session", id: "s1" })).toEqual({
+      kind: "session",
+      id: "s1",
+    });
+    expect(desktopSubjectOf({ kind: "track", id: "g1" })).toEqual({
+      kind: "goal",
+      id: "g1",
+    });
+    expect(desktopSubjectOf({ kind: "document", id: "d1" })).toBeNull();
+    expect(desktopSubjectOf(null)).toBeNull();
+  });
+
+  it("is first and at rest, and a pick opens that subject", () => {
+    const { items, targets } = build({ kind: "goal", id: "g1" });
+    expect(items[0]).toMatchObject({
+      label: "Open as a desktop",
+      atRest: true,
+    });
+    const d = { ...doors(), asDesktop: vi.fn() };
+    runHostItem(targets, items[0]!.id, d);
+    expect(d.asDesktop).toHaveBeenCalledWith({ kind: "goal", id: "g1" });
+  });
+
+  it("is not there without a subject", () => {
+    expect(build(null).items.map((i) => i.id)).not.toContain("as-desktop");
   });
 });

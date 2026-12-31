@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * A deck saved from the page that draws it: `RenderedObject` mounted with the
+ * A deck, or a page, saved from the page that draws it: `RenderedObject` mounted with the
  * props `document-view.tsx` gives it, the real resolution, cell, module frame
  * and host, down to the pod's client. Nothing in between is handed a value.
  *
@@ -12,6 +12,7 @@
  *    hears the new revision; the page is read again;
  *  - another document's save is refused, and so is any save of a frame that
  *    draws no stored document yet, or that only has a room's document;
+ *  - a page edited by hand: the same, through `documents.savePageLayout`;
  *  - a block's action from the same mount still reaches its own door;
  *  - a person who leaves while the frame holds a change is held.
  *
@@ -27,6 +28,7 @@ const CELL = "cell:synap-renderers:slides";
 const { pod, utils } = vi.hoisted(() => {
   const pod = {
     saveSlides: vi.fn(),
+    savePageLayout: vi.fn(),
     answerOutput: vi.fn(),
     readAgain: vi.fn(),
   };
@@ -36,7 +38,10 @@ const { pod, utils } = vi.hoisted(() => {
     // One object for every render, as the real `useUtils` hands it.
     utils: {
       client: {
-        documents: { saveSlides: { mutate: pod.saveSlides } },
+        documents: {
+          saveSlides: { mutate: pod.saveSlides },
+          savePageLayout: { mutate: pod.savePageLayout },
+        },
         focusSessions: { answerOutput: { mutate: pod.answerOutput } },
       },
       documents: { get: { invalidate: pod.readAgain } },
@@ -61,31 +66,37 @@ vi.mock("../../../../lib/trpc", () => {
       setSha256: "s",
       reactVersion: "19",
     },
-    defaults: { slides: "slides" },
-    installed: [
-      {
-        key: "cell:synap-renderers:slides",
-        runtime: "frame",
-        contentKind: "document",
-        viewTypes: [],
-      },
-    ],
+    defaults: { slides: "slides", page: "page" },
+    installed: ["slides", "page"].map((name) => ({
+      key: `cell:synap-renderers:${name}`,
+      runtime: "frame",
+      contentKind: "document",
+      viewTypes: [],
+    })),
   });
-  const cell = answer({
-    typeKey: "cell:synap-renderers:slides",
-    rendererType: "frame",
-    rendererSource: "export default function Slides() { return null; }",
-    workspaceId: null,
-    trustLevel: "installed",
-    writes: [{ op: "act" }, { op: "save_slides" }],
-  });
+  const cellOf = (name: string) =>
+    answer({
+      typeKey: `cell:synap-renderers:${name}`,
+      rendererType: "frame",
+      rendererSource: "export default function Drawn() { return null; }",
+      workspaceId: null,
+      trustLevel: "installed",
+      writes: [{ op: "act" }, { op: `save_${name}` }],
+    });
+  // One object for every render, as a query hands it.
+  const cells = { slides: cellOf("slides"), page: cellOf("page") };
   const none = answer(undefined);
   return {
     trpc: {
       useUtils: () => utils,
       renderers: { status: { useQuery: () => status } },
       profiles: { getEffectiveRenderers: { useQuery: () => none } },
-      widgetDefinitions: { get: { useQuery: () => cell } },
+      widgetDefinitions: {
+        get: {
+          useQuery: (asked: { typeKey?: string }) =>
+            asked?.typeKey?.endsWith(":page") ? cells.page : cells.slides,
+        },
+      },
       sync: { getStatus: { useQuery: () => none } },
       users: { me: { useQuery: () => none } },
       surfaces: { context: { useQuery: () => answer({ brand: null }) } },
@@ -107,7 +118,7 @@ vi.mock("./use-host-modules", async (importOriginal) => ({
 }));
 
 import { createModuleFrameHost } from "./module-frame";
-import { NOT_THIS_DECK } from "./bridge-writes";
+import { NOT_THIS_DECK, NOT_THIS_PAGE } from "./bridge-writes";
 import { RenderedObject } from "./rendered-object";
 
 (
@@ -128,6 +139,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   pod.saveSlides.mockReset().mockResolvedValue({ revision: 4 });
+  pod.savePageLayout.mockReset().mockResolvedValue({ revision: 8 });
   pod.answerOutput.mockReset().mockResolvedValue({ ok: true });
   pod.readAgain.mockReset();
   host = document.createElement("div");
@@ -139,8 +151,11 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-/** The deck's page, and what its frame says and hears. */
-async function openDeck(documentId: string) {
+/** The document's page, and what its frame says and hears. */
+async function openDeck(
+  documentId: string,
+  edits: "slides" | "page" = "slides"
+) {
   await act(async () =>
     root.render(
       <RenderedObject
@@ -148,7 +163,7 @@ async function openDeck(documentId: string) {
           kind: "document",
           documentId,
           documentType: "html",
-          deck: true,
+          edits,
         }}
         workspaceId="ws-1"
         title="Plan"
@@ -288,5 +303,42 @@ describe("a deck saved from its own page", () => {
     await say({ type: "synap:unsaved", state: "saved" });
     expect(followed).toEqual(["goals"]);
     document.removeEventListener("click", follow);
+  });
+});
+
+describe("a page saved from its own page", () => {
+  const page = { kind: "page" };
+  const savePage = (documentId: string) => ({
+    type: "synap:mutate",
+    id: "p1",
+    operation: "save_page",
+    payload: { documentId, baseRevision: 7, page },
+  });
+
+  it("reaches the pod's save, the frame hears the revision, and the page is read again", async () => {
+    const { say, answer } = await openDeck(DECK, "page");
+    await say(savePage(DECK));
+    expect(pod.savePageLayout).toHaveBeenCalledExactlyOnceWith({
+      documentId: DECK,
+      baseRevision: 7,
+      page,
+    });
+    expect(answer()).toMatchObject({
+      status: "approved",
+      data: { revision: 8 },
+    });
+    expect(pod.readAgain).toHaveBeenCalledWith({ documentId: DECK });
+    expect(pod.saveSlides).not.toHaveBeenCalled();
+  });
+
+  it("another document's save is refused, whatever the frame says", async () => {
+    const { say, answer } = await openDeck(DECK, "page");
+    await say(savePage(OTHER));
+    expect(answer()).toMatchObject({
+      status: "denied",
+      error: NOT_THIS_PAGE,
+      code: "FORBIDDEN",
+    });
+    expect(pod.savePageLayout).not.toHaveBeenCalled();
   });
 });

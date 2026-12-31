@@ -135,10 +135,18 @@ vi.mock("../cells/install-cell-from-definition.js", async (importOriginal) => {
 });
 
 import { sql } from "drizzle-orm";
+import { runWithActingAgent } from "@synap/database";
 import {
+  apiKeys,
+  podMembers,
+  projectMembers,
   rendererBindings,
+  resourceShares,
+  users,
   widgetDefinitions,
   widgetDefinitionVersions,
+  workspaceMembers,
+  workspaces,
 } from "@synap/database/schema";
 import { officialContentHash } from "@synap/jobs/workers/marketplace-source-verify.js";
 import {
@@ -325,6 +333,17 @@ beforeAll(async () => {
     `CREATE UNIQUE INDEX widget_def_type_key_workspace_uniq ON widget_definitions (type_key, workspace_id);`
   );
   await h.client!.exec(ddlFor(rendererBindings as never));
+  // What says which spaces a person sees (a space's own cells are theirs).
+  for (const table of [
+    workspaces,
+    workspaceMembers,
+    users,
+    podMembers,
+    projectMembers,
+    resourceShares,
+    apiKeys,
+  ])
+    await h.client!.exec(ddlFor(table as never));
 }, 60_000);
 
 beforeEach(async () => {
@@ -1958,7 +1977,11 @@ describe("a cell made for the command bar keeps its kind", () => {
     });
     expect(await kindOf(PERSON_BAR)).toBe("command-bar");
 
-    const status = await readRendererStatus({ workspaceId: SPACE });
+    await h.client!.exec(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), '${SPACE}', 'person-1', 'editor')`
+    );
+    const reader = { workspaceId: SPACE, userId: "person-1" };
+    const status = await readRendererStatus(reader);
     const subject = { kind: "host-slot", slot: "command-bar" } as const;
     const installed = (key: string) =>
       status.installed.find((c) => c.key === key);
@@ -2008,7 +2031,7 @@ describe("a cell made for the command bar keeps its kind", () => {
     await h.client!.exec(
       `update widget_definitions set content_kind = 'widget' where type_key = '${PERSON_BAR}'`
     );
-    const folded = await readRendererStatus({ workspaceId: SPACE });
+    const folded = await readRendererStatus(reader);
     expect(
       resolveObjectRenderer({
         subject,
@@ -2060,6 +2083,24 @@ describe("installRendererBundle as a lab preview (UI loop D1)", () => {
       source: "lab-preview",
       version: "lab-preview-abc123",
     });
+    vi.unstubAllEnvs();
+  });
+
+  it("on a lab an agent may preview; an install that is not a preview still refuses it", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const refused = await runWithActingAgent("agent-1", () =>
+      installRendererBundle(bundle(), {
+        userId: "user-1",
+        source: "synap",
+        version: "1.0.0",
+      })
+    ).catch((e) => e);
+    expect((refused as { code?: string }).code).toBe("FORBIDDEN");
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    const out = await runWithActingAgent("agent-1", () => preview(bundle()));
+    expect(out.version).toBe("lab-preview-abc123");
     vi.unstubAllEnvs();
   });
 
