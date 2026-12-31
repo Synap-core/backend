@@ -128,6 +128,7 @@ const WS2 = "77777777-7777-4777-8777-777777777777";
 const SHARED_RECORD = "88888888-8888-4888-8888-888888888888";
 const OWNERS_PRIVATE_RECORD = "99999999-9999-4999-8999-999999999999";
 const PLAYBOOK = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const POD_ADMIN_SPACE = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -220,6 +221,16 @@ beforeAll(async () => {
   await q(
     `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'admin')`,
     [randomUUID(), POD_ADMIN]
+  );
+  // A pod admin is an admin seat in the Pod Admin space (`isPodAdmin`).
+  await q(
+    `insert into workspaces (id, name, owner_id, system_slug, settings)
+     values ($1, 'Pod admin', $2, 'pod-admin', '{}'::jsonb)`,
+    [POD_ADMIN_SPACE, POD_ADMIN]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'admin')`,
+    [randomUUID(), POD_ADMIN_SPACE, POD_ADMIN]
   );
   for (const [space, member] of [
     [WS, OWNER],
