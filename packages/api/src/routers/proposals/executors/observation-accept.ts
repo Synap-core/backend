@@ -199,7 +199,7 @@ async function applyAcceptFact(
       ? (stored[ACCEPT_FACT_KEY] as string)
       : null;
   const owner = assertOwner(args);
-  await assertMayWriteInSpace(proposal, userId, fact.workspaceId);
+  await assertMayWriteInSpace(proposal, owner, fact.workspaceId);
   const occurredAt = occurredAtForKey(fact, dedupeKey);
   const recorded = await recordObservation({
     type: fact.type,

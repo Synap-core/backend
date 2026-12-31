@@ -1,4 +1,5 @@
 import { personInRequestSpace } from "../../../services/proposals/approved-request.js";
+import { seatsWithoutRow } from "../../../services/proposals/space-seat.js";
 import { TRPCError } from "@trpc/server";
 import {
   collectPlaybookCriteria,
@@ -50,6 +51,7 @@ import {
   type ProposalEffect,
   type ProposalExecutorArgs,
 } from "../execution-registry.js";
+import { assertMayChangeSession } from "../written-space.js";
 import { reportApproved } from "./shared.js";
 import {
   closedRunRefusal,
@@ -145,10 +147,15 @@ async function approveAgentRemoval({
     });
   }
   const [owner] = await db
-    .select({ userId: focusSessions.userId })
+    .select({
+      userId: focusSessions.userId,
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+    })
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId))
     .limit(1);
+  if (owner) await assertMayChangeSession(proposal, userId, owner);
   const { detachSessionAgent } =
     await import("../../../services/focus-sessions/attach-session-agent.js");
   const { removalCause, REMOVE_AS } =
@@ -246,7 +253,11 @@ export function registerFocusSessionExecutors(): void {
       // The session is its person's, who is in the space and may open the
       // project; the right to start it is the approver's.
       const ownerId = await personInRequestSpace(proposal, userId);
-      if (proposal.workspaceId) {
+      // Whoever writes in the project it is filed into may start it there too.
+      const startsInProject =
+        !!proposal.projectId &&
+        (await seatsWithoutRow([proposal], userId))(proposal);
+      if (proposal.workspaceId && !startsInProject) {
         await assertWorkspaceWrite(db, userId, {
           workspaceId: proposal.workspaceId,
         });
@@ -981,18 +992,25 @@ export function registerFocusSessionExecutors(): void {
         {}) as Record<string, unknown>;
       const sessionId = proposal.targetId;
 
+      const session = await db.query.focusSessions.findFirst({
+        where: eq(focusSessions.id, sessionId),
+      });
+      if (!session) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Focus session ${sessionId} not found`,
+        });
+      }
+      await assertMayChangeSession(proposal, userId, session);
+
       // Taking charge of an object, or releasing it: its own proposal, its own
       // door, checked again as the session's person.
       if (innerData.holds !== undefined) {
-        const [owner] = await db
-          .select({ userId: focusSessions.userId })
-          .from(focusSessions)
-          .where(eq(focusSessions.id, sessionId));
         const { setSessionHold } =
           await import("../../../services/focus-sessions/object-hold.js");
         const result = await setSessionHold({
           sessionId,
-          userId: owner?.userId ?? userId,
+          userId: session.userId,
           holds: innerData.holds as Parameters<
             typeof setSessionHold
           >[0]["holds"],
@@ -1025,16 +1043,6 @@ export function registerFocusSessionExecutors(): void {
       // and failing the whole approval would leave the proposal pending after a
       // partial write.
       let outputRefusals: string[] = [];
-
-      const session = await db.query.focusSessions.findFirst({
-        where: eq(focusSessions.id, sessionId),
-      });
-      if (!session) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: `Focus session ${sessionId} not found`,
-        });
-      }
 
       // EVERY terminal status routes to the one door, not just the "closed"
       // literal. `cancelled` and `failed` are equally proposable (both doors
@@ -1700,7 +1708,7 @@ export function registerFocusSessionExecutors(): void {
 
       const session = await db.query.focusSessions.findFirst({
         where: eq(focusSessions.id, sessionId),
-        columns: { userId: true },
+        columns: { userId: true, workspaceId: true, projectId: true },
       });
       if (!session) {
         throw new TRPCError({
@@ -1708,6 +1716,7 @@ export function registerFocusSessionExecutors(): void {
           message: `Focus session ${sessionId} not found`,
         });
       }
+      await assertMayChangeSession(proposal, userId, session);
 
       // THE route again, at approval: the agent may have been paused (or
       // lost its link to the owner) since the hand-off was proposed, or its

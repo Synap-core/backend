@@ -12,6 +12,7 @@
 import { TRPCError } from "@trpc/server";
 import { holdsSeatFor } from "../../services/proposals/space-seat.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { ownsSession } from "../../services/focus-sessions/may-write-in-session.js";
 import { computeCanReviewApproval } from "./review-authority.js";
 
 /**
@@ -88,5 +89,35 @@ export async function assertMayWriteInSpace(
     code: "FORBIDDEN",
     message:
       "A request is decided by people of its space, and you hold no seat in the space this one writes in. Nothing was changed.",
+  });
+}
+
+/**
+ * A change to a session is judged where the SESSION is kept, in its own space
+ * and project, whatever the request names. Its person changes it (an agent's
+ * session is its person's), as on the session's own doors; in a space, so do
+ * the people who decide there. In no space, it is its person's alone.
+ */
+export async function assertMayChangeSession(
+  proposal: ApprovedRequest,
+  userId: string,
+  session: {
+    userId: string;
+    workspaceId: string | null;
+    projectId: string | null;
+  }
+): Promise<void> {
+  if (await ownsSession(session, userId)) return;
+  if (session.workspaceId) {
+    return assertMayWriteInSpace(
+      { ...proposal, projectId: session.projectId },
+      userId,
+      session.workspaceId
+    );
+  }
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      "This session is in no space, so only its own person can approve a change to it. Nothing was changed.",
   });
 }

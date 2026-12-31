@@ -33,6 +33,8 @@ const SCHEMA = "the schema owner of the kind or field";
 const NAMED_SPACE = "asks for a seat when it names a space";
 const BOARD = "whoever may write on that board";
 const BY_FILER = "judged on what the person it was asked for may see and write";
+const THE_SESSION =
+  "the session's own person, or whoever decides in the session's own space";
 const WITH_ITS_SPACE = "asked with the space it finds it in (the helper)";
 
 /** What asks (a name its code calls), and for what. */
@@ -196,6 +198,20 @@ const ASKS: Record<string, [asks: string, how: string]> = {
     "createCaller",
     "the person's own choice, theirs to approve",
   ],
+  "focus_session/update": ["assertMayChangeSession", THE_SESSION],
+  "focus_session/assign_agent": ["assertMayChangeSession", THE_SESSION],
+  "focus_session/remove_agent": ["approveAgentRemoval", THE_SESSION],
+  "focus_session/dev.plan_approval": ["applyDevApproval", THE_SESSION],
+  "focus_session/dev.deploy_approval": ["applyDevApproval", THE_SESSION],
+  "focus_session/playbook.stage_gate": ["assertMayChangeSession", THE_SESSION],
+  "focus_session/orchestrate": [
+    "personOfApprovedRequest",
+    "the request's own person only, over sessions of their own",
+  ],
+  "track/playbook.stage_gate": [
+    "assertMayWriteInSpace",
+    "whoever decides in the space of the goal's project, or its own person",
+  ],
   "playbook_run/update": ["assertMayWriteInSpace", WITH_ITS_SPACE],
   "observation/observation.accept": ["assertMayWriteInSpace", WITH_ITS_SPACE],
   "whiteboard/place": ["resolveBoardForApprover", BOARD],
@@ -218,8 +234,6 @@ const OWN_SECRET = "the person's own secret";
 const OWN_AGENT = "the person's own agent, in no space";
 const POD_SETTING = "a setting of the pod, in no space";
 const CREDENTIAL = "a tool's credential, in no space; the tool's door asks";
-const ITS_SESSION =
-  "the session it is about: the review ladder asks who may read it";
 
 /** It writes in no space, or something the review ladder judged whole. */
 const ASKS_NOBODY: Record<string, string> = {
@@ -247,15 +261,6 @@ const ASKS_NOBODY: Record<string, string> = {
   "capability/capability.update": POD_SETTING,
   "agentTemplate/update": POD_SETTING,
   "installation/request": "the person's own computer",
-  "focus_session/update": ITS_SESSION,
-  "focus_session/orchestrate": ITS_SESSION,
-  "focus_session/assign_agent": ITS_SESSION,
-  "focus_session/remove_agent": ITS_SESSION,
-  "focus_session/dev.plan_approval": ITS_SESSION,
-  "focus_session/dev.deploy_approval": ITS_SESSION,
-  "focus_session/playbook.stage_gate": ITS_SESSION,
-  "track/playbook.stage_gate":
-    "the goal it targets, in the space the review ladder judges",
   "share/create": "approved as it was filed, by its own rule",
   "relation/expose": "a sharing, approved as it was filed",
   "*/*":

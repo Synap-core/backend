@@ -771,3 +771,266 @@ describe("who decides without a member's row", () => {
     expect(await decides("document", "create")).toBe(false);
   });
 });
+
+/** What an approval may do to a session, asked for by the maker. */
+const SESSION_CHANGES = [
+  ["update", { title: "Renamed" }],
+  ["update", { holds: null }],
+  ["assign_agent", { addAgentId: AGENT }],
+  ["remove_agent", { removeAgentId: AGENT }],
+  ["dev.plan_approval", { repo: "r", branch: "b", gateCommand: "g" }],
+  ["playbook.stage_gate", { stageKey: "review" }],
+] as const;
+
+describe("a change to a session is judged where the session is kept", () => {
+  /** Two spaces of the manager's, open to the pod; the maker is in neither. */
+  const [ELSEWHERE, OF_PROJECT] = [randomUUID(), randomUUID()];
+  const [WRITES_IN, OTHER_OF_SPACE] = [randomUUID(), randomUUID()];
+
+  beforeAll(async () => {
+    for (const space of [ELSEWHERE, OF_PROJECT]) {
+      await q(
+        `insert into workspaces (id, owner_id, name, settings) values ($1,$2,$3,'{"workspaceVisibility":"pod_visible"}'::jsonb)`,
+        [space, MANAGER, `Open ${space}`]
+      );
+      await seat(space, MANAGER, "owner");
+    }
+    for (const project of [WRITES_IN, OTHER_OF_SPACE])
+      await q(
+        `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,$3,'Project','active')`,
+        [project, MANAGER, OF_PROJECT]
+      );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'editor')`,
+      [randomUUID(), WRITES_IN, MAKER]
+    );
+  });
+
+  /** A session with its room, where the maker has a chair: they read it. */
+  async function session(over: {
+    person: string;
+    space: string | null;
+    projectId?: string;
+  }): Promise<string> {
+    const [id, room] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into channels (id, user_id, channel_type, context_object_type, context_object_id, created_at, updated_at)
+       values ($1,$2,'group','focus_session',$3,now(),now())`,
+      [room, over.person, id]
+    );
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role) values ($1,$2,$3,'human','member')`,
+      [randomUUID(), room, MAKER]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, project_id, channel_id, goal, title, status, agent_ids)
+       values ($1,$2,$3,$4,$5,'Do it','As it was','active',$6::text[])`,
+      [id, over.person, over.space, over.projectId ?? null, room, `{${AGENT}}`]
+    );
+    return id;
+  }
+  const kept = async (id: string) => {
+    const row = (
+      await q(
+        `select title, status, agent_ids, metadata, current_stage from focus_sessions where id = $1`,
+        [id]
+      )
+    ).rows[0];
+    return JSON.stringify(row);
+  };
+  /** The maker's agent asks for a change to that session. */
+  async function change(
+    sessionId: string,
+    filedIn: { space: string | null; projectId?: string },
+    [verb, data]: readonly [string, object] = SESSION_CHANGES[0]
+  ): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, project_id, target_type, target_id, proposal_type, data, status, revision_history, created_by, subject_user_id, agent_user_id)
+       values ($1,$2,$3,'focus_session',$4,$5,$6::jsonb,'pending','[]'::jsonb,$7,$7,$8)`,
+      [
+        id,
+        filedIn.space,
+        filedIn.projectId ?? null,
+        sessionId,
+        verb,
+        JSON.stringify({
+          targetType: "focus_session",
+          targetId: sessionId,
+          changeType: "update",
+          sourceId: MAKER,
+          data: { id: sessionId, ...data },
+        }),
+        MAKER,
+        AGENT,
+      ]
+    );
+    return id;
+  }
+  /** Theirs to approve as filed, and refused where the session is kept. */
+  const refusedWhereItIsKept = async (sessionId: string, request: string) => {
+    const before = await kept(sessionId);
+    expect(
+      await computeCanReviewApproval({
+        proposal: (await rowOf(request)) as never,
+        userId: MAKER,
+        roster: true,
+        purpose: "approve",
+      })
+    ).toMatchObject({ allowed: true });
+    await expect(approve(MAKER, request)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringMatching(/Nothing was changed/),
+    });
+    expect(await kept(sessionId)).toBe(before);
+  };
+
+  it.each(SESSION_CHANGES)(
+    "%s %j: filed where they hold a seat, about a session of another space",
+    async (verb, data) => {
+      const id = await session({ person: MANAGER, space: ELSEWHERE });
+      await refusedWhereItIsKept(
+        id,
+        await change(id, { space: SEAT }, [verb, data])
+      );
+    }
+  );
+
+  it("filed in no space, about a session of a space", async () => {
+    const id = await session({ person: MANAGER, space: ELSEWHERE });
+    await refusedWhereItIsKept(id, await change(id, { space: null }));
+  });
+
+  it("naming a project the session is not in", async () => {
+    const [other, none] = [
+      await session({
+        person: MANAGER,
+        space: OF_PROJECT,
+        projectId: OTHER_OF_SPACE,
+      }),
+      await session({ person: MANAGER, space: OF_PROJECT }),
+    ];
+    for (const id of [other, none])
+      await refusedWhereItIsKept(
+        id,
+        await change(id, { space: OF_PROJECT, projectId: WRITES_IN })
+      );
+  });
+
+  it("somebody else's session, in no space", async () => {
+    const id = await session({ person: MANAGER, space: null });
+    for (const space of [null, SEAT])
+      await refusedWhereItIsKept(id, await change(id, { space }));
+  });
+
+  it("a session of the project where they write", async () => {
+    const id = await session({
+      person: MANAGER,
+      space: OF_PROJECT,
+      projectId: WRITES_IN,
+    });
+    const request = await change(id, {
+      space: OF_PROJECT,
+      projectId: WRITES_IN,
+    });
+    await expect(approve(MAKER, request)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(await kept(id)).toContain("Renamed");
+  });
+
+  it.each([
+    ["in no space", null, null],
+    ["in a space where they hold no seat", ELSEWHERE, ELSEWHERE],
+    ["of a space, filed in none", ELSEWHERE, null],
+    ["of a space, filed in another", ELSEWHERE, SEAT],
+    ["of a private space where they hold no seat", NO_SEAT, NO_SEAT],
+  ] as const)("their own session, %s", async (_where, space, filedIn) => {
+    for (const person of [MAKER, AGENT]) {
+      // An agent's session is read through its space.
+      if (person === AGENT && space === NO_SEAT) continue;
+      const id = await session({ person, space });
+      const request = await change(id, { space: filedIn });
+      await expect(approve(MAKER, request)).resolves.toMatchObject({
+        success: true,
+      });
+      expect(await kept(id)).toContain("Renamed");
+    }
+  });
+
+  it("the manager of its space approves what the maker asked", async () => {
+    const id = await session({ person: MAKER, space: SEAT });
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind, role)
+       select $1, channel_id, $2, 'human', 'member' from focus_sessions where id = $3`,
+      [randomUUID(), MANAGER, id]
+    );
+    await expect(
+      approve(MANAGER, await change(id, { space: SEAT }))
+    ).resolves.toMatchObject({ success: true });
+    expect(await kept(id)).toContain("Renamed");
+  });
+});
+
+describe("a goal's stage gate is judged where the goal's project is", () => {
+  const gated = async (space: string | null, person: string) => {
+    const [project, track, request] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,$3,'Project','active')`,
+      [project, person, space]
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'viewer')`,
+      [randomUUID(), project, MAKER]
+    );
+    await q(
+      `insert into project_tracks (id, project_id, name, status, user_id) values ($1,$2,'Goal','paused',$3)`,
+      [track, project, person]
+    );
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, revision_history, created_by, subject_user_id, agent_user_id)
+       values ($1,$2,'track',$3,'playbook.stage_gate',$4::jsonb,'pending','[]'::jsonb,$5,$5,$6)`,
+      [
+        request,
+        SEAT,
+        track,
+        JSON.stringify({ sourceId: AGENT, trackId: track }),
+        MAKER,
+        AGENT,
+      ]
+    );
+    return {
+      request,
+      status: async () =>
+        (await q(`select status from project_tracks where id = $1`, [track]))
+          .rows[0]!.status,
+    };
+  };
+
+  it("refused in a space, or for a person, that is not theirs", async () => {
+    for (const space of [NO_SEAT, null]) {
+      const goal = await gated(space, MANAGER);
+      await expect(approve(MAKER, goal.request)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await goal.status()).toBe("paused");
+    }
+  });
+
+  it("applied in a space where they hold a seat, or for their own", async () => {
+    for (const [space, person] of [
+      [OTHER_SEAT, MANAGER],
+      [null, MAKER],
+    ] as const) {
+      const goal = await gated(space, person);
+      await expect(approve(MAKER, goal.request)).resolves.toMatchObject({
+        success: true,
+      });
+      expect(await goal.status()).toBe("active");
+    }
+  });
+});

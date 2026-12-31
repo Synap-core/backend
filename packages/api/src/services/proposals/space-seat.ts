@@ -8,28 +8,35 @@
  *  - owning the space by name, with no row (`ownsSpace`);
  *  - for what is filed INTO a project ({@link FILED_INTO_A_PROJECT}), a
  *    writer's seat on that project, when it is the space's and not archived.
- *    Nothing that serves the whole space (a tool, an automation, a look).
+ *    Nothing that serves the whole space (a tool, an automation, a look);
+ *  - for a change to a session ({@link CHANGES_A_SESSION}), being the session's
+ *    own person: they change it wherever it is kept.
  */
 
 import {
   and,
   db,
   eq,
+  focusSessions,
   getWorkspaceMembership,
   inArray,
-  ownsSpaceWhere,
   ne,
+  or,
+  ownsSpaceWhere,
   projectMembers,
   projects,
   workspaces,
 } from "@synap/database";
 import { DOCUMENT_PATCH_PROPOSAL_TYPES } from "@synap-core/types/proposals/intent";
+import { isLikelyUUID } from "@synap-core/types/proposals";
+import { ownAgentsOf } from "../../access/session-visibility.js";
 import { PROJECT_WRITE_ROLES } from "../../utils/project-board.js";
 
 export interface PlacedRequest {
   workspaceId: string | null;
   projectId?: string | null;
   targetType?: string | null;
+  targetId?: string | null;
   proposalType?: string | null;
 }
 
@@ -52,9 +59,48 @@ const isFiledIntoItsProject = (
   !!row.projectId &&
   FILED_INTO_A_PROJECT.has(`${row.targetType}/${row.proposalType}`);
 
+/** What changes the session it targets. */
+export const CHANGES_A_SESSION: ReadonlySet<string> = new Set([
+  "focus_session/update",
+  "focus_session/assign_agent",
+  "focus_session/remove_agent",
+  "focus_session/dev.plan_approval",
+  "focus_session/dev.deploy_approval",
+  "focus_session/playbook.stage_gate",
+]);
+
+const changesASession = (
+  row: PlacedRequest
+): row is PlacedRequest & { targetId: string } =>
+  !!row.targetId &&
+  isLikelyUUID(row.targetId) &&
+  CHANGES_A_SESSION.has(`${row.targetType}/${row.proposalType}`);
+
+/** Of these requests, the sessions they change that are `userId`'s own. */
+async function ownSessionsAmong(
+  rows: readonly PlacedRequest[],
+  userId: string
+): Promise<ReadonlySet<string>> {
+  const ids = [...new Set(rows.filter(changesASession).map((r) => r.targetId))];
+  if (ids.length === 0) return new Set();
+  const own = await db
+    .select({ id: focusSessions.id })
+    .from(focusSessions)
+    .where(
+      and(
+        inArray(focusSessions.id, ids),
+        or(
+          eq(focusSessions.userId, userId),
+          inArray(focusSessions.userId, ownAgentsOf(userId))
+        )
+      )
+    );
+  return new Set(own.map((s) => s.id));
+}
+
 /**
  * Of these requests, whose `userId` holds NO member's row in their space:
- * which spaces do they hold a seat in all the same? At most two reads,
+ * which spaces do they hold a seat in all the same? At most three reads,
  * whatever the number of rows; none for no row.
  */
 export async function seatsWithoutRow(
@@ -92,9 +138,11 @@ export async function seatsWithoutRow(
       );
     for (const p of seats) spaceOfProject.set(p.id, p.workspaceId);
   }
+  const ownSessions = await ownSessionsAmong(rows, userId);
   return (row) =>
     !!row.workspaceId &&
     (owned.has(row.workspaceId) ||
+      (changesASession(row) && ownSessions.has(row.targetId)) ||
       (isFiledIntoItsProject(row) &&
         spaceOfProject.get(row.projectId) === row.workspaceId));
 }
