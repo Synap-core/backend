@@ -102,6 +102,7 @@ async function memberSkillRows(
       timeoutSeconds: skills.timeoutSeconds,
       intent: skills.intent,
       urlPatterns: skills.urlPatterns,
+      urlPatternsSource: skills.urlPatternsSource,
       inputMap: skills.inputMap,
       offer: skills.offer,
       metadata: skills.metadata,

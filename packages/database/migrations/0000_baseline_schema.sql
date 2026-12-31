@@ -2509,6 +2509,9 @@ ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "offer" jsonb;
 -- 0330: the URL patterns a READER verb declares (`urls` in the catalog; grammar
 -- in `@synap-core/types/url-read`). NULL = not a reader. A RE_APPROVAL field.
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "url_patterns" text[];
+-- 0612: the catalog that reader's package came from (NULL = applied by hand or
+-- not recorded). Not a RE_APPROVAL field.
+ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "url_patterns_source" text;
 -- 0554: the per-skill version counter (bumped by a trigger 0554 creates).
 ALTER TABLE "skills" ADD COLUMN IF NOT EXISTS "revision" integer NOT NULL DEFAULT 1;
 

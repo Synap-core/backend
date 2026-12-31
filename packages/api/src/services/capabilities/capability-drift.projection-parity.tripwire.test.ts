@@ -132,7 +132,7 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
     expect(
       Object.keys(PROJECTED_SKILL_FIELDS).length,
       "the projected-field set changed. " + WHY_IT_MATTERS
-    ).toBe(15);
+    ).toBe(16);
     expect(
       DRIFT_COMPARATOR_VERSION,
       "DRIFT_COMPARATOR_VERSION must be bumped (and this pin updated) whenever " +
@@ -142,7 +142,8 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
       // 19: metadata.media (the outside media a verb declares it hands back).
       // 20: tool description, and each method's credentialRef and label.
       // 21: the skill-row `offer` column.
-    ).toBe(21);
+      // 22: the skill-row `url_patterns_source` column.
+    ).toBe(22);
   });
 
   /** A value pair per field: what the template declares vs what the live row has. */
@@ -222,6 +223,20 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
         metadata: { readOnly: true },
       },
     },
+    // The catalog a reader came from (0612): one with none recorded is drift.
+    urlPatternsSource: {
+      def: {
+        urls: ["instagram.com/p/*"],
+        intent: "read_webpage",
+        metadata: { readOnly: true },
+      },
+      live: {
+        urlPatterns: ["instagram.com/p/*"],
+        urlPatternsSource: null,
+        intent: "read_webpage",
+        metadata: { readOnly: true },
+      },
+    },
     // An intent input map (0368): always written, so a declared map against
     // a live null is drift (the BASE declares an intent, the projection's gate).
     inputMap: {
@@ -271,6 +286,23 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
         `a template change touching ONLY "${field}" is invisible to the comparator. ${WHY_IT_MATTERS}`
       ).toEqual(["send_message"]);
     }
+  });
+
+  it("a reader another catalog installed is not drift for its catalog alone", () => {
+    const reader = {
+      ...BASE,
+      intent: "read_webpage",
+      metadata: { readOnly: true },
+    };
+    const def = { ...reader, urls: ["instagram.com/p/*"] };
+    const live = { ...reader, urlPatterns: ["instagram.com/p/*"] };
+    for (const urlPatternsSource of ["acme", "synap"])
+      expect(
+        capabilityDefinitionDrift([{ ...live, urlPatternsSource }], {
+          skills: [def as DefinitionSkillRow],
+        }).drifted,
+        urlPatternsSource
+      ).toEqual([]);
   });
 
   it("an identical row is not drift (the perturbations, not the base, do the work)", () => {
