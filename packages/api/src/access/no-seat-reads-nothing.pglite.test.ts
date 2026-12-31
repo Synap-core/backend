@@ -166,14 +166,18 @@ beforeAll(async () => {
     `insert into property_defs (id, slug, value_type) values (gen_random_uuid(), 'marked-field', 'string')`
   );
   await q(
-    `insert into agents (id, name, owner_type, active) values ($1, $2, 'system', true)`,
+    `insert into agents (id, name, agent_slug, owner_type, active) values ($1, $2, 'marked', 'system', true)`,
     [AGENT, MARK]
   );
-  for (const table of ["views", "projects", "automations"])
+  for (const table of ["views", "projects"])
     await q(
       `insert into ${table} (id, user_id, name, workspace_id) values (gen_random_uuid(), $1, $2, $3)`,
       [OWNER, MARK, OPEN]
     );
+  await q(
+    `insert into automations (id, created_by, name, trigger_type, workspace_id) values (gen_random_uuid(), $1, $2, 'manual', $3)`,
+    [OWNER, MARK, OPEN]
+  );
   await q(
     `insert into focus_sessions (id, user_id, title, workspace_id, status) values (gen_random_uuid(), $1, $2, $3, 'active')`,
     [OWNER, MARK, OPEN]
