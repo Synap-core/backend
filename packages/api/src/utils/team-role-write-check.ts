@@ -219,13 +219,13 @@ export async function teamRoleWriteDenial(
     write.subjectType === "entity" && write.action === "purge"
       ? { ...write, action: "delete" }
       : write;
-  let asked: readonly GrantRequest[] | null = null;
+  let requestsAsked: readonly GrantRequest[] | null = null;
   const refused = await teamRoleWriteRefusal(db, {
     personId,
     probe,
     // Read only once a role of theirs can limit them.
     requests: async () =>
-      (asked = await grantRequestsForWrite(judged, undefined, {
+      (requestsAsked = await grantRequestsForWrite(judged, undefined, {
         forPerson: true,
       })),
     actions: grantRequestKeys(judged.subjectType, judged.action).map(
@@ -233,7 +233,7 @@ export async function teamRoleWriteDenial(
     ),
   });
   if (refused) return roleRefusal(refused.role, refused.key);
-  if (await projectRoleNeverChanges(personId, judged, asked))
+  if (await projectRoleNeverChanges(personId, judged, requestsAsked))
     return ROLE_NEVER_DOES;
   return (await readsWhatItChanges(personId, judged, probe))
     ? null
