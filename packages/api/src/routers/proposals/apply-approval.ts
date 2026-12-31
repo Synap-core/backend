@@ -186,7 +186,7 @@ import { recordSessionArtifact } from "../../services/focus-sessions/record-sess
 import { readProposalExpectedKey } from "../../services/focus-sessions/slot-keys.js";
 import { displayLabelFromRecord } from "./helper-functions.js";
 import {
-  assertNotPersonalRequestOfAnother,
+  assertMayDecidePersonalRequest,
   settledRunRequest,
 } from "../../utils/proposal-visibility.js";
 import {
@@ -882,7 +882,7 @@ export async function completeProposalApproval(
   // reach this. A run whose account was never read is read first, with the
   // filing door's function.
   args = { ...args, proposal: await settledRunRequest(args.proposal) };
-  assertNotPersonalRequestOfAnother(args.proposal, args.userId);
+  await assertMayDecidePersonalRequest(args.proposal, args.userId, "approve");
   await assertRunAccountAsShown(args.proposal);
   // Read before it applies: a delete takes the record this right hangs on.
   const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);

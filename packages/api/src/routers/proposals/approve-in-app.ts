@@ -26,7 +26,7 @@ import {
 } from "../../services/proposals/ordinary-approval.js";
 import { issueOrdinaryPass } from "../../services/proposals/ordinary-pass.js";
 import { assertUserRateLimit } from "../../middleware/ai-rate-limit.js";
-import { assertNotPersonalRequestOfAnother } from "../../utils/proposal-visibility.js";
+import { assertMayDecidePersonalRequest } from "../../utils/proposal-visibility.js";
 import { assertReviewedRevision } from "../../utils/reviewed-revision.js";
 import { applyProposalApproval } from "./apply-approval.js";
 import { claimInPlaceApproval } from "./in-place-approval.js";
@@ -69,7 +69,7 @@ export async function approveOrdinaryInApp(args: {
   if (!proposal) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
   }
-  assertNotPersonalRequestOfAnother(proposal, args.userId);
+  await assertMayDecidePersonalRequest(proposal, args.userId, "approve");
   // The revision the person saw: stale is refused before anything is read
   // further or applied.
   assertReviewedRevision(args.expectedRevision, proposal.revisionHistory);

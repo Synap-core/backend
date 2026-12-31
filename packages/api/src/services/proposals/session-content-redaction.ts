@@ -61,6 +61,8 @@ import {
   inArray,
   drizzleSql,
   UNDECIDED_PROPOSAL_STATUSES,
+  ACTS_WITH_ACCOUNT_OF_KEY,
+  isAnothersPersonalRequest,
 } from "@synap/database";
 import { documents, focusSessions } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
@@ -114,6 +116,33 @@ interface RedactableRow {
   revisionHistory?: unknown;
   proposalType?: string | null;
   status?: string | null;
+  /** The request's own person: read for a personal request (below). */
+  subjectUserId?: string | null;
+  workspaceId?: string | null;
+}
+
+/**
+ * Another person's PERSONAL request reaches a reader only as a pod admin's
+ * view of one nobody is left to decide (`personalRequestVisibleWhere`,
+ * @synap/database): THAT it exists, to refuse it, never what it says. A row
+ * read without its person and without a reading is not judged here.
+ */
+function isAnothersPersonal(row: RedactableRow, userId: string): boolean {
+  const stamped =
+    !!row.data &&
+    typeof row.data === "object" &&
+    Object.hasOwn(row.data, ACTS_WITH_ACCOUNT_OF_KEY);
+  if (!("subjectUserId" in row) && !stamped) return false;
+  return isAnothersPersonalRequest(
+    {
+      targetType: row.targetType,
+      proposalType: row.proposalType ?? null,
+      subjectUserId: row.subjectUserId ?? null,
+      data: row.data,
+      workspaceId: row.workspaceId,
+    },
+    userId
+  );
 }
 
 function pick(
@@ -384,6 +413,7 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       roles?.rowsOfUnreadableRoles(rows, reader.userId) ?? new Set<R>(),
     ]);
   if (
+    !rows.some((r) => isAnothersPersonal(r, reader.userId)) &&
     hidden.size === 0 &&
     hiddenDocumentRows.size === 0 &&
     records.withheld.size === 0 &&
@@ -415,25 +445,27 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       : {}),
   });
   return rows.map((row) =>
-    row.targetId && hidden.has(row.targetId)
-      ? redact(row, "session")
-      : hiddenDocumentRows.has(row)
-        ? redact(row, "document")
-        : records.withheld.has(row)
-          ? redact(row, "record")
-          : roles && hiddenRoleRows.has(row)
-            ? {
-                ...row,
-                data: roles.withoutRoleWords(row.data, (r) =>
-                  pick(r, ENVELOPE_KEEP)
-                ),
-                ...withoutReviewWords(row),
-                ...("revisionHistory" in row
-                  ? { revisionHistory: redactHistory(row.revisionHistory) }
-                  : {}),
-              }
-            : records.partly.has(row)
-              ? withoutNaming(row, records.partly.get(row)!)
-              : row
+    isAnothersPersonal(row, reader.userId)
+      ? redact(row, "record")
+      : row.targetId && hidden.has(row.targetId)
+        ? redact(row, "session")
+        : hiddenDocumentRows.has(row)
+          ? redact(row, "document")
+          : records.withheld.has(row)
+            ? redact(row, "record")
+            : roles && hiddenRoleRows.has(row)
+              ? {
+                  ...row,
+                  data: roles.withoutRoleWords(row.data, (r) =>
+                    pick(r, ENVELOPE_KEEP)
+                  ),
+                  ...withoutReviewWords(row),
+                  ...("revisionHistory" in row
+                    ? { revisionHistory: redactHistory(row.revisionHistory) }
+                    : {}),
+                }
+              : records.partly.has(row)
+                ? withoutNaming(row, records.partly.get(row)!)
+                : row
   );
 }

@@ -28,7 +28,7 @@ import {
   ne,
   personalRequestVisibleWhere,
   isRunRequest,
-  touchesOwnRecordsInNoSpace,
+  mayTouchOwnRecords,
   ACTS_WITH_ACCOUNT_OF_KEY,
   personalRequestSql,
   storedRequestTwinHash,
@@ -1511,11 +1511,7 @@ export async function mergeProposalRevision(
           : (existing.workspaceId ?? null);
       const read =
         existing.subjectUserId &&
-        (isRunRequest(existing) ||
-          touchesOwnRecordsInNoSpace({
-            ...existing,
-            workspaceId: revisedWorkspaceId,
-          }))
+        (isRunRequest(existing) || mayTouchOwnRecords(existing))
           ? await (
               await import("./request-account.js")
             ).personWhoseAccountRequestUses(

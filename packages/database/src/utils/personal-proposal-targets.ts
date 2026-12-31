@@ -44,6 +44,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { proposals } from "../schema/proposals.js";
 import { readConnectionSync } from "./connection-governance.js";
+import { podAdminWhere } from "./pod-role.js";
 
 /** The request type of a capability run (`CAPABILITY_RUN_PROPOSAL_TYPE`, @synap/api). */
 export const RUN_REQUEST_TYPE = "capability.run";
@@ -110,6 +111,14 @@ const CONNECTION_IMPORT_TYPES = ["import.graph", "capture.graph"] as const;
  */
 export const ACTS_WITH_ACCOUNT_OF_KEY = "actsWithAccountOf";
 
+/**
+ * The stamp of a request that touches the own records of more than one
+ * person: nobody can approve it, only refuse it (it would write half of it
+ * for each). It names no person, so it is nobody's to read either, but a pod
+ * admin's to see that it exists and refuse ({@link personalRequestVisibleWhere}).
+ */
+export const SEVERAL_PEOPLE = "several-people";
+
 /** The key as a SQL literal (a fixed constant, never caller data). */
 const KEY = sql.raw(`'${ACTS_WITH_ACCOUNT_OF_KEY}'`);
 
@@ -151,6 +160,23 @@ function stampedAccountOf(data: unknown): string | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const v = (data as Record<string, unknown>)[ACTS_WITH_ACCOUNT_OF_KEY];
   return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+/**
+ * May this request touch records only their owner reads, in whatever space it
+ * is filed? A request filed in a space that takes a private record into it
+ * (a move, a role, a project) is its owner's like one in no space: the
+ * record is judged where it is now (`own-records.ts`, @synap/api).
+ */
+export function mayTouchOwnRecords(row: {
+  targetType: string | null;
+  proposalType: string | null;
+}): boolean {
+  return (
+    (OWN_RECORD_TARGET_TYPES as readonly string[]).includes(
+      row.targetType ?? ""
+    ) || row.proposalType === HELD_WRITES_REQUEST_TYPE
+  );
 }
 
 /**
@@ -284,12 +310,45 @@ export function personalRequestOwnerSql(): SQL<string | null> {
 }
 
 /**
+ * SQL: a personal request with NO PERSON to decide it — nobody recorded, no
+ * such user (a request of several people's own records, {@link SEVERAL_PEOPLE},
+ * names none), an agent with no person, or a person removed from the pod and
+ * not invited back. Read only for a row {@link personalRequestSql} holds.
+ */
+export function personalRequestHasNoPersonSql(): SQL {
+  const owner = personalRequestOwnerSql();
+  return sql`(
+    ${owner} IS NULL
+    OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = ${owner})
+    OR EXISTS (
+      SELECT 1 FROM users u
+      WHERE u.id = ${owner} AND u.user_type = 'agent' AND u.created_by_user_id IS NULL
+    )
+    OR EXISTS (
+      SELECT 1 FROM pod_members pm
+      WHERE pm.user_id = ${owner} AND pm.removed_at IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM workspace_members wm
+          WHERE wm.user_id = pm.user_id AND wm.joined_at > pm.removed_at
+        )
+    )
+  )`;
+}
+
+/**
  * SQL twin of {@link isAnothersPersonalRequest}, negated: the `proposals` rows
  * `userId` may see as far as this rule goes (every row that is not personal,
- * and their own personal ones). Never NULL.
+ * and their own personal ones). One exception, so a request is never a dead
+ * end: a pod admin sees THAT a personal request with no person to decide it
+ * exists, to refuse it; never its content (`session-content-redaction.ts`,
+ * @synap/api) and never to approve it. Never NULL.
  */
 export function personalRequestVisibleWhere(userId: string): SQL {
-  return sql`(NOT ${personalRequestSql()} OR coalesce(${personalRequestOwnerSql()} = ${userId}, false))`;
+  return sql`(
+    NOT ${personalRequestSql()}
+    OR coalesce(${personalRequestOwnerSql()} = ${userId}, false)
+    OR (${podAdminWhere(userId)} AND ${personalRequestHasNoPersonSql()})
+  )`;
 }
 
 /**

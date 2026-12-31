@@ -42,9 +42,13 @@ import {
 import {
   isAnothersPersonalRequest,
   isUnreadRequest,
+  personalRequestHasNoPersonSql,
+  personalRequestOwner,
+  SEVERAL_PEOPLE,
   type PersonalRequestRow,
 } from "@synap/database";
 import { isPodAdmin } from "./workspace-role.js";
+import { SEVERAL_PEOPLES_OWN } from "../services/proposals/waits-for-account-owner.js";
 import { sessionReadableWhere } from "../access/session-visibility.js";
 import { recordOwnerDecides } from "../services/proposals/record-gate.js";
 import { proposalSessionIds } from "../services/proposals/session-content-redaction.js";
@@ -99,11 +103,79 @@ export function assertNotPersonalRequestOfAnother(
     throw new TRPCError({
       code: "NOT_FOUND",
       // Who asked is told that it waits, never for whom.
-      message: askedForIt(proposal, userId)
-        ? "This is waiting for the person whose account it uses"
-        : "Proposal not found",
+      message: !askedForIt(proposal, userId)
+        ? "Proposal not found"
+        : personalRequestOwner(proposal) === SEVERAL_PEOPLE
+          ? SEVERAL_PEOPLES_OWN
+          : "This is waiting for the person whose account it uses",
     });
   }
+}
+
+/**
+ * Of these personal requests, those with NO PERSON to decide them (nobody
+ * recorded, gone from the pod, an agent with no person, several people's own
+ * records): the one rule's SQL (`personalRequestHasNoPersonSql`), read for the
+ * stored rows, so the page and the lists agree.
+ */
+export async function personalRequestsWithNoPerson(
+  proposalIds: readonly string[],
+  opts?: { db?: Database }
+): Promise<Set<string>> {
+  if (proposalIds.length === 0) return new Set();
+  const rows = await (opts?.db ?? defaultDb)
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(
+      and(
+        inArray(proposals.id, [...new Set(proposalIds)]),
+        personalRequestHasNoPersonSql()
+      )
+    );
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * Is this another person's request a pod admin may see EXISTS, to refuse it
+ * (never its content, never to approve it)? Only one with no person to
+ * decide it: so a request is never a dead end
+ * (`personalRequestVisibleWhere`, @synap/database).
+ */
+export async function seenOnlyToRefuse(
+  proposal: PersonalRequestRow & { id: string },
+  userId: string,
+  opts?: { db?: Database }
+): Promise<boolean> {
+  return (
+    isPersonalRequestOfAnother(proposal, userId) &&
+    (await isPodAdmin(userId)) &&
+    (await personalRequestsWithNoPerson([proposal.id], opts)).has(proposal.id)
+  );
+}
+
+/**
+ * The decision doors' check of a personal request (approve, refuse): its
+ * person decides it; a pod admin may only REFUSE one with no person to
+ * decide it, and is told why when approving; anyone else is told it does
+ * not exist.
+ */
+export async function assertMayDecidePersonalRequest(
+  proposal: PersonalRequestRow & { id: string },
+  userId: string,
+  act: "approve" | "refuse"
+): Promise<void> {
+  if (!isPersonalRequestOfAnother(proposal, userId)) return;
+  if (await seenOnlyToRefuse(proposal, userId)) {
+    if (act === "refuse") return;
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        personalRequestOwner(proposal) === SEVERAL_PEOPLE
+          ? SEVERAL_PEOPLES_OWN
+          : "This request is a person's own, and there is nobody left to decide it, so nobody can approve it, only refuse it.",
+    });
+  }
+  assertNotPersonalRequestOfAnother(proposal, userId);
 }
 
 /** Did `userId` ask for it (they filed it, or it was filed for them)? */
@@ -249,7 +321,20 @@ export async function assertLoadedProposalVisibleTo(
   opts?: { db?: Database }
 ): Promise<void> {
   const database = opts?.db ?? defaultDb;
-  // Before the pod admin is let through below: a personal request is one person's.
+  // Before the pod admin is let through below: a personal request is one
+  // person's. A pod admin sees that one with nobody to decide it exists, to
+  // refuse it; its content is withheld where it is read.
+  if (
+    "id" in proposal &&
+    typeof proposal.id === "string" &&
+    (await seenOnlyToRefuse(
+      proposal as typeof proposal & { id: string },
+      userId,
+      { db: database }
+    ))
+  ) {
+    return;
+  }
   assertNotPersonalRequestOfAnother(proposal, userId);
 
   // Pod admins may view ANY proposal on their pod. The pod-admin surface is
@@ -338,7 +423,7 @@ export async function visibleProposalIds(
   const ids = [...new Set(proposalIds)];
   const visible = new Set<string>();
   if (ids.length === 0) return visible;
-  const rows = await database
+  let rows = await database
     .select({
       id: proposals.id,
       workspaceId: proposals.workspaceId,
@@ -353,8 +438,19 @@ export async function visibleProposalIds(
     })
     .from(proposals)
     .where(inArray(proposals.id, ids))
-    .then((all) => Promise.all(all.map(settledRunRequest)))
-    .then((all) => all.filter((r) => !isPersonalRequestOfAnother(r, userId)));
+    .then((all) => Promise.all(all.map(settledRunRequest)));
+  const others = rows.filter((r) => isPersonalRequestOfAnother(r, userId));
+  // A pod admin sees that one with nobody to decide it exists (to refuse it).
+  const toRefuse =
+    others.length > 0 && (await isPodAdmin(userId))
+      ? await personalRequestsWithNoPerson(
+          others.map((r) => r.id),
+          { db: database }
+        )
+      : new Set<string>();
+  rows = rows.filter(
+    (r) => !isPersonalRequestOfAnother(r, userId) || toRefuse.has(r.id)
+  );
   if (rows.length === 0) return visible;
   if (await isPodAdmin(userId)) {
     for (const r of rows) visible.add(r.id);

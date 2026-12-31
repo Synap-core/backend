@@ -17,10 +17,19 @@
  *  - pod-wide configuration (a kind, a lifecycle, a skill, a rule…) inside a
  *    plan is not a record and decides nothing here.
  *
- * Returns the person, `null` when every part is read by others (nobody's
- * alone), or `undefined` when the request is not one this reads
- * (`touchesOwnRecordsInNoSpace`). An agent asks for its person. A failed
- * read throws: the filing door files it unread (its person's).
+ * A request filed IN a space is judged by the records it takes from where
+ * they are NOW: one that takes a private record into a space or a project (a
+ * move, a role, a link) is still that record's owner's alone, even when a
+ * pod admin runs the space. What it creates in the space is the space's.
+ *
+ * One person's own records make the whole request theirs. The own records of
+ * more than one person make it nobody's to approve (`SEVERAL_PEOPLE`): only
+ * refused, as approving would write half of it for each.
+ *
+ * Returns the person, `SEVERAL_PEOPLE`, `null` when every part is read by
+ * others (nobody's alone), or `undefined` when the request is not one this
+ * reads. An agent asks for its person. A failed read throws: the filing door
+ * files it unread (its person's).
  */
 
 import {
@@ -29,8 +38,9 @@ import {
   entities,
   entityFacets,
   eq,
+  mayTouchOwnRecords,
   ne,
-  touchesOwnRecordsInNoSpace,
+  SEVERAL_PEOPLE,
   users,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
@@ -38,8 +48,12 @@ import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 
 type Reader = Pick<typeof db, "select">;
 
-/** One thing the request touches: read by others, or one person's own. */
-type Part = "shared" | { own: string } | "asker";
+/**
+ * One thing the request touches: read by others, one person's own record as
+ * it is now, a new record, or something whose readers cannot be known before
+ * the write.
+ */
+type Part = "shared" | { own: string } | "new" | "unknown";
 
 /** Plan operations that write a record (the rest is configuration). */
 const RECORD_OPS = new Set([
@@ -81,13 +95,13 @@ function filedForASpace(p: Record<string, unknown>): boolean {
 /** An existing record: shared when anybody but its owner reads it. */
 async function entityPart(reader: Reader, id: unknown): Promise<Part> {
   const entityId = str(id);
-  if (!entityId || !isUuid(entityId)) return "asker";
+  if (!entityId || !isUuid(entityId)) return "unknown";
   const [row] = await reader
     .select({ owner: entities.userId, workspaceId: entities.workspaceId })
     .from(entities)
     .where(eq(entities.id, entityId))
     .limit(1);
-  if (!row) return "asker";
+  if (!row) return "unknown";
   if (row.workspaceId) return "shared";
   const others = await reader
     .select({ id: users.id })
@@ -132,7 +146,7 @@ async function partsOf(
   // An agent's held writes: records only, each with its own space.
   if (Array.isArray(p.deferredWrites)) {
     return p.deferredWrites.map((w) =>
-      str((w as Record<string, unknown>)?.workspaceId) ? "shared" : "asker"
+      str((w as Record<string, unknown>)?.workspaceId) ? "shared" : "new"
     );
   }
   // A plan, a capture graph, an import: part by part.
@@ -141,11 +155,11 @@ async function partsOf(
     for (const raw of p.operations) {
       const op = (raw ?? {}) as Record<string, unknown>;
       if (op.op === "create_entity") {
-        parts.push(filedForASpace(op) ? "shared" : "asker");
+        parts.push(filedForASpace(op) ? "shared" : "new");
       } else if (op.op === "update_entity") {
         parts.push(await entityPart(reader, op.entityId));
       } else if (RECORD_OPS.has(String(op.op))) {
-        parts.push("asker");
+        parts.push("unknown");
       }
     }
     return parts;
@@ -161,7 +175,7 @@ async function partsOf(
   }
   if (request.targetType === "entity") {
     if (request.proposalType === "create") {
-      return [filedForASpace(p) ? "shared" : "asker"];
+      return [filedForASpace(p) ? "shared" : "new"];
     }
     if (request.proposalType === "merge") {
       return [
@@ -176,9 +190,22 @@ async function partsOf(
     return [await entityPart(reader, entityId)];
   }
   if (request.targetType === "project" && request.proposalType === "create") {
-    return [filedForASpace(p) ? "shared" : "asker"];
+    return [filedForASpace(p) ? "shared" : "new"];
   }
-  return ["asker"];
+  // A link or a relation takes the records at its two ends where it puts them.
+  if (request.targetType === "relation" || request.targetType === "link") {
+    const ends = [
+      p.sourceEntityId,
+      p.targetEntityId,
+      p.fromId,
+      p.toId,
+      p.entityId,
+    ].filter((v) => str(v) !== undefined);
+    const parts: Part[] = ["unknown"];
+    for (const end of ends) parts.push(await entityPart(reader, end));
+    return parts;
+  }
+  return ["unknown"];
 }
 
 export async function personWhoseOwnRecordsRequestTouches(
@@ -192,24 +219,33 @@ export async function personWhoseOwnRecordsRequestTouches(
   },
   reader: Reader = db
 ): Promise<string | null | undefined> {
-  if (!touchesOwnRecordsInNoSpace(request)) return undefined;
+  if (!mayTouchOwnRecords(request)) return undefined;
+  const inNoSpace = request.workspaceId === null;
   const parts = await partsOf(request, reader);
   const owners = new Set<string>();
-  let asker = false;
+  let askers = false;
   for (const part of parts) {
     if (part === "shared") continue;
-    if (part === "asker") asker = true;
-    else owners.add(part.own);
+    if (part === "new" || part === "unknown") {
+      // In a space, what it creates is the space's, and what cannot be read
+      // is judged as it was before this rule.
+      if (inNoSpace) askers = true;
+    } else owners.add(part.own);
   }
-  if (!asker && owners.size === 0) return null;
-  // One owner, and nothing new of the asker's: that owner's.
-  if (!asker && owners.size === 1) return [...owners][0]!;
+  if (askers) owners.add(await personOf(reader, request.asUserId));
+  if (owners.size === 0) {
+    // In a space, nothing of anybody's own: no reading to keep.
+    return inNoSpace ? null : undefined;
+  }
+  return owners.size === 1 ? [...owners][0]! : SEVERAL_PEOPLE;
+}
+
+/** The person an asker acts for: an agent's person, else themselves. */
+async function personOf(reader: Reader, userId: string): Promise<string> {
   const [runner] = await reader
     .select({ userType: users.userType, person: users.createdByUserId })
     .from(users)
-    .where(eq(users.id, request.asUserId))
+    .where(eq(users.id, userId))
     .limit(1);
-  return runner?.userType === "agent" && runner.person
-    ? runner.person
-    : request.asUserId;
+  return runner?.userType === "agent" && runner.person ? runner.person : userId;
 }

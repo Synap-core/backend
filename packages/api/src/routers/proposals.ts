@@ -131,6 +131,7 @@ import { pauseRuleOfUndoneReceipt } from "../services/proposals/recommend-tighte
 import {
   askedForIt,
   assertNotPersonalRequestOfAnother,
+  assertMayDecidePersonalRequest,
   assertProposalVisibleTo,
 } from "../utils/proposal-visibility.js";
 import {
@@ -1051,7 +1052,8 @@ async function approveOneOfMany(args: {
       where: eq(proposals.id, proposalId),
     });
     // A personal request is its person's alone: anyone else gets NOT_FOUND.
-    if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
+    if (proposal)
+      await assertMayDecidePersonalRequest(proposal, userId, "approve");
 
     if (!proposal) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
@@ -2794,7 +2796,8 @@ export const proposalsRouter = router({
         where: eq(proposals.id, input.proposalId),
       });
       // A personal request is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
+      if (proposal)
+        await assertMayDecidePersonalRequest(proposal, userId, "approve");
 
       if (!proposal) {
         throw new TRPCError({
@@ -3395,6 +3398,7 @@ export const proposalsRouter = router({
       const proposal = await db.query.proposals.findFirst({
         where: eq(proposals.id, input.proposalId),
         columns: {
+          id: true,
           subjectUserId: true,
           // The refusal below names the decision a rejection would overwrite.
           status: true,
@@ -3417,7 +3421,8 @@ export const proposalsRouter = router({
         },
       });
       // A personal request is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
+      if (proposal)
+        await assertMayDecidePersonalRequest(proposal, userId, "refuse");
       // An id that matches nothing is a refusal, never `{ success: true }`.
       if (!proposal) throw notFoundError();
 
@@ -5296,6 +5301,7 @@ export const proposalsRouter = router({
         const target = await db.query.proposals.findFirst({
           where: eq(proposals.id, proposalId),
           columns: {
+            id: true,
             subjectUserId: true,
             workspaceId: true,
             data: true,
@@ -5339,7 +5345,7 @@ export const proposalsRouter = router({
         }
         try {
           // A personal request is its person's alone: anyone else gets NOT_FOUND.
-          assertNotPersonalRequestOfAnother(target, userId);
+          await assertMayDecidePersonalRequest(target, userId, "refuse");
           await assertCanReviewProposal({
             proposal: {
               id: proposalId,

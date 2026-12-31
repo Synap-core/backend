@@ -179,7 +179,7 @@ import type { RaiseProposalCapRequest } from "../services/proposals/recommend-ra
 import {
   ACTS_WITH_ACCOUNT_OF_KEY,
   isRunRequest,
-  touchesOwnRecordsInNoSpace,
+  mayTouchOwnRecords,
   not,
   personalRequestOwner,
   personalRequestSql,
@@ -4674,7 +4674,7 @@ async function createPendingProposalRow(
   // shape the automation write path uses via proposeAutomationWrite. createdBy
   // keeps this path's fallback (explicit → agent → requesting user).
   // WHOSE IT IS: a run that resolves the credential of the person it runs as,
-  // or a request in no space about records only their owner reads, is that
+  // or a request about records only their owner reads, is that
   // person's request alone (`request-account.ts`,
   // `personal-proposal-targets.ts`), read here once for every door that files
   // one.
@@ -4686,8 +4686,7 @@ async function createPendingProposalRow(
       targetType: input.targetType,
       proposalType: input.proposalType,
     }) ||
-    touchesOwnRecordsInNoSpace({
-      workspaceId: input.workspaceId ?? null,
+    mayTouchOwnRecords({
       targetType: input.targetType,
       proposalType: input.proposalType,
     })

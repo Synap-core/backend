@@ -47,7 +47,16 @@ import { proposalsRouter } from "../../proposals.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import { proposalUserFloor } from "../scope-conditions.js";
 import { createPendingProposal } from "../../../utils/permission-check.js";
-import { resolveViewerReviewVerdicts } from "../review-authority.js";
+import {
+  assertCanReviewProposal,
+  resolveViewerReviewVerdicts,
+} from "../review-authority.js";
+import { SEVERAL_PEOPLE } from "@synap/database";
+import {
+  SEVERAL_PEOPLES_OWN,
+  waitsForAccountOwner,
+} from "../../../services/proposals/waits-for-account-owner.js";
+import { assertMayDecidePersonalRequest } from "../../../utils/proposal-visibility.js";
 import { completeProposalApproval } from "../apply-approval.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 
@@ -484,5 +493,134 @@ describe("a request in no space about records only their owner reads", () => {
     expect(await visibleProposalIds([id], ADMIN)).toEqual(new Set());
     expect(JSON.stringify(await doors["the list"]!(ADMIN))).not.toContain(id);
     expect(await visibleProposalIds([id], BEN)).toEqual(new Set([id]));
+  });
+
+  const ANAS_RECORD = randomUUID();
+  const LONE_AGENT = randomUUID();
+  const SECRET = "Lease terms for the flat";
+  const refusesAs = async (
+    userId: string,
+    row: typeof proposals.$inferSelect
+  ) => {
+    await assertMayDecidePersonalRequest(row, userId, "refuse");
+    await assertCanReviewProposal({
+      proposal: row as never,
+      userId,
+      action: "reject",
+      roster: true,
+    });
+  };
+
+  it("one that takes his private record into a space is still his alone, even for the space's owner", async () => {
+    const row = await (async () => {
+      let r: typeof proposals.$inferSelect | undefined;
+      await db.transaction(async (tx) => {
+        r = (await createPendingProposal(
+          {
+            userId: BEN,
+            agentUserId: BENS_AGENT,
+            workspaceId: SHARED,
+            targetType: "entity",
+            targetId: BENS_RECORD,
+            proposalType: "update",
+            data: {
+              changeType: "update",
+              data: { id: BENS_RECORD, toWorkspaceId: SHARED },
+            },
+          },
+          tx as Parameters<typeof createPendingProposal>[1]
+        )) as typeof proposals.$inferSelect;
+      });
+      return r!;
+    })();
+    expect((row.data as Record<string, unknown>).actsWithAccountOf).toBe(BEN);
+    for (const other of [ANA, ADMIN]) {
+      expect(await sees(other, row.id), other).toEqual({
+        listed: false,
+        batch: false,
+        page: false,
+      });
+      expect(await decides(other, row), other).toBe(false);
+    }
+    expect((await sees(BEN, row.id)).page).toBe(true);
+    expect(await decides(BEN, row)).toBe(true);
+  });
+
+  it("one that touches two people's private records: nobody approves it, a pod admin sees it exists and refuses it, and it says why", async () => {
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'note','Ana alone','{}'::jsonb)`,
+      [ANAS_RECORD, ANA]
+    );
+    const row = await fileByBensAgent({
+      proposalType: "update_pack",
+      data: {
+        items: [
+          { ref: BENS_RECORD, id: BENS_RECORD, patch: { title: SECRET } },
+          { ref: ANAS_RECORD, id: ANAS_RECORD, patch: { title: SECRET } },
+        ],
+      },
+    });
+    expect((row.data as Record<string, unknown>).actsWithAccountOf).toBe(
+      SEVERAL_PEOPLE
+    );
+    expect(waitsForAccountOwner(row, BEN)).toBe(SEVERAL_PEOPLES_OWN);
+    for (const person of [BEN, ANA]) {
+      expect(await decides(person, row), person).toBe(false);
+      await expect(approveAs(person, row), person).rejects.toBeTruthy();
+    }
+    // The pod admin: that it exists, never what it says; refused to approve,
+    // with why; free to refuse.
+    expect((await sees(ADMIN, row.id)).batch).toBe(true);
+    expect((await sees(ADMIN, row.id)).page).toBe(true);
+    const listed = JSON.stringify(await doors["the list"]!(ADMIN));
+    expect(listed).toContain(row.id);
+    expect(listed).not.toContain(SECRET);
+    expect(await decides(ADMIN, row)).toBe(false);
+    await expect(approveAs(ADMIN, row)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: SEVERAL_PEOPLES_OWN,
+    });
+    await expect(refusesAs(ADMIN, row)).resolves.toBeUndefined();
+    // Another member sees nothing of it.
+    expect(await sees(GUEST, row.id)).toEqual({
+      listed: false,
+      batch: false,
+      page: false,
+    });
+  });
+
+  it("one nobody is left to decide (an agent with no person) is never a dead end: a pod admin sees it exists and refuses it, never approves it", async () => {
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',null)`,
+      [LONE_AGENT, `${LONE_AGENT}@x.test`]
+    );
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id)
+       values ($1,null,'pending','create','entity',$2,$3::jsonb,$4,$4,$4)`,
+      [
+        id,
+        randomUUID(),
+        JSON.stringify({
+          changeType: "create",
+          data: { title: SECRET, profileSlug: "note" },
+          actsWithAccountOf: LONE_AGENT,
+        }),
+        LONE_AGENT,
+      ]
+    );
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(inArray(proposals.id, [id]));
+    expect((await sees(ADMIN, id)).page).toBe(true);
+    const listed = JSON.stringify(await doors["the list"]!(ADMIN));
+    expect(listed).toContain(id);
+    expect(listed).not.toContain(SECRET);
+    await expect(approveAs(ADMIN, row!)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(refusesAs(ADMIN, row!)).resolves.toBeUndefined();
+    expect((await sees(BEN, id)).batch).toBe(false);
   });
 });

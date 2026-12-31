@@ -287,6 +287,12 @@ export type ReviewAuthorityFacts = {
    * is recorded.
    */
   personalOwner?: string | null;
+  /**
+   * Another person's personal request with NO PERSON to decide it (nobody
+   * recorded, gone, an agent with no person, several people's own), read for
+   * a pod admin only: they may refuse it, never approve it.
+   */
+  personalHasNoPerson?: boolean;
 };
 
 /** The proposal fields the ladder and its resolvers read. */
@@ -321,6 +327,14 @@ type ReviewedProposal = {
    */
   subjectUserId?: string | null;
 };
+
+/** Of these personal requests, those nobody is left to decide (`proposal-visibility.ts`). */
+async function hasNoPerson(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { personalRequestsWithNoPerson } =
+    await import("../../utils/proposal-visibility.js");
+  return personalRequestsWithNoPerson(ids);
+}
 
 /** The person a request is theirs, read from the row the ladder was given. */
 function personalOwnerOf(row: ReviewedProposal): string | null | undefined {
@@ -454,10 +468,19 @@ export function computeCanReviewApprovalFromFacts(args: {
   // before every rung below; anybody else never does. An agent never decides
   // one as its person: only a person does.
   if (facts.personalOwner !== undefined) {
-    return facts.personalOwner !== null &&
+    if (
+      facts.personalOwner !== null &&
       facts.personalOwner === userId &&
       !facts.viewerIsAgent
-      ? { allowed: true, reason: "owner" }
+    ) {
+      return { allowed: true, reason: "owner" };
+    }
+    // Never a dead end: one nobody is left to decide, a pod admin refuses.
+    return purpose === "reject" &&
+      facts.personalHasNoPerson === true &&
+      facts.viewerIsPodAdmin &&
+      !facts.viewerIsAgent
+      ? { allowed: true, reason: "admin" }
       : { allowed: false, reason: "not-authorized" };
   }
 
@@ -670,18 +693,28 @@ async function resolveReviewAuthorityFacts(args: {
     agentCreatedByUserId = agent?.createdByUserId ?? null;
   }
 
+  const viewerIsPodAdmin = await isPodAdmin(userId);
+  const personalHasNoPerson =
+    personalOwner !== undefined &&
+    personalOwner !== userId &&
+    viewerIsPodAdmin &&
+    typeof proposal.id === "string"
+      ? await hasNoPerson([proposal.id]).then((s) => s.has(proposal.id!))
+      : false;
+
   if (!proposal.workspaceId) {
     return {
       policy: DEFAULT_APPROVAL_POLICY,
       memberRole: undefined,
       viewerIsAgent,
-      viewerIsPodAdmin: await isPodAdmin(userId),
+      viewerIsPodAdmin,
       agentCreatedByUserId,
       subjectSessionUnreadable,
       recordUnreadable: recordUnreadable(proposal),
       partNotShown: partNotShown(proposal),
       recordOwnerDecides: recordOwnerDecidesIt,
       personalOwner,
+      personalHasNoPerson,
     };
   }
 
@@ -706,13 +739,14 @@ async function resolveReviewAuthorityFacts(args: {
     memberRole: membership?.role,
     viewerIsAgent,
     // Every proposal reads it: a pod admin decides a space proposal too.
-    viewerIsPodAdmin: await isPodAdmin(userId),
+    viewerIsPodAdmin,
     agentCreatedByUserId,
     subjectSessionUnreadable,
     recordUnreadable: recordUnreadable(proposal),
     partNotShown: partNotShown(proposal),
     recordOwnerDecides: recordOwnerDecidesIt,
     personalOwner,
+    personalHasNoPerson,
   };
 }
 
@@ -865,6 +899,18 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   // an acting agent floors the class exactly as in the mutation resolver.
   const viewerIsAgent = Boolean(actingAgentUserId) || viewerIsAgentPrincipal;
   const viewerIsPodAdmin = rows.length > 0 ? await isPodAdmin(userId) : false;
+  // Another's personal request with nobody to decide it: a pod admin may
+  // refuse it (one read for the page).
+  const noPerson = viewerIsPodAdmin
+    ? await hasNoPerson(
+        rows
+          .filter((r) => {
+            const owner = personalOwnerOf(r);
+            return owner !== undefined && owner !== userId && Boolean(r.id);
+          })
+          .map((r) => r.id!)
+      )
+    : new Set<string>();
 
   // One `inArray` over the page's DISTINCT acting agents — never per row. An
   // agent id that resolves to no row maps to `null` (resolved, no creator),
@@ -897,6 +943,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     partNotShown: recordFacts.partNotShown(row as ReviewedProposal),
     recordOwnerDecides: recordFacts.ownerDecides(row as ReviewedProposal),
     personalOwner: personalOwnerOf(row),
+    personalHasNoPerson: Boolean(row.id && noPerson.has(row.id)),
   });
 }
 

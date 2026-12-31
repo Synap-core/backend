@@ -41,6 +41,7 @@ import {
   workspaceMembers,
   ACTS_WITH_ACCOUNT_OF_KEY,
   unreadRequestSql,
+  SEVERAL_PEOPLE,
   type PersonalRequestRow,
 } from "@synap/database";
 import { discardProposalSourceBlob } from "../../utils/store-entity-source-blob.js";
@@ -230,7 +231,11 @@ export async function settlePersonalRequests(
         // Only those with something to do: no person, no such user, an
         // agent, or a person removed from the pod and not invited back. The
         // rest are never read again, so each sweep reaches the next ones.
-        needsAPersonSql()
+        needsAPersonSql(),
+        // Several people's own records: nobody approves it, a pod admin
+        // refuses it (and the unanswered sweep ends it); never ended here as
+        // if its person were gone.
+        drizzleSql`coalesce(${personalRequestOwnerSql()}, '') <> ${SEVERAL_PEOPLE}`
       )
     )
     .orderBy(proposals.createdAt)
