@@ -3029,6 +3029,16 @@ export interface CapabilitySkillDef {
    * validated on install; a RE_APPROVAL field. Absent = not offered to apps.
    */
   inputMap?: Record<string, unknown>;
+  /**
+   * What this verb offers for something a person typed: `{ "text": "Find this
+   * domain", "input": "name", "accepts": "hostname" }` (at most 40 characters,
+   * a text parameter of this verb, `hostname` or `email`; see
+   * `@synap-core/types/verb-offer`). Projected onto `skills.offer`; one that
+   * cannot work is dropped, never a refused install. Changing it needs no new
+   * approval: its words are never shown where the person says yes. A link
+   * declares `urls`, not this. Absent = offered for nothing.
+   */
+  offer?: unknown;
 }
 
 /**
