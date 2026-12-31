@@ -4,9 +4,10 @@
  * THE WEBSITES A CELL NEEDS, said by the page and never by the cell (founder,
  * 31 Dec 2026): an agent names them, a person allows them.
  *
- *   {@link CellSitesGate}   in place of a cell whose websites wait: which ones,
- *                           what they could receive, and Allow. The cell runs
- *                           once they are allowed.
+ *   {@link CellSitesGate}   while a request is OPEN, in place of the cell: which
+ *                           websites, what they could receive, and Allow. Once
+ *                           a person said no or took one back, the cell runs
+ *                           with it blocked, and a quiet line offers Allow.
  *   {@link CellSitesList}   on the cell's own page: the allowed ones, each with
  *                           Take back.
  *
@@ -94,32 +95,69 @@ function useCellAgain(typeKey: string) {
   };
 }
 
-/** Which websites wait, what they could receive, and the one act. */
-function CellSitesWaiting({
-  typeKey,
-  workspaceId,
-  sites,
-  door,
-}: {
-  typeKey: string;
-  workspaceId: string | null;
-  sites: CellSites;
-  door?: ReactNode;
-}) {
-  const t = frameT();
+/**
+ * Allow: approves the open request, or, with none, says yes to the list and
+ * the fingerprint this page was given together.
+ */
+function useAllow(
+  typeKey: string,
+  workspaceId: string | null,
+  sites: CellSites
+) {
   const again = useCellAgain(typeKey);
   const allow = useSetSites(typeKey, workspaceId, again);
-  const [declined, setDeclined] = useState(false);
+  const [refused, setRefused] = useState(false);
   const approve = useApproveProposal({
     onSuccess: again,
     onError: () => {
-      setDeclined(true);
+      setRefused(true);
       // The request may be about older code: read what it needs now.
       again();
     },
   });
+  return {
+    failed: allow.failed || refused,
+    running: allow.running || approve.isPending,
+    press: () => {
+      setRefused(false);
+      if (sites.proposalId) approve.mutate({ proposalId: sites.proposalId });
+      else
+        void allow.run(
+          [...sites.allowed, ...sites.missing],
+          sites.contentSha256
+        );
+    },
+  };
+}
+
+interface SitesProps {
+  typeKey: string;
+  workspaceId: string | null;
+  sites: CellSites;
+}
+
+/** Nothing was allowed, and why it may be so. */
+function NothingAllowed() {
+  return (
+    <p role="alert" className="text-tiny text-danger">
+      {frameT()("sites.failed")}
+    </p>
+  );
+}
+
+/** An open request, in place of the cell: which websites, what they could receive, and the one act. */
+function CellSitesWaiting({
+  door,
+  ...props
+}: SitesProps & { door?: ReactNode }) {
+  const { sites } = props;
+  const t = frameT();
+  const { failed, running, press } = useAllow(
+    props.typeKey,
+    props.workspaceId,
+    sites
+  );
   const names = sites.missing.map(siteName).join(", ");
-  const failed = allow.failed || declined;
   return (
     <div
       role="status"
@@ -134,28 +172,10 @@ function CellSitesWaiting({
         </p>
       </div>
       <p className="max-w-prose text-tiny text-foreground/65">{sites.note}</p>
-      {failed && (
-        <p role="alert" className="text-tiny text-danger">
-          {t("sites.failed")}
-        </p>
-      )}
+      {failed && <NothingAllowed />}
       <div className="flex flex-wrap items-center gap-2">
         {sites.mayChange && (
-          <Button
-            size="sm"
-            color="primary"
-            isLoading={allow.running || approve.isPending}
-            onPress={() => {
-              setDeclined(false);
-              if (sites.proposalId)
-                approve.mutate({ proposalId: sites.proposalId });
-              else
-                void allow.run(
-                  [...sites.allowed, ...sites.missing],
-                  sites.contentSha256
-                );
-            }}
-          >
+          <Button size="sm" color="primary" isLoading={running} onPress={press}>
             {t("sites.allow")}
           </Button>
         )}
@@ -166,9 +186,39 @@ function CellSitesWaiting({
 }
 
 /**
- * The cell, or what it waits for. While the websites are read the cell's own
- * cover shows; when they cannot be read the cell runs as it is, and its frame
- * still blocks what was not allowed.
+ * No request is open: a person declined it, or took a website back. Their no
+ * holds: the cell is drawn, that website stays blocked, and one quiet line
+ * under it says so. What a yes would let out is said before it can be given.
+ */
+function CellSitesBlocked(props: SitesProps) {
+  const { sites } = props;
+  const t = frameT();
+  const { failed, running, press } = useAllow(
+    props.typeKey,
+    props.workspaceId,
+    sites
+  );
+  const names = sites.missing.map(siteName).join(", ");
+  return (
+    <div className="flex flex-col gap-1 px-1 text-tiny text-foreground/65">
+      <p className="flex flex-wrap items-center gap-x-2">
+        <span>{t("sites.blocked", { sites: names })}</span>
+        {sites.mayChange && (
+          <Button size="sm" variant="light" isLoading={running} onPress={press}>
+            {t("sites.allow")}
+          </Button>
+        )}
+      </p>
+      {sites.mayChange && <p className="max-w-prose">{sites.note}</p>}
+      {failed && <NothingAllowed />}
+    </div>
+  );
+}
+
+/**
+ * The cell, or the open request it waits for. While the websites are read the
+ * cell's own cover shows; when they cannot be read the cell runs as it is. Its
+ * frame blocks what was not allowed in every case.
  */
 export function CellSitesGate({
   typeKey,
@@ -191,13 +241,13 @@ export function CellSitesGate({
   if (query.isLoading) return <>{cover}</>;
   const sites = (query.data ?? null) as CellSites | null;
   if (!sites || sites.missing.length === 0) return <>{children}</>;
+  const props = { typeKey, workspaceId, sites };
+  if (sites.proposalId) return <CellSitesWaiting {...props} door={door} />;
   return (
-    <CellSitesWaiting
-      typeKey={typeKey}
-      workspaceId={workspaceId}
-      sites={sites}
-      door={door}
-    />
+    <>
+      {children}
+      <CellSitesBlocked {...props} />
+    </>
   );
 }
 

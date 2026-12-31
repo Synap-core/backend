@@ -2,7 +2,9 @@
 /**
  * The websites a cell waits for, through the real `ModuleCell` and its strip.
  * Rows, each ruling out a wrong outcome:
- *  - missing websites: the strip in place of the cell, never the cell beside it;
+ *  - an open request: the strip in place of the cell, never the cell beside it;
+ *  - no open request (declined, or taken back): the cell runs, its frame's own
+ *    policy without the blocked website, and Allow is one quiet line;
  *  - Allow with an open request approves THAT request; with none it sends the
  *    list shown with the fingerprint read with it, and a refusal is never
  *    answered with another (rules out "a yes to what the person never saw");
@@ -163,6 +165,29 @@ describe("a cell that waits for websites", () => {
     await press("Allow");
     expect(calls.approve).toEqual([{ proposalId: "p-1" }]);
     expect(calls.set).toEqual([]);
+  });
+
+  it("after a no, the cell runs with only what is allowed in its frame's policy, and Allow stays quiet", async () => {
+    state.sites = {
+      data: {
+        ...waiting,
+        allowed: [API],
+        missing: [PICTURES],
+        proposalId: null,
+      },
+    };
+    await draw(cell({ source: { ...SOURCE, externalHosts: [API] } }));
+    const frame = host.querySelector("iframe")!;
+    const policy =
+      /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(
+        frame.getAttribute("srcdoc")!
+      )![1]!;
+    expect(policy).toContain(API);
+    expect(policy).not.toContain(PICTURES);
+    expect(host.textContent).toContain(
+      "Blocked for this cell: static.tvmaze.com"
+    );
+    expect(host.textContent).not.toContain("Waits for");
   });
 
   it("with no open request, Allow sends the list shown and the fingerprint read with it", async () => {

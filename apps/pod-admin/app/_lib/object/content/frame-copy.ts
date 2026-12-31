@@ -86,6 +86,7 @@ export const en = {
   "sites.mark": "Waiting",
   "sites.waitsForYou": "Waits for you to allow {sites}",
   "sites.waits": "Waits for an owner or admin of this space to allow {sites}",
+  "sites.blocked": "Blocked for this cell: {sites}",
   "sites.allow": "Allow",
   "sites.failed":
     "Nothing was allowed. The cell may have changed: check the list and try again.",
@@ -185,6 +186,7 @@ export const fr: Catalog<typeof en> = {
   "sites.waitsForYou": "Attend que vous autorisiez {sites}",
   "sites.waits":
     "Attend qu’un propriétaire ou un admin de cet espace autorise {sites}",
+  "sites.blocked": "Bloqué pour cette cellule : {sites}",
   "sites.allow": "Autoriser",
   "sites.failed":
     "Rien n’a été autorisé. La cellule a peut-être changé : vérifiez la liste et réessayez.",
