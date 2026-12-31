@@ -24,6 +24,17 @@ export function readRequestFiling(row: unknown): RequestFiling | null {
   return Array.isArray(given.into) ? given : { status: "unknown" };
 }
 
+/**
+ * Whether a person is told before an approval in one press: it files records
+ * in a project, or that could not be checked.
+ */
+export function filingAsksFirst(
+  filing: RequestFiling | null | undefined
+): boolean {
+  if (!filing) return false;
+  return filing.status === "unknown" || filing.into.length > 0;
+}
+
 /** What approving several requests files, counted from each one's answer. */
 export interface FilingCount {
   /** Requests whose records go in a project. */

@@ -102,6 +102,7 @@ describe("proposalEmbedRead", () => {
       "executable_skill",
       "acts_on_its_own",
       "identity_choice",
+      "files_in_project",
     ] as const) {
       expect(read({ data: { ...ANSWER, pageOnly } })).toMatchObject({
         state: "elsewhere",

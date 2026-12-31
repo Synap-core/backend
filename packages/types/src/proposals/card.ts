@@ -35,6 +35,7 @@ import {
   type PageOnlyReason,
 } from "./page-only.js";
 import { proposalHeading } from "./readings/title.js";
+import { filingAsksFirst, readRequestFiling } from "./request-filing.js";
 import { proposalRequesterParts, type ProposalActorRole } from "./requester.js";
 
 /**
@@ -83,8 +84,8 @@ export interface ProposalCardAnswer {
   needsInput: boolean;
   /**
    * Why only the request's OWN page may approve it (`proposalPageOnlyReason`:
-   * code that runs, something that acts on its own, a twin to choose), or
-   * null. A card never offers Approve on one: it opens the page
+   * code that runs, something that acts on its own, a twin to choose; or
+   * `files_in_project`, where its records go), or null. A card never offers Approve on one: it opens the page
    * (`PAGE_ONLY_SENTENCE` says why), and the act is refused server-side.
    */
   pageOnly: PageOnlyReason | null;
@@ -229,7 +230,10 @@ export function proposalCardAnswer(
     viewerCanReviewReason:
       p.viewerCanReview === true ? null : str(p.viewerCanReviewReason),
     needsInput: proposalNeedsInput(facts),
-    pageOnly: proposalPageOnlyReason(facts),
+    // Where it files is on its page: the card never names a project.
+    pageOnly:
+      proposalPageOnlyReason(facts) ??
+      (filingAsksFirst(readRequestFiling(p)) ? "files_in_project" : null),
   };
 }
 
@@ -239,6 +243,7 @@ const PAGE_ONLY_REASONS = [
   "acts_on_its_own",
   "stepped_review",
   "doubles_a_place",
+  "files_in_project",
 ] as const satisfies readonly PageOnlyReason[];
 const ACTOR_ROLES: readonly ProposalActorRole[] = [
   "agent",

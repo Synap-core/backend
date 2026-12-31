@@ -22,6 +22,9 @@
  *  - `stepped_review`: an import (`isImportGraph`). Its review steps through
  *    the projects, views and records it brings in, each ticked or left out;
  *    an inline "Approve all" took the whole import unseen (finding c0f85980).
+ *  - `files_in_project`: approving files its records in a project, or that
+ *    could not be checked (`filingAsksFirst`). A proposal card and its approve
+ *    door read it; a list says it itself, so this rule never answers it.
  *
  * The two acting reasons also bind the approval to the revision the page
  * rendered (`PAGE_ONLY_REVISION_REASON_CODE`).
@@ -45,7 +48,8 @@ export type PageOnlyReason =
   | "executable_skill"
   | "acts_on_its_own"
   | "stepped_review"
-  | "doubles_a_place";
+  | "doubles_a_place"
+  | "files_in_project";
 
 /** The proposal fields the rule reads: a stored row or a list row both fit. */
 export interface PageOnlyProposalFacts {
@@ -82,6 +86,8 @@ export const PAGE_ONLY_SENTENCE: Readonly<Record<PageOnlyReason, string>> = {
     "Open it to approve: it sets up or turns on a skill, automation or rule that acts on its own, and only its page shows it whole.",
   doubles_a_place:
     "Open it to approve: it creates a project or a space that doubles one you already have, and its page says which.",
+  files_in_project:
+    "Open it to approve: approving can file it in a project whose members will read it, and its page says so.",
   stepped_review:
     "Open it to approve: an import is reviewed step by step, its projects, views and records, and only its page shows them.",
 };

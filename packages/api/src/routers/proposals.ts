@@ -84,6 +84,7 @@ import {
   PAGE_ONLY_REASON_CODE,
   PAGE_ONLY_REVISION_REASON_CODE,
   PAGE_ONLY_SENTENCE,
+  filingAsksFirst,
   PROPOSAL_BATCH_MAX,
   sessionApprovalOrder,
   PROPOSAL_REJECTION_REASONS,
@@ -2676,7 +2677,8 @@ export const proposalsRouter = router({
         /**
          * Refuse a request only its own page may approve
          * (`proposalPageOnlyReason`: code that runs, something that acts on
-         * its own, a twin to choose): BAD_REQUEST, `reasonCode`
+         * its own, a twin to choose; or it files its records in a project,
+         * which its page says): BAD_REQUEST, `reasonCode`
          * `REVIEW_ON_ITS_PAGE`. A proposal card's Approve sends it (frame
          * contract 36): the page shows such a request whole, a card does not.
          * Absent ⇒ today's behaviour.
@@ -2887,12 +2889,19 @@ export const proposalsRouter = router({
       }
       // An in-place approval (a proposal card) never decides what only the
       // request's own page shows whole.
-      if (input.refusePageOnly && pageOnly !== null) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: PAGE_ONLY_SENTENCE[pageOnly],
-          cause: { reasonCode: PAGE_ONLY_REASON_CODE },
-        });
+      if (input.refusePageOnly) {
+        const onItsPage =
+          pageOnly ??
+          (filingAsksFirst(await requestFilingFor(db, proposal, userId))
+            ? "files_in_project"
+            : null);
+        if (onItsPage !== null) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: PAGE_ONLY_SENTENCE[onItsPage],
+            cause: { reasonCode: PAGE_ONLY_REASON_CODE },
+          });
+        }
       }
       // Two presses at once both read it undecided: only one approves, the
       // other is refused (CONFLICT) until the first has settled, after which
