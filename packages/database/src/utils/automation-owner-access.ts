@@ -59,6 +59,26 @@ export async function automationOwnerHasSpaceAccess(
 }
 
 /**
+ * Pause ONE automation whose person no longer has a seat in its space
+ * (`automationOwnerHasSpaceAccess`), with the reason its person sees. The
+ * one pause both stops use: the trigger matcher, which then starts no run,
+ * and the executor, for a run already queued. Returns whether it moved.
+ */
+export async function pauseAutomationOwnerLeftSpace(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  automationId: string
+): Promise<boolean> {
+  const moved = await setAutomationStatus(database, {
+    id: automationId,
+    from: "active",
+    to: "paused",
+    set: { errorMessage: AUTOMATION_OWNER_LEFT_SPACE },
+  });
+  return moved.length > 0;
+}
+
+/**
  * Pause every active automation of the space that runs for `userId` or was
  * written by them or by an agent acting for them (`agentsActingFor`): RBAC is
  * the owner's, so a removal is what stops an agent's work in that space.

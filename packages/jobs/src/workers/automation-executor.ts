@@ -52,7 +52,7 @@ import {
   isLiveRunStatus,
   automationOwnerHasSpaceAccess,
   AUTOMATION_OWNER_LEFT_SPACE,
-  setAutomationStatus,
+  pauseAutomationOwnerLeftSpace,
   resolveAutomationPrincipal,
   automationAsksFirst,
   runInsideAutomationRun,
@@ -2993,12 +2993,7 @@ export async function handleAutomationExecute(job: {
         status: "blocked_by_policy",
       });
     }
-    await setAutomationStatus(db, {
-      id: automationId,
-      from: "active",
-      to: "paused",
-      set: { errorMessage: AUTOMATION_OWNER_LEFT_SPACE },
-    });
+    await pauseAutomationOwnerLeftSpace(db, automationId);
     return;
   }
 
