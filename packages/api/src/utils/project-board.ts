@@ -93,7 +93,7 @@ export async function holdsProjectRole(
     .where(eq(users.id, userId))
     .limit(1);
   const cap = (role: string): string =>
-    who?.type === "agent" ? agentRoleCap(role as UserRole) : role;
+    role;
   const held = await teamRoleOf(db, userId, { projectId });
   if (
     held?.seat === "project" &&
