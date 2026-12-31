@@ -1915,8 +1915,9 @@ directives** and swaps them for real components — an entity card, a view, or a
 
 **Two grammars, one per job.** A `:::synap-*` directive EMBEDS a live object as a
 block (a card, a view, a chart). A `[[kind:id|label]]` marker (`inline-patterns.md`)
-NAMES a record inline, as a chip, inside a sentence. Documents use both; chat
-replies use only markers. Never put a `:::synap-*` directive in a chat reply.
+NAMES a record inline, as a chip, inside a sentence. Documents use both, and so
+does a message in a Synap room (**In a room**, under Rules). A reply outside Synap
+uses markers only.
 
 ### Before you write: connected, not only structured
 
@@ -1969,8 +1970,10 @@ Omit `data` only for a dashboard-style live chart.
 | `synap-cell`   | `instanceId` **OR** `cellKey` | optional ` ```json ` props + fallback | A persisted cell instance, or an inline cell      |
 
 Name a record inline with a marker: `[[entity:<id>|<label>]]`, `[[view:<id>|<label>]]`.
-Only real IDs from prior tool results — never invent one. Never use a directive
-in a chat reply.
+Only real IDs from prior tool results — never invent one. In a Synap room
+message, embed a view, a chart cell or an entity card when it helps the person
+see or decide: one or two, the smallest that answers. A whiteboard or a bento
+stays a marker. Never paste data a view could show.
 
 <!-- brief:end -->
 
@@ -2076,8 +2079,15 @@ cell type), not an instance — never embed its id as `instanceId`.
   ID. Create or look it up first (`synap_create_entity`, `synap_get_entities`,
   `synap_create_view`, `POST /api/hub/cell-instances`), then embed the ID you got
   back.
-- **Embeds are for DOCUMENTS.** Chat replies use `[[kind:id|label]]` markers only;
-  documents use embeds for blocks and markers for inline names.
+- **In a room, show it.** A message in a Synap room draws embeds live, so when it
+  helps the person see or decide, show a view (`synap-view`), a chart
+  (`synap-cell`) or an entity card (`synap-entity`) with its embed. One or two per
+  message, the smallest that answers. A whiteboard or a bento stays a link (a
+  marker), and never paste data a view could show. A reply outside Synap (a
+  terminal, another app's chat) uses `[[kind:id|label]]` markers only: nothing
+  there draws a directive.
+- **Blocks and names.** Embeds are for blocks, markers for inline names, in
+  documents and in rooms alike.
 - **Embed vs. link:** embed when the reader benefits from seeing the live
   object in place — a stat card inside a report, the linked meeting entity inside
   meeting notes, a pipeline view inside a status update. Link (`entities WHERE
