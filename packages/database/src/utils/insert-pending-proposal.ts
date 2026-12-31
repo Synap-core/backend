@@ -6,6 +6,7 @@ import {
   inArray,
   isNull,
   ne,
+  or,
   sql as drizzleSql,
   type SQL,
 } from "drizzle-orm";
@@ -25,7 +26,14 @@ import {
   type StoredProposalData,
 } from "@synap-core/types/proposals";
 import { PROPOSAL_KEPT_KEY } from "@synap-core/types/proposals/ended";
-import { ACTS_WITH_ACCOUNT_OF_KEY } from "./personal-proposal-targets.js";
+import {
+  ACTS_WITH_ACCOUNT_OF_KEY,
+  RUN_REQUEST_TYPE,
+  isAnothersPersonalRequest,
+  personalRequestDataSql,
+  personalRequestOwner,
+  type PersonalRequestRow,
+} from "./personal-proposal-targets.js";
 import { isUniqueViolation } from "./pg-errors.js";
 import {
   hasProposalFactDoor,
@@ -378,6 +386,9 @@ const VOLATILE_DEDUP_KEYS = new Set([
   SESSION_BIND_PENDING_KEY,
   // Stamped when a person reopens a reconciler's close: the same change.
   PROPOSAL_KEPT_KEY,
+  // The insert door's reading, written after the hash: a stored row hashed
+  // again must match its own filing. Whose it is enters as `person`.
+  ACTS_WITH_ACCOUNT_OF_KEY,
   // The duplicate door's answer (B2): computed against the queue AS IT IS NOW,
   // so a second copy of the same create sees the first one as a candidate and
   // would otherwise hash differently from it — the exact layer would then never
@@ -462,6 +473,8 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * - `payload` is the stored `data` with the per-attempt VOLATILE_DEDUP_KEYS
  *   stripped, then key-sorted by stableStringify — so two identical proposals
  *   built in a different key order still hash equal.
+ * - `person` is there only for a personal request ({@link personOfRequest}):
+ *   the same change asked for two persons is then two requests.
  */
 export function computeProposalDedupHash(p: {
   workspaceId: string | null;
@@ -469,6 +482,7 @@ export function computeProposalDedupHash(p: {
   targetType: string;
   targetId: string;
   data: Record<string, unknown>;
+  person?: string;
 }): string {
   // Normalize dotted proposalTypes ("entity.create", "note.create") to their
   // bare action verb before the create check. The generic Hub door
@@ -519,6 +533,7 @@ export function computeProposalDedupHash(p: {
     proposalType: p.proposalType,
     targetType: p.targetType,
     ...(isCreate ? {} : { targetId: p.targetId }),
+    ...(p.person ? { person: p.person } : {}),
     payload,
   };
   return createHash("sha256").update(stableStringify(canonical)).digest("hex");
@@ -527,8 +542,60 @@ export function computeProposalDedupHash(p: {
 /** The subset of an insert input the dedup probe reads (hash + agent scope). */
 export type PendingDuplicateProbe = Pick<
   InsertPendingProposalInput,
-  "workspaceId" | "targetType" | "targetId" | "proposalType" | "data"
-> & { agentUserId?: string | null };
+  | "workspaceId"
+  | "targetType"
+  | "targetId"
+  | "proposalType"
+  | "data"
+  | "actsWithAccountOf"
+> & {
+  agentUserId?: string | null;
+  /** The person it is filed for: a personal request has no twin but theirs. */
+  subjectUserId: string | null | undefined;
+};
+
+/**
+ * Who a PERSONAL request is between: the person whose it is and the person it
+ * is filed for. Two of them are the same request only when both are the same.
+ * `undefined` = not personal; `null` = personal, and nobody is recorded (it is
+ * then the same as no other).
+ */
+export function personOfRequest(
+  row: PersonalRequestRow
+): string | null | undefined {
+  const owner = personalRequestOwner(row);
+  if (owner === undefined) return undefined;
+  if (owner === null || !row.subjectUserId) return null;
+  return JSON.stringify([owner, row.subjectUserId]);
+}
+
+/** The row the door will judge: whose account it uses is its own reading. */
+function judgedRow(input: PendingDuplicateProbe): PersonalRequestRow {
+  const { [ACTS_WITH_ACCOUNT_OF_KEY]: _callers, ...data } = input.data;
+  return {
+    targetType: input.targetType,
+    proposalType: input.proposalType,
+    subjectUserId: input.subjectUserId ?? null,
+    data:
+      input.actsWithAccountOf === undefined
+        ? data
+        : { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: input.actsWithAccountOf },
+  };
+}
+
+/** The hash a filing is stored and looked up under; `null` = it has no twin. */
+function dedupHashOf(input: PendingDuplicateProbe): string | null {
+  const person = personOfRequest(judgedRow(input));
+  if (person === null) return null;
+  return computeProposalDedupHash({
+    workspaceId: input.workspaceId,
+    proposalType: input.proposalType,
+    targetType: input.targetType,
+    targetId: input.targetId,
+    data: input.data,
+    ...(person ? { person } : {}),
+  });
+}
 
 /**
  * Peek for an existing PENDING proposal that exactly matches the proposed
@@ -543,6 +610,11 @@ export type PendingDuplicateProbe = Pick<
  * than colliding on the partial unique index and failing. This is what makes the
  * DB index (unique on `dedup_hash` where agent_user_id IS NOT NULL) and this peek
  * agree: the index is global, so the peek must be global too.
+ *
+ * A PERSONAL request is a duplicate only of the same person's: the hash holds
+ * who it is between ({@link personOfRequest}). A run whose account the caller
+ * has not read yet matches that person's own waiting run either way, never
+ * another person's; the insert door, which has the reading, decides the rest.
  *
  * Returns the matching row, or `null` when none exists / the write is
  * human-authored (no `agentUserId` — a person may deliberately file the same
@@ -559,13 +631,11 @@ export async function findExistingPendingDuplicate(
 ): Promise<typeof proposals.$inferSelect | null> {
   if (!input.agentUserId) return null;
 
-  const dedupHash = computeProposalDedupHash({
-    workspaceId: input.workspaceId,
-    proposalType: input.proposalType,
-    targetType: input.targetType,
-    targetId: input.targetId,
-    data: input.data,
-  });
+  const dedupHash = dedupHashOf(input);
+  if (!dedupHash) return null;
+  const unread =
+    input.proposalType === RUN_REQUEST_TYPE &&
+    input.actsWithAccountOf === undefined;
 
   const [existing] = await executor
     .select()
@@ -573,7 +643,18 @@ export async function findExistingPendingDuplicate(
     .where(
       and(
         eq(proposals.status, ProposalStatus.PENDING),
-        eq(proposals.dedupHash, dedupHash)
+        unread
+          ? or(
+              eq(proposals.dedupHash, dedupHash),
+              and(
+                eq(
+                  proposals.dedupHash,
+                  dedupHashOf({ ...input, actsWithAccountOf: null })!
+                ),
+                eq(proposals.subjectUserId, input.subjectUserId!)
+              )
+            )
+          : eq(proposals.dedupHash, dedupHash)
       )
     )
     .limit(1);
@@ -837,6 +918,7 @@ export async function supersedesProblem(
       subjectUserId: proposals.subjectUserId,
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
+      data: personalRequestDataSql(),
       settled: drizzleSql<boolean>`${NOT_PARTLY_APPLIED}`,
       sameRequest: request
         ? drizzleSql<boolean>`${sameRequestAs(request)}`
@@ -847,7 +929,12 @@ export async function supersedesProblem(
     .limit(1);
   const [failed] = await (request ? query.for("update") : query);
   // One sentence for "absent" and "another person's": no existence oracle.
-  if (!failed || !ownerUserId || failed.subjectUserId !== ownerUserId) {
+  if (
+    !failed ||
+    !ownerUserId ||
+    failed.subjectUserId !== ownerUserId ||
+    isAnothersPersonalRequest(failed, ownerUserId)
+  ) {
     return "is not a proposal filed for the same person as this one.";
   }
   if (failed.status !== ProposalStatus.APPROVAL_FAILED) {
@@ -946,15 +1033,7 @@ async function insertPendingProposalRow(
   // G3: persist the dedup hash for agent rows so the partial unique index can
   // enforce at-most-one PENDING agent proposal per normalized change. NULL for
   // human-authored proposals (never deduped, never constrained).
-  const dedupHash = input.agentUserId
-    ? computeProposalDedupHash({
-        workspaceId: input.workspaceId,
-        proposalType: input.proposalType,
-        targetType: input.targetType,
-        targetId: input.targetId,
-        data: input.data,
-      })
-    : null;
+  const dedupHash = input.agentUserId ? dedupHashOf(input) : null;
 
   // PROVENANCE FLOOR: every proposal gets a correlationId. Minted here (the
   // SSOT insert) rather than at each door, so the ~10 direct-insert writers —
@@ -1144,7 +1223,13 @@ async function supersedeEarlierVersions(
 ): Promise<SupersededVersion[]> {
   if (!latest.agentUserId || !latest.sessionId) return [];
   const candidates = await tx
-    .select({ id: proposals.id, data: proposals.data })
+    .select({
+      id: proposals.id,
+      targetType: proposals.targetType,
+      proposalType: proposals.proposalType,
+      subjectUserId: proposals.subjectUserId,
+      data: proposals.data,
+    })
     .from(proposals)
     .where(
       and(
@@ -1158,9 +1243,14 @@ async function supersedeEarlierVersions(
       )
     );
   const newer = (latest.data ?? {}) as Record<string, unknown>;
+  // A personal one is replaced only by the same person's newer version.
+  const person = personOfRequest(latest);
   const covered = candidates
-    .filter((c) =>
-      coversEarlierVersion(newer, (c.data ?? {}) as Record<string, unknown>)
+    .filter(
+      (c) =>
+        person !== null &&
+        personOfRequest(c) === person &&
+        coversEarlierVersion(newer, (c.data ?? {}) as Record<string, unknown>)
     )
     .map((c) => c.id);
   if (covered.length === 0) return [];

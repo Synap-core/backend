@@ -5385,6 +5385,7 @@ async function createProposal(args: {
       proposalType: action,
       data: storedData,
       agentUserId: attributionAgentUserId,
+      subjectUserId: userId,
     });
     if (existing) {
       logger.info(
