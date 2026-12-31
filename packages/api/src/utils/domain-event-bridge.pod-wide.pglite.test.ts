@@ -283,6 +283,49 @@ describe("a pod-wide entity's push reaches each of its readers", () => {
     expect(recipients("entity:deleted")).toEqual([ME]);
   });
 
+  const relation = (sourceEntityId: string) =>
+    event("relation.create.completed", randomUUID(), {
+      id: randomUUID(),
+      workspaceId: W_SHARED,
+      sourceEntityId,
+      targetEntityId: E_IN_SPACE,
+    });
+  const sentTo = () =>
+    bodies()
+      .map((b) => (b.workspaceId ?? b.userId) as string)
+      .sort();
+
+  it("a link from my own record reaches only me, never the space room", async () => {
+    await emitDomainEventToRealtime(relation(E_PRIVATE));
+    expect(sentTo()).toEqual([ME]);
+  });
+
+  it("a link from a shared pod-wide record reaches its readers", async () => {
+    await emitDomainEventToRealtime(relation(E_ROLED));
+    expect(sentTo()).toEqual([ME, OTHER].sort());
+  });
+
+  it("a link from a record in another space never reaches the space room", async () => {
+    const elsewhere = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, created_at, updated_at)
+       values ($1, $2, $3, $4, 'task', 'A task', '{}'::jsonb, now(), now())`,
+      [elsewhere, STRANGER, W_STRANGER, KIND]
+    );
+    await emitDomainEventToRealtime(relation(elsewhere));
+    expect(sentTo()).toEqual([ME]);
+  });
+
+  it("a link naming a record with no row never reaches the space room", async () => {
+    await emitDomainEventToRealtime(relation(randomUUID()));
+    expect(sentTo()).toEqual([ME]);
+  });
+
+  it("CONTROL: a link between records in a space goes to the space room", async () => {
+    await emitDomainEventToRealtime(relation(E_IN_SPACE));
+    expect(sentTo()).toEqual([W_SHARED]);
+  });
+
   it("CONTROL: an entity in a space still goes once to that space's room", async () => {
     await emitDomainEventToRealtime(
       event("entity.update.completed", E_IN_SPACE, rowOf(E_IN_SPACE, W_SHARED))

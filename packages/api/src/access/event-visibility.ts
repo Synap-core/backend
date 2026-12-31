@@ -59,6 +59,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import { uuidFromTextSql } from "@synap/database";
+import { noUnreadableRecord } from "./personal-record-end.js";
 import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
@@ -133,6 +134,7 @@ export function eventVisibleWhere(
     workspaceFloor,
     eventSessionFloor(reader, narrowing),
     eventProjectLinkFloor(userId),
+    eventRecordLinkFloor(userId),
     eventConversationFloor(userId)
   )!;
   if (lens === undefined || (Array.isArray(lens) && lens.length === 0)) {
@@ -171,6 +173,29 @@ function eventProjectLinkFloor(userId: string): SQL {
         hiddenEnd(sql`${events.data}->>'fromId'`),
         hiddenEnd(sql`${events.data}->>'toId'`)
       )!
+    )
+  )!;
+}
+
+/**
+ * The RECORD LINK floor: an event about a relation, never when an end it names
+ * is a record the reader cannot read (`personal-record-end.ts`). Both payload
+ * spellings: the edge row's and the lifecycle fact's.
+ */
+function eventRecordLinkFloor(userId: string): SQL {
+  const end = (row: string, fact: string) =>
+    noUnreadableRecord(
+      userId,
+      uuidFromTextSql(
+        sql`coalesce(${events.data}->>${sql.raw(`'${row}'`)}, ${events.data}->>${sql.raw(`'${fact}'`)})`
+      )
+    );
+  return or(
+    eq(events.userId, userId),
+    sql`${events.subjectType} IS DISTINCT FROM 'relation'`,
+    and(
+      end("sourceEntityId", "fromEntityId"),
+      end("targetEntityId", "toEntityId")
     )
   )!;
 }

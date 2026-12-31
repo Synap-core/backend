@@ -41,6 +41,7 @@ import {
 import { accessScopeWhere, projectLensWhere } from "../utils/project-scope.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { noUnreadableRecord } from "../access/personal-record-end.js";
 import {
   getObjectGraph,
   connectionsToNeighbors,
@@ -124,12 +125,16 @@ function graphEntityFloor(userId: string) {
 // workspace rows follow membership, NULL-workspace rows stay owner-floored — so a
 // role-shared entity's edges aren't dropped when authored by a teammate.
 function graphRelationsFloor(userId: string) {
-  return or(
-    and(
-      isNotNull(relations.workspaceId),
-      workspaceLensWhere(relations.workspaceId, userId)
+  return and(
+    or(
+      and(
+        isNotNull(relations.workspaceId),
+        workspaceLensWhere(relations.workspaceId, userId)
+      ),
+      and(isNull(relations.workspaceId), eq(relations.userId, userId))
     ),
-    and(isNull(relations.workspaceId), eq(relations.userId, userId))
+    noUnreadableRecord(userId, relations.sourceEntityId),
+    noUnreadableRecord(userId, relations.targetEntityId)
   )!;
 }
 

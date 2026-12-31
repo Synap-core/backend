@@ -688,12 +688,17 @@ export async function getLinksFor(
   workspaceId?: string | null
 ): Promise<Link[]> {
   const db = await getDb();
+  // Loaded here for the same reason as in `dropHiddenProjectEnds`.
+  const { linkEndsReadable } =
+    await import("../../access/personal-record-end.js");
   const rows = await db
     .select()
     .from(links)
     .where(
       and(
         workspaceLensWhere(links.workspaceId, userId, workspaceId),
+        // An edge to a record the reader cannot read is not on this list.
+        linkEndsReadable(userId),
         or(
           and(eq(links.fromType, type), eq(links.fromId, id)),
           and(eq(links.toType, type), eq(links.toId, id))

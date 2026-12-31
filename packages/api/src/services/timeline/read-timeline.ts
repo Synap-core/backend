@@ -124,6 +124,7 @@ import {
 import { readEvents, type EventsSource } from "@synap/database/read-events";
 import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
+import { linkEndsReadable } from "../../access/personal-record-end.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { ownLibraryProposalWhere } from "../../routers/proposals/scope-conditions.js";
@@ -1046,7 +1047,10 @@ export async function readSessionTimelines(
           inArray(ownId, readable),
           inArray(links.state, ["released", "voided"]),
           isNotNull(links.releasedAt),
-          workspaceLensWhere(links.workspaceId, actor.userId, actor.lens)
+          workspaceLensWhere(links.workspaceId, actor.userId, actor.lens),
+          // A link to a record the reader cannot read is not on the line. Here,
+          // before the rank, so it takes no place in the cap.
+          linkEndsReadable(actor.userId)
         )
       )
       .as(`released_${side}_ranked`);

@@ -41,19 +41,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: await h.init(), getDb: async () => h.init() };
 });
 
-import type { PgTable } from "drizzle-orm/pg-core";
-import {
-  apiKeys,
-  links,
-  podMembers,
-  projectMembers,
-  users,
-  workspaceMembers,
-  workspaces,
-} from "@synap/database";
 import { readEdgeViews } from "../edge-view-read.js";
 import { createLink, createLinks, getLinksFor } from "../links-service.js";
-import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-edges";
 const S = randomUUID();
@@ -95,18 +85,8 @@ let SETTLED: string;
 
 beforeAll(async () => {
   await h.init();
-  // The links, and what the user read floor (`workspaceLensWhere`) reads: a
-  // known user who has joined nothing sees the pod-wide rows.
-  for (const t of [
-    apiKeys,
-    links,
-    users,
-    workspaces,
-    workspaceMembers,
-    podMembers,
-    projectMembers,
-  ])
-    await h.client!.exec(pgliteTableDdl(t as unknown as PgTable));
+  // Every table: a list of links asks whether its record ends are readable.
+  await h.client!.exec(pgliteAllTablesDdl());
   await q(`insert into users (id) values ($1)`, [USER]);
   // A person reads pod-wide rows through their seat (`podReaderWhere`).
   await q(
