@@ -68,6 +68,11 @@ vi.mock("../../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   emitHubRealtimeEvent: () => undefined,
 }));
 
+// Who may start a session there is the approval's own suite.
+vi.mock("../../../../utils/workspace-write-access.js", () => ({
+  assertWorkspaceWrite: async () => undefined,
+}));
+
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
   focusSessions,

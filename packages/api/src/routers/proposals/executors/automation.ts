@@ -12,6 +12,7 @@ import type { Context } from "../../../context.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
 import { assertMayWriteInSpace } from "../written-space.js";
+import { requestOfNobody } from "../../../services/proposals/approved-request.js";
 import { personIsApproving } from "../../../services/capabilities/skill-born-approved.js";
 
 /** Register the automation/* approve executors. */
@@ -54,6 +55,8 @@ export function registerAutomationExecutors(): void {
         return { success: true, alreadyApproved: true };
       }
 
+      if (!proposal.subjectUserId && !proposal.agentUserId)
+        throw requestOfNobody();
       const owner = await ownerOfProposal(db, proposal, userId);
       const { materializeAutomationForPrincipal } =
         await import("../../automations.js");
