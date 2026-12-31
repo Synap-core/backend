@@ -175,6 +175,19 @@ export async function resolveHubSessionHeader(
   return verdict?.kind === "named" ? verdict.sessionId : undefined;
 }
 
+/** The doors that start a session: the header's session is not the one they work in. */
+const SESSION_START_PATH = /\/focus-sessions(?:\/orchestrate)?\/?$/;
+
+/** Does this request WRITE under the header's session (so its handle must hold)? */
+export function isWriteThatBindsSession(
+  method: string | undefined,
+  path: string | undefined
+): boolean {
+  const m = (method ?? "").toUpperCase();
+  if (m === "GET" || m === "HEAD" || m === "OPTIONS") return false;
+  return !(m === "POST" && SESSION_START_PATH.test(path ?? ""));
+}
+
 /**
  * Hono middleware. Mount AFTER the auth middleware (it reads the resolved
  * `userId`) and before the route registrations.
@@ -189,10 +202,19 @@ export async function sessionMiddleware(
     const userId = c.get("userId") as string | undefined;
     const verdict = await verifyHubSessionHeader(raw, userId);
     if (verdict?.kind === "refused") {
-      return c.json(
-        { error: verdict.error, code: verdict.code },
-        verdict.status
-      );
+      // A header that names a session the caller cannot name (a deleted one,
+      // a room they left) is refused where it would bind a WRITE to that
+      // session's rule. A read binds nothing, and a call that STARTS a session
+      // names none; refusing those would leave a client holding a dead id
+      // unable to read anything or begin again. They go on with no session.
+      if (isWriteThatBindsSession(c.req.method, c.req.path)) {
+        return c.json(
+          { error: verdict.error, code: verdict.code },
+          verdict.status
+        );
+      }
+      await next();
+      return;
     }
     if (verdict?.kind === "named") {
       c.set("sessionId", verdict.sessionId);

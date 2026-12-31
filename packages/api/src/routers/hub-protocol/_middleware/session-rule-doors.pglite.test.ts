@@ -156,12 +156,15 @@ import { registerDocumentsRoutes } from "../rest/documents.js";
 import { registerMemoryRoutes } from "../rest/memory.js";
 import { registerThreadsRoutes } from "../rest/threads.js";
 import { registerFocusSessionsRoutes } from "../rest/focus-sessions.js";
+import { registerLinksRoutes } from "../rest/links.js";
+import { registerCaptureRoutes } from "../rest/capture.js";
 import type { HubVariables } from "../rest/_shared.js";
 
 const HUMAN = randomUUID();
 const AGENT = randomUUID();
 const FORCED = randomUUID();
 const OPEN = randomUUID();
+const OPEN2 = randomUUID();
 const NOTE = randomUUID();
 const ACME = randomUUID();
 const DOC = randomUUID();
@@ -208,6 +211,8 @@ function hubApp(
   registerMemoryRoutes(app);
   registerThreadsRoutes(app);
   registerFocusSessionsRoutes(app);
+  registerLinksRoutes(app);
+  registerCaptureRoutes(app);
   return app;
 }
 
@@ -222,6 +227,26 @@ async function send(
     method,
     headers: { "content-type": "application/json", "x-session-id": sessionId },
     body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  return {
+    status: res.status,
+    body: text ? (JSON.parse(text) as Record<string, unknown>) : {},
+  };
+}
+
+/** A write that names its session ONLY in the body (no header). */
+async function sendBody(
+  method: string,
+  path: string,
+  body: Record<string, unknown>,
+  sessionId: string,
+  who: { userId: string; agentUserId: string } = ME
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await hubApp(who).request(path, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...body, sessionId }),
   });
   const text = await res.text();
   return {
@@ -340,6 +365,7 @@ beforeAll(async () => {
     "facet.update",
     "document.update",
     "relation.create",
+    "link.create",
   ]) {
     await q(
       `insert into governance_rules (principal_kind, scope_kind, target_kind, target_pattern, verdict, created_by)
@@ -513,6 +539,37 @@ describe("a remembered fact in a session that asks first", () => {
     expect(await facts()).toBe(before);
   }, 60_000);
 
+  // The same check holds every memory write door.
+  const OTHER_DOORS: Array<[string, Record<string, unknown>]> = [
+    [
+      "/memory/turns",
+      { sessionId: "grouping", turns: [{ role: "user", content: "Tuesdays" }] },
+    ],
+    ["/memory/sessions", { sessionId: "grouping", summary: "Visits" }],
+    [
+      "/memory/writes",
+      {
+        entries: [
+          { action: "remember", target: "Menteo", content: "Tuesdays" },
+        ],
+      },
+    ],
+  ];
+  for (const [path, body] of OTHER_DOORS) {
+    it(`${path}: refused (409 SESSION_ASKS_FIRST) in the forced session, nothing saved`, async () => {
+      const before = await facts();
+      const answer = await send("POST", path, body, FORCED);
+      expect(answer.status, JSON.stringify(answer.body)).toBe(409);
+      expect(answer.body.code).toBe("SESSION_ASKS_FIRST");
+      expect(await facts()).toBe(before);
+    }, 60_000);
+
+    it(`control: ${path} in an open session is not refused`, async () => {
+      const answer = await send("POST", path, body, OPEN);
+      expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    }, 60_000);
+  }
+
   it("control: in an open session the rule does not refuse it", async () => {
     const answer = await send(
       "POST",
@@ -523,6 +580,98 @@ describe("a remembered fact in a session that asks first", () => {
     expect(answer.status).not.toBe(409);
     expect(answer.body.code).not.toBe("SESSION_ASKS_FIRST");
   }, 60_000);
+});
+
+// A session named ONLY in the body (no header) is held through the REAL gate by
+// every write door that reads it, whichever gate call the door reaches.
+describe("a session named only in the body holds the write", () => {
+  const sessionBlockedBy = (blockedId: string, blockerId: string) => ({
+    fromType: "session",
+    fromId: blockedId,
+    toType: "session",
+    toId: blockerId,
+    linkType: "blocked_by",
+  });
+  const edges = async () =>
+    Number(
+      (
+        await q<{ n: string }>(
+          `select count(*)::text as n from links where link_type = 'blocked_by'`
+        )
+      ).rows[0]!.n
+    );
+
+  it("a link in the forced session is a proposal, and no edge is written", async () => {
+    const before = await edges();
+    const answer = await sendBody(
+      "POST",
+      "/links",
+      sessionBlockedBy(OPEN, OPEN2),
+      FORCED
+    );
+    expect(answer.body.status, JSON.stringify(answer.body)).toBe("proposed");
+    expect(await edges()).toBe(before);
+  }, 120_000);
+
+  it("control: the same link naming an open session is written at once", async () => {
+    const before = await edges();
+    const answer = await sendBody(
+      "POST",
+      "/links",
+      sessionBlockedBy(OPEN, OPEN2),
+      OPEN
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    expect(answer.body.status).not.toBe("proposed");
+    expect(await edges()).toBe(before + 1);
+  }, 120_000);
+
+  it("a link naming somebody else's session is refused (403), nothing written", async () => {
+    const before = await edges();
+    const answer = await sendBody(
+      "POST",
+      "/links",
+      sessionBlockedBy(OPEN2, OPEN),
+      FORCED,
+      { userId: STRANGER, agentUserId: STRANGER_AGENT }
+    );
+    expect(answer.status).toBe(403);
+    expect(await edges()).toBe(before);
+  }, 60_000);
+
+  const capture = (sessionId: string, who = ME, title = "Visit note") =>
+    sendBody(
+      "POST",
+      "/capture/execute",
+      {
+        entities: [{ tempId: "n", profileSlug: "note", title }],
+      },
+      sessionId,
+      who
+    );
+  const notes = async (title: string) =>
+    (
+      await q(
+        `select id from entities where title = $1 and deleted_at is null`,
+        [title]
+      )
+    ).rows.length;
+
+  it("a room member's capture naming the room's session is held, not applied", async () => {
+    const answer = await capture(
+      FORCED,
+      { userId: MEMBER, agentUserId: MEMBER_AGENT },
+      "Member visit note"
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(500);
+    expect(await notes("Member visit note")).toBe(0);
+  }, 120_000);
+
+  it("control: the same capture naming an open session of the caller applies", async () => {
+    const answer = await capture(OPEN, ME, "Open visit note");
+    expect(answer.status, JSON.stringify(answer.body)).toBeLessThan(300);
+    expect(await notes("Open visit note")).toBe(1);
+  }, 120_000);
 });
 
 // A parallel sub-agent (the agent service's `dispatch_agent`, parallel mode)

@@ -125,14 +125,18 @@ describe("hub X-Session-Id reaches the governance gate", () => {
   /** Runs the middleware; `next` reports the named session it runs under. */
   async function namedSessionSeenByRoute(
     header: string | undefined,
-    userId: string | undefined
+    userId: string | undefined,
+    request: { method: string; path: string } = {
+      method: "POST",
+      path: "/api/hub/entities",
+    }
   ) {
     let seen: string | undefined | null = null;
     let routeRan = false;
     const set = vi.fn();
     const json = vi.fn((body: unknown, status: number) => ({ body, status }));
     const c = {
-      req: { header: () => header },
+      req: { header: () => header, ...request },
       get: () => userId,
       set,
       json,
@@ -168,6 +172,54 @@ describe("hub X-Session-Id reaches the governance gate", () => {
       status: 403,
       body: { code: "SESSION_NOT_YOURS" },
     });
+  });
+
+  // A header the caller cannot name (a deleted session, a room they left) is
+  // refused where it binds a WRITE, and only there: a read binds nothing and a
+  // call that starts a session names none, so a client holding a dead id can
+  // still read and still begin again.
+  it("a read with a dead session id in the header goes on, naming no session", async () => {
+    const { routeRan, seen, set, answer } = await namedSessionSeenByRoute(
+      OWNED,
+      "user-B",
+      { method: "GET", path: "/api/hub/entities" }
+    );
+    expect(routeRan).toBe(true);
+    expect(answer).toBeUndefined();
+    expect(seen).toBeUndefined();
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("starting a session with a dead id in the header goes on", async () => {
+    for (const path of [
+      "/api/hub/focus-sessions",
+      "/api/hub/focus-sessions/orchestrate",
+    ]) {
+      const { routeRan, seen, answer } = await namedSessionSeenByRoute(
+        OWNED,
+        "user-B",
+        { method: "POST", path }
+      );
+      expect(routeRan, path).toBe(true);
+      expect(answer, path).toBeUndefined();
+      expect(seen, path).toBeUndefined();
+    }
+  });
+
+  it("control: a write to another door, or a change to an existing session, is still refused", async () => {
+    for (const [method, path] of [
+      ["POST", "/api/hub/entities"],
+      ["PATCH", "/api/hub/focus-sessions/abc"],
+      ["POST", "/api/hub/focus-sessions/abc/complete"],
+    ] as const) {
+      const { routeRan, answer } = await namedSessionSeenByRoute(
+        OWNED,
+        "user-B",
+        { method, path }
+      );
+      expect(routeRan, path).toBe(false);
+      expect(answer, path).toMatchObject({ status: 403 });
+    }
   });
 
   it("🔒 a header naming a session that does not exist is refused", async () => {

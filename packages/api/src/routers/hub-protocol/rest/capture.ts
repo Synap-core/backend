@@ -1188,17 +1188,6 @@ export function registerCaptureRoutes(app: HubHono): void {
       const captureActorUserId = await resolveCaptureActorUserId(c, undefined, {
         always: true,
       });
-      const ctx = await createHubProtocolCallerContext(
-        userId,
-        scopes,
-        workspaceId,
-        null,
-        null,
-        captureActorUserId
-      );
-      const caller = captureRouter.createCaller(
-        ctx as Parameters<typeof captureRouter.createCaller>[0]
-      );
       // Event-mode scoping: forward the active focus session so captured
       // entities link to it via `session --produced--> entity`. The verified
       // X-Session-Id header is the session; a body handle (what
@@ -1210,7 +1199,20 @@ export function registerCaptureRoutes(app: HubHono): void {
         c.get("sessionId"),
         body.sessionId
       );
-
+      const ctx = await createHubProtocolCallerContext(
+        userId,
+        scopes,
+        workspaceId,
+        null,
+        // The verified session rides the context: `capture.execute` judges the
+        // session it is given again, and a room member's session (accepted
+        // here) must not be lost there.
+        sessionId ?? null,
+        captureActorUserId
+      );
+      const caller = captureRouter.createCaller(
+        ctx as Parameters<typeof captureRouter.createCaller>[0]
+      );
       const result = await caller.execute({
         entities: body.entities,
         relations: body.relations ?? [],

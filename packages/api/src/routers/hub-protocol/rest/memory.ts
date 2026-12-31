@@ -44,6 +44,43 @@ const DeleteMemoryResponseSchema = z
   .object({ success: z.boolean() })
   .openapi("DeleteMemoryResponse");
 
+/**
+ * An AI's memory write follows the rule of the session(s) its request belongs
+ * to (the strictest wins, `readStrictestSessionRule`). A remembered fact has no
+ * review step, so in a session that asks first it is refused, never saved
+ * unseen: the agent captures it as a note instead, which is filed for review.
+ * A trial run saves nothing. Every memory write door asks this first (a
+ * person's own writes are not held). (Principled default; founder may override.)
+ */
+async function sessionHoldsMemoryWrite(c: {
+  get: (key: string) => unknown;
+}): Promise<
+  | { status: 403; body: { error: string } }
+  | { status: 409; body: { error: string; code: string } }
+  | null
+> {
+  const aiCaller =
+    (c.get("agentUserId") as string | undefined) ??
+    getActingAgentUserId() ??
+    getDelegatedTurnAgent()?.agentUserId;
+  if (!aiCaller) return null;
+  const rule = await readStrictestSessionRule([]);
+  if (rule.trial) {
+    return { status: 403, body: { error: TRIAL_RUN_WRITE_REFUSED_REASON } };
+  }
+  if (rule.forceProposeWrites) {
+    return {
+      status: 409,
+      body: {
+        error:
+          "This session asks for approval before each change, and a remembered fact has no review step. Nothing was saved: capture it as a note instead (synap_capture), which files it for review.",
+        code: "SESSION_ASKS_FIRST",
+      },
+    };
+  }
+  return null;
+}
+
 export function registerMemoryRoutes(app: HubHono): void {
   // ── POST /memory ────────────────────────────────────────────────────────
   const createMemoryRoute = createRoute({
@@ -104,32 +141,8 @@ export function registerMemoryRoutes(app: HubHono): void {
         400
       );
     }
-    // An AI's fact follows the rule of the session(s) its request belongs to
-    // (the strictest wins, `readStrictestSessionRule`). A remembered fact has
-    // no review step, so in a session that asks first it is refused, never
-    // saved unseen: the agent captures it as a note instead, which is filed
-    // for review. A trial run saves nothing. (Principled default; founder may
-    // override.)
-    const aiCaller =
-      (c.get("agentUserId") as string | undefined) ??
-      getActingAgentUserId() ??
-      getDelegatedTurnAgent()?.agentUserId;
-    if (aiCaller) {
-      const rule = await readStrictestSessionRule([]);
-      if (rule.trial) {
-        return c.json({ error: TRIAL_RUN_WRITE_REFUSED_REASON }, 403);
-      }
-      if (rule.forceProposeWrites) {
-        return c.json(
-          {
-            error:
-              "This session asks for approval before each change, and a remembered fact has no review step. Nothing was saved: capture it as a note instead (synap_capture), which files it for review.",
-            code: "SESSION_ASKS_FIRST",
-          },
-          409
-        );
-      }
-    }
+    const held = await sessionHoldsMemoryWrite(c);
+    if (held) return c.json(held.body, held.status) as never;
     try {
       // Embedding is optional — if not provided, use a zero vector.
       const embedding = Array.isArray(body.embedding)
@@ -440,6 +453,8 @@ export function registerMemoryRoutes(app: HubHono): void {
     if (!userId) {
       return c.json({ error: "userId is required" }, 400);
     }
+    const held = await sessionHoldsMemoryWrite(c);
+    if (held) return c.json(held.body, held.status) as never;
     try {
       const created: (typeof knowledgeFacts.$inferSelect)[] = [];
 
@@ -548,6 +563,8 @@ export function registerMemoryRoutes(app: HubHono): void {
     if (!userId) {
       return c.json({ error: "userId is required" }, 400);
     }
+    const held = await sessionHoldsMemoryWrite(c);
+    if (held) return c.json(held.body, held.status) as never;
     try {
       const metadataJson = body.metadata ? JSON.stringify(body.metadata) : "";
       const tagsStr = body.tags ? body.tags.join(",") : "";
@@ -618,6 +635,8 @@ export function registerMemoryRoutes(app: HubHono): void {
     if (!userId) {
       return c.json({ error: "userId is required" }, 400);
     }
+    const held = await sessionHoldsMemoryWrite(c);
+    if (held) return c.json(held.body, held.status) as never;
     try {
       const created: (typeof knowledgeFacts.$inferSelect)[] = [];
 

@@ -288,3 +288,106 @@ describe("a body's session id is checked before it is used", () => {
     expect(rawUses(route(code))).toEqual([]);
   });
 });
+
+/** Calls that judge the session a request names (the three checks, and the artifact door's own). */
+const JUDGES = new Set([...CHECKS, "assertMayRecordOutput"]);
+/** The governed writes a route reaches: each must be handed the session its door judged. */
+const GATE_CALLS = new Set([
+  "checkPermissionOrPropose",
+  "governedDependencyLink",
+  "setProjectWorkspaceMembershipGoverned",
+]);
+
+/**
+ * Every governed write, in a route that judges a session, that is NOT handed one,
+ * as `line: callee`. A door that checks the body's session once and passes it to
+ * only some of its gates lets the others judge the write by the header alone (or
+ * by none): each call carries it, or the rule of the session it names is lost.
+ */
+function gatesWithoutSession(source: string): string[] {
+  const file = ts.createSourceFile(
+    "route.ts",
+    source,
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const out: string[] = [];
+  const calleeOf = (n: ts.CallExpression): string => {
+    const e = n.expression;
+    if (ts.isIdentifier(e)) return e.text;
+    if (ts.isPropertyAccessExpression(e)) return e.name.text;
+    return "";
+  };
+  const scan = (fn: ts.Node) => {
+    const calls: ts.CallExpression[] = [];
+    const collect = (n: ts.Node): void => {
+      if (ts.isCallExpression(n)) calls.push(n);
+      ts.forEachChild(n, collect);
+    };
+    collect(fn);
+    if (!calls.some((n) => JUDGES.has(calleeOf(n)))) return;
+    for (const n of calls) {
+      if (!GATE_CALLS.has(calleeOf(n))) continue;
+      if (n.arguments[0]?.getText(file).includes("sessionId")) continue;
+      const { line } = file.getLineAndCharacterOfPosition(n.getStart(file));
+      out.push(`${line + 1}: ${calleeOf(n)}`);
+    }
+  };
+  const routes = (n: ts.Node): void => {
+    if (
+      ts.isCallExpression(n) &&
+      n.arguments.some(
+        (a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a)
+      ) &&
+      /^(app|hub|router)\.\w+$/.test(n.expression.getText(file))
+    ) {
+      scan(n);
+      return;
+    }
+    ts.forEachChild(n, routes);
+  };
+  routes(file);
+  return out;
+}
+
+describe("a door that judges a session hands it to EVERY governed write", () => {
+  const files = readdirSync(REST).filter(
+    (f) => f.endsWith(".ts") && !f.includes(".test.")
+  );
+
+  it("in every Hub route", () => {
+    const wrong = files.flatMap((f) => {
+      const bad = gatesWithoutSession(readFileSync(join(REST, f), "utf8"));
+      return bad.length ? [`${f}:\n  ${bad.join("\n  ")}`] : [];
+    });
+    expect(wrong, wrong.join("\n")).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a gate reached without the session",
+      `const s = await requireOwnedSessionHandle(u, null, b.sessionId); await checkPermissionOrPropose({ userId });`,
+      1,
+    ],
+    [
+      "one of two gates without it",
+      `const s = await sessionOfWrite(c, b.sessionId); await governedDependencyLink({ sessionId: s }); await checkPermissionOrPropose({ userId });`,
+      1,
+    ],
+  ])("sees %s", (_how, code, n) => {
+    expect(gatesWithoutSession(route(code))).toHaveLength(n);
+  });
+
+  it.each([
+    [
+      "every gate handed it",
+      `const s = await sessionOfWrite(c, b.sessionId); await governedDependencyLink({ sessionId: s }); await checkPermissionOrPropose({ ...(s ? { sessionId: s } : {}), userId });`,
+    ],
+    [
+      "a route that judges no session",
+      `await checkPermissionOrPropose({ userId });`,
+    ],
+  ])("lets one pass that is %s", (_how, code) => {
+    expect(gatesWithoutSession(route(code))).toEqual([]);
+  });
+});
