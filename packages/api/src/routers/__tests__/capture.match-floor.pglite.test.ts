@@ -279,7 +279,8 @@ describe.each(DOORS)("%s", (door, open) => {
     const reply = JSON.stringify(await open(HIDDEN_PHONE, title));
     expect(reply).not.toContain(hidden);
     expect(reply).not.toContain("Held Elsewhere");
-    expect(await recordsNamed(title)).toHaveLength(1);
+    const all = (await q(`select user_id, title, properties from entities`)).rows;
+    expect(await recordsNamed(title), reply + JSON.stringify(all)).toHaveLength(1);
     expect(await stateOf(hidden)).toEqual(before);
   });
 
