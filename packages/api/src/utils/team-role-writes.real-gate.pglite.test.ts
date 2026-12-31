@@ -110,7 +110,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
+import {
+  UNCHOSEN_VIEWERS,
+  UNCHOSEN_VIEWER_CHOICES,
+  type UnchosenViewers,
+} from "@synap-core/types/grants";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import {
@@ -610,13 +614,13 @@ describe("a role narrows only along what it names", () => {
 
 /** Runs `check` under each answer the switch for unchosen viewers can give. */
 async function underEachAnswer(
-  check: (onlyViews: boolean) => Promise<void>
+  check: (until: UnchosenViewers) => Promise<void>
 ): Promise<void> {
   const now = UNCHOSEN_VIEWERS.until;
   try {
-    for (const until of ["as_before", "views"] as const) {
+    for (const until of UNCHOSEN_VIEWER_CHOICES) {
       UNCHOSEN_VIEWERS.until = until;
-      await check(until === "views");
+      await check(until);
     }
   } finally {
     UNCHOSEN_VIEWERS.until = now;
@@ -699,7 +703,7 @@ describe("where a write lands decides: a role on a project only limits further",
   });
 
   it("a Viewer's role chosen on a project limits a space editor there, and only there; one nobody chose follows the switch", () =>
-    underEachAnswer(async (onlyViews) => {
+    underEachAnswer(async (until) => {
       const never = { denied: true, reason: ROLE_NEVER_DOES };
       const granted = { granted: true };
       for (const action of ["create", "update"] as const) {
@@ -711,10 +715,17 @@ describe("where a write lands decides: a role on a project only limits further",
             ...(projectId ? { projectId } : {}),
           });
         expect(await at(QUIET_PROJECT), action).toEqual(never);
-        expect(await at(PROJECT), action).toEqual(onlyViews ? never : granted);
+        expect(await at(PROJECT), action).toMatchObject(
+          until === "views"
+            ? never
+            : until === "as_before"
+              ? granted
+              : // A Member there: the change is filed.
+                { granted: false, proposalId: expect.any(String) }
+        );
         expect(await at(), action).toEqual(granted);
       }
-      expect(await filed()).toBe(0);
+      expect(await filed()).toBe(until === "members" ? 2 : 0);
     }));
 
   it.each([

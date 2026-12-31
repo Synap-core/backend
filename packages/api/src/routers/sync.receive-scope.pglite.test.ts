@@ -387,6 +387,36 @@ describe("/receive-supplementary — a peer granted space A cannot write space B
     expect(body.processed).toBe(1);
   });
 
+  it("a role chosen here stays when the peer sends the seat again; one nobody chose follows the peer", async () => {
+    const [chosen, plain, row] = [randomUUID(), randomUUID(), randomUUID()];
+    for (const [id, pointer] of [
+      [chosen, row],
+      [plain, null],
+    ])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'viewer',$4)`,
+        [id, B, randomUUID(), pointer]
+      );
+    const send = [chosen, plain].map((id) => ({
+      id,
+      workspaceId: B,
+      userId: randomUUID(),
+      role: "editor",
+    }));
+    await supp("workspace_members", send, WHOLE_TOKEN);
+    const { rows } = await q(
+      `select id, role, team_role_id from workspace_members where id in ($1, $2)`,
+      [chosen, plain]
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { id: chosen, role: "viewer", team_role_id: row },
+        { id: plain, role: "editor", team_role_id: null },
+      ])
+    );
+  });
+
   it("an inherited object key is not a table", async () => {
     const res = await supp("constructor", [{ id: randomUUID() }]);
     expect(res.status).toBe(400);

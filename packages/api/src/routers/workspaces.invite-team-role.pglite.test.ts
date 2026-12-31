@@ -82,7 +82,10 @@ import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { router } from "../trpc.js";
 import { workspacesRouter } from "./workspaces.js";
 import { crudProcedures } from "./channels/crud.js";
-import { roleMayNotInteract } from "../utils/role-interaction.js";
+import {
+  assertRoleMayInteract,
+  roleMayNotInteract,
+} from "../utils/role-interaction.js";
 
 const OWNER = "olga-owner";
 const MIA = "mia-invited-member";
@@ -261,6 +264,28 @@ describe("an invite gives the team role the inviter picked (default Member)", ()
       message: roleMayNotInteract("message.post"),
     });
     expect(await messageCount()).toBe(before);
+    // Their seat at the pod holds it too, so a space opened to the pod later,
+    // where they have no seat, is read and no more.
+    const open = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings)
+       values ($1,'Open later',$2, jsonb_build_object('workspaceVisibility','pod_visible'))`,
+      [open, OWNER]
+    );
+    const says = (who: string) =>
+      assertRoleMayInteract(who, "comment.create", { workspaceId: open }).then(
+        () => "takes part",
+        () => "only views"
+      );
+    expect(await says(VIC)).toBe("only views");
+    expect(await says(MIA)).toBe("takes part");
+    // Removed, then invited back as a Member: they come back as invited.
+    await q(`update pod_members set removed_at = now() where user_id = $1`, [
+      VIC,
+    ]);
+    await q(`delete from workspace_members where user_id = $1`, [VIC]);
+    await inviteAndJoin(VIC, await rowId("member"));
+    expect(await says(VIC)).toBe("takes part");
   });
 
   it("an invite never gives the Owner row", async () => {

@@ -49,6 +49,7 @@ import {
   type GrantScope,
   HIDDEN_FIELDS,
   UNCHOSEN_VIEWERS,
+  unchosenViewerKey,
 } from "@synap-core/types/grants";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -143,18 +144,17 @@ export function isUnchosenViewer(seat: {
   return seat.role === "viewer" && !wasChosen(seat);
 }
 
-/** Such a seat, while it does what it did before (`UNCHOSEN_VIEWERS`). */
-const isAsBefore = (seat: SeatRow): boolean =>
+/** Such a seat, while the line says `as_before` (`UNCHOSEN_VIEWERS`). */
+export const isAsBefore = (seat: SeatRow): boolean =>
   isUnchosenViewer(seat) && UNCHOSEN_VIEWERS.until === "as_before";
 
 /**
  * The default row a seat holds when it points to no live role: the one of its
- * `role`, and Member for a space's viewer nobody chose, while it does what it
- * did before.
+ * `role`, and for a viewer nobody chose the one `UNCHOSEN_VIEWERS` names.
  */
 export function defaultKeyOfSeat(seat: SeatRow): TeamRoleSystemKey {
-  return seat.kind === "space" && isAsBefore(seat)
-    ? "member"
+  return seat.kind !== "pod" && isUnchosenViewer(seat)
+    ? unchosenViewerKey(seat.kind)
     : systemKeyOfSeatRole(seat.role, seat.kind);
 }
 
@@ -512,7 +512,7 @@ export async function roleAnswerOf(
   const near = await nearestSeats(database, personId, place);
   const roles = [];
   // A guest's seat is no role given, and a project's viewer nobody chose limits
-  // nothing while it does what it did before.
+  // nothing while the line says `as_before`.
   for (const seat of near)
     if (
       seat.kind !== "project" ||

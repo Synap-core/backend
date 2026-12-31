@@ -6,7 +6,7 @@
  *
  *  - Owner is never given here (an owner is made by the owner's own doors);
  *  - a space seat holds Admin, Editor or Viewer; a project seat Editor or
- *    Viewer (`seatRoleOfBase`); the pod seat holds Member only: a pod admin
+ *    Viewer (`seatRoleOfBase`); the pod seat holds Member or Viewer: a pod admin
  *    is made by the pod's owner, in People, never by a team role;
  *  - the first option is the default, "as their seat": the system row of
  *    the seat's own role.
@@ -15,6 +15,7 @@
 import {
   seatRoleOfBase,
   systemKeyOfSeatRole,
+  unchosenViewerKey,
   type MemberRole,
   type TeamRolePlaceKind,
 } from "@synap-core/types/grants";
@@ -48,12 +49,12 @@ export function pickerOptions<R extends PickerRole>(
   place: TeamRolePlaceKind,
   /** The seat's role as the pod names it, when it is read. */
   seatRole: string | null,
-  /** Was its role chosen? A space's viewer from before team roles is a Member. */
+  /** Was its role chosen? What a viewer nobody chose holds: `unchosenViewerKey`. */
   chosen = true
 ): PickerOption<R>[] {
   const seatKey =
-    place === "space" && seatRole === "viewer" && !chosen
-      ? "member"
+    place !== "pod" && seatRole === "viewer" && !chosen
+      ? unchosenViewerKey(place)
       : seatRole
         ? systemKeyOfSeatRole(seatRole, place)
         : null;
@@ -62,10 +63,10 @@ export function pickerOptions<R extends PickerRole>(
   const custom = fit
     .filter((r) => r.systemKey === null)
     .sort((a, b) => a.name.localeCompare(b.name));
-  // At the pod, Editor and Viewer are not seats: only Member is.
+  // At the pod a person is a Member, or a Viewer; Editor is no seat there.
   const seat = system.find((r) => r.systemKey === seatKey) ?? null;
   const rest = system.filter(
-    (r) => r !== seat && (place !== "pod" || r.systemKey === "member")
+    (r) => r !== seat && (place !== "pod" || r.systemKey !== "editor")
   );
   return [
     ...(seat ? [{ role: seat, asSeat: true }] : []),

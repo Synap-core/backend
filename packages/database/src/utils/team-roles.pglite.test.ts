@@ -480,7 +480,7 @@ describe("the write door keeps seats and roles together", () => {
     });
   });
 
-  it("a default row is given only where the seat reads as it: Editor or Viewer at the pod would be Member", async () => {
+  it("a default row is given only where a seat can hold it: at the pod, Member or Viewer, never Editor", async () => {
     const rowOf = async (key: string) =>
       (
         await db
@@ -493,13 +493,16 @@ describe("the write door keeps seats and roles together", () => {
       [BEN]
     );
     const atPod = { kind: "pod" as const, userId: BEN };
-    for (const key of ["editor", "viewer"])
-      await expect(
-        repo.assignToSeat(atPod, await rowOf(key))
-      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(await repo.assignToSeat(atPod, await rowOf("member"))).toEqual({
-      seatRole: "member",
-    });
+    await expect(
+      repo.assignToSeat(atPod, await rowOf("editor"))
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // The seat stays a member's and says which role it holds.
+    for (const key of ["viewer", "member"]) {
+      expect(await repo.assignToSeat(atPod, await rowOf(key))).toEqual({
+        seatRole: "member",
+      });
+      expect((await teamRoleOf(db, BEN, {}))?.role.systemKey).toBe(key);
+    }
     // A space seat reads Editor as Editor: allowed there.
     await seat("workspace_members", SPACE, BEN, "viewer");
     expect(

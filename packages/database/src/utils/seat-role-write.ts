@@ -24,11 +24,11 @@
  * other. Every INSERT of a seat takes its role from `newSpaceSeat` /
  * `newProjectSeat`; the same tripwire fails on one that does not.
  */
-import { sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { grantRoles } from "../schema/grant-roles.js";
 import { projectMembers } from "../schema/project-members.js";
-import { podMembers, workspaceMembers } from "../schema/workspaces.js";
+import { invites, podMembers, workspaceMembers } from "../schema/workspaces.js";
 
 type SeatPointer = string | null | SQL;
 
@@ -94,6 +94,32 @@ export function seatRoleWrite(
       chosenRow(table === projectMembers ? "project" : "space", role)
     ),
   };
+}
+
+/**
+ * Write the Member role on every viewer's seat, in a space or on a project,
+ * and every invite to a space or the pod, whose role nobody chose: what the
+ * line `UNCHOSEN_VIEWERS` asks for when it says `members`. Again: writes nothing.
+ */
+export async function writeMemberWhereNobodyChose(
+  database: any
+): Promise<void> {
+  const teamRoleId = rowOf("member");
+  for (const table of [workspaceMembers, projectMembers] as const)
+    await database
+      .update(table)
+      .set({ teamRoleId })
+      .where(and(eq(table.role, "viewer"), isNull(table.teamRoleId)));
+  await database
+    .update(invites)
+    .set({ teamRoleId })
+    .where(
+      and(
+        eq(invites.role, "viewer"),
+        isNull(invites.teamRoleId),
+        inArray(invites.type, ["workspace", "pod"])
+      )
+    );
 }
 
 /** The `.set()` of a pod seat's role (see the head). */

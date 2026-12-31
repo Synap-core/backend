@@ -69,7 +69,11 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
+import {
+  UNCHOSEN_VIEWERS,
+  UNCHOSEN_VIEWER_CHOICES,
+  type UnchosenViewers,
+} from "@synap-core/types/grants";
 import { router } from "../trpc.js";
 import { crudProcedures } from "../routers/channels/crud.js";
 import { postComment } from "../services/comments/comments.js";
@@ -410,13 +414,13 @@ describe("a role on a project that never comments", () => {
 
 /** Runs `check` under each answer the switch for unchosen viewers can give. */
 async function underEachAnswer(
-  check: (onlyViews: boolean) => Promise<void>
+  check: (until: UnchosenViewers) => Promise<void>
 ): Promise<void> {
   const now = UNCHOSEN_VIEWERS.until;
   try {
-    for (const until of ["as_before", "views"] as const) {
+    for (const until of UNCHOSEN_VIEWER_CHOICES) {
       UNCHOSEN_VIEWERS.until = until;
-      await check(until === "views");
+      await check(until);
     }
   } finally {
     UNCHOSEN_VIEWERS.until = now;
@@ -441,8 +445,8 @@ describe("a chosen Viewer only views; a viewer seat nobody chose the role of fol
   });
 
   it("an unchosen viewer seat, on a project or in the space, comments and posts as the switch says", () =>
-    underEachAnswer(async (onlyViews) => {
-      const expected = onlyViews ? "FORBIDDEN" : "OK";
+    underEachAnswer(async (until) => {
+      const expected = until === "views" ? "FORBIDDEN" : "OK";
       for (const [who, doc, projectId] of [
         [SEATED, PROJECT_DOC, PROJECT],
         [OLD_SEAT, SHARED_DOC, null],

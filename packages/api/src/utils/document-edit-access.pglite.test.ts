@@ -61,7 +61,11 @@ import {
   loadReadableDocument,
   resolveDocumentRoomAccess,
 } from "./document-edit-access.js";
-import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
+import {
+  UNCHOSEN_VIEWERS,
+  UNCHOSEN_VIEWER_CHOICES,
+  type UnchosenViewers,
+} from "@synap-core/types/grants";
 import { holdsProjectRole } from "./project-board.js";
 
 const OWNER = "owner-1";
@@ -417,13 +421,13 @@ describe("resolveDocumentRoomAccess = the Yjs room floor", () => {
 
 /** Runs `check` under each answer the switch for unchosen viewers can give. */
 async function underEachAnswer(
-  check: (onlyViews: boolean) => Promise<void>
+  check: (until: UnchosenViewers) => Promise<void>
 ): Promise<void> {
   const now = UNCHOSEN_VIEWERS.until;
   try {
-    for (const until of ["as_before", "views"] as const) {
+    for (const until of UNCHOSEN_VIEWER_CHOICES) {
       UNCHOSEN_VIEWERS.until = until;
-      await check(until === "views");
+      await check(until);
     }
   } finally {
     UNCHOSEN_VIEWERS.until = now;
@@ -580,7 +584,8 @@ describe("a project gives no more than the seat held in its space", () => {
   });
 
   it("a viewer seat nobody chose the role of: documents and board follow the switch", () =>
-    underEachAnswer(async (onlyViews) => {
+    underEachAnswer(async (until) => {
+      const onlyViews = until === "views";
       for (const doc of [DESK_DOC, LOOSE_DOC])
         expect(await codeOf(loadEditableDocument(OLD_SEAT, doc))).toBe(
           onlyViews ? "FORBIDDEN" : "OK"

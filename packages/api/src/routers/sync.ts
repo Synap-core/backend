@@ -559,10 +559,15 @@ const SUPPLEMENTARY_TABLES: Partial<
           role: values.role,
           teamRoleId: values.teamRoleId,
         };
-        await db.insert(workspaceMembers).values(values).onConflictDoUpdate({
-          target: workspaceMembers.id,
-          set: updateSet,
-        });
+        await db
+          .insert(workspaceMembers)
+          .values(values)
+          .onConflictDoUpdate({
+            target: workspaceMembers.id,
+            set: updateSet,
+            // A role chosen here stays: a sync never puts another in its place.
+            setWhere: isNull(workspaceMembers.teamRoleId),
+          });
         processed++;
       } catch (err) {
         logger.warn(

@@ -79,6 +79,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
 import { answerRoles } from "./roles-to-answer.js";
 import { syncRolesToAnswerNotices } from "./roles-to-answer-notice.js";
 
@@ -221,5 +222,40 @@ describe("the message to an owner", () => {
     await answerRoles({ personId: OWNER, role: "member" });
     await syncRolesToAnswerNotices();
     expect(await messages()).toEqual([]);
+  });
+
+  it("while everybody becomes a Member: the role is written on seats and invites, nothing is said, an open message closes", async () => {
+    await syncRolesToAnswerNotices();
+    const invite = randomUUID();
+    await q(
+      `insert into invites (id, type, email, role, token, invited_by, expires_at)
+       values ($1,'pod','new@x.test','viewer',$1::text,$2, now() + interval '1 day')`,
+      [invite, OWNER]
+    );
+    const was = UNCHOSEN_VIEWERS.until;
+    try {
+      UNCHOSEN_VIEWERS.until = "members";
+      await syncRolesToAnswerNotices();
+      expect((await messages()).map((m) => m.status)).toEqual([
+        "actioned",
+        "actioned",
+      ]);
+      await q(`delete from notifications`);
+      await q(`delete from pod_settings`);
+      await syncRolesToAnswerNotices();
+      expect(await messages()).toEqual([]);
+    } finally {
+      UNCHOSEN_VIEWERS.until = was;
+    }
+    expect(
+      await q(
+        `select r.system_key as key, count(*)::int as n from
+           (select team_role_id from workspace_members where user_id in ($1, $2)
+            union all select team_role_id from project_members where user_id in ($1, $2)
+            union all select team_role_id from invites where id = $3) s
+         left join grant_roles r on r.id = s.team_role_id group by 1`,
+        [ANA, BEN, invite]
+      )
+    ).toEqual([{ key: "member", n: 4 }]);
   });
 });

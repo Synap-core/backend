@@ -9,6 +9,7 @@
  * message, and must not be told again.
  */
 import { createLogger } from "@synap-core/core";
+import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
 import { createT, type Catalog } from "@synap-core/types/i18n";
 import {
   and,
@@ -19,6 +20,7 @@ import {
   notifications,
   NotificationStatus,
   podSettings,
+  writeMemberWhereNobodyChose,
 } from "@synap/database";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { podPublicOrigin } from "../../utils/deep-links.js";
@@ -47,9 +49,15 @@ const CATALOGS = { en, fr };
 /** People, by the pod's own link: it opens on whichever site serves the page. */
 const peopleLink = () => `${podPublicOrigin() ?? ""}/open/people`;
 
-/** Tell, bring up to date, or close. Never throws: a message stops no start. */
+/**
+ * Tell, bring up to date, or close. When nobody is to be asked
+ * (`UNCHOSEN_VIEWERS` says `members`), the role is written instead, and any
+ * message still open closes. Never throws: it stops no start.
+ */
 export async function syncRolesToAnswerNotices(): Promise<void> {
   try {
+    if (UNCHOSEN_VIEWERS.until === "members")
+      await writeMemberWhereNobodyChose(db);
     const owners = await ownersToAsk();
     const open = await openNotices();
     const settled = open.filter((o) => !owners.has(o.userId)).map((o) => o.id);
