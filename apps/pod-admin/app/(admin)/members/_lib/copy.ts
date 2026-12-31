@@ -15,6 +15,27 @@ export const en = {
   description:
     "The people who can sign in, what they can do, and the invitations still open.",
   add: "Add people",
+  "add.lead": "Invitation links work for 7 days.",
+  "add.lead.done": "Send these links to the person you invite.",
+  "add.email": "Email",
+  "add.email.placeholder": "colleague@example.com",
+  "add.role": "Role",
+  "add.scope": "Access",
+  "add.scope.pod": "The whole pod",
+  "add.scope.spaces": "Some spaces",
+  "add.pod.gives":
+    "They get into the spaces open to the pod: {spaces}. Closed spaces stay closed; invite them there one by one.",
+  "add.pod.givesNone":
+    "They join the pod, but get into no space yet: none is open to the pod. Invite them to each space one by one.",
+  "add.pod.failed": "Couldn’t read which spaces are open to the pod.",
+  "add.spaces": "Spaces",
+  "add.spaces.none": "No spaces found.",
+  "add.spaces.pick": "Pick at least one space.",
+  "add.failed": "Couldn’t send the invitation",
+  "add.cancel": "Cancel",
+  "add.done": "Done",
+  "add.send": "Send the invitation",
+  "add.sending": "Sending…",
   "add.mail.sent": "Email sent. The link is a backup.",
   "add.mail.no_mailer":
     "Email can’t be sent from here. Share this link directly.",
@@ -38,11 +59,13 @@ export const en = {
     "The email may still arrive, but nothing confirmed it. To be sure, send them this link yourself:",
   "owner.dialog.mail.not_sent":
     "No email went out ({reason}). Send them this link yourself:",
-  "owner.dialog.copy": "Copy the link",
+  "link.copy": "Copy",
+  "link.copied": "Copied",
   "owner.pending": "Invited to own this pod · {expiry}",
   "owner.pending.copy": "Copy a new link",
   "owner.pending.copied": "New link copied. The previous link no longer works.",
-  "owner.pending.copyFailed": "Couldn’t copy the new link. Try again.",
+  "owner.pending.show":
+    "Here is the new link. The previous link no longer works.",
   "owner.pending.revoke": "Cancel the change",
   "owner.pending.revoked": "The change of owner is cancelled.",
   "admin.make": "Make admin",
@@ -107,10 +130,8 @@ export const en = {
   "invites.pending": "pending",
   "invites.copy": "Copy a new link",
   "invites.copied": "New link copied",
-  "invites.copied.hint": "The previous link no longer works.",
-  "invites.copyFailed": "Couldn’t copy the new link",
-  "invites.copyFailed.hint":
-    "The previous link no longer works. Copy a new link again.",
+  "invites.copied.hint": "The link already sent still works.",
+  "invites.show": "Here is the new link. The link already sent still works.",
   "invites.linkFailed": "Couldn’t make a new link",
   "invites.revoke": "Revoke",
   "invites.revoked": "Invite revoked",
@@ -138,6 +159,28 @@ export const fr: Catalog<typeof en> = {
   description:
     "Les personnes qui peuvent se connecter, ce qu’elles peuvent faire, et les invitations en cours.",
   add: "Ajouter des personnes",
+  "add.lead": "Les liens d’invitation sont valables 7 jours.",
+  "add.lead.done": "Envoyez ces liens à la personne invitée.",
+  "add.email": "E-mail",
+  "add.email.placeholder": "collegue@example.com",
+  "add.role": "Rôle",
+  "add.scope": "Accès",
+  "add.scope.pod": "Tout le pod",
+  "add.scope.spaces": "Certains espaces",
+  "add.pod.gives":
+    "Cette personne entre dans les espaces ouverts à tout le pod : {spaces}. Les espaces fermés le restent ; invitez-la dans chacun d’eux.",
+  "add.pod.givesNone":
+    "Cette personne rejoint le pod, mais n’entre encore dans aucun espace : aucun n’est ouvert à tout le pod. Invitez-la dans chaque espace.",
+  "add.pod.failed":
+    "Impossible de lire quels espaces sont ouverts à tout le pod.",
+  "add.spaces": "Espaces",
+  "add.spaces.none": "Aucun espace trouvé.",
+  "add.spaces.pick": "Choisissez au moins un espace.",
+  "add.failed": "Impossible d’envoyer l’invitation",
+  "add.cancel": "Annuler",
+  "add.done": "Terminé",
+  "add.send": "Envoyer l’invitation",
+  "add.sending": "Envoi…",
   "add.mail.sent": "E-mail envoyé. Le lien sert de secours.",
   "add.mail.no_mailer":
     "L’envoi d’e-mails n’est pas possible ici. Partagez ce lien directement.",
@@ -163,13 +206,14 @@ export const fr: Catalog<typeof en> = {
     "L’e-mail peut encore arriver, mais rien ne le confirme. Pour être sûr, envoyez-lui ce lien vous-même :",
   "owner.dialog.mail.not_sent":
     "Aucun e-mail n’est parti ({reason}). Envoyez-lui ce lien vous-même :",
-  "owner.dialog.copy": "Copier le lien",
+  "link.copy": "Copier",
+  "link.copied": "Copié",
   "owner.pending": "Invité à devenir propriétaire du pod · {expiry}",
   "owner.pending.copy": "Copier un nouveau lien",
   "owner.pending.copied":
     "Nouveau lien copié. L’ancien lien ne fonctionne plus.",
-  "owner.pending.copyFailed":
-    "Impossible de copier le nouveau lien. Réessayez.",
+  "owner.pending.show":
+    "Voici le nouveau lien. L’ancien lien ne fonctionne plus.",
   "owner.pending.revoke": "Annuler le changement",
   "owner.pending.revoked": "Le changement de propriétaire est annulé.",
   "admin.make": "Nommer administrateur",
@@ -234,10 +278,8 @@ export const fr: Catalog<typeof en> = {
   "invites.pending": "en attente",
   "invites.copy": "Copier un nouveau lien",
   "invites.copied": "Nouveau lien copié",
-  "invites.copied.hint": "L’ancien lien ne fonctionne plus.",
-  "invites.copyFailed": "Impossible de copier le nouveau lien",
-  "invites.copyFailed.hint":
-    "L’ancien lien ne fonctionne plus. Copiez à nouveau un lien.",
+  "invites.copied.hint": "Le lien déjà envoyé marche toujours.",
+  "invites.show": "Voici le nouveau lien. Le lien déjà envoyé marche toujours.",
   "invites.linkFailed": "Impossible de créer un nouveau lien",
   "invites.revoke": "Révoquer",
   "invites.revoked": "Invitation révoquée",

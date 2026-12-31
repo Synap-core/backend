@@ -44,6 +44,9 @@ import {
   eq,
   and,
   isNotNull,
+  isNull,
+  ne,
+  drizzleSql,
   invites,
   podMembers,
   workspaceMembers,
@@ -265,6 +268,7 @@ export async function acceptInviteFor(
   await db.delete(invites).where(eq(invites.id, invite.id));
   // A project invite is pod-local: the CP holds no record of it.
   if (invite.type === "project") return accepted;
+  await endSameInvites(invite, user.id);
   if (invite.type === "pod" && accepted.type === "pod") {
     // The CP records the person's Synap Cloud access itself when it is certain
     // who they are (never on this pod's word alone). A failed read or notice
@@ -304,6 +308,37 @@ export async function acceptInviteFor(
   // taken their AI's access away, and one more space never gives it back.
   if (invite.type !== "workspace") await giveSynapAiDefaultReach(user.id);
   return accepted;
+}
+
+/**
+ * The same person invited twice to the same place (each invite makes its own
+ * row): once they are in, the others offer nothing, so they go too and stop
+ * being listed as pending. Never an invite to OWN the pod, which offers more.
+ */
+async function endSameInvites(
+  invite: InviteRow,
+  userId: string
+): Promise<void> {
+  const ended = await db
+    .delete(invites)
+    .where(
+      and(
+        eq(invites.type, invite.type),
+        invite.workspaceId
+          ? eq(invites.workspaceId, invite.workspaceId)
+          : isNull(invites.workspaceId),
+        eq(drizzleSql`lower(${invites.email})`, invite.email.toLowerCase()),
+        ne(invites.role, "owner")
+      )
+    )
+    .returning({ token: invites.token });
+  for (const { token } of ended) {
+    void notifyCpInviteLifecycle({
+      inviteToken: token,
+      event: "revoked",
+      actorUserId: userId,
+    });
+  }
 }
 
 /** Best-effort: unknown keeps the "Link Synap Cloud" step on the Done screen. */

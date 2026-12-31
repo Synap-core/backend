@@ -26,20 +26,15 @@ import { Crown, Mail } from "lucide-react";
 import { useState } from "react";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
-import { CopyButton } from "../../../_lib/copy-button";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { ResourceRow } from "../../components/resource-row";
 import { en, fr } from "./copy";
 import type { InviteMailIssue } from "../../../_lib/object/share/page-people-model";
 import { inviteExpiry } from "./helpers";
+import { InviteLink, inviteUrl, NewInviteLink } from "./invite-link";
 import { personError } from "../../../_lib/person-error";
 
 const CATALOGS = { en, fr };
-
-function inviteUrl(token: string): string {
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
-  return `${origin}/invite/${token}`;
-}
 
 export function ChangeOwnerModal({
   isOpen,
@@ -116,15 +111,7 @@ export function ChangeOwnerModal({
                       })
                     : t(`owner.dialog.mail.${result.emailIssue}`)}
                 </p>
-                <div className="flex items-center gap-2 rounded-md bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10">
-                  <span className="flex-1 truncate font-mono type-label text-foreground/65">
-                    {inviteUrl(result.token)}
-                  </span>
-                  <CopyButton
-                    text={inviteUrl(result.token)}
-                    label={t("owner.dialog.copy")}
-                  />
-                </div>
+                <InviteLink url={inviteUrl(result.token)} />
               </div>
             )
           ) : (
@@ -202,13 +189,17 @@ export function PendingOwnerChange({
       color: "danger",
     });
   };
+  /** A new link the clipboard refused (iOS copies only inside a tap). */
+  const [shown, setShown] = useState<string | null>(null);
   const regenerate = trpc.workspaces.regenerateInvite.useMutation({
     onSuccess: async ({ token }) => {
+      const url = inviteUrl(token);
       try {
-        await navigator.clipboard.writeText(inviteUrl(token));
+        await navigator.clipboard.writeText(url);
+        setShown(null);
         addToast({ title: t("owner.pending.copied"), color: "default" });
       } catch {
-        addToast({ title: t("owner.pending.copyFailed"), color: "danger" });
+        setShown(url);
       }
       void utils.workspaces.ownerChange.invalidate();
     },
@@ -223,36 +214,41 @@ export function PendingOwnerChange({
   });
 
   return (
-    <ResourceRow
-      Icon={Crown}
-      primary={pending.email}
-      secondary={t("owner.pending", {
-        expiry: inviteExpiry(pending.expiresAt),
-      })}
-      wrap
-      actions={
-        <div className="flex items-center gap-1">
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            isLoading={regenerate.isPending}
-            onPress={() => regenerate.mutate({ id: pending.id })}
-          >
-            {t("owner.pending.copy")}
-          </Button>
-          <Button
-            size="sm"
-            variant="flat"
-            radius="md"
-            color="danger"
-            isLoading={revoke.isPending}
-            onPress={() => revoke.mutate({ id: pending.id })}
-          >
-            {t("owner.pending.revoke")}
-          </Button>
-        </div>
-      }
-    />
+    <div>
+      <ResourceRow
+        Icon={Crown}
+        primary={pending.email}
+        secondary={t("owner.pending", {
+          expiry: inviteExpiry(pending.expiresAt),
+        })}
+        wrap
+        actions={
+          <div className="flex items-center gap-1">
+            <Button
+              size="sm"
+              variant="flat"
+              radius="md"
+              isLoading={regenerate.isPending}
+              onPress={() => regenerate.mutate({ id: pending.id })}
+            >
+              {t("owner.pending.copy")}
+            </Button>
+            <Button
+              size="sm"
+              variant="flat"
+              radius="md"
+              color="danger"
+              isLoading={revoke.isPending}
+              onPress={() => revoke.mutate({ id: pending.id })}
+            >
+              {t("owner.pending.revoke")}
+            </Button>
+          </div>
+        }
+      />
+      {shown ? (
+        <NewInviteLink url={shown} note={t("owner.pending.show")} />
+      ) : null}
+    </div>
   );
 }

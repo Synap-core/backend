@@ -1,7 +1,9 @@
 /**
  * Invite link tokens are hashed at rest (decision B2, migration 0353): the pod
  * finds an invite by the SHA-256 of its token, a list never carries a link,
- * and "Copy a new link" (`regenerateInvite`) kills the old one.
+ * and "Copy a new link" (`regenerateInvite`) keeps the links already sent for
+ * a pod or space invite (0612: their digests, at most `MAX_EARLIER_LINKS`)
+ * until it is accepted or withdrawn. An invite to OWN the pod keeps one link.
  *
  * Driven through the REAL procedures (`createInvite`, `previewInvite`,
  * `acceptInvite`, `listInvites`, `listAllInvites`, `regenerateInvite`) → REAL
@@ -84,7 +86,10 @@ import {
   syncGeneration,
 } from "@synap/database/schema";
 import { workspacesRouter } from "./workspaces.js";
-import { inviteTokenDigest } from "./workspaces/invite-token.js";
+import {
+  inviteTokenDigest,
+  MAX_EARLIER_LINKS,
+} from "./workspaces/invite-token.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -314,26 +319,127 @@ describe("a list never carries a link", () => {
       for (const row of list as Array<Record<string, unknown>>) {
         expect(row).not.toHaveProperty("token");
         expect(row).not.toHaveProperty("tokenDigest");
+        expect(row).not.toHaveProperty("earlierTokenDigests");
       }
     }
   });
 });
 
 describe('"Copy a new link" (regenerateInvite)', () => {
-  it("answers a new link once; the old link stops opening, the new one opens", async () => {
+  const opens = async (token: string) =>
+    (await as(MALLORY).previewInvite({ token })) !== null;
+  const renew = async (id: string) =>
+    (await as(OWNER).regenerateInvite({ id })).token;
+
+  it("answers a new link once; the link already sent still opens", async () => {
     const created = await invite("heidi@example.com");
     const renewed = await as(OWNER).regenerateInvite({ id: created.id });
     expect(renewed.id).toBe(created.id);
     expect(renewed.token).not.toBe(created.token);
-    expect(
-      await as(MALLORY).previewInvite({ token: created.token })
-    ).toBeNull();
-    expect(
-      await as(MALLORY).previewInvite({ token: renewed.token })
-    ).toMatchObject({ email: "heidi@example.com" });
-    expect((await digestOf(created.id)).token_digest).toBe(
-      inviteTokenDigest(renewed.token)
+    for (const token of [created.token, renewed.token])
+      expect(await as(MALLORY).previewInvite({ token })).toMatchObject({
+        expired: false,
+        email: "heidi@example.com",
+      });
+    const row = await digestOf(created.id);
+    expect(row.token_digest).toBe(inviteTokenDigest(renewed.token));
+    // The new token is written nowhere in plain text.
+    expect(row.token).toBe(created.token);
+  });
+
+  it("a stranger's token opens nothing, and neither does a digest", async () => {
+    const created = await invite("judy@example.com");
+    await renew(created.id);
+    expect(await opens("f".repeat(64))).toBe(false);
+    expect(await opens(inviteTokenDigest(created.token))).toBe(false);
+  });
+
+  it("every link dies when the invite is withdrawn", async () => {
+    const created = await invite("kim@example.com");
+    const second = await renew(created.id);
+    await as(OWNER).revokeInvite({ id: created.id });
+    expect(await opens(created.token)).toBe(false);
+    expect(await opens(second)).toBe(false);
+  });
+
+  it("the first link still accepts, for the invited email only; then every link is dead", async () => {
+    const created = await invite("bob@example.com");
+    const second = await renew(created.id);
+    await expect(
+      as(MALLORY).acceptInvite({ token: created.token })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await as(BOB).acceptInvite({ token: created.token })).toMatchObject({
+      status: "accepted",
+      workspaceId: WS,
+    });
+    expect(await opens(created.token)).toBe(false);
+    expect(await opens(second)).toBe(false);
+  });
+
+  it("every link expires with the invite", async () => {
+    const created = await invite("leo@example.com");
+    const second = await renew(created.id);
+    await h.client!.query(
+      `update invites set expires_at = now() - interval '1 minute' where id = $1`,
+      [created.id]
     );
+    for (const token of [created.token, second])
+      expect(await as(MALLORY).previewInvite({ token })).toEqual({
+        expired: true,
+      });
+  });
+
+  it("the cap holds: the emailed link and the latest ones open, the ones between do not", async () => {
+    const created = await invite("mia@example.com");
+    const made: string[] = [];
+    for (let i = 0; i < MAX_EARLIER_LINKS + 2; i++)
+      made.push(await renew(created.id));
+    const { rows } = await h.client!.query<{ earlier: string[] }>(
+      `select earlier_token_digests as earlier from invites where id = $1`,
+      [created.id]
+    );
+    expect(rows[0]!.earlier).toHaveLength(MAX_EARLIER_LINKS);
+    expect(await opens(created.token)).toBe(true);
+    const open = await Promise.all(made.map(opens));
+    // The newest, and the MAX_EARLIER_LINKS - 1 before it.
+    expect(open).toEqual(
+      made.map((_, i) => i >= made.length - MAX_EARLIER_LINKS)
+    );
+  });
+
+  it("an invite to OWN the pod keeps one link: the new one ends the old one", async () => {
+    const podAdminWs = randomUUID();
+    const id = randomUUID();
+    const old = "d".repeat(64);
+    await h.client!.query(
+      `insert into workspaces (id, name, owner_id, system_slug, settings, created_at, updated_at)
+       values ($1, 'Pod admin', $2, 'pod-admin', '{}'::jsonb, now(), now())`,
+      [podAdminWs, OWNER]
+    );
+    await h.client!.query(
+      `insert into workspace_members (id, workspace_id, user_id, role)
+       values ($1, $2, $3, 'owner')`,
+      [randomUUID(), podAdminWs, OWNER]
+    );
+    await h.client!.query(
+      `insert into invites (id, type, email, role, token, token_digest, invited_by, expires_at, created_at)
+       values ($1, 'pod', 'nina@example.com', 'owner', $2, $3, $4, now() + interval '1 day', now())`,
+      [id, old, inviteTokenDigest(old), OWNER]
+    );
+    try {
+      const renewed = await renew(id);
+      expect(await opens(old)).toBe(false);
+      expect(await opens(renewed)).toBe(true);
+    } finally {
+      await h.client!.query(`delete from invites where id = $1`, [id]);
+      await h.client!.query(
+        `delete from workspace_members where workspace_id = $1`,
+        [podAdminWs]
+      );
+      await h.client!.query(`delete from workspaces where id = $1`, [
+        podAdminWs,
+      ]);
+    }
   });
 
   it("someone who may not manage the invite is FORBIDDEN, and the link is unchanged", async () => {
@@ -344,5 +450,20 @@ describe('"Copy a new link" (regenerateInvite)', () => {
     expect(await as(BOB).previewInvite({ token: created.token })).toMatchObject(
       { email: "ivan@example.com" }
     );
+  });
+});
+
+describe("the same person invited twice to the same space", () => {
+  it("accepting one ends the other, and nobody else's", async () => {
+    const first = await invite("bob@example.com");
+    const again = await invite("Bob@example.com");
+    const other = await invite("olga@example.com");
+    await as(BOB).acceptInvite({ token: first.token });
+    const pending = (
+      await as(OWNER).listInvites({ type: "workspace", workspaceId: WS })
+    ).map((i) => i.id);
+    expect(pending).not.toContain(first.id);
+    expect(pending).not.toContain(again.id);
+    expect(pending).toContain(other.id);
   });
 });
