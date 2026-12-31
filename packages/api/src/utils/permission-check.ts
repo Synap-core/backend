@@ -2739,7 +2739,7 @@ async function evaluatePermission(
               ? data.id
               : null
             : await resolveAgentProposalSessionOnce(
-                receiptSessionInput({
+                await receiptSessionInput({
                   userId,
                   agentUserId,
                   workspaceId,
@@ -4511,18 +4511,20 @@ export async function createPendingProposal(
  * Per-proposal correlation UUIDs would force one session per row, so
  * correlation is never treated as stable here.
  */
-function receiptSessionInput(input: {
+async function receiptSessionInput(input: {
   userId: string;
   agentUserId: string;
   workspaceId?: string | null;
   projectId?: string | null;
   channelId?: string | null;
   goal: string;
-}): ResolveOrCreateAgentProposalSessionInput {
+}): Promise<ResolveOrCreateAgentProposalSessionInput> {
   return {
     ...input,
     title: buildDerivedSessionTitle({ kind: "receipt", doing: input.goal }),
     stableCorrelation: false,
+    // A receipt opened inside a request that asks first asks first too.
+    asksFirst: (await readStrictestSessionRule([])).forceProposeWrites,
   };
 }
 
@@ -4542,7 +4544,7 @@ export async function resolveAgentRunReceipt(input: {
   goal: string;
 }): Promise<string | null> {
   return resolveAgentProposalSessionOnce(
-    receiptSessionInput({
+    await receiptSessionInput({
       ...input,
       projectId:
         input.projectId ?? (await getAgentFocusProjectId(input.agentUserId)),
@@ -4632,7 +4634,7 @@ async function createPendingProposalRow(
   ) {
     try {
       sessionId = await resolveOrCreateAgentProposalSession(
-        receiptSessionInput({
+        await receiptSessionInput({
           userId: input.userId,
           agentUserId: input.agentUserId,
           workspaceId: input.workspaceId,

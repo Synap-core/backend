@@ -73,6 +73,11 @@ export interface ResolveOrCreateAgentProposalSessionInput {
   correlationId?: string | null;
   /** When true, treat correlationId as stable and prefer it for reuse. */
   stableCorrelation?: boolean;
+  /**
+   * The write's request belongs to a session that asks first: the receipt
+   * (opened or reused) asks first too. Tighten only, never loosen.
+   */
+  asksFirst?: boolean;
 }
 
 /**
@@ -224,6 +229,25 @@ async function receiptWorkspaceId(
 }
 
 export async function resolveOrCreateAgentProposalSession(
+  input: ResolveOrCreateAgentProposalSessionInput
+): Promise<string | null> {
+  const id = await resolveOrCreateReceipt(input);
+  if (id && input.asksFirst) {
+    try {
+      await db
+        .update(focusSessions)
+        .set({
+          metadata: sql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object('governance', COALESCE(${focusSessions.metadata} -> 'governance', '{}'::jsonb) || '{"forceProposeWrites": true}'::jsonb)`,
+        })
+        .where(eq(focusSessions.id, id));
+    } catch {
+      // Best-effort like the mint: the write itself still proposes.
+    }
+  }
+  return id;
+}
+
+async function resolveOrCreateReceipt(
   input: ResolveOrCreateAgentProposalSessionInput
 ): Promise<string | null> {
   const goal = normalizeGoal(input.goal);
