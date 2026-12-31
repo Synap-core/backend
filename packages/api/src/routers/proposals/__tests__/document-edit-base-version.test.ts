@@ -250,7 +250,7 @@ beforeEach(async () => {
   );
   await q(
     `insert into proposals (id, created_by, target_type, target_id, proposal_type, status, data)
-     values ($1, 'human-approver', 'document', $2, 'ai_edit', 'pending', '{}'::jsonb)`,
+     values ($1, 'human-approver', 'document', $2, 'ai_edit', 'pending', '{"actsWithAccountOf":null}'::jsonb)`,
     [PROPOSAL, DOC]
   );
 });

@@ -128,7 +128,7 @@ async function pendingProposal(): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, created_at, updated_at)
-     values ($1, 'entity', $2, 'create', '{}'::jsonb, 'pending', $3, now(), now())`,
+     values ($1, 'entity', $2, 'create', '{"actsWithAccountOf":null}'::jsonb, 'pending', $3, now(), now())`,
     [id, randomUUID(), USER]
   );
   await q(

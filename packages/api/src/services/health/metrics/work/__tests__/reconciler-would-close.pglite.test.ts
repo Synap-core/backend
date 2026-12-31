@@ -36,7 +36,7 @@ const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 const proposal = async (status: string) => {
   const id = randomUUID();
   await q(
-    `insert into proposals (id, target_type, target_id, proposal_type, data, status) values ($1, 'entity', 't', 'update', '{}'::jsonb, $2)`,
+    `insert into proposals (id, target_type, target_id, proposal_type, data, status) values ($1, 'entity', 't', 'update', '{"actsWithAccountOf":null}'::jsonb, $2)`,
     [id, status]
   );
   return id;

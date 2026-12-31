@@ -116,7 +116,12 @@ async function execute(
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
      values ($1, 'pending', $2, 'focus_session', $3, $4::jsonb, now(), now())`,
-    [proposalId, key.split("/")[1], targetId, JSON.stringify({ data })]
+    [
+      proposalId,
+      key.split("/")[1],
+      targetId,
+      JSON.stringify({ actsWithAccountOf: null, data }),
+    ]
   );
   const result = await proposalExecRegistry.resolveExact(key)!.execute({
     proposal: {

@@ -216,7 +216,11 @@ function governAsTheClassRow(): void {
         [
           id,
           (args.data as { id: string }).id,
-          JSON.stringify({ ...(args.data as object), _autoApprove: {} }),
+          JSON.stringify({
+            actsWithAccountOf: null,
+            ...(args.data as object),
+            _autoApprove: {},
+          }),
           USER,
           AGENT,
         ]
@@ -444,7 +448,13 @@ describe("filing a root files its open sub-sessions (S5, Q7)", () => {
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data, subject_user_id, agent_user_id)
        values ($1, 'pending', 'focus_session', $2, 'update', $3::jsonb, $4, $5)`,
-      [proposalId, t.root, JSON.stringify({ data }), USER, AGENT]
+      [
+        proposalId,
+        t.root,
+        JSON.stringify({ actsWithAccountOf: null, data }),
+        USER,
+        AGENT,
+      ]
     );
     const executor = proposalExecRegistry.resolveExact("focus_session/update")!;
     await executor.execute({

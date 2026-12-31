@@ -1356,7 +1356,7 @@ describe("the relay door", () => {
   }) =>
     q(
       `insert into proposals (id, target_type, target_id, proposal_type, status, session_id, governance_reason, data, created_at, updated_at)
-       values ($1, 'entity', $2, $3, 'pending', $4, $5, '{}'::jsonb, now(), now())`,
+       values ($1, 'entity', $2, $3, 'pending', $4, $5, '{"actsWithAccountOf":null}'::jsonb, now(), now())`,
       [
         randomUUID(),
         p.targetId,

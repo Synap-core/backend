@@ -678,7 +678,11 @@ describe("release: the session is work again, and keeps what it learned", () => 
                $2::jsonb, now(), now())`,
       [
         sessionId,
-        JSON.stringify({ changeType: "stage_gate", stageKey: "build" }),
+        JSON.stringify({
+          actsWithAccountOf: null,
+          changeType: "stage_gate",
+          stageKey: "build",
+        }),
       ]
     );
 
@@ -740,7 +744,11 @@ describe("the PROPOSED path is not a silent no-op", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
        values ($1, 'pending', 'update', 'focus_session', $2, $3::jsonb, now(), now())`,
-      [proposalId, sessionId, JSON.stringify({ data: gate })]
+      [
+        proposalId,
+        sessionId,
+        JSON.stringify({ actsWithAccountOf: null, data: gate }),
+      ]
     );
     permSpy.mockImplementation(async () => ({}));
     const executor = proposalExecRegistry.resolveExact("focus_session/update")!;
@@ -1051,7 +1059,11 @@ describe("params on the follow path (E3, decision a93a7086 Q4)", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
        values ($1, 'pending', 'update', 'focus_session', $2, $3::jsonb, now(), now())`,
-      [proposalId, sessionId, JSON.stringify({ data: gate })]
+      [
+        proposalId,
+        sessionId,
+        JSON.stringify({ actsWithAccountOf: null, data: gate }),
+      ]
     );
     const executor = proposalExecRegistry.resolveExact("focus_session/update")!;
     await executor.execute({

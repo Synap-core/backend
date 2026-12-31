@@ -175,7 +175,15 @@ async function pack(
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, agent_user_id, data)
      values ($1, 'approved', 'held_writes', 'agent', $2, $2, $3::jsonb)`,
-    [id, AGENT, JSON.stringify({ deferredWrites: writes, ...extra })]
+    [
+      id,
+      AGENT,
+      JSON.stringify({
+        actsWithAccountOf: null,
+        deferredWrites: writes,
+        ...extra,
+      }),
+    ]
   );
   return id;
 }

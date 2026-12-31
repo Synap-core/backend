@@ -61,7 +61,7 @@ vi.mock("../utils/event-backed-proposal.js", () => ({
   createEventBackedProposal: async (input: Record<string, unknown>) => {
     const { rows } = await h.client!.query<{ id: string; status: string }>(
       `insert into proposals (target_type, target_id, proposal_type, data, status, subject_user_id, agent_user_id, created_by, session_id)
-       values ($1, $2, $3, $4, 'pending', $5, $6, $7, $8) returning id, status`,
+       values ($1, $2, $3, ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), 'pending', $5, $6, $7, $8) returning id, status`,
       [
         input.targetType,
         input.targetId,
@@ -528,7 +528,7 @@ describe("what still waits for the person", () => {
     h.meanwhile = () =>
       q(
         `insert into proposals (target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id)
-         values ('focus_session', $1, 'dev.plan_approval', '{}', 'pending', $2, $2, $3)`,
+         values ('focus_session', $1, 'dev.plan_approval', '{"actsWithAccountOf":null}', 'pending', $2, $2, $3)`,
         [SESSION, ALICE, SESSION]
       );
     await expectWaits(await file(), /Another approval/);

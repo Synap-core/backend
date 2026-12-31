@@ -271,7 +271,7 @@ describe("createFocusSession — born waiting on a decision or a goal", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
        values ($1, 'pending', 'create', 'focus_session', $2, $3::jsonb, now(), now())`,
-      [proposalId, targetId, JSON.stringify({ data })]
+      [proposalId, targetId, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     h.permCalls.length = 0;
     const result = await proposalExecRegistry

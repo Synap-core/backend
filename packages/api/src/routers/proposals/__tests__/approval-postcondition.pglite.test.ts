@@ -88,7 +88,7 @@ async function file(status: string): Promise<string> {
       status,
       PROBE_TYPE,
       randomUUID(),
-      JSON.stringify({ ownerUserId: REVIEWER }),
+      JSON.stringify({ actsWithAccountOf: null, ownerUserId: REVIEWER }),
     ]
   );
   return id;

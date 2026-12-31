@@ -148,6 +148,7 @@ async function insertProposal(row: {
       row.projectId ?? null,
       row.createdAt,
       JSON.stringify({
+        actsWithAccountOf: null,
         verbId: `verb-${row.id.slice(0, 4)}`,
         runResult: { ok: 1 },
       }),
@@ -415,6 +416,7 @@ describe("RunScope.sessionId — the capability-run session lens", () => {
         SESSION_A,
         new Date(BASE_MS + 9 * MINUTE_MS).toISOString(),
         JSON.stringify({
+          actsWithAccountOf: null,
           verbId: "chart_csv",
           runResult: { status: "queued", boxRunId: BOX, message: "Queued" },
         }),
@@ -479,6 +481,7 @@ describe("RunScope.sessionId — the capability-run session lens", () => {
         SESSION_A,
         at,
         JSON.stringify({
+          actsWithAccountOf: null,
           verbId: "computer.run_recipe",
           runResult: { status: "queued", hostJobId: HOST, message: "Queued" },
         }),

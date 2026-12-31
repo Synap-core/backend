@@ -177,7 +177,11 @@ const request = (
       targetId,
       opts.status ?? "pending",
       opts.sessionId ?? null,
-      JSON.stringify({ sourceId: opts.asker ?? U, data: opts.data ?? {} }),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        sourceId: opts.asker ?? U,
+        data: opts.data ?? {},
+      }),
       opts.asker ?? U,
     ]
   );

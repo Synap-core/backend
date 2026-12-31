@@ -213,6 +213,7 @@ async function pendingKindChange(
       id,
       entityId,
       JSON.stringify({
+        actsWithAccountOf: null,
         changeType: "update",
         targetType: "entity",
         data: { id: entityId, ...extra },

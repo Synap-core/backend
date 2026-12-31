@@ -559,8 +559,8 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
 
     const wrote = await seedRun({ origin: "automation" });
     await q(
-      `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_by, agent_user_id, created_at)
-       values ($1, $2, 'auto_approved', 'entity.create', 'entity', $3, $4, $4, now())`,
+      `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_by, agent_user_id, created_at, data)
+       values ($1, $2, 'auto_approved', 'entity.create', 'entity', $3, $4, $4, now(), '{"actsWithAccountOf":null}'::jsonb)`,
       [randomUUID(), wrote.sessionId, randomUUID(), IS_AGENT]
     );
     expect(
@@ -590,8 +590,8 @@ describe("a run that cannot go on ends failed, and its session closes failed", (
       );
     const wrote = async (sessionId: string) =>
       q(
-        `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_by, agent_user_id, created_at)
-         values ($1, $2, 'auto_approved', 'entity.create', 'entity', $3, $4, $4, now())`,
+        `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_by, agent_user_id, created_at, data)
+         values ($1, $2, 'auto_approved', 'entity.create', 'entity', $3, $4, $4, now(), '{"actsWithAccountOf":null}'::jsonb)`,
         [randomUUID(), sessionId, randomUUID(), IS_AGENT]
       );
 

@@ -588,7 +588,7 @@ describe("M6: an agent may only PROPOSE withdrawing a slot handed to the person"
   }) =>
     q(
       `insert into proposals (id, target_type, target_id, proposal_type, status, session_id, governance_reason, data, created_at, updated_at)
-       values ($1, 'entity', $2, $3, 'pending', $4, $5, '{}'::jsonb, now(), now())`,
+       values ($1, 'entity', $2, $3, 'pending', $4, $5, '{"actsWithAccountOf":null}'::jsonb, now(), now())`,
       [
         randomUUID(),
         p.targetId,
@@ -2296,7 +2296,7 @@ describe("M8: a person's edit through their own doors counts as 'touched by a pe
     );
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data, subject_user_id, agent_user_id, api_key_id)
-       values ($1, 'auto_approved', 'entity', $2, 'create', '{}'::jsonb, $3, $4, $5)`,
+       values ($1, 'auto_approved', 'entity', $2, 'create', '{"actsWithAccountOf":null}'::jsonb, $3, $4, $5)`,
       [receipt, entityId, USER, AGENT, KEY]
     );
     await q(
@@ -2381,7 +2381,7 @@ describe("FBD-3: the bulk door lets an agent close its OWN fresh tasks, like the
       const receipt = randomUUID();
       await q(
         `insert into proposals (id, status, target_type, target_id, proposal_type, data, subject_user_id, agent_user_id, api_key_id)
-         values ($1, 'auto_approved', 'entity', $2, 'create', '{}'::jsonb, $3, $4, $5)`,
+         values ($1, 'auto_approved', 'entity', $2, 'create', '{"actsWithAccountOf":null}'::jsonb, $3, $4, $5)`,
         [receipt, id, USER, AGENT, KEY]
       );
       await q(

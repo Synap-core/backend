@@ -1212,7 +1212,11 @@ describe("an ENDED goal leaves nothing behind", () => {
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data, created_by, created_at)
        values ($1, 'pending', 'focus_session', $2, 'create', $3::jsonb, 'system:goal-loop', now())`,
-      [loopProposal, randomUUID(), JSON.stringify({ data: { goalLoopOf: id } })]
+      [
+        loopProposal,
+        randomUUID(),
+        JSON.stringify({ actsWithAccountOf: null, data: { goalLoopOf: id } }),
+      ]
     );
 
     const res = await setTrackStatus({

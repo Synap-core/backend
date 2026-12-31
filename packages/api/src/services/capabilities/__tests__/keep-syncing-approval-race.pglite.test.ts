@@ -139,6 +139,7 @@ async function approvedFirstImport(): Promise<{
       proposalId,
       randomUUID(),
       JSON.stringify({
+        actsWithAccountOf: null,
         operations: [],
         connectionSync: {
           connectionId,
@@ -226,6 +227,7 @@ describe("keep syncing OFF at first-import review vs the async rule mint", () =>
         newImport,
         randomUUID(),
         JSON.stringify({
+          actsWithAccountOf: null,
           operations: [],
           connectionSync: {
             connectionId,

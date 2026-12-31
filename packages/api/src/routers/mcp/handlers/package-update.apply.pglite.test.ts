@@ -188,7 +188,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
             String(opts.data?.id ?? proposalId),
             opts.action,
             opts.agentUserId ?? null,
-            JSON.stringify({ data: opts.data ?? {} }),
+            JSON.stringify({ actsWithAccountOf: null, data: opts.data ?? {} }),
           ]
         );
         return { proposalId, proposalType: opts.action };

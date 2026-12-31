@@ -343,7 +343,7 @@ const wrote = async (
     const approved = by === "approved_import";
     await q(
       `insert into proposals (id, status, reviewed_by, target_type, target_id, data, created_at, updated_at)
-       values ($1, $2, $3, 'entity', $4, '{}'::jsonb, now(), now())`,
+       values ($1, $2, $3, 'entity', $4, '{"actsWithAccountOf":null}'::jsonb, now(), now())`,
       [
         proposalId,
         approved ? "approved" : "auto_approved",

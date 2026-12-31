@@ -259,7 +259,10 @@ describe("rolling — automation names follow the work", () => {
         [
           randomUUID(),
           sessionId,
-          JSON.stringify({ summary: `${prefix} ${i}` }),
+          JSON.stringify({
+            actsWithAccountOf: null,
+            summary: `${prefix} ${i}`,
+          }),
           n - i,
         ]
       );
@@ -522,7 +525,14 @@ describe("close phase", () => {
     });
     await q(
       `insert into proposals (id, session_id, target_type, data) values ($1, $2, 'entity', $3::jsonb)`,
-      [randomUUID(), id, JSON.stringify({ summary: "Logged the Q3 invoice" })]
+      [
+        randomUUID(),
+        id,
+        JSON.stringify({
+          actsWithAccountOf: null,
+          summary: "Logged the Q3 invoice",
+        }),
+      ]
     );
     await handleSessionTitler({
       requestTitle: vi.fn(async (p: { phase: string; context?: string }) => {
@@ -550,7 +560,7 @@ describe("close phase", () => {
       metadata: { titleSource: "generated" },
     });
     await q(
-      `insert into proposals (id, session_id, target_type, data) values ($1, $2, 'entity', '{}'::jsonb)`,
+      `insert into proposals (id, session_id, target_type, data) values ($1, $2, 'entity', '{"actsWithAccountOf":null}'::jsonb)`,
       [randomUUID(), work]
     );
     const requestTitle = answering("Anything");
@@ -608,7 +618,7 @@ describe("a personal request names no session", () => {
   const request = (sessionId: string, targetType: string) =>
     q(
       `insert into proposals (id, session_id, target_type, proposal_type, status, data, subject_user_id, created_at)
-       values ($1, $2, $3, 'x.send', 'pending', '{"summary":"To Zed"}'::jsonb, 'user-1', now())`,
+       values ($1, $2, $3, 'x.send', 'pending', '{"actsWithAccountOf":null,"summary":"To Zed"}'::jsonb, 'user-1', now())`,
       [randomUUID(), sessionId, targetType]
     );
 

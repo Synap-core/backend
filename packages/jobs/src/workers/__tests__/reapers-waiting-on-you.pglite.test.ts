@@ -401,7 +401,7 @@ describe("a session paused on a wait hold (answer: / proposal:) waits, it is not
     const id = randomUUID();
     await q(
       `insert into proposals (id, target_type, proposal_type, data, status, session_id, created_at, updated_at)
-       values ($1, 'entity', 'create', '{}'::jsonb, $2, $3, now(), now())`,
+       values ($1, 'entity', 'create', '{"actsWithAccountOf":null}'::jsonb, $2, $3, now(), now())`,
       [id, status, sessionId]
     );
     return id;

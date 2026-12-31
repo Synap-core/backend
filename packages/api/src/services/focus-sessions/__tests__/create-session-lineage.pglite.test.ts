@@ -459,7 +459,11 @@ describe("createFocusSession — title, parent and blockers at birth", () => {
       await q(
         `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
          values ($1, 'pending', 'create', 'focus_session', $2, $3::jsonb, now(), now())`,
-        [proposalId, targetId, JSON.stringify({ data })]
+        [
+          proposalId,
+          targetId,
+          JSON.stringify({ actsWithAccountOf: null, data }),
+        ]
       );
       const executor = proposalExecRegistry.resolveExact(
         "focus_session/create"
@@ -538,7 +542,7 @@ describe("createFocusSession — title, parent and blockers at birth", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
        values ($1, 'pending', 'create', 'focus_session', $2, $3::jsonb, now(), now())`,
-      [proposalId, targetId, JSON.stringify({ data })]
+      [proposalId, targetId, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     h.spawn = async () => ({ linked: false, reason: "parent_not_found" });
     const executor = proposalExecRegistry.resolveExact("focus_session/create")!;

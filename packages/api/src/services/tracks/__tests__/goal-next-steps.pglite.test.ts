@@ -976,7 +976,7 @@ describe("a session in a goal", () => {
       const s = await closed(id, ids[0]!, { reason: "Waits for a yes." });
       const request = randomUUID();
       await q(
-        `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_by, data, created_at) values ($1, $2, 'pending', 'update', 'entity', $3, $4, '{}'::jsonb, now())`,
+        `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, created_by, data, created_at) values ($1, $2, 'pending', 'update', 'entity', $3, $4, '{"actsWithAccountOf":null}'::jsonb, now())`,
         [request, s, ids[0], OWNER]
       );
       expect((await steps(id)).records).toEqual([

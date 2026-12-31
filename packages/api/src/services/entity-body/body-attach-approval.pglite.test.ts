@@ -234,6 +234,7 @@ async function agentProposes(patch: Record<string, unknown>): Promise<string> {
       id,
       patch.id,
       JSON.stringify({
+        actsWithAccountOf: null,
         changeType: "update",
         targetType: "entity",
         data: stored,
@@ -440,7 +441,12 @@ describe("an AUTO-APPROVED attach is undoable from its receipt", () => {
       [
         receiptId,
         entityId,
-        JSON.stringify({ id: entityId, documentId: next, _autoApprove: {} }),
+        JSON.stringify({
+          actsWithAccountOf: null,
+          id: entityId,
+          documentId: next,
+          _autoApprove: {},
+        }),
         USER,
       ]
     );

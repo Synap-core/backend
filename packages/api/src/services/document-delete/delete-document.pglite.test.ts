@@ -721,7 +721,7 @@ describe("a document create that was undone, then approved again", () => {
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, target_type, target_id, proposal_type, status, data, created_by)
-       values ($1, 'document', $2, 'create', 'pending', '{}'::jsonb, $3)`,
+       values ($1, 'document', $2, 'create', 'pending', '{"actsWithAccountOf":null}'::jsonb, $3)`,
       [proposalId, id, OWNER]
     );
     await q(`update documents set source_proposal_id = $2 where id = $1`, [

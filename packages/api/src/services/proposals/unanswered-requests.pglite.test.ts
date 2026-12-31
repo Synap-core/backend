@@ -154,7 +154,7 @@ async function request(opts: {
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, data,
        created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at, expires_at)
-     values ($1, $2, $3, $4, 'target-1', '{}'::jsonb, $5, $5, $6, $7, $8::jsonb, $9, $10)`,
+     values ($1, $2, $3, $4, 'target-1', '{"actsWithAccountOf":null}'::jsonb, $5, $5, $6, $7, $8::jsonb, $9, $10)`,
     [
       id,
       opts.status ?? "pending",
@@ -311,7 +311,7 @@ describe("unanswered requests end after 14 days (plan W5)", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data,
          created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at)
-       select gen_random_uuid(), 'pending', 'update', 'entity', 'target-1', '{}'::jsonb,
+       select gen_random_uuid(), 'pending', 'update', 'entity', 'target-1', '{"actsWithAccountOf":null}'::jsonb,
          $1, $1, $2, null, '[]'::jsonb, $3
        from generate_series(1, $4::int)`,
       [AGENT, OWNER, daysAgo(30), UNANSWERED_PAGE + 1]
@@ -334,7 +334,7 @@ describe("unanswered requests end after 14 days (plan W5)", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data,
          created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at)
-       select gen_random_uuid(), 'pending', 'update', 'entity', 'target-1', '{}'::jsonb,
+       select gen_random_uuid(), 'pending', 'update', 'entity', 'target-1', '{"actsWithAccountOf":null}'::jsonb,
          $1, $1, $2, $3, '[]'::jsonb, $4::timestamptz
        from generate_series(1, $5::int)`,
       [AGENT, OWNER, PARKED_SESSION, SAME_INSTANT, UNANSWERED_PAGE + 1]
@@ -343,7 +343,7 @@ describe("unanswered requests end after 14 days (plan W5)", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data,
          created_by, agent_user_id, subject_user_id, session_id, revision_history, created_at)
-       values ($1, 'pending', 'update', 'entity', 'target-1', '{}'::jsonb,
+       values ($1, 'pending', 'update', 'entity', 'target-1', '{"actsWithAccountOf":null}'::jsonb,
          $2, $2, $3, null, '[]'::jsonb, '2026-11-01T12:00:00.123999Z')`,
       [after, AGENT, OWNER]
     );

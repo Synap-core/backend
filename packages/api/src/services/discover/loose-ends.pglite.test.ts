@@ -98,7 +98,7 @@ async function proposal(agent: string, createdAt: string): Promise<string> {
   );
   await q(
     `insert into proposals (id, status, target_type, target_id, proposal_type, data, agent_user_id, created_by, created_at, updated_at)
-     values ($1, 'pending', 'entity', $2, 'update', '{"summary":"Rename a note"}'::jsonb, $3, $3, $4, $4)`,
+     values ($1, 'pending', 'entity', $2, 'update', '{"actsWithAccountOf":null,"summary":"Rename a note"}'::jsonb, $3, $3, $4, $4)`,
     [id, note, agent, createdAt]
   );
   return id;

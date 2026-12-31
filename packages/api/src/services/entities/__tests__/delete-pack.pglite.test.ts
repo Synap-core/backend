@@ -1121,6 +1121,7 @@ describe("an UPDATE pack whose approval fails", () => {
         id,
         batchId,
         JSON.stringify({
+          actsWithAccountOf: null,
           changeType: "update_pack",
           targetType: "entity",
           data: {

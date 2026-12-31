@@ -222,7 +222,13 @@ async function proposal(sessionId: string, projectId: string, name: string) {
   await q(
     `insert into proposals (id, proposal_type, target_type, target_id, data, status, session_id, project_id, created_by, created_at, updated_at)
      values ($1, 'dev.plan_approval', 'entity', null, $2::jsonb, 'pending', $3, $4, $5, now() - interval '1 minute', now())`,
-    [randomUUID(), JSON.stringify({ name }), sessionId, projectId, USER]
+    [
+      randomUUID(),
+      JSON.stringify({ actsWithAccountOf: null, name }),
+      sessionId,
+      projectId,
+      USER,
+    ]
   );
 }
 

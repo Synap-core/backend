@@ -189,7 +189,7 @@ describe("a create lands under its minted id", () => {
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by)
-       values ($1, null, 'entity', $2, 'create', '{}'::jsonb, 'pending', $3)`,
+       values ($1, null, 'entity', $2, 'create', '{"actsWithAccountOf":null}'::jsonb, 'pending', $3)`,
       [proposalId, minted, OWNER]
     );
     await approve(proposalId, minted, "Approved note");

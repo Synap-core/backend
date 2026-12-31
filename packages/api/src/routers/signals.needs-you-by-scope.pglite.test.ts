@@ -335,7 +335,7 @@ describe("countNeedsYouByScope", () => {
     // Pod-level rows: a proposal, an owed slot and a notification with no space.
     await q(
       `insert into proposals (id, created_by, workspace_id, proposal_type, target_type, target_id, data, status, created_at, updated_at)
-       values (gen_random_uuid(),$1,NULL,'update','entity',$2,'{}'::jsonb,'pending',now(),now())`,
+       values (gen_random_uuid(),$1,NULL,'update','entity',$2,'{"actsWithAccountOf":null}'::jsonb,'pending',now(),now())`,
       [USER, randomUUID()]
     );
     await q(

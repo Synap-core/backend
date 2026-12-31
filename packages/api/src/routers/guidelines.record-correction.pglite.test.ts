@@ -141,7 +141,7 @@ async function proposal(opts: {
     [
       id,
       randomUUID(),
-      JSON.stringify({ sourceId: opts.sourceId }),
+      JSON.stringify({ actsWithAccountOf: null, sourceId: opts.sourceId }),
       opts.sourceId,
       opts.workspaceId ?? null,
     ]

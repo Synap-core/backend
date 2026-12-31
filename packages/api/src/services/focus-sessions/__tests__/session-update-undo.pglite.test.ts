@@ -206,7 +206,11 @@ function autoApprove(): void {
       [
         id,
         (args.data as { id: string }).id,
-        JSON.stringify({ ...(args.data as object), _autoApprove: {} }),
+        JSON.stringify({
+          actsWithAccountOf: null,
+          ...(args.data as object),
+          _autoApprove: {},
+        }),
         USER,
         AGENT,
       ]
@@ -381,6 +385,7 @@ describe("an approved session filing can be undone", () => {
           id,
           (args.data as { id: string }).id,
           JSON.stringify({
+            actsWithAccountOf: null,
             targetType: "focus_session",
             changeType: "update",
             data: args.data,

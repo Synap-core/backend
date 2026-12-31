@@ -40,7 +40,7 @@ const proposal = (
   o: { type?: string; status?: string; target?: string }
 ) =>
   q(
-    `insert into proposals (id, target_type, target_id, proposal_type, data, status) values ($1, $2, 't', $3, '{}'::jsonb, $4)`,
+    `insert into proposals (id, target_type, target_id, proposal_type, data, status) values ($1, $2, 't', $3, '{"actsWithAccountOf":null}'::jsonb, $4)`,
     [id, o.target ?? "entity", o.type ?? "update", o.status ?? "pending"]
   );
 const wait = (subjectId: string, state: string) =>

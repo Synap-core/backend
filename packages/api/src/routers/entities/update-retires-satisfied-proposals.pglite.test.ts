@@ -134,6 +134,7 @@ async function pendingUpdate(
     [
       entityId,
       JSON.stringify({
+        actsWithAccountOf: null,
         source: "agent",
         targetType: "entity",
         targetId: entityId,

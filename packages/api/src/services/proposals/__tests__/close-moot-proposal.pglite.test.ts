@@ -113,6 +113,7 @@ async function filed(o: Opts = {}): Promise<{ id: string; entityId: string }> {
       entityId,
       o.proposalType ?? "update",
       JSON.stringify({
+        actsWithAccountOf: null,
         targetType: o.targetType ?? "entity",
         targetId: entityId,
         changeType: "update",

@@ -174,6 +174,7 @@ async function pendingCapture(
       id,
       randomUUID(),
       JSON.stringify({
+        actsWithAccountOf: null,
         operations: [
           {
             op: "create_entity",
@@ -217,7 +218,12 @@ async function pendingSyncImport(
     [
       id,
       randomUUID(),
-      JSON.stringify({ operations, source: "connector_sync", ...extra }),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        operations,
+        source: "connector_sync",
+        ...extra,
+      }),
       USER,
     ]
   );
@@ -350,6 +356,7 @@ describe("approving a capture that names an existing record (BLOCKER-2)", () => 
         proposalId,
         randomUUID(),
         JSON.stringify({
+          actsWithAccountOf: null,
           operations: names.map((title, i) => ({
             op: "create_entity",
             ref: `p${i + 1}`,

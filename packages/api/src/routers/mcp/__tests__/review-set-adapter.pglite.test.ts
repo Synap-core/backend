@@ -217,7 +217,7 @@ async function seedPending(
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data,
          created_by, agent_user_id, subject_user_id, session_id, created_at)
-       values ($1, 'pending', 'entity.create', 'entity', $2, '{}'::jsonb, $3, $3, $4, $5,
+       values ($1, 'pending', 'entity.create', 'entity', $2, '{"actsWithAccountOf":null}'::jsonb, $3, $3, $4, $5,
          now() - make_interval(mins => $6::int))`,
       [id, randomUUID(), agent, OWNER, session, 60 + i]
     );
@@ -241,7 +241,7 @@ async function seedUpdates(
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data,
          created_by, agent_user_id, subject_user_id, session_id, created_at)
-       values ($1, 'pending', $2, $3, $4, '{}'::jsonb, $5, $5, $6, $7,
+       values ($1, 'pending', $2, $3, $4, '{"actsWithAccountOf":null}'::jsonb, $5, $5, $6, $7,
          now() - make_interval(mins => $8::int))`,
       [id, `${t.type}.patch`, t.type, t.id, AGENT, OWNER, SESSION, 60 - i]
     );
@@ -394,7 +394,7 @@ describe("a set of changes to ONE object links to that object", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data,
          created_by, agent_user_id, subject_user_id, session_id, created_at)
-       values ($1, 'pending', $2, 'document', $3, $4::jsonb, $5, $5, $6, $7,
+       values ($1, 'pending', $2, 'document', $3, ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), $5, $5, $6, $7,
          now() - make_interval(mins => 90))`,
       [randomUUID(), type, DOC, JSON.stringify(data), AGENT, OWNER, SESSION]
     );
@@ -443,7 +443,7 @@ describe("a set of changes to ONE whiteboard links to its board", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data,
          created_by, agent_user_id, subject_user_id, session_id, created_at)
-       values ($1, 'pending', 'update_shapes', 'whiteboard', $2, $3::jsonb, $4, $4, $5, $6,
+       values ($1, 'pending', 'update_shapes', 'whiteboard', $2, ($3::jsonb || '{"actsWithAccountOf":null}'::jsonb), $4, $4, $5, $6,
          now() - make_interval(mins => $7::int))`,
       [
         id,

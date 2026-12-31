@@ -561,6 +561,7 @@ describe("approving an agent's computer.run_recipe", () => {
         SPACE,
         SKILL,
         JSON.stringify({
+          actsWithAccountOf: null,
           verbId: "computer.run_recipe",
           skillId: SKILL,
           summary: "Run computer run recipe",

@@ -224,7 +224,11 @@ describe("runs feed window", () => {
         P50,
         randomUUID(),
         ago(50),
-        JSON.stringify({ verbId: "v", runResult: { ok: 1 } }),
+        JSON.stringify({
+          actsWithAccountOf: null,
+          verbId: "v",
+          runResult: { ok: 1 },
+        }),
       ]
     );
     const label: Record<string, string> = {

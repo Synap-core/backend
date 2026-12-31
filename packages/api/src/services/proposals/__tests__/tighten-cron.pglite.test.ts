@@ -150,7 +150,7 @@ describe("governance.tighten-scan cron → the real recommender", () => {
       await q(
         `insert into proposals (id, status, proposal_type, target_type, target_id, data,
            agent_user_id, created_by, reason_code, created_at, updated_at)
-         values ($1, 'rejected', 'delete', 'entity', $2, '{}'::jsonb, $3, $4, 'not_relevant', now(), now())`,
+         values ($1, 'rejected', 'delete', 'entity', $2, '{"actsWithAccountOf":null}'::jsonb, $3, $4, 'not_relevant', now(), now())`,
         [randomUUID(), randomUUID(), AGENT, OWNER]
       );
     }

@@ -513,7 +513,7 @@ describe("startTrack", () => {
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', 'track', $2, 'create', $3::jsonb)`,
-      [proposalId, data.id, JSON.stringify({ data })]
+      [proposalId, data.id, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     const executor = proposalExecRegistry.resolveExact("track/create");
     expect(executor).toBeTruthy();
@@ -772,7 +772,7 @@ describe("startTrack with NO method — a stage-less track (W1)", () => {
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', 'track', $2, 'create', $3::jsonb)`,
-      [proposalId, data.id, JSON.stringify({ data })]
+      [proposalId, data.id, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     const out = await proposalExecRegistry
       .resolveExact("track/create")!
@@ -1059,7 +1059,7 @@ describe("stale writes — the approval replay and a concurrent advance", () => 
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', 'track', $2, 'update', $3::jsonb)`,
-      [proposalId, trackId, JSON.stringify({ data })]
+      [proposalId, trackId, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     const executor = proposalExecRegistry.resolveExact("track/update");
     await expect(
@@ -1375,7 +1375,7 @@ describe("a GOAL TEMPLATE (project scope, no stages) is copied, never run", () =
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', 'track', $2, 'create', $3::jsonb)`,
-      [proposalId, data.id, JSON.stringify({ data })]
+      [proposalId, data.id, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     return proposalExecRegistry.resolveExact("track/create")!.execute({
       proposal: {
@@ -1973,7 +1973,7 @@ describe("closing a goal — the verdict rule and the person's act", () => {
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', 'track', $2, 'update', $3::jsonb)`,
-      [proposalId, id, JSON.stringify({ data })]
+      [proposalId, id, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     await proposalExecRegistry.resolveExact("track/update")!.execute({
       proposal: {
@@ -2323,7 +2323,7 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, status, target_type, proposal_type, data) values ($1, 'pending', 'track', 'create', $2::jsonb)`,
-      [proposalId, JSON.stringify({ data })]
+      [proposalId, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     await proposalExecRegistry.resolveExact("track/create")!.execute({
       proposal: {
@@ -3178,7 +3178,7 @@ describe("expectedStatus — a status move decided on a stale read (D1)", () => 
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', 'track', $2, 'update', $3::jsonb)`,
-      [proposalId, id, JSON.stringify({ data })]
+      [proposalId, id, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     const err = await proposalExecRegistry
       .resolveExact("track/update")!

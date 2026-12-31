@@ -194,7 +194,7 @@ async function proposal(opts: { sessionId?: string; projectId?: string }) {
      values ($1, 'dev.plan_approval', 'entity', null, $2::jsonb, 'pending', $3, $4, $5, now() - interval '20 minutes', now())`,
     [
       randomUUID(),
-      JSON.stringify({ name: "Acme" }),
+      JSON.stringify({ actsWithAccountOf: null, name: "Acme" }),
       opts.sessionId ?? null,
       opts.projectId ?? null,
       USER,
@@ -630,7 +630,12 @@ describe('Needs you: "from X" — the ONE agent behind a decision (wave PO)', ()
       // A plan gate (see `proposal()`): in the headline under decision E6.
       `insert into proposals (id, proposal_type, target_type, target_id, data, status, agent_user_id, created_by, created_at, updated_at)
        values ($1, 'dev.plan_approval', 'entity', null, $2::jsonb, 'pending', $3, $4, now() - interval '5 minutes', now())`,
-      [randomUUID(), JSON.stringify({ name }), agentUserId, USER]
+      [
+        randomUUID(),
+        JSON.stringify({ actsWithAccountOf: null, name }),
+        agentUserId,
+        USER,
+      ]
     );
   beforeAll(async () => {
     await q(
@@ -696,7 +701,7 @@ describe("Changes to review (decision E6): a proposal nothing waits on leaves th
         randomUUID(),
         proposalType,
         randomUUID(),
-        JSON.stringify({ name }),
+        JSON.stringify({ actsWithAccountOf: null, name }),
         sessionId,
         USER,
       ]

@@ -445,7 +445,7 @@ async function idleAgent(
   );
   await q(
     `insert into proposals (id, status, target_type, target_id, proposal_type, data, agent_user_id, created_by, created_at, updated_at)
-     values ($1, 'approved', 'entity', 'x', 'update', '{}'::jsonb, $2, $2, $3, $3)`,
+     values ($1, 'approved', 'entity', 'x', 'update', '{"actsWithAccountOf":null}'::jsonb, $2, $2, $3, $3)`,
     [randomUUID(), AG, ago(50)]
   );
 }

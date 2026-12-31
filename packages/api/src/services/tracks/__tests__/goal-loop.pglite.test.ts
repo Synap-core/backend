@@ -120,7 +120,7 @@ vi.mock("../../../utils/permission-check.js", () => ({
           opts.subjectType,
           (opts.data as { id?: string })?.id ?? id,
           opts.action,
-          JSON.stringify({ data: opts.data }),
+          JSON.stringify({ actsWithAccountOf: null, data: opts.data }),
           opts.machineAuthor ?? opts.userId,
         ]
       );

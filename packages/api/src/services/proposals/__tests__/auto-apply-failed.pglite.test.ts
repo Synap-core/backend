@@ -194,7 +194,15 @@ async function file(data: Record<string, unknown> = {}): Promise<string> {
   await q(
     `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, proposed_by_user_id, created_by, comments, revision_history)
      values ($1, null, 'entity', null, 'create', $2::jsonb, 'pending', $3, $3, '[]'::jsonb, '[]'::jsonb)`,
-    [id, JSON.stringify({ title: "Ada Lovelace", ...data }), OWNER]
+    [
+      id,
+      JSON.stringify({
+        actsWithAccountOf: null,
+        title: "Ada Lovelace",
+        ...data,
+      }),
+      OWNER,
+    ]
   );
   return id;
 }
@@ -375,6 +383,7 @@ describe("A5: a temporary failure is retried by the pod", () => {
       [
         id,
         JSON.stringify({
+          actsWithAccountOf: null,
           failure: { errorClass: "transient", errorId: randomUUID() },
         }),
         OWNER,
@@ -472,6 +481,7 @@ describe("A6: a request waiting on a connection applies once it is connected", (
       [
         id,
         JSON.stringify({
+          actsWithAccountOf: null,
           title: "Weekly digest",
           materialized: {
             opCount: 3,
@@ -520,6 +530,7 @@ describe("A6: a request waiting on a connection applies once it is connected", (
         [
           id,
           JSON.stringify({
+            actsWithAccountOf: null,
             failure: {
               errorClass: "no_connection",
               providerRef: "gmail",

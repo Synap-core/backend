@@ -227,6 +227,7 @@ async function insertPendingUpdate(
       id,
       entityId,
       JSON.stringify({
+        actsWithAccountOf: null,
         changeType: "update",
         targetType: "entity",
         data: { id: entityId, ...EDIT },
@@ -274,7 +275,12 @@ async function autoApprovedUpdate(
     [
       receiptId,
       entityId,
-      JSON.stringify({ id: entityId, ...EDIT, _autoApprove: {} }),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        id: entityId,
+        ...EDIT,
+        _autoApprove: {},
+      }),
       USER,
     ]
   );
@@ -403,6 +409,7 @@ describe("an APPROVED entity update is undoable from its apply-time stamp", () =
             proposalId,
             id,
             JSON.stringify({
+              actsWithAccountOf: null,
               changeType: "delete",
               targetType: "entity",
               data: { id },
@@ -543,6 +550,7 @@ describe("an update undo cannot fully restore is never predicted revertable", ()
           id,
           entityId,
           JSON.stringify({
+            actsWithAccountOf: null,
             changeType: "update",
             targetType: "entity",
             data: { id: entityId, ...EDIT, [key]: value },
@@ -672,6 +680,7 @@ describe("audit F7: an approval never overwrites a person's edit made since fili
         id,
         entityId,
         JSON.stringify({
+          actsWithAccountOf: null,
           changeType: "update",
           targetType: "entity",
           data: { id: entityId, ...EDIT },

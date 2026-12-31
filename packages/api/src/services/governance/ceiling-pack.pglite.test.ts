@@ -70,7 +70,7 @@ vi.mock("../../utils/event-backed-proposal.js", () => ({
     const id = randomUUID();
     await h.client!.query(
       `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, session_id, governance_reason, data, created_at, updated_at)
-       values ($1, 'pending', $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, now(), now())`,
+       values ($1, 'pending', $2, $3, $4, $5, $6, $7, $8, $9, ($10::jsonb || '{"actsWithAccountOf":null}'::jsonb), now(), now())`,
       [
         id,
         input.proposalType,
@@ -315,7 +315,7 @@ describe("the ceiling pack — one held pack per agent per UTC day", () => {
     for (let i = 0; i < AGENT_PENDING_PROPOSAL_CAP - 1; i++) {
       await q(
         `insert into proposals (id, status, proposal_type, target_type, target_id, agent_user_id, data)
-         values ($1, 'pending', 'update', 'entity', $2, $3, '{}'::jsonb)`,
+         values ($1, 'pending', 'update', 'entity', $2, $3, '{"actsWithAccountOf":null}'::jsonb)`,
         [randomUUID(), randomUUID(), AGENT]
       );
     }

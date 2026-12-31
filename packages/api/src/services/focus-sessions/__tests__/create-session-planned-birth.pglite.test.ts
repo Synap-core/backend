@@ -249,7 +249,7 @@ describe("createFocusSession — a step that waits is born planned", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
        values ($1, 'pending', 'create', 'focus_session', $2, $3::jsonb, now(), now())`,
-      [proposalId, targetId, JSON.stringify({ data })]
+      [proposalId, targetId, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     const result = await proposalExecRegistry
       .resolveExact("focus_session/create")!

@@ -242,7 +242,7 @@ async function decidedProposal(cause?: TransitionCause) {
   const id = randomUUID();
   await q(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, created_at, updated_at)
-     values ($1, 'entity', $2, 'create', '{}'::jsonb, 'pending', $3, now(), now())`,
+     values ($1, 'entity', $2, 'create', '{"actsWithAccountOf":null}'::jsonb, 'pending', $3, now(), now())`,
     [id, randomUUID(), USER]
   );
   await bellRow(id);
@@ -275,7 +275,10 @@ async function mootingMove(cause?: TransitionCause) {
     [
       stale,
       entityId,
-      JSON.stringify({ data: { expectedFrom: "fixing", to: "fixed" } }),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        data: { expectedFrom: "fixing", to: "fixed" },
+      }),
       USER,
       AGENT,
     ]
@@ -340,7 +343,7 @@ async function declinedImport(cause?: TransitionCause) {
   const id = randomUUID();
   await q(
     `insert into proposals (id, session_id, target_type, target_id, proposal_type, data, status, created_by, created_at, updated_at)
-     values ($1, $2, 'entity', $3, 'import.graph', '{}'::jsonb, 'pending', $4, now(), now())`,
+     values ($1, $2, 'entity', $3, 'import.graph', '{"actsWithAccountOf":null}'::jsonb, 'pending', $4, now(), now())`,
     [id, sessionId, randomUUID(), USER]
   );
   await transitionProposal(db, {
@@ -372,7 +375,10 @@ async function connectionImport(input: {
     [
       id,
       randomUUID(),
-      JSON.stringify({ connectionSync: { connectionId, keepSyncing: true } }),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        connectionSync: { connectionId, keepSyncing: true },
+      }),
       USER,
     ]
   );

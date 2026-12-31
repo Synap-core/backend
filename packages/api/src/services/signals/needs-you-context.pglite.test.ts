@@ -235,7 +235,7 @@ beforeAll(async () => {
 
   await q(
     `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, session_id, created_by, created_at, updated_at)
-     values ($1, null, 'entity', $3, 'update', '{}'::jsonb, 'pending', $4, $2, $5, $5)`,
+     values ($1, null, 'entity', $3, 'update', '{"actsWithAccountOf":null}'::jsonb, 'pending', $4, $2, $5, $5)`,
     [PROPOSAL, USER, FILE, S.main, at(-5)]
   );
   await q(
@@ -245,7 +245,7 @@ beforeAll(async () => {
       FACET_PROPOSAL,
       USER,
       randomUUID(),
-      JSON.stringify({ data: { entityId: FILE } }),
+      JSON.stringify({ actsWithAccountOf: null, data: { entityId: FILE } }),
       S.main,
       at(-4),
     ]

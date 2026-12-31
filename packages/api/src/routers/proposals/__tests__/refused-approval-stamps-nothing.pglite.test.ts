@@ -99,6 +99,7 @@ async function approveDeckProposal() {
       docId,
       sessionId,
       JSON.stringify({
+        actsWithAccountOf: null,
         requestId: proposalId,
         targetType: "document",
         targetId: docId,

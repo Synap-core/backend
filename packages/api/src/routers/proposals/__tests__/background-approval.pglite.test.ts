@@ -208,7 +208,7 @@ async function insertProposal(size: number): Promise<ApplyArgs["proposal"]> {
   await client.query(
     `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status)
      values ($1, null, 'entity', 'import', 'import.graph', $2::jsonb, 'pending')`,
-    [id, JSON.stringify({ operations })]
+    [id, JSON.stringify({ actsWithAccountOf: null, operations })]
   );
   const row = await (
     holder.db as typeof import("@synap/database").db
@@ -534,6 +534,7 @@ describe("an approved run of an async verb does not hold the approve request", (
         id,
         skillId,
         JSON.stringify({
+          actsWithAccountOf: null,
           skillId,
           verbId: null,
           parameters: { prompt: "a fox" },

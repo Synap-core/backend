@@ -591,7 +591,7 @@ describe("each ref kind fires its Wait through the effect's door", () => {
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, target_type, proposal_type, data, status, session_id, created_at, updated_at)
-       values ($1, 'entity', 'create', '{}'::jsonb, 'pending', $2, now(), now())`,
+       values ($1, 'entity', 'create', '{"actsWithAccountOf":null}'::jsonb, 'pending', $2, now(), now())`,
       [proposalId, waiter]
     );
     await deliver(await pause(waiter, { moves: `proposal:${proposalId}` }));
@@ -2142,7 +2142,7 @@ describe("W-off: hold-resume's evaluation switched off, only once its rule is me
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, target_type, proposal_type, data, status, session_id, created_at, updated_at)
-       values ($1, 'entity', 'create', '{}'::jsonb, 'pending', $2, now(), now())`,
+       values ($1, 'entity', 'create', '{"actsWithAccountOf":null}'::jsonb, 'pending', $2, now(), now())`,
       [proposalId, onProposal]
     );
     await pause(onProposal, { moves: `proposal:${proposalId}` });

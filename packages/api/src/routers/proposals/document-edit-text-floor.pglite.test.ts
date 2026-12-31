@@ -397,6 +397,7 @@ describe("a person without a seat in the document's space", () => {
         id,
         TEAM_DOC,
         JSON.stringify({
+          actsWithAccountOf: null,
           targetType: "document",
           changeType: "update",
           proposedContent: TEAM_AFTER,

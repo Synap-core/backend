@@ -152,6 +152,7 @@ beforeAll(async () => {
         id,
         author,
         JSON.stringify({
+          actsWithAccountOf: null,
           data: { profileSlug: "person", title, properties: {} },
         }),
       ]

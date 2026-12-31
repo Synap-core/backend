@@ -643,7 +643,7 @@ describe("an Instagram carousel kept from the phone → Library → search → A
             submitted.push(input);
             const { rows } = await q<{ id: string }>(
               `insert into proposals (status, proposal_type, target_type, target_id, data, subject_user_id)
-               values ('pending', 'create', 'entity', gen_random_uuid(), '{}'::jsonb, $1) returning id`,
+               values ('pending', 'create', 'entity', gen_random_uuid(), '{"actsWithAccountOf":null}'::jsonb, $1) returning id`,
               [U]
             );
             return { proposalId: rows[0]!.id, applied: false };

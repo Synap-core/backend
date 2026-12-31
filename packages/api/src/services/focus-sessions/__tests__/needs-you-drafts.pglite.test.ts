@@ -86,9 +86,9 @@ beforeAll(async () => {
   );
   await h.client!.query(
     `insert into proposals (id, status, target_type, target_id, proposal_type, data, session_id) values
-      (gen_random_uuid(), 'pending', 'entity', 'e1', 'create', '{}'::jsonb, $1),
-      (gen_random_uuid(), 'pending', 'entity', 'e2', 'create', '{}'::jsonb, $2),
-      (gen_random_uuid(), 'pending', 'entity', 'e3', 'create', '{}'::jsonb, null)`,
+      (gen_random_uuid(), 'pending', 'entity', 'e1', 'create', '{"actsWithAccountOf":null}'::jsonb, $1),
+      (gen_random_uuid(), 'pending', 'entity', 'e2', 'create', '{"actsWithAccountOf":null}'::jsonb, $2),
+      (gen_random_uuid(), 'pending', 'entity', 'e3', 'create', '{"actsWithAccountOf":null}'::jsonb, null)`,
     [DRAFT, MINE]
   );
 }, 120_000);

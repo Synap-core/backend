@@ -61,7 +61,10 @@ async function proposal(args: {
     [
       id,
       args.status,
-      JSON.stringify({ materialized: { byOp: args.byOp } }),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        materialized: { byOp: args.byOp },
+      }),
       args.owner ?? ME,
       String(args.minutesAgo),
       id,

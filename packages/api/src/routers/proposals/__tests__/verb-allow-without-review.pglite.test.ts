@@ -359,7 +359,7 @@ describe("only the person, only on the verb's own request — never half done", 
     const other = randomUUID();
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, data, revision_history, created_at, updated_at)
-       values ($1, 'pending', 'create', 'entity', $2, null, $3, $4, '{"data":{"name":"x"}}'::jsonb, '[]'::jsonb, now(), now())`,
+       values ($1, 'pending', 'create', 'entity', $2, null, $3, $4, '{"actsWithAccountOf":null,"data":{"name":"x"}}'::jsonb, '[]'::jsonb, now(), now())`,
       [other, randomUUID(), AGENT, PERSON]
     );
     const err = await errorOf(approve(human(PERSON), other, true));

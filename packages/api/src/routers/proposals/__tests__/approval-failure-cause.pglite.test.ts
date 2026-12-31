@@ -243,7 +243,7 @@ async function insertProposal(opts: {
       : { summary: "Send a message", text: "hello" };
   await client.query(
     `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, proposed_by_user_id, created_by, agent_user_id)
-     values ($1, null, $2, 'x', $3, $4::jsonb, $5, $6, $7, $8)`,
+     values ($1, null, $2, 'x', $3, ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), $5, $6, $7, $8)`,
     [
       id,
       opts.type === "graph" ? "entity" : "message",

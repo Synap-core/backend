@@ -383,7 +383,11 @@ describe("tracks.history (U5 item 1)", () => {
       [
         gateProposal,
         trackId,
-        JSON.stringify({ stageKey: "review", stageName: "Review" }),
+        JSON.stringify({
+          actsWithAccountOf: null,
+          stageKey: "review",
+          stageName: "Review",
+        }),
         JSON.stringify([
           {
             kind: "approval",
@@ -403,7 +407,10 @@ describe("tracks.history (U5 item 1)", () => {
         randomUUID(),
         sessionId,
         AGENT,
-        JSON.stringify({ summary: "Create the brief" }),
+        JSON.stringify({
+          actsWithAccountOf: null,
+          summary: "Create the brief",
+        }),
       ]
     );
     // A colleague's message waiting to go out, filed in the same session: its

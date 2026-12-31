@@ -236,6 +236,7 @@ beforeAll(async () => {
       AGENT,
       USER,
       JSON.stringify({
+        actsWithAccountOf: null,
         requestId: randomUUID(),
         targetType: "entity",
         changeType: "create",

@@ -189,6 +189,7 @@ async function pendingGraph(
       id,
       randomUUID(),
       JSON.stringify({
+        actsWithAccountOf: null,
         operations: titles.map((t, i) => ({
           op: "create_entity",
           ref: `p${i}`,

@@ -129,7 +129,7 @@ beforeAll(async () => {
   );
   await q(
     `insert into proposals (id, target_type, target_id, proposal_type, status, data, api_key_id)
-     values ($1,'document',$2,'create','approved','{}'::jsonb,$3), ($4,'document',$5,'create','approved','{}'::jsonb,$6)`,
+     values ($1,'document',$2,'create','approved','{"actsWithAccountOf":null}'::jsonb,$3), ($4,'document',$5,'create','approved','{"actsWithAccountOf":null}'::jsonb,$6)`,
     [P_WROTE, P_WROTE, KEY, P_OLD, P_OLD, OLD_KEY]
   );
 }, 120_000);

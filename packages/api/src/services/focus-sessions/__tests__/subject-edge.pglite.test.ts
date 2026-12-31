@@ -116,7 +116,7 @@ async function fresh(slots: unknown[]) {
     [randomUUID(), WS]
   );
   await client.query(
-    `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_by) values ($1,'approved','create','entity',$2,'{}'::jsonb,'agent')`,
+    `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_by) values ($1,'approved','create','entity',$2,'{"actsWithAccountOf":null}'::jsonb,'agent')`,
     [PROPOSAL, OUTPUT]
   );
   const SESSION = randomUUID();

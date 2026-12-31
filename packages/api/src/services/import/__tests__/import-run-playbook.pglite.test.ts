@@ -471,7 +471,7 @@ describe("an applied import reaches commit and grades items-accounted", () => {
   ) {
     const { rows } = await q<{ id: string }>(
       `insert into proposals (session_id, proposal_type, status, target_type, target_id, data)
-       values ($1, 'capture.graph', $3, 'entity', gen_random_uuid()::text, $2::jsonb) returning id`,
+       values ($1, 'capture.graph', $3, 'entity', gen_random_uuid()::text, ($2::jsonb || '{"actsWithAccountOf":null}'::jsonb)) returning id`,
       [sessionId, JSON.stringify(data), status]
     );
     return rows[0]!.id;

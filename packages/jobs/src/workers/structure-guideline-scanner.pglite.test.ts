@@ -109,6 +109,7 @@ async function rejectedPersonItem(reason: string) {
       randomUUID(),
       randomUUID(),
       JSON.stringify({
+        actsWithAccountOf: null,
         operations: [{ op: "create_entity", profileSlug: "person", ref: "p1" }],
         dispositions: {
           p1: { status: "reject", reasonCode: "bad_data", reason },

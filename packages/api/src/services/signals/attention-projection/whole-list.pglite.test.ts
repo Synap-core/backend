@@ -65,7 +65,7 @@ const request = (
     [
       randomUUID(),
       randomUUID(),
-      JSON.stringify({ title: name }),
+      JSON.stringify({ actsWithAccountOf: null, title: name }),
       ME,
       at.project ?? null,
       at.session ?? null,

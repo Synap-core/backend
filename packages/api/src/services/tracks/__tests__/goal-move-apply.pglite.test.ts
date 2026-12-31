@@ -358,7 +358,10 @@ async function whole() {
       asked,
       randomUUID(),
       FROM,
-      JSON.stringify({ data: { trackId: root, projectId: FROM } }),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        data: { trackId: root, projectId: FROM },
+      }),
       U,
     ]
   );

@@ -113,7 +113,11 @@ vi.mock("../../../utils/event-backed-proposal.js", () => ({
         p.proposalType,
         p.targetType,
         p.targetId,
-        JSON.stringify({ ...p.data, summary: p.summary }),
+        JSON.stringify({
+          actsWithAccountOf: null,
+          ...p.data,
+          summary: p.summary,
+        }),
       ]
     );
     return { proposal: { id } };

@@ -233,7 +233,7 @@ async function proposal(sessionId: string, status = "pending") {
   const id = randomUUID();
   await q(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, session_id, created_at, updated_at)
-     values ($1, 'entity', 'e1', 'create', '{}'::jsonb, $2, $3, now(), now())`,
+     values ($1, 'entity', 'e1', 'create', '{"actsWithAccountOf":null}'::jsonb, $2, $3, now(), now())`,
     [id, status, sessionId]
   );
   return id;

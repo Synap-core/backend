@@ -1102,7 +1102,7 @@ describe("focusSessions.get returns the continuation packet", () => {
     ] as const) {
       await q(
         `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, reviewed_at, created_at, updated_at)
-         values ($1, $2, 'auto_approved', $3, $4, $5, '{}'::jsonb, now(), now(), now())`,
+         values ($1, $2, 'auto_approved', $3, $4, $5, '{"actsWithAccountOf":null}'::jsonb, now(), now(), now())`,
         [id, session, proposalType, targetType, targetId]
       );
     }

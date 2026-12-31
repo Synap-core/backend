@@ -95,7 +95,7 @@ async function seed(opts: {
   await h.client!.query(
     `insert into proposals (id, status, proposal_type, target_type, target_id, data,
        created_by, created_at, updated_at)
-     values ($1, $2, 'composite', 'entity', $3, $4::jsonb, $5, now(), now())`,
+     values ($1, $2, 'composite', 'entity', $3, ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), $5, now(), now())`,
     [
       id,
       opts.status ?? "pending",

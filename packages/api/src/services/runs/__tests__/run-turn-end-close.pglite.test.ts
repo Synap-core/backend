@@ -347,7 +347,7 @@ describe("a one-turn run ends itself when its turn completes", () => {
     const { sessionId } = await seedRun({});
     await q(
       `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, created_by, created_at, updated_at)
-       values ($1, $2, 'pending', 'update', 'document', $3, '{}'::jsonb, $4, now(), now())`,
+       values ($1, $2, 'pending', 'update', 'document', $3, '{"actsWithAccountOf":null}'::jsonb, $4, now(), now())`,
       [randomUUID(), sessionId, randomUUID(), IS_AGENT]
     );
     await completeRun(sessionId, COMPLETED);
@@ -401,7 +401,7 @@ describe("a one-turn run ends itself when its turn completes", () => {
     const gateId = randomUUID();
     await q(
       `insert into proposals (id, session_id, status, proposal_type, target_type, target_id, data, created_by, created_at, updated_at)
-       values ($1, $2, 'pending', 'playbook.stage_gate', 'focus_session', $3, '{"stageKey":"review"}'::jsonb, $4, now(), now())`,
+       values ($1, $2, 'pending', 'playbook.stage_gate', 'focus_session', $3, '{"actsWithAccountOf":null,"stageKey":"review"}'::jsonb, $4, now(), now())`,
       [gateId, gated.sessionId, gated.sessionId, IS_AGENT]
     );
 

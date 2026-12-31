@@ -165,6 +165,7 @@ async function failed(opts: {
     [
       id,
       JSON.stringify({
+        actsWithAccountOf: null,
         title: "Ada Lovelace",
         failure: {
           errorClass: opts.errorClass,

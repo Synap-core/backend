@@ -101,7 +101,7 @@ async function seedProposal(row: {
 }) {
   await h.client!.query(
     `insert into proposals (id, created_by, agent_user_id, subject_user_id, project_id, session_id, workspace_id, proposal_type, target_type, target_id, status, data)
-     values ($1,$2,$3,$4,$5,$6,null,'capture.graph','entity',$7,'pending','{}'::jsonb)`,
+     values ($1,$2,$3,$4,$5,$6,null,'capture.graph','entity',$7,'pending','{"actsWithAccountOf":null}'::jsonb)`,
     [
       row.id,
       row.createdBy,

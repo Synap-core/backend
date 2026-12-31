@@ -223,7 +223,7 @@ async function decide(sessionId: string, status: string, name: string) {
       randomUUID(),
       randomUUID(),
       status,
-      JSON.stringify({ targetName: name }),
+      JSON.stringify({ actsWithAccountOf: null, targetName: name }),
       sessionId,
     ]
   );

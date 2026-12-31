@@ -219,7 +219,7 @@ function buildDeps(submitted: SubmitCaptureGraphInput[]): ImportBuildDeps {
       submitted.push(input);
       const { rows } = await q<{ id: string }>(
         `insert into proposals (status, proposal_type, target_type, target_id, data, subject_user_id)
-         values ('approved', 'create', 'entity', gen_random_uuid(), '{}'::jsonb, $1) returning id`,
+         values ('approved', 'create', 'entity', gen_random_uuid(), '{"actsWithAccountOf":null}'::jsonb, $1) returning id`,
         [USER]
       );
       return { proposalId: rows[0]!.id, applied: false };
@@ -921,7 +921,7 @@ describe("rebuild = update mode", () => {
         submitted.push(input);
         const { rows } = await q<{ id: string }>(
           `insert into proposals (status, proposal_type, target_type, target_id, data, subject_user_id)
-           values ('pending', 'create', 'entity', gen_random_uuid(), '{}'::jsonb, $1) returning id`,
+           values ('pending', 'create', 'entity', gen_random_uuid(), '{"actsWithAccountOf":null}'::jsonb, $1) returning id`,
           [USER]
         );
         return { proposalId: rows[0]!.id, applied: false };
@@ -1127,7 +1127,7 @@ describe("what a rebuild reads — per item, per group, from the bundle's status
         submitted.push(input);
         const { rows } = await q<{ id: string }>(
           `insert into proposals (status, proposal_type, target_type, target_id, data, subject_user_id)
-           values ('pending', 'create', 'entity', gen_random_uuid(), '{}'::jsonb, $1) returning id`,
+           values ('pending', 'create', 'entity', gen_random_uuid(), '{"actsWithAccountOf":null}'::jsonb, $1) returning id`,
           [USER]
         );
         return { proposalId: rows[0]!.id, applied: false };

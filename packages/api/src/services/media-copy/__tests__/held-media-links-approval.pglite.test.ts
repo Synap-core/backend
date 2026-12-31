@@ -290,7 +290,7 @@ async function approve(proposalId: string, record: Record<string, unknown>) {
   };
   await q(
     `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id, subject_user_id)
-     values ($1, null, 'entity', $2, 'create', $3::jsonb, 'pending', $4, $5, $4)`,
+     values ($1, null, 'entity', $2, 'create', ($3::jsonb || '{"actsWithAccountOf":null}'::jsonb), 'pending', $4, $5, $4)`,
     [proposalId, record.id, JSON.stringify(data), OWNER, AGENT]
   );
   return exec.execute({

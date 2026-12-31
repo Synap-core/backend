@@ -120,6 +120,7 @@ async function deployApproval(sessionId: string, sha: string, ago: number) {
       randomUUID(),
       sessionId,
       JSON.stringify({
+        actsWithAccountOf: null,
         sessionId,
         repo: "synap-backend",
         branch: "feat/some-long-branch-name",

@@ -362,7 +362,7 @@ describe("the backfill of pending proposals filed with no session", () => {
   ) =>
     q(
       `insert into proposals (id, target_type, target_id, proposal_type, data, status, subject_user_id, agent_user_id, session_id)
-       values ($1, $2, $3, 'update', '{"title":"v"}'::jsonb, 'pending', $4, $5, $6)`,
+       values ($1, $2, $3, 'update', '{"actsWithAccountOf":null,"title":"v"}'::jsonb, 'pending', $4, $5, $6)`,
       [id, targetType, targetId, USER, agent, sessionId]
     );
   const read = async (id: string) =>

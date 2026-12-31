@@ -267,7 +267,7 @@ describe("supersedes: a filing that replaces a failed proposal", () => {
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data,
          created_by, agent_user_id, subject_user_id)
-       values ($1, 'approval_failed', 'entity.create', 'entity', $2, '{}'::jsonb, $3, $3, $4)`,
+       values ($1, 'approval_failed', 'entity.create', 'entity', $2, '{"actsWithAccountOf":null}'::jsonb, $3, $3, $4)`,
       [failed, randomUUID(), AUTHOR, OWNER]
     );
     const { slot, result } = runWithSupersedes(failed, () =>

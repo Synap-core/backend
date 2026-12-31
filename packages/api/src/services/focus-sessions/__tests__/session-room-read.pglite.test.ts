@@ -157,7 +157,7 @@ beforeAll(async () => {
   );
   await q(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id, subject_user_id, session_id, created_at)
-     values ($1, 'entity', $2, 'create', '{"name":"Pricing note"}'::jsonb, 'pending', $3, $3, $5, $4, now())`,
+     values ($1, 'entity', $2, 'create', '{"actsWithAccountOf":null,"name":"Pricing note"}'::jsonb, 'pending', $3, $3, $5, $4, now())`,
     [PROPOSAL, randomUUID(), AGENT, SESSION, OWNER]
   );
 
@@ -189,7 +189,7 @@ beforeAll(async () => {
   // in a space the owner is not in, filed by the stranger.
   await q(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id, workspace_id, created_at)
-     values ($1, 'entity', $2, 'create', '{"name":"Launch note"}'::jsonb, 'pending', $3, $4, null, now()),
+     values ($1, 'entity', $2, 'create', '{"actsWithAccountOf":null,"name":"Launch note"}'::jsonb, 'pending', $3, $4, null, now()),
             ($5, 'entity', $6, 'create', '{"name":"Hidden plan"}'::jsonb, 'pending', $7, $4, $8, now())`,
     [
       SEEN_PROPOSAL,
@@ -296,7 +296,7 @@ describe("focusSessions.room: a decided request keeps its card", () => {
     const id = randomUUID();
     await h.client!.query(
       `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id, created_at, reviewed_at, updated_at)
-       values ($1, 'entity', $2, 'create', '{"name":"Note"}'::jsonb, $3, $4, $5, $6, $7, $8)`,
+       values ($1, 'entity', $2, 'create', '{"actsWithAccountOf":null,"name":"Note"}'::jsonb, $3, $4, $5, $6, $7, $8)`,
       [
         id,
         randomUUID(),

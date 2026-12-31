@@ -47,7 +47,7 @@ async function proposal(
   const id = randomUUID();
   await h.client!.query(
     `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id, thread_id, source_message_id)
-     values ($1, 'entity', $2, 'create', '{}'::jsonb, 'pending', 'user-owner', $3, $4, $5)`,
+     values ($1, 'entity', $2, 'create', '{"actsWithAccountOf":null}'::jsonb, 'pending', 'user-owner', $3, $4, $5)`,
     [
       id,
       randomUUID(),

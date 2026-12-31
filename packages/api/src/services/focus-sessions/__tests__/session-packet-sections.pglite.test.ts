@@ -205,6 +205,7 @@ beforeAll(async () => {
       randomUUID(),
       MINE,
       JSON.stringify({
+        actsWithAccountOf: null,
         sessionId: MINE,
         repo: "synap-backend",
         branch: "perf/x",

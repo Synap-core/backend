@@ -188,7 +188,11 @@ async function pendingProposalFor(sessionId: string, expectedKey: string) {
   await q(
     `insert into proposals (id, session_id, status, proposal_type, target_type, data, created_at, updated_at)
      values ($1, $2, 'pending', 'create', 'document', $3::jsonb, now(), now())`,
-    [randomUUID(), sessionId, JSON.stringify({ expectedKey })]
+    [
+      randomUUID(),
+      sessionId,
+      JSON.stringify({ actsWithAccountOf: null, expectedKey }),
+    ]
   );
 }
 

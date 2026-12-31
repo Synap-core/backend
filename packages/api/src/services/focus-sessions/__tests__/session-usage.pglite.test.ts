@@ -138,7 +138,11 @@ async function proposal(row: {
       row.correlationId ?? null,
       row.sessionId,
       row.createdAt,
-      JSON.stringify({ skillId: row.skillId, verbId: "verb.x" }),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        skillId: row.skillId,
+        verbId: "verb.x",
+      }),
     ]
   );
 }

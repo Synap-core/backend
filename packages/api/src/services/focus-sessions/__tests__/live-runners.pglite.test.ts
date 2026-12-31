@@ -124,7 +124,7 @@ describe("seen writing: derived from the write receipts, never a runner", () => 
   const wrote = (agentId: string, sessionId: string, secondsAgo: number) =>
     q(
       `insert into proposals (id, target_type, target_id, proposal_type, status, data, agent_user_id, session_id, created_at, updated_at)
-       values (gen_random_uuid(), 'entity', 'e', 'entity.create', 'auto_approved', '{}'::jsonb, $1, $2, now() - make_interval(secs => $3), now())`,
+       values (gen_random_uuid(), 'entity', 'e', 'entity.create', 'auto_approved', '{"actsWithAccountOf":null}'::jsonb, $1, $2, now() - make_interval(secs => $3), now())`,
       [agentId, sessionId, secondsAgo]
     );
 

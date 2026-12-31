@@ -1895,7 +1895,13 @@ describe('include: ["work"] — where its work stands', () => {
         [
           id,
           S_GATED,
-          JSON.stringify({ sessionId: S_GATED, stageKey, stageName, sourceId }),
+          JSON.stringify({
+            actsWithAccountOf: null,
+            sessionId: S_GATED,
+            stageKey,
+            stageName,
+            sourceId,
+          }),
           sourceId,
           S_GATED,
         ]

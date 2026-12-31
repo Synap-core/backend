@@ -605,7 +605,7 @@ describe("goals in the one plan (P7)", () => {
     // What `start_track` files for an agent: a track/create proposal under
     // the id it answers as `pendingTrackId`.
     await q(
-      `insert into proposals (id, target_type, target_id, status, data) values ($1, 'track', $2, 'pending', '{}'::jsonb)`,
+      `insert into proposals (id, target_type, target_id, status, data) values ($1, 'track', $2, 'pending', '{"actsWithAccountOf":null}'::jsonb)`,
       [proposalId, pendingGoal]
     );
     const reports = await addUnitBlockers({

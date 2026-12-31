@@ -150,7 +150,7 @@ async function pending(opts: {
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, data,
        created_by, agent_user_id, proposed_by_user_id, session_id, created_at, updated_at)
-     values ($1, $2, 'capture.graph', 'entity', $3, '{}'::jsonb, $4, $5, $6, $7, now(), now())`,
+     values ($1, $2, 'capture.graph', 'entity', $3, '{"actsWithAccountOf":null}'::jsonb, $4, $5, $6, $7, now(), now())`,
     [
       id,
       opts.status ?? "pending",

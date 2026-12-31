@@ -186,7 +186,7 @@ vi.mock("../../../utils/permission-check.js", () => ({
         return { allowed: true };
       await h.client!.query(
         `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status)
-         values ($1,$2,'playbook',gen_random_uuid()::text,'playbook.create',$3::jsonb,'pending')`,
+         values ($1,$2,'playbook',gen_random_uuid()::text,'playbook.create',($3::jsonb || '{"actsWithAccountOf":null}'::jsonb),'pending')`,
         [h.filedProposalId, o.workspaceId ?? null, JSON.stringify(o.data ?? {})]
       );
       return { proposalId: h.filedProposalId };

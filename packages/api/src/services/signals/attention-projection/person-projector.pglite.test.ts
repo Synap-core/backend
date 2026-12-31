@@ -106,7 +106,7 @@ describe("needs-you projector: a person's kinds", { timeout: 60_000 }, () => {
     const id = randomUUID();
     await q(
       `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by)
-       values ($1, 'entity', $2, 'create', '{"title":"Acme"}'::jsonb, 'pending', $3)`,
+       values ($1, 'entity', $2, 'create', '{"actsWithAccountOf":null,"title":"Acme"}'::jsonb, 'pending', $3)`,
       [id, randomUUID(), ME]
     );
     await projectFact(fact("proposal.created.completed", id));
@@ -128,7 +128,7 @@ describe("needs-you projector: a person's kinds", { timeout: 60_000 }, () => {
     const [id, session] = [randomUUID(), randomUUID()];
     await q(
       `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id)
-       values ($1, 'entity', $2, 'create', '{"title":"Beta"}'::jsonb, 'pending', $3, $4)`,
+       values ($1, 'entity', $2, 'create', '{"actsWithAccountOf":null,"title":"Beta"}'::jsonb, 'pending', $3, $4)`,
       [id, randomUUID(), ME, session]
     );
     const send = vi.fn(async () => null);

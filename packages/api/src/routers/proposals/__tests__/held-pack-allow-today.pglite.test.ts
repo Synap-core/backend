@@ -117,6 +117,7 @@ async function filePack(): Promise<string> {
       id,
       AGENT,
       JSON.stringify({
+        actsWithAccountOf: null,
         day: new Date().toISOString().slice(0, 10),
         agentUserId: AGENT,
         deferredWrites: [],
@@ -287,7 +288,7 @@ describe("F3 — approve and allow today", () => {
     const id = randomUUID();
     await q(
       `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, data, revision_history, created_at, updated_at)
-       values ($1, 'pending', 'create', 'entity', $2, null, $3, $3, '{}'::jsonb, '[]'::jsonb, now(), now())`,
+       values ($1, 'pending', 'create', 'entity', $2, null, $3, $3, '{"actsWithAccountOf":null}'::jsonb, '[]'::jsonb, now(), now())`,
       [id, randomUUID(), AGENT]
     );
     await expect(approve(human(PERSON), id, true)).rejects.toThrow(

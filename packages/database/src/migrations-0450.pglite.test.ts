@@ -50,7 +50,7 @@ beforeAll(async () => {
       ('${PROJECT}', 'person', 'editor'), ('${PROJECT}', 'agent', 'editor');
     INSERT INTO proposals (id, status, target_type, proposal_type, data) VALUES
       ('${JOIN}', 'pending', 'workspace', 'join', '{"role":"editor"}'),
-      ('${OTHER}', 'pending', 'entity', 'create', '{}'),
+      ('${OTHER}', 'pending', 'entity', 'create', '{"actsWithAccountOf":null}'),
       ('${DECIDED_JOIN}', 'approved', 'workspace', 'join', '{}');
   `);
   await pg.exec(M0450);

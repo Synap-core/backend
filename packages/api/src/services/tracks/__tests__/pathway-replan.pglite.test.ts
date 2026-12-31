@@ -69,7 +69,11 @@ vi.mock("../../capture-agent/submit-capture-graph.js", () => ({
       [
         id,
         randomUUID(),
-        JSON.stringify({ ...pod.data, operations: [] }),
+        JSON.stringify({
+          actsWithAccountOf: null,
+          ...pod.data,
+          operations: [],
+        }),
         pod.author,
       ]
     );
@@ -388,7 +392,14 @@ describe("one pending per pathway, budgeted, never the same step twice", () => {
       await q(
         `insert into proposals (id, status, target_type, target_id, proposal_type, data, created_by, created_at)
          values (gen_random_uuid(), 'rejected', 'entity', gen_random_uuid(), 'import.graph', $1::jsonb, $2, now())`,
-        [JSON.stringify({ replanOf: g, replanFor: [] }), PATHWAY_REPLAN_AUTHOR]
+        [
+          JSON.stringify({
+            actsWithAccountOf: null,
+            replanOf: g,
+            replanFor: [],
+          }),
+          PATHWAY_REPLAN_AUTHOR,
+        ]
       );
     }
     await step(g, { status: "cancelled" });
@@ -408,6 +419,7 @@ describe("one pending per pathway, budgeted, never the same step twice", () => {
        values (gen_random_uuid(), 'approved', 'entity', gen_random_uuid(), 'import.graph', $1::jsonb, $2, now() - interval '8 days')`,
       [
         JSON.stringify({
+          actsWithAccountOf: null,
           replanOf: g,
           replanFor: [first],
           materialized: {

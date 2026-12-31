@@ -459,7 +459,7 @@ describe("D4 an agent proposes into the domain; the stamp follows the approval",
     const proposalId = randomUUID();
     await q(
       `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', 'focus_session', $2, 'create', $3::jsonb)`,
-      [proposalId, data.id, JSON.stringify({ data })]
+      [proposalId, data.id, JSON.stringify({ actsWithAccountOf: null, data })]
     );
     await proposalExecRegistry.resolveExact("focus_session/create")!.execute({
       proposal: {

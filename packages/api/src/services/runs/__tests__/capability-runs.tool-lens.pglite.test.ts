@@ -139,7 +139,11 @@ async function insertProposal(row: {
       row.proposalType,
       row.correlationId ?? randomUUID(),
       row.createdAt,
-      JSON.stringify({ runResult: { ok: 1 }, ...row.data }),
+      JSON.stringify({
+        actsWithAccountOf: null,
+        runResult: { ok: 1 },
+        ...row.data,
+      }),
     ]
   );
 }

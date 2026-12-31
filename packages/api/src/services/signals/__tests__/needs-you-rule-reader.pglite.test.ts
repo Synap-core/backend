@@ -351,7 +351,7 @@ describe("listNeedsYouOwed + countNeedsYou: THE rule through the reader", () => 
     const pending = (id: string, proposalType: string, data: unknown) =>
       q(
         `insert into proposals (id, session_id, proposal_type, target_type, status, data, created_at)
-         values ($1, $2, $3, 'entity', 'pending', $4::jsonb, $5)`,
+         values ($1, $2, $3, 'entity', 'pending', ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), $5)`,
         [randomUUID(), id, proposalType, JSON.stringify(data), ago(DAY)]
       );
     // A gate: needs you. Bookkeeping: a change to review. A wait on the

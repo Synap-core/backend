@@ -205,7 +205,11 @@ function governAsTheClassRow(): void {
         [
           id,
           (args.data as { id: string }).id,
-          JSON.stringify({ ...(args.data as object), _autoApprove: {} }),
+          JSON.stringify({
+            actsWithAccountOf: null,
+            ...(args.data as object),
+            _autoApprove: {},
+          }),
           USER,
           AGENT,
         ]

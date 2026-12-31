@@ -445,7 +445,7 @@ describe("a session that ENDS takes its pending stage gates with it", () => {
   async function proposal(sessionId: string, proposalType: string) {
     const r = await pg.query<{ id: string }>(
       `INSERT INTO proposals (target_type, target_id, proposal_type, data, status, session_id)
-       VALUES ('focus_session', $1, $2, '{"stageKey":"draft"}'::jsonb, 'pending', $3::uuid) RETURNING id`,
+       VALUES ('focus_session', $1, $2, '{"actsWithAccountOf":null,"stageKey":"draft"}'::jsonb, 'pending', $3::uuid) RETURNING id`,
       [sessionId, proposalType, sessionId]
     );
     return r.rows[0]!.id;
@@ -471,6 +471,7 @@ describe("a session that ENDS takes its pending stage gates with it", () => {
       [
         sessionId,
         JSON.stringify({
+          actsWithAccountOf: null,
           stageKey: "draft",
           failure: { errorClass: "conflict" },
           ...data,

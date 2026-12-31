@@ -242,7 +242,15 @@ describe("a person sets how one action runs, and the next run obeys", () => {
     const requestId = randomUUID();
     await q(
       `insert into proposals (id, created_by, target_type, proposal_type, status, data) values ($1, $2, 'capability', 'capability.run', 'pending', $3::jsonb)`,
-      [requestId, ALICE, JSON.stringify({ verbId: ACTION, skillId: SKILL_ID })]
+      [
+        requestId,
+        ALICE,
+        JSON.stringify({
+          actsWithAccountOf: null,
+          verbId: ACTION,
+          skillId: SKILL_ID,
+        }),
+      ]
     );
     await caller(ALICE).setActionMode({
       action: ACTION,

@@ -116,6 +116,7 @@ async function receipt(
       status,
       randomUUID(),
       JSON.stringify({
+        actsWithAccountOf: null,
         profileSlug: "note",
         _autoApprove: {
           approvedBy: "system:auto_approve",

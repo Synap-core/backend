@@ -134,6 +134,7 @@ async function pack(p: {
       A,
       p.proposalType ?? "cleanup_pack",
       JSON.stringify({
+        actsWithAccountOf: null,
         schema: 3,
         origin: "analysis",
         sourceId: A,

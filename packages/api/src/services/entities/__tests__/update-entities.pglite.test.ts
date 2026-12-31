@@ -82,7 +82,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
       holder.client as { query: (q: string, p: unknown[]) => Promise<unknown> }
     ).query(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
-       values ($1, $2, $3, 'entity', $4, $5::jsonb, 'agent-1', 'user-1')`,
+       values ($1, $2, $3, 'entity', $4, ($5::jsonb || '{"actsWithAccountOf":null}'::jsonb), 'agent-1', 'user-1')`,
       [id, status, proposalType, targetId, JSON.stringify(data)]
     );
     return id;

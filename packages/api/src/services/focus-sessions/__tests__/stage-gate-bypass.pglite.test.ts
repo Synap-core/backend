@@ -96,7 +96,7 @@ vi.mock("../../../utils/event-backed-proposal.js", () => ({
     const id = randomUUID();
     await h.client!.query(
       `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
-       values ($1, 'pending', $2, $3, $4, $5::jsonb, now(), now())`,
+       values ($1, 'pending', $2, $3, $4, ($5::jsonb || '{"actsWithAccountOf":null}'::jsonb), now(), now())`,
       [id, p.proposalType, p.targetType, p.targetId, JSON.stringify(p.data)]
     );
     return { proposal: { id } };

@@ -172,7 +172,7 @@ async function approve(opts: {
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
      values ($1, 'pending', 'create', 'focus_session', $2, $3::jsonb, now(), now())`,
-    [proposalId, targetId, JSON.stringify({ data })]
+    [proposalId, targetId, JSON.stringify({ actsWithAccountOf: null, data })]
   );
   const executor = proposalExecRegistry.resolveExact("focus_session/create")!;
   const result = await executor.execute({
@@ -376,7 +376,11 @@ describe("session dedup — one open session per goal + scope", () => {
       await q(
         `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_at, updated_at)
          values ($1, 'pending', 'create', 'focus_session', $2, $3::jsonb, now(), now())`,
-        [proposalId, targetId, JSON.stringify({ data })]
+        [
+          proposalId,
+          targetId,
+          JSON.stringify({ actsWithAccountOf: null, data }),
+        ]
       );
       const apply = () =>
         proposalExecRegistry.resolveExact("focus_session/create")!.execute({

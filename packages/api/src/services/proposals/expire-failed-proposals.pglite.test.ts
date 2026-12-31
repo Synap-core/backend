@@ -116,6 +116,7 @@ async function run(opts: {
       id,
       opts.status,
       JSON.stringify({
+        actsWithAccountOf: null,
         skillId: SKILL,
         verbId: null,
         ...(opts.errorClass
@@ -153,6 +154,7 @@ async function failedRequest(opts: {
       opts.proposalType,
       opts.targetType,
       JSON.stringify({
+        actsWithAccountOf: null,
         ...opts.data,
         failure: { errorClass: opts.errorClass },
       }),

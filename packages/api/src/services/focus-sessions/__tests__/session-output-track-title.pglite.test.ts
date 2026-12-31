@@ -156,7 +156,7 @@ async function approveTrackCreateFromSession(name: string) {
   };
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, session_id, project_id, agent_user_id, data, comments, revision_history, created_at, updated_at)
-     values ($1, 'pending', 'create', 'track', $2, $3, $4, $5, $6::jsonb, '[]'::jsonb, '[]'::jsonb, now(), now())`,
+     values ($1, 'pending', 'create', 'track', $2, $3, $4, $5, ($6::jsonb || '{"actsWithAccountOf":null}'::jsonb), '[]'::jsonb, '[]'::jsonb, now(), now())`,
     [proposalId, trackId, sessionId, PROJECT, AGENT, JSON.stringify(data)]
   );
   const { db } = await import("@synap/database");

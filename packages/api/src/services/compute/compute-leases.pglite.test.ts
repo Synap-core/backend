@@ -271,7 +271,7 @@ describe("the TTL sweeper", () => {
   it("destroys a lease past its TTL through the declared release verb, and records it", async () => {
     await pg.query(
       `insert into proposals (id, target_type, target_id, proposal_type, status, data)
-       values ($1, 'capability', $2, 'capability.run', 'approved', '{"summary":"Start"}'::jsonb)`,
+       values ($1, 'capability', $2, 'capability.run', 'approved', '{"actsWithAccountOf":null,"summary":"Start"}'::jsonb)`,
       [PROPOSAL_ID, PROVISION_ID]
     );
     await start({ ttlMinutes: 60, maxSpendCents: 300 }, PROPOSAL_ID);
@@ -393,7 +393,7 @@ describe("a new pod's server (plan a640c5bb B1)", () => {
   it("is kept once its code registered, and never destroyed", async () => {
     await pg.query(
       `insert into proposals (id, target_type, target_id, proposal_type, status, data)
-       values ($1, 'capability', $2, 'capability.run', 'approved', '{"summary":"Start"}'::jsonb)`,
+       values ($1, 'capability', $2, 'capability.run', 'approved', '{"actsWithAccountOf":null,"summary":"Start"}'::jsonb)`,
       [PROPOSAL_ID, PROVISION_ID]
     );
     await podStart(PROPOSAL_ID);

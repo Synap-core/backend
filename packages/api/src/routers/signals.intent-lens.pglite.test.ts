@@ -220,7 +220,7 @@ async function proposal(o: {
 }) {
   await q(
     `insert into proposals (id, proposal_type, target_type, target_id, data, status, session_id, created_by, created_at, updated_at)
-     values ($1, $2, $3, $4, $5::jsonb, 'pending', $6, $7, now() - interval '20 minutes', now())`,
+     values ($1, $2, $3, $4, ($5::jsonb || '{"actsWithAccountOf":null}'::jsonb), 'pending', $6, $7, now() - interval '20 minutes', now())`,
     [
       randomUUID(),
       o.type,

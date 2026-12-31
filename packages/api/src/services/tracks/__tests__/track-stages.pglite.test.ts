@@ -238,7 +238,12 @@ async function execute(
   const proposalId = randomUUID();
   await q(
     `insert into proposals (id, status, target_type, target_id, proposal_type, data) values ($1, 'pending', $2, $3, 'create', $4::jsonb)`,
-    [proposalId, opts.targetType, opts.targetId, JSON.stringify({ data })]
+    [
+      proposalId,
+      opts.targetType,
+      opts.targetId,
+      JSON.stringify({ actsWithAccountOf: null, data }),
+    ]
   );
   const executor = proposalExecRegistry.resolveExact(key);
   if (!executor) throw new Error(`no executor ${key}`);

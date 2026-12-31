@@ -94,7 +94,7 @@ vi.mock("../../utils/permission-check.js", async (importOriginal) => ({
     const id = randomUUID();
     await h.client!.query(
       `insert into proposals (id, proposed_by_user_id, created_by, workspace_id, target_type, target_id, proposal_type, status, data, agent_user_id, governance_reason, subject_user_id, created_at, updated_at)
-       values ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$2,now(),now())`,
+       values ($1,$2,$3,$4,$5,$6,$7,'pending',($8::jsonb || '{"actsWithAccountOf":null}'::jsonb),$9,$10,$2,now(),now())`,
       [
         id,
         input.userId,
