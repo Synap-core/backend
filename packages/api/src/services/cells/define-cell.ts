@@ -266,6 +266,7 @@ export async function readStoredCellContent(
     .select({
       rendererType: widgetDefinitions.rendererType,
       externalHosts: widgetDefinitions.externalHosts,
+      reads: widgetDefinitions.reads,
     })
     .from(widgetDefinitions)
     .where(
@@ -285,6 +286,7 @@ export async function readStoredCellContent(
     ? {
         rendererType: stored.rendererType ?? null,
         externalHosts: stored.externalHosts ?? null,
+        reads: stored.reads ?? null,
       }
     : null;
 }
@@ -351,10 +353,10 @@ export async function stampCellDefinePayload<T extends Record<string, unknown>>(
       ...(kept.length > 0 ? { [KEPT_CELL_SITES_KEY]: kept } : {}),
       ...(reaches
         ? {
-            [CELL_SITES_NOTE_KEY]: cellSitesNote(
-              Array.isArray(rest.reads)
-                ? (rest.reads as CellBridgeDeclaredReads)
-                : null
+            [CELL_SITES_NOTE_KEY]: await cellSitesNote(
+              rest.reads,
+              workspaceId,
+              reader
             ),
           }
         : {}),
@@ -1105,6 +1107,7 @@ async function writeCell(
     rendererSource: widgetDefinitions.rendererSource,
     deps: widgetDefinitions.deps,
     externalHosts: widgetDefinitions.externalHosts,
+    reads: widgetDefinitions.reads,
   };
   let written:
     | {
@@ -1113,6 +1116,7 @@ async function writeCell(
         rendererSource: string | null;
         deps: Record<string, string> | null;
         externalHosts: string[] | null;
+        reads: unknown;
       }
     | undefined;
 
@@ -1222,6 +1226,7 @@ async function writeCell(
       rendererSource: written.rendererSource,
       deps: written.deps,
       externalHosts: written.externalHosts,
+      reads: written.reads,
     });
     const stamped = await db
       .update(widgetDefinitions)

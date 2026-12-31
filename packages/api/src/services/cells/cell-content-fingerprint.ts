@@ -7,7 +7,9 @@
  * The content is what the frame runs and what it may reach: the mechanism
  * (`rendererType`), the source, the runtime `deps` and the egress grant
  * (`externalHosts`). Name, icon, size and config are presentation: they do not
- * change what runs, so they are not in it.
+ * change what runs, so they are not in it. A cell that reaches a website also
+ * carries what it READS: that is what the website could receive, so a yes to
+ * one never covers wider reads.
  *
  * Two places carry it, computed by the same function over the same resolved
  * content (the payload as the row it writes keeps it, `proposedCellContent`):
@@ -26,6 +28,7 @@
  * the fingerprint yet. The canonical form below is what a client would hash.
  */
 import { createHash } from "node:crypto";
+import { storedDeclaredReads } from "@synap-core/types/cell-bridge";
 import { isHtmlPageSource } from "@synap-core/types/renderables";
 import { stableStringify } from "../../utils/stable-stringify.js";
 
@@ -44,6 +47,11 @@ export interface CellContent {
   rendererSource: string;
   deps?: Record<string, string> | null;
   externalHosts?: readonly string[] | null;
+  /**
+   * What it declares it reads, as stored or as it will be. Left out reads as
+   * "nothing", so a caller that forgets it matches no cell that reads.
+   */
+  reads?: unknown;
 }
 
 /** Bumped only if the canonical form changes; every stored value then reads as different. */
@@ -69,6 +77,13 @@ export function cellContentFingerprint(content: CellContent): string {
     rendererSource: content.rendererSource,
     deps: content.deps ?? {},
     externalHosts: hosts.length > 0 ? hosts : null,
+    ...(hosts.length > 0
+      ? {
+          reads: (storedDeclaredReads(content.reads) ?? [])
+            .map((read) => stableStringify(read))
+            .sort(),
+        }
+      : {}),
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -90,6 +105,8 @@ export function gatedRendererTypeOf(
 export interface StoredCellContent {
   rendererType: string | null;
   externalHosts: readonly string[] | null;
+  /** What it declares it reads. */
+  reads?: unknown;
 }
 
 /**
@@ -127,6 +144,8 @@ export function proposedCellContent(
       asked.length > 0
         ? [...new Set([...(stored?.externalHosts ?? []), ...asked])]
         : (stored?.externalHosts ?? null),
+    // The approval writes what the payload declares, or that it reads nothing.
+    reads: payload.reads,
   };
 }
 

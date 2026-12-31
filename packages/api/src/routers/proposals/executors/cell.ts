@@ -323,6 +323,7 @@ async function allowedSitesOf(
       source: content.rendererSource,
       rendererType: content.rendererType,
       deps: undefined,
+      reads: content.reads,
       isPerson: true,
     })
   );

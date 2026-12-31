@@ -60,6 +60,19 @@ describe("cellContentFingerprint", () => {
     );
   });
 
+  it("covers what the cell reads as soon as it reaches a website, and only then", () => {
+    const deals = { op: "entities.list", params: { profileSlug: "deal" } };
+    const docs = { op: "documents.get" };
+    const of = (reads: unknown, externalHosts: string[] | null) =>
+      cellContentFingerprint({ ...BASE, externalHosts, reads });
+    const site = ["https://api.vendor.com"];
+    expect(of([deals, docs], site)).not.toBe(of([deals], site));
+    expect(of([deals], site)).not.toBe(of([], site));
+    expect(of([deals, docs], site)).toBe(of([docs, deals], site));
+    expect(of(undefined, site)).toBe(of([], site));
+    expect(of([deals], null)).toBe(of([], null));
+  });
+
   it("does not change with what does not change what runs", () => {
     const hosts = cellContentFingerprint({
       ...BASE,

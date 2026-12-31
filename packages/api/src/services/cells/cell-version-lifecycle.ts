@@ -426,6 +426,7 @@ function draftFingerprint(d: Definition): string | null {
     rendererSource: d.rendererSource,
     deps: (d.deps as Record<string, string> | null) ?? null,
     externalHosts: (d.externalHosts as string[] | null) ?? null,
+    reads: d.reads,
   });
 }
 

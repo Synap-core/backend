@@ -6,7 +6,7 @@
  *
  * TWO STEPS, so nobody grants what they were not shown:
  *   1. The save is refused with the full list and `contentSha256`, the
- *      fingerprint of exactly this source WITH exactly this list
+ *      fingerprint of exactly this source, what it reads and this list
  *      (`cellContentFingerprint`, the value approvals are already tied to).
  *   2. The client shows the list; on a yes it saves again with that list and
  *      that fingerprint. Another source or another list has another
@@ -175,6 +175,8 @@ export function resolveCellSites(input: {
   source: string;
   rendererType: string;
   deps: Record<string, string> | undefined;
+  /** What the cell will read once written: the yes covers that and no more. */
+  reads: unknown;
   /** A person in their own browser session: no key, agent, app token or hub call. */
   isPerson: boolean;
 }): string[] | undefined {
@@ -217,6 +219,7 @@ export function resolveCellSites(input: {
     rendererSource: source,
     deps: input.deps,
     externalHosts: sites,
+    reads: input.reads,
   });
   if (
     stated &&
