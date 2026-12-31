@@ -17,3 +17,16 @@ export function entitiesFilterFrom(params: URLSearchParams | null): {
     kind: SLUG.test(kind) ? kind : "",
   };
 }
+
+/** Write the filters back into the address, without a new page. */
+export function keepEntitiesFilter(filter: {
+  space: string | null;
+  kind: string;
+}): void {
+  const url = new URL(window.location.href);
+  for (const [key, value] of Object.entries(filter)) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
+  window.history.replaceState(window.history.state, "", url);
+}

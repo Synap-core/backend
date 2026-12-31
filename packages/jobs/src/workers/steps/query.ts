@@ -1,6 +1,6 @@
 /**
- * `query` step executor — queries entities by profile slug and/or role
- * category with the shared query-DSL filter/orderBy.
+ * `query` step executor: the records of a kind and/or role category that match
+ * the shared filters (`filters`; the older `filter` is read into them).
  */
 import {
   db,
@@ -23,21 +23,69 @@ import { entityQueryVisibilityWhere } from "../entity-query-scope.js";
 import {
   resolveQueryProfileSlug,
   resolveQueryRoleCategory,
-  parseQueryFilterConditions,
   parseQueryOrderBy,
-  queryConditionSql,
   numericPropertyExpr,
 } from "../query-dsl.js";
+import { deepResolveTemplates } from "../template-resolve.js";
+import {
+  recordClauseSql,
+  RecordClauseRefusedError,
+} from "../../utils/record-clause.js";
+import {
+  readStoredFilter,
+  storedFiltersWhere,
+} from "../../utils/stored-filter-words.js";
+import { readRecordClause } from "@synap-core/types/automations";
 import type { StepContext } from "../automation-executor-types.js";
 
 export interface QueryStepData {
   profileSlug?: string;
   roleCategory?: string;
+  /** The shared filters, as lists and views take them; all must hold. */
+  filters?: unknown;
+  /** The older words for the same thing, still read as stored. */
   filter?: string | Record<string, unknown>;
   limit: number;
   scope?: string;
   orderBy?: string;
   orderDir?: string;
+}
+
+/**
+ * The step's `filters` with this run's values in them. A `{{reference}}` that
+ * resolves to nothing fails the step: as an empty value it would quietly ask
+ * another question. Null: the step has none.
+ */
+function readFilters(
+  data: QueryStepData,
+  profileSlug: string,
+  context: StepContext
+) {
+  if (data.filters === undefined || data.filters === null) return null;
+  const list = Array.isArray(data.filters) ? data.filters : [data.filters];
+  if (list.length === 0) return null;
+  const filters = list.map((raw) => {
+    const said = (raw as { value?: unknown } | null)?.value;
+    const filter = deepResolveTemplates(raw, context) as { value?: unknown };
+    const pairs = Array.isArray(said)
+      ? said.map((v, i) => [v, (filter.value as unknown[])[i]] as const)
+      : [[said, filter?.value] as const];
+    for (const [v, now] of pairs) {
+      const blank = now === undefined || now === null || now === "";
+      if (blank && typeof v === "string" && v.includes("{{")) {
+        throw new RecordClauseRefusedError(
+          `query node: ${JSON.stringify(v)} in its filters is empty in this run; refusing to run the query on an empty value`
+        );
+      }
+    }
+    return filter;
+  });
+  const read = readRecordClause(
+    { ...(profileSlug ? { profileSlug } : {}), filters },
+    "query node: filters"
+  );
+  if (!read.ok) throw new RecordClauseRefusedError(read.error);
+  return read.clause;
 }
 
 /**
@@ -51,13 +99,19 @@ async function askedFor(
   facetScope: Parameters<typeof profileScopeConditions>[2],
   ruleProjectId: string | null | undefined
 ): Promise<SQL[] | null> {
+  const ownerId = facetScope.userId;
   const profileSlug = resolveQueryProfileSlug(data, context);
   const roleCategory = resolveQueryRoleCategory(data, context);
 
   if (!profileSlug && !roleCategory)
     throw new Error("query node: profileSlug or roleCategory is required");
   // An unreadable filter fails the step before anything is read (it throws).
-  const filterConditions = parseQueryFilterConditions(data.filter, context);
+  const stored = readStoredFilter(data.filter, context);
+  const clause = readFilters(data, profileSlug, context);
+  if (clause && !ownerId)
+    throw new Error(
+      "query node: filters are read as its owner, and it has none"
+    );
 
   const conditions: SQL[] = [];
   if (profileSlug) {
@@ -83,8 +137,20 @@ async function askedFor(
   // negotiation → draft a follow-up") never works on probe or demo rows,
   // unless the rule is scoped to that demo project.
   conditions.push(listableEntityWhere({ revealSampleOf: ruleProjectId }));
-  for (const condition of filterConditions) {
-    conditions.push(queryConditionSql(condition));
+  if (stored.length > 0) {
+    conditions.push(
+      await storedFiltersWhere({
+        stored,
+        ...(profileSlug ? { kind: profileSlug } : {}),
+      })
+    );
+  }
+  if (clause && ownerId) {
+    conditions.push(
+      await recordClauseSql(clause, ownerId, {
+        workspaceId: facetScope.workspaceId,
+      })
+    );
   }
   return conditions;
 }

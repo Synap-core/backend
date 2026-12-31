@@ -53,7 +53,7 @@ import {
   isAbsentParamValue,
   workLeft,
 } from "@synap/playbooks";
-import { evaluateSubjectFilter } from "../playbooks/subject-filter.js";
+import type { SubjectFilterVerdict } from "../playbooks/subject-filter.js";
 import {
   dedicatedSubjectId,
   isPinnedStrategy,
@@ -90,6 +90,11 @@ export interface BindingSituation {
     title?: string | null;
     preview?: string | null;
     properties: Record<string, unknown>;
+    /**
+     * Each playbook's own filter on this subject, already judged
+     * (`subjectFilterVerdicts`); a playbook with none is absent.
+     */
+    filterVerdicts?: ReadonlyMap<string, SubjectFilterVerdict>;
     /** Its declared path and where it stands on it; absent = it has none. */
     path?: {
       current: string | null;
@@ -187,7 +192,7 @@ function coversSubject(
   const dedicated = dedicatedSubjectId(p.subjectProfile);
   if (dedicated && dedicated !== (subject.id ?? null)) return false;
   const filter = (p.subjectProfile as { filter?: unknown } | null)?.filter;
-  if (evaluateSubjectFilter(filter, subject.properties) !== "pass") {
+  if (filter != null && subject.filterVerdicts?.get(p.id) !== "pass") {
     return false;
   }
   const { statusProperty, humanOnlyStatuses } = readSubjectLifecycle(

@@ -72,6 +72,8 @@ export type RendererPackDefaults = {
   document?: string;
   /** Where slides are edited by hand (frame contract 66, `defaults.slides`). */
   slides?: string;
+  /** Where a made page is edited by hand (frame contract 73, `defaults.page`). */
+  page?: string;
   /** The command bar ⌘K opens (frame contract 22, `defaults["command-bar"]`). */
   "command-bar"?: string;
 } & Partial<Record<EngineObjectKind, string>>;
@@ -101,6 +103,8 @@ export interface RenderersStatus {
     version: string;
     setSha256: string;
     reactVersion: string;
+    /** Which part of the bundle the pod holds. Absent: the pod did not say. */
+    part?: "full" | "public";
   } | null;
   /**
    * The bundle's defaults, by the bundle's cell KEY (`board`); the cell is
@@ -161,13 +165,15 @@ export function readRenderersStatus(data: unknown): RenderersStatus | null {
   const d = data as Record<string, unknown>;
   if (!Array.isArray(d.installed)) return null;
   const b = d.bundle as Record<string, unknown> | null | undefined;
-  const bundle =
+  // Typed, so `part` stays one of its two words.
+  const bundle: RenderersStatus["bundle"] =
     b && isStr(b.slug) && isStr(b.setSha256)
       ? {
           slug: b.slug,
           version: isStr(b.version) ? b.version : "",
           setSha256: b.setSha256,
           reactVersion: isStr(b.reactVersion) ? b.reactVersion : "",
+          ...(b.part === "full" || b.part === "public" ? { part: b.part } : {}),
         }
       : null;
   const defaults = readDefaults(d.defaults);
@@ -217,6 +223,7 @@ function readDefaults(value: unknown): RendererPackDefaults {
       : {}),
     ...(isStr(raw.document) ? { document: raw.document } : {}),
     ...(isStr(raw.slides) ? { slides: raw.slides } : {}),
+    ...(isStr(raw.page) ? { page: raw.page } : {}),
     ...(isStr(raw["command-bar"]) ? { "command-bar": raw["command-bar"] } : {}),
     ...engineDefaults(raw),
     views,
@@ -287,7 +294,7 @@ export function bundleFallback(
 ): RendererCellRef | null {
   if (
     subject.kind === "document" &&
-    !subject.deck &&
+    !subject.edits &&
     !EDITABLE_DOCUMENT_TYPES.has(subject.documentType)
   ) {
     return null;
@@ -398,9 +405,9 @@ export function readsBindings(
   if (subject.kind === "engine" || subject.kind === "home") return true;
   // A document's own look is a cell attached to it (Look picker slice 3):
   // worth reading whenever a cell is installed here (any one may be it).
-  // Slides are edited by the pack's own cell: no look of theirs is read.
+  // Slides and pages are edited by the pack's own cell: no look of theirs is read.
   if (subject.kind === "document")
-    return !subject.deck && status.installed.length > 0;
+    return !subject.edits && status.installed.length > 0;
   if (subject.kind === "host-slot") return couldDrawHere(status, subject);
   if (subject.kind !== "entity") return false;
   return subject.slot === "entity-detail" || couldDrawHere(status, subject);

@@ -5,7 +5,7 @@
  * (`@synap-core/types/i18n`): English is the source and the type. DRAFT
  * French ("vous"), awaiting the founder's review.
  *
- * "Change the owner", the pod roles and Make / Remove admin (founder,
+ * The door to Ownership, the pod roles and Make / Remove admin (founder,
  * 15 Dec 2026) are catalogued here from the start.
  */
 import type { Catalog } from "@synap-core/types/i18n";
@@ -43,31 +43,9 @@ export const en = {
     "The email may still arrive, but nothing confirmed it. Share this link to be sure.",
   "add.mail.not_sent": "The email didn’t go. Share this link directly.",
   "owner.change": "Change the owner",
-  "owner.dialog.title": "Change the owner",
-  "owner.dialog.lead": "They will own this pod. You will stay as an admin.",
-  "owner.dialog.how":
-    "They get an email with a link that works for 7 days. They finish their setup, accept, and only then does the pod change hands. You can cancel it until they accept.",
-  "owner.dialog.email": "Their email",
-  "owner.dialog.send": "Send the invitation",
-  "owner.dialog.sending": "Sending…",
-  "owner.dialog.cancel": "Cancel",
-  "owner.dialog.done": "Done",
-  "owner.dialog.sent": "Invitation sent to {email}.",
-  "owner.dialog.mail.no_mailer":
-    "Email can’t be sent from here. Send them this link yourself:",
-  "owner.dialog.mail.no_answer":
-    "The email may still arrive, but nothing confirmed it. To be sure, send them this link yourself:",
-  "owner.dialog.mail.not_sent":
-    "No email went out ({reason}). Send them this link yourself:",
+  "owner.waiting": "See the waiting change of owner",
   "link.copy": "Copy",
   "link.copied": "Copied",
-  "owner.pending": "Invited to own this pod · {expiry}",
-  "owner.pending.copy": "Copy a new link",
-  "owner.pending.copied": "New link copied. The previous link no longer works.",
-  "owner.pending.show":
-    "Here is the new link. The previous link no longer works.",
-  "owner.pending.revoke": "Cancel the change",
-  "owner.pending.revoked": "The change of owner is cancelled.",
   "admin.make": "Make admin",
   "admin.remove": "Remove admin",
   "admin.made": "{name} is now a pod admin.",
@@ -151,7 +129,6 @@ export const en = {
   "person.remove.failed": "Couldn’t remove the person",
   "admin.makeFailed": "Couldn’t make {name} admin",
   "admin.removeFailed": "Couldn’t remove {name} as admin",
-  "owner.pending.revokeFailed": "Couldn’t cancel the change of owner",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -189,33 +166,9 @@ export const fr: Catalog<typeof en> = {
   "add.mail.not_sent":
     "L’e-mail n’est pas parti. Partagez ce lien directement.",
   "owner.change": "Changer de propriétaire",
-  "owner.dialog.title": "Changer de propriétaire",
-  "owner.dialog.lead":
-    "Cette personne deviendra propriétaire de ce pod. Vous resterez administrateur.",
-  "owner.dialog.how":
-    "Elle reçoit un e-mail avec un lien valable 7 jours. Elle termine son installation, accepte, et c’est seulement alors que le pod change de mains. Vous pouvez annuler jusqu’à ce qu’elle accepte.",
-  "owner.dialog.email": "Son adresse e-mail",
-  "owner.dialog.send": "Envoyer l’invitation",
-  "owner.dialog.sending": "Envoi…",
-  "owner.dialog.cancel": "Annuler",
-  "owner.dialog.done": "Terminé",
-  "owner.dialog.sent": "Invitation envoyée à {email}.",
-  "owner.dialog.mail.no_mailer":
-    "L’envoi d’e-mails n’est pas possible ici. Envoyez-lui ce lien vous-même :",
-  "owner.dialog.mail.no_answer":
-    "L’e-mail peut encore arriver, mais rien ne le confirme. Pour être sûr, envoyez-lui ce lien vous-même :",
-  "owner.dialog.mail.not_sent":
-    "Aucun e-mail n’est parti ({reason}). Envoyez-lui ce lien vous-même :",
+  "owner.waiting": "Voir le changement de propriétaire en attente",
   "link.copy": "Copier",
   "link.copied": "Copié",
-  "owner.pending": "Invité à devenir propriétaire du pod · {expiry}",
-  "owner.pending.copy": "Copier un nouveau lien",
-  "owner.pending.copied":
-    "Nouveau lien copié. L’ancien lien ne fonctionne plus.",
-  "owner.pending.show":
-    "Voici le nouveau lien. L’ancien lien ne fonctionne plus.",
-  "owner.pending.revoke": "Annuler le changement",
-  "owner.pending.revoked": "Le changement de propriétaire est annulé.",
   "admin.make": "Nommer administrateur",
   "admin.remove": "Retirer l’administration",
   "admin.made": "{name} est maintenant administrateur du pod.",
@@ -258,7 +211,7 @@ export const fr: Catalog<typeof en> = {
   "person.revoke.self": "Vous ne pouvez pas révoquer vos propres clés ici.",
   "person.revoke.title": "Révoquer toutes les clés de {email} ?",
   "person.revoke.body":
-    "Toutes les clés d’API actives créées par cette personne cessent aussitôt de fonctionner : les scripts, CLI et apps qui les utilisent échoueront.",
+    "Toutes les clés d’API actives créées par cette personne cessent aussitôt de fonctionner : les scripts, CLI et applications qui les utilisent échoueront.",
   "person.revoke.keeps":
     "Elle garde son compte, sa connexion et ses espaces, et peut créer de nouvelles clés ensuite. Les agents qu’elle a connectés ont leurs propres clés : déconnectez-les depuis Agents.",
   "person.revoke.done":
@@ -299,6 +252,4 @@ export const fr: Catalog<typeof en> = {
   "person.remove.failed": "Impossible de retirer la personne",
   "admin.makeFailed": "Impossible de nommer {name} administrateur",
   "admin.removeFailed": "Impossible de retirer l’administration à {name}",
-  "owner.pending.revokeFailed":
-    "Impossible d’annuler le changement de propriétaire",
 };

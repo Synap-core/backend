@@ -33,8 +33,8 @@ export const en = {
   "role.open": "Opens the role {role} in Permissions",
   "add.button": "Add agent",
   "add.menu": "How the new agent runs",
-  "add.computer.description": "A program on a computer. The pod can start it.",
-  "add.self.description": "Any AI app with a key. The pod cannot start it.",
+  "add.computer.description": "A program on a computer. Synap can start it.",
+  "add.self.description": "Any AI app with a key. Synap cannot start it.",
   "add.computer.none.title": "Connect a computer first",
   "add.computer.none.body":
     "Run this once on the computer: it connects it and sets it up to start its agents. Then add the agent on its page.",
@@ -52,6 +52,14 @@ export const en = {
   "add.onComputer.failed": "Couldn’t add it to {computer}.",
   "add.onComputer.open": "Open {computer}",
   "add.onComputer.listFailed": "Couldn’t load your computers.",
+  "member.description": "Your agents, and what they are doing.",
+  "member.connect": "Connect your AI",
+  "member.find": "Find an agent",
+  "member.yours": "Your agents",
+  "member.on": "On {computer}",
+  "member.failed": "Couldn’t load your agents.",
+  "member.empty":
+    "No agent of yours yet. Connect your AI and it will show here.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -80,15 +88,15 @@ export const fr: Catalog<typeof en> = {
   "add.button": "Ajouter un agent",
   "add.menu": "Comment le nouvel agent fonctionne",
   "add.computer.description":
-    "Un programme sur un ordinateur. Le pod peut le démarrer.",
+    "Un programme sur un ordinateur. Synap peut le démarrer.",
   "add.self.description":
-    "Toute app d’IA munie d’une clé. Le pod ne peut pas la démarrer.",
+    "Toute application d’IA munie d’une clé. Synap ne peut pas la démarrer.",
   "add.computer.none.title": "Connectez d’abord un ordinateur",
   "add.computer.none.body":
     "Exécutez ceci une fois sur l’ordinateur : cela le connecte et le configure pour démarrer ses agents. Ajoutez ensuite l’agent sur sa page.",
-  "add.self.title": "Connecter une app d’IA",
+  "add.self.title": "Connecter une application d’IA",
   "add.self.body":
-    "Exécutez ceci sur l’ordinateur où tourne l’app d’IA. L’agent attend ensuite votre accord ici.",
+    "Exécutez ceci sur l’ordinateur où tourne l’application d’IA. L’agent attend ensuite votre accord ici.",
   "add.close": "Terminé",
   "add.title": "Ajouter un agent",
   "add.custom": "Un autre type d’agent",
@@ -100,4 +108,12 @@ export const fr: Catalog<typeof en> = {
   "add.onComputer.failed": "Impossible de l’ajouter à {computer}.",
   "add.onComputer.open": "Ouvrir {computer}",
   "add.onComputer.listFailed": "Impossible de charger vos ordinateurs.",
+  "member.description": "Vos agents, et ce qu’ils font.",
+  "member.connect": "Connecter votre IA",
+  "member.find": "Trouver un agent",
+  "member.yours": "Vos agents",
+  "member.on": "Sur {computer}",
+  "member.failed": "Impossible de charger vos agents.",
+  "member.empty":
+    "Aucun agent à vous pour l’instant. Connectez votre IA et elle s’affichera ici.",
 };

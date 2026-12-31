@@ -19,7 +19,10 @@ import { navHref } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { EntryCard } from "../../(admin)/marketplace/_lib/catalog-tab";
 import { marketEntryOf } from "../../(admin)/marketplace/_lib/market-address";
-import { useMarketplaceModal } from "../../(admin)/marketplace/_lib/marketplace-modal";
+import {
+  OpensMarketplace,
+  useGoToMarketplace,
+} from "../../(admin)/marketplace/_lib/marketplace-link";
 import {
   ResourceRowEmpty,
   ResourceRowError,
@@ -40,7 +43,7 @@ export function ToolsStepForm({
   toolsInstalled: number | null;
 }) {
   const t = useT(CATALOGS);
-  const market = useMarketplaceModal();
+  const goToMarketplace = useGoToMarketplace();
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const catalog = trpc.marketplace.list.useQuery(
     { kind: "capability", limit: 100 },
@@ -87,15 +90,12 @@ export function ToolsStepForm({
               <EntryCard
                 entry={entry}
                 showSource={false}
-                onOpen={
-                  market
-                    ? (row) =>
-                        market.open({
-                          entry: marketEntryOf(row),
-                          onInstalled: () =>
-                            setAdded((prev) => new Set(prev).add(keyOf(row))),
-                        })
-                    : undefined
+                onOpen={(row) =>
+                  goToMarketplace({
+                    entry: marketEntryOf(row),
+                    onInstalled: () =>
+                      setAdded((prev) => new Set(prev).add(keyOf(row))),
+                  })
                 }
               />
               {added.has(keyOf(entry)) && (
@@ -116,16 +116,7 @@ export function ToolsStepForm({
       )}
 
       <div>
-        {market ? (
-          <Button
-            size="sm"
-            variant="light"
-            radius="md"
-            onPress={() => market.open({ filter: { kind: "capability" } })}
-          >
-            {t("showAll")}
-          </Button>
-        ) : (
+        <OpensMarketplace request={() => ({ filter: { kind: "capability" } })}>
           <Button
             as={Link}
             href={navHref("marketplace")}
@@ -135,7 +126,7 @@ export function ToolsStepForm({
           >
             {t("showAll")}
           </Button>
-        )}
+        </OpensMarketplace>
       </div>
 
       <StepActions

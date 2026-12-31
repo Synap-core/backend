@@ -1,8 +1,8 @@
 /**
- * "Show pod operations" (founder, 15 Dec 2026): the route saves the person's
- * own choice through the pod's door, then sets a fresh console-view cookie so
- * the proxy asks "which console?" again at once. Behavioural: the route runs
- * with the Kratos and pod callers mocked, and the test reads what it called.
+ * "View as" (decision 7020a986): the route saves the person's own choice
+ * through the pod's door, then sets a fresh console-view cookie so the proxy
+ * asks "which console?" again at once. Behavioural: the route runs with the
+ * Kratos and pod callers mocked, and the test reads what it called.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,11 +22,8 @@ vi.mock("../../../lib/pod-trpc", () => ({
           ok: true,
           data: {
             podRole: "owner",
-            showOperations: (input as { showOperations: boolean })
-              .showOperations,
-            view: (input as { showOperations: boolean }).showOperations
-              ? "admin"
-              : "member",
+            viewAs: (input as { viewAs: string }).viewAs,
+            view: "member",
           },
         }
       : { ok: false, status: 503, message: "Could not reach this pod." };
@@ -52,25 +49,18 @@ beforeEach(() => {
 });
 
 describe("POST /api/console-view", () => {
-  it("saves the choice through the pod's own door and says the console it gives", async () => {
-    const res = await post({ showOperations: true, extra: "dropped" });
+  it("saves the choice through the pod's own door and says the level it gives", async () => {
+    const res = await post({ viewAs: "member", extra: "dropped" });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, view: "admin" });
+    expect(await res.json()).toEqual({ ok: true, viewAs: "member" });
     expect(calls).toEqual([
-      {
-        path: "preferences.setShowOperations",
-        input: { showOperations: true },
-      },
+      { path: "preferences.setViewAs", input: { viewAs: "member" } },
     ]);
   });
 
   it("sets a fresh console-view cookie each time, so the proxy asks again", async () => {
-    const first = (await post({ showOperations: false })).headers.get(
-      "set-cookie"
-    );
-    const second = (await post({ showOperations: true })).headers.get(
-      "set-cookie"
-    );
+    const first = (await post({ viewAs: "member" })).headers.get("set-cookie");
+    const second = (await post({ viewAs: "owner" })).headers.get("set-cookie");
     expect(first).toMatch(
       new RegExp(`^${CONSOLE_VIEW_COOKIE}=[0-9a-f-]{36}; Path=/; HttpOnly`)
     );
@@ -78,8 +68,13 @@ describe("POST /api/console-view", () => {
     expect(second).not.toBe(first);
   });
 
-  it("refuses anything but true or false, and calls nothing", async () => {
-    for (const body of [{}, { showOperations: "on" }, null]) {
+  it("refuses anything but a level, and calls nothing", async () => {
+    for (const body of [
+      {},
+      { viewAs: "boss" },
+      { showOperations: true },
+      null,
+    ]) {
       expect((await post(body)).status).toBe(400);
     }
     expect(calls).toEqual([]);
@@ -87,13 +82,13 @@ describe("POST /api/console-view", () => {
 
   it("calls nothing without a session", async () => {
     session = "none";
-    expect((await post({ showOperations: true })).status).toBe(401);
+    expect((await post({ viewAs: "owner" })).status).toBe(401);
     expect(calls).toEqual([]);
   });
 
   it("says the pod's failure and sets no cookie", async () => {
     pod = "refused";
-    const res = await post({ showOperations: true });
+    const res = await post({ viewAs: "owner" });
     expect(res.status).toBe(503);
     expect(res.headers.get("set-cookie")).toBeNull();
   });

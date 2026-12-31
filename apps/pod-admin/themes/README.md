@@ -1,6 +1,6 @@
 # Pod-admin theme files
 
-ONE css file re-skins the console. A pod admin loads it in **Settings › Appearance** (choose a file, paste it, or start from
+ONE css file re-skins the console. A pod admin loads it in **Settings › Look** (choose a file, paste it, or start from
 an example; Check shows what is wrong; Apply keeps it on the pod, so it covers every page, the sign-in page included; "Back to
 the default look" removes it). The pod stores the text (`consoleTheme`); every page read re-validates it. An operator can also
 point `POD_ADMIN_THEME_FILE` at a path on the host, which wins over the pod's file (re-read on mtime change, no restart).
@@ -45,7 +45,7 @@ surface. The bloom, chrome fill, glass, spring and press tokens stay in the cons
 
 A bundled example starts with a marker, its FIRST comment: `/* @theme <id> @version <n> */` (id: lower-case letters, digits,
 dashes; n: a positive integer). `lib/theme-marker.ts` reads it from the raw text; the compiler strips comments, so a marker
-is never needed to compile. When the theme in Settings › Appearance carries a marker for a bundled id with a lower version,
+is never needed to compile. When the theme in Settings › Look carries a marker for a bundled id with a lower version,
 the page offers "Update to the latest <name>", which only LOADS the example into the editor (the admin still presses Check and
 Apply). No marker or an unknown id: nothing is said. A Menteo stored before markers (first comment starts "Menteo, as a pod-admin
 theme file") counts as `menteo` version 1.

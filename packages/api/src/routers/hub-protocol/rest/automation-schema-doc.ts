@@ -168,10 +168,13 @@ const NODE_TYPE_DOCS: Record<(typeof FLOW_NODE_TYPES)[number], NodeTypeDoc> = {
     },
   },
   query: {
-    description: "Queries entities in the workspace by profile",
+    description: "Finds the records of a kind that match filters",
     fields: {
       profileSlug: "string",
-      filter: "string — filter expression",
+      filters:
+        "Array<{ field, operator, value }> — which records: the filters lists and views take, all must hold (operators: equals, not_equals, contains, in, greater_than, is_empty...; field: title, status, statusCategory, createdAt, updatedAt or 'properties.<slug>'). A value may be a '{{reference}}'; one that is empty in a run fails the step.",
+      filter:
+        "string | object — the older words, still read: { field: value } or { field: { '$gte': value } } ($eq, $ne, $in, $gt, $gte, $lt, $lte). Prefer filters.",
       limit: "number",
     },
   },

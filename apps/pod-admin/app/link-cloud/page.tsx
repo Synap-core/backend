@@ -1,7 +1,7 @@
 /**
  * /link-cloud — link your Synap Cloud account to this pod (join plan phase
  * 4, decision 2 of 2026-10-23). An Island page: the CP's claim-access hop
- * arrives here twice (`lib/link-cloud.ts`), and Settings › Security and the
+ * arrives here twice (`lib/link-cloud.ts`), and Profile and security and the
  * invite page's Synap Cloud join start here.
  *
  * Any signed-in pod member may use it (self-service in `lib/route-policy.ts`):

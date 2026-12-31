@@ -441,7 +441,7 @@ describe("buildNeedsYou link building", () => {
     expect(row.action.kind === "link" && row.action.exit.href).toBe("/kinds");
   });
 
-  it("tunes the approve-rate finding's rules here, in Settings › Review", () => {
+  it("tunes the approve-rate finding's rules here, in Settings › How I review", () => {
     const [row] = buildNeedsYou({
       sections: [section("review_queue", "attention")],
     }).rows;

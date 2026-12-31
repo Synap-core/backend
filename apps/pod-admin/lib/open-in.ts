@@ -48,11 +48,13 @@ const WEB_BASE = "https://www.synap.live";
 /**
  * Landing account pages. Verified present in `synap-landing/app/account/`.
  * These are the surfaces a pod owner needs that a pod can never host itself —
- * plan, invoices, provisioning, deletion.
+ * plan, invoices, provisioning, deletion, and the renderer's plans and licence
+ * (`renderer`, for one pod: `pod` below).
  */
 export const ACCOUNT_PAGES = [
   "pod",
   "billing",
+  "renderer",
   "settings",
   "developer",
   "support",
@@ -72,8 +74,12 @@ export type ExitTarget =
       id: string;
       params?: Record<string, string>;
     }
-  /** A page in the landing site's account area. */
-  | { kind: "account"; page: AccountPage }
+  /**
+   * A page in the landing site's account area. `pod`, for `renderer`: the
+   * pod's public host, which the page picks among the person's own pods.
+   */
+  | { kind: "account"; page: Exclude<AccountPage, "renderer"> }
+  | { kind: "account"; page: "renderer"; pod: string | null }
   /** A documentation page: `synap.live/guides/<slug>`. */
   | { kind: "guide"; slug: string };
 
@@ -194,8 +200,14 @@ export function openIn(target: ExitTarget): Exit {
       return web(search ? `${path}?${search}` : path);
     }
 
-    case "account":
-      return web(`${WEB_BASE}/account/${target.page}`);
+    case "account": {
+      const page = `${WEB_BASE}/account/${target.page}`;
+      return web(
+        target.page === "renderer" && target.pod
+          ? `${page}?pod=${encodeURIComponent(target.pod)}`
+          : page
+      );
+    }
 
     case "guide":
       return web(`${WEB_BASE}/guides/${encodeURIComponent(target.slug)}`);

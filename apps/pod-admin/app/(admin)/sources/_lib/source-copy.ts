@@ -229,7 +229,7 @@ export const fr: Catalog<typeof en> = {
   "failure.provider_setup":
     "{service} refuse tant qu’un réglage n’est pas activé de son côté.",
   "failure.provider_setup.member":
-    "{service} refuse tant qu’un réglage n’est pas activé de son côté. Demandez à l’admin de votre pod de l’activer.",
+    "{service} refuse tant qu’un réglage n’est pas activé de son côté. Demandez à l’administrateur de votre pod de l’activer.",
   "failure.permission":
     "Il lui faut une permission que vous pouvez accorder : sa demande vous attend.",
   "failure.choose_space":
