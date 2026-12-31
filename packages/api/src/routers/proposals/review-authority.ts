@@ -287,8 +287,15 @@ export type ReviewAuthorityFacts = {
   personalOwner?: string | null;
 };
 
+/** What the personal rung reads of a proposal ({@link personalOwnerOf}). */
+type MaybePersonalRequest = {
+  targetType: string;
+  /** Its own person. Absent: the rung admits nobody. */
+  subjectUserId?: string | null;
+};
+
 /** The proposal fields the ladder and its resolvers read. */
-type ReviewedProposal = {
+type ReviewedProposal = MaybePersonalRequest & {
   /**
    * Its id: the owner rung reads the stored row by it. Absent (a caller that
    * does not pass it) means the owner is not admitted: stricter, never wider.
@@ -313,17 +320,11 @@ type ReviewedProposal = {
   proposalType?: string | null;
   /** Its project, for a key's project fence (D3); absent reads as none. */
   projectId?: string | null;
-  /**
-   * Its own person, for the personal rung. Absent: the rung admits nobody.
-   */
-  subjectUserId?: string | null;
 };
 
 /** Whose a request on one person's own account is; `undefined` for any other. */
-function personalOwnerOf(
-  row: Pick<ReviewedProposal, "targetType" | "subjectUserId">
-): string | null | undefined {
-  return isPersonalTarget(row.targetType ?? null)
+function personalOwnerOf(row: MaybePersonalRequest): string | null | undefined {
+  return isPersonalTarget(row.targetType)
     ? (row.subjectUserId ?? null)
     : undefined;
 }
@@ -789,17 +790,16 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
   >;
 }): Promise<
   (
-    row: Pick<
-      ReviewedProposal,
-      | "id"
-      | "workspaceId"
-      | "agentUserId"
-      | "targetType"
-      | "targetId"
-      | "sessionId"
-      | "proposalType"
-      | "subjectUserId"
-    >
+    row: MaybePersonalRequest &
+      Pick<
+        ReviewedProposal,
+        | "id"
+        | "workspaceId"
+        | "agentUserId"
+        | "targetId"
+        | "sessionId"
+        | "proposalType"
+      >
   ) => ReviewAuthorityFacts
 > {
   const { userId, rows, roster, actingAgentUserId } = args;
