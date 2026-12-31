@@ -140,6 +140,7 @@ import { emitDomainEventToRealtime } from "../utils/domain-event-bridge.js";
 import { runSessionRecall } from "../services/focus-sessions/session-recall.js";
 import { runMorningBriefs } from "../services/morning-brief/morning-brief.js";
 import { runApprovalJob } from "../services/proposals/approval-runs.js";
+import { runAutoApplyJob } from "../services/proposals/auto-apply-failed.js";
 
 const OWNER = randomUUID();
 const FW = randomUUID(); // the Field worker: an editor seat with a role
@@ -518,6 +519,42 @@ describe("a background run reads under its person's team role", () => {
     h.approvedUnder.length = 0;
     expect(await approve(ED)).toEqual({ status: "succeeded" });
     expect(await approve(FW)).toEqual({ status: "succeeded" });
+    expect(h.approvedUnder).toEqual([null, FW]);
+  });
+
+  it("a failed approval the pod applies again runs under its approver's role", async () => {
+    const again = async (user: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into proposals (id, workspace_id, target_type, proposal_type, status, created_by, reviewed_by, reviewed_at, revision_history, data)
+         values ($1,$2,'entity','create','approval_failed',$3,$4,now(),'[]'::jsonb,$5::jsonb)`,
+        [
+          id,
+          W,
+          user,
+          user,
+          JSON.stringify({
+            failure: { errorClass: "no_connection", errorId: "f1" },
+            autoApply: {
+              revision: 0,
+              approvedBy: user,
+              approvedAt: new Date().toISOString(),
+              input: {},
+              runs: 0,
+              retries: 0,
+            },
+          }),
+        ]
+      );
+      await runAutoApplyJob({
+        proposalId: id,
+        errorId: "f1",
+        trigger: "connection",
+      });
+    };
+    h.approvedUnder.length = 0;
+    await again(ED);
+    await again(FW);
     expect(h.approvedUnder).toEqual([null, FW]);
   });
 });

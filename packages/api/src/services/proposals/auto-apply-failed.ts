@@ -81,6 +81,7 @@ import {
   type ProposalApproveOutcome,
   type ProposalAutoApplyPayload,
 } from "@synap/jobs/workers/proposal-approve-worker.js";
+import { runForPerson } from "../../access/person-grant.js";
 import type { Context } from "../../context.js";
 import { sameService } from "../focus-sessions/provide-connect.js";
 import {
@@ -547,7 +548,8 @@ export async function runAutoApplyJob(
   const { completeProposalApproval } =
     await import("../../routers/proposals/apply-approval.js");
   // The person's context, rebuilt as the background approval job does: every
-  // gate ran when they approved; no agent can reach this point.
+  // gate ran when they approved; no agent can reach this point. Under their
+  // team roles, as that job does.
   const ctx = {
     db,
     authenticated: true,
@@ -558,19 +560,21 @@ export async function runAutoApplyJob(
   let errorClass: string | null = null;
   let decidedApart = false;
   try {
-    const result = await completeProposalApproval(
-      {
-        proposal: claimed,
-        userId: approval.approvedBy,
-        input: {
-          ...(approval.input as Parameters<
-            typeof completeProposalApproval
-          >[0]["input"]),
-          proposalId: claimed.id,
+    const result = await runForPerson(approval.approvedBy, null, () =>
+      completeProposalApproval(
+        {
+          proposal: claimed,
+          userId: approval.approvedBy,
+          input: {
+            ...(approval.input as Parameters<
+              typeof completeProposalApproval
+            >[0]["input"]),
+            proposalId: claimed.id,
+          },
+          ctx,
         },
-        ctx,
-      },
-      null
+        null
+      )
     );
     outcome = result.success
       ? "applied"
