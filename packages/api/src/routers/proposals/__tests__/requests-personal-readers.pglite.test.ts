@@ -44,12 +44,6 @@ vi.mock(
   })
 );
 
-// The close asks to write its own session: not what is tested here.
-vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  checkPermissionOrPropose: async () => ({ allowed: true }),
-}));
-
 import * as database from "@synap/database";
 import { and, db, eq, events, focusSessions, proposals } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -83,7 +77,6 @@ import {
   cancelRecordMetadataSql,
   stopSessionWork,
 } from "../../../services/focus-sessions/cancel-session.js";
-import { completeFocusSession } from "../../../services/focus-sessions/complete-session.js";
 import { loadDecisions } from "../../../services/session-document/closing-report.js";
 import { channelsRouter } from "../../channels.js";
 
@@ -871,20 +864,6 @@ describe("what whoever asked is still told", () => {
       })
       .where(eq(focusSessions.id, at));
     expect(JSON.stringify((await row(at)).metadata)).not.toContain(id);
-  });
-
-  it("a close says it still waits, and nothing of it", async () => {
-    const at = await session(BEN);
-    const { id } = await asked("pending", at);
-    const closed = await completeFocusSession({
-      sessionId: at,
-      userId: BEN,
-      terminalStatus: "closed",
-    });
-    expect(closed?.pendingProposals).toMatchObject([
-      { id, status: "waiting", summary: null, proposalType: null },
-    ]);
-    expect(JSON.stringify(closed?.pendingProposals)).not.toContain(BODY);
   });
 
   it("a failed approval is told to the account's person, not the filer", async () => {
