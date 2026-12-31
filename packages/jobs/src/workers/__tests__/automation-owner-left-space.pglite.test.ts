@@ -68,6 +68,7 @@ import * as schema from "@synap/database/schema";
 import {
   db,
   pauseAutomationsOfRemovedMember,
+  AUTOMATION_OWNER_LEFT_POD,
   AUTOMATION_OWNER_LEFT_SPACE,
 } from "@synap/database";
 import { handleAutomationExecute } from "../automation-executor.js";
@@ -130,13 +131,21 @@ const SINGLE_COMMAND = {
 
 async function automation(
   owner: string,
-  actor: string | null = null
+  actor: string | null = null,
+  workspaceId: string | null = WS
 ): Promise<string> {
   const id = randomUUID();
   await q(
     `insert into automations (id, workspace_id, created_by, agent_user_id, name, trigger_type, trigger_config, flow_definition, status, success_count, failure_count, run_count, version)
      values ($1, $2, $3, $4, $5, 'cron', '{}'::jsonb, $6::jsonb, 'active', 0, 0, 0, 1)`,
-    [id, WS, owner, actor, `rule-${id}`, JSON.stringify(SINGLE_COMMAND)]
+    [
+      id,
+      workspaceId,
+      owner,
+      actor,
+      `rule-${id}`,
+      JSON.stringify(SINGLE_COMMAND),
+    ]
   );
   return id;
 }
@@ -190,7 +199,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   h.commandCalls = 0;
   await h.client!.exec(
-    "delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from api_keys;"
+    "delete from workspaces; delete from automations; delete from automation_runs; delete from automation_step_runs; delete from users; delete from workspace_members; delete from api_keys;"
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'm@x.test', 'human'), ($2, 'l@x.test', 'human')`,
@@ -199,6 +208,10 @@ beforeEach(async () => {
   await q(
     `insert into users (id, email, user_type, created_by_user_id) values ($1, 'a@x.test', 'agent', $2)`,
     [LEFT_AGENT, LEFT]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', 'someone', '{}'::jsonb)`,
+    [WS]
   );
   // MEMBER is in the space; LEFT was removed from it (no row).
   await q(
@@ -243,6 +256,38 @@ describe("a run whose person left the space is refused (audit F9)", () => {
 
     expect(h.commandCalls).toBe(1);
     expect((await runRow(r)).status).not.toBe("blocked_by_policy");
+    expect((await automationRow(a)).status).toBe("active");
+  });
+});
+
+describe("an automation in no space runs while its person holds access to the pod", () => {
+  it.each([
+    ["the person's", LEFT],
+    ["their agent's", LEFT_AGENT],
+  ])("%s stops with a reason once they are out", async (_whose, owner) => {
+    const a = await automation(owner, null, null);
+    const r = await run(a);
+
+    await execute(a, r);
+
+    expect(h.commandCalls).toBe(0);
+    expect(await runRow(r)).toMatchObject({
+      status: "blocked_by_policy",
+      error_message: AUTOMATION_OWNER_LEFT_POD,
+    });
+    expect(await automationRow(a)).toMatchObject({
+      status: "paused",
+      error_message: AUTOMATION_OWNER_LEFT_POD,
+    });
+  });
+
+  it("CONTROL: a member's runs its step", async () => {
+    const a = await automation(MEMBER, null, null);
+    const r = await run(a);
+
+    await execute(a, r);
+
+    expect(h.commandCalls).toBe(1);
     expect((await automationRow(a)).status).toBe("active");
   });
 });

@@ -3,10 +3,10 @@
  * (plan readiness-plan-access §B, founder 2026-10-26).
  *
  * Signing in proves WHO a person is, not that they belong here. A device token
- * is re-judged on every use (`personHoldsPodAccess`); every other credential
- * (a Kratos session, an API key, an IS delegation) stopped at "authenticated",
- * so a person removed from the pod kept their session and keys. The answer
- * every door needs is the one the device door already uses:
+ * is re-judged on every use (`personHoldsPodAccess`), and so is whatever acts
+ * for a person: a key where it is looked up (`ApiKeyService.getApiKeyStatus`,
+ * {@link actsForNobodyHere}), an AI turn where its delegation is checked
+ * (`turn-rights.ts`). One answer for all of them:
  * `hasActivePodAccess(readPodUserAccess(userId))` (@synap/database).
  *
  *   - `member` — holds access: a live space or project membership, a live
@@ -15,11 +15,12 @@
  *     `access/guest-containment.ts`, never judged here.
  *   - `none`   — signed in, and nothing lets them in.
  *
- * REPORT MODE (wave B1, founder Q-B2): the doors that refuse a guest also
- * call {@link reportNoPodAccess}, which LOGS `pod_access_floor_would_refuse`
- * for a `none` principal and refuses nothing. After one release of reports
- * (wave B3) those same call sites refuse it. In report mode a failed probe is
- * logged too and changes nothing: the report never alters an outcome.
+ * REPORT MODE (wave B1, founder Q-B2), for a person's OWN sign-in: the doors
+ * that refuse a guest also call {@link reportNoPodAccess}, which LOGS
+ * `pod_access_floor_would_refuse` for a `none` principal and refuses nothing.
+ * After one release of reports (wave B3) those same call sites refuse it. In
+ * report mode a failed probe is logged too and changes nothing: the report
+ * never alters an outcome.
  *
  * Both probes are memoized per incoming request (the `Request` object), so a
  * door that asks twice, or a tRPC batch, costs one read each. Nothing is
@@ -27,7 +28,12 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { db, hasActivePodAccess, readPodUserAccess } from "@synap/database";
+import {
+  db,
+  hasActivePodAccess,
+  personOfOwner,
+  readPodUserAccess,
+} from "@synap/database";
 import { AccessContext, type PodAudience } from "./context.js";
 
 const logger = createLogger({ module: "pod-access-floor" });
@@ -104,6 +110,20 @@ export async function podAccessOf(
   ]);
   if (audience === "guest") return "guest";
   return member ? "member" : "none";
+}
+
+/**
+ * Does whatever acts as `principalId` (a person, or one of their agents) act
+ * for somebody who is out of the pod? A guest is not out: the guest
+ * containment decides what their keys may do. One that stands for no person (a
+ * system owner, an agent nobody owns) is the pod's own. A failed read throws.
+ */
+export async function actsForNobodyHere(
+  principalId: string,
+  requestKey?: object | null
+): Promise<boolean> {
+  const person = await personOfOwner(db, principalId);
+  return !!person && (await podAccessOf(person, requestKey)) === "none";
 }
 
 /**

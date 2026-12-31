@@ -32,9 +32,7 @@ import {
   isNotNull,
   desc,
   drizzleSql,
-  hasActivePodAccess,
-  personOfOwner,
-  readPodUserAccess,
+  principalHoldsPodAccess,
   type SQL,
 } from "@synap/database";
 import { connectionSyncState } from "@synap/database/schema";
@@ -670,32 +668,18 @@ export async function resolveSyncConnections(
     );
   const owners = [...new Set(rows.map((r) => r.userId))];
   const holding = new Set<string>();
+  // A sync writes as its owner, so it runs only while they hold access.
   for (const owner of owners) {
-    if (await ownerHoldsPodAccess(owner)) holding.add(owner);
+    if (await principalHoldsPodAccess(owner, db)) holding.add(owner);
   }
   return rows.filter((r) => holding.has(r.userId));
-}
-
-/**
- * A sync writes as its owner, so it runs only while that owner still holds
- * access to the pod: a person removed from it (their identity kept for what
- * they authored) stops syncing. Read through the ONE access reading
- * (`readPodUserAccess` + `hasActivePodAccess`): a removed person's owned
- * spaces do not count, a seat given after the removal does. An agent's
- * connection follows its person; an agent nobody owns keeps running, as
- * before. A failed read throws: nothing runs on a guess.
- */
-export async function ownerHoldsPodAccess(owner: string): Promise<boolean> {
-  const person = await personOfOwner(db, owner);
-  if (!person) return true;
-  return hasActivePodAccess(await readPodUserAccess(person, db));
 }
 
 /**
  * A registry row a sync may run: a live, connected pointer whose owner still
  * exists. Every connection resolver reads this ONE predicate; the runner then
  * keeps only owners who still hold access to the pod
- * ({@link ownerHoldsPodAccess}).
+ * (`principalHoldsPodAccess`).
  */
 function runnableConnection() {
   return and(

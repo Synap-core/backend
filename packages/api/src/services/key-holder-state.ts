@@ -41,7 +41,12 @@ import { agentApprovalPageUrl } from "../utils/pod-admin-origin.js";
 import { shortenKeyId } from "../utils/auth-error.js";
 
 export type KeyHolderStateName =
-  "active" | "awaiting_approval" | "revoked" | "expired" | "unknown";
+  | "active"
+  | "awaiting_approval"
+  | "revoked"
+  | "expired"
+  | "no_access"
+  | "unknown";
 
 export interface KeyHolderState {
   state: KeyHolderStateName;
@@ -128,6 +133,7 @@ export async function describeKeyForHolder(
 
   if (status.status === "valid") return { state: "active", ...base };
   if (status.status === "expired") return { state: "expired", ...base };
+  if (status.status === "no_access") return { state: "no_access", ...base };
 
   // Inactive. Never revoked = still waiting for its owner's approval — unless
   // its request was rejected on its own, which this settles (and reports).

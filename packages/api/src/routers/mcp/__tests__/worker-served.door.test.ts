@@ -31,9 +31,6 @@ vi.mock("../../../access/guest-containment.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isGuestPrincipal: vi.fn(async () => false),
 }));
-vi.mock("../../../access/pod-access.js", () => ({
-  reportNoPodAccess: vi.fn(async () => undefined),
-}));
 vi.mock("../tool-access.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../tool-access.js")>()),
   loadKeyToolAccess: vi.fn(async () => ({ profile: "full" })),

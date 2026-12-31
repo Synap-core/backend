@@ -41,6 +41,7 @@ import {
   GrantRepository,
   inArray,
   isNull,
+  keyHoldsPodAccess,
   ne,
   or,
   runWithGrant,
@@ -156,8 +157,8 @@ async function publishAgentOf(
 /**
  * What bounds an agent's publish-time reads: its key's grant and the space
  * the key is bound to. Null when the key cannot be found or no longer acts
- * (revoked, inactive): then nothing is read for it, never the owner's whole
- * floor.
+ * (revoked, inactive, its person out of the pod): then nothing is read for it,
+ * never the owner's whole floor.
  */
 export async function agentKeyReach(
   database: Db,
@@ -166,6 +167,9 @@ export async function agentKeyReach(
   if (!apiKeyId) return null;
   const [key] = await database
     .select({
+      userId: apiKeys.userId,
+      linkedUserId: apiKeys.linkedUserId,
+      parentKeyId: apiKeys.parentKeyId,
       workspaceId: apiKeys.workspaceId,
       isActive: apiKeys.isActive,
       revokedAt: apiKeys.revokedAt,
@@ -174,6 +178,7 @@ export async function agentKeyReach(
     .where(eq(apiKeys.id, apiKeyId))
     .limit(1);
   if (!key || !key.isActive || key.revokedAt) return null;
+  if (!(await keyHoldsPodAccess(key, database))) return null;
   return {
     grant: await new GrantRepository(database as never).resolveForKey(apiKeyId),
     keyWorkspaceId: key.workspaceId ?? null,

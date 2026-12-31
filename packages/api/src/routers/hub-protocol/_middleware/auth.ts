@@ -93,6 +93,7 @@ import {
   shortenKeyId,
 } from "../../../utils/auth-error.js";
 import { GUEST_REFUSED_BODY } from "../../../access/guest-containment.js";
+import { podAccessOf } from "../../../access/pod-access.js";
 import { reportRunnerState } from "../../../services/focus-sessions/session-runners.js";
 import {
   readRequestRunFence,
@@ -125,8 +126,10 @@ const KEY_EXPIRY_WARNING_DAYS = 14;
  * role and no pod participation) only ever reads what was shared with them,
  * through the app. See `access/guest-containment.ts`. `null` = not a guest.
  *
- * The same final principal meets the pod-access floor: one with no access to
- * the pod at all is REPORTED (B1, `access/pod-access.ts`), not yet refused.
+ * The same final principal meets the pod-access floor: a signed-in person with
+ * no access to the pod at all is REPORTED (B1, `access/pod-access.ts`), not yet
+ * refused. Whoever acts FOR such a person never gets this far: their key does
+ * not validate, and their turn's delegation is refused.
  */
 async function refuseGuestPrincipal(
   c: Context<{ Variables: HubVariables }>
@@ -286,6 +289,7 @@ async function authenticateIsDelegation(
     });
   }
   if (rights.status === "guest") return c.json(GUEST_REFUSED_BODY, 403);
+  if (rights.status === "no-access") return authErrorResponse(c, "no_access");
   // The turn's grant. FAIL CLOSED: a claim that does not parse is refused, never widened to `*`; a paused Synap AI is
   // refused; a ceiling that cannot be read throws (a failed read is not "none").
   //  1. A turn that names the person's Synap AI (`act.sub`, `resolveSynapAiCeiling` applies) reads under the ceiling
@@ -595,7 +599,7 @@ export const hubAuthMiddleware = async (
     // Use getApiKeyStatus (introspecting variant) so we can return a
     // structured failure reason — distinguishing revoked from expired
     // from unknown matters to operators trying to debug Eve CLI auth.
-    const status = await apiKeyService.getApiKeyStatus(token);
+    const status = await apiKeyService.getApiKeyStatus(token, c.req.raw);
     if (status.status === "invalid_format") {
       return authErrorResponse(c, "invalid_format");
     }
@@ -612,6 +616,11 @@ export const hubAuthMiddleware = async (
     }
     if (status.status === "expired") {
       return authErrorResponse(c, "expired", {
+        keyIdPrefix: shortenKeyId(status.record.id),
+      });
+    }
+    if (status.status === "no_access") {
+      return authErrorResponse(c, "no_access", {
         keyIdPrefix: shortenKeyId(status.record.id),
       });
     }
@@ -796,6 +805,9 @@ export const hubAuthMiddleware = async (
           return authErrorResponse(c, "no_auth", {
             message: "x-delegated-operator-id does not resolve to a pod user.",
           });
+        }
+        if ((await podAccessOf(op, c.req.raw)) === "none") {
+          return authErrorResponse(c, "no_access");
         }
         c.set("userId", op); // operator owns/sees the entities (data floor)
         // Attribute writes to the key owner ONLY if it's a real agent user. A

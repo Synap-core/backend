@@ -26,7 +26,8 @@ import {
   type ApiKeyRecord,
   type ApiKeyScope,
 } from "@synap/database";
-import { eq, and, or, isNull, gt } from "@synap/database";
+import { eq, and, isNull, keyActsFor } from "@synap/database";
+import { actsForNobodyHere } from "../access/pod-access.js";
 
 /**
  * Bcrypt cost factor
@@ -71,6 +72,18 @@ const RATE_LIMITS = {
   // can come from anyone, and the pod shares one hourly budget of reads.
   "code-host-check": { limit: 60, window: 60 * 60000 }, // 60/hour
 } as const;
+
+/** What {@link ApiKeyService.getApiKeyStatus} says of a presented key. */
+export type ApiKeyStatus =
+  KeyState | { status: "no_access"; record: ApiKeyRecord };
+
+/** The key's own state, whoever it acts for. */
+type KeyState =
+  | { status: "invalid_format" }
+  | { status: "not_found" }
+  | { status: "revoked"; record: ApiKeyRecord }
+  | { status: "expired"; record: ApiKeyRecord }
+  | { status: "valid"; record: ApiKeyRecord };
 
 /**
  * Rate limiter storage (in-memory, can be replaced with Redis)
@@ -374,20 +387,23 @@ export class ApiKeyService {
   }
 
   /**
-   * Was this exact plaintext a key that has since been REVOKED (disconnected),
-   * as opposed to one the pod never issued? Lets an auth failure say "this key
-   * was disconnected" to its holder without telling anyone else anything: only
-   * the holder of the plaintext can ask, and an unknown key stays generic.
-   * O(1) sha256 lookup only (no bcrypt) — a legacy key without a lookup hash
-   * reads `false` and gets the generic message.
+   * What the holder of a refused key can be told: it was REVOKED
+   * (disconnected), or whoever it acts for has no access to the pod. Null for
+   * everything else, a key the pod never issued included: only the holder of
+   * the plaintext can ask, and an unknown key stays generic. O(1) sha256
+   * lookup only (no bcrypt), so a legacy key without a lookup hash is null.
    */
-  async isRevokedKey(apiKey: string): Promise<boolean> {
+  async refusalFor(apiKey: string): Promise<"revoked" | "no_access" | null> {
     const [row] = await db
-      .select({ revokedAt: apiKeys.revokedAt })
+      .select()
       .from(apiKeys)
       .where(eq(apiKeys.keyLookupHash, this.verificationCacheKey(apiKey)))
       .limit(1);
-    return !!row?.revokedAt;
+    if (!row) return null;
+    if (row.revokedAt) return "revoked";
+    return (await actsForNobodyHere(await keyActsFor(row, db)))
+      ? "no_access"
+      : null;
   }
 
   /**
@@ -463,16 +479,28 @@ export class ApiKeyService {
    *
    * @param apiKey - The full API key to inspect.
    * @returns Discriminated union describing the key's exact state.
+   *
+   * `no_access`: the key itself is good, but whoever it acts for holds no
+   * access to this pod now. Asked on every use and never cached; nothing is
+   * revoked, so the key works again once they are back. `requestKey` (the
+   * incoming `Request`) shares that read with the door's own checks.
    */
   async getApiKeyStatus(
-    apiKey: string
-  ): Promise<
-    | { status: "invalid_format" }
-    | { status: "not_found" }
-    | { status: "revoked"; record: ApiKeyRecord }
-    | { status: "expired"; record: ApiKeyRecord }
-    | { status: "valid"; record: ApiKeyRecord }
-  > {
+    apiKey: string,
+    requestKey?: object
+  ): Promise<ApiKeyStatus> {
+    const found = await this.lookUpKey(apiKey);
+    if (
+      found.status === "valid" &&
+      (await actsForNobodyHere(await keyActsFor(found.record, db), requestKey))
+    ) {
+      return { status: "no_access", record: found.record };
+    }
+    return found;
+  }
+
+  /** Read the key's own state: format, row, active, expiry. */
+  private async lookUpKey(apiKey: string): Promise<KeyState> {
     const prefix = this.extractPrefix(apiKey);
     if (!prefix) return { status: "invalid_format" };
 
@@ -556,85 +584,21 @@ export class ApiKeyService {
   /**
    * Validate an API key
    *
-   * Checks if the key is valid, active, and not expired.
+   * {@link getApiKeyStatus} says valid: active, not expired, and whoever it
+   * acts for holds access to the pod.
    * Updates last_used_at and usage_count.
    *
    * @param apiKey - The full API key to validate
    * @returns The key record if valid, null otherwise
    */
-  async validateApiKey(apiKey: string): Promise<ApiKeyRecord | null> {
-    // 1. Extract prefix
-    const prefix = this.extractPrefix(apiKey);
-    if (!prefix) {
-      return null;
-    }
-
-    // 1b. Fast path: short-TTL verification cache (positive results only).
-    const cachedRecord = this.getCachedValidRecord(apiKey);
-    if (cachedRecord) {
-      this.recordKeyUse(cachedRecord.id);
-      return cachedRecord;
-    }
-
-    // 1c. O(1) path: indexed sha256 lookup. New keys (and lazily-backfilled
-    // legacy keys) match here and skip bcrypt entirely. Unlike the prefix query
-    // below, this does NOT pre-filter on active/expiry, so re-check both before
-    // accepting the key.
-    const lookupHash = this.verificationCacheKey(apiKey);
-    const [lookupMatch] = await db
-      .select()
-      .from(apiKeys)
-      .where(eq(apiKeys.keyLookupHash, lookupHash))
-      .limit(1);
-
-    if (lookupMatch) {
-      if (!lookupMatch.isActive) return null;
-      if (lookupMatch.expiresAt && lookupMatch.expiresAt <= new Date()) {
-        return null;
-      }
-      this.cacheValidRecord(apiKey, lookupMatch);
-      this.recordKeyUse(lookupMatch.id);
-      return lookupMatch;
-    }
-
-    // 2. Fallback (un-migrated legacy keys ONLY — lookup hash NULL): a row
-    // with a lookup hash was already ruled out by the sha256 miss, so
-    // bcrypt-comparing it again is pure cost (see `getApiKeyStatus`).
-    const candidates = await db
-      .select()
-      .from(apiKeys)
-      .where(
-        and(
-          eq(apiKeys.keyPrefix, prefix),
-          isNull(apiKeys.keyLookupHash),
-          eq(apiKeys.isActive, true),
-          or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, new Date()))
-        )
-      );
-
-    // 3. Compare hashes for all candidates IN PARALLEL — bcrypt is expensive
-    // (~0.7s each at cost 12), so concurrency bounds latency at one comparison
-    // instead of N. Hashes are unique → at most one match; take the first.
-    const comparisons = await Promise.all(
-      candidates.map((candidate) =>
-        bcrypt
-          .compare(apiKey, candidate.keyHash)
-          .then((ok) => (ok ? candidate : null))
-      )
-    );
-    const candidate = comparisons.find((c): c is ApiKeyRecord => c !== null);
-
-    if (candidate) {
-      // Verified via bcrypt → backfill the sha256 lookup hash so the next
-      // request for this key takes the O(1) path. Fire-and-forget.
-      this.backfillLookupHash(candidate.id, apiKey);
-      // The query already filtered to active + non-expired, so this is valid.
-      this.cacheValidRecord(apiKey, candidate);
-      this.recordKeyUse(candidate.id);
-      return candidate;
-    }
-
-    return null;
+  async validateApiKey(
+    apiKey: string,
+    requestKey?: object
+  ): Promise<ApiKeyRecord | null> {
+    const status = await this.getApiKeyStatus(apiKey, requestKey);
+    if (status.status !== "valid") return null;
+    this.recordKeyUse(status.record.id);
+    return status.record;
   }
 
   /**

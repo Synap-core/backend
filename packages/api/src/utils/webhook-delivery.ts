@@ -35,8 +35,8 @@
  * candidate, and a failed read of it is a failed audience read (nobody).
  *
  * KEY-BOUND (S2 + D7) — a subscription created by an API key (`api_key_id`)
- * is delivered only while that key is live (`liveApiKeyIds`, the jobs door's
- * one rule) and only when the key's GRANT reads the subject: the same owner
+ * is delivered only while that key is live (`liveSubscriptions`, the jobs
+ * door's one rule, which also asks that its person holds access to the pod) and only when the key's GRANT reads the subject: the same owner
  * read floor as above (`canRead`), entered under the key's grant
  * (`keyGrantReadsSubject` — which producer 1 calls too, through the jobs
  * `registerKeyGrantAudience` slot that apps/api fills at boot). A pod-wide
@@ -73,9 +73,8 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   buildWebhookBody,
   enqueueWebhookDeliveries,
-  liveApiKeyIds,
+  liveSubscriptions,
   subscriptionCoversWorkspace,
-  subscriptionKeyLive,
   subscriptionWantsEvent,
   type KeyGrantSubject,
 } from "@synap/jobs/workers/webhook-worker.js";
@@ -236,9 +235,9 @@ export async function deliverWebhooksForEvent(
     let eventWorkspaceId: string | null = null;
     let candidates: typeof wanted;
     try {
-      // S2: a dead key's subscription is not a candidate.
-      const live = await liveApiKeyIds(wanted.map((s) => s.apiKeyId));
-      candidates = wanted.filter((s) => subscriptionKeyLive(s.apiKeyId, live));
+      // S2: a dead key's subscription is not a candidate, nor one whose
+      // person has no access to the pod.
+      candidates = await liveSubscriptions(wanted);
       if (candidates.length === 0) return;
       readers = await readersAmong(audience, [
         ...new Set(candidates.map((s) => s.userId)),

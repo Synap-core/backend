@@ -21,6 +21,7 @@
 import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { automations, workspaceMembers } from "../schema/index.js";
 import { agentsActingFor, personOfOwner } from "./owner-person.js";
+import { principalHoldsPodAccess } from "../services/pod-user-access.js";
 import { setAutomationStatus } from "../services/lifecycle/automation-status.js";
 import {
   AUTOMATION_AUDIENCE_KEY,
@@ -32,17 +33,30 @@ const EVERYONE: AutomationAudience = "everyone";
 export const AUTOMATION_OWNER_LEFT_SPACE =
   "Paused: the person it runs for is no longer a member of this space.";
 
+export const AUTOMATION_OWNER_LEFT_POD =
+  "Paused: the person it runs for no longer has access to this pod.";
+
+/** Why an automation whose owner is gone from its place does not run. */
+export function automationOwnerLeftReason(
+  workspaceId: string | null | undefined
+): string {
+  return workspaceId ? AUTOMATION_OWNER_LEFT_SPACE : AUTOMATION_OWNER_LEFT_POD;
+}
+
 /**
- * Whether the person an automation runs for may still read its space. `true`
- * for a pod-wide automation (no space) and for an owner that is not a pod
- * person (no users row: a system owner), which no member removal concerns.
+ * Whether the person an automation runs for may still read its space, or, for
+ * one in no space, still holds access to the pod. `true` for an owner that is
+ * not a pod person (no users row: a system owner), which no member removal
+ * concerns.
  */
 export async function automationOwnerHasSpaceAccess(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
   database: any,
   params: { ownerId: string; workspaceId: string | null | undefined }
 ): Promise<boolean> {
-  if (!params.workspaceId) return true;
+  if (!params.workspaceId) {
+    return principalHoldsPodAccess(params.ownerId, database);
+  }
   const person = await personOfOwner(database, params.ownerId);
   if (!person) return true;
   const [member] = await database

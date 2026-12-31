@@ -127,7 +127,7 @@ vi.mock("../../services/api-keys.js", async (importOriginal) => ({
       workspaceId: null,
       linkedUserId: "person-1",
     }),
-    isRevokedKey: async () => false,
+    refusalFor: async () => null,
   },
 }));
 vi.mock("../../access/key-identity.js", () => ({

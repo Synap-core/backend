@@ -25,10 +25,10 @@ import {
   workspaceMembers,
   workspaces,
 } from "../schema/workspaces.js";
-import { podOwner } from "../utils/owner-person.js";
+import { personOfOwner, podOwner } from "../utils/owner-person.js";
 import { notePodRoleDrift } from "../utils/pod-role.js";
 import { ownsSpaceWhere } from "../utils/space-owner.js";
-import { users } from "../schema/index.js";
+import { apiKeys, users } from "../schema/index.js";
 
 export type PodUserAccess = {
   podRole: "owner" | "admin" | "member";
@@ -226,6 +226,56 @@ export function hasActivePodAccess(access: PodUserAccess): boolean {
     access.podRole === "owner" ||
     access.podRole === "admin"
   );
+}
+
+/**
+ * Whoever acts for a person (their key's holder, an agent, an app, a sync, an
+ * automation) acts only while that person holds access to this pod. Asked when
+ * it acts, never remembered, so every way of losing access counts and getting
+ * it back is enough. `principalId` is the person or one of their agents; one
+ * that stands for no person (a system owner, an agent nobody owns) is the
+ * pod's own and passes. A failed read throws: nothing acts on a guess.
+ */
+export async function principalHoldsPodAccess(
+  principalId: string,
+  conn: Pick<typeof db, "select"> = db
+): Promise<boolean> {
+  const person = await personOfOwner(conn, principalId);
+  if (!person) return true;
+  return hasActivePodAccess(await readPodUserAccess(person, conn));
+}
+
+/**
+ * Whom to ask {@link principalHoldsPodAccess} about for a key: the person it is
+ * linked to, else its holder. A child key acts for an OUTSIDE user of somebody's
+ * integration (`parent_key_id`), who need hold no seat here: it lasts as long
+ * as the person whose integration it is, so the parent key answers.
+ */
+export async function keyActsFor(
+  key: {
+    userId: string;
+    linkedUserId: string | null;
+    parentKeyId: string | null;
+  },
+  conn: Pick<typeof db, "select"> = db
+): Promise<string> {
+  if (key.parentKeyId) {
+    const [parent] = await conn
+      .select({ userId: apiKeys.userId, linkedUserId: apiKeys.linkedUserId })
+      .from(apiKeys)
+      .where(eq(apiKeys.id, key.parentKeyId))
+      .limit(1);
+    if (parent) return parent.linkedUserId ?? parent.userId;
+  }
+  return key.linkedUserId ?? key.userId;
+}
+
+/** Does whoever this key acts for ({@link keyActsFor}) hold access to the pod? */
+export async function keyHoldsPodAccess(
+  key: Parameters<typeof keyActsFor>[0],
+  conn: Pick<typeof db, "select"> = db
+): Promise<boolean> {
+  return principalHoldsPodAccess(await keyActsFor(key, conn), conn);
 }
 
 /**

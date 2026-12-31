@@ -8,7 +8,8 @@
  * API's access layer, which jobs cannot import: the API registers it
  * (`registerKeyGrantAudience`); with none registered a key-bound subscription
  * receives nothing (fail closed). A session-created subscription (no key) is
- * unchanged: owner + workspace rule.
+ * unchanged: owner + workspace rule. Either kind is delivered only while the
+ * person it belongs to holds access to the pod.
  *
  * Real on PGlite: the subscription read and the key-liveness read. Recorded:
  * pg-boss (what is enqueued IS the audience) and the outbound fetch.
@@ -19,7 +20,15 @@
  * unregistered resolver read as "everything", and a delivery door that sends
  * for a key revoked after the job was queued — or for an inbound source (0362).
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -49,10 +58,20 @@ vi.mock("@synap/shared-utils", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { apiKeys, webhookSubscriptions } from "@synap/database/schema";
+import {
+  apiKeys,
+  podMembers,
+  projectMembers,
+  projects,
+  users,
+  webhookSubscriptions,
+  workspaceMembers,
+  workspaces,
+} from "@synap/database/schema";
 import {
   deliverWebhook,
   handleWebhookDelivery,
+  liveApiKeyIds,
   registerKeyGrantAudience,
   type KeyGrantSubject,
 } from "./webhook-worker.js";
@@ -99,7 +118,24 @@ const grantReads = async (s: KeyGrantSubject) => {
 
 beforeAll(async () => {
   await h.client!.exec(ddlFor(webhookSubscriptions as unknown as PgTable));
-  await h.client!.exec(ddlFor(apiKeys as unknown as PgTable));
+  for (const table of [
+    apiKeys,
+    users,
+    podMembers,
+    projects,
+    projectMembers,
+    workspaces,
+    workspaceMembers,
+  ])
+    await h.client!.exec(ddlFor(table as unknown as PgTable));
+  await q(
+    `insert into users (id, email, user_type) values ($1,'a@x.test','human')`,
+    [A]
+  );
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+    [randomUUID(), A]
+  );
   // 0362's default (the generic DDL carries none): every row here is a
   // delivery target, and both producers select `direction = 'outbound'`.
   await h.client!.exec(
@@ -258,5 +294,46 @@ describe("the delivery door — direction at send time (0362)", () => {
     await deliverWebhook(job(INBOUND.withUrl));
     await deliverWebhook(job(INBOUND.noUrl));
     expect(h.fetched).toEqual([]);
+  });
+});
+
+describe("a subscription whose person has no access to the pod", () => {
+  const leaves = () => q(`update pod_members set removed_at = now()`);
+  const comesBack = () => q(`update pod_members set removed_at = null`);
+  beforeEach(leaves);
+  afterEach(comesBack);
+
+  it("is in no audience, made with a key or in a session", async () => {
+    expect(await audience()).toEqual([]);
+  });
+
+  it("gets nothing that was already queued, and gets it again once they are back", async () => {
+    const queued = (subscriptionId: string) => ({
+      stage: "deliver" as const,
+      subscriptionId,
+      eventType: "entity.update.completed",
+      format: "event.v1" as const,
+      body: "{}",
+      deliveryId: randomUUID(),
+    });
+    await deliverWebhook(queued(SUB.session));
+    await deliverWebhook(queued(SUB.live));
+    expect(h.fetched).toEqual([]);
+
+    await comesBack();
+    await deliverWebhook(queued(SUB.session));
+    await deliverWebhook(queued(SUB.live));
+    expect(h.fetched).toHaveLength(2);
+  });
+
+  it("a key linked to them is live only while they are in", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into api_keys (id, user_id, linked_user_id, key_name, is_active) values ($1,'agent-of-a',$2,'k',true)`,
+      [id, A]
+    );
+    expect(await liveApiKeyIds([id])).toEqual(new Set());
+    await comesBack();
+    expect(await liveApiKeyIds([id])).toEqual(new Set([id]));
   });
 });

@@ -32,8 +32,6 @@ const h = vi.hoisted(() => ({
   },
   /** The rate limiter's answer, and every time it was asked. */
   rateLimit: vi.fn((_bucket: string, _action: string) => true),
-  /** Who the pod-access report named. */
-  reported: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -45,21 +43,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
   return { ...actual, db, getDb: async () => db };
-});
-vi.mock("@synap-core/core", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@synap-core/core")>();
-  return {
-    ...actual,
-    createLogger: (opts: { module?: string }) =>
-      opts?.module === "pod-access-floor"
-        ? {
-            warn: (line: { userId?: unknown }) => h.reported.push(line.userId),
-            info: () => undefined,
-            error: () => undefined,
-            debug: () => undefined,
-          }
-        : actual.createLogger(opts as never),
-  };
 });
 vi.mock("@synap/intelligence-client", () => ({
   isIntelligenceServiceOrigin: async (origin: string) => origin === IS_ORIGIN,
@@ -514,7 +497,6 @@ describe("joined reads get the guest, unknown-person and no-access answers", () 
       agentUserId: null,
       ceilingRequired: false,
     });
-    h.reported.length = 0;
     hold();
     const pending = [call(token), call(token), call(token)];
     await settle();
@@ -529,9 +511,8 @@ describe("joined reads get the guest, unknown-person and no-access answers", () 
   it("a person this pod does not know is refused on each", async () => {
     expect(await joinedReadsOf(randomUUID())).toEqual([401, 401, 401]);
   });
-  it("a person with no access to the pod is reported once per check", async () => {
-    expect(await joinedReadsOf(OUTSIDER)).toEqual([200, 200, 200]);
-    expect(h.reported).toEqual([OUTSIDER]);
+  it("a person with no access to the pod is refused on each", async () => {
+    expect(await joinedReadsOf(OUTSIDER)).toEqual([401, 401, 401]);
   });
 });
 

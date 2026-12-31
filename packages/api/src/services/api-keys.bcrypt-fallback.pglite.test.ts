@@ -93,6 +93,10 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await q(`insert into users (id, email) values ($1,'u@x.test')`, [USER]);
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+    [randomUUID(), USER]
+  );
   // The live pod's shape, scaled down: most rows carry a lookup hash, many
   // legacy rows are revoked, a couple of legacy keys still work.
   for (let i = 0; i < 12; i++)

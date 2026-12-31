@@ -23,6 +23,8 @@
  * report is recorded and then stops the request (a thrown sentinel), so no
  * handler runs: every route that refuses a guest must have reported an
  * outsider. The report's own logic is `access/pod-access.pglite.test.ts`'s.
+ * The key lookup is stubbed here; that it answers a key whose person is out of
+ * the pod with a refusal is `access/acts-for-member.pglite.test.ts`'s.
  */
 
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
@@ -221,26 +223,6 @@ describe("tripwire: guest containment covers every Hub REST route and MCP", () =
       audienceSpy.mockResolvedValue("guest");
     }
     expect(floor.reports).toEqual([{ userId: GUEST, door: "hub" }]);
-  });
-
-  it("MCP reports a key with no pod access before any tool runs", async () => {
-    audienceSpy.mockResolvedValue("unknown");
-    floor.stop = true;
-    floor.reports.length = 0;
-    try {
-      await mcpHttpApp.request("/", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: "Bearer synap_guest_key_for_test",
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 8, method: "tools/list" }),
-      });
-    } finally {
-      floor.stop = false;
-      audienceSpy.mockResolvedValue("guest");
-    }
-    expect(floor.reports).toEqual([{ userId: GUEST, door: "mcp" }]);
   });
 
   it("MCP refuses a guest key before any tool runs", async () => {

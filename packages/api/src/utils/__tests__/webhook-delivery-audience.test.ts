@@ -68,6 +68,7 @@ vi.mock("@synap/database", async (importOriginal) => {
     eq: (_col: unknown, val: unknown) => ({ val }),
     and: () => ({}),
     drizzleSql: () => ({}),
+    principalHoldsPodAccess: async () => true,
   };
 });
 vi.mock("@synap/events", () => ({

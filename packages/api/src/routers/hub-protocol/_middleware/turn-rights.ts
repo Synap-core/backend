@@ -28,7 +28,7 @@
 import { db, eq, users, type VerifiedIsDelegation } from "@synap/database";
 import { isGuestPrincipal } from "../../../access/guest-containment.js";
 import { hubRouteClass } from "../../../access/grant-door-fence.js";
-import { reportNoPodAccess } from "../../../access/pod-access.js";
+import { podAccessOf, reportNoPodAccess } from "../../../access/pod-access.js";
 import {
   resolveSynapAiCeiling,
   type SynapAiCeiling,
@@ -37,13 +37,15 @@ import {
 export type TurnRights =
   | { status: "unknown-operator" }
   | { status: "guest" }
+  /** The person it answers for holds no access to the pod now. */
+  | { status: "no-access" }
   | { status: "ok"; ceiling: SynapAiCeiling };
 
 type Principal = Pick<VerifiedIsDelegation, "operatorUserId" | "agentUserId">;
 
 /**
- * Is `userId` a guest? A principal with no access to the pod at all is
- * REPORTED beside it (B1, `access/pod-access.ts`), not yet refused. Two
+ * Is a signed-in `userId` a guest? A principal with no access to the pod at
+ * all is REPORTED beside it (B1, `access/pod-access.ts`), not yet refused. Two
  * independent reads, so they start together (they share one audience probe,
  * memoized on `probeKey`); the guest answer never waits for the report, which
  * says nothing of a guest.
@@ -69,7 +71,9 @@ async function readTurnRights({
   });
   if (!operator) return { status: "unknown-operator" };
   // The probes' memo key: this check's own object, never a request.
-  if (await guestOrReported(operatorUserId, {})) return { status: "guest" };
+  const access = await podAccessOf(operatorUserId, {});
+  if (access === "guest") return { status: "guest" };
+  if (access === "none") return { status: "no-access" };
   return {
     status: "ok",
     ceiling: agentUserId

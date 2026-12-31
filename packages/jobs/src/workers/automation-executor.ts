@@ -51,7 +51,7 @@ import {
   liveRunStatusWhere,
   isLiveRunStatus,
   automationOwnerHasSpaceAccess,
-  AUTOMATION_OWNER_LEFT_SPACE,
+  automationOwnerLeftReason,
   samePersonOwns,
   SUB_AUTOMATION_OTHER_OWNER,
   SUB_AUTOMATION_SPACE_LEFT,
@@ -2759,7 +2759,9 @@ export async function previewAutomationRun(input: {
     }))
   ) {
     report.outcome = "blocked_by_policy";
-    report.reason = AUTOMATION_OWNER_LEFT_SPACE;
+    report.reason = automationOwnerLeftReason(
+      input.automation.workspaceId ?? input.workspaceId
+    );
     return report;
   }
   try {
@@ -2973,7 +2975,8 @@ export async function handleAutomationExecute(job: {
   }
 
   // OFFBOARDING (audit F9): a space automation runs for a person who must
-  // still be a member of that space. Its writes re-check RBAC, but its reads
+  // still be a member of that space, one in no space for a person who still
+  // holds access to the pod. Its writes re-check RBAC, but its reads
   // and outbound steps do not, so the run itself is refused here (every
   // trigger kind, every queued run) and the automation is paused with the
   // reason the person sees.
@@ -2985,13 +2988,13 @@ export async function handleAutomationExecute(job: {
   ) {
     logger.warn(
       { runId, automationId, workspaceId: automation.workspaceId },
-      "Automation run refused: its owner is no longer a member of the space"
+      "Automation run refused: its owner is no longer in its space, or in the pod"
     );
     const refused = await db
       .update(automationRuns)
       .set({
         status: "blocked_by_policy",
-        errorMessage: AUTOMATION_OWNER_LEFT_SPACE,
+        errorMessage: automationOwnerLeftReason(automation.workspaceId),
         completedAt: new Date(),
       })
       // LIVE only: the run was live at the guard above, but the reaper may
@@ -3013,7 +3016,7 @@ export async function handleAutomationExecute(job: {
       id: automationId,
       from: "active",
       to: "paused",
-      set: { errorMessage: AUTOMATION_OWNER_LEFT_SPACE },
+      set: { errorMessage: automationOwnerLeftReason(automation.workspaceId) },
     });
     return;
   }
