@@ -227,6 +227,8 @@ const resolveActingContextMock = vi.fn();
 vi.mock("./_shared.js", () => ({
   hasScope: (scopes: string[], required: string) => scopes.includes(required),
   logger: { error: vi.fn(), warn: vi.fn() },
+  httpStatusForTrpcError: (err: unknown) =>
+    (err as { code?: string }).code === "FORBIDDEN" ? 403 : 500,
   resolveActingContext: (...args: unknown[]) =>
     resolveActingContextMock(...args),
   // Mirrors the real resolver's shape: an agentUserId, when supplied,
