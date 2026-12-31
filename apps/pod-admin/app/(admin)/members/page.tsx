@@ -3,7 +3,9 @@
 /**
  * Members — the people on this pod. Agents have their own page (`/agents`).
  *
- * Two SectionCards:
+ * First, while somebody waits for it: an owner's answer for the people who
+ * joined before roles existed (`roles-to-answer-section.tsx`). Then two
+ * SectionCards:
  *   1. People           — every human across every space, grouped by pod role
  *                         (by space role under a chosen space). A row opens
  *                         the person's page (`/members/[id]`). The owner's
@@ -31,6 +33,7 @@ import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./_lib/copy";
 import { MembersByRoleSection } from "./_lib/members-by-role-section";
 import { PendingInvitesSection } from "./_lib/pending-invites-section";
+import { RolesToAnswerSection } from "./_lib/roles-to-answer-section";
 import { ChangeOwnerModal, PendingOwnerChange } from "./_lib/owner-change";
 import { usePodRoles } from "./_lib/use-pod-roles";
 import { personHref } from "../../../lib/console-nav";
@@ -120,6 +123,7 @@ function MembersInner() {
             onRetry={roles.retry}
           />
         ) : null}
+        <RolesToAnswerSection />
         <MembersByRoleSection
           members={membersOfSpace(people, space)}
           bySpace={Boolean(space)}
