@@ -44,6 +44,7 @@ import { filingRefusalOf } from "../../../services/proposals/can-apply.js";
 import { getRequestGrant } from "@synap/database";
 import { isFencedGrant } from "../../../access/grant-door-fence.js";
 import { fencedProposalVerdict } from "../../../access/fenced-proposal.js";
+import { proposalTargetSpace } from "../../../access/proposal-target-space.js";
 import {
   createDevApprovalProposal,
   DEV_APPROVAL_SCHEMAS,
@@ -1580,6 +1581,18 @@ export function registerProposalsRoutes(app: HubHono): void {
       workspaceId = verdict.workspaceId;
     }
     try {
+      // Every key: a request belongs to the space its target is kept in.
+      const place = await proposalTargetSpace({
+        targetType: body.targetType,
+        targetId: body.targetId,
+        data: body.data,
+        workspaceId,
+        userId: c.get("userId") as string,
+      });
+      if (!place.ok) {
+        return c.json({ error: place.error, code: place.code }, 400);
+      }
+      workspaceId = place.workspaceId;
       const resolvedAgentUserId = body.agentUserId ?? ctxAgentUserId;
       // TWO principals, never one. `userId` is the HUMAN the proposal is filed
       // for — the recipient of the `proposal.created` notification and the
