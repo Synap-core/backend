@@ -43,6 +43,7 @@ import {
   ne,
   SEVERAL_PEOPLE,
   users,
+  type SQL,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
@@ -94,9 +95,24 @@ function filedForASpace(p: Record<string, unknown>): boolean {
 }
 
 /**
- * An existing record: shared when anybody but its owner reads it, asked by
- * the read rule for every other person in ONE statement (a column per
- * person, as `readByAll` asks every reader at once, `utils/read-by-all.ts`).
+ * ONE person's read clause on `entities` (the record read rule). Every
+ * person's clause is built here, one call per person
+ * ({@link othersReadClauses}): how each person's clause is built is decided in
+ * this one place.
+ */
+function personReadsEntityClause(personId: string): SQL {
+  return drizzleSql`coalesce((${entityReadVisibleWhere(personId)}), false)`;
+}
+
+/** Every one of `people`'s read clause, built one by one (see the seam above). */
+function othersReadClauses(people: readonly string[]): SQL[] {
+  return people.map(personReadsEntityClause);
+}
+
+/**
+ * An existing record: shared when anybody but its owner reads it, every
+ * other person's clause ORed in ONE statement (as `readByAll` asks every
+ * reader at once, `utils/read-by-all.ts`).
  */
 async function entityPart(reader: Reader, id: unknown): Promise<Part> {
   const entityId = str(id);
@@ -116,10 +132,7 @@ async function entityPart(reader: Reader, id: unknown): Promise<Part> {
   const [seen] = await reader
     .select({
       byOthers: drizzleSql<boolean>`(${drizzleSql.join(
-        others.map(
-          ({ id: other }) =>
-            drizzleSql`coalesce((${entityReadVisibleWhere(other)}), false)`
-        ),
+        othersReadClauses(others.map((o) => o.id)),
         drizzleSql` OR `
       )})`,
     })

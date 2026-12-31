@@ -4,7 +4,7 @@
  * colleague of the same space sees neither who it is for nor what it says, and
  * an ordinary request reads the same for both.
  *
- * Real, on PGlite. Not covered: production Postgres.
+ * Real, on PGlite.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";

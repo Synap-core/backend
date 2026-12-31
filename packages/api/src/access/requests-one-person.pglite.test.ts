@@ -5,7 +5,7 @@
  *
  * Real, on PGlite: the status door and its lines, the event floor, the
  * reaction log, the hold check, a room's frame check, a pod count, a source's
- * status. Not covered: production Postgres.
+ * status.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";

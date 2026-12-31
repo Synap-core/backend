@@ -3,7 +3,7 @@
  * an ordinary one, its person alone for a personal one.
  *
  * `streamedProposal` on PGlite and the real `emitChatEvent` (the bridge POST
- * is read). Not covered: the model turn around them.
+ * is read).
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
