@@ -811,6 +811,8 @@ const MARK_RE =
 const WITHHELD_FILES: Record<string, string> = {
   "access/grant-read.ts":
     "a pod-wide edge's two ends, by id, under the person's floor (podWideLinkWhere): which edges a grant reads, not a listing",
+  "access/personal-record-end.ts":
+    "which edges are shown: each end asked by id under the reader's floor; no record is listed",
   "access/registry.ts": "the entities VisibilityRule: by-id + writes too",
   "connectors/external-dispatch.ts":
     "per_entity credential: the subject entity, by id",

@@ -2,7 +2,8 @@
  * A space automation of ANOTHER person does not start on a link whose end is a
  * record in no space that person cannot read. Through the real
  * `handleAutomationTriggerMatch` on PGlite; only the queue and the process
- * engine are stubbed, and the entity floor is a stand-in (the owner reads).
+ * engine are stubbed, and the entity floor is a stand-in (the owner and the
+ * members of its space read).
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -36,51 +37,12 @@ vi.mock("../../utils/process-sync.js", () => ({
   syncProcessOnEvent: async () => undefined,
 }));
 
-import { is, SQL, sql as drizzleSql } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { is, sql as drizzleSql } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { pgliteTableDdl } from "@synap/database/testing/pglite-table-ddl";
 import { registerObjectRoomFloor } from "@synap/database/channel-visibility";
 import { handleAutomationTriggerMatch } from "../automation-trigger-matcher.js";
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function sqlDefault(d: unknown): string {
-  if (is(d, SQL)) {
-    return (d as SQL).queryChunks
-      .map((c) => {
-        const v = (c as { value?: unknown }).value;
-        return Array.isArray(v) ? v.join("") : "";
-      })
-      .join("");
-  }
-  if (typeof d === "string") return `'${d.replace(/'/g, "''")}'`;
-  if (typeof d === "number" || typeof d === "boolean") return String(d);
-  if (d && typeof d === "object") return `'${JSON.stringify(d)}'::jsonb`;
-  return "";
-}
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = t.endsWith("[]")
-      ? t
-      : BASIC.test(t)
-        ? t.replace(/\(.*\)/, "")
-        : "text";
-    const def =
-      !c.hasDefault ||
-      (c.default !== null &&
-        typeof c.default === "object" &&
-        !is(c.default, SQL) &&
-        !/^json/.test(type))
-        ? ""
-        : sqlDefault(c.default);
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def ? ` default ${def}` : ""}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -131,7 +93,8 @@ const fired = () => h.sent.map((s) => s.automationId).sort();
 
 beforeAll(async () => {
   for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
+    if (is(value, PgTable))
+      await h.client!.exec(pgliteTableDdl(value as PgTable));
   }
   // The exactly-once key (migration 0202): a NULL space is one space in it.
   await h.client!.exec(
@@ -140,7 +103,7 @@ beforeAll(async () => {
   registerObjectRoomFloor(
     "entity",
     (userId, objectId) =>
-      drizzleSql`exists (select 1 from entities x where x.id = ${objectId} and x.user_id = ${userId})`
+      drizzleSql`exists (select 1 from entities x where x.id = ${objectId} and (x.user_id = ${userId} or x.workspace_id in (select m.workspace_id from workspace_members m where m.user_id = ${userId})))`
   );
   for (const id of [ME, MATE]) {
     await q(
