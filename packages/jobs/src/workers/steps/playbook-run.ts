@@ -39,6 +39,7 @@ import {
 import {
   AUTOMATION_SKIP_REASONS,
   readPlaybookRunMode,
+  type AutomationReadScope,
   type PlaybookRunMode,
 } from "@synap-core/types/automations";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
@@ -53,7 +54,8 @@ import {
 } from "../../utils/record-clause.js";
 import { startConditions } from "../../utils/stored-filter-words.js";
 import { logger } from "../automation-executor-logger.js";
-import { runReadWhere } from "../entity-query-scope.js";
+import { runReaders, runReadWhere } from "../entity-query-scope.js";
+import { everybodyReadsClause } from "@synap/database/channel-visibility";
 import { isUuid } from "@synap-core/types/property-render";
 import type {
   StepContext,
@@ -120,13 +122,18 @@ async function backStampEventSession(
 
 /**
  * The subject when the run floor does not admit it: usable all the same
- * (`subjectReachInSpace`), or not, and why. The reason goes on the run, which
- * everybody of the space reads: it never names the record. No such record:
- * null.
+ * (`subjectReachInSpace`, and everybody who reads the run reads it, the one
+ * question its other reads ask: `runReaders`), or not, and why. The reason goes
+ * on the run, which everybody of the space reads: it never names the record.
+ * No such record: null.
  */
 async function subjectOfAnotherSpace(
   id: string,
-  at: { workspaceId: string | null; ownerId: string }
+  at: {
+    workspaceId: string | null;
+    ownerId: string;
+    readScope: AutomationReadScope | undefined;
+  }
 ): Promise<
   | {
       usable: {
@@ -160,13 +167,33 @@ async function subjectOfAnotherSpace(
           userId: at.ownerId,
         })
       : "elsewhere";
-  if (reach === "usable") return { usable: entity };
+  const kept = reach === "usable" && !(await readByTheRunsReaders(id, at));
+  if (reach === "usable" && !kept) return { usable: entity };
   return {
     why:
-      reach === "private"
+      reach === "private" || kept
         ? subjectKeptPrivate(null)
         : "The record it is about cannot be used in this space: it is kept in another one, or you cannot read it.",
   };
+}
+
+/** Does everybody who reads what this run writes read the record? */
+async function readByTheRunsReaders(
+  id: string,
+  at: Parameters<typeof runReaders>[0]
+): Promise<boolean> {
+  const people = await runReaders(at);
+  if (!people) return true;
+  const found = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(
+      and(
+        eq(entities.id, id),
+        everybodyReadsClause("entity", entities.id, people)
+      )
+    );
+  return found.length > 0;
 }
 
 export async function executePlaybookRun(
@@ -410,6 +437,7 @@ export async function executePlaybookRun(
       : await subjectOfAnotherSpace(candidateSubjectId, {
           workspaceId,
           ownerId,
+          readScope: context.automation?.readScope,
         });
     // A worker that runs per thing is about THIS thing: a request or a run
     // without it is one nobody can use. Nothing is filed or started, and the
@@ -977,8 +1005,8 @@ async function leftOutBy(
             clause,
             createdBy: run.ownerId,
             workspaceId: run.workspaceId,
-            // Bound above, where the run's readers were asked: `runReadWhere`
-            // here, `subjectReachInSpace` (the space's people) from its own space.
+            // Bound above, where the run's readers (`runReaders`) were asked,
+            // whichever space keeps it.
             readable: true,
           })),
           onRefused: (_id, reason) => {
