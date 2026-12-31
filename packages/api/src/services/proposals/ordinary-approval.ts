@@ -205,6 +205,7 @@ export interface OrdinaryProposalRow {
   agentUserId?: string | null;
   sessionId: string | null;
   projectId?: string | null;
+  subjectUserId?: string | null;
 }
 
 const asBag = (v: unknown): Record<string, unknown> | null =>
@@ -437,14 +438,16 @@ export async function ordinaryApprovalVerdict(
   const { proposal: p } = args;
   const refuse = (why: OrdinaryRefusal) => ({ ok: false as const, why });
   if (p.status !== ProposalStatus.PENDING) return refuse("not_pending");
+  // A request that acts with one person's account is decided on its page.
+  if (isPersonalRequest({ ...p, subjectUserId: p.subjectUserId ?? null })) {
+    return refuse("not_ordinary");
+  }
   // A key grant is the fence every check below reads (a session has none),
   // and only an app's person token is this lane's caller: everyone else
   // leaves here, before any read.
   if (!getRequestGrant() || !appSignInPublicId()) {
     return refuse("not_an_app_person");
   }
-  // A request that acts with one person's account is decided on its page.
-  if (isPersonalRequest(p)) return refuse("not_ordinary");
   const isRun = isRunDoor(p);
   if (!(isRun ? isOrdinaryRunShape(p) : isOrdinaryShape(p))) {
     return refuse("not_ordinary");

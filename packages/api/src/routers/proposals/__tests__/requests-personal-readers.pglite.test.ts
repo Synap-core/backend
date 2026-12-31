@@ -34,6 +34,16 @@ vi.mock("../../../utils/audit-log.js", () => ({
   },
 }));
 
+/** Who the room events were addressed to. */
+const emitted = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+vi.mock(
+  "../../../utils/chat-realtime-broadcast.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    emitChatEvent: (event: Record<string, unknown>) => emitted.push(event),
+  })
+);
+
 import * as database from "@synap/database";
 import { and, db, eq, events, focusSessions, proposals } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -47,6 +57,13 @@ import { readOutputProposals } from "../../../services/focus-sessions/review-bun
 import { authoredByUser } from "../../../services/agent-identity-service.js";
 import { withdrawOwnProposal } from "../../proposals.js";
 import { assertProposalVisibleTo } from "../../../utils/proposal-visibility.js";
+import { emitProposalReviewed } from "../apply-approval.js";
+import { renderProposalForPrompt } from "../render-for-prompt.js";
+import { proposalUserFloor } from "../scope-conditions.js";
+import { proposalsRouter } from "../../proposals.js";
+import { othersMayOpenSession } from "../../../access/session-visibility.js";
+import { emitAiCorrection } from "../../../utils/ai-feedback-events.js";
+import { ordinaryApprovalVerdict } from "../../../services/proposals/ordinary-approval.js";
 import { loadDecisions } from "../../../services/session-document/closing-report.js";
 import { channelsRouter } from "../../channels.js";
 
@@ -429,5 +446,118 @@ describe("a request filed by one person on another's account", () => {
       .from(proposals)
       .where(eq(proposals.id, id));
     expect(row!.status).toBe("withdrawn");
+  });
+});
+
+describe("deciding a personal request tells nobody else", () => {
+  it("the review event goes to its person, an ordinary one to the space", async () => {
+    emitted.length = 0;
+    emitProposalReviewed(ids[BEN]!.personalPending!, SPACE, "rejected", ANA);
+    emitProposalReviewed(ids[BEN]!.ordinaryPending!, SPACE, "rejected", BEN);
+    await vi.waitFor(() => expect(emitted).toHaveLength(2));
+    const to = (id: string) =>
+      emitted.find(
+        (e) => (e.data as { proposalId: string }).proposalId === id
+      )!;
+    expect(to(ids[BEN]!.personalPending!).userId).toBe(ANA);
+    expect(to(ids[BEN]!.personalPending!).workspaceId).toBeUndefined();
+    expect(to(ids[BEN]!.ordinaryPending!).workspaceId).toBe(SPACE);
+  });
+
+  it("a session another may open is told apart", async () => {
+    expect(await othersMayOpenSession(SESSION[BEN]!, ANA)).toBe(true);
+    expect(await othersMayOpenSession(SESSION[ANA]!, ANA)).toBe(false);
+  });
+
+  it("a correction of it holds no words and names it", async () => {
+    written.length = 0;
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, ids[ANA]!.personalPending!));
+    await emitAiCorrection({
+      action: "reject",
+      userId: ANA,
+      subjectId: row!.id,
+      workspaceId: SPACE,
+      data: {
+        kind: "extract",
+        correlationId: row!.correlationId!,
+        reason: BODY,
+      },
+    });
+    expect(written.map((w) => w.data)).toEqual([
+      {
+        kind: "extract",
+        correlationId: row!.correlationId,
+        proposalId: row!.id,
+      },
+    ]);
+  });
+
+  it("another's answers as one that is not there", async () => {
+    const reject = (proposalId: string) =>
+      proposalsRouter
+        .createCaller({ db, userId: BEN, authenticated: true } as never)
+        .reject({ proposalId })
+        .then(
+          () => "done",
+          (err: { code: string; message: string }) =>
+            `${err.code} ${err.message}`
+        );
+    expect(await reject(ids[ANA]!.personalPending!)).toBe(
+      await reject(randomUUID())
+    );
+  });
+
+  it("a run never read stays its person's once ended", async () => {
+    for (const status of ["rejected", "withdrawn"]) {
+      const id = randomUUID();
+      await q(
+        `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by)
+         values ($1,$2,'capability',$1,'capability.run','{}'::jsonb,$3,$4,$4)`,
+        [id, SPACE, status, ANA]
+      );
+      const sees = async (userId: string) =>
+        (
+          await db
+            .select({ id: proposals.id })
+            .from(proposals)
+            .where(and(eq(proposals.id, id), proposalUserFloor(userId)))
+        ).length;
+      expect([await sees(BEN), await sees(ANA)]).toEqual([0, 1]);
+    }
+  });
+
+  it("goes into a prompt only for who may read it", async () => {
+    const id = ids[BEN]!.personalPending!;
+    expect(await renderProposalForPrompt(id, { readerUserId: BEN })).toBeNull();
+    expect(
+      await renderProposalForPrompt(id, { readerUserId: ANA })
+    ).not.toBeNull();
+  });
+
+  it("is never an ordinary one", async () => {
+    const verdict = async (id: string) => {
+      const [proposal] = await db
+        .select()
+        .from(proposals)
+        .where(eq(proposals.id, id));
+      return ordinaryApprovalVerdict({
+        proposal: { ...proposal!, status: "pending" },
+        userId: ANA,
+        ctx: {},
+        roster: false,
+      });
+    };
+    expect(await verdict(ids[ANA]!.personalPending!)).toEqual({
+      ok: false,
+      why: "not_ordinary",
+    });
+    // The same asker without a grant: refused later, for another reason.
+    expect(await verdict(ids[ANA]!.ordinaryPending!)).toEqual({
+      ok: false,
+      why: "not_an_app_person",
+    });
   });
 });
