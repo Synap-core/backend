@@ -26,6 +26,7 @@ import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { isAgentCaller } from "../../services/library/agent-door.js";
 import { makesCellLive } from "../../services/cells/cell-live-rule.js";
 import {
@@ -1218,6 +1219,17 @@ export async function assertCanRetargetProposalDestination(args: {
       message:
         "Not authorized to move this proposal into the destination workspace",
     });
+  }
+  // Its own person decides a personal request wherever it is, which says
+  // nothing of the destination: they move it only where they may file one.
+  if (
+    personalOwnerOf({
+      ...proposal,
+      workspaceId: destWorkspaceId,
+    }) === userId &&
+    !(await isPodAdmin(userId))
+  ) {
+    await assertWorkspaceWrite(db, userId, { workspaceId: destWorkspaceId });
   }
 }
 

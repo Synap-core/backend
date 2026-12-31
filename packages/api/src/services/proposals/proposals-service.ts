@@ -1513,9 +1513,10 @@ export async function mergeProposalRevision(
         params.workspaceId !== undefined
           ? params.workspaceId
           : (existing.workspaceId ?? null);
+      // Its person, or who filed it when no other is recorded.
+      const named = existing.subjectUserId ?? existing.createdBy;
       const read =
-        existing.subjectUserId &&
-        (isRunRequest(existing) || mayTouchOwnRecords(existing))
+        named && (isRunRequest(existing) || mayTouchOwnRecords(existing))
           ? await (
               await import("./request-account.js")
             ).personWhoseAccountRequestUses(
@@ -1525,7 +1526,7 @@ export async function mergeProposalRevision(
                 proposalType: existing.proposalType,
                 targetId: existing.targetId ?? "",
                 data: revised,
-                asUserId: existing.subjectUserId,
+                asUserId: named,
               },
               tx
             )
