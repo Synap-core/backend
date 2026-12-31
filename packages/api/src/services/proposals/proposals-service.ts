@@ -27,6 +27,7 @@ import {
   isUniqueViolation,
   ne,
   personalRequestVisibleWhere,
+  personalRequestSql,
 } from "@synap/database";
 import type { ProposalRevision } from "@synap/database";
 import { getRequestGrant } from "@synap/database";
@@ -1540,7 +1541,10 @@ export async function mergeProposalRevision(
         : null;
       if (dedupHash) {
         const [twin] = await tx
-          .select({ id: proposals.id })
+          .select({
+            id: proposals.id,
+            personal: drizzleSql<boolean>`${personalRequestSql()}`,
+          })
           .from(proposals)
           .where(
             and(
@@ -1550,7 +1554,8 @@ export async function mergeProposalRevision(
             )
           )
           .limit(1);
-        if (twin) throw sameRequestWaiting(twin.id);
+        // A personal twin is not named.
+        if (twin) throw sameRequestWaiting(twin.personal ? null : twin.id);
       }
       // Reopened: the failure is history (kept on the revision entry above),
       // and the row waits for a review again: approval_failed → pending,
