@@ -579,6 +579,79 @@ describe("a request in no space about records only their owner reads", () => {
     }
   );
 
+  const fileInShared = async (over: {
+    targetType: string;
+    proposalType: string;
+    targetId: string;
+    data: Record<string, unknown>;
+  }) => {
+    let row: typeof proposals.$inferSelect | undefined;
+    await db.transaction(async (tx) => {
+      row = (await createPendingProposal(
+        {
+          userId: BEN,
+          agentUserId: BENS_AGENT,
+          workspaceId: SHARED,
+          ...over,
+        },
+        tx as Parameters<typeof createPendingProposal>[1]
+      )) as typeof proposals.$inferSelect;
+    });
+    return row!;
+  };
+  const stampOf = (row: typeof proposals.$inferSelect) =>
+    (row.data as Record<string, unknown>).actsWithAccountOf;
+
+  it("a plan operation the configuration list does not name is a record's, never nobody's", async () => {
+    const row = await fileByBensAgent({
+      proposalType: "capture.graph",
+      data: {
+        operations: [
+          { op: "define_kind", ref: "k", slug: "lease" },
+          { op: "attach_role", ref: "r", entityId: BENS_RECORD },
+        ],
+      },
+    });
+    expect(stampOf(row)).toBe(BEN);
+    expect((await sees(ADMIN, row.id)).batch).toBe(false);
+  });
+
+  it("filed in her space, an edit of his private document or a pack with an id that cannot be read is his alone; an edit of the space's own document stays the space's", async () => {
+    const [HIS_DOC, SPACE_DOC] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,null,'His notes','markdown'), ($3,$4,$5,'Shared notes','markdown')`,
+      [HIS_DOC, BEN, SPACE_DOC, ANA, SHARED]
+    );
+    const hisDoc = await fileInShared({
+      targetType: "document",
+      proposalType: "update",
+      targetId: HIS_DOC,
+      data: { changeType: "update", data: { id: HIS_DOC, title: WORDS } },
+    });
+    const unreadable = await fileInShared({
+      targetType: "entity",
+      proposalType: "update_pack",
+      targetId: randomUUID(),
+      data: {
+        items: [{ ref: "gone", id: randomUUID(), patch: { title: WORDS } }],
+      },
+    });
+    for (const row of [hisDoc, unreadable]) {
+      expect(stampOf(row), row.proposalType).toBe(BEN);
+      expect((await sees(ANA, row.id)).page, row.proposalType).toBe(false);
+      expect(await decides(ANA, row), row.proposalType).toBe(false);
+    }
+    const spaceDoc = await fileInShared({
+      targetType: "document",
+      proposalType: "update",
+      targetId: SPACE_DOC,
+      data: { changeType: "update", data: { id: SPACE_DOC, title: WORDS } },
+    });
+    expect(stampOf(spaceDoc)).toBeNull();
+    expect((await sees(ANA, spaceDoc.id)).page).toBe(true);
+    expect(await decides(ANA, spaceDoc)).toBe(true);
+  });
+
   it("an old one with no person recorded is its filer's, never nobody's", async () => {
     const id = randomUUID();
     await q(
