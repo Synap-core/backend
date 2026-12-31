@@ -47,6 +47,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// This verb declares no tool: the fake `db` above serves the skill lookup only.
+vi.mock("./file-parameters.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  requiredToolIdsOf: async () => [],
+}));
 vi.mock("./gate-capability-execution.js", () => ({
   gateCapabilityExecution: async () => ({
     decision: "propose",
