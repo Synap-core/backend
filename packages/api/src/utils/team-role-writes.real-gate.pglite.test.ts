@@ -132,7 +132,7 @@ const COPY = randomUUID();
 const CLERK_AGENT = randomUUID();
 const GUIDE = randomUUID();
 const GUIDE_AGENT = randomUUID();
-const SEATED = randomUUID(); // space editor, project viewer: chosen on Site B, from before on Site A
+const SEATED = randomUUID(); // space editor, project viewer: a plain seat on Site A, one pointing to the Viewer row on Site B
 const SPACE = randomUUID();
 const PROJECT = randomUUID();
 const QUIET_PROJECT = randomUUID();
@@ -646,16 +646,18 @@ describe("where a write lands decides: a role on a project only limits further",
     ).toEqual({ granted: true });
   });
 
-  it("a Viewer seat somebody chose on a project limits a space editor there; one from before limits nothing", async () => {
+  it("a viewer's seat on a project limits a space editor there, and only there", async () => {
     for (const action of ["create", "update"] as const) {
-      const at = (projectId: string) =>
-        gate({ person: SEATED, action, kind: "deal", projectId });
-      expect(await at(QUIET_PROJECT), action).toEqual({
-        denied: true,
-        reason: ROLE_NEVER_DOES,
+      for (const projectId of [PROJECT, QUIET_PROJECT])
+        expect(
+          await gate({ person: SEATED, action, kind: "deal", projectId }),
+          action
+        ).toEqual({ denied: true, reason: ROLE_NEVER_DOES });
+      expect(await gate({ person: SEATED, action, kind: "deal" })).toEqual({
+        granted: true,
       });
-      expect(await at(PROJECT), action).toEqual({ granted: true });
     }
+    expect(await filed()).toBe(0);
   });
 
   it("nor a role on its record, nor the document of its record", async () => {

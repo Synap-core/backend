@@ -47,7 +47,7 @@ const PLAIN_EDITOR = "plain-editor";
 const PLAIN_VIEWER = "plain-viewer";
 const CUSTOM_VIEWER = "custom-viewer-based";
 const CUSTOM_EDITOR = "custom-editor-based";
-const ADMIN_SEAT = "impossible-admin-seat";
+const ADMIN_SEAT = "admin-seat-from-before";
 const OWNER_SEAT = "owner-by-member-row";
 const MAKER_AGENT = "agent-of-the-maker";
 const OWNER_SEAT_AGENT = "agent-of-the-owner-seat";
@@ -117,7 +117,7 @@ describe("a project seat writes and manages by its role's base", () => {
     [MAKER, true, true], // the project's own owner, no member row
     [PLAIN_EDITOR, true, false], // no team role: as before
     [PLAIN_VIEWER, false, false],
-    [ADMIN_SEAT, false, false], // a project has no admin seat: no admin reading
+    [ADMIN_SEAT, true, true], // given before team roles: it goes on managing
     [OWNER_SEAT, true, true],
     // An AI acts through its person's seat, at most as an editor.
     [MAKER_AGENT, true, false],

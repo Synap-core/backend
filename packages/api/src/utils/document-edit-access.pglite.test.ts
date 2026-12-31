@@ -429,15 +429,18 @@ describe("a project gives no more than the seat held in its space", () => {
   const OWNS_ONLY_THERE = "no-space-seat-project-owner";
   const VIEWS_THE_DESK = "desk-viewer-project-editor";
   const OWNS_VIEWS_DESK = "desk-viewer-project-owner";
-  // A viewer seat from before roles were given: a Member, whose change asks first.
-  const FROM_BEFORE = "viewer-from-before-project-editor";
+  // A Member there: their change to a record asks first, it is not refused.
+  const MEMBER_THERE = "member-project-editor";
+  // Given on the project before team roles; no such seat is given any more.
+  const ADMINS = "no-space-seat-project-admin";
+  const VIEWS_AND_ADMINS = "space-viewer-project-admin";
 
-  const VIEWER_ROLE = randomUUID(); // the default row a chosen Viewer seat points to
+  const MEMBER_ROLE = randomUUID(); // the default Member row
 
   beforeAll(async () => {
     await q(
-      `insert into grant_roles (id, name, permissions, for_people, base, acts, system_key) values ($1,'Viewer',ARRAY['*.read']::text[],true,'viewer','{}'::jsonb,'viewer')`,
-      [VIEWER_ROLE]
+      `insert into grant_roles (id, name, permissions, for_people, base, acts, system_key) values ($1,'Member',ARRAY['*.read']::text[],true,'viewer','{}'::jsonb,'member')`,
+      [MEMBER_ROLE]
     );
     await q(
       `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site')`,
@@ -451,7 +454,9 @@ describe("a project gives no more than the seat held in its space", () => {
       [OWNS_ONLY_THERE, null, "owner"],
       [VIEWS_THE_DESK, null, "editor"],
       [OWNS_VIEWS_DESK, null, "owner"],
-      [FROM_BEFORE, "viewer", "editor"],
+      [MEMBER_THERE, "viewer", "editor"],
+      [ADMINS, null, "admin"],
+      [VIEWS_AND_ADMINS, "viewer", "admin"],
     ] as const) {
       if (space)
         await q(
@@ -461,7 +466,7 @@ describe("a project gives no more than the seat held in its space", () => {
             SPACE,
             who,
             space,
-            space === "viewer" && who !== FROM_BEFORE ? VIEWER_ROLE : null,
+            who === MEMBER_THERE ? MEMBER_ROLE : null,
           ]
         );
       await q(
@@ -470,16 +475,16 @@ describe("a project gives no more than the seat held in its space", () => {
       );
     }
     await q(
-      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'viewer',$6),($4,$2,$5,'viewer',$6),($7,$2,$8,'viewer',null)`,
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'viewer',null),($4,$2,$5,'viewer',null),($7,$2,$8,'viewer',$6)`,
       [
         randomUUID(),
         DESK,
         VIEWS_THE_DESK,
         randomUUID(),
         OWNS_VIEWS_DESK,
-        VIEWER_ROLE,
+        MEMBER_ROLE,
         randomUUID(),
-        FROM_BEFORE,
+        MEMBER_THERE,
       ]
     );
     for (const [doc, space] of [
@@ -550,21 +555,23 @@ describe("a project gives no more than the seat held in its space", () => {
       );
   });
 
-  it("a viewer seat from before roles were given keeps the project's documents and board", async () => {
+  it("a Member of the space keeps the project's documents and board", async () => {
     for (const doc of [DESK_DOC, LOOSE_DOC])
-      expect(await codeOf(loadEditableDocument(FROM_BEFORE, doc))).toBe("OK");
-    expect(await resolveDocumentRoomAccess(FROM_BEFORE, BOARD_DOC)).toBe(
+      expect(await codeOf(loadEditableDocument(MEMBER_THERE, doc))).toBe("OK");
+    expect(await resolveDocumentRoomAccess(MEMBER_THERE, BOARD_DOC)).toBe(
       "edit"
     );
   });
 
-  it("the project's board: its owner draws and manages whatever their seat in the space", async () => {
+  it("the project's board: its owner keeps it whatever their seat in the space, an admin unless they only view there", async () => {
     for (const [who, room, manages] of [
       [VIEWS_AND_EDITS, "read", false],
       [VIEWS_AND_OWNS, "edit", true],
       [EDITS_ONLY_THERE, "edit", false],
       [WRITES_AND_OWNS, "edit", true],
       [OWNS_ONLY_THERE, "edit", true],
+      [ADMINS, "edit", true],
+      [VIEWS_AND_ADMINS, "read", false],
     ] as const) {
       expect(await resolveDocumentRoomAccess(who, BOARD_DOC), who).toBe(room);
       expect(await holdsProjectRole(who, SITE, "manage"), who).toBe(manages);
