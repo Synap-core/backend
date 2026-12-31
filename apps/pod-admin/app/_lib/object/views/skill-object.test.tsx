@@ -100,6 +100,10 @@ vi.mock("../../../../lib/trpc", async () => ({
       activity: { list: { invalidate() {} } },
       signals: { invalidate() {} },
       skills: { get: { invalidate() {} }, list: { invalidate() {} } },
+      knowhow: {
+        reachesNow: { invalidate() {} },
+        overview: { invalidate() {} },
+      },
     }),
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
     useQueries: () => [],

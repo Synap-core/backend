@@ -4,7 +4,12 @@
  */
 import { describe, expect, it } from "vitest";
 import { knowhowHomeOf, LANE_ROWS } from "./home-model";
-import type { OverviewItemLike } from "./knowhow-model";
+import {
+  leftOutSkillsOf,
+  skillListRowsOf,
+  type OverviewItemLike,
+} from "./knowhow-model";
+import { needsLookOf, ruleListRowsOf } from "./rules-model";
 
 const item = (
   id: string,
@@ -92,13 +97,27 @@ describe("Needs a look", () => {
       rule("ended", { expiresAt: "2020-01-01T00:00:00.000Z" }),
       item("long", { skipped: "too-long" }),
     ]);
-    expect(h.needsLook).toEqual({ count: 2, page: "rules" });
+    expect(h.needsLook).toEqual({ count: 2 });
   });
 
-  it("opens Skills when only a skill is left out (Rules would show nothing)", () => {
+  it("counts exactly what the Rules page's strip lists", () => {
+    const items = [
+      rule("ended", { expiresAt: "2020-01-01T00:00:00.000Z" }),
+      rule("failing", { automationFailing: true }),
+      item("long", { skipped: "too-long" }),
+      item("full", { skipped: "no-room" }),
+      item("fine"),
+    ];
+    const listed =
+      needsLookOf(ruleListRowsOf(items)).length +
+      leftOutSkillsOf(skillListRowsOf(items)).length;
+    expect(listed).toBe(4);
+    expect(home(items).needsLook?.count).toBe(listed);
+  });
+
+  it("counts a left-out skill on its own", () => {
     expect(home([item("s", { skipped: "no-room" })]).needsLook).toEqual({
       count: 1,
-      page: "skills",
     });
   });
 });
