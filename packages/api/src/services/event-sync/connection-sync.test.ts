@@ -1291,7 +1291,18 @@ describe("steady run under an auto rule", () => {
       })
     );
     await runConnectionSync({ provider: "google" });
-    expect(h.relCreate).not.toHaveBeenCalled();
+    const touched = h.relCreate.mock.calls.map(
+      (c) => c[0] as { sourceEntityId: string; targetEntityId: string }
+    );
+    // The edges to the held record are not written; the others still are.
+    expect(touched.length).toBeGreaterThan(0);
+    expect(
+      touched.filter(
+        (e) =>
+          e.sourceEntityId === "id:email:jelle@acme-corp.io" ||
+          e.targetEntityId === "id:email:jelle@acme-corp.io"
+      )
+    ).toEqual([]);
   });
 
   it("the same run, with every end still the owner's alone, adds its edges", async () => {
