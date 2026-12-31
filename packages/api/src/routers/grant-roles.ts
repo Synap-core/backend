@@ -24,7 +24,10 @@
  * (`systemKey`) included. The checks are `services/team-roles.ts`:
  *  - `create` / `update` of a team role: a pod admin, never wider than their
  *    own role at the pod; a default row too, within its member role, Owner
- *    never;
+ *    never. A new role hides what its maker's own role hides;
+ *  - any edit that makes a role wider (`update`, `setActs`,
+ *    `setHiddenFields`) changes every seat that holds it: the editor must
+ *    manage each of those places (`assertMayWidenHeld`);
  *  - `setActs`: a team role's answers (a default row's too; never Owner's);
  *  - `give`: a team role on a person's seat in a space, a project or the pod,
  *    by whoever manages that place, never wider than their own role there;
@@ -83,9 +86,13 @@ import {
 } from "../services/hidden-fields-reindex.js";
 import {
   asTrpcError,
+  assertMayWidenHeld,
   assertNotWider,
   assertPersonActs,
   giveTeamRole,
+  hiddenFromGiver,
+  widthOf,
+  type RoleWidth,
 } from "../services/team-roles.js";
 
 /**
@@ -290,8 +297,11 @@ export const grantRolesRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
       assertGrantInput(input.grant);
+      // A new role starts by hiding what its maker's own role hides.
+      let cannotSee: string[] = [];
       if (input.forPeople) {
         assertTeamRoleShape(input);
+        cannotSee = await hiddenFromGiver(ctx.userId, { kind: "pod" });
         await assertNotWider(
           ctx.userId,
           { kind: "pod" },
@@ -299,6 +309,7 @@ export const grantRolesRouter = router({
             permissions: input.grant.permissions,
             base: teamRoleBase(input.grant.permissions),
             acts: input.acts ?? {},
+            cannotSee,
           }
         );
       }
@@ -313,6 +324,7 @@ export const grantRolesRouter = router({
             uses: input.uses ?? null,
             forPeople: input.forPeople ?? false,
             acts: input.acts,
+            cannotSee,
           })
         )
       );
@@ -333,18 +345,17 @@ export const grantRolesRouter = router({
       if (!current) throw new TRPCError({ code: "NOT_FOUND" });
       if (current.forPeople) {
         assertTeamRoleShape(input);
-        await assertNotWider(
-          ctx.userId,
-          { kind: "pod" },
-          {
-            permissions: input.grant.permissions,
-            // A default row keeps its base (it is its member role).
-            base: current.systemKey
-              ? (current.base as MemberRole)
-              : teamRoleBase(input.grant.permissions),
-            acts: input.acts ?? current.acts ?? {},
-          }
-        );
+        const after: RoleWidth = {
+          permissions: input.grant.permissions,
+          // A default row keeps its base (it is its member role).
+          base: current.systemKey
+            ? (current.base as MemberRole)
+            : teamRoleBase(input.grant.permissions),
+          acts: input.acts ?? current.acts ?? {},
+          cannotSee: current.cannotSee ?? [],
+        };
+        await assertNotWider(ctx.userId, { kind: "pod" }, after);
+        await assertMayWidenHeld(ctx.userId, current, after);
       }
       const { expiresInDays, ...grant } = input.grant;
       // Read BEFORE the write: afterwards every holder differs from the role.
@@ -396,8 +407,13 @@ export const grantRolesRouter = router({
           base: current.base as MemberRole,
           acts: input.acts,
           systemKey: current.systemKey,
+          cannotSee: current.cannotSee ?? [],
         }
       );
+      await assertMayWidenHeld(ctx.userId, current, {
+        ...widthOf(current),
+        acts: input.acts,
+      });
       const row = await door(() => repo().setActs(input.id, input.acts));
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
       await repo().markEditedByPerson(input.id);
@@ -407,7 +423,8 @@ export const grantRolesRouter = router({
   /**
    * The fields a team role never sees (hidden fields, step 5), replaced
    * whole: each a real field of a real kind (`kind.field`). A default row's
-   * too; the Owner row's never. A pod admin, signed in as themself. What
+   * too; the Owner row's never. A pod admin, signed in as themself; showing
+   * a field again only on a role within their own. What
    * search and AI recall read is queued again for every kind it changes
    * (`queueReindexForHiddenFields`): the answer says how many records.
    */
@@ -423,6 +440,12 @@ export const grantRolesRouter = router({
       const current = await repo().findUsable(ctx.userId, input.id);
       if (!current?.forPeople) throw new TRPCError({ code: "NOT_FOUND" });
       await assertRealFields(input.cannotSee);
+      // Hiding more only narrows. Showing a field again makes the role wider.
+      const after = { ...widthOf(current), cannotSee: input.cannotSee };
+      if ((current.cannotSee ?? []).some((f) => !input.cannotSee.includes(f))) {
+        await assertNotWider(ctx.userId, { kind: "pod" }, after);
+        await assertMayWidenHeld(ctx.userId, current, after);
+      }
       const saved = await door(() =>
         repo().setCannotSee(input.id, input.cannotSee)
       );

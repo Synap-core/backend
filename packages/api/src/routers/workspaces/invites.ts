@@ -72,9 +72,11 @@ import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
 import {
+  assertMayRenewInvite,
   chooseInviteTeamRole,
   inviteSpaceSeatRole,
 } from "../../services/invite-team-role.js";
+import { assertMayGiveSeatRole } from "../../services/team-roles.js";
 import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
 import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
@@ -306,6 +308,12 @@ export const inviteProcedures = {
         actorId: ctx.userId,
         workspaceId: input.workspaceId,
       });
+      // Never more than the actor holds here: the role given is its default row.
+      await assertMayGiveSeatRole(
+        ctx.userId,
+        { kind: "space", workspaceId: input.workspaceId },
+        input.role
+      );
       if (input.role === "owner") {
         await assertMayGiveOwnerSeat({
           actorId: ctx.userId,
@@ -651,6 +659,13 @@ export const inviteProcedures = {
         actorId: ctx.userId,
         workspaceId: input.workspaceId,
       });
+      // Never more than the actor holds here, on their own seat too: the role
+      // given is its default row (the seat then points to no other).
+      await assertMayGiveSeatRole(
+        ctx.userId,
+        { kind: "space", workspaceId: input.workspaceId },
+        input.role
+      );
 
       // 2. Direct DB operation
       const dbConn = await getDb();
@@ -997,6 +1012,8 @@ export const inviteProcedures = {
       if (!invite)
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
       await assertCanManageInvite(invite, ctx.userId);
+      // A new link gives the role again: never more than the actor holds.
+      await assertMayRenewInvite(ctx.userId, invite);
 
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);

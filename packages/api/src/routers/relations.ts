@@ -105,6 +105,7 @@ import {
   sessionReadableWhere,
 } from "../access/session-visibility.js";
 import { assertAnchorAdmin } from "../services/sharing/anchor-admin.js";
+import { assertMayGiveSeatRole } from "../services/team-roles.js";
 import { shareResource } from "../services/sharing/share-service.js";
 import { shareActorFromCtx } from "./shares.js";
 import {
@@ -804,6 +805,19 @@ export const relationsRouter = router({
       if (existingMember) {
         return { status: "exists" as const, memberId: existingMember.id };
       }
+
+      // Never more than the actor holds here. A guest sees only what is
+      // shared with the project: the share doors' rule, not a role's.
+      if (input.role !== "guest")
+        await assertMayGiveSeatRole(
+          ctx.userId,
+          {
+            kind: "project",
+            projectId: anchorRow.id,
+            workspaceId: anchorRow.workspaceId,
+          },
+          input.role
+        );
 
       const perm = await checkPermissionOrPropose({
         userId: ctx.userId,
