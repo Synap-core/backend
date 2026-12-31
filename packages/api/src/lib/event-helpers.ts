@@ -7,7 +7,6 @@ import {
   ACTS_WITH_ACCOUNT_OF_KEY,
   personalRequestOwner,
 } from "@synap/database";
-import { ProposalStatus } from "@synap/database/schema";
 import { recordLogOnly } from "@synap/events";
 import { EVENT_SOURCES, type SynapEventSource } from "@synap-core/core";
 
@@ -100,7 +99,6 @@ export function requestEventData(
     targetType: request.targetType,
     proposalType: request.proposalType,
     subjectUserId: request.userId,
-    status: ProposalStatus.PENDING,
     data,
   });
   return owner === undefined

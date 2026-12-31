@@ -10,8 +10,7 @@
  *
  * Real, on PGlite: the filing door (`createPendingProposal`), the list floor
  * (`proposalUserFloor`), the access layer, the page (`assertProposalVisibleTo`)
- * and the apply door (`completeProposalApproval`). Not covered: production
- * Postgres.
+ * and the apply door (`completeProposalApproval`), on PGlite.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -35,7 +34,11 @@ vi.mock("@synap/database", async (importOriginal) => {
 import * as database from "@synap/database";
 import { and, db, eq, inArray, proposals } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
-import { createPendingProposal } from "../../../utils/permission-check.js";
+import {
+  createPendingProposal,
+  notifyProposalCreated,
+} from "../../../utils/permission-check.js";
+import { NotificationService } from "../../../notifications/NotificationService.js";
 import {
   assertProposalVisibleTo,
   visibleProposalIds,
@@ -464,5 +467,81 @@ describe("a personal request nobody can decide", () => {
     await expect(
       assertProposalVisibleTo(ids.agentWithPerson, ANA)
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("a run whose account was never read", () => {
+  it("stays its person's after it is decided, until the sweep reads it", async () => {
+    const [nobodys, hers] = [randomUUID(), randomUUID()];
+    for (const [id, tool] of [
+      [nobodys, KEY_TOOL],
+      [hers, BROKER_TOOL],
+    ])
+      await q(
+        `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+         values ($1,$2,'rejected','capability.run','capability',$3,$4::jsonb,$5,$5)`,
+        [
+          id,
+          SHARED,
+          tool,
+          JSON.stringify({ capabilityKind: "tool", capabilityId: tool }),
+          ANA,
+        ]
+      );
+    const listedToBen = async (id: string) =>
+      (
+        await db
+          .select({ id: proposals.id })
+          .from(proposals)
+          .where(and(eq(proposals.id, id), proposalUserFloor(BEN)))
+      ).length === 1;
+    // Decided, never read: still Ana's.
+    expect(await listedToBen(nobodys)).toBe(false);
+    expect(await listedToBen(hers)).toBe(false);
+    await settlePersonalRequests();
+    // Read now: nobody's account is the space's again; hers stays hers.
+    expect(await listedToBen(nobodys)).toBe(true);
+    expect(await listedToBen(hers)).toBe(false);
+    const [row] = await db
+      .select({ status: proposals.status, data: proposals.data })
+      .from(proposals)
+      .where(eq(proposals.id, nobodys));
+    expect(row!.status).toBe("rejected");
+    expect(accountOf(row!)).toBeNull();
+  });
+});
+
+describe("the notice of a request on someone's account", () => {
+  it("goes to the account's holder, not to who asked", async () => {
+    const told = vi
+      .spyOn(NotificationService, "fromProposal")
+      .mockResolvedValue(undefined);
+    const input = {
+      userId: ANA,
+      workspaceId: SHARED,
+      targetType: "capability",
+      targetId: MESSAGING_TOOL,
+      proposalType: "capability.run",
+      data: {
+        capabilityKind: "tool",
+        capabilityId: MESSAGING_TOOL,
+        path: "/acc-ben/chats",
+      },
+    };
+    let row: typeof proposals.$inferSelect | undefined;
+    await db.transaction(async (tx) => {
+      row = (await createPendingProposal(
+        input,
+        tx as Parameters<typeof createPendingProposal>[1]
+      )) as typeof proposals.$inferSelect;
+    });
+    await notifyProposalCreated(row!, input);
+    expect(told).toHaveBeenCalledWith(
+      expect.objectContaining({ proposalId: row!.id, userId: BEN })
+    );
+    expect(told).not.toHaveBeenCalledWith(
+      expect.objectContaining({ proposalId: row!.id, userId: ANA })
+    );
+    told.mockRestore();
   });
 });

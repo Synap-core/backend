@@ -5,8 +5,8 @@
  * Two things the filing door could not finish are finished here, with the
  * SAME functions it uses:
  *
- *  - a capability run still waiting whose account was never read (filed
- *    before the stamp existed, or its read failed) is read now
+ *  - a capability run whose account was never read (its read failed when it
+ *    was filed), in any status, is read now
  *    (`personWhoseAccountRunUses`) and the answer is written on it. The page
  *    and the apply door read their one row first; the expiry sweep reads the
  *    rest. Until then the row is judged as its own person's, in the lists and
@@ -38,6 +38,7 @@ import {
   transitionProposal,
   UNDECIDED_PROPOSAL_STATUSES,
   users,
+  workspaceMembers,
   ACTS_WITH_ACCOUNT_OF_KEY,
   RUN_REQUEST_TYPE,
   type PersonalRequestRow,
@@ -47,8 +48,32 @@ import { personWhoseAccountRunUses } from "../capabilities/run-account.js";
 
 const logger = createLogger({ module: "settle-personal-requests" });
 
-/** How many unread runs, and personal requests, one sweep reads. */
+/** How many unread runs per page, and personal requests, one sweep reads. */
 const PER_SWEEP = 500;
+/** Pages of unread runs one sweep reads at most. */
+const PAGES_PER_SWEEP = 10;
+
+/**
+ * SQL: a personal request whose person may be gone, the rows
+ * {@link personOf} has something to decide on (it decides; this only keeps
+ * the rest out of the read).
+ */
+function needsAPersonSql() {
+  const owner = personalRequestOwnerSql();
+  return drizzleSql`(
+    ${owner} IS NULL
+    OR NOT EXISTS (SELECT 1 FROM ${users} u WHERE u.id = ${owner})
+    OR EXISTS (SELECT 1 FROM ${users} u WHERE u.id = ${owner} AND u.user_type = 'agent')
+    OR EXISTS (
+      SELECT 1 FROM ${podMembers} pm
+      WHERE pm.user_id = ${owner} AND pm.removed_at IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM ${workspaceMembers} wm
+          WHERE wm.user_id = ${owner} AND wm.joined_at > pm.removed_at
+        )
+    )
+  )`;
+}
 
 type RunRow = PersonalRequestRow & {
   id: string;
@@ -140,39 +165,50 @@ export interface SettlePersonalResult {
 export async function settlePersonalRequests(
   now: Date = new Date()
 ): Promise<SettlePersonalResult> {
-  const unread = await db
-    .select({
-      id: proposals.id,
-      targetId: proposals.targetId,
-      workspaceId: proposals.workspaceId,
-      targetType: proposals.targetType,
-      proposalType: proposals.proposalType,
-      subjectUserId: proposals.subjectUserId,
-      status: proposals.status,
-      data: proposals.data,
-    })
-    .from(proposals)
-    .where(
-      and(
-        eq(proposals.proposalType, RUN_REQUEST_TYPE),
-        inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
-        drizzleSql`(${proposals.data} -> ${ACTS_WITH_ACCOUNT_OF_KEY}::text) IS NULL`
-      )
-    )
-    .orderBy(proposals.createdAt)
-    .limit(PER_SWEEP);
+  // Every run with no reading, whatever its status, oldest first, page after
+  // page (keyset on filing time and id): a run that could not be read this
+  // time stays behind, and never holds the next ones back.
   let read = 0;
-  for (const row of unread) {
-    if (!row.subjectUserId) continue;
-    try {
-      await settleRunRequest(row);
-      read++;
-    } catch (err) {
-      logger.warn(
-        { err, proposalId: row.id },
-        "whose account a waiting run uses could not be read (read next run)"
-      );
+  let after: { at: Date; id: string } | null = null;
+  for (let page = 0; page < PAGES_PER_SWEEP; page++) {
+    const unread = await db
+      .select({
+        id: proposals.id,
+        createdAt: proposals.createdAt,
+        targetId: proposals.targetId,
+        workspaceId: proposals.workspaceId,
+        targetType: proposals.targetType,
+        proposalType: proposals.proposalType,
+        subjectUserId: proposals.subjectUserId,
+        data: proposals.data,
+      })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.proposalType, RUN_REQUEST_TYPE),
+          isNotNull(proposals.subjectUserId),
+          drizzleSql`(${proposals.data} -> ${ACTS_WITH_ACCOUNT_OF_KEY}::text) IS NULL`,
+          after
+            ? drizzleSql`(${proposals.createdAt}, ${proposals.id}) > (${after.at}, ${after.id}::uuid)`
+            : undefined
+        )
+      )
+      .orderBy(proposals.createdAt, proposals.id)
+      .limit(PER_SWEEP);
+    for (const row of unread) {
+      try {
+        await settleRunRequest(row);
+        read++;
+      } catch (err) {
+        logger.warn(
+          { err, proposalId: row.id },
+          "whose account a run uses could not be read (read next run)"
+        );
+      }
     }
+    if (unread.length < PER_SWEEP) break;
+    const last = unread[unread.length - 1]!;
+    after = { at: last.createdAt, id: last.id };
   }
 
   const personal = await db
@@ -181,7 +217,11 @@ export async function settlePersonalRequests(
     .where(
       and(
         inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
-        personalRequestSql()
+        personalRequestSql(),
+        // Only those with something to do: no person, no such user, an
+        // agent, or a person removed from the pod and not invited back. The
+        // rest are never read again, so each sweep reaches the next ones.
+        needsAPersonSql()
       )
     )
     .orderBy(proposals.createdAt)

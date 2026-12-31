@@ -806,11 +806,10 @@ export async function completeProposalApproval(
   viaApp: { publicId: string; name: string } | null,
   options?: { onProgress?: MaterializeOptions["onProgress"] }
 ): Promise<ProposalExecutorResult> {
-  // A personal request runs only as its person: what it acts with is their
-  // account, so an approval by anyone else would act with the approver's
-  // (`personal-proposal-targets.ts`). Every door and the background job reach
-  // this, so none can apply it as another person. A waiting run whose account
-  // was never read is read first, with the filing door's function.
+  // A personal request runs only as its person: only its person can approve
+  // it (`personal-proposal-targets.ts`). Every door and the background job
+  // reach this. A run whose account was never read is read first, with the
+  // filing door's function.
   args = { ...args, proposal: await settledRunRequest(args.proposal) };
   assertNotPersonalRequestOfAnother(args.proposal, args.userId);
   // Read before it applies: a delete takes the record this right hangs on.
