@@ -327,7 +327,7 @@ export function addObject(
   const [w, h] = startSize(what);
   const placed = {
     id,
-    x: Math.round((SLIDE_WIDTH - w) / 2) + 5,
+    x: Math.round((SLIDE_WIDTH - w) / 2),
     y: Math.round((slideHeight(deck) - h) / 2),
     w,
     h,

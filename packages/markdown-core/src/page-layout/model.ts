@@ -347,7 +347,7 @@ function readKnown(kind: KnownKind, raw: Raw, placed: Block): PageBlock {
         corner: number(b.corner, "A picture's corners", 0, 200),
         href: address(b.href),
         ...(b.fileId === undefined
-          ? { fileId: undefined }
+          ? {}
           : { fileId: readUuid(b.fileId, "A picture's file") }),
       };
     }
