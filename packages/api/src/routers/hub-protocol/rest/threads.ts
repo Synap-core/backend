@@ -18,6 +18,7 @@
  * wins over Hono's first-match dynamic param resolution.
  */
 
+import { runWithPersonGrantOf } from "../../../access/person-grant.js";
 import { notifyRoomPost } from "../../../services/messaging/notify-room-post.js";
 import { sessionContextStampRefusal } from "../../../services/focus-sessions/session-context-stamp.js";
 import {
@@ -309,45 +310,50 @@ export function registerThreadsRoutes(app: HubHono): void {
     const workspaceId = query.workspaceId;
     const limit = parseInt(query.limit ?? "50", 10);
     try {
-      let whereClause;
-      const podWideFilter = or(
-        eq(channels.channelType, ChannelType.PERSONAL),
-        eq(channels.channelType, ChannelType.FEED)
-      );
+      // The person named is who reads: a system key naming somebody reads
+      // under THEIR team roles, not the key owner's.
+      const channelRows = await runWithPersonGrantOf(userId, async () => {
+        let whereClause;
+        const podWideFilter = or(
+          eq(channels.channelType, ChannelType.PERSONAL),
+          eq(channels.channelType, ChannelType.FEED)
+        );
 
-      const visibility = channelVisibilityWhere(userId);
-      if (workspaceId) {
-        whereClause = and(
-          visibility,
-          or(eq(channels.workspaceId, workspaceId), podWideFilter)
-        );
-      } else {
-        const accessibleWsIds = await getUserAccessibleWorkspaceIds(userId);
-        whereClause = and(
-          visibility,
-          or(
-            ...(accessibleWsIds.length > 0
-              ? [inArray(channels.workspaceId, accessibleWsIds)]
-              : []),
-            podWideFilter
-          )
-        );
-      }
-      const channelRows = await db
-        .select({
-          id: channels.id,
-          title: channels.title,
-          assignedAgentId: channels.assignedAgentId,
-          parentChannelId: channels.parentChannelId,
-          branchPurpose: channels.branchPurpose,
-          contextSummary: channels.contextSummary,
-          createdAt: channels.createdAt,
-          updatedAt: channels.updatedAt,
-        })
-        .from(channels)
-        .where(whereClause)
-        .orderBy(desc(channels.updatedAt))
-        .limit(Math.min(limit, 200));
+        const visibility = channelVisibilityWhere(userId);
+        if (workspaceId) {
+          whereClause = and(
+            visibility,
+            or(eq(channels.workspaceId, workspaceId), podWideFilter)
+          );
+        } else {
+          const accessibleWsIds = await getUserAccessibleWorkspaceIds(userId);
+          whereClause = and(
+            visibility,
+            or(
+              ...(accessibleWsIds.length > 0
+                ? [inArray(channels.workspaceId, accessibleWsIds)]
+                : []),
+              podWideFilter
+            )
+          );
+        }
+        const rows = await db
+          .select({
+            id: channels.id,
+            title: channels.title,
+            assignedAgentId: channels.assignedAgentId,
+            parentChannelId: channels.parentChannelId,
+            branchPurpose: channels.branchPurpose,
+            contextSummary: channels.contextSummary,
+            createdAt: channels.createdAt,
+            updatedAt: channels.updatedAt,
+          })
+          .from(channels)
+          .where(whereClause)
+          .orderBy(desc(channels.updatedAt))
+          .limit(Math.min(limit, 200));
+        return rows;
+      });
       return c.json(channelRows, 200);
     } catch (err) {
       logger.error({ err, userId }, "listThreads failed");
