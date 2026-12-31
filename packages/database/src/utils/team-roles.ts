@@ -26,6 +26,7 @@ import {
   answerWithin,
   baseOfSystemKey,
   isTeamRoleSystemKey,
+  namesSubject,
   NO_SPACE_ID,
   permits,
   roleAnswer,
@@ -58,6 +59,7 @@ import { projects } from "../schema/projects.js";
 import { users } from "../schema/users.js";
 import { liveRelationWhere, relations } from "../schema/relations.js";
 import { membershipHolderIds } from "./owner-person.js";
+import { GUEST_PROJECT_ROLE } from "./pod-membership.js";
 import { podRoleOf } from "./pod-role.js";
 import {
   personGrantBuiltFor,
@@ -133,6 +135,10 @@ function mayBeCopiedSeat(row: {
  * The nearest seats the person holds at the place: their seats on the place's
  * projects; else their space seat; else their pod seat; else none.
  *
+ * A GUEST seat opens a project to somebody from outside; it is no role given
+ * to somebody who is already here. It answers only for a person whom no other
+ * seat reaches at the place, never in front of their space or pod seat.
+ *
  * A COPIED admin seat is not a seat of its own: a pod admin is copied into
  * every pod-visible space with their pod role (`materializePodAdminsIntoWorkspace`),
  * nobody invited them, and no role was given there. Such a seat (role owner or
@@ -152,6 +158,7 @@ async function nearestSeats(
       )
     ),
   ];
+  let guest: SeatRow[] = [];
   if (projectIds.length > 0) {
     const rows: Array<{ role: string; teamRoleId: string | null }> =
       await database
@@ -166,8 +173,10 @@ async function nearestSeats(
             inArray(projectMembers.userId, holders)
           )
         );
-    if (rows.length > 0)
-      return rows.map((row) => ({ kind: "project" as const, ...row }));
+    const seats = rows.map((row) => ({ kind: "project" as const, ...row }));
+    const given = seats.filter((s) => s.role !== GUEST_PROJECT_ROLE);
+    if (given.length > 0) return given;
+    guest = seats;
   }
   const [pod]: Array<{ role: string; teamRoleId: string | null }> =
     await database
@@ -204,7 +213,7 @@ async function nearestSeats(
     if (row && !copied)
       return [{ kind: "space", role: row.role, teamRoleId: row.teamRoleId }];
   }
-  return pod ? [{ kind: "pod", ...pod }] : [];
+  return pod ? [{ kind: "pod", ...pod }] : guest;
 }
 
 /**
@@ -753,13 +762,8 @@ export async function mayHoldNarrowingRole(
   return !!row || (await editedDefaults(database)).size > 0;
 }
 
-/** Does a role name this resource: `*`, or any permission on its subject? */
-export function namesSubject(
-  permissions: readonly string[],
-  subject: string
-): boolean {
-  return permissions.some((p) => p === "*" || p.split(".")[0] === subject);
-}
+/** Does a role name this resource? One definition, with what follows from it. */
+export { namesSubject };
 
 /** What a team role refused: the role's name and the permission it lacks. */
 export interface TeamRoleWriteRefusal {
@@ -974,8 +978,10 @@ async function placedSeatsOf(
         placeId: projectMembers.projectId,
         role: projectMembers.role,
         teamRoleId: projectMembers.teamRoleId,
+        workspaceId: projects.workspaceId,
       })
       .from(projectMembers)
+      .leftJoin(projects, eq(projects.id, projectMembers.projectId))
       .where(inArray(projectMembers.userId, holders)),
     database
       .select({ role: podMembers.podRole, teamRoleId: podMembers.teamRoleId })
@@ -1004,9 +1010,22 @@ async function placedSeatsOf(
       role,
       teamRoleId,
     }));
-  const projectSeats: PlacedSeat[] = projectRows.map(
-    (r: Omit<PlacedSeat, "kind">) => ({ kind: "project", ...r })
-  );
+  // A guest seat answers only where no other seat of theirs does
+  // (`nearestSeats`): not for a member of the pod or of the project's space.
+  type ProjectRow = Omit<PlacedSeat, "kind"> & { workspaceId: string | null };
+  const seatedIn = new Set(spaceRows.map((r: SpaceRow) => r.placeId));
+  const projectSeats: PlacedSeat[] = projectRows
+    .filter(
+      (r: ProjectRow) =>
+        r.role !== GUEST_PROJECT_ROLE ||
+        !(podSeat || (r.workspaceId && seatedIn.has(r.workspaceId)))
+    )
+    .map(({ placeId, role, teamRoleId }: ProjectRow) => ({
+      kind: "project" as const,
+      placeId,
+      role,
+      teamRoleId,
+    }));
   return { podSeat, spaceSeats, projectSeats };
 }
 

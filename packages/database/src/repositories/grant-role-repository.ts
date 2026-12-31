@@ -206,6 +206,33 @@ export class GrantRoleRepository {
     return asHeld(row);
   }
 
+  /**
+   * The role's row LOCKED for the rest of the caller's transaction, read after
+   * the lock: what it says until that transaction ends. `share` for a door
+   * that GIVES the role (gives do not wait for each other), `update` for one
+   * that EDITS it (waits for every give and edit, and they for it). Null: no
+   * such active role.
+   */
+  async lock(
+    which: { id: string } | { systemKey: TeamRoleSystemKey },
+    mode: "share" | "update"
+  ): Promise<GrantRoleRecord | null> {
+    const [row] = await this.db
+      .select()
+      .from(grantRoles)
+      .where(
+        and(
+          "id" in which
+            ? eq(grantRoles.id, which.id)
+            : eq(grantRoles.systemKey, which.systemKey),
+          isNull(grantRoles.archivedAt)
+        )
+      )
+      .limit(1)
+      .for(mode);
+    return row ? asHeld(row) : null;
+  }
+
   /** The active roles a person sees: the pod's, plus any of their own, by name. */
   async listVisible(userId: string): Promise<GrantRoleRecord[]> {
     const rows: GrantRoleRecord[] = await this.db

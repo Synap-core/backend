@@ -6,14 +6,7 @@
  * Only permissions are compared: the role's page edits nothing else that
  * reaches an agent (where the role applies is read-only there).
  */
-import {
-  ANSWERED_ROLE_ACTS,
-  answerWithin,
-  covers,
-  roleAnswer,
-  type MemberRole,
-  type TeamRoleActs,
-} from "@synap-core/types/grants";
+import { covers } from "@synap-core/types/grants";
 
 export function roleWidens(
   before: readonly string[],
@@ -23,23 +16,8 @@ export function roleWidens(
 }
 
 /**
- * The same question for what a role for people answers (delete, post,
- * approve, …): an act is widened when the role would answer it more freely
- * than before, each side compared by what it EFFECTIVELY allows (its own
- * answer, else its base's default, never past its base). Never by the stored
- * words: "goes ahead" stored on a role that could not go ahead anyway widens
- * nothing.
+ * The same question for a role for PEOPLE, whose permissions and answers are
+ * read with its base: the pod's own answer (`teamRoleWidens`), so the page
+ * warns exactly where the pod checks the edit as a wider one.
  */
-export function actsWiden(
-  base: MemberRole,
-  before: TeamRoleActs | null | undefined,
-  after: TeamRoleActs | null | undefined
-): boolean {
-  return ANSWERED_ROLE_ACTS.some(
-    (act) =>
-      !answerWithin(
-        roleAnswer({ base, acts: after }, act),
-        roleAnswer({ base, acts: before }, act)
-      )
-  );
-}
+export { teamRoleWidens } from "@synap-core/types/grants";

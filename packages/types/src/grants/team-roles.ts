@@ -29,7 +29,16 @@
  */
 
 import { permissionWithin } from "./algebra.js";
-import { memberRolePermissions, type MemberRole } from "./member-roles.js";
+import {
+  GRANT_SUBJECT_CATALOG,
+  GRANT_SUBJECTS_NOT_OFFERED,
+} from "./catalog.js";
+import { GRANT_ACTIONS, GRANT_GATE_ACTIONS } from "./grammar.js";
+import {
+  MEMBER_ROLES,
+  memberRolePermissions,
+  type MemberRole,
+} from "./member-roles.js";
 
 /** The five rows every pod has (seeded by migration 0597). */
 export const TEAM_ROLE_SYSTEM_KEYS = [
@@ -383,3 +392,86 @@ export const HIDDEN_FIELDS = { enabled: false };
 
 /** What the write door says while hidden fields are off. */
 export const HIDDEN_FIELDS_LATER = "Hidden fields arrive in a later change.";
+
+// ═══ What a role EFFECTIVELY permits ════════════════════════════════════════
+
+/** Does a role name this resource: `*`, or any permission on its subject? */
+export function namesSubject(
+  permissions: readonly string[],
+  subject: string
+): boolean {
+  return permissions.some((p) => p === "*" || p.split(".")[0] === subject);
+}
+
+/** The part of a role that says what it permits. */
+export interface PermittingTeamRole {
+  permissions: readonly string[];
+  base: MemberRole;
+}
+
+/** The resources a role may answer for: the catalog's, and any a role or its base names. */
+function resourcesOf(...roles: PermittingTeamRole[]): string[] {
+  return [
+    ...new Set([
+      ...GRANT_SUBJECT_CATALOG.map((s) => s.subject),
+      ...Object.keys(GRANT_SUBJECTS_NOT_OFFERED),
+      ...roles
+        .flatMap((r) => [...r.permissions, ...memberRolePermissions(r.base)])
+        .map((p) => p.split(".")[0]!),
+    ]),
+  ].filter((s) => s !== "*");
+}
+
+/**
+ * What a role EFFECTIVELY permits on a resource, as the checks answer it. A
+ * role narrows only along what it NAMES (founder, 29 Dec 2026): on a resource
+ * it names, what it says; on any other, READING has no limit of the role's
+ * (the read rules add none) and a WRITE follows its base.
+ */
+export function effectivePermissionsOn(
+  role: PermittingTeamRole,
+  resource: string
+): string[] {
+  if (role.permissions.includes("*")) return ["*"];
+  if (namesSubject(role.permissions, resource))
+    return role.permissions.filter((p) => p.split(".")[0] === resource);
+  const base = memberRolePermissions(role.base);
+  const writes = base.includes("*")
+    ? [...GRANT_ACTIONS, ...GRANT_GATE_ACTIONS].map((a) => `${resource}.${a}`)
+    : base.filter((p) => p.split(".")[0] === resource);
+  return [...new Set([`${resource}.read`, ...writes])];
+}
+
+/** What `role` effectively permits that `within` does not. Empty: no wider. */
+export function permitsBeyond(
+  role: PermittingTeamRole,
+  within: PermittingTeamRole
+): string[] {
+  if (within.permissions.includes("*")) return [];
+  if (role.permissions.includes("*")) return ["*"];
+  return resourcesOf(role, within).flatMap((resource) => {
+    const outer = effectivePermissionsOn(within, resource);
+    return effectivePermissionsOn(role, resource).filter(
+      (p) => !permissionWithin(p, outer)
+    );
+  });
+}
+
+/**
+ * Does an edit of a role for people let its holders do or read anything it did
+ * not before? THE one answer, for the pod's check of an edit and for the
+ * warning the role's page shows before saving one.
+ */
+export function teamRoleWidens(
+  before: PermittingTeamRole & AnsweringTeamRole,
+  after: PermittingTeamRole & AnsweringTeamRole
+): boolean {
+  return (
+    permitsBeyond(after, before).length > 0 ||
+    ANSWERED_ROLE_ACTS.some(
+      (act) => !answerWithin(roleAnswer(after, act), roleAnswer(before, act))
+    ) ||
+    // Highest first: a lower index is a higher base.
+    MEMBER_ROLES.indexOf(after.base) < MEMBER_ROLES.indexOf(before.base)
+  );
+}

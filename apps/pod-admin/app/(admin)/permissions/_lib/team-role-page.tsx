@@ -61,6 +61,7 @@ import {
   isNoAskRoleAct,
   maxRoleAnswer,
   roleAnswer,
+  teamRoleBase,
   type AnsweredRoleAct,
   type MemberRole,
   type RoleAnswer,
@@ -97,7 +98,7 @@ import {
 import { SectionTitle } from "../../components/section-title";
 import { HiddenFieldsSection } from "./hidden-fields-section";
 import { PERMISSIONS_CATALOGS } from "./copy";
-import { actsWiden, roleWidens } from "./role-widens";
+import { teamRoleWidens } from "./role-widens";
 import type { useRolesData } from "./use-roles";
 
 /** Kinds drawn before "Show all N kinds" (lists are capped). */
@@ -242,11 +243,17 @@ export function TeamRolePage({
   const edit = (next: { permissions?: string[]; acts?: TeamRoleActs }) => {
     setSavedOnce(false);
     setFailedSave(false);
-    const widens =
-      (next.permissions ? roleWidens(permissions, next.permissions) : false) ||
-      (next.acts
-        ? actsWiden(base, role.acts as TeamRoleActs, next.acts)
-        : false);
+    const nextPermissions = next.permissions ?? permissions;
+    const widens = teamRoleWidens(
+      { permissions, base, acts: role.acts as TeamRoleActs, systemKey },
+      {
+        permissions: nextPermissions,
+        // A default role keeps its base; any other sits where its permissions do.
+        base: systemKey ? base : teamRoleBase(nextPermissions),
+        acts: next.acts ?? (role.acts as TeamRoleActs),
+        systemKey,
+      }
+    );
     if (widens || pending) {
       setPending({ ...pending, ...next });
       return;

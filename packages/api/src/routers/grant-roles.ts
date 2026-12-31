@@ -94,6 +94,7 @@ import {
   giveTeamRole,
   hiddenFromGiver,
   widthOf,
+  type RoleConn,
   type RoleWidth,
 } from "../services/team-roles.js";
 
@@ -266,6 +267,29 @@ async function sameNameIsConflict<T>(write: () => Promise<T>): Promise<T> {
 const repo = () => new GrantRoleRepository(db);
 
 /**
+ * An EDIT of a role: its row locked, read again, checked and written in one
+ * transaction, so no give and no other edit falls between the check and the
+ * write (`GrantRoleRepository.lock`). A refusal writes nothing.
+ */
+async function editRole<T>(
+  id: string,
+  edit: (
+    current: GrantRoleRecord,
+    roles: GrantRoleRepository,
+    tx: RoleConn
+  ) => Promise<T>
+): Promise<T> {
+  return door(() =>
+    db.transaction(async (tx) => {
+      const roles = new GrantRoleRepository(tx);
+      const current = await roles.lock({ id }, "update");
+      if (!current) throw new TRPCError({ code: "NOT_FOUND" });
+      return edit(current, roles, tx);
+    })
+  );
+}
+
+/**
  * A person's seats are seen by the person themself and by a pod admin; a
  * project seat also by whoever administers the project. FORBIDDEN otherwise.
  */
@@ -343,40 +367,41 @@ export const grantRolesRouter = router({
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
       assertGrantInput(input.grant);
-      const current = await repo().findUsable(ctx.userId, input.id);
-      if (!current) throw new TRPCError({ code: "NOT_FOUND" });
-      if (current.forPeople) {
-        assertTeamRoleShape(input);
-        const after: RoleWidth = {
-          permissions: input.grant.permissions,
-          // A default row keeps its base (it is its member role).
-          base: current.systemKey
-            ? (current.base as MemberRole)
-            : teamRoleBase(input.grant.permissions),
-          acts: input.acts ?? current.acts ?? {},
-          cannotSee: current.cannotSee ?? [],
-        };
-        await assertNotWider(ctx.userId, { kind: "pod" }, after);
-        await assertMayWidenHeld(ctx.userId, current, after);
-      }
+      if (!(await repo().findUsable(ctx.userId, input.id)))
+        throw new TRPCError({ code: "NOT_FOUND" });
       const { expiresInDays, ...grant } = input.grant;
       // Read BEFORE the write: afterwards every holder differs from the role.
       const before = await agentHoldersOfRole(ctx.userId, input.id);
       const row = await sameNameIsConflict(() =>
-        door(() =>
-          repo().update(ctx.userId, input.id, {
+        editRole(input.id, async (current, roles, tx) => {
+          if (current.forPeople) {
+            assertTeamRoleShape(input);
+            const after: RoleWidth = {
+              permissions: input.grant.permissions,
+              // A default row keeps its base (it is its member role).
+              base: current.systemKey
+                ? (current.base as MemberRole)
+                : teamRoleBase(input.grant.permissions),
+              acts: input.acts ?? current.acts ?? {},
+              cannotSee: current.cannotSee ?? [],
+            };
+            await assertNotWider(ctx.userId, { kind: "pod" }, after, tx);
+            await assertMayWidenHeld(ctx.userId, current, after, tx);
+          }
+          const written = await roles.update(ctx.userId, input.id, {
             name: input.name,
             description: input.description,
             ...grant,
             expiresInDays,
             uses: input.uses ?? null,
             acts: input.acts,
-          })
-        )
+          });
+          // A template's role a person changed is theirs now (`template-team-roles.ts`).
+          await roles.markEditedByPerson(input.id);
+          return written;
+        })
       );
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
-      // A template's role a person changed is theirs now (`template-team-roles.ts`).
-      await repo().markEditedByPerson(input.id);
       const count = (state: string) =>
         before.filter((h) => h.state === state).length;
       return {
@@ -398,27 +423,19 @@ export const grantRolesRouter = router({
     .input(z.object({ id: z.string().uuid(), acts: ActsSchema }))
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
-      const current = await repo().findUsable(ctx.userId, input.id);
-      if (!current?.forPeople || !current.base)
+      if (!(await repo().findUsable(ctx.userId, input.id)))
         throw new TRPCError({ code: "NOT_FOUND" });
-      await assertNotWider(
-        ctx.userId,
-        { kind: "pod" },
-        {
-          permissions: [],
-          base: current.base as MemberRole,
-          acts: input.acts,
-          systemKey: current.systemKey,
-          cannotSee: current.cannotSee ?? [],
-        }
-      );
-      await assertMayWidenHeld(ctx.userId, current, {
-        ...widthOf(current),
-        acts: input.acts,
+      const row = await editRole(input.id, async (current, roles, tx) => {
+        if (!current.forPeople || !current.base)
+          throw new TRPCError({ code: "NOT_FOUND" });
+        const after = { ...widthOf(current), acts: input.acts };
+        await assertNotWider(ctx.userId, { kind: "pod" }, after, tx);
+        await assertMayWidenHeld(ctx.userId, current, after, tx);
+        const written = await roles.setActs(input.id, input.acts);
+        await roles.markEditedByPerson(input.id);
+        return written;
       });
-      const row = await door(() => repo().setActs(input.id, input.acts));
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
-      await repo().markEditedByPerson(input.id);
       return (await toRoles([row]))[0]!;
     }),
 
@@ -444,20 +461,24 @@ export const grantRolesRouter = router({
           code: "BAD_REQUEST",
           message: HIDDEN_FIELDS_LATER,
         });
-      const current = await repo().findUsable(ctx.userId, input.id);
-      if (!current?.forPeople) throw new TRPCError({ code: "NOT_FOUND" });
+      if (!(await repo().findUsable(ctx.userId, input.id)))
+        throw new TRPCError({ code: "NOT_FOUND" });
       await assertRealFields(input.cannotSee);
-      // Hiding more only narrows. Showing a field again makes the role wider.
-      const after = { ...widthOf(current), cannotSee: input.cannotSee };
-      if ((current.cannotSee ?? []).some((f) => !input.cannotSee.includes(f))) {
-        await assertNotWider(ctx.userId, { kind: "pod" }, after);
-        await assertMayWidenHeld(ctx.userId, current, after);
-      }
-      const saved = await door(() =>
-        repo().setCannotSee(input.id, input.cannotSee)
-      );
+      const saved = await editRole(input.id, async (current, roles, tx) => {
+        if (!current.forPeople) throw new TRPCError({ code: "NOT_FOUND" });
+        // Hiding more only narrows. Showing a field again makes the role wider.
+        const after = { ...widthOf(current), cannotSee: input.cannotSee };
+        if (
+          (current.cannotSee ?? []).some((f) => !input.cannotSee.includes(f))
+        ) {
+          await assertNotWider(ctx.userId, { kind: "pod" }, after, tx);
+          await assertMayWidenHeld(ctx.userId, current, after, tx);
+        }
+        const written = await roles.setCannotSee(input.id, input.cannotSee);
+        await roles.markEditedByPerson(input.id);
+        return written;
+      });
       if (!saved) throw new TRPCError({ code: "NOT_FOUND" });
-      await repo().markEditedByPerson(input.id);
       const reindex = await queueReindexForHiddenFields(
         changedHiddenFields(saved.before, saved.row.cannotSee ?? [])
       );

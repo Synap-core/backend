@@ -30,6 +30,8 @@ import {
   invites,
   getDb,
   eventRepository,
+  GrantRoleRepository,
+  holdEchoes,
   WorkspaceMemberRepository,
   drizzleSql,
   users,
@@ -69,6 +71,7 @@ import {
   mayActOnMember,
 } from "../../utils/workspace-role.js";
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
+import { systemKeyOfSeatRole } from "@synap-core/types/grants";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
 import {
@@ -260,6 +263,39 @@ async function assertCanManageInvite(
   }
 }
 
+/**
+ * A MEMBER role given on a space seat: its default row locked, compared with
+ * what the actor holds, and the seat written, in one transaction. The member
+ * event leaves after the commit.
+ */
+async function giveSeatRole<T>(
+  args: {
+    actorId: string;
+    workspaceId: string;
+    role: string;
+    dbConn: Awaited<ReturnType<typeof getDb>>;
+    eventRepo: typeof eventRepository;
+  },
+  write: (memberRepo: WorkspaceMemberRepository) => Promise<T>
+): Promise<T> {
+  const echoes = holdEchoes(args.eventRepo);
+  const written = await args.dbConn.transaction(async (tx) => {
+    await new GrantRoleRepository(tx).lock(
+      { systemKey: systemKeyOfSeatRole(args.role, "space") },
+      "share"
+    );
+    await assertMayGiveSeatRole(
+      args.actorId,
+      { kind: "space", workspaceId: args.workspaceId },
+      args.role,
+      tx
+    );
+    return write(new WorkspaceMemberRepository(tx, echoes.repo));
+  });
+  await echoes.flush();
+  return written;
+}
+
 export const inviteProcedures = {
   /**
    * Add member to workspace
@@ -308,12 +344,6 @@ export const inviteProcedures = {
         actorId: ctx.userId,
         workspaceId: input.workspaceId,
       });
-      // Never more than the actor holds here: the role given is its default row.
-      await assertMayGiveSeatRole(
-        ctx.userId,
-        { kind: "space", workspaceId: input.workspaceId },
-        input.role
-      );
       if (input.role === "owner") {
         await assertMayGiveOwnerSeat({
           actorId: ctx.userId,
@@ -338,15 +368,19 @@ export const inviteProcedures = {
       // its emitCompleted() append would silently never reach the
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepo);
-
-      const member = await memberRepo.add(
-        {
-          workspaceId: input.workspaceId,
-          userId: input.userId,
-          role: input.role,
-        },
-        ctx.userId
+      // Never more than the actor holds here: the role given is its default
+      // row, compared and given in one transaction.
+      const member = await giveSeatRole(
+        { actorId: ctx.userId, dbConn, eventRepo, ...input },
+        (memberRepo) =>
+          memberRepo.add(
+            {
+              workspaceId: input.workspaceId,
+              userId: input.userId,
+              role: input.role,
+            },
+            ctx.userId
+          )
       );
 
       // Team roster → person bridge (best-effort; never blocks membership)
@@ -659,13 +693,6 @@ export const inviteProcedures = {
         actorId: ctx.userId,
         workspaceId: input.workspaceId,
       });
-      // Never more than the actor holds here, on their own seat too: the role
-      // given is its default row (the seat then points to no other).
-      await assertMayGiveSeatRole(
-        ctx.userId,
-        { kind: "space", workspaceId: input.workspaceId },
-        input.role
-      );
 
       // 2. Direct DB operation
       const dbConn = await getDb();
@@ -673,15 +700,20 @@ export const inviteProcedures = {
       // its emitCompleted() append would silently never reach the
       // realtime/materialization/sync hooks.
       const eventRepo = eventRepository;
-      const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepo);
-
-      const member = await memberRepo.updateRole(
-        {
-          workspaceId: input.workspaceId,
-          userId: input.userId,
-          newRole: input.role as "owner" | "editor" | "viewer",
-        },
-        ctx.userId
+      // Never more than the actor holds here, on their own seat too: the role
+      // given is its default row (the seat then points to no other), compared
+      // and given in one transaction.
+      const member = await giveSeatRole(
+        { actorId: ctx.userId, dbConn, eventRepo, ...input },
+        (memberRepo) =>
+          memberRepo.updateRole(
+            {
+              workspaceId: input.workspaceId,
+              userId: input.userId,
+              newRole: input.role as "owner" | "editor" | "viewer",
+            },
+            ctx.userId
+          )
       );
 
       // 3. Audit log
@@ -789,35 +821,37 @@ export const inviteProcedures = {
       // The team role it gives: the inviter's pick, never wider than their
       // own where it lands; `role` is then its base in a space's words. A pod
       // without team roles gives `role` alone, as before.
-      const teamRole = await chooseInviteTeamRole({
-        actorId: ctx.userId,
-        at:
-          input.type === "workspace"
-            ? { kind: "space", workspaceId: input.workspaceId }
-            : { kind: "pod" },
-        teamRoleId: input.teamRoleId,
-        role: input.role,
-      });
-      const role = teamRole
-        ? inviteSpaceSeatRole(teamRole)
-        : (input.role ?? "viewer");
-
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
-
-      const [invite] = await db
-        .insert(invites)
-        .values({
-          type: input.type,
-          workspaceId: input.type === "workspace" ? input.workspaceId : null,
-          email: input.email,
-          role,
-          teamRoleId: teamRole?.id ?? null,
-          ...inviteTokenColumns(token),
-          invitedBy: ctx.userId,
-          expiresAt,
-        })
-        .returning();
+      const { invite, role } = await db.transaction(async (tx) => {
+        const teamRole = await chooseInviteTeamRole({
+          tx,
+          actorId: ctx.userId,
+          at:
+            input.type === "workspace"
+              ? { kind: "space", workspaceId: input.workspaceId }
+              : { kind: "pod" },
+          teamRoleId: input.teamRoleId,
+          role: input.role,
+        });
+        const role = teamRole
+          ? inviteSpaceSeatRole(teamRole)
+          : (input.role ?? "viewer");
+        const [invite] = await tx
+          .insert(invites)
+          .values({
+            type: input.type,
+            workspaceId: input.type === "workspace" ? input.workspaceId : null,
+            email: input.email,
+            role,
+            teamRoleId: teamRole?.id ?? null,
+            ...inviteTokenColumns(token),
+            invitedBy: ctx.userId,
+            expiresAt,
+          })
+          .returning();
+        return { invite: invite!, role };
+      });
 
       let workspaceNameForSync: string | null = null;
       if (input.type === "workspace") {
@@ -1012,16 +1046,17 @@ export const inviteProcedures = {
       if (!invite)
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
       await assertCanManageInvite(invite, ctx.userId);
-      // A new link gives the role again: never more than the actor holds.
-      await assertMayRenewInvite(ctx.userId, invite);
-
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
-      const [renewed] = await db
-        .update(invites)
-        .set({ ...inviteTokenColumns(token), expiresAt })
-        .where(eq(invites.id, invite.id))
-        .returning({ id: invites.id, expiresAt: invites.expiresAt });
+      // A new link gives the role again: never more than the actor holds.
+      const [renewed] = await db.transaction(async (tx) => {
+        await assertMayRenewInvite(ctx.userId, invite, tx);
+        return tx
+          .update(invites)
+          .set({ ...inviteTokenColumns(token), expiresAt })
+          .where(eq(invites.id, invite.id))
+          .returning({ id: invites.id, expiresAt: invites.expiresAt });
+      });
       if (!renewed)
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
 
