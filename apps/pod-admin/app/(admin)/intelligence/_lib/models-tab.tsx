@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 import { aiProviderHref } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
+import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import {
   ResourceRow,
@@ -29,6 +30,7 @@ import {
 } from "../../components/resource-row";
 import { SectionCard } from "../../components/section-card";
 import { AddProviderModal } from "./add-provider-modal";
+import { PROVIDER_CATALOGS } from "./copy";
 import { DictationSection } from "./dictation-section";
 import {
   byOrder,
@@ -53,6 +55,7 @@ export function ModelsTab() {
 }
 
 function ProvidersCard() {
+  const t = useT(PROVIDER_CATALOGS);
   const router = useRouter();
   const providers = trpc.aiProviders.list.useQuery(undefined, {
     staleTime: 30_000,
@@ -66,8 +69,8 @@ function ProvidersCard() {
   const rows = byOrder(providers.data ?? []);
   return (
     <SectionCard
-      title="Providers"
-      hint="The model APIs the AI service calls, tried in this order"
+      title={t("providers.title")}
+      hint={t("providers.hint")}
       count={providers.data ? rows.length : undefined}
       actions={
         <Button
@@ -77,7 +80,7 @@ function ProvidersCard() {
           startContent={<Plus className="h-3 w-3" />}
           onPress={() => setAdding(true)}
         >
-          Add provider
+          {t("add.submit")}
         </Button>
       }
     >
@@ -85,11 +88,11 @@ function ProvidersCard() {
         <ResourceRowSkeleton count={2} />
       ) : providers.isError ? (
         <ResourceRowError
-          message="Couldn't read the providers."
+          message={t("providers.failed")}
           onRetry={() => void providers.refetch()}
         />
       ) : rows.length === 0 ? (
-        <ResourceRowEmpty message="No provider yet: add one so the AI can answer with your own key." />
+        <ResourceRowEmpty message={t("providers.empty")} />
       ) : (
         <div className="-mx-3 divide-y divide-foreground/[0.05]">
           {rows.map((p) => {
@@ -124,6 +127,7 @@ function ProvidersCard() {
 const MODELS_CAP = 8;
 
 function SelectableModelsCard() {
+  const t = useT(PROVIDER_CATALOGS);
   const models = trpc.aiProviders.selectable.useQuery(undefined, {
     staleTime: 30_000,
   });
@@ -132,19 +136,19 @@ function SelectableModelsCard() {
   const shown = all ? rows : rows.slice(0, MODELS_CAP);
   return (
     <SectionCard
-      title="Models apps can choose"
-      hint="Every model of a provider that is on; the first one is the default"
+      title={t("models.title")}
+      hint={t("models.hint")}
       count={models.data ? rows.length : undefined}
     >
       {models.isLoading ? (
         <ResourceRowSkeleton count={3} />
       ) : models.isError ? (
         <ResourceRowError
-          message="Couldn't read the models."
+          message={t("models.failed")}
           onRetry={() => void models.refetch()}
         />
       ) : rows.length === 0 ? (
-        <ResourceRowEmpty message="No model yet: turn a provider on and list its models on its page." />
+        <ResourceRowEmpty message={t("models.empty")} />
       ) : (
         <div className="flex flex-col">
           <ul className="flex flex-col divide-y divide-foreground/[0.05]">
@@ -163,7 +167,7 @@ function SelectableModelsCard() {
                 </div>
                 {m.isDefault && (
                   <Chip size="sm" radius="sm" variant="flat" color="primary">
-                    Default
+                    {t("models.default")}
                   </Chip>
                 )}
               </li>
@@ -177,7 +181,9 @@ function SelectableModelsCard() {
                 radius="md"
                 onPress={() => setAll((v) => !v)}
               >
-                {all ? "Show fewer" : `Show all ${rows.length}`}
+                {all
+                  ? t("models.showFewer")
+                  : t("models.showAll", { n: rows.length })}
               </Button>
             </div>
           )}
@@ -189,23 +195,24 @@ function SelectableModelsCard() {
 
 type PickerField = "visionModelId" | "embeddingModelId";
 
-const PICKERS: Array<{ field: PickerField; label: string; hint: string }> = [
+const PICKERS = [
   {
     field: "visionModelId",
-    label: "Image model",
-    hint: "Reads photos and images you capture",
+    label: "pickers.image",
+    hint: "pickers.image.hint",
   },
   {
     field: "embeddingModelId",
-    label: "Embedding model",
-    hint: "Turns what you keep into vectors for search and memory",
+    label: "pickers.embedding",
+    hint: "pickers.embedding.hint",
   },
-];
+] as const satisfies ReadonlyArray<{ field: PickerField }>;
 
 /** The empty choice: nothing stored, the AI service picks its own. */
 const NONE = "__none__";
 
 function ModelPickersCard() {
+  const t = useT(PROVIDER_CATALOGS);
   const utils = trpc.useUtils();
   const defaults = trpc.intelligence.getPodDefaults.useQuery(undefined, {
     staleTime: 60_000,
@@ -216,12 +223,12 @@ function ModelPickersCard() {
   const save = trpc.intelligence.setPodDefaults.useMutation({
     onSuccess: () => {
       void utils.intelligence.getPodDefaults.invalidate();
-      addToast({ title: "Saved", color: "default" });
+      addToast({ title: t("pickers.saved"), color: "default" });
     },
     onError: (e) => {
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
-        title: "Couldn't save the model",
+        title: t("pickers.saveFailed"),
         description: readableError(e.message),
         color: "danger",
       });
@@ -230,15 +237,12 @@ function ModelPickersCard() {
 
   const failed = defaults.isError ? defaults : models.isError ? models : null;
   return (
-    <SectionCard
-      title="Image and embedding models"
-      hint="Chosen among the models apps can choose"
-    >
+    <SectionCard title={t("pickers.title")} hint={t("pickers.hint")}>
       {defaults.isLoading || models.isLoading ? (
         <ResourceRowSkeleton count={2} />
       ) : failed ? (
         <ResourceRowError
-          message="Couldn't read the models in use."
+          message={t("pickers.failed")}
           onRetry={() => {
             void defaults.refetch();
             void models.refetch();
@@ -249,8 +253,8 @@ function ModelPickersCard() {
           {PICKERS.map((p) => (
             <ModelPicker
               key={p.field}
-              label={p.label}
-              hint={p.hint}
+              label={t(p.label)}
+              hint={t(p.hint)}
               models={models.data}
               current={defaults.data.defaults[p.field] ?? null}
               isSaving={save.isPending}
@@ -284,8 +288,9 @@ function ModelPicker({
   isSaving: boolean;
   onChange: (id: string | null) => void;
 }) {
+  const t = useT(PROVIDER_CATALOGS);
   const options = [
-    { key: NONE, label: "Let the AI service choose" },
+    { key: NONE, label: t("pickers.none") },
     ...pickerOptions(models, current),
   ];
   return (

@@ -12,9 +12,6 @@ export const en = {
   "agent.synapAi.title": "Synap AI",
   "agent.synapAi.summary":
     "Your own AI: it acts for you in Synap and in your apps, within what you allow below.",
-  "agent.trust.change": "What it may do in each space",
-  "agent.trust.askAdmin":
-    "An admin of your company’s Synap can change what it may do without asking.",
   "agent.writes.saved": "Changed: {mode}",
   "agent.writes.failed": "Couldn’t change how its writes land",
   "agent.writes.loadFailed": "Couldn’t load how its writes land.",
@@ -355,15 +352,49 @@ export const en = {
   "act.room":
     "It needs your answer to finish filing what you captured. Its question is in the conversation.",
   "act.room.open": "Open the conversation",
+  "agent.loading": "Loading agent…",
+  "agent.notVisible":
+    "It works in spaces you are not in, so only its scorecard and governance show here.",
+  "agent.ids.agent": "Agent id",
+  "agent.ids.owner": "Owner id",
+  "agent.paused.note": "Takes no new work until you resume it.",
+  "agent.this": "this agent",
+  "agent.thisPerson": "this person",
+  "agent.disconnect.done": "Agent disconnected",
+  "agent.disconnect.revoked":
+    "{n, plural, one {# key revoked.} other {# keys revoked.}}",
+  "agent.disconnect.failed": "Couldn’t disconnect the agent",
+  "agent.disconnect.title": "Disconnect {agent}?",
+  "agent.disconnect.body":
+    "Revokes every key it holds ({live} live). It stops reaching the pod immediately.",
+  "agent.disconnect.bodyWaiting":
+    "Revokes every key it holds ({live} live, {waiting} waiting). It stops reaching the pod immediately.",
+  "agent.disconnect.viaAccount":
+    "It reaches the pod through your Synap account: its key is cut here, and the AI client stops reaching this pod. The agent stays listed with its history and governance. Connecting the client to your Synap account again gives it a fresh key.",
+  "agent.disconnect.reconnect":
+    "The agent stays listed with its history and governance. Running {command} on its computer again connects it with a fresh key.",
+  "agent.remove.done":
+    "{n, plural, one {Agent removed} other {Agents removed}}",
+  "agent.remove.doneDetail":
+    "Removed {agents, plural, one {# agent} other {# agents}} and revoked {keys, plural, one {# key} other {# keys}}.",
+  "agent.remove.failed": "Couldn’t remove the agent",
+  "agent.remove.title": "Remove {agent}?",
+  "agent.remove.titleAll": "Remove every agent {creator} created?",
+  "agent.remove.body":
+    "This removes agents by who created them, not one at a time: every agent {creator} created goes, its keys are revoked and its space memberships dropped. It cannot be undone.",
+  "agent.remove.one":
+    "That is: {names}. Agents in spaces you cannot see are removed too, and so are the computers {creator} connected (listed under Computers).",
+  "agent.remove.including":
+    "Including: {names}. Agents in spaces you cannot see are removed too, and so are the computers {creator} connected (listed under Computers).",
+  "agent.remove.keeps":
+    "Data these agents already wrote stays on the pod — this removes the identities, not their work.",
+  "agent.remove.confirmAll": "Remove all",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "agent.synapAi.title": "Synap AI",
   "agent.synapAi.summary":
     "Votre propre IA : elle agit pour vous dans Synap et dans vos apps, dans ce que vous autorisez ci-dessous.",
-  "agent.trust.change": "Ce qu’il peut faire dans chaque espace",
-  "agent.trust.askAdmin":
-    "Un administrateur du Synap de votre entreprise peut changer ce qu’il peut faire sans demander.",
   "agent.writes.saved": "Modifié\u00a0: {mode}",
   "agent.writes.failed":
     "Impossible de changer la façon dont ses écritures s’appliquent",
@@ -714,6 +745,43 @@ export const fr: Catalog<typeof en> = {
   "act.room":
     "Elle a besoin de votre réponse pour finir de classer ce que vous avez capturé. Sa question est dans la conversation.",
   "act.room.open": "Ouvrir la conversation",
+  "agent.loading": "Chargement de l’agent…",
+  "agent.notVisible":
+    "Il travaille dans des espaces où vous n’êtes pas : seuls son bilan et sa gouvernance apparaissent ici.",
+  "agent.ids.agent": "Identifiant de l’agent",
+  "agent.ids.owner": "Identifiant du propriétaire",
+  "agent.paused.note":
+    "Ne prend aucun nouveau travail tant que vous ne l’avez pas repris.",
+  "agent.this": "cet agent",
+  "agent.thisPerson": "cette personne",
+  "agent.disconnect.done": "Agent déconnecté",
+  "agent.disconnect.revoked":
+    "{n, plural, one {# clé révoquée.} other {# clés révoquées.}}",
+  "agent.disconnect.failed": "Impossible de déconnecter l’agent",
+  "agent.disconnect.title": "Déconnecter {agent} ?",
+  "agent.disconnect.body":
+    "Révoque toutes ses clés (actives : {live}). Il n’atteint plus le pod dès maintenant.",
+  "agent.disconnect.bodyWaiting":
+    "Révoque toutes ses clés (actives : {live}, en attente : {waiting}). Il n’atteint plus le pod dès maintenant.",
+  "agent.disconnect.viaAccount":
+    "Il atteint le pod par votre compte Synap : sa clé est coupée ici et le client d’IA n’atteint plus ce pod. L’agent reste dans la liste avec son historique et sa gouvernance. Reconnecter le client à votre compte Synap lui donne une nouvelle clé.",
+  "agent.disconnect.reconnect":
+    "L’agent reste dans la liste avec son historique et sa gouvernance. Relancer {command} sur son ordinateur le reconnecte avec une nouvelle clé.",
+  "agent.remove.done": "{n, plural, one {Agent retiré} other {Agents retirés}}",
+  "agent.remove.doneDetail":
+    "{agents, plural, one {# agent retiré} other {# agents retirés}} et {keys, plural, one {# clé révoquée} other {# clés révoquées}}.",
+  "agent.remove.failed": "Impossible de retirer l’agent",
+  "agent.remove.title": "Retirer {agent} ?",
+  "agent.remove.titleAll": "Retirer tous les agents créés par {creator} ?",
+  "agent.remove.body":
+    "Les agents sont retirés selon la personne qui les a créés, pas un par un : tous les agents créés par {creator} sont retirés, leurs clés révoquées et leurs accès aux espaces supprimés. C’est irréversible.",
+  "agent.remove.one":
+    "Il s’agit de : {names}. Les agents des espaces que vous ne voyez pas sont aussi retirés, de même que les ordinateurs connectés par {creator} (listés sous Ordinateurs).",
+  "agent.remove.including":
+    "Dont : {names}. Les agents des espaces que vous ne voyez pas sont aussi retirés, de même que les ordinateurs connectés par {creator} (listés sous Ordinateurs).",
+  "agent.remove.keeps":
+    "Les données déjà écrites par ces agents restent sur le pod : seules les identités sont retirées, pas leur travail.",
+  "agent.remove.confirmAll": "Tout retirer",
 };
 
 /** The object views' translator, in the ambient catalog locale. */

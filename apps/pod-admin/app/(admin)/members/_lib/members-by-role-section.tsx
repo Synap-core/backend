@@ -23,17 +23,15 @@ import {
   useDebouncedQuery,
 } from "../../components/list-search-box";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
-import { podRoleName } from "../../../_lib/access/roles";
+import {
+  POD_ROLES,
+  podRoleName,
+  type PodRole,
+} from "../../../_lib/access/roles";
 import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
 import { en, fr } from "../../components/copy";
 import { en as peopleEn, fr as peopleFr } from "./copy";
-import {
-  groupByRole,
-  MEMBER_ROLES,
-  POD_ROLES,
-  type PodMember,
-} from "./helpers";
-import type { PodRole } from "./use-pod-roles";
+import { groupByRole, MEMBER_ROLES, type PodMember } from "./helpers";
 
 const CATALOGS = { en, fr };
 const PEOPLE_CATALOGS = { en: peopleEn, fr: peopleFr };
@@ -110,12 +108,9 @@ export function MembersByRoleSection({
       {isLoading ? (
         <ResourceRowSkeleton count={3} />
       ) : isError ? (
-        <ResourceRowError
-          message="Couldn't load workspace members."
-          onRetry={onRetry}
-        />
+        <ResourceRowError message={tp("list.failed")} onRetry={onRetry} />
       ) : members.length === 0 ? (
-        <ResourceRowEmpty message="No workspace members yet." />
+        <ResourceRowEmpty message={tp("list.none")} />
       ) : (
         <div className="flex flex-col gap-3">
           <ListSearch
