@@ -44,6 +44,7 @@ import { addToast, Button } from "@heroui/react";
 import { RotateCw, TriangleAlert, Undo2 } from "lucide-react";
 import type { FailureHandlingView } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../lib/trpc";
+import { PresenceDeclined } from "../../_lib/presence/presence-model";
 import { useApproveProposal } from "../../_lib/presence/use-approve";
 import { useProposalDecision } from "./use-proposal-decision";
 import { openIn } from "../../../lib/open-in";
@@ -412,7 +413,10 @@ export function FailedApproval({
       addToast({ title: t("repair.approved"), color: "success" });
       onDecided();
     },
-    onError: failed(t("repair.approveFailed")),
+    onError: (e) =>
+      e instanceof PresenceDeclined
+        ? addToast({ title: e.message, color: "default" })
+        : failed(t("repair.approveFailed"))(e),
   });
   const repair = trpc.proposals.repair.useMutation({
     onSuccess: (result) =>
