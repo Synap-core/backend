@@ -113,7 +113,8 @@ import {
   wholePodReaderWhere,
 } from "./user-visible-where.js";
 import { ownsSpaceWhere } from "./space-owner.js";
-import { withPersonGrantOf } from "./team-roles.js";
+import { runWithPersonGrant } from "./request-write-context.js";
+import { seatedWithARole, withPersonGrantOf } from "./team-roles.js";
 
 /**
  * Shared-type channels, visible to all members of their workspace. An EXTERNAL
@@ -422,12 +423,15 @@ export async function listChannelAudienceUserIds(
   if (!room) return base;
   const seen = new Set(base);
   const everyone = await database.select({ id: users.id }).from(users);
-  for (const { id } of everyone) {
-    if (seen.has(id)) continue;
-    // Under their OWN team roles (0597): the floor reads the ones in force.
-    const reads = await withPersonGrantOf(database, id, () =>
-      canUserSeeChannel(database, channelId, id)
-    );
+  const others = everyone.map((u) => u.id).filter((id) => !seen.has(id));
+  // Each under their OWN team roles (0597), never those of whoever asks. Who
+  // holds one is one read for them all; only those have theirs looked up.
+  const roled = await seatedWithARole(database, others);
+  for (const id of others) {
+    const asks = () => canUserSeeChannel(database, channelId, id);
+    const reads = roled.has(id)
+      ? await withPersonGrantOf(database, id, asks)
+      : await runWithPersonGrant(id, null, asks);
     if (reads) seen.add(id);
   }
   return [...seen];

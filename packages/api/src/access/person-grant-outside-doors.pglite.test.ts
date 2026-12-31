@@ -284,6 +284,12 @@ beforeEach(() => {
 });
 afterAll(() => vi.unstubAllGlobals());
 
+// The approval door is a large module: loaded here, not inside the first test
+// that approves, whose time limit it would eat on a busy machine.
+beforeAll(async () => {
+  await import("../routers/proposals/apply-approval.js");
+}, 120_000);
+
 const as = async (
   user: string,
   path: string,
@@ -433,13 +439,46 @@ describe("a record's own conversation is read as the record is", () => {
     );
   });
 
-  it("its audience leaves out the role that does not read the record, whoever asks", async () => {
-    for (const asker of [OWNER, ED, FW]) {
-      const readers = await runWithPersonGrantOf(asker, () =>
+  it("its audience is each reader's own answer, the same whoever posts", async () => {
+    // FW posts (a limited role; ED reads), then ED and the owner (FW does not).
+    for (const poster of [FW, ED, OWNER]) {
+      const readers = await runWithPersonGrantOf(poster, () =>
         listChannelAudienceUserIds(db, ROOM)
       );
-      expect(readers, asker).toContain(ED);
-      expect(readers, asker).not.toContain(FW);
+      expect(readers.sort(), poster).toEqual([OWNER, ED].sort());
+    }
+  });
+
+  it("looks up the role of those who hold one, not of every reader", async () => {
+    const queries = async () => {
+      const spy = vi.spyOn(
+        h.client as unknown as { query: () => unknown },
+        "query"
+      );
+      await listChannelAudienceUserIds(db, ROOM);
+      const n = spy.mock.calls.length;
+      spy.mockRestore();
+      return n;
+    };
+    await queries(); // each person is learned once per process
+    const before = await queries();
+    const crowd = Array.from({ length: 30 }, () => randomUUID());
+    for (const id of crowd) {
+      await q(
+        `insert into users (id, email, user_type) values ($1,$2,'human')`,
+        [id, `${id}@example.test`]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+        [randomUUID(), W, id]
+      );
+    }
+    try {
+      // One question each (may they read it?), and nothing about their role.
+      expect((await queries()) - before).toBe(crowd.length);
+    } finally {
+      await q(`delete from workspace_members where user_id = any($1)`, [crowd]);
+      await q(`delete from users where id = any($1)`, [crowd]);
     }
   });
 

@@ -762,6 +762,33 @@ export async function mayHoldNarrowingRole(
   return !!row || (await editedDefaults(database)).size > 0;
 }
 
+/**
+ * Of `personIds`, those whose seats point to any role: the others read and
+ * write as they always have, so nothing more need be read for them. ONE read
+ * for them all (two on a pod with an edited default row: then everybody may be
+ * narrowed). For a check that asks for many readers at once.
+ */
+export async function seatedWithARole(
+  database: Database,
+  personIds: readonly string[]
+): Promise<Set<string>> {
+  if (personIds.length === 0) return new Set();
+  if ((await editedDefaults(database)).size > 0) return new Set(personIds);
+  const holders = membershipHolderIds(users.id);
+  const rows: Array<{ id: string }> = await database
+    .select({ id: users.id })
+    .from(users)
+    .where(
+      and(
+        inArray(users.id, [...personIds]),
+        sql`(exists (select 1 from ${workspaceMembers} where ${workspaceMembers.teamRoleId} is not null and ${workspaceMembers.userId} in ${holders})
+          or exists (select 1 from ${projectMembers} where ${projectMembers.teamRoleId} is not null and ${projectMembers.userId} in ${holders})
+          or exists (select 1 from ${podMembers} where ${podMembers.teamRoleId} is not null and ${podMembers.userId} in ${holders} and ${podMembers.removedAt} is null))`
+      )
+    );
+  return new Set(rows.map((r) => r.id));
+}
+
 /** Does a role name this resource? One definition, with what follows from it. */
 export { namesSubject };
 
