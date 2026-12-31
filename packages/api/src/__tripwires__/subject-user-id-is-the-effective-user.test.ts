@@ -252,6 +252,9 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
     /^\s*return stampedAccountOf\(row\.data\) \?\? row\.subjectUserId \?\? null;$/,
     /^\s*subjectUserId: true,$/,
     /^\s*subjectUserId: proposals\.subjectUserId,$/,
+    // The ladder hands the row to the one rule (`personalOwnerOf`).
+    /^\s*subjectUserId\?: string \| null;$/,
+    /^\s*subjectUserId: row\.subjectUserId \?\? null,$/,
     /^\s*>`CASE WHEN \$\{stampedSql\(\)\} THEN \$\{proposals\.data\} ->> \$\{KEY\} ELSE \$\{proposals\.subjectUserId\} END`;$/,
   ];
 

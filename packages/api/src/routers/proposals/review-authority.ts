@@ -17,6 +17,7 @@ import {
   getWorkspaceMembership,
   inArray,
   isFullAccessGrant,
+  personalRequestOwner,
   runWithoutGrant,
   users,
   type KeyGrant,
@@ -279,6 +280,13 @@ export type ReviewAuthorityFacts = {
    * today (`recordOwnerDecidesWhere`).
    */
   recordOwnerDecides: boolean;
+  /**
+   * The person a personal request is theirs (`personalRequestOwner`,
+   * @synap/database): `undefined` when it is no personal request (or the row
+   * was read without what tells it, which only narrows); `null` when nobody
+   * is recorded.
+   */
+  personalOwner?: string | null;
 };
 
 /** The proposal fields the ladder and its resolvers read. */
@@ -307,7 +315,22 @@ type ReviewedProposal = {
   proposalType?: string | null;
   /** Its project, for a key's project fence (D3); absent reads as none. */
   projectId?: string | null;
+  /**
+   * Its own person (`subjectUserId`), for the personal rung. Absent: the rung
+   * reads the account's stamp only, never wider.
+   */
+  subjectUserId?: string | null;
 };
+
+/** The person a request is theirs, read from the row the ladder was given. */
+function personalOwnerOf(row: ReviewedProposal): string | null | undefined {
+  return personalRequestOwner({
+    targetType: row.targetType,
+    proposalType: row.proposalType ?? null,
+    subjectUserId: row.subjectUserId ?? null,
+    data: row.data,
+  });
+}
 
 /** Does `reader` fail to read a session this proposal belongs to? */
 async function subjectSessionUnreadableFor(
@@ -423,6 +446,18 @@ export function computeCanReviewApprovalFromFacts(args: {
   // even when it holds an admin/editor membership of its own.
   if (purpose === "approve" && facts.viewerIsAgent) {
     return { allowed: false, reason: "not-authorized" };
+  }
+
+  // PERSONAL RUNG (`personal-proposal-targets.ts`): a personal request is its
+  // person's alone. Its person decides it whatever the space's policy and
+  // before every rung below; anybody else never does. An agent never decides
+  // one as its person: only a person does.
+  if (facts.personalOwner !== undefined) {
+    return facts.personalOwner !== null &&
+      facts.personalOwner === userId &&
+      !facts.viewerIsAgent
+      ? { allowed: true, reason: "owner" }
+      : { allowed: false, reason: "not-authorized" };
   }
 
   // SESSION RUNG (founder decision 2026-09-27): nobody decides what they cannot
@@ -608,8 +643,12 @@ async function resolveReviewAuthorityFacts(args: {
   // The agent-class lookup is needed when it can flip the verdict: always for
   // `approve` (it is the floor), and for `reject` only when an ownership rung
   // could fire at all.
+  const personalOwner = personalOwnerOf(proposal);
   const ownerRungReachable =
-    sourceIdMatches || Boolean(proposal.agentUserId) || recordOwnerDecidesIt;
+    sourceIdMatches ||
+    Boolean(proposal.agentUserId) ||
+    recordOwnerDecidesIt ||
+    personalOwner === userId;
   const viewerIsAgent =
     (purpose === "approve" && Boolean(actingAgentUserId)) ||
     (purpose === "approve" || ownerRungReachable
@@ -641,6 +680,7 @@ async function resolveReviewAuthorityFacts(args: {
       recordUnreadable: recordUnreadable(proposal),
       partNotShown: partNotShown(proposal),
       recordOwnerDecides: recordOwnerDecidesIt,
+      personalOwner,
     };
   }
 
@@ -671,6 +711,7 @@ async function resolveReviewAuthorityFacts(args: {
     recordUnreadable: recordUnreadable(proposal),
     partNotShown: partNotShown(proposal),
     recordOwnerDecides: recordOwnerDecidesIt,
+    personalOwner,
   };
 }
 
@@ -854,6 +895,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     recordUnreadable: recordFacts.recordUnreadable(row as ReviewedProposal),
     partNotShown: recordFacts.partNotShown(row as ReviewedProposal),
     recordOwnerDecides: recordFacts.ownerDecides(row as ReviewedProposal),
+    personalOwner: personalOwnerOf(row),
   });
 }
 

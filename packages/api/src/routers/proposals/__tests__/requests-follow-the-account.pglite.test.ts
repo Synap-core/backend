@@ -47,6 +47,7 @@ import { AccessContext, scopedDb } from "../../../access/index.js";
 import { proposalUserFloor } from "../scope-conditions.js";
 import { completeProposalApproval } from "../apply-approval.js";
 import { settlePersonalRequests } from "../../../services/proposals/settle-personal-requests.js";
+import { resolveViewerReviewVerdicts } from "../review-authority.js";
 
 const client = (
   database as unknown as {
@@ -548,5 +549,55 @@ describe("the notice of a request on someone's account", () => {
       expect.objectContaining({ proposalId: row!.id, userId: ANA })
     );
     told.mockRestore();
+  });
+});
+
+describe("the person of a personal request", () => {
+  it("always decides it, under an admins-only policy too; its space's owner never does", async () => {
+    const STRICT = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Strict',$2,$3::jsonb)`,
+      [
+        STRICT,
+        BEN,
+        JSON.stringify({
+          aiGovernance: { proposalApprovalPolicy: "admins_only" },
+        }),
+      ]
+    );
+    for (const [user, role] of [
+      [BEN, "owner"],
+      [ANA, "editor"],
+    ])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+        [randomUUID(), STRICT, user, role]
+      );
+    let row: typeof proposals.$inferSelect | undefined;
+    await db.transaction(async (tx) => {
+      row = (await createPendingProposal(
+        {
+          userId: ANA,
+          workspaceId: STRICT,
+          targetType: "capability",
+          targetId: BROKER_TOOL,
+          proposalType: "capability.run",
+          data: { capabilityKind: "tool", capabilityId: BROKER_TOOL },
+        },
+        tx as Parameters<typeof createPendingProposal>[1]
+      )) as typeof proposals.$inferSelect;
+    });
+    const decides = async (userId: string) =>
+      (
+        await resolveViewerReviewVerdicts({
+          userId,
+          roster: true,
+          rows: [row!],
+        })
+      ).get(row!.id)?.viewerCanReview;
+    // An editor, under admins only: hers all the same.
+    expect(await decides(ANA)).toBe(true);
+    // The space's owner, whom the policy names: not theirs.
+    expect(await decides(BEN)).toBe(false);
   });
 });
