@@ -91,6 +91,7 @@ const OWNER = randomUUID();
 const MEMBER = randomUUID();
 const POD_ADMIN = randomUUID();
 const OPEN = randomUUID();
+const AGENT = randomUUID();
 /** In every name, title and email of the pod's: found anywhere, it was read. */
 const MARK = "marked-by-the-pod";
 
@@ -159,6 +160,14 @@ beforeAll(async () => {
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope) values (gen_random_uuid(), 'note', $1, 'kind', 'system')`,
     [MARK]
+  );
+  await q(`update profiles set semantic_slug = 'note' where slug = 'note'`);
+  await q(
+    `insert into property_defs (id, slug, value_type) values (gen_random_uuid(), 'marked-field', 'string')`
+  );
+  await q(
+    `insert into agents (id, name, owner_type, active) values ($1, $2, 'system', true)`,
+    [AGENT, MARK]
   );
   for (const table of ["views", "projects", "automations"])
     await q(
@@ -267,5 +276,36 @@ describe("an account with no seat", () => {
       await expect(at(as, path)(input)).rejects.toMatchObject({
         message: NO_SEAT_REFUSED_MESSAGE,
       });
+  });
+
+  it.each<[string, unknown, string]>([
+    ["profiles.list", undefined, MARK],
+    ["profiles.listMulti", {}, MARK],
+    ["profiles.getBySemanticSlug", { semanticSlug: "note" }, MARK],
+    ["profiles.get", { identifier: "note" }, MARK],
+    ["propertyDefs.get", { slug: "marked-field" }, "marked-field"],
+    ["agents.list", {}, MARK],
+    ["agents.getById", { id: AGENT }, MARK],
+    // The default rows every pod has.
+    ["grantRoles.list", undefined, "Viewer"],
+  ])("%s answers a member, and nothing to it", async (path, input, sign) => {
+    const id = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1, $2, 'Nobody', 'human')`,
+      [id, `${id}@x.test`]
+    );
+    const answer = async (userId: string) =>
+      at(
+        caller(userId),
+        path
+      )(input).then(
+        (v) => JSON.stringify(v),
+        (err: { code?: string }) => {
+          expect(err).toMatchObject({ code: "NOT_FOUND" });
+          return "";
+        }
+      );
+    expect((await answer(MEMBER)).includes(sign)).toBe(true);
+    expect((await answer(id)).includes(sign)).toBe(false);
   });
 });

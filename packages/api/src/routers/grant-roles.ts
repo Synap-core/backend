@@ -35,6 +35,7 @@
  *    project seat), `projectSeats` (a person's).
  */
 
+import { holdsNoSeat } from "../access/pod-access.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -319,7 +320,9 @@ async function assertMaySeeSeats(
 
 export const grantRolesRouter = router({
   list: protectedProcedure.query(async ({ ctx }) =>
-    toRoles(await repo().listVisible(ctx.userId))
+    (await holdsNoSeat(ctx))
+      ? []
+      : toRoles(await repo().listVisible(ctx.userId))
   ),
 
   create: protectedProcedure

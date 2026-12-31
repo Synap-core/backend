@@ -5,6 +5,7 @@
  * Property definitions are reusable schemas for entity properties.
  */
 
+import { holdsNoSeat } from "../access/pod-access.js";
 import { z } from "zod";
 import {
   router,
@@ -137,6 +138,11 @@ export const propertyDefsRouter = router({
       })
     )
     .query(async ({ input, ctx }) => {
+      if (await holdsNoSeat(ctx))
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Property definition not found: ${input.slug}`,
+        });
       const db = await getDb();
       const propertyDefRepo = new PropertyDefRepository(db);
 
