@@ -15,9 +15,9 @@
  * needs, automations and who may run it, and the COUNTS of its runs.
  *
  * The body is drawn through the one renderer resolution (wave eb60e1fd,
- * subject `engine` / `playbook`, `RenderedObject`): a cell attached or bound
- * to this playbook, else the bundle's `defaults.playbook` cell, else the
- * hand-drawn blocks below. The cell is anchored to the playbook (its
+ * subject `engine` / `playbook`): a page chosen for this playbook takes the
+ * whole view (`ObjectVersions`). This is its normal version, drawn by the
+ * bundle's `defaults.playbook` cell, else the hand-drawn blocks below. The cell is anchored to the playbook (its
  * `synap:init` `anchor`). The header, its acts, the needs (a governed write)
  * and who may run it stay the host's.
  *
@@ -44,7 +44,9 @@ import {
   resolveActionLabel,
   resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKindPlural,
   resolveProcessHealthReason,
+  resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { navHref } from "../../../../lib/console-nav";
@@ -63,6 +65,7 @@ import { CATALOGS } from "../../../(admin)/processes/_lib/copy";
 import {
   blocksToDraw,
   blockUnavailable,
+  blockedByWords,
   checkLines,
   countDoors,
   countExitTarget,
@@ -90,6 +93,7 @@ import { mayEditProcess } from "../step-panel/step-panel-model";
 import { couldNotLoad, loadFailure } from "../load-failure";
 import { useReauthOnUnauthorized } from "../use-reauth";
 import type { ObjectFrame } from "./object-frame";
+import { ObjectVersions } from "./object-versions";
 import { personError } from "../../person-error";
 
 export function ProcessObject({
@@ -260,7 +264,14 @@ export function ProcessObject({
     : null;
 
   const blocks = blocksToDraw(read);
-  return shown.object({
+  const subject = {
+    kind: "engine",
+    objectKind: "playbook",
+    slot: "detail",
+    objectId: id,
+  } as const;
+  const blockedBy = blockedByWords(read, locale);
+  const normal = shown.object({
     header: {
       kind: "playbook",
       title: def.name,
@@ -296,12 +307,7 @@ export function ProcessObject({
     children: (
       <div className="flex flex-col gap-6">
         <RenderedObject
-          subject={{
-            kind: "engine",
-            objectKind: "playbook",
-            slot: "detail",
-            objectId: id,
-          }}
+          subject={subject}
           workspaceId={workspaceId}
           title={def.name}
           hostSelects={stepPanel}
@@ -395,6 +401,26 @@ export function ProcessObject({
             },
           ],
   });
+  return (
+    <ObjectVersions
+      frame={frame}
+      kind="playbook"
+      id={id}
+      title={def.name}
+      subject={subject}
+      workspaceId={workspaceId}
+      loading={t("loading")}
+      mark={
+        blockedBy
+          ? say(blockedBy)
+          : def.status === "active"
+            ? null
+            : resolveStatusLabel(def.status, locale)
+      }
+    >
+      {normal}
+    </ObjectVersions>
+  );
 }
 
 type T = TFunction<typeof CATALOGS.en>;
@@ -519,7 +545,7 @@ function Block({
       return (
         <SectionCard
           title={t("block.moves")}
-          hint={resolveObjectNounPlural(moves.profileSlug)}
+          hint={resolveRecordKindPlural(moves.profileSlug)}
         >
           <ol className="flex flex-wrap gap-2">
             {moves.states.map((s, i) => (

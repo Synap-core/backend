@@ -17,6 +17,8 @@ export interface AdminSpaceSettings {
   identity?: unknown;
   /** The pod's own space is not offered for an invitation. */
   systemSlug?: unknown;
+  /** Who may read it: "members", or open to the pod ("pod_visible"). */
+  workspaceVisibility?: unknown;
 }
 
 export const ADMIN_SPACE_SETTINGS: readonly (keyof AdminSpaceSettings)[] = [
@@ -25,6 +27,7 @@ export const ADMIN_SPACE_SETTINGS: readonly (keyof AdminSpaceSettings)[] = [
   "archivedAt",
   "identity",
   "systemSlug",
+  "workspaceVisibility",
 ];
 
 export function adminSpaceRow(ws: Workspace) {

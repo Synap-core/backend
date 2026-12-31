@@ -137,6 +137,7 @@ import { assertRunSubjectMatchesPlaybook } from "./assert-subject-kind.js";
 import { findUnenabledPlaybookSkills } from "./playbook-skill-preflight.js";
 import { refuseRunMissingTools } from "./run-tools-missing.js";
 import { readPlaybookProcess } from "../../schemas/playbook-process.js";
+import { leftWorkerStatus } from "./start-moved-on.js";
 import { proposeCapabilityEnable } from "../capabilities/propose-capability-enable.js";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
@@ -3085,12 +3086,9 @@ interface WorkerBatch {
  *      today plus still pending. This only stops a NEW run; every send inside
  *      one is checked again at the send door (`worker-send-ceiling.ts`);
  *   3. `stale_transition` — a per_thing worker on a status: the subject is no
- *      longer in it (it moved on between the event and this run). Where the
- *      status lives decides what is read: a DECLARED lifecycle's status
- *      column (the board's own read), else the playbook's `statusProperty`
- *      on the thing's properties — a kind with no declared lifecycle has a
- *      NULL column, and reading it skipped every fire. No property to read
- *      ⇒ the check passes.
+ *      longer in it (it moved on between the event and this run):
+ *      `leftWorkerStatus` (`start-moved-on.ts`), which the approval of a
+ *      waiting request asks too.
  * Both counts need the enablement's automation; a worker fired outside one
  * (a manual test run) has nothing to count and skips them.
  */
@@ -3114,43 +3112,17 @@ export async function gateWorkerRun(
       return WORKER_SKIP_REASONS.volumeCeiling;
     }
   }
-  const statuses = workerStatuses(worker.status);
-  if (worker.size === "per_thing" && statuses.length && input.subjectId) {
-    const { readSubjectProfile } = await import("./playbook-activators.js");
-    const { lifecycleProperty } = await readSubjectProfile(
-      worker.profileSlug,
-      input.workspaceId
+  if (worker.size === "per_thing" && input.subjectId) {
+    const left = await leftWorkerStatus(
+      worker,
+      {
+        subjectIds: [input.subjectId],
+        userId: input.userId,
+        workspaceId: input.workspaceId,
+      },
+      process
     );
-    const statusProperty = process.statusProperty ?? lifecycleProperty;
-    if (!lifecycleProperty || statusProperty !== lifecycleProperty) {
-      if (!statusProperty) return null;
-      const db = await getDb();
-      const [thing] = await db
-        .select({
-          value: drizzleSql<
-            string | null
-          >`${entities.properties}->>${statusProperty}`,
-        })
-        .from(entities)
-        .where(eq(entities.id, input.subjectId))
-        .limit(1);
-      return thing?.value && statuses.includes(thing.value)
-        ? null
-        : WORKER_SKIP_REASONS.staleTransition;
-    }
-    const { listThingsInStatus } = await loadStatusGroups();
-    const still = await listThingsInStatus({
-      profileSlug: worker.profileSlug,
-      status: worker.status,
-      userId: input.userId,
-      workspaceId: input.workspaceId,
-      limit: 1,
-      onlyIds: [input.subjectId],
-      // "Is THIS subject still in the status?" is a by-id question: a demo
-      // subject of a demo-scoped rule must not read as gone (M9).
-      byId: true,
-    });
-    if (still.items.length === 0) return WORKER_SKIP_REASONS.staleTransition;
+    if (left.size > 0) return WORKER_SKIP_REASONS.staleTransition;
   }
   return null;
 }

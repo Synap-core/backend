@@ -17,7 +17,12 @@
  * a server render or a test there is no storage: the pick lives in memory.
  */
 
-import { useCallback, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useSyncExternalStore,
+} from "react";
 import type { RendererSubject } from "@synap-core/types/renderer-resolution";
 import {
   BASIC_PICK,
@@ -148,15 +153,28 @@ export function useRendererPick(subject: RendererSubject): {
 }
 
 /**
+ * The object whose NORMAL version is drawn here while its page is one chosen
+ * for it (`views/object-versions.tsx`), by its pick key: its body then draws
+ * by default, never the chosen page inside the normal version. Null: none.
+ */
+export const NormalVersionContext = createContext<string | null>(null);
+
+/**
  * Which renderer draws `subject` for this person: the one resolution
  * (`useObjectRenderer`), with their pick laid over it. What
  * `RenderedObject` draws and the header's switch shows read this one hook.
+ * `asChosen`: with the choice counted even in the object's normal version (the
+ * switch that manages it, a proposed change drawn as it will be seen).
  */
 export function useDrawnRenderer(
   subject: RendererSubject,
-  lens: { workspaceId: string | null }
+  lens: { workspaceId: string | null },
+  { asChosen = false }: { asChosen?: boolean } = {}
 ): { state: ObjectRendererState; drawn: DrawnRenderer } {
-  const state = useObjectRenderer(subject, lens);
+  const normal = useContext(NormalVersionContext) === pickKeyOf(subject);
+  const state = useObjectRenderer(subject, lens, {
+    withoutChoice: normal && !asChosen,
+  });
   const { stored } = useRendererPick(subject);
   return { state, drawn: drawnRenderer(state, subject, stored?.pick) };
 }

@@ -61,6 +61,7 @@ import {
   or,
   standsDeclinedSql,
   personOfOwner,
+  type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
@@ -1226,14 +1227,14 @@ async function proposeAutomationWrite(opts: {
  *   - the payload: the gate's request-shaped envelope (`data.data` carries
  *     `playbookId`/`params`/`subjectId`) — the executor reads exactly that.
  *
- * DEDUP — ONE pending proposal per (rule, subject). A rule that fires again on
- * the same subject while its proposal still waits returns the pending one with
- * `deduped: true` (the step records `skipped / already_proposed`). Subjectless
- * rules (a schedule) dedupe on the rule alone: one waiting proposal at a time.
- * Read-then-insert: two concurrent fires can still both insert — the event
- * claim already serialises one event per rule, so this only races across two
- * DIFFERENT events about one subject inside the same instant (accepted; a
- * second card is visible and rejectable, never a silent double run).
+ * DEDUP — ONE pending proposal per (playbook, subject), whichever rule files
+ * it. A rule that fires again on the same subject while its proposal still
+ * waits returns the pending one with `deduped: true` (the step records
+ * `skipped / already_proposed`); so does ANOTHER rule that would start the
+ * same thing ({@link joinSameStart} says what "the same" is), and the pending
+ * one keeps that this rule asked too. Fires about one subject take a lock, so
+ * two rules one event fires at once cannot both file. Subjectless rules (a
+ * schedule) dedupe on the rule alone: one waiting proposal at a time.
  *
  * A NO HOLDS UNTIL THE THING CHANGES. A rule on a clock that picked the subject
  * itself (`pickedByRule`) offers whatever it finds each time, so a declined
@@ -1279,6 +1280,12 @@ export async function proposeRulePlaybookRun(opts: {
   pickedByRule?: boolean;
   /** The agent that asked for this run, when one did. */
   requestedByAgentUserId?: string | null;
+  /**
+   * The playbook's start that fired, kept on the request: the approval reads
+   * it to tell whether the record moved on since (`@synap/api`
+   * `start-moved-on.ts`).
+   */
+  worker?: PlaybookRunWorkerSpec;
 }): Promise<{
   proposalId: string;
   deduped: boolean;
@@ -1309,14 +1316,125 @@ export async function proposeRulePlaybookRun(opts: {
     SELECT 1 FROM ${automationRuns} r JOIN ${automations} a ON a.id = r.automation_id
      WHERE r.id = ${opts.automationRunId ?? null} AND a.trigger_type = 'cron'
        AND (COALESCE(r.triggered_by, 'system') IN ('system', 'automation') OR ${opts.requestedByAgentUserId ?? null}::text IS NOT NULL))`;
-  const [last] = await db
-    .select({
-      id: proposals.id,
-      status: proposals.status,
-      declined: mindsDeclines
-        ? drizzleSql<boolean>`(${standsDeclinedSql()} AND ${notByHand})`
-        : drizzleSql<boolean>`false`,
-    })
+  // The rule that filed it, or one that asked for the same start since.
+  const askedByRule = drizzleSql`(${proposals.data}->>'automationId' = ${automationId}
+    OR coalesce(${proposals.data}->'alsoAskedBy', '[]'::jsonb) @> ${JSON.stringify([{ automationId, subjectId }])}::jsonb)`;
+  const file = async (
+    executor: typeof db | BatchTx
+  ): Promise<{
+    proposalId: string;
+    deduped: boolean;
+    coalesced?: boolean;
+    declined?: boolean;
+    announce?: () => Promise<void>;
+  }> => {
+    const [last] = await executor
+      .select({
+        id: proposals.id,
+        status: proposals.status,
+        declined: mindsDeclines
+          ? drizzleSql<boolean>`(${standsDeclinedSql()} AND ${notByHand})`
+          : drizzleSql<boolean>`false`,
+      })
+      .from(proposals)
+      .where(
+        and(
+          workspaceId
+            ? eq(proposals.workspaceId, workspaceId)
+            : isNull(proposals.workspaceId),
+          eq(proposals.targetType, "playbook"),
+          eq(proposals.proposalType, "run"),
+          mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
+          askedByRule,
+          // A subject already pending alone, or already inside a batch proposal.
+          drizzleSql`(coalesce(${proposals.data}->'data'->>'subjectId', '') = ${subjectId ?? ""}
+          OR coalesce(${proposals.data}->'data'->'subjectIds', '[]'::jsonb) @> jsonb_build_array(${subjectId ?? ""}::text))`
+        )
+      )
+      // A waiting card answers first, else the last one filed.
+      .orderBy(
+        desc(drizzleSql`(${proposals.status} = ${ProposalStatus.PENDING})`),
+        desc(proposals.createdAt)
+      )
+      .limit(1);
+    if (last?.status === ProposalStatus.PENDING) {
+      return { proposalId: last.id, deduped: true };
+    }
+    if (last?.declined) {
+      return { proposalId: last.id, deduped: true, declined: true };
+    }
+
+    const same = subjectId
+      ? await joinSameStart(executor as BatchTx, { ...opts, subjectId })
+      : null;
+    if (same) return { proposalId: same, deduped: true };
+
+    // ONE batch, ONE proposal: under a lock on (rule, batch), join the batch's
+    // pending proposal if one exists — else file it below, still under the lock,
+    // so two records of one import racing here cannot both file.
+    if (opts.batchId && subjectId) {
+      await executor.execute(
+        drizzleSql`select pg_advisory_xact_lock(hashtext(${`playbook-run-batch:${automationId}:${opts.batchId}`}))`
+      );
+      const joined = await coalesceIntoBatchProposal(executor as BatchTx, {
+        workspaceId,
+        automationId,
+        batchId: opts.batchId,
+        subjectId,
+        playbookName,
+        batchSubjectKind: opts.batchSubjectKind,
+      });
+      if (joined) return joined;
+    }
+    return fileRulePlaybookRunProposal(opts, executor);
+  };
+
+  // Always the subject's lock before the batch's, so two fires cannot deadlock.
+  const { announce, ...filed } = subjectId
+    ? await db.transaction(async (tx) => {
+        await tx.execute(
+          drizzleSql`select pg_advisory_xact_lock(hashtext(${`playbook-run-subject:${subjectId}`}))`
+        );
+        return file(tx);
+      })
+    : await file(db);
+  await announce?.();
+  return filed;
+}
+
+/**
+ * Another rule's PENDING proposal that would start the SAME thing on this
+ * subject, if there is one: this rule is added to it, and its id returned.
+ *
+ * THE SAME START: same owner and space, same playbook, this subject, the same
+ * params (what `workerActivatorKey` tells two starts apart by; the ids that
+ * only name the subject aside), the same instruction, agent and parent session.
+ * WHEN each rule fires is not part of it. Where the run is filed (project,
+ * goal) is not either, unless both name a different one: the waiting proposal
+ * takes what it lacks, except a batch, whose other records it is not about.
+ *
+ * `alsoAskedBy` keeps each rule's own start: the proposal stands until EVERY
+ * rule that asked has had its record move on (`@synap/api`
+ * `start-moved-on.ts`), so joining never loses a start. The row is locked, and
+ * a proposal that ended meanwhile no longer matches: the caller files.
+ */
+async function joinSameStart(
+  tx: BatchTx,
+  opts: Parameters<typeof proposeRulePlaybookRun>[0] & { subjectId: string }
+): Promise<string | null> {
+  const { workspaceId, automationId, playbookId, subjectId } = opts;
+  const inner = drizzleSql`${proposals.data}->'data'`;
+  const { subjectId: _s, entityId: _e, ...params } = opts.params;
+  const isSame = (key: string, value: string | undefined) =>
+    drizzleSql`coalesce(${inner}->>${key}::text, '') = ${value || ""}`;
+  const mayFile = (key: string, value: string | undefined) =>
+    value
+      ? drizzleSql`(${inner}->>${key}::text = ${value}
+          OR (${inner}->>${key}::text IS NULL AND ${inner}->'subjectIds' IS NULL))`
+      : undefined;
+  const byName = drizzleSql`${inner}->>'playbookName' = ${opts.playbookName ?? null}`;
+  const [same] = await tx
+    .select({ id: proposals.id, data: proposals.data })
     .from(proposals)
     .where(
       and(
@@ -1325,55 +1443,60 @@ export async function proposeRulePlaybookRun(opts: {
           : isNull(proposals.workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
-        mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
-        drizzleSql`${proposals.data}->>'automationId' = ${automationId}`,
-        // A subject already pending alone, or already inside a batch proposal.
-        drizzleSql`(coalesce(${proposals.data}->'data'->>'subjectId', '') = ${subjectId ?? ""}
-          OR coalesce(${proposals.data}->'data'->'subjectIds', '[]'::jsonb) @> jsonb_build_array(${subjectId ?? ""}::text))`
+        eq(proposals.status, ProposalStatus.PENDING),
+        eq(proposals.createdBy, opts.ownerId),
+        drizzleSql`${proposals.data}->>'source' = 'automation'`,
+        // By id; by name only where one of the two names no id.
+        playbookId
+          ? drizzleSql`(${inner}->>'playbookId' = ${playbookId}
+              OR (${inner}->>'playbookId' IS NULL AND ${byName}))`
+          : byName,
+        drizzleSql`(${inner}->>'subjectId' = ${subjectId}
+          OR coalesce(${inner}->'subjectIds', '[]'::jsonb) @> jsonb_build_array(${subjectId}::text))`,
+        drizzleSql`coalesce(${inner}->'params', '{}'::jsonb) - 'subjectId' - 'entityId' = ${JSON.stringify(params)}::jsonb`,
+        isSame("goalOverride", opts.goalOverride),
+        isSame("agentType", opts.agentType),
+        isSame("parentSessionId", opts.parentSessionId),
+        mayFile("projectId", opts.projectId),
+        mayFile("trackId", opts.trackId)
       )
     )
-    // A waiting card answers first, else the last one filed.
-    .orderBy(
-      desc(drizzleSql`(${proposals.status} = ${ProposalStatus.PENDING})`),
-      desc(proposals.createdAt)
-    )
-    .limit(1);
-  if (last?.status === ProposalStatus.PENDING) {
-    return { proposalId: last.id, deduped: true };
-  }
-  if (last?.declined) {
-    return { proposalId: last.id, deduped: true, declined: true };
-  }
-
-  // ONE batch, ONE proposal: under a lock on (rule, batch), join the batch's
-  // pending proposal if one exists — else file it below, still under the lock,
-  // so two records of one import racing here cannot both file.
-  if (opts.batchId && subjectId) {
-    const out = await db.transaction(async (tx) => {
-      await tx.execute(
-        drizzleSql`select pg_advisory_xact_lock(hashtext(${`playbook-run-batch:${automationId}:${opts.batchId}`}))`
-      );
-      const joined = await coalesceIntoBatchProposal(tx, {
-        workspaceId,
-        automationId,
-        batchId: opts.batchId!,
-        subjectId,
-        playbookName,
-        batchSubjectKind: opts.batchSubjectKind,
-      });
-      if (joined) return { ...joined, announce: async () => {} };
-      return fileRulePlaybookRunProposal(opts, tx);
-    });
-    await out.announce();
-    return {
-      proposalId: out.proposalId,
-      deduped: out.deduped,
-      ...("coalesced" in out ? { coalesced: true } : {}),
-    };
-  }
-  const filed = await fileRulePlaybookRunProposal(opts, db);
-  await filed.announce();
-  return { proposalId: filed.proposalId, deduped: filed.deduped };
+    .orderBy(proposals.createdAt)
+    .limit(1)
+    .for("update");
+  if (!same) return null;
+  const outer = (same.data ?? {}) as Record<string, unknown>;
+  const also = Array.isArray(outer.alsoAskedBy) ? outer.alsoAskedBy : [];
+  await tx
+    .update(proposals)
+    .set({
+      data: {
+        ...outer,
+        data: {
+          ...(outer.data as Record<string, unknown>),
+          ...(opts.projectId ? { projectId: opts.projectId } : {}),
+          ...(opts.trackId ? { trackId: opts.trackId } : {}),
+        },
+        alsoAskedBy: [
+          ...also,
+          {
+            automationId,
+            subjectId,
+            ...(opts.automationRunId
+              ? { automationRunId: opts.automationRunId }
+              : {}),
+            ...(opts.worker ? { worker: opts.worker } : {}),
+          },
+        ],
+      },
+      updatedAt: new Date(),
+    })
+    .where(eq(proposals.id, same.id));
+  logger.info(
+    { proposalId: same.id, automationId, subjectId },
+    "Propose-mode rule: another rule already asked for this start"
+  );
+  return same.id;
 }
 
 /**
@@ -1563,6 +1686,7 @@ async function fileRulePlaybookRunProposal(
         // "proposals waiting" read.
         automationId,
         ...(automationRunId ? { automationRunId } : {}),
+        ...(opts.worker ? { worker: opts.worker } : {}),
         ...(agentUserId ? { agentUserId, authorshipMode: "autonomous" } : {}),
         ...(opts.batchId ? { batchId: opts.batchId } : {}),
         ...(opts.batchId && subjectId

@@ -18,9 +18,18 @@
  * stamped on `documents.metadata.templateDocument.slug` at creation (a title the
  * person renames stays the same document). Lookups read every row of the space
  * with that stamp, DELETED ONES INCLUDED: a re-install never recreates a
- * document the person deleted, and never rewrites the body of one that exists
- * (the person owns it after the first install, like a seeded command). A
- * sidebar item resolves only to a LIVE document.
+ * document the person deleted. A body is never rewritten here: a template's
+ * page that nobody changed follows the template (below), and a person's own
+ * is kept. A sidebar item resolves only to a LIVE document.
+ *
+ * ITS BODY FOLLOWS THE TEMPLATE while nobody changed it (gap 5, plan
+ * df4792f8): the reconcile weighs a live one under `templateItemKey.body`
+ * with the rule every given value follows (`follow`). The print the record
+ * keeps is `documentBodyPrint`, of the body as this installer stores it.
+ * While the stored body is still the one the template gave, an accepted
+ * update writes the template's new one (`writeTemplateDocumentBody`, through
+ * the content door: the former body stays a version, under its author); a
+ * body a person changed is kept, and the template's is offered.
  *
  * THE ONE CREATE DOOR. Bodies are written by `createDocumentWithContent`
  * (`claim-document-revision.ts`, tripwire `document-content-one-door`), with
@@ -40,7 +49,8 @@
  * without review (decision D4), and template automations only exist after
  * layer 2; it is its own slice.
  */
-import { and, eq, sql as drizzleSql } from "drizzle-orm";
+import { and, eq, inArray, sql as drizzleSql } from "drizzle-orm";
+import { storage } from "@synap/storage";
 import type { LensScope } from "@synap-core/types/lens";
 import type {
   WorkspaceDocumentInput,
@@ -50,6 +60,7 @@ import { documents } from "../schema/documents.js";
 import type { EventRepository } from "../repositories/event-repository.js";
 import { createDocumentWithContent } from "./claim-document-revision.js";
 import { createHtmlPage } from "./html-page.js";
+import { documentBodyPrint } from "./template-document-body.js";
 
 /** The `documents.metadata` key that stamps a template document's identity. */
 export const TEMPLATE_DOCUMENT_METADATA_KEY = "templateDocument";
@@ -205,4 +216,62 @@ export function resolveDocumentSidebarItem<
   }
   const id = idBySlug[item.documentSlug];
   return id ? { ...item, documentId: id } : item;
+}
+
+/** A live template document's body as it is stored now, or why it was not read. */
+export type StoredTemplateBody =
+  { ok: true; print: string; revision: number } | { ok: false; error: string };
+
+/**
+ * The stored bodies of these documents, by id. A body that could not be read
+ * says why: it is never read as empty, which would look like a change.
+ */
+export async function readTemplateDocumentBodies(
+  dbConn: any,
+  ids: readonly string[]
+): Promise<Map<string, StoredTemplateBody>> {
+  const out = new Map<string, StoredTemplateBody>();
+  if (ids.length === 0) return out;
+  const rows: Array<{
+    id: string;
+    type: string;
+    storageKey: string | null;
+    revision: number;
+    metadata: Record<string, unknown> | null;
+  }> = await dbConn
+    .select({
+      id: documents.id,
+      type: documents.type,
+      storageKey: documents.storageKey,
+      revision: documents.contentRevision,
+      metadata: documents.metadata,
+    })
+    .from(documents)
+    .where(inArray(documents.id, [...ids]));
+  for (const row of rows) {
+    if (!row.storageKey) {
+      out.set(row.id, { ok: false, error: "it has no stored body" });
+      continue;
+    }
+    try {
+      const content = (await storage.downloadBuffer(row.storageKey)).toString(
+        "utf-8"
+      );
+      out.set(row.id, {
+        ok: true,
+        revision: row.revision,
+        print: documentBodyPrint({
+          type: row.type,
+          content,
+          reads: row.metadata?.reads,
+        }),
+      });
+    } catch (err) {
+      out.set(row.id, {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  return out;
 }

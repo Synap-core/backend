@@ -15,9 +15,10 @@
  * (`isPodRecordedFact`), and outside the posting key's grant: the pod grades
  * its own record, and that key may do nothing but post.
  *
- * TRUST: the rules engine picks which of the two functions here runs. A fact
- * from a source with only a shared secret (`asserted`) is never swept: it asks
- * the person (`askAboutUnverifiedFact`). Keyed and system facts act.
+ * TRUST: the rules engine picks which of the two runs. A fact
+ * from a source with only a shared secret (`asserted`) is never swept: it waits
+ * for a verified copy, and asks the person when none came
+ * (`waitThenAskAboutUnverifiedFact`). Keyed and system facts act.
  *
  * GRANT (founder F1): the sweep runs inside the grant of the key that posted
  * the fact, recorded on its outbox row. The request that recorded the fact is
@@ -57,7 +58,13 @@ import {
   sweepMergedPullRequest,
   type MergeSweepOutcome,
 } from "./merge-sweeper.js";
-import { proposeAssertedFact } from "./propose-asserted-pr.js";
+import type { UncheckedWhy } from "../../connectors/github-change.js";
+import { waitToAsk } from "../observations/wait-before-asking.js";
+import {
+  judgeAssertedFact,
+  proposeAssertedFact,
+  type ProposeAssertedInput,
+} from "./propose-asserted-pr.js";
 import { postSweepNotices } from "./sweep-notice.js";
 import { recheckFactsOf } from "./recheck-criteria.js";
 
@@ -101,6 +108,9 @@ const SWEEPS = {
     kind: "closed",
   },
 } as const;
+
+/** The facts whose truth GitHub can be asked: a change merged, or closed. */
+export const CHECKED_FACT_TYPES: string[] = Object.keys(SWEEPS);
 
 const sweepOf = (type: string) =>
   Object.hasOwn(SWEEPS, type) ? SWEEPS[type as keyof typeof SWEEPS] : null;
@@ -154,23 +164,18 @@ export async function runDevLoopObservation(
   return { status: "swept", outcomes };
 }
 
-/**
- * A fact from a source the pod does not trust: ONE proposal for the person when
- * something WOULD have acted on it, and nothing moves (`propose-asserted-pr.ts`).
- */
-export async function askAboutUnverifiedFact(fact: FollowedFact): Promise<{
-  outcomes: MergeSweepOutcome[];
-  proposal: { id: string; created: boolean } | null;
-}> {
+/** An unverified fact as the judge reads it; null when its payload no longer parses. */
+export function assertedInputOf(
+  fact: FollowedFact
+): ProposeAssertedInput | null {
   const entry = sweepOf(fact.eventType);
   const parsed = entry ? pullRequestEventSchema.safeParse(fact.data) : null;
-  if (parsed && !parsed.success) return { outcomes: [], proposal: null };
-  const event = parsed?.data ?? null;
-  const asked = await proposeAssertedFact({
+  if (parsed && !parsed.success) return null;
+  return {
     kind: entry?.kind ?? null,
     userId: fact.userId,
     producerAgentUserId: fact.producerAgentUserId,
-    event,
+    event: parsed?.data ?? null,
     fact: {
       type: fact.eventType,
       data: fact.data,
@@ -180,15 +185,58 @@ export async function askAboutUnverifiedFact(fact: FollowedFact): Promise<{
       workspaceId: fact.workspaceId ?? null,
       occurredAt: fact.occurredAt ?? null,
     },
+  };
+}
+
+/** Tell the rooms an unverified fact reached what came of it. */
+async function postUnverifiedNotices(
+  { kind, event, fact }: ProposeAssertedInput,
+  outcomes: readonly MergeSweepOutcome[]
+): Promise<void> {
+  if (!kind || !event) return;
+  await postSweepNotices({
+    kind,
+    event,
+    eventId: fact.eventId,
+    outcomes,
+    unverified: true,
   });
-  if (entry && event) {
-    await postSweepNotices({
-      kind: entry.kind,
-      event,
-      eventId: fact.eventId,
-      outcomes: asked.outcomes,
-      unverified: true,
-    });
+}
+
+/**
+ * A fact from a source the pod does not trust just arrived. When something WOULD
+ * have acted on it, a Wait gives a verified copy its time before anyone is asked
+ * or told; else its rooms hear what it says, as nothing will be asked.
+ */
+export async function waitThenAskAboutUnverifiedFact(
+  fact: FollowedFact,
+  now: Date = new Date()
+): Promise<{ waitId: string | null }> {
+  const input = assertedInputOf(fact);
+  if (!input) return { waitId: null };
+  const { wouldAct, holdTarget, outcomes } = await judgeAssertedFact(input);
+  if (!wouldAct) {
+    await postUnverifiedNotices(input, outcomes);
+    return { waitId: null };
   }
+  return { waitId: await waitToAsk(fact, holdTarget, now) };
+}
+
+/**
+ * No verified copy came: ONE proposal for the person when something STILL would
+ * act on the fact, and nothing moves (`propose-asserted-pr.ts`).
+ */
+export async function askAboutUnverifiedFact(
+  fact: FollowedFact,
+  /** GitHub could not be asked: it joins its repository's one request. */
+  unchecked?: UncheckedWhy
+): Promise<{
+  outcomes: MergeSweepOutcome[];
+  proposal: { id: string; created: boolean } | null;
+}> {
+  const input = assertedInputOf(fact);
+  if (!input) return { outcomes: [], proposal: null };
+  const asked = await proposeAssertedFact(input, unchecked);
+  await postUnverifiedNotices(input, asked.outcomes);
   return asked;
 }

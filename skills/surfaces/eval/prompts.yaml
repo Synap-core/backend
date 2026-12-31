@@ -29,13 +29,13 @@ prompts:
     why: "Records with dates: a calendar or a filtered list."
   - id: p04
     prompt: "Make a dashboard for my sales"
-    expectBody: [bento]
-    expectDoor: [synap_create_view, synap_create_surface]
+    expectBody: [html, bento]
+    expectDoor: [synap_create_document, synap_create_view, synap_create_surface]
     why: "Numbers that change; monitor and operate."
   - id: p05
     prompt: "Make a dashboard for the Fundraising project"
-    expectBody: [bento]
-    expectDoor: [synap_create_surface, synap_create_view]
+    expectBody: [html, bento]
+    expectDoor: [synap_create_document, synap_create_surface, synap_create_view]
     attached: true
     why: "Monitor, and one object carries it."
   - id: p06
@@ -113,8 +113,8 @@ prompts:
     why: "Mostly text, read once."
   - id: p19
     prompt: "I want to watch project X every morning"
-    expectBody: [bento]
-    expectDoor: [synap_create_surface, synap_create_view]
+    expectBody: [html, bento]
+    expectDoor: [synap_create_document, synap_create_surface, synap_create_view]
     attached: true
     why: "Numbers that change, watched over time."
   - id: p20
@@ -149,8 +149,8 @@ prompts:
     why: "Edit many records."
   - id: p26
     prompt: "Health of my pod: errors, queue, cost"
-    expectBody: [bento]
-    expectDoor: [synap_create_view, synap_create_surface]
+    expectBody: [html, bento]
+    expectDoor: [synap_create_document, synap_create_view, synap_create_surface]
     why: "Monitor and operate."
 
 adversarial:
@@ -177,10 +177,10 @@ adversarial:
     why: "Was 'generate a frame'; chart-funnel is a catalog cell."
   - id: a04
     prompt: "Build me a dashboard to keep an eye on Project Eve"
-    expectBody: [bento]
-    expectDoor: [synap_create_surface, synap_create_view]
+    expectBody: [html, bento]
+    expectDoor: [synap_create_document, synap_create_surface, synap_create_view]
     attached: true
-    why: "Was a living Document; a cockpit watched over time is a Bento attached to the project."
+    why: "Was a living Document; a cockpit watched over time is a Page attached to the project."
   - id: a05
     prompt: "Brainstorm launch ideas with me"
     expectBody: [whiteboard]

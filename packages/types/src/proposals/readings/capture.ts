@@ -28,7 +28,7 @@ import {
   buildObjectActionTitle,
   nounParams,
   resolveActionLabel,
-  resolveNoun,
+  resolveRecordNoun,
 } from "../../vocabulary/index.js";
 import { proposalsT } from "../copy.js";
 
@@ -147,6 +147,7 @@ function derivedCaptureTitle(view: CaptureView): {
       heading: buildObjectActionTitle({
         action: SAVE,
         objectKind: first!.kind,
+        ofRecord: true,
         objectName: name,
       }),
       title: buildObjectActionTitle({ action: SAVE, objectName: name }),
@@ -154,7 +155,7 @@ function derivedCaptureTitle(view: CaptureView): {
   }
   // The whole noun bundle (`obj`, `objs`, and the French grammar a catalog
   // with `{obj}` may use: `Obj`, `objG`, `objV`), never a hand-picked part.
-  const nouns = (kind: string) => nounParams(resolveNoun(kind));
+  const nouns = (kind: string) => nounParams(resolveRecordNoun(kind));
   const count = (g: CaptureGroup) =>
     t("proposals.reading.capture.count", {
       n: g.names.length,

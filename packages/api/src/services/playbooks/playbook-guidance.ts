@@ -48,6 +48,7 @@ import {
   drizzleSql,
   ProfileResolutionService,
   listableEntityWhere,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   parseGuidanceRef,
@@ -379,7 +380,8 @@ async function resolveSubjectRef(
           eq(relations.sourceEntityId, subjectId),
           eq(relations.targetEntityId, subjectId)
         ),
-        eq(relations.type, relation)
+        eq(relations.type, relation),
+        liveRelationWhere()
       ),
       orderBy: [desc(relations.createdAt)],
       limit: MAX_SUBJECT_LINKS,

@@ -246,6 +246,14 @@ const BOARD_C = randomUUID(); // the document of A's board in A's second space
 const TABLE_DOC = randomUUID(); // a document whose only view is a table
 const BOARD_B_OWN = randomUUID(); // the document of B's personal board (no space)
 
+// A playlist in A's space and its songs, in the service's order: S_A at 0,
+// S_HIDDEN at 1 (B's private song: A may not read it), S_B at 2, S_C at 3.
+const LIST = randomUUID();
+const S_A = randomUUID();
+const S_HIDDEN = randomUUID();
+const S_B = randomUUID();
+const S_C = randomUUID();
+
 const DECLARED = [{ op: "entities.list", params: { profileSlug: "deal" } }];
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
@@ -404,6 +412,37 @@ beforeAll(async () => {
       [ws, owner, type, doc]
     );
   }
+  // A cell that declares the members read, and the playlist it reads.
+  await q(
+    `insert into widget_definitions (type_key, workspace_id, name, renderer_type, renderer_source, is_active, reads)
+     values ('cell:pkg:members', null, 'Members', 'frame', 'export default () => null', true, $1::jsonb)`,
+    [JSON.stringify([{ op: "relations.members" }])]
+  );
+  for (const [id, owner, ws, title] of [
+    [LIST, A, WA, "Road trip"],
+    [S_A, A, WA, "Song A"],
+    [S_HIDDEN, B, WB, "Song hidden"],
+    [S_B, A, WA, "Song B"],
+    [S_C, A, WA, "Song C"],
+  ] as const) {
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data)
+       values ($1,$2,$3,'track',$4,'{}'::jsonb,'{}'::jsonb)`,
+      [id, owner, ws, title]
+    );
+  }
+  for (const [song, at] of [
+    [S_A, 0],
+    [S_HIDDEN, 1],
+    [S_B, 2],
+    [S_C, 3],
+  ] as const) {
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, metadata)
+       values (gen_random_uuid(), $1, $2, $3, $4, 'has_track', $5::jsonb)`,
+      [A, WA, LIST, song, JSON.stringify({ members: { src: { at: [at] } } })]
+    );
+  }
 }, 120_000);
 
 describe("a cell that declares its reads", () => {
@@ -454,6 +493,51 @@ describe("a cell that declares its reads", () => {
       allowed: true,
       declared: true,
     });
+  });
+});
+
+describe("a cell that declares the members read, through the real door and real SQL", () => {
+  const surface = { kind: "cell", typeKey: "cell:pkg:members" };
+  const page = async (offset: number) => {
+    const res = await read({
+      surface,
+      op: "relations.members",
+      params: { id: LIST, limit: 2, offset },
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as {
+      members: Array<{ entityId: string }>;
+      total: number;
+    };
+  };
+
+  it("pages in the service's order; the song the viewer may not read is absent from the pages and the count", async () => {
+    const first = await page(0);
+    const second = await page(2);
+    // Four stamped songs, one of them B's private one: three are counted.
+    expect(first.members.map((m) => m.entityId)).toEqual([S_A, S_B]);
+    expect(second.members.map((m) => m.entityId)).toEqual([S_C]);
+    expect([first.total, second.total]).toEqual([3, 3]);
+    expect(await lastLog()).toMatchObject({
+      op: "relations.members",
+      allowed: true,
+      declared: true,
+    });
+  });
+
+  it("another person reads the playlist's edges as they may: A's playlist shows B nothing of it", async () => {
+    const res = await read(
+      {
+        surface,
+        op: "relations.members",
+        params: { id: LIST, limit: 2, offset: 0 },
+      },
+      B
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { members: unknown[]; total: number };
+    expect(body.members).toEqual([]);
+    expect(body.total).toBe(0);
   });
 });
 
@@ -696,6 +780,21 @@ describe("a renderer bundle's cell reads only the bundle's declared read ops", (
       surface,
       op: "documents.get",
       params: { documentId: PAGE },
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "FRAME_READ_UNDECLARED" });
+    expect(await lastLog()).toMatchObject({
+      surface_key: "cell:frame-read-bundle:card",
+      allowed: false,
+      declared: true,
+    });
+  });
+
+  it("the members read the bundle does not declare (relations.members): 403 FRAME_READ_UNDECLARED, nothing answered", async () => {
+    const res = await read({
+      surface,
+      op: "relations.members",
+      params: { id: PAGE, limit: 10, offset: 0 },
     });
     expect(res.status).toBe(403);
     expect(await res.json()).toMatchObject({ code: "FRAME_READ_UNDECLARED" });

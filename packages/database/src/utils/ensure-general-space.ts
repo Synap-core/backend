@@ -15,7 +15,8 @@
  *
  * Plain: no template, no bento, no kinds (no heavy base pack, founder). Pod
  * visible, so every pod admin and member can reach it; its owner is the pod
- * owner. The name follows the owner's locale. No active space can hold it
+ * owner. The name follows the pod's content language (`pod-content-language.ts`);
+ * a fresh pod takes its owner's language first. No active space can hold it
  * already: the pod has no domain space, and system spaces carry their own
  * names ("Pod Admin").
  */
@@ -24,11 +25,13 @@ import { eq } from "drizzle-orm";
 import { users } from "../schema/users.js";
 import { workspaces, workspaceMembers } from "../schema/workspaces.js";
 import { isDomainHomeWorkspace } from "./workspace-home.js";
+import { resolveLocale } from "@synap-core/types/i18n";
+import { claimPodContentLanguage } from "./pod-content-language.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
 type Executor = any;
 
-/** The general space's name in the owner's locale (stored data, not a label). */
+/** The general space's name in a language (stored data, not a label). */
 export function generalSpaceName(locale: string | null | undefined): string {
   return (locale ?? "").toLowerCase().startsWith("fr") ? "Général" : "General";
 }
@@ -88,11 +91,18 @@ export async function ensureGeneralSpace(
     where: eq(users.id, input.ownerId),
     columns: { locale: true },
   });
+  // A pod that never held a domain space is a fresh pod: it takes its owner's
+  // language as its content language, unless someone chose one already
+  // (founder decision D2: an existing pod never gets here, so it stays as is).
+  const language = await claimPodContentLanguage(
+    executor,
+    resolveLocale([owner?.locale ?? ""])
+  );
   const workspaceId = randomUUID();
   await executor.insert(workspaces).values({
     id: workspaceId,
     ownerId: input.ownerId,
-    name: generalSpaceName(owner?.locale),
+    name: generalSpaceName(language),
     workspaceType: GENERAL_SPACE_TYPE,
     settings: { workspaceVisibility: GENERAL_SPACE_VISIBILITY },
   });

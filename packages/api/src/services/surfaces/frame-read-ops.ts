@@ -36,6 +36,7 @@ import {
   DATA_MAP_MAX_NODES,
   GRAPH_SKELETON_VERSION_MAX,
   RELATIONS_FROM_PAGE_MAX,
+  RELATIONS_MEMBERS_PAGE_MAX,
   relationsFromAnswer,
   ENTITIES_WINDOW_FRAME_MAX_LIMIT,
   EVENTS_WINDOW_MAX_LIMIT,
@@ -342,7 +343,11 @@ function entitiesCountParams(op: string, p: Params) {
 function entitiesAggregateParams(op: string, p: Params) {
   return {
     profileSlug: required(op, "a profileSlug", str(p.profileSlug)),
-    field: required(op, "a field", str(p.field)),
+    // `count` reads no number field; the procedure asks for one otherwise.
+    field:
+      str(p.fn) === "count"
+        ? str(p.field)
+        : required(op, "a field", str(p.field)),
     // The procedure validates it (`ENTITY_AGGREGATE_FNS`).
     fn: required(op, "a fn", str(p.fn)) as EntityAggregateFn,
     statuses: listOfKnown(p.statuses),
@@ -1130,6 +1135,21 @@ export async function runFrameReadOp(
       // context), with its own floor.
       const { relationsRouter } = await import("../../routers/relations.js");
       return relationsRouter.createCaller(ctx).listTypes();
+    }
+    case "relations.members": {
+      // One record's members in the service's order (frame contract 71):
+      // `relations.members`, the one read (`readMembers`) the record's own page
+      // makes, with its floors: an edge or a record the viewer may not read is
+      // neither returned nor counted. A page at a time; a refused or failed
+      // read is thrown, never an empty list. The lens is the door's.
+      const { relationsRouter } = await import("../../routers/relations.js");
+      return relationsRouter.createCaller(ctx).members(
+        defined({
+          entityId: required(op, "an id", str(p.id)),
+          limit: int(p.limit, 1, RELATIONS_MEMBERS_PAGE_MAX),
+          offset: int(p.offset, 0, 100_000) ?? 0,
+        })
+      );
     }
     case "events.window": {
       // What happened in a window (frame contract 33): THE events door
