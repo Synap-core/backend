@@ -3691,6 +3691,8 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
       workspaceId: input.workspaceId,
     });
     if (!authRes.ok) {
+      if (authRes.error === ACCOUNT_OF_ANOTHER_MESSAGE)
+        return accountOfAnotherResult();
       return {
         success: false,
         status: 403,

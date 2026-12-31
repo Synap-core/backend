@@ -7,7 +7,11 @@ import { db, personOfOwner, type ApprovedRequest } from "@synap/database";
  * stands for its person. A failed read throws.
  */
 export async function approvedRequestOf(
-  proposal: { subjectUserId?: string | null; workspaceId?: string | null },
+  proposal: {
+    subjectUserId?: string | null;
+    agentUserId?: string | null;
+    workspaceId?: string | null;
+  },
   approvedBy: string,
   recordedPersonId?: string | null
 ): Promise<ApprovedRequest> {
@@ -19,6 +23,7 @@ export async function approvedRequestOf(
       owner === null || owner === approvedBy
         ? owner
         : ((await personOfOwner(db, owner)) ?? null),
+    agentUserId: proposal.agentUserId ?? null,
     workspaceId: proposal.workspaceId ?? null,
   };
 }

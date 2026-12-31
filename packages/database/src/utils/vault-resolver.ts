@@ -196,13 +196,17 @@ export async function findRedeemableGrant(
 
 /**
  * The active grant of a secret that an approved request may use: one given to
- * its person, or to the space it is in (and to nobody in particular there).
+ * the space it is in (and to nobody in particular there), or, when its person
+ * approved it, one given to that person or to the agent of theirs that filed
+ * it.
  */
 async function findGrantForRequest(
   secretId: string,
   request: ApprovedRequest
 ): Promise<string | null> {
   const db = await getDb();
+  const personId =
+    request.approvedBy === request.personId ? request.personId : null;
   const rows = await db.execute(drizzleSql`
     SELECT id FROM vault_grants
     WHERE grantable_type = 'secret'
@@ -212,7 +216,13 @@ async function findGrantForRequest(
       AND (max_uses IS NULL OR use_count < max_uses)
       AND (workspace_id IS NULL OR workspace_id = ${request.workspaceId})
       AND (
-        granted_to = ${request.personId}
+        granted_to = ${personId}
+        OR granted_to = (
+          SELECT id FROM users
+          WHERE id = ${request.agentUserId ?? null}
+            AND user_type = 'agent'
+            AND created_by_user_id = ${personId}
+        )
         OR (granted_to IS NULL AND workspace_id = ${request.workspaceId})
       )
     ORDER BY (max_uses IS NOT NULL) DESC, expires_at ASC NULLS LAST
@@ -376,18 +386,24 @@ export async function resolveVaultSecret(
   // decrypting (throws if none) but DEFER the consuming increment until after a
   // successful decrypt, so a decrypt/missing-secret failure cannot burn a grant.
   let pendingGrantId: string | null = null;
-  if (opts?.requireGrant) {
+  const findRedeemersGrant = async (): Promise<string> => {
     // A vault secret is just one grantable KIND — gate on grantableType='secret'.
     const grant = await findRedeemableGrant(
       "secret",
       secretId,
-      opts.redeemer ?? {}
+      opts?.redeemer ?? {}
     );
     if (!grant.ok) {
       logger.warn({ secretId, code: grant.code }, "Vault grant check failed");
       throw new VaultGrantError(grant.code);
     }
-    pendingGrantId = grant.grantId;
+    return grant.grantId;
+  };
+  // An approved request that may not use this person's own account: its grant
+  // is judged below, once the row says whether the key is anybody's.
+  const request = refusesAccountOf(userId) ? getApprovedRequest() : undefined;
+  if (opts?.requireGrant && !request) {
+    pendingGrantId = await findRedeemersGrant();
   }
 
   const db = await getDb();
@@ -422,15 +438,13 @@ export async function resolveVaultSecret(
     return null;
   }
 
-  if (
-    !secret.isPodWide &&
-    !opts?.servesEveryAccount &&
-    refusesAccountOf(userId)
-  ) {
+  if (request && !secret.isPodWide && !opts?.servesEveryAccount) {
     // Another person's key serves the request only through a grant to the
-    // request's person or its space; that grant is the one consumed.
-    pendingGrantId = await findGrantForRequest(secretId, getApprovedRequest()!);
+    // request itself; that grant is the one consumed.
+    pendingGrantId = await findGrantForRequest(secretId, request);
     if (!pendingGrantId) throw new AccountOfAnotherError();
+  } else if (request && opts?.requireGrant) {
+    pendingGrantId = await findRedeemersGrant();
   }
 
   let plaintext: string;

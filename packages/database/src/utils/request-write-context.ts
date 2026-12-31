@@ -218,6 +218,8 @@ export interface ApprovedRequest {
   readonly approvedBy: string;
   /** Whose request it is; `null` when no person is recorded. */
   readonly personId: string | null;
+  /** The agent that filed it, if one did. */
+  readonly agentUserId?: string | null;
   /** The space it is in. */
   readonly workspaceId: string | null;
 }
