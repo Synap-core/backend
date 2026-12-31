@@ -2,16 +2,15 @@
 /**
  * The one complete example the cell guide gives an author
  * (`skills/surfaces/cell-authoring.md`, "A complete cell") is drawn here, read
- * from the guide itself, by the frame's own boot script: it reads, opens a
- * record in the form the host accepts, draws another, and says a failed read
- * failed.
+ * from the guide itself, by the frame's own boot script: it reads, draws
+ * another, and says a failed read failed. What it does NOT see: the host's
+ * side. The example calls nothing of the host but `query`.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { checkCellCode } from "@synap-core/types/cell-code";
-import { parseCellFrameMessage } from "@synap-core/types/cell-bridge";
 import { moduleFrameStatusOf } from "./module-frame";
 import { runModuleFrame } from "./run-module-frame";
 
@@ -53,22 +52,13 @@ describe("the guide's complete cell", () => {
     expect(checkCellCode(EXAMPLE)).toEqual({ refusals: [], advice: [] });
   });
 
-  it("draws a record, opens it, and draws another", async () => {
+  it("draws a record, then another", async () => {
     const query = vi.fn(async () => TASKS);
-    const navigate = vi.fn();
     const { statuses, root } = await runModuleFrame(EXAMPLE, {
       query,
-      navigate,
     });
     expect(statuses.map(moduleFrameStatusOf)).toEqual(["ready"]);
     expect(root.textContent).toContain("Call Ada");
-
-    await act(async () => button(root, "Open").click());
-    const target = navigate.mock.calls[0]?.[0];
-    // The host drops a target it does not know, with no error.
-    expect(
-      parseCellFrameMessage({ type: "synap:navigate", target })
-    ).toMatchObject({ target: { type: "entity", id: "t1" } });
 
     vi.mocked(Math.random).mockReturnValue(0.9);
     await act(async () => button(root, "Draw another").click());

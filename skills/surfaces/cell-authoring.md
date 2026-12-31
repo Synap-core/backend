@@ -403,8 +403,6 @@ await SynapWidget.mutate("create_relation", {
 #### Shell actions
 
 ```js
-SynapWidget.navigate({ type: "entity", id: "entity-uuid" }); // open a record; without `type` nothing opens
-SynapWidget.openPanel("entity-detail", { entityId: "uuid" }); // explicit panel open
 SynapWidget.toast("Saved!", "success"); // 'success' | 'error' | 'info'
 SynapWidget.resize(document.body.scrollHeight); // resize the iframe to content height
 SynapWidget.updateContext({ viewId: "uuid" }); // update ambient context
@@ -519,7 +517,7 @@ Loading, empty and failed are three different states: show the failed one when a
 
 ### A complete cell
 
-Reads, draws, opens a record, and says so when the read fails. Copy it and change the read and the words. Define it with `reads: [{ "op": "entities.list", "params": { "profileSlug": "task" } }]`.
+Reads, draws, changes what it shows, and says so when the read fails. Copy it and change the read and the words. Define it with `reads: [{ "op": "entities.list", "params": { "profileSlug": "task" } }]`.
 
 <!-- example:complete-cell (drawn by apps/pod-admin/app/_lib/object/content/complete-cell-example.dom.test.tsx) -->
 
@@ -571,9 +569,6 @@ export default function RandomTask() {
       h(
         "div",
         { key: "do" },
-        button("Open", () =>
-          SynapWidget.navigate({ type: "entity", id: task.id })
-        ),
         button("Draw another", () => setTask(pick(read.tasks)))
       ),
     ];

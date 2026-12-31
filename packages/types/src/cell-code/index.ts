@@ -88,7 +88,7 @@ const FIX = {
   default_not_component:
     "Default-export the component function itself: `export default function MyCell() { … }`. To keep a `memo` or `forwardRef` component, draw it inside that function.",
   undefined_name:
-    "Import it from react or @synap/kit, or define it in the source. The frame gives a cell only `SynapWidget` (and `synap`): no `render`, no `navigate`, no ready-made Card or Button. The frame draws the default export; `SynapWidget.navigate(...)` opens a record.",
+    "Import it from react or @synap/kit, or define it in the source. The frame gives a cell only `SynapWidget` (and `synap`): no `render`, no `navigate`, no ready-made Card or Button. The frame draws the default export.",
   names_not_checked: "Nothing to do if the cell draws.",
 } as const;
 
