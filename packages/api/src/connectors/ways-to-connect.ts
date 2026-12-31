@@ -11,7 +11,15 @@
  *   2. of those, the ways the acting person has connected (probed by the
  *      dispatcher: a live broker connection, a vault key they can use, a
  *      credential bound to them in the capability's registry),
- *   3. the first in the capability's preference order.
+ *   3. of those, the first one connected with a credential of the person's OWN
+ *      (`isOwnCredential`: a sign-in of theirs, a key they keep for
+ *      themselves); only when they have none, the first one connected with a
+ *      SHARED one (a pod-wide key, whoever stored it). The capability's
+ *      preference order decides between equals (founder, 31 Dec 2026: your own
+ *      connection is always used first).
+ *
+ * A way that could not be READ ends the pick when no own way came before it:
+ * it may be the person's own, so a shared credential never acts in its place.
  *
  * A pinned way (an approved proposal's replay, or a call that named the way's
  * own row) is not picked again: it is used or refused, never swapped. No way
@@ -19,8 +27,8 @@
  * never a fallback to another credential. Governance never moves: the gate,
  * the grants and the proposal stay on the anchor.
  *
- * Pure: the dispatcher (`external-dispatch.ts`) reads the rows and probes each
- * way; this file orders, filters and words.
+ * No I/O here: the dispatcher (`external-dispatch.ts`) reads the rows and
+ * probes each way; this file orders, filters, picks and words.
  */
 
 import type { tools } from "@synap/database/schema";
@@ -103,6 +111,48 @@ export function acceptedWays<T extends WayRow>(
   return accepted === null
     ? ordered
     : ordered.filter((r) => accepted.includes(wayKey(r)));
+}
+
+/**
+ * Is this stored credential the person's own? Theirs AND kept for themselves:
+ * a pod-wide key is a shared one, for the person who stored it too.
+ */
+export function isOwnCredential(
+  credential: { userId: string; isPodWide: boolean | null },
+  userId: string
+): boolean {
+  return credential.userId === userId && credential.isPodWide !== true;
+}
+
+/** What a probe says of one way: connected (and with whose credential) or not. */
+export type WayAnswer<C, F> =
+  | ({ kind: "connected"; own: boolean } & C)
+  | { kind: "not_connected" }
+  | ({ kind: "fault" } & F);
+
+/**
+ * Step 3 of the rule, over the candidates in preference order: the first own
+ * way, else the first shared one, else `null`. A fault met before an own way
+ * is the answer (see above). The ways after an own one are not probed.
+ */
+export async function pickOwnFirst<T, C extends object, F extends object>(
+  candidates: readonly T[],
+  probe: (way: T) => Promise<WayAnswer<C, F>>
+): Promise<
+  | { kind: "picked"; way: T; answer: { own: boolean } & C }
+  | ({ kind: "fault" } & F)
+  | null
+> {
+  let shared: { kind: "picked"; way: T; answer: { own: boolean } & C } | null =
+    null;
+  for (const way of candidates) {
+    const answer = await probe(way);
+    if (answer.kind === "fault") return answer;
+    if (answer.kind === "not_connected") continue;
+    if (answer.own) return { kind: "picked", way, answer };
+    shared ??= { kind: "picked", way, answer };
+  }
+  return shared;
 }
 
 function isBrokerRef(ref: string | null): boolean {

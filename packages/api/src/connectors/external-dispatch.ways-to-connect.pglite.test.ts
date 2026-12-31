@@ -9,12 +9,12 @@
  * This drives the REAL `triggerProviderAction` on PGlite tables generated
  * from the Drizzle schema, with rows written by M1's own writers
  * (`writeToolMethodRows`, `deriveToolVerbs`): the way the verb accepts, of
- * those the one the person connected, the first in preference order; the
- * proposal carries the way and its replay uses it or refuses, never another;
+ * those the person's own connection before a shared one, the preference order
+ * between equals; the proposal carries the way and its replay uses it or refuses, never another;
  * a verb no connected way serves is refused naming the ways that unlock it;
  * the gate and the proposal stay on the anchor; a plain tool is unchanged.
- * Only the broker, the gate, the proposal insert and the audit append are
- * stubbed.
+ * Only the broker, the code-host read, the gate, the proposal insert and the
+ * audit append are stubbed.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -44,6 +44,10 @@ const h = vi.hoisted(() => {
       connectionId: string;
       createdAt: Date;
     }>,
+    /** The broker answers no list (a failed read, not an empty one). */
+    brokerDown: false,
+    /** The person's verified GitHub connection: read, absent, or unreadable. */
+    codeHost: "absent" as "connected" | "absent" | "down",
     proxied: [] as Array<{ providerConfigKey: string; connectionId: string }>,
     decision: "run" as "run" | "propose",
     gated: [] as Array<{ capabilityId: string }>,
@@ -65,10 +69,10 @@ vi.mock("./index.js", async (importOriginal) => ({
   resolveBroker: async () => ({
     ok: true,
     broker: {
-      listConnectionsResult: async () => ({
-        ok: true,
-        connections: h.connections,
-      }),
+      listConnectionsResult: async () =>
+        h.brokerDown
+          ? { ok: false, reason: "unreachable", error: "no answer" }
+          : { ok: true, connections: h.connections },
       getConnectionResult: async () => ({ ok: true, connection: null }),
       proxyRequest: async (req: {
         providerConfigKey: string;
@@ -83,6 +87,24 @@ vi.mock("./index.js", async (importOriginal) => ({
     },
   }),
 }));
+vi.mock("../services/github/code-host.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../services/github/code-host.js")>();
+  return {
+    ...actual,
+    readCodeHostConnections: async () => {
+      if (h.codeHost === "down")
+        throw new actual.CodeHostError(
+          502,
+          "CODE_HOST_FAILED",
+          "The Control Plane did not answer."
+        );
+      return h.codeHost === "connected"
+        ? { connected: true, connections: [{ installationId: "1" }] }
+        : { connected: false, connections: [] };
+    },
+  };
+});
 vi.mock("../services/capabilities/gate-capability-execution.js", () => ({
   gateCapabilityExecution: async (input: { capabilityId: string }) => {
     h.gated.push({ capabilityId: input.capabilityId });
@@ -252,6 +274,8 @@ async function connectToken(): Promise<void> {
 
 beforeEach(async () => {
   h.connections = [];
+  h.brokerDown = false;
+  h.codeHost = "absent";
   h.proxied = [];
   h.gated = [];
   h.proposals = [];
@@ -373,6 +397,223 @@ describe("dispatch picks the way to connect", () => {
     expect(out.error).toContain(
       "Synap's GitHub App or A personal access token"
     );
+  });
+});
+
+/**
+ * The person's own connection first (founder, 31 Dec 2026). "desk" lists two
+ * pod-wide keys around the person's own ways, so the package's order and the
+ * rule disagree. A shared SIGN-IN cannot exist (the broker lists the person's
+ * own accounts only; a pod-wide credential is always a key), so "shared" here
+ * is a key. Calls stop at the proposal, which stores the way that was picked;
+ * a broker way also runs.
+ */
+describe("the person's own connection comes before a shared one", () => {
+  const ADMIN = "99999999-9999-4999-8999-999999999999";
+  const DESK_CAPABILITY = "33333333-3333-4333-8333-333333333334";
+  const POD_KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+  const POD_KEY_2 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
+  const OWN_KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
+  const HOST_POD_KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4";
+  let deskId = "";
+
+  async function installTool(
+    name: string,
+    methods: Array<Record<string, unknown> & { key: string }>
+  ): Promise<string> {
+    const [anchor] = await sql<{ id: string }>(
+      `insert into tools (name, kind, created_by, executor, approved)
+       values ($1, 'provider', $2, 'is-agent', true) returning id`,
+      [name, ADMIN]
+    );
+    const { db } = (await import("@synap/database")) as unknown as {
+      db: Parameters<typeof writeToolMethodRows>[0];
+    };
+    await writeToolMethodRows(
+      db,
+      {
+        id: anchor!.id,
+        name,
+        kind: "provider",
+        description: null,
+        executor: "is-agent",
+        workspaceId: null,
+        createdBy: ADMIN,
+        agentUserId: null,
+      },
+      toolMethodRowSpecs(
+        {
+          name,
+          methods,
+          preference: methods.map((m) => m.key),
+        } as Parameters<typeof toolMethodRowSpecs>[0],
+        (ref) => ref
+      )!
+    );
+    return anchor!.id;
+  }
+
+  beforeAll(async () => {
+    deskId = await installTool("desk", [
+      {
+        key: "pod_key",
+        label: "The team's key",
+        credentialRef: `vault://${POD_KEY}`,
+      },
+      {
+        key: "sign_in",
+        label: "Your account",
+        credentialRef: "nango://desk",
+        config: { providerConfigKey: "desk" },
+      },
+      {
+        key: "own_key",
+        label: "Your own key",
+        credentialRef: `vault://${OWN_KEY}`,
+        authBinding: "per_user",
+      },
+      {
+        key: "pod_key_2",
+        label: "The team's second key",
+        credentialRef: `vault://${POD_KEY_2}`,
+      },
+    ]);
+    await sql(
+      `insert into links (from_type, from_id, link_type, to_type, to_id)
+       values ('tool', $1, 'member_of', 'capability', $2)`,
+      [deskId, DESK_CAPABILITY]
+    );
+    await installTool("hosted", [
+      {
+        key: "pod_key",
+        label: "The team's key",
+        credentialRef: `vault://${HOST_POD_KEY}`,
+      },
+      {
+        key: "app",
+        label: "Your GitHub",
+        credentialRef: "code-host://github",
+      },
+    ]);
+  });
+
+  async function shareKey(id: string, storedBy = ADMIN): Promise<void> {
+    await sql(
+      `insert into secrets (id, user_id, name, is_pod_wide)
+       values ($1, $2, 'team key', true)`,
+      [id, storedBy]
+    );
+  }
+  async function connectOwnKey(): Promise<void> {
+    await sql(
+      `insert into secrets (id, user_id, name, capability_id, context_type, context_id, auth_method)
+       values ($1, $2, 'my key', $3, 'participant', $2, 'own_key')`,
+      [OWN_KEY, OWNER, DESK_CAPABILITY]
+    );
+  }
+  function signIn(): void {
+    h.connections = [
+      { provider: "desk", connectionId: "conn-desk", createdAt: new Date() },
+    ];
+  }
+  /** The way the call was made with, read off the proposal it stopped at. */
+  async function pickedWay(
+    extra: Partial<Parameters<typeof triggerProviderAction>[0]> = {}
+  ): Promise<unknown> {
+    h.decision = "propose";
+    const out = await triggerProviderAction({
+      ...CALL,
+      provider: "desk",
+      ...extra,
+    });
+    expect(out.proposed, JSON.stringify(out)).toBe(true);
+    return h.proposals.at(-1)!.data.authMethod;
+  }
+
+  it("their own sign-in runs, though the shared key is listed first", async () => {
+    await shareKey(POD_KEY);
+    signIn();
+    const out = await triggerProviderAction({ ...CALL, provider: "desk" });
+    expect(out.success, JSON.stringify(out)).toBe(true);
+    expect(out.authMethod).toBe("sign_in");
+    expect(h.proxied).toEqual([
+      { providerConfigKey: "desk", connectionId: "conn-desk" },
+    ]);
+  });
+
+  it("a pod-wide key they stored themselves is still a shared one", async () => {
+    await shareKey(POD_KEY, OWNER);
+    signIn();
+    expect(await pickedWay()).toBe("sign_in");
+  });
+
+  it("their own key runs, though a shared one is listed first", async () => {
+    await shareKey(POD_KEY);
+    await connectOwnKey();
+    expect(await pickedWay()).toBe("own_key");
+  });
+
+  it("two of their own: the package's order decides", async () => {
+    await shareKey(POD_KEY);
+    await connectOwnKey();
+    signIn();
+    expect(await pickedWay()).toBe("sign_in");
+  });
+
+  it("two shared ones and none of their own: the package's order decides", async () => {
+    await shareKey(POD_KEY);
+    await shareKey(POD_KEY_2);
+    expect(await pickedWay()).toBe("pod_key");
+  });
+
+  it("a member with no connection of their own still gets the shared one", async () => {
+    await shareKey(POD_KEY_2);
+    expect(await pickedWay()).toBe("pod_key_2");
+  });
+
+  it("a pinned shared key stays pinned while their own sign-in is connected", async () => {
+    await shareKey(POD_KEY);
+    signIn();
+    expect(await pickedWay({ authMethod: "pod_key" })).toBe("pod_key");
+  });
+
+  it("their own way could not be read: refused, the shared key does not act", async () => {
+    await shareKey(POD_KEY);
+    h.brokerDown = true;
+    h.decision = "propose";
+    const out = await triggerProviderAction({ ...CALL, provider: "desk" });
+    expect(out.success).toBe(false);
+    expect(out.status).toBe(503);
+    expect(out.error).toContain("Could not list your connections");
+    expect(h.gated).toEqual([]);
+    expect(h.proposals).toEqual([]);
+  });
+
+  it("an agent acting for the person uses the person's own, under the same gate", async () => {
+    await shareKey(POD_KEY);
+    signIn();
+    expect(await pickedWay({ agentUserId: "agent-1" })).toBe("sign_in");
+    expect(h.gated).toEqual([{ capabilityId: deskId }]);
+    expect(h.proposals.at(-1)!.data.agentUserId).toBe("agent-1");
+    expect(h.proxied).toEqual([]);
+  });
+
+  it("their verified GitHub comes first when connected, the shared key when not", async () => {
+    await shareKey(HOST_POD_KEY);
+    h.codeHost = "connected";
+    expect(await pickedWay({ provider: "hosted" })).toBe("app");
+    h.codeHost = "absent";
+    expect(await pickedWay({ provider: "hosted" })).toBe("pod_key");
+  });
+
+  it("their GitHub could not be read: refused, the shared key does not act", async () => {
+    await shareKey(HOST_POD_KEY);
+    h.codeHost = "down";
+    h.decision = "propose";
+    const out = await triggerProviderAction({ ...CALL, provider: "hosted" });
+    expect(out.success).toBe(false);
+    expect(out.status).toBe(502);
+    expect(h.proposals).toEqual([]);
   });
 });
 
