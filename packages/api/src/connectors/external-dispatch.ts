@@ -338,6 +338,11 @@ import {
 import { isUuid } from "@synap-core/types/property-render";
 import { credentialKind } from "../services/capabilities/credential-kind.js";
 import {
+  reviewedKeyChangedMessage,
+  reviewedKeyOf,
+  type ReviewedKeys,
+} from "./reviewed-keys.js";
+import {
   acceptedWays,
   describeWay,
   isOwnCredential,
@@ -2366,6 +2371,11 @@ export interface TriggerProviderActionInput {
    */
   authMethod?: string | null;
   /**
+   * The keys an approved request was reviewed with (`reviewed-keys.ts`), set
+   * only by an approval's replay: the call uses that key or is refused.
+   */
+  reviewedKeys?: ReviewedKeys | null;
+  /**
    * BYPASS CONTRACT (Wave 3a/3b): set ONLY by the `capability/run` proposal
    * executor (and the auto `run` decision re-entry), and by
    * `services/webhooks/connect-inbound-source.ts`: its approval executor
@@ -4037,7 +4047,11 @@ export async function triggerProviderAction(
     const picked = await pickWayToConnect({
       anchor: ways.anchor,
       ways: ways.rows,
-      pinned: ways.pinnedByRow ?? input.authMethod ?? null,
+      pinned:
+        ways.pinnedByRow ??
+        input.authMethod ??
+        input.reviewedKeys?.[ways.anchor.id]?.way ??
+        null,
       verb,
       input,
     });
@@ -4087,6 +4101,18 @@ export async function triggerProviderAction(
             : "Credential binding could not be resolved.",
       };
     }
+  }
+
+  // ── An approved request uses the key it was reviewed with, or none ─────────
+  const reviewed = input.reviewedKeys?.[govTool.id];
+  if (reviewed?.key && reviewed.key !== credentialRef) {
+    return {
+      success: false,
+      status: 409,
+      errorCode: "bad_request",
+      errorClass: "permission",
+      error: reviewedKeyChangedMessage(govTool.name),
+    };
   }
 
   // ── Capability-execution gate (Wave 3b chokepoint) ─────────────────────────
@@ -4270,6 +4296,8 @@ export async function triggerProviderAction(
           // identity that was reviewed (the bot, or the person). Null for a
           // plain tool.
           authMethod: usedWay,
+          // The key it is reviewed with: the replay uses that one or refuses.
+          reviewedKeys: { [govTool.id]: reviewedKeyOf(credentialRef, usedWay) },
           workspaceId: proposalWorkspaceId,
           agentUserId: input.agentUserId ?? null,
           sessionId: input.sessionId ?? null,
@@ -4550,6 +4578,74 @@ async function waysToConnectOf(
   if (credentialRef) return null;
   const rows = await db.select().from(tools).where(eq(tools.methodOf, tool.id));
   return rows.length > 0 ? { anchor: tool, rows, pinnedByRow: null } : null;
+}
+
+/**
+ * The keys a verb's request is reviewed with: for each tool the verb declares,
+ * what a call by this person would use now, resolved as the call itself is. A
+ * tool that resolves to nothing now (not connected, or its connection could
+ * not be read) has no entry. A tool with one way, held by the broker or a code
+ * host, is not probed: there is no key to record.
+ */
+export async function reviewedKeysFor(
+  toolIds: readonly string[],
+  input: Pick<
+    TriggerProviderActionInput,
+    "userId" | "agentUserId" | "connectionSelector" | "verb"
+  >
+): Promise<ReviewedKeys> {
+  if (toolIds.length === 0) return {};
+  const call: TriggerProviderActionInput = {
+    ...input,
+    provider: "",
+    method: "",
+    path: "",
+  };
+  const selected =
+    !!input.connectionSelector?.connectionId ||
+    !!input.connectionSelector?.contextObjectId;
+  const out: ReviewedKeys = {};
+  const rows = await db
+    .select()
+    .from(tools)
+    .where(inArray(tools.id, [...toolIds]));
+  for (const tool of rows) {
+    const ref = tool.credentialRef ?? "";
+    const ways = await waysToConnectOf(tool, ref);
+    if (ways) {
+      const only = ways.rows.length === 1 ? ways.rows[0]! : null;
+      if (only?.credentialRef && !/^vault:\/\//i.test(only.credentialRef)) {
+        out[ways.anchor.id] = { way: wayKey(only), key: null };
+        continue;
+      }
+      const picked = await pickWayToConnect({
+        anchor: ways.anchor,
+        ways: ways.rows,
+        pinned: ways.pinnedByRow,
+        verb: input.verb ?? null,
+        input: call,
+      });
+      if (picked.ok) {
+        out[ways.anchor.id] = reviewedKeyOf(picked.ref, wayKey(picked.row));
+      }
+      continue;
+    }
+    if ((tool.authBinding ?? "static") === "static" && !selected) {
+      out[tool.id] = reviewedKeyOf(ref, null);
+      continue;
+    }
+    try {
+      const { ref: bound } = await resolveBoundCredentialRef(tool, {
+        userId: input.userId,
+        agentUserId: input.agentUserId ?? null,
+        connectionSelector: input.connectionSelector ?? null,
+      });
+      out[tool.id] = reviewedKeyOf(bound, null);
+    } catch (err) {
+      if (!(err instanceof NoBoundCredential)) throw err;
+    }
+  }
+  return out;
 }
 
 /** A skill's name by id (the verb a `verbAct` runs), or null. */
