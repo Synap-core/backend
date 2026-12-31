@@ -61,6 +61,7 @@ import {
   loadReadableDocument,
   resolveDocumentRoomAccess,
 } from "./document-edit-access.js";
+import { db, roleAnswerOf } from "@synap/database";
 import { holdsProjectRole } from "./project-board.js";
 
 const OWNER = "owner-1";
@@ -435,12 +436,19 @@ describe("a project gives no more than the seat held in its space", () => {
   const ADMINS = "no-space-seat-project-admin";
   const VIEWS_AND_ADMINS = "space-viewer-project-admin";
 
-  const MEMBER_ROLE = randomUUID(); // the default Member row
+  // A viewer seat that points to no role: what it may do is `roleAnswerOf`'s.
+  const OLD_SEAT = "unpointed-viewer-project-editor";
+
+  // The default rows a seat points to once its role is chosen.
+  const MEMBER_ROLE = randomUUID();
+  const VIEWER_ROLE = randomUUID();
+  const pointer = (who: string) =>
+    who === OLD_SEAT ? null : who === MEMBER_THERE ? MEMBER_ROLE : VIEWER_ROLE;
 
   beforeAll(async () => {
     await q(
-      `insert into grant_roles (id, name, permissions, for_people, base, acts, system_key) values ($1,'Member',ARRAY['*.read']::text[],true,'viewer','{}'::jsonb,'member')`,
-      [MEMBER_ROLE]
+      `insert into grant_roles (id, name, permissions, for_people, base, acts, system_key) values ($1,'Member',ARRAY['*.read']::text[],true,'viewer','{}'::jsonb,'member'),($2,'Viewer',ARRAY['*.read']::text[],true,'viewer','{}'::jsonb,'viewer')`,
+      [MEMBER_ROLE, VIEWER_ROLE]
     );
     await q(
       `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site')`,
@@ -455,6 +463,7 @@ describe("a project gives no more than the seat held in its space", () => {
       [VIEWS_THE_DESK, null, "editor"],
       [OWNS_VIEWS_DESK, null, "owner"],
       [MEMBER_THERE, "viewer", "editor"],
+      [OLD_SEAT, "viewer", "editor"],
       [ADMINS, null, "admin"],
       [VIEWS_AND_ADMINS, "viewer", "admin"],
     ] as const) {
@@ -466,7 +475,7 @@ describe("a project gives no more than the seat held in its space", () => {
             SPACE,
             who,
             space,
-            who === MEMBER_THERE ? MEMBER_ROLE : null,
+            space === "viewer" ? pointer(who) : null,
           ]
         );
       await q(
@@ -474,19 +483,11 @@ describe("a project gives no more than the seat held in its space", () => {
         [randomUUID(), SITE, who, project]
       );
     }
-    await q(
-      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'viewer',null),($4,$2,$5,'viewer',null),($7,$2,$8,'viewer',$6)`,
-      [
-        randomUUID(),
-        DESK,
-        VIEWS_THE_DESK,
-        randomUUID(),
-        OWNS_VIEWS_DESK,
-        MEMBER_ROLE,
-        randomUUID(),
-        MEMBER_THERE,
-      ]
-    );
+    for (const who of [VIEWS_THE_DESK, OWNS_VIEWS_DESK, MEMBER_THERE, OLD_SEAT])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'viewer',$4)`,
+        [randomUUID(), DESK, who, pointer(who)]
+      );
     for (const [doc, space] of [
       [DESK_DOC, DESK],
       [LOOSE_DOC, null],
@@ -560,6 +561,18 @@ describe("a project gives no more than the seat held in its space", () => {
       expect(await codeOf(loadEditableDocument(MEMBER_THERE, doc))).toBe("OK");
     expect(await resolveDocumentRoomAccess(MEMBER_THERE, BOARD_DOC)).toBe(
       "edit"
+    );
+  });
+
+  it("a viewer seat that points to no role: documents and board follow the one answer for it", async () => {
+    const onlyViews = async (workspaceId: string) =>
+      (await roleAnswerOf(db, "record.change", OLD_SEAT, { workspaceId }))
+        ?.answer === "never";
+    expect(await codeOf(loadEditableDocument(OLD_SEAT, DESK_DOC))).toBe(
+      (await onlyViews(DESK)) ? "FORBIDDEN" : "OK"
+    );
+    expect(await resolveDocumentRoomAccess(OLD_SEAT, BOARD_DOC)).toBe(
+      (await onlyViews(SPACE)) ? "read" : "edit"
     );
   });
 

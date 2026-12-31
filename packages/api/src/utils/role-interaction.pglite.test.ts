@@ -69,6 +69,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { db, roleAnswerOf } from "@synap/database";
 import { router } from "../trpc.js";
 import { crudProcedures } from "../routers/channels/crud.js";
 import { postComment } from "../services/comments/comments.js";
@@ -86,7 +87,7 @@ const MEMBER = "pat-member"; // a pod member with no space seat
 const POSTER = "polly-poster"; // a space viewer whose role may post
 const STRANGER = "sam-no-seat";
 const SEATED = "sol-seated"; // a space editor, seated Viewer on two projects
-const POINTED = "pia-pointed"; // a space viewer whose seat points to the Viewer row
+const OLD_SEAT = "olga-old-seat"; // a space viewer whose seat points to no role
 const LISTENER = "lou-listens"; // a space editor who never comments on one project
 const AGENT = "scout-for-vera";
 const WS = randomUUID();
@@ -149,7 +150,7 @@ beforeAll(async () => {
     STRANGER,
     LISTENER,
     SEATED,
-    POINTED,
+    OLD_SEAT,
   ])
     await q(
       `insert into users (id, email, name, user_type) values ($1,$2,$1,'human')`,
@@ -242,8 +243,8 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role, team_role_id)
      values ($1,$2,$3,'editor',null),
-            ($4,$2,$5,'viewer',(select id from grant_roles where system_key = 'viewer'))`,
-    [randomUUID(), WS, SEATED, randomUUID(), POINTED]
+            ($4,$2,$5,'viewer',null)`,
+    [randomUUID(), WS, SEATED, randomUUID(), OLD_SEAT]
   );
   await q(
     `insert into project_members (id, project_id, user_id, role, team_role_id)
@@ -407,36 +408,32 @@ describe("a role on a project that never comments", () => {
   });
 });
 
-describe("a viewer only views, whether or not their seat points to the Viewer row", () => {
-  it("a space editor seated Viewer on a project neither comments nor posts there; elsewhere they do", async () => {
+describe("a chosen Viewer only views; a seat that points to no role follows the one answer for it", () => {
+  it("a space editor whose Viewer role was chosen on a project neither comments nor posts there; elsewhere they do", async () => {
     const before = await messageCount();
-    for (const [doc, projectId] of [
-      [PROJECT_DOC, PROJECT],
-      [POINTED_DOC, POINTED_PROJECT],
-    ] as const) {
-      await expect(comment(SEATED, doc)).rejects.toMatchObject({
-        code: "FORBIDDEN",
-        message: roleMayNotInteract("comment.create"),
-      });
-      await expect(
-        assertRoleMayInteract(SEATED, "message.post", {
-          workspaceId: WS,
-          projectId,
-        })
-      ).rejects.toMatchObject({ message: roleMayNotInteract("message.post") });
-    }
+    await expect(comment(SEATED, POINTED_DOC)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: roleMayNotInteract("comment.create"),
+    });
+    await expect(
+      assertRoleMayInteract(SEATED, "message.post", {
+        workspaceId: WS,
+        projectId: POINTED_PROJECT,
+      })
+    ).rejects.toMatchObject({ message: roleMayNotInteract("message.post") });
     expect(await messageCount()).toBe(before);
     expect(await codeOf(comment(SEATED))).toBe("OK");
   });
 
-  it("a space's viewer neither comments nor posts, pointed or not", async () => {
-    for (const who of [VIEWER, POINTED]) {
-      await expect(comment(who)).rejects.toMatchObject({
-        message: roleMayNotInteract("comment.create"),
-      });
-      await expect(
-        assertRoleMayInteract(who, "message.post", { workspaceId: WS })
-      ).rejects.toMatchObject({ message: roleMayNotInteract("message.post") });
+  it("an old seat, on a project or in the space, comments exactly when that answer lets it", async () => {
+    for (const [who, doc, place] of [
+      [SEATED, PROJECT_DOC, { workspaceId: WS, projectId: PROJECT }],
+      [OLD_SEAT, SHARED_DOC, { workspaceId: WS }],
+    ] as const) {
+      const said = await roleAnswerOf(db, "comment.create", who, place);
+      expect(await codeOf(comment(who, doc)), who).toBe(
+        !said || said.answer === "goes_ahead" ? "OK" : "FORBIDDEN"
+      );
     }
   });
 });

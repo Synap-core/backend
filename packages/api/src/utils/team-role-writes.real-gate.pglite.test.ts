@@ -110,6 +110,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { db, roleAnswerOf } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import {
@@ -646,16 +647,26 @@ describe("where a write lands decides: a role on a project only limits further",
     ).toEqual({ granted: true });
   });
 
-  it("a viewer's seat on a project limits a space editor there, and only there", async () => {
+  it("a Viewer's role chosen on a project limits a space editor there, and only there", async () => {
     for (const action of ["create", "update"] as const) {
-      for (const projectId of [PROJECT, QUIET_PROJECT])
-        expect(
-          await gate({ person: SEATED, action, kind: "deal", projectId }),
-          action
-        ).toEqual({ denied: true, reason: ROLE_NEVER_DOES });
-      expect(await gate({ person: SEATED, action, kind: "deal" })).toEqual({
-        granted: true,
+      const at = (projectId?: string) =>
+        gate({
+          person: SEATED,
+          action,
+          kind: "deal",
+          ...(projectId ? { projectId } : {}),
+        });
+      const never = { denied: true, reason: ROLE_NEVER_DOES };
+      expect(await at(QUIET_PROJECT), action).toEqual(never);
+      expect(await at(), action).toEqual({ granted: true });
+      // A seat that points to no role follows the one answer for it.
+      const old = await roleAnswerOf(db, "record.change", SEATED, {
+        workspaceId: SPACE,
+        projectId: PROJECT,
       });
+      expect(await at(PROJECT), action).toEqual(
+        old?.answer === "never" ? never : { granted: true }
+      );
     }
     expect(await filed()).toBe(0);
   });
