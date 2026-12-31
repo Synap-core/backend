@@ -223,13 +223,17 @@ describe("a failed probe", () => {
 
   it("throws for a write", async () => {
     h.fail = true;
-    await expect(
-      teamRoleWriteDenial(EDITOR, {
-        subjectType: "entity",
-        action: "update",
-        data: { id: RECORD },
-      })
-    ).rejects.toThrow();
+    try {
+      await expect(
+        teamRoleWriteDenial(EDITOR, {
+          subjectType: "entity",
+          action: "update",
+          data: { id: RECORD },
+        })
+      ).rejects.toThrow();
+    } finally {
+      h.fail = false;
+    }
   });
 });
 

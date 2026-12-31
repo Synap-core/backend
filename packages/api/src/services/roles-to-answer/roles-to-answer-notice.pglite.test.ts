@@ -229,8 +229,8 @@ describe("the message to an owner", () => {
     const invite = randomUUID();
     await q(
       `insert into invites (id, type, email, role, token, invited_by, expires_at)
-       values ($1,'pod','new@x.test','viewer',$1::text,$2, now() + interval '1 day')`,
-      [invite, OWNER]
+       values ($1,'pod','new@x.test','viewer',$3,$2, now() + interval '1 day')`,
+      [invite, OWNER, invite]
     );
     const was = UNCHOSEN_VIEWERS.until;
     try {

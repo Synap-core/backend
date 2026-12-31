@@ -52,6 +52,10 @@ vi.mock("@synap/database", async (importOriginal) => {
       schema: {
         automations: actual.automations as never,
         automationRuns: actual.automationRuns as never,
+        // The person's role is read before a run: the pod-admin space is looked up.
+        workspaces: actual.workspaces as never,
+        workspaceMembers: actual.workspaceMembers as never,
+        podMembers: actual.podMembers as never,
       },
     }),
     openRunSession: async () => ({ sessionId: randomUUID(), reused: false }),

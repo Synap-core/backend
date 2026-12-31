@@ -881,15 +881,23 @@ async function editedDefaults(
  *    seat of its role), or a seat of theirs points to a role a person made. A
  *    pointer to an unedited default row narrows nothing, so it is not one.
  *  - hides: some role hides a field. Not asked while the switch is off.
+ *  - onProject: they hold a seat on some project, whose role may answer for
+ *    changing things there. Asked with the rest, so a person with none costs
+ *    nothing more.
  * Both false is the common case and ends there. An id with no row is answered
  * "both": the long way then decides. A failed read THROWS.
  */
 export interface PersonRoleProbe {
   readonly narrows: boolean;
   readonly hides: boolean;
+  readonly onProject: boolean;
 }
 
-const ASK_THE_SEATS: PersonRoleProbe = { narrows: true, hides: true };
+const ASK_THE_SEATS: PersonRoleProbe = {
+  narrows: true,
+  hides: true,
+  onProject: true,
+};
 
 export async function personRoleProbes(
   database: Database,
@@ -908,13 +916,15 @@ export async function personRoleProbes(
   const hides = HIDDEN_FIELDS.enabled
     ? sql`${sql`exists (select 1 from ${grantRoles} where ${grantRoles.forPeople} and coalesce(cardinality(${grantRoles.cannotSee}), 0) > 0)`}`
     : sql`${sql`false`}`;
+  const onProject = sql`${sql`exists (select 1 from ${projectMembers} where ${projectMembers.userId} in ${holders})`}`;
   const rows: Array<{
     id: string;
     pointed: boolean;
     edited: boolean;
     hides: boolean;
+    onProject: boolean;
   }> = await database
-    .select({ id: users.id, pointed, edited, hides })
+    .select({ id: users.id, pointed, edited, hides, onProject })
     .from(users)
     .where(inArray(users.id, ids));
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -922,7 +932,13 @@ export async function personRoleProbes(
     const r = byId.get(id);
     out.set(
       id,
-      r ? { narrows: r.pointed || r.edited, hides: r.hides } : ASK_THE_SEATS
+      r
+        ? {
+            narrows: r.pointed || r.edited,
+            hides: r.hides,
+            onProject: r.onProject,
+          }
+        : ASK_THE_SEATS
     );
   }
   return out;

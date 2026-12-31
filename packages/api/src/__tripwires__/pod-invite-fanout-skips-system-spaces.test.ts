@@ -114,12 +114,23 @@ describe("tripwire: a pod invite never fans out over every space", () => {
       .map((f) => f.rel)
       .sort();
     expect(callers).toEqual([
-      // The invite-bound Synap Cloud sign-up (Kratos registration gate,
-      // join plan phase 4): it accepts through the same door.
-      "apps/api/src/webhooks/kratos.ts",
-      "packages/api/src/routers/hub-protocol/rest/setup.ts",
       "packages/api/src/routers/workspaces/accept-invite-for.ts",
       "packages/api/src/routers/workspaces/invites.ts",
+      // The sign-up that spends an invite (the Kratos registration gate and
+      // the console's "Create account and join") accepts through the same
+      // door, in one transaction with the account.
+      "packages/api/src/services/accept-invite-at-sign-up.ts",
     ]);
+    // Both sign-up paths reach it through that one service.
+    const throughSignUp = files
+      .filter((f) => /\bacceptInviteAtSignUp\b/.test(f.code))
+      .map((f) => f.rel)
+      .sort();
+    expect(throughSignUp).toEqual(
+      expect.arrayContaining([
+        "apps/api/src/webhooks/kratos.ts",
+        "packages/api/src/routers/hub-protocol/rest/setup.ts",
+      ])
+    );
   });
 });

@@ -26,7 +26,6 @@ import {
 import { randomUUID } from "crypto";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
-import { TRPCError } from "@trpc/server";
 import { PENDING_APPROVAL_BATCH_MAX } from "@synap-core/types/external-connect";
 import {
   AGENT_WRITE_MODES,
@@ -2477,8 +2476,13 @@ export function registerSetupRoutes(app: HubHono): void {
     try {
       await assertInviteStillGives(invite);
     } catch (err) {
-      if (!(err instanceof TRPCError)) throw err;
-      return c.json({ error: err.message, code: INVITE_ROLE_NOT_GIVEN }, 409);
+      // Duck-typed, as every REST route reads a router's refusal.
+      const refusal = err as { name?: string; message?: string };
+      if (refusal?.name !== "TRPCError") throw err;
+      return c.json(
+        { error: refusal.message, code: INVITE_ROLE_NOT_GIVEN },
+        409
+      );
     }
 
     // Create Kratos identity. On 409, tell the user to sign in — do NOT reuse

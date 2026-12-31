@@ -376,11 +376,13 @@ describe("seedAdminUser — initialPodAdmin (A4: a lab's confirming admin)", () 
 
     await seedAdminUser(adminInput);
 
-    expect(mocks.insertedValues).toContainEqual({
-      workspaceId: "pod-admin-ws",
-      userId: "pod-admin-2",
-      role: "admin",
-    });
+    expect(mocks.insertedValues).toContainEqual(
+      expect.objectContaining({
+        workspaceId: "pod-admin-ws",
+        userId: "pod-admin-2",
+        role: "admin",
+      })
+    );
     expect(mocks.insertedValues).toContainEqual(
       expect.objectContaining({
         issuerId: "issuer-a",
@@ -431,11 +433,13 @@ describe("seedAdminUser — a fresh pod gets ONE plain general space (founder, 1
       generalSpaceCreated: true,
       podAdminSpaceCreated: expect.any(String),
     });
-    expect(mocks.insertedValues).toContainEqual({
-      workspaceId: general.id,
-      userId: "pod-user-new",
-      role: "owner",
-    });
+    expect(mocks.insertedValues).toContainEqual(
+      expect.objectContaining({
+        workspaceId: general.id,
+        userId: "pod-user-new",
+        role: "owner",
+      })
+    );
     expect(mocks.insertedValues).not.toContainEqual(
       expect.objectContaining({ agentTemplate: "twin" })
     );

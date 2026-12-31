@@ -311,7 +311,8 @@ const READING_STEPS: Record<string, Array<[file: string, fn: string]>> = {
     ["steps/query.ts", "executeQueryStep"],
     ["steps/query.ts", "countNotListed"],
   ],
-  entity_read: [["steps/entity-lookup.ts", "executeEntityReadStep"]],
+  // The record's read is the run's one rule, which ANDs the owner's clause.
+  entity_read: [["entity-query-scope.ts", "runReadWhere"]],
   related_entities: [["steps/entity-lookup.ts", "executeRelatedEntitiesStep"]],
   messages_query: [
     ["steps/messages-query.ts", "gatherLinkedDocuments"],
@@ -370,6 +371,16 @@ describe("every automation step that reads records reads under its owner's roles
       (t) => !(t in READING_STEPS) && !(t in NO_RECORD_READ)
     );
     expectNoneFound(unclassified, "step types to classify");
+  });
+
+  it("entity_read reads the record through that one rule", () => {
+    const lookup = readFileSync(
+      join(workers, "steps", "entity-lookup.ts"),
+      "utf8"
+    );
+    expect(functionBody(lookup, "executeEntityReadStep")).toContain(
+      "runReadWhere("
+    );
   });
 
   it("each reading function ANDs the owner's grant clause", () => {

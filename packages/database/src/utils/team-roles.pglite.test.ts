@@ -93,6 +93,7 @@ beforeAll(async () => {
     schema.projectMembers,
     schema.podMembers,
     schema.workspaces,
+    schema.projects,
   ])
     await pg.exec(pgliteTableDdl(table));
   await pg.exec(read("0307_grant_roles.sql"));
@@ -270,10 +271,13 @@ describe("teamRoleOf: the nearest seat wins", () => {
     });
     expect(inProject).toMatchObject({ seat: "project", role: { id: crew.id } });
     const inSpace = await teamRoleOf(db, ANA, { workspaceId: SPACE });
+    // A viewer seat with no role written (from before roles), held by somebody
+    // who is a Member of the pod, answers as Member: the one line
+    // `UNCHOSEN_VIEWERS`, at read time, no row changed.
     expect(inSpace).toMatchObject({
       seat: "space",
       seatRole: "viewer",
-      role: { systemKey: "viewer", base: "viewer" },
+      role: { systemKey: "member", base: "viewer" },
     });
     const elsewhere = await teamRoleOf(db, ANA, { workspaceId: OTHER });
     expect(elsewhere).toMatchObject({
@@ -341,14 +345,16 @@ describe("what a role answers reaches only who holds it", () => {
     ).toBe("goes_ahead");
   });
 
-  it("the pod's service principal (no account, no seat) is limited by no row an owner edited; a person on the row is", async () => {
-    await seat("workspace_members", SPACE, BEN, "editor");
+  it("the pod's service principal (no account, no seat) is limited by no role or edited row; a person on a role is", async () => {
+    // The person who holds a role that names fewer kinds reads fewer.
+    const crew = await repo.create(ADMIN, crewInput);
+    await seat("workspace_members", SPACE, BEN, "editor", crew.id);
     const [editor] = await db
       .select()
       .from(schema.grantRoles)
       .where(eq(schema.grantRoles.systemKey, "editor"));
     await repo.setActs(editor.id, { "record.delete": "never" });
-    // Control: the person on the edited row holds a narrowed grant.
+    // Control: the person on that role holds a narrowed grant.
     expect(await personGrantOf(db, BEN)).not.toBeNull();
     // The service principal's `system` id has no seat anywhere: no grant, no mask.
     expect(await personGrantOf(db, "system")).toBeNull();

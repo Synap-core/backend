@@ -108,7 +108,7 @@ describe("the shared floors ask the team role", () => {
       /teamRoleWriteDenial\(userId,\s*\{\s*subjectType: "document"/
     );
     expect(read("routers/views.ts")).toMatch(
-      /assertTeamRoleMayWrite\(callerUserId,\s*\{\s*subjectType: "view"/
+      /assertTeamRoleMayWrite\(\s*callerUserId,\s*\{\s*subjectType: "view"/
     );
   });
 

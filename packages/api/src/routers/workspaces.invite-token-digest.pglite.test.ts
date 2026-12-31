@@ -81,6 +81,7 @@ import {
   users,
   invites,
   grantRoles,
+  podMembers,
   inviteAcceptances,
   syncGeneration,
 } from "@synap/database/schema";
@@ -145,6 +146,8 @@ beforeAll(async () => {
     invites,
     // An invite reads the team role it gives (0608).
     grantRoles,
+    // …and the pod seat of the person who gives it.
+    podMembers,
     inviteAcceptances,
     syncGeneration,
   ])

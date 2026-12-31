@@ -213,19 +213,15 @@ describe("a pod app acting for a person reads no more than the person's role", (
     expect(await listIds(FW, false)).toContain(DEAL1);
   });
 
-  it("the space's digest counts and names what the role reads: no deal for the Field worker, the deal for the control", async () => {
-    const digest = async (u: string) => {
-      const res = await get(u, `/workspaces/${W}/digest`);
+  it("the space's digest is not a door a scoped app opens: nothing of the deal comes back, for the Field worker or the control (the counts that follow a role are asked in counts-follow-the-role.pglite.test)", async () => {
+    // The fence lets a scoped key through only the doors a grant bounds; the
+    // digest is not classified as one, so the app is refused whoever it acts for.
+    for (const person of [FW, ED]) {
+      const res = await get(person, `/workspaces/${W}/digest`);
       const body = await res.text();
-      expect(res.status, body).toBe(200);
-      return { body, json: JSON.parse(body) };
-    };
-    const fw = await digest(FW);
-    expect(fw.json.counts.engagement).toBe(1);
-    expect(fw.json.counts.deal).toBeUndefined();
-    expect(fw.body).not.toContain(SECRET);
-    const ed = await digest(ED);
-    expect(ed.json.counts.deal).toBe(1);
-    expect(ed.body).toContain(SECRET);
+      expect(res.status, body).toBe(403);
+      expect(body).toContain("does not support scoped keys");
+      expect(body).not.toContain(SECRET);
+    }
   });
 });

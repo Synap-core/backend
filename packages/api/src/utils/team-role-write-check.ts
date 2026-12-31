@@ -241,7 +241,12 @@ export async function teamRoleWriteDenial(
     ),
   });
   if (refused) return roleRefusal(refused.role, refused.key);
-  const onProject = await projectChangeAnswer(personId, judged, requestsAsked);
+  const onProject = await projectChangeAnswer(
+    personId,
+    judged,
+    requestsAsked,
+    probe
+  );
   if (onProject === "never") return ROLE_NEVER_DOES;
   if (onProject === "asks_first" && told) told.asksFirst = true;
   return (await readsWhatItChanges(personId, judged, probe))
@@ -260,12 +265,15 @@ export async function teamRoleWriteDenial(
 async function projectChangeAnswer(
   personId: string,
   write: GrantWriteInput,
-  asked: readonly GrantRequest[] | null
+  asked: readonly GrantRequest[] | null,
+  probe: PersonRoleProbe
 ): Promise<"never" | "asks_first" | null> {
   if (
     ACT_OF_PERMISSION[requiredPermissionFor(write.action)] !== "record.change"
   )
     return null;
+  // No seat on any project: no role there to ask, and nothing more is read.
+  if (!probe.onProject) return null;
   const seated = new Set(
     (
       await db

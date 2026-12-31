@@ -112,6 +112,8 @@ beforeAll(async () => {
     schema.federatedIdentityLinks,
     // The pod-reader gate of the hand-over's pod-visible read.
     schema.projectMembers,
+    // A new seat points to its role: the rows it points to are a table too.
+    schema.grantRoles,
   ])
     await client.exec(pgliteTableDdl(t as unknown as PgTable));
   await client.exec(`

@@ -84,6 +84,12 @@ beforeAll(async () => {
      values ($1,'pod','Field worker','',$2::text[],true,'editor','{}'::jsonb,'person',false)`,
     [ROLE, ["entity.engagement.read", "entity.engagement.update"]]
   );
+  // The Field worker holds the role at the pod too: that is what answers for a
+  // record kept in no space.
+  await q(`update pod_members set team_role_id = $1 where user_id = $2`, [
+    ROLE,
+    FW,
+  ]);
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values
        ($1,$4,$5,'owner',null), ($2,$4,$6,'editor',$8), ($3,$4,$7,'editor',null)`,

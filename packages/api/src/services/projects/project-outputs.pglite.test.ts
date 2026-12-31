@@ -36,7 +36,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const pg = drizzle(client, {
-    schema: { focusSessions: actual.focusSessions as never },
+    schema: {
+      focusSessions: actual.focusSessions as never,
+      workspaces: actual.workspaces as never,
+      workspaceMembers: actual.workspaceMembers as never,
+      podMembers: actual.podMembers as never,
+    },
   });
   return {
     ...actual,
