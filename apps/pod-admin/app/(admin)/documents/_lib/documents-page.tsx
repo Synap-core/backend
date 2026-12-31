@@ -38,6 +38,9 @@
  * ("Load more" failed: the rows stay, with Retry), no match (Clear
  * filters), empty (an invitation to write the first one; no look is drawn
  * by default).
+ *
+ * The Pages list is also a section of Interfaces (`PagesSection`): the same
+ * list, capped, as rows, with its heading and a door to `/pages`.
  */
 
 import { addToast, Button } from "@heroui/react";
@@ -53,6 +56,7 @@ import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { formatRelative, readableError } from "../../../../lib/format";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../lib/open-in";
+import { navHref } from "../../../../lib/console-nav";
 import { trpc } from "../../../../lib/trpc";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
 import {
@@ -66,6 +70,7 @@ import {
   useDebouncedQuery,
 } from "../../components/list-search-box";
 import { PageShell } from "../../components/page-header";
+import { SectionHead } from "../../components/section-head";
 import { en as hubEn, fr as hubFr } from "../../components/section-hub-copy";
 import { GALLERY_GRID, GalleryCard } from "../../components/gallery-card";
 import { DisplayLayoutSwitch } from "../../display/_lib/display-toolbar";
@@ -133,6 +138,25 @@ export function DocumentsPage({
 }: {
   preset?: DocumentsPreset;
 }) {
+  return <DocumentsCollection preset={preset} />;
+}
+
+/** How many pages the Interfaces section draws before "Show all pages". */
+export const PAGES_SECTION_CAP = 8;
+
+export function PagesSection() {
+  return <DocumentsCollection preset="pages" cap={PAGES_SECTION_CAP} />;
+}
+
+function DocumentsCollection({
+  preset,
+  cap,
+}: {
+  preset: DocumentsPreset;
+  /** Set = a section of another page: the first `cap` rows, no page frame. */
+  cap?: number;
+}) {
+  const section = cap !== undefined;
   const isPages = preset === "pages";
   const t = useT(CATALOGS);
   const hub = useT(HUB);
@@ -141,7 +165,8 @@ export function DocumentsPage({
   const params = useSearchParams();
   const replaceParams = useReplaceParams();
   const searchBox = useDebouncedQuery();
-  const { layout } = useDisplayLayout();
+  const chosenLayout = useDisplayLayout().layout;
+  const layout = section ? "list" : chosenLayout;
   const filters: DocumentsFilters = {
     search: searchBox.query,
     ...documentsFiltersFrom(params),
@@ -194,7 +219,8 @@ export function DocumentsPage({
 
   const pages = list.data?.pages ?? [];
   // Each row once, even if two pages ever answered the same one.
-  const rows = distinctById(pages.flatMap((p) => p.documents) as DocumentRow[]);
+  const read = distinctById(pages.flatMap((p) => p.documents) as DocumentRow[]);
+  const rows = section ? read.slice(0, cap) : read;
   const total = pages[0]?.pagination.total ?? null;
   const state = documentsListState({
     isError: list.isError,
@@ -261,13 +287,8 @@ export function DocumentsPage({
     </Button>
   );
 
-  return (
-    <PageShell width="wide">
-      <PageHeader
-        title={title}
-        description={isPages ? t("pages.description") : hub("page.documents")}
-      />
-
+  const body = (
+    <>
       <ListToolbar
         className="mb-4"
         wrap
@@ -327,7 +348,7 @@ export function DocumentsPage({
             )}
           </>
         }
-        tabs={<DisplayLayoutSwitch />}
+        tabs={section ? undefined : <DisplayLayoutSwitch />}
         primary={
           canCreate && (
             <Button
@@ -379,12 +400,16 @@ export function DocumentsPage({
             </div>
           ) : undefined
         }
-        pagination={{
-          kind: "more",
-          hasNext: !!list.hasNextPage && state !== "moreFailed",
-          isFetchingNext: list.isFetchingNextPage,
-          onLoadMore: () => void list.fetchNextPage(),
-        }}
+        pagination={
+          section
+            ? undefined
+            : {
+                kind: "more",
+                hasNext: !!list.hasNextPage && state !== "moreFailed",
+                isFetchingNext: list.isFetchingNextPage,
+                onLoadMore: () => void list.fetchNextPage(),
+              }
+        }
       >
         {layout === "gallery" ? (
           <ul className={GALLERY_GRID} aria-label={title}>
@@ -514,6 +539,37 @@ export function DocumentsPage({
           </>
         )}
       </ListCard>
+    </>
+  );
+
+  if (section) {
+    return (
+      <section className="flex flex-col gap-3">
+        <SectionHead
+          title={title}
+          fact={total}
+          door={
+            total
+              ? {
+                  href: filters.space
+                    ? `${navHref("pages")}?${SPACE_PARAM}=${filters.space}`
+                    : navHref("pages"),
+                  label: t("pages.showAll"),
+                }
+              : undefined
+          }
+        />
+        <div>{body}</div>
+      </section>
+    );
+  }
+  return (
+    <PageShell width="wide">
+      <PageHeader
+        title={title}
+        description={isPages ? t("pages.description") : hub("page.documents")}
+      />
+      {body}
     </PageShell>
   );
 }

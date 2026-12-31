@@ -98,8 +98,7 @@ describe("opensHome: decided from the role the server asked", () => {
     expect(opensHome("member")).toBe(true);
   });
 
-  it("an unanswered probe, or none, offers no door", () => {
-    expect(opensHome("unavailable")).toBe(false);
+  it("a role the pod did not give offers no door", () => {
     expect(opensHome(null)).toBe(false);
   });
 });

@@ -225,7 +225,7 @@ describe("installSteps — derived from the package, one at a time", () => {
 
   it("says a declared Where as one line of Add's review list, with Change", () => {
     expect(whereLine(t, "optional", null)).toEqual({
-      text: "Applies to: The whole pod",
+      text: "Applies to: Everywhere",
       canChange: true,
     });
     expect(whereLine(t, "optional", "Sales")).toEqual({
@@ -517,13 +517,12 @@ describe("installTruthOf — Ready never says it works unless it can", () => {
     expect(truth(MISSING, "not_offered")).toEqual({
       status: "unavailable",
       tone: "down",
-      headline:
-        "Installed · GitHub isn't set up on this pod's connection service yet",
-      why: "Ask a pod admin to add it.",
+      headline: "Installed · GitHub isn't set up on the connection service yet",
+      why: "Ask an admin to add it.",
       primary: "open",
     });
     expect(truth(MISSING, "not_offered", { viewerIsPodAdmin: true }).why).toBe(
-      "Add the GitHub integration to this pod's connection service (Nango), then come back."
+      "Add the GitHub integration to the connection service (Nango), then come back."
     );
     // No connection service at all is another fact, said its own way.
     expect(truth(MISSING, "no_broker").why).toBeNull();
@@ -655,7 +654,7 @@ describe("connect first, install last (S2), inline in Add", () => {
     expect(wayName(t, TOKEN_WAY, "GitHub")).toBe("A key");
     expect(wayLines(t, APP_WAY, "GitHub")).toEqual([
       "Acts as GitHub's app, not as you.",
-      "Also tells your pod when something happens there.",
+      "Also tells Synap when something happens there.",
     ]);
     expect(wayLines(t, TOKEN_WAY, "GitHub")).toEqual([
       "Acts as you on GitHub.",

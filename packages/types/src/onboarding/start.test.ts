@@ -17,6 +17,7 @@ const base: StartFacts = {
   waysIn: 0,
   toolsInstalled: 0,
   projectsCount: 0,
+  spacesCount: 0,
   agentsConnected: 0,
   journeyStatus: null,
 };
@@ -67,6 +68,12 @@ describe("deriveStartSteps (§2.2 table)", () => {
       "start:projects"
     );
     expect(done(f({ projectsCount: 0 }))).not.toContain("start:projects");
+  });
+
+  it("4b. projects: a space alone marks it (a ready-made one may bring no project); a failed count never does", () => {
+    expect(done(f({ spacesCount: 1 }))).toEqual(["start:projects"]);
+    expect(done(f({ spacesCount: 0 }))).toEqual([]);
+    expect(done(f({ spacesCount: null }))).toEqual([]);
   });
 
   it("5. a failed read (null) NEVER marks tools or projects done; an empty one (0) is another fact", () => {
