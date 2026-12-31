@@ -1,0 +1,55 @@
+/**
+ * A typed domain on the REAL search engine: the record that is that site is
+ * found. Kept as a url only, the engine holds one glued word
+ * ("httpsmysitecom"), which "mysite.com" never prefixes; the indexer's host
+ * alias is what finds it.
+ */
+import { afterAll, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import {
+  entityIndexer,
+  getTypesenseAdminClient,
+  searchService,
+} from "@synap/search";
+
+process.env.TYPESENSE_API_KEY ??= "ci-typesense";
+process.env.TYPESENSE_ADMIN_API_KEY ??= "ci-typesense";
+
+const userId = randomUUID();
+const id = randomUUID();
+
+const documents = () =>
+  getTypesenseAdminClient().collections("entities").documents();
+
+afterAll(async () => {
+  await documents().delete({ filter_by: `userId:=${userId}` });
+});
+
+describe("a typed domain", () => {
+  it("finds the record titled otherwise whose address it is", async () => {
+    const at = new Date();
+    const doc = await entityIndexer.toSearchDocument({
+      id,
+      title: "My Site",
+      content: null,
+      preview: null,
+      userId,
+      workspaceId: null,
+      createdAt: at,
+      updatedAt: at,
+      properties: { url: "https://mysite.com" },
+    } as never);
+    await documents().upsert(doc);
+
+    const found = await searchService.search({
+      query: "mysite.com",
+      userId,
+      collections: ["entities"],
+      limit: 5,
+    });
+    expect(found.failedCollections ?? []).toEqual([]);
+    expect(found.results.map((r) => (r.document as { id: string }).id)).toEqual(
+      [id]
+    );
+  });
+});
