@@ -161,8 +161,9 @@ export function handoffFor(input: {
 
 /**
  * Leaving without a decision (this person may not decide the request): the
- * app is told `closed`, which it reads as "nobody decided here", through the
- * same registered origins and return as a decision.
+ * opener is told `closed`, which it reads as "nobody decided here", on the same
+ * registered origins as a decision. Never a redirect: the app's sign-in callback
+ * takes a decision only, and would read `closed` as a failed sign-in.
  */
 export function leaveHandoff(input: {
   id: string;
@@ -170,7 +171,7 @@ export function leaveHandoff(input: {
   returnTo: string | null;
   state?: string | null;
 }): SheetHandoff {
-  return handBack({ ...input, status: "closed" });
+  return { ...handBack({ ...input, status: "closed" }), redirect: null };
 }
 
 /** One status, to a trusted app's registered addresses only. */
