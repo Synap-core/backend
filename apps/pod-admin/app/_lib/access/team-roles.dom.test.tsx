@@ -305,6 +305,14 @@ describe("New role for people", () => {
     });
   });
 
+  it("a role for people reads with the areas it sets no limit on; a key role with what it lists", () => {
+    answerRoles();
+    mount(<RolesPage />);
+    const text = document.body.textContent ?? "";
+    expect(text).toMatch(/Field workerSees [^·]*Content/);
+    expect(text).not.toMatch(/Sales helperSees [^·]*Content/);
+  });
+
   it("creates a key role when it is for agents and keys", async () => {
     answerRoles();
     mount(<RolesPage />);

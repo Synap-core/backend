@@ -442,6 +442,23 @@ export function effectivePermissionsOn(
   return [...new Set([`${resource}.read`, ...writes])];
 }
 
+/**
+ * What a role reads as wherever it is described: what it lists, and for each
+ * resource it does not name what it effectively permits there, so a role that
+ * sets no limit on documents never reads as one that sees none.
+ */
+export function describedPermissions(role: PermittingTeamRole): string[] {
+  if (role.permissions.includes("*")) return ["*"];
+  return [
+    ...new Set([
+      ...role.permissions,
+      ...GRANT_SUBJECT_CATALOG.filter(
+        (s) => !namesSubject(role.permissions, s.subject)
+      ).flatMap((s) => effectivePermissionsOn(role, s.subject)),
+    ]),
+  ];
+}
+
 /** What `role` effectively permits that `within` does not. Empty: no wider. */
 export function permitsBeyond(
   role: PermittingTeamRole,
