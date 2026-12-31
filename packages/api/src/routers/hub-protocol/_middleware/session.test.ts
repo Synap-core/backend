@@ -17,6 +17,8 @@ const rows: { id: string; userId: string }[] = [
 /** Captured `eq(column, value)` pairs so the WHERE can be evaluated in-memory. */
 const eqCalls: { col: string; val: unknown }[] = [];
 let shouldThrow = false;
+/** Fail only the "does any session have this id" read, not the ownership read. */
+let existenceThrows = false;
 
 vi.mock("@synap/database", async (importOriginal) => {
   // The real request write context underneath (`runWithNamedSession`,
@@ -36,9 +38,16 @@ vi.mock("@synap/database", async (importOriginal) => {
         from: () => ({
           // The room read joins the session's channel; no row here has one.
           innerJoin: () => ({ where: () => ({ limit: async () => [] }) }),
-          where: () => ({
+          // `and(id, userId)` is the ownership read; a bare `eq(id)` asks
+          // whether any session has the id.
+          where: (cond: unknown) => ({
             limit: async () => {
               if (shouldThrow) throw new Error("db down");
+              if (!Array.isArray(cond)) {
+                if (existenceThrows) throw new Error("db down");
+                const { v } = cond as { v: unknown };
+                return rows.filter((r) => r.id === v);
+              }
               const id = eqCalls.find((e) => e.col === "id")?.val;
               const userId = eqCalls.find((e) => e.col === "userId")?.val;
               return rows.filter((r) => r.id === id && r.userId === userId);
@@ -63,6 +72,7 @@ const OTHERS = "22222222-2222-4222-8222-222222222222";
 beforeEach(() => {
   eqCalls.length = 0;
   shouldThrow = false;
+  existenceThrows = false;
 });
 
 describe("hub X-Session-Id validation", () => {
@@ -222,13 +232,51 @@ describe("hub X-Session-Id reaches the governance gate", () => {
     }
   });
 
-  it("🔒 a header naming a session that does not exist is refused", async () => {
-    const { routeRan, answer } = await namedSessionSeenByRoute(
-      OTHERS,
-      "user-A"
-    );
+  // An id that names NO session on this pod binds no rule: leaving the header
+  // out does the same, so the request goes on with no session. (A client may
+  // hold an id from another pod, or from a session since deleted.)
+  it("a header naming no session on this pod goes on with no session, on every kind of call", async () => {
+    for (const request of [
+      { method: "POST", path: "/api/hub/entities" },
+      { method: "PATCH", path: "/api/hub/entities/abc" },
+      { method: "POST", path: "/api/hub/focus-sessions" },
+      { method: "GET", path: "/api/hub/entities" },
+    ]) {
+      eqCalls.length = 0;
+      const { routeRan, seen, set, answer } = await namedSessionSeenByRoute(
+        OTHERS,
+        "user-A",
+        request
+      );
+      expect(routeRan, request.path).toBe(true);
+      expect(answer, request.path).toBeUndefined();
+      expect(seen, request.path).toBeUndefined();
+      expect(set, request.path).not.toHaveBeenCalled();
+    }
+  });
+
+  it("🔒 control: a session that EXISTS and is not the caller's is still refused, on a write", async () => {
+    const { routeRan, answer } = await namedSessionSeenByRoute(OWNED, "user-B");
     expect(routeRan).toBe(false);
-    expect(answer).toMatchObject({ status: 403 });
+    expect(answer).toMatchObject({
+      status: 403,
+      body: { code: "SESSION_NOT_YOURS" },
+    });
+  });
+
+  it("🔒 an unreadable existence check refuses the write (never 'none'), and lets a read go on", async () => {
+    existenceThrows = true;
+    const write = await namedSessionSeenByRoute(OTHERS, "user-A");
+    expect(write.routeRan).toBe(false);
+    expect(write.answer).toMatchObject({
+      status: 503,
+      body: { code: "SESSION_UNREAD" },
+    });
+    const read = await namedSessionSeenByRoute(OTHERS, "user-A", {
+      method: "GET",
+      path: "/api/hub/entities",
+    });
+    expect(read.routeRan).toBe(true);
   });
 
   it("a header that is not a session id is refused without touching the DB", async () => {

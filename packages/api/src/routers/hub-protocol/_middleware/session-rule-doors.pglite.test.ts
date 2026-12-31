@@ -474,6 +474,54 @@ describe("a header the pod cannot honour is refused before any door runs", () =>
   }, 60_000);
 });
 
+// An id that names no session on this pod binds no rule: the request goes on
+// as if the header were absent (an id from another pod, or from a session
+// deleted since). The session's rule is not skipped: there is none to skip.
+describe("a header naming no session on this pod", () => {
+  it("an id no session has: the write goes through, as with no header", async () => {
+    const answer = await WRITES["a record update"].send(
+      randomUUID(),
+      "unknown-id"
+    );
+    expect(answer.body.status).not.toBe("proposed");
+    expect(await WRITES["a record update"].applied("unknown-id")).toBe(true);
+  }, 60_000);
+
+  it("the caller's own session, deleted since: the write goes through", async () => {
+    const GONE = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, title, status, metadata) values ($1, $2, 'Gone', 'active', '{}'::jsonb)`,
+      [GONE, HUMAN]
+    );
+    await q(`delete from focus_sessions where id = $1`, [GONE]);
+    const answer = await WRITES["a record update"].send(GONE, "deleted-own");
+    expect(answer.body.status).not.toBe("proposed");
+    expect(await WRITES["a record update"].applied("deleted-own")).toBe(true);
+  }, 60_000);
+
+  it("control: a session that exists and asks first, someone else's, is refused and nothing changes", async () => {
+    const STRANGER = randomUUID();
+    const THEIRS = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, title, status, metadata) values ($1, $2, 'Theirs', 'active', $3::jsonb)`,
+      [
+        THEIRS,
+        STRANGER,
+        JSON.stringify({ governance: { forceProposeWrites: true } }),
+      ]
+    );
+    const answer = await WRITES["a record update"].send(
+      THEIRS,
+      "foreign-forced"
+    );
+    expect(answer.status).toBe(403);
+    expect(answer.body.code).toBe("SESSION_NOT_YOURS");
+    expect(await WRITES["a record update"].applied("foreign-forced")).toBe(
+      false
+    );
+  }, 60_000);
+});
+
 // A shared room (item 4): a second member's turn there names the room's
 // session, owned by someone else. It is accepted (their writes work), and its
 // rule holds them.

@@ -39,7 +39,10 @@ import type { Context, Next } from "hono";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import { runWithNamedSession } from "@synap/database";
-import { readSessionAccess } from "../../../utils/session-governance.js";
+import {
+  readSessionAccess,
+  readSessionExists,
+} from "../../../utils/session-governance.js";
 import { PG_UUID_RE } from "../rest/_codecs/_openapi.js";
 
 const logger = createLogger({ module: "hub-protocol-session" });
@@ -209,6 +212,44 @@ export function refusesHeaderSession(
 }
 
 /**
+ * A header id that names NO session on this pod binds no rule, so the request
+ * goes on as if the header were absent (a client holding an id from another
+ * pod, or from a session since deleted, still works). A session that exists
+ * and is not the caller's stays refused. A failed existence read refuses
+ * (`SESSION_UNREAD`), never goes on as "none". Returns the refusal, or `null`
+ * to go on with no session.
+ */
+async function refusalAfterExistence(
+  verdict: Extract<SessionHandleVerdict, { kind: "refused" }>,
+  handle: string
+): Promise<{
+  status: 400 | 403 | 503;
+  body: { error: string; code: SessionHandleVerdictCode };
+} | null> {
+  const refused = {
+    status: verdict.status,
+    body: { error: verdict.error, code: verdict.code },
+  };
+  if (verdict.code !== "SESSION_NOT_YOURS") return refused;
+  try {
+    return (await readSessionExists(handle)) ? refused : null;
+  } catch (err) {
+    logger.warn(
+      { err, sessionId: handle },
+      "hub: session existence read failed"
+    );
+    return {
+      status: 503,
+      body: {
+        error:
+          "The session named on this request could not be read. Nothing was written; try again.",
+        code: "SESSION_UNREAD",
+      },
+    };
+  }
+}
+
+/**
  * Hono middleware. Mount AFTER the auth middleware (it reads the resolved
  * `userId`) and before the route registrations.
  */
@@ -222,16 +263,16 @@ export async function sessionMiddleware(
     const userId = c.get("userId") as string | undefined;
     const verdict = await verifyHubSessionHeader(raw, userId);
     if (verdict?.kind === "refused") {
-      // A header that names a session the caller cannot name (a deleted one,
-      // a room they left) is refused where it would bind a WRITE to that
-      // session's rule. A read binds nothing, and a call that STARTS a session
-      // names none; refusing those would leave a client holding a dead id
-      // unable to read anything or begin again. They go on with no session.
+      // A header that names a session the caller cannot name (somebody
+      // else's, a room they left) is refused where it would bind a WRITE to
+      // that session's rule; one that names NO session on this pod goes on
+      // with none (`refusalAfterExistence`). A read binds nothing, and a call
+      // that STARTS a session names none; refusing those would leave a client
+      // holding such an id unable to read anything or begin again. They go on
+      // with no session.
       if (refusesHeaderSession(verdict.code, c.req.method, c.req.path)) {
-        return c.json(
-          { error: verdict.error, code: verdict.code },
-          verdict.status
-        );
+        const refusal = await refusalAfterExistence(verdict, raw.trim());
+        if (refusal) return c.json(refusal.body, refusal.status);
       }
       await next();
       return;

@@ -117,6 +117,19 @@ export async function readSessionAccess(
   return room ? "room" : "none";
 }
 
+/**
+ * Does any session with this id exist on this pod, whoever's it is? Any
+ * status. Throws on a failed read.
+ */
+export async function readSessionExists(sessionId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: focusSessions.id })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  return !!row;
+}
+
 /** Is `sessionId` a session of `userId`? Any status: a closed one still is. */
 export async function readSessionOwnership(
   userId: string,
