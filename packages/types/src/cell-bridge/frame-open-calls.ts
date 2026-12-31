@@ -25,6 +25,7 @@
  * closing script tag (a test pins it).
  */
 
+import { UUID_RE } from "../property-render/structured-value.js";
 import {
   FRAME_NAVIGATE_TYPE,
   FRAME_OPEN_KINDS,
@@ -40,7 +41,7 @@ export const FRAME_OPEN_CALLS = `function (post) {
     var OPENS = ${JSON.stringify([...FRAME_OPEN_KINDS, ...FRAME_OPEN_SLUG_KINDS])};
     var SLUG_KINDS = ${JSON.stringify(FRAME_OPEN_SLUG_KINDS)};
     var SLUG = ${String(FRAME_OPEN_SLUG)};
-    var ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    var ID = ${String(UUID_RE)};
     var FORM = 'To open something, call window.synap.open(kind, id) from a click, for example window.synap.open("entity", id). window.synap.opens lists the kinds.';
     var said = {};
     function say(call, why) {
