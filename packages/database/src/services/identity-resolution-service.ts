@@ -23,6 +23,11 @@
  *     per kind (`entities.type`) and to the caller's visible rows. They never
  *     auto-merge on their own.
  *
+ * A STRONG MATCH FOLLOWS THE RECORD FLOOR, by default: an owner of a signal
+ * that the person in `userId` may not read is not a match, as if nobody held
+ * it. A caller that truly needs the pod-wide answer says so with
+ * `podWideBecause` and is listed by the `identity-match-floor` tripwire.
+ *
  * The strong path is a single indexed lookup; the weak path is the proven SQL
  * from `resolveEntityByName` (title ilike + indexed handle + alias JSONB),
  * lifted verbatim so "same name" means the same thing it always did.
@@ -44,6 +49,7 @@ import {
   propertyDefs,
 } from "../schema/index.js";
 import type * as schema from "../schema/index.js";
+import { readableObjectIds } from "../utils/channel-visibility.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -599,6 +605,13 @@ export async function resolveIdentity(
     signals?: IdentitySignal[];
     userScope?: SQL;
     limit?: number;
+    /**
+     * Why this caller's strong match must see records `userId` may not read.
+     * Absent (the rule) = the strong match is filtered by their read floor.
+     * A caller that gives it never returns the record, and never writes on it,
+     * for that person.
+     */
+    podWideBecause?: string;
   }
 ): Promise<IdentityResolution> {
   const limit = params.limit ?? 25;
@@ -635,12 +648,24 @@ export async function resolveIdentity(
       ),
       columns: { entityId: true },
     });
-    const ownerIds = [
+    const holderIds = [
       ...new Set([
         ...signalRows.map((r) => r.entityId),
         ...(await legacyUrlAtOwners(db, normalizedSignals)),
       ]),
     ];
+    // The read floor is registered by the layer that owns it (the api's entity
+    // rule). Not registered in this process → nothing is readable → no match.
+    let ownerIds = holderIds;
+    if (!params.podWideBecause && holderIds.length > 0) {
+      const readable = await readableObjectIds(
+        db,
+        "entity",
+        params.userId,
+        holderIds
+      );
+      ownerIds = holderIds.filter((id) => readable.has(id));
+    }
 
     if (ownerIds.length > 0) {
       // A signal pointing at a deleted/missing row is ignored (falls through).

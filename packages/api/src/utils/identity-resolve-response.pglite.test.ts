@@ -20,6 +20,8 @@ vi.mock("@synap/database", async (importOriginal) => ({
   db: new Proxy({}, { get: (_t, p) => Reflect.get(h.db, p) }),
 }));
 
+// The entity read floor, as the api registers it.
+await import("./object-room-floors.js");
 const { registerIdentityRoutes } =
   await import("../routers/hub-protocol/rest/identity.js");
 const { entityHandlers } = await import("../routers/mcp/handlers/entity.js");

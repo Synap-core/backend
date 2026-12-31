@@ -1214,32 +1214,31 @@ export const entityHandlers = {
       ...extractIdentitySignals(args.properties, { kind: args.kindSlug }),
     ];
 
-    const resolve = (bySignals: IdentitySignal[]) =>
-      resolveIdentity(db, {
+    const resolution = await resolveIdentity(db, {
+      userId,
+      kindSlug: args.kindSlug,
+      name: args.title,
+      signals,
+      // Identity is global (a subject exists once pod-wide) → scope the weak
+      // path to the caller's READ floor (owner-gated NULL + facet-lens), never
+      // bare userVisibleWhere (which admits pod-wide NULL-ws entities to all →
+      // weak candidates would leak another tenant's private entity title).
+      userScope: accessScopeWhere({
+        workspaceIdColumn: entities.workspaceId,
+        entityIdColumn: entities.id,
+        ownerColumn: entities.userId,
         userId,
-        kindSlug: args.kindSlug,
-        name: args.title,
-        signals: bySignals,
-        // Identity is global (a subject exists once pod-wide) → scope the weak
-        // path to the caller's READ floor (owner-gated NULL + facet-lens), never
-        // bare userVisibleWhere (which admits pod-wide NULL-ws entities to all →
-        // weak candidates would leak another tenant's private entity title).
-        userScope: accessScopeWhere({
-          workspaceIdColumn: entities.workspaceId,
-          entityIdColumn: entities.id,
-          ownerColumn: entities.userId,
-          userId,
-          facetLens: true,
-        }),
-        limit: 10,
-      });
+        facetLens: true,
+      }),
+      limit: 10,
+    });
 
     // Cross-user content scoping lives in the shared response builder (the
     // one door for both this tool and the Hub REST /identity/resolve route).
     // Pass `signals` so it also surfaces pending in-flight duplicates —
     // resolve_identity is the pre-create check, exactly where a caller must
     // learn "you already have this in your pending queue" before minting one.
-    return ok(await buildIdentityResolveResponse(resolve, userId, signals));
+    return ok(await buildIdentityResolveResponse(resolution, userId, signals));
   },
 } satisfies McpHandlerMap;
 

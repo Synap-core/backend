@@ -189,6 +189,8 @@ export async function readCapabilityRecipientDoNotContact(
         userId: ctx.userId,
         kindSlug: "person",
         signals: [signal],
+        // Only a refusal comes back, without name or reason unless readable.
+        podWideBecause: "a do-not-contact mark holds whoever keeps the record",
       });
       if (resolved.match !== "strong" || !resolved.entity) continue;
       const flag = await readPersonDoNotContact(resolved.entity.id);
