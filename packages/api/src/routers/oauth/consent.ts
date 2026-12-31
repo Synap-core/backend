@@ -939,8 +939,8 @@ export interface PodConsentView {
    */
   source?: "pod" | "remembered";
   /**
-   * The app's own picture (`logo_uri` of its document, on its own origin), for
-   * the "Opening <app>" screen. Sent ONLY when silent: an app the person still
+   * The app's own picture, inline (a raster `data:` URL the pod read), for the
+   * "Opening <app>" screen. Sent ONLY when silent: an app the person still
    * has to decide on chose its picture itself, so it is never handed over.
    */
   icon?: string;
@@ -1606,7 +1606,7 @@ export async function getOAuthConsentContext(
           decision: "silent",
           reason: null,
           source: decided.source,
-          ...(req.client.logoUri ? { icon: req.client.logoUri } : {}),
+          ...(req.client.logo ? { icon: req.client.logo } : {}),
         }
       : { decision: "consent", reason: decided.reason };
   const podWide = oauthAppPodWideOffer(

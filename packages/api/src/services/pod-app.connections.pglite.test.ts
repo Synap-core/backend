@@ -1437,10 +1437,10 @@ describe("E — apps approved for the whole pod (decision 15a58e96)", () => {
   });
 
   it("an app's own picture is sent only once it is approved, never with the screen", async () => {
-    const icon = "https://team.example.com/icon.png";
+    const icon = "data:image/png;base64,iVBORw0KGgo=";
     const setLogo = (value: string | null) =>
       h.client!.query(
-        `update oauth_clients set logo_uri = $2 where client_id = $1`,
+        `update oauth_clients set logo = $2 where client_id = $1`,
         [TEAM, value]
       );
     await setLogo(icon);

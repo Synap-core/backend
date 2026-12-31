@@ -58,6 +58,9 @@ import {
   type IssuerDnsLookup,
 } from "../../utils/issuer-url-safety.js";
 import { pinnedHttpsGet } from "../../utils/pinned-https-get.js";
+import { sniffImageType } from "../../services/media-copy/image-sniff.js";
+import { SETTING_ICON_MAX } from "@synap-core/types/capability-manifest";
+import { INLINE_IMAGE_MIME_TYPES } from "@synap-core/types/presentation";
 import {
   ClientMetadataError,
   assertClientMetadataUrl,
@@ -202,8 +205,12 @@ function sameOriginHttpsUrl(
   return value;
 }
 
-/** The longest `logo_uri` kept. */
+/** The longest `logo_uri` read. */
 const LOGO_URI_MAX_LENGTH = 2000;
+/** The picture is decoration: a slow one is not waited for. */
+export const LOGO_TIMEOUT_MS = 2_000;
+/** Its bytes, as base64, fit the console's inline picture (`SETTING_ICON_MAX`). */
+export const LOGO_MAX_BYTES = 12 * 1024;
 
 /**
  * The picture a document names, or null. It is decoration: one that is missing,
@@ -468,9 +475,9 @@ export function validateClientMetadataDocument(
     d.initiate_login_uri === undefined
       ? null
       : sameOriginHttpsUrl(d.initiate_login_uri, origin, "initiate_login_uri");
-  // `logo_uri` is stored, never shown on trust: only an app an admin approved or
-  // the person already allowed is drawn with it (consent.ts `PodConsentView`), so
-  // an app nobody approved still shows no remote logo (T7).
+  // The pod reads the picture itself (`readLogo`) and shows it only for an app an
+  // admin approved or the person already allowed (consent.ts `PodConsentView`):
+  // no browser loads it, and an app nobody approved shows no logo (T7).
   const logoUri = ownLogo(d.logo_uri, origin);
 
   const requestedPermissions: string[] = [];
@@ -699,6 +706,38 @@ export async function fetchClientMetadata(
   };
 }
 
+/**
+ * The app's picture as a small inline raster, read over the same SSRF-safe
+ * channel as its document (public pinned address, no redirect). Its type is what
+ * its BYTES say, never its header: an SVG or anything else is not a picture
+ * here. undefined = not read this time; it never fails the document.
+ */
+async function readLogo(
+  logoUri: string | null,
+  deps: ClientMetadataDeps
+): Promise<string | null | undefined> {
+  if (!logoUri) return null;
+  try {
+    const target = await resolvePublicIssuerEndpoint(logoUri, deps.lookup);
+    const { statusCode, bytes } = await pinnedHttpsGet(
+      target,
+      new URL(logoUri).pathname,
+      {
+        timeoutMs: LOGO_TIMEOUT_MS,
+        maxBytes: LOGO_MAX_BYTES,
+        accept: INLINE_IMAGE_MIME_TYPES.join(", "),
+      }
+    );
+    if (statusCode !== 200) return undefined;
+    const mime = sniffImageType(bytes);
+    if (!mime) return null;
+    const logo = `data:${mime};base64,${bytes.toString("base64")}`;
+    return logo.length <= SETTING_ICON_MAX ? logo : null;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Where the cache lives — the real `oauth_clients` table by default. */
 export interface ClientMetadataStore {
   find(clientId: string): Promise<StoredClient | null>;
@@ -758,10 +797,14 @@ async function refresh(
   } catch {
     throw new ClientMetadataError("the document is not valid JSON");
   }
-  const validated = validateClientMetadataDocument(parsed, clientId);
+  const { logoUri, ...validated } = validateClientMetadataDocument(
+    parsed,
+    clientId
+  );
   return store.upsert({
     clientId,
     ...validated,
+    logo: await readLogo(logoUri, deps),
     metadataFetchedAt: new Date(now),
     metadataExpiresAt: new Date(now + cimdCacheTtlMs(fetched.cacheControl)),
     metadataSha256: createHash("sha256").update(fetched.body).digest("hex"),

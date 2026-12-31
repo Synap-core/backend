@@ -67,8 +67,8 @@ export interface StoredClient {
   requestedKindGroups?: RequestedKindGroup[];
   clientUri?: string | null;
   initiateLoginUri?: string | null;
-  /** CIMD only: the picture it declares, on its own origin (0614). */
-  logoUri?: string | null;
+  /** CIMD only: its own picture, inline (a raster `data:` URL, 0614). */
+  logo?: string | null;
   metadataFetchedAt?: Date | null;
   metadataExpiresAt?: Date | null;
   /** First registration (DCR) or first fetch (CIMD). */
@@ -91,8 +91,11 @@ export interface CimdClientInput {
   requestedKindGroups?: RequestedKindGroup[];
   clientUri: string | null;
   initiateLoginUri: string | null;
-  /** The picture it declares, on its own origin (0614); absent = none. */
-  logoUri?: string | null;
+  /**
+   * Its own picture, inline (0614). null = it declares none; absent = it could
+   * not be read this time, so the one already kept stays.
+   */
+  logo?: string | null;
   metadataFetchedAt: Date;
   metadataExpiresAt: Date;
   metadataSha256: string;
@@ -228,7 +231,8 @@ export async function upsertCimdClient(
     requestedKindGroups: input.requestedKindGroups ?? [],
     clientUri: input.clientUri,
     initiateLoginUri: input.initiateLoginUri,
-    logoUri: input.logoUri ?? null,
+    // Drizzle leaves an undefined field out of the update: the kept one stays.
+    logo: input.logo,
     metadataFetchedAt: input.metadataFetchedAt,
     metadataExpiresAt: input.metadataExpiresAt,
     metadataSha256: input.metadataSha256,

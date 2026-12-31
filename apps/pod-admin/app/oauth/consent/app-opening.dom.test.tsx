@@ -94,7 +94,7 @@ if (!window.matchMedia) {
 }
 
 const CLIENT = "https://atelier.example/.well-known/synap-client.json";
-const ICON = "https://atelier.example/icon.png";
+const ICON = "data:image/png;base64,iVBORw0KGgo=";
 const NAME = "Atelier Quill";
 
 /** The context the pod answers for the made-up app. */
@@ -242,7 +242,6 @@ describe("an app that is approved or remembered", () => {
       expect($("[role=status]")!.textContent).toBe(`Opening ${NAME}`);
       const img = $("img")!;
       expect(img.getAttribute("src")).toBe(ICON);
-      expect(img.getAttribute("referrerpolicy")).toBe("no-referrer");
       expect(document.querySelectorAll("button")).toHaveLength(0);
       expect(h.sent.map((s) => s.input)).toEqual([
         { ...PARAMS, approve: true, podApproved: true },
@@ -263,6 +262,9 @@ describe("an app that is approved or remembered", () => {
   it("no picture, or one that does not load: its initials", async () => {
     await draw(read({ ...SILENT, icon: undefined }));
     await wait(APPEARS_AFTER_MS);
+    expect($("img")).toBeNull();
+    // An address is never loaded, whoever sent it.
+    await draw(read({ ...SILENT, icon: "https://atelier.example/icon.png" }));
     expect($("img")).toBeNull();
     const initials = $("[data-app-mark=initials]")!.textContent;
     expect(initials).toMatch(/^A/);

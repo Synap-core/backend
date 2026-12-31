@@ -1768,7 +1768,7 @@ export const REQUIRED_COLUMNS: ReadonlyArray<RequiredColumn> = [
   // above.
   {
     table: "oauth_clients",
-    column: "logo_uri",
+    column: "logo",
     addedBy: "0614_oauth_client_logo.sql",
   },
   // Pod app refresh tokens (0339). /token's refresh grant and /revoke read
