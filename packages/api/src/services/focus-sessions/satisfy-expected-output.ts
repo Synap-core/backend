@@ -972,9 +972,11 @@ export async function satisfyClaimsByEvidence(params: {
     ? (
         await (
           await import("./session-outputs.js")
-        ).listOutputsForSessions(db, [
-          { id: session.id, expectedOutputs: slots },
-        ])
+        ).listOutputsForSessions(
+          db,
+          [{ id: session.id, userId, expectedOutputs: slots }],
+          [userId]
+        )
       ).get(session.id)
     : undefined;
   for (const output of joined?.outputs ?? []) {
