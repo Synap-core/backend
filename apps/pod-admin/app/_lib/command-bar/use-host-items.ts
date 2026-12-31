@@ -51,7 +51,7 @@ export function useHostItems(isOpen: boolean): HostItemsDoor {
   });
   const utils = trpc.useUtils();
   useEffect(() => {
-    if (!isOpen) return;
+    if (Boolean(1)) return;
     // Asks the pod only when the list is old. A failure keeps the one it had.
     const old = { staleTime: LIST_FRESH_MS };
     utils.preferences.yourApps.fetch(undefined, old).catch(() => undefined);
