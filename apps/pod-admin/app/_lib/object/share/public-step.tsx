@@ -239,30 +239,19 @@ function LiveLink({
       )}
       {old && sending && <WhatGoesOut sending={sending} />}
       {sending && <SendingNote sending={sending} door="public" />}
-      {!sending && !updated && (
-        <div className="flex items-center justify-between gap-3 empty:hidden">
-          {view.publishedAt && (
-            <p className={LINE} data-share-as-of="">
-              {t(old ? "share.link.copyOf" : "share.link.copyOf.unsure", {
-                date: onDay(view.publishedAt),
-              })}
-            </p>
-          )}
-          {/* Not known to be old is not known to be new: what is being
-              written is in no version yet, and a title is in none. */}
-          {!old && view.canUpdate && (
-            <Button
-              size="sm"
-              variant="flat"
-              radius="full"
-              className="shrink-0"
-              isLoading={copy.pending === "publish"}
-              onPress={() => void update(copy.onPublish)}
-            >
-              {t("share.link.update")}
-            </Button>
-          )}
-        </div>
+      {!sending && !updated && <TheText copy={copy} view={view} old={old} />}
+      {/* An older pod, which does not say: offered, as it may have changed. */}
+      {!sending && !updated && !old && !view.text && view.canUpdate && (
+        <Button
+          size="sm"
+          variant="flat"
+          radius="full"
+          className="self-start"
+          isLoading={copy.pending === "publish"}
+          onPress={() => void update(copy.onPublish)}
+        >
+          {t("share.link.update")}
+        </Button>
       )}
       {!old && updated && (
         <p className={LINE} data-share-updated="">
@@ -288,6 +277,39 @@ function LiveLink({
       )}
     </>
   );
+}
+
+/** How a document's text behind the link stands: of the text only, never its name. */
+function TheText({
+  copy,
+  view,
+  old,
+}: {
+  copy: PublicCopy;
+  view: Live;
+  old: boolean;
+}) {
+  const t = exportT();
+  if (view.text === "unread") {
+    return (
+      <ResourceRowError
+        compact
+        message={t("share.link.text.unread")}
+        onRetry={copy.onRetry}
+      />
+    );
+  }
+  const date = view.publishedAt ? onDay(view.publishedAt) : null;
+  const words = old
+    ? date && t("share.link.copyOf", { date })
+    : view.text === "same" || view.text === "release" || view.text === "held"
+      ? t(`share.link.text.${view.text}`)
+      : date && t("share.link.copyOf.unsure", { date });
+  return words ? (
+    <p className={LINE} data-share-text={old ? "changed" : view.text}>
+      {words}
+    </p>
+  ) : null;
 }
 
 /** The link to copy, or why it is not here. */

@@ -29,6 +29,7 @@ import {
   offersPublicCopy,
   podRefused,
   publicSectionView,
+  textStillMoving,
   type PublicCopyAction,
   type PublicCopyFailure,
   type PublicCopyRefusal,
@@ -86,6 +87,7 @@ function failureOf(
 ): PublicCopyFailure {
   if (error instanceof PageChanged || isShownChanged(error)) return "changed";
   if (error instanceof PageNotSaved) return "save";
+  if (textStillMoving(error)) return "moving";
   const nothing = (e: unknown) =>
     e instanceof NothingAsked || e instanceof PageNotRead || podRefused(e);
   if (error instanceof NotTurnedOn)
@@ -111,6 +113,7 @@ const FAILED_WORDS = {
   allow: "share.public.failed.allow",
   refresh: "share.public.failed.refresh",
   save: "share.public.failed.save",
+  moving: "share.public.failed.moving",
   changed: "share.public.failed.changed",
   disallow: "share.public.failed.disallow",
   unsure: "share.public.failed.unsure",
@@ -339,7 +342,8 @@ export function usePublicCopy(
     // status, or both.
     onRetry: () => {
       if (document.state === "failed") void refetchDocument();
-      if (statusQuery.error) void statusQuery.refetch();
+      if (statusQuery.error || (view.kind === "live" && view.text === "unread"))
+        void statusQuery.refetch();
       if (linkQuery.error) void linkQuery.refetch();
     },
     onPublish: () => run("publish", () => publishNow()),

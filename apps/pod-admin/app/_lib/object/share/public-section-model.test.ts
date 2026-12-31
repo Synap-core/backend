@@ -224,6 +224,15 @@ describe("the live link, as the pod gives it back", () => {
       publicSectionView(withStatus({ publication: { ...LIVE, behind: true } }))
     ).toMatchObject({ behind: true });
   });
+
+  it("how its text stands is the pod's answer; one that does not say is not guessed", () => {
+    expect(live({})).toMatchObject({ text: null });
+    expect(
+      publicSectionView(
+        withStatus({ publication: { ...LIVE, text: "unread" } })
+      )
+    ).toMatchObject({ text: "unread" });
+  });
 });
 
 describe("allowPublicDocumentCopies", () => {

@@ -24,6 +24,13 @@ export { isPublicCopyText };
 export type PublicCopyRefusal =
   "not_found" | "no_owner" | "pod_wide" | "not_allowed";
 
+/**
+ * What the link shows, against what an update would show: `release` = the
+ * document's release, whatever was written since; `held` = the text moved on,
+ * but this person may not change it; `unread` = could not be compared.
+ */
+export type PublishedText = "same" | "changed" | "release" | "held" | "unread";
+
 /** What `shares.publicCopy` answers (the wire shape this section reads). */
 export interface PublicCopyStatusRead {
   availability: "allowed" | "policy_denies" | "refused";
@@ -42,6 +49,8 @@ export interface PublicCopyStatusRead {
     hasToken: boolean;
     /** It shows an older version than an update would (absent: an older pod). */
     behind?: boolean;
+    /** A text: how what it shows stands against an update (absent: an older pod). */
+    text?: PublishedText | null;
   } | null;
 }
 
@@ -72,6 +81,8 @@ export type PublicCopyFailure =
   | PublicCopyAction
   | "refresh"
   | "save"
+  /** The text would not rest: it was still being written. */
+  | "moving"
   | "changed"
   /** No answer, or a fault: it may have been done all the same. */
   | "unsure"
@@ -94,6 +105,13 @@ export function asksSignIn(error: unknown): boolean {
   const data = (error as { data?: { reasonCode?: unknown } | null } | null)
     ?.data;
   return data?.reasonCode === "STEP_UP_REQUIRED";
+}
+
+/** The pod could not save the text to publish: it was still being changed. */
+export function textStillMoving(error: unknown): boolean {
+  const data = (error as { data?: { reasonCode?: unknown } | null } | null)
+    ?.data;
+  return data?.reasonCode === "TEXT_STILL_CHANGING";
 }
 
 /** Did the pod answer that it did nothing? Without that answer, it may have. */
@@ -136,6 +154,8 @@ export type PublicSectionView =
       noAddress: boolean;
       /** It shows an older version than an update would publish. */
       behind: boolean;
+      /** Null: a web page, or an older pod, which does not compare. */
+      text: PublishedText | null;
       /** Publishing again is allowed (the policy still lets it). */
       canUpdate: boolean;
       /** This person may turn public links off in the space; this one stays. */
@@ -209,6 +229,7 @@ export function publicSectionView(
       noAddress:
         input.noAddress || (linkRead.state === "read" && linkRead.noAddress),
       behind: pub.behind === true,
+      text: pub.text ?? null,
       canUpdate: allowed,
       canTurnOff,
       canAllow: data.canAllowInSpace,

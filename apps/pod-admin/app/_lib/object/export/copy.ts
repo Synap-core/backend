@@ -75,6 +75,13 @@ export const en = {
   "share.link.copyOf": "The link shows a copy made on {date}.",
   "share.link.copyOf.unsure":
     "Copy made on {date}: the text may have changed since.",
+  "share.link.text.same": "The link shows the text as it is now.",
+  "share.link.text.release": "The link shows this document’s release.",
+  "share.link.text.held":
+    "The text changed since. Only people who can edit it can update the link.",
+  "share.link.text.unread": "Couldn’t check whether the text changed since.",
+  "share.public.failed.moving":
+    "The text is still being changed, so nothing was published. Try again in a moment.",
   "share.link.update": "Update",
   "share.link.updated": "The link now shows the newest version.",
   "share.link.updated.text": "The link was updated.",
@@ -454,6 +461,15 @@ export const fr: Catalog<typeof en> = {
   "share.link.copyOf": "La copie du {date} est celle que montre le lien.",
   "share.link.copyOf.unsure":
     "Copie faite le {date} : le texte a pu changer depuis.",
+  "share.link.text.same": "Le lien montre le texte tel qu’il est maintenant.",
+  "share.link.text.release":
+    "Le lien montre la version publiée de ce document.",
+  "share.link.text.held":
+    "Le texte a changé depuis. Seules les personnes qui peuvent le modifier peuvent mettre à jour le lien.",
+  "share.link.text.unread":
+    "Impossible de vérifier si le texte a changé depuis.",
+  "share.public.failed.moving":
+    "Le texte est encore en train d’être modifié : rien n’a été publié. Réessayez dans un instant.",
   "share.link.update": "Mettre à jour",
   "share.link.updated": "Le lien montre maintenant la dernière version.",
   "share.link.updated.text": "Le lien a été mis à jour.",

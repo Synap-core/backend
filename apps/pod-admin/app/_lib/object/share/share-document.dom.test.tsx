@@ -505,7 +505,70 @@ describe("the public link", () => {
     expect(said()).not.toContain("shown only once");
   });
 
-  it("not known to be old: says of which day it is and that it may have changed, never that it is up to date", async () => {
+  it.each([
+    ["same", "The link shows the text as it is now."],
+    ["release", "The link shows this document’s release."],
+    ["held", "Only people who can edit it can update the link."],
+  ])(
+    "%s: said, of the text only, and no Update that would change nothing",
+    async (state, words) => {
+      h.status.data = {
+        ...LIVE,
+        publication: { ...LIVE.publication, text: state },
+      };
+      await open();
+      expect(row("public")!.textContent).not.toContain("older");
+      await press(row("public"));
+      expect(said()).toContain(words);
+      expect(button("Update")).toBeUndefined();
+      expect(button("Stop sharing")).toBeTruthy();
+      if (state !== "same") expect(said()).not.toContain("as it is now");
+    }
+  );
+
+  it("not compared: a failure with Try again, never that it is up to date, and still stopped", async () => {
+    h.status.data = {
+      ...LIVE,
+      publication: { ...LIVE.publication, text: "unread" },
+    };
+    await open();
+    await press(row("public"));
+    expect(said()).toContain("Couldn’t check whether the text changed since.");
+    expect(said()).not.toMatch(/as it is now|up to date/);
+    expect(button("Stop sharing")).toBeTruthy();
+    await press(button("Try again"));
+    expect(h.again).toEqual(["shares.publicCopy"]);
+  });
+
+  it("the text would not rest: said so, nothing was published, and no other words", async () => {
+    h.onPublish = () => {
+      throw Object.assign(new Error("still being changed"), {
+        data: { code: "CONFLICT", reasonCode: "TEXT_STILL_CHANGING" },
+      });
+    };
+    await open();
+    await press(row("public"));
+    await press(button("Create link"));
+    expect(panel().querySelector("[role=alert]")!.textContent).toBe(
+      "The text is still being changed, so nothing was published. Try again in a moment."
+    );
+  });
+
+  it("the text could not be saved: that did not work, and nothing was published", async () => {
+    h.onPublish = () => {
+      throw Object.assign(new Error("not saved"), {
+        data: { code: "PRECONDITION_FAILED" },
+      });
+    };
+    await open();
+    await press(row("public"));
+    await press(button("Create link"));
+    expect(panel().querySelector("[role=alert]")!.textContent).toBe(
+      "That didn’t work, so nothing was published."
+    );
+  });
+
+  it("an older pod, which does not compare: of which day it is, that it may have changed, never that it is up to date", async () => {
     h.status.data = LIVE;
     await open();
     expect(row("public")!.textContent).not.toContain("older");

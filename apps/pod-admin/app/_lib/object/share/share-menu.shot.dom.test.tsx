@@ -92,7 +92,9 @@ const LIVE = {
   publishedAt: new Date(2026, 11, 28, 10),
   hasToken: true,
   behind: false,
+  text: "same" as const,
 };
+const OLD = { ...LIVE, behind: true, text: "changed" as const };
 
 const HOLDERS: ViewCopyHolder[] = [
   {
@@ -197,7 +199,7 @@ const STATES: {
   {
     state: "52-document-link",
     answers: doc({
-      publicCopy: { publication: { ...LIVE, behind: true } },
+      publicCopy: { publication: OLD },
     }),
     element: <Bar of="document" />,
     shows: ["Shared now", "Shows an older version"],
@@ -240,13 +242,27 @@ const STATES: {
     state: "57-document-link-step",
     answers: doc({ publicCopy: { publication: LIVE } }),
     element: <Bar of="document" at={["public"]} />,
-    shows: ["the text may have changed since", "Copy link", "Update"],
-    fr: ["le texte a pu changer depuis", "Mettre à jour"],
+    shows: ["The link shows the text as it is now.", "Copy link"],
+    fr: ["Le lien montre le texte tel qu’il est maintenant."],
+  },
+  {
+    state: "57b-document-link-not-compared",
+    answers: doc({ publicCopy: { publication: { ...LIVE, text: "unread" } } }),
+    element: <Bar of="document" at={["public"]} />,
+    shows: ["Couldn’t check whether the text changed since.", "Try again"],
+    fr: ["Impossible de vérifier si le texte a changé depuis."],
+  },
+  {
+    state: "57c-document-link-release",
+    answers: doc({ publicCopy: { publication: { ...LIVE, text: "release" } } }),
+    element: <Bar of="document" at={["public"]} />,
+    shows: ["The link shows this document’s release."],
+    fr: ["Le lien montre la version publiée de ce document."],
   },
   {
     state: "58-document-link-old",
     answers: doc({
-      publicCopy: { publication: { ...LIVE, behind: true } },
+      publicCopy: { publication: OLD },
     }),
     element: <Bar of="document" at={["public"]} />,
     shows: ["The text changed since you shared it.", "Update"],
