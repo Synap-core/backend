@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * ONE kind's look, for the Default view section of the kind's own page: the
+ * ONE kind's look, for the kind's own page (its rail): the
  * single `profiles.kindLooks` answer for that slug, and the cells' names
  * (`widgetDefinitions.listMeta`). Nothing is read for the other kinds (the
  * whole-pod read is In use's, `useKindLookRows`). The kind itself comes from

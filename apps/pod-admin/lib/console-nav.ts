@@ -362,12 +362,11 @@ export const NAV_PAGES = [
   {
     // Who can do what (Access P4, design 8a6437cb §4A): every holder ×
     // every area, and "who can … ?"; its cells open each holder's Change.
-    // One click down from Permissions' home (its header), never a row.
+    // A page of Permissions, also one click down from its home's header.
     id: "whoCan",
     href: "/access",
     label: "Who can do what",
     icon: "LockKeyhole",
-    within: "permissions",
     audience: "admin",
   },
   {
@@ -935,15 +934,15 @@ export const NAV_GROUPS = [
         pages: [],
       },
       {
-        // Lands on its home, roles first (`/permissions`); Roles and
-        // Exceptions (Approvals, with Limits and Calibration as its tabs)
-        // are its pages, and Who can do what sits one click down.
+        // Lands on its home, roles first (`/permissions`); Roles, Who can
+        // do what and Exceptions (Approvals, with Limits and Calibration as
+        // its tabs) are its pages.
         id: "permissions",
         label: "Permissions",
         icon: "LockKeyhole",
         href: "/permissions",
         landing: "permissions",
-        pages: ["permRoles", "approvals"],
+        pages: ["permRoles", "whoCan", "approvals"],
         // Rules and access' own page (and, before it, Approvals').
         legacy: [{ source: "/governance" }],
       },

@@ -57,10 +57,12 @@ export const SIBLINGS = [
     repo: "Synap-core/app-bases",
     mirrors: [],
     // Its readers (workspace-templates, design-tokens, hooks and web source)
-    // are guards that read ../synap-app in place; none generates a file here.
+    // are guards that read ../synap-app in place. The one generated file, the
+    // built-in agent templates, follows app-bases MAIN, not this pin
+    // (scripts/ci/official-agents.mjs, compared in "Dependent repos typecheck").
     // A bump writes the pin only, and CI runs those readers on it.
     noMirror:
-      "no file in this repo is generated from app-bases: its readers read ../synap-app in place",
+      "no file in this repo is generated from app-bases at the pin: its readers read ../synap-app in place",
   },
   {
     dir: "synap-cli",

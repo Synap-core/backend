@@ -104,6 +104,18 @@ export function givenLookAct(
 }
 
 /**
+ * The same rule when the template no longer declares the look it gave (a
+ * kind's page, a playbook's own page): the one it gave is taken back; where
+ * the person's own stands by now, only the record is forgotten.
+ */
+export function droppedLookAct(
+  now: string | null,
+  gave: string
+): "take-back" | "forget" {
+  return now === gave ? "take-back" : "forget";
+}
+
+/**
  * What an object opens on now (its `detail` slot), by the same identity; null
  * when it has none. A space holds one at most; a playbook may hold several,
  * which is never the one look a template gave.

@@ -70,6 +70,7 @@ import {
 import type { ProjectTrack } from "@synap/database/schema";
 import {
   findLifecycleOption,
+  isTerminalLifecycleCategory,
   lifecycleOptionLabel,
   lifecycleOptionTone,
   offPathChoices,
@@ -450,6 +451,7 @@ export async function readStatusOf(
         profileId: entities.profileId,
         workspaceId: entities.workspaceId,
         createdAt: entities.createdAt,
+        lastInteractionAt: entities.lastInteractionAt,
         // Its property keys, for a rule about a thing that carries one
         // (`status-reactions.ts`, `when.carries`): keys only, never values,
         // and read only when the reactions part is asked for.
@@ -939,6 +941,8 @@ export async function readStatusOf(
    * The signals still open on one subject: a hold's review signal while that
    * hold stands; any other signal while the subject stands in the step it was
    * raised in (its episode key leads with the step), raised since it entered.
+   * A `quiet` one, keyed on the last exchange alone: until the next exchange,
+   * or until the subject is finished.
    */
   const signalsOf = async (
     lines: Array<{
@@ -948,6 +952,9 @@ export async function readStatusOf(
       role: string | null;
       status: string | null;
       since: string | null;
+      /** A thing or its role: when we last spoke, and whether it is finished. */
+      spokenAt?: Date | null;
+      finished?: boolean;
     }>
   ): Promise<{ signals?: StatusOfSignal[] | Unavailable }> => {
     if (!raised) return {};
@@ -990,9 +997,12 @@ export async function readStatusOf(
             continue;
           }
           const open =
-            !!l.status &&
-            r.episodeKey.startsWith(`${l.status}:`) &&
-            (!l.since || r.raisedAt.getTime() >= Date.parse(l.since));
+            r.signal === "quiet"
+              ? !l.finished &&
+                (!l.spokenAt || r.episodeKey === l.spokenAt.toISOString())
+              : !!l.status &&
+                r.episodeKey.startsWith(`${l.status}:`) &&
+                (!l.since || r.raisedAt.getTime() >= Date.parse(l.since));
           if (open) {
             out.push({
               signal: r.signal,
@@ -1077,6 +1087,8 @@ export async function readStatusOf(
               role: null,
               status: t.status ?? null,
               since: since.since,
+              spokenAt: t.lastInteractionAt,
+              finished: isTerminalLifecycleCategory(category),
             },
             ...("status" in thingRoles
               ? []
@@ -1087,6 +1099,8 @@ export async function readStatusOf(
                   role: r.role,
                   status: r.status,
                   since: null,
+                  spokenAt: t.lastInteractionAt,
+                  finished: isTerminalLifecycleCategory(r.category),
                 }))),
           ])),
           ...(await workOf(t.id)),

@@ -44,6 +44,7 @@ declare const STATUS_SIGNALS: readonly [
 	"late",
 	"approaching",
 	"hold_review_due",
+	"quiet",
 	"pr_green_unmerged",
 	"pr_red_idle",
 	"main_red_unowned"
@@ -6213,6 +6214,24 @@ export interface VisualIdentity {
 	icon?: string;
 }
 /**
+ * A template's labels: its items named in other languages (language packs,
+ * contract "labels:", names only in v1). Shared by the definition a template
+ * is applied with (`WorkspaceDefinitionInput.labels`) and what a space records
+ * of each layer (`TemplateState.labels`, `TemplatePackEntry.labels`). Read on
+ * the pod by ONE reader (`@synap/database` `template-labels.ts`).
+ */
+/** A kind's label: its singular, plural and grammar. */
+export interface TemplateKindLabel {
+	one: string;
+	other?: string;
+	gender?: "f" | "m";
+	elides?: boolean;
+}
+/** A label: a word, or for a kind (`profiles.<slug>`) its {@link TemplateKindLabel}. */
+export type TemplateLabelValue = string | TemplateKindLabel;
+/** language → key → label. */
+export type TemplateLabels = Partial<Record<string, Record<string, TemplateLabelValue>>>;
+/**
  * THE SPACE BRIEF — how an agent works inside one space (workspace).
  *
  * ONE type, ONE reader. Stored at `workspace.settings.onboarding` (the key is
@@ -6445,6 +6464,17 @@ export interface TemplatePackEntry {
 	 * `profiles.<slug>.displayName`): the base's own updates leave them.
 	 */
 	overrides?: string[];
+	/**
+	 * Its labels (`WorkspaceDefinitionInput.labels`, every language), so the
+	 * base's own updates and the other layers name its items in its words
+	 * (`template-labels.ts`).
+	 */
+	labels?: TemplateLabels;
+	/**
+	 * It adds no kind, view or playbook: it only labels the layers beneath. Its
+	 * words fill only a key no other layer labels.
+	 */
+	labelsOnly?: true;
 }
 export interface TemplatePackNotAdded {
 	at: string;
@@ -6507,6 +6537,12 @@ export interface TemplateState {
 	 * A space whose name differs from it was renamed by a person.
 	 */
 	nameFromTemplate?: string;
+	/**
+	 * The space's own template's labels (`WorkspaceDefinitionInput.labels`),
+	 * recorded when it applies, so an extension's pass knows which words the
+	 * base gives (`template-labels.ts`).
+	 */
+	labels?: TemplateLabels;
 	/**
 	 * The template data changes (conversion opKeys) the last stamp is HELD for
 	 * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
@@ -19845,6 +19881,8 @@ export interface StoredEnumOption {
 	humanOnly?: boolean;
 	/** Days in this option before a thing is stuck (`utils/lifecycle-model.ts`). */
 	stuckAfterDays?: number;
+	/** Days with no exchange before a thing here is quiet (same file). */
+	quietAfterDays?: number;
 	/** The date property the option is bound to (`utils/lifecycle-model.ts`). */
 	dateBinding?: string;
 	/**
@@ -19980,6 +20018,27 @@ export interface TemplateNameChange {
 	declined?: true;
 	/** A view: the space's menu or opening board names it, and moves with it. */
 	menuFollows?: true;
+	/**
+	 * A view or a playbook: the template's own word for it, which its stamp
+	 * keeps (`to` is a LABEL when it differs, recorded beside the stamp).
+	 */
+	templateName?: string;
+	/**
+	 * A view: what its menu item's own label and its Home block's title take
+	 * with it (label keys `menu.<view>`, `home.views.<view>`). Each changes only
+	 * where it still shows one of `words`, the template's: a label the person
+	 * wrote stays theirs. `null`: the block shows the view's name again.
+	 */
+	follows?: {
+		homeTitle?: {
+			to: string | null;
+			words: string[];
+		};
+		menu?: {
+			to: string;
+			words: string[];
+		};
+	};
 	/** A kind other spaces use too: how many. */
 	otherSpaces?: number;
 	/** A kind: the space already has another one with the new name. */
@@ -20157,7 +20216,7 @@ export interface ReconcileReport {
 			slug: string;
 		}>;
 		/**
-		 * Fields whose name the template changed (`decideTemplateName`):
+		 * Fields whose name the template changed (`decideFieldLabel`):
 		 * `follows` = this pass writes the template's name (it still held one the
 		 * template gave before), `kept` = the person's own name stays. Absent when
 		 * none.
@@ -22792,7 +22851,7 @@ declare const OperationalEventTypes: {
 	};
 	readonly ENTITY_SIGNALED: {
 		readonly class: "fact";
-		readonly description: "Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.";
+		readonly description: "Runs once when something is late or nearly due, stuck in one status, gone quiet (no contact), or its pause is due a review.";
 		readonly domain: "Entity";
 		readonly filterKeys: [
 			"signal",
@@ -39308,6 +39367,10 @@ export interface PublicCopyStatus {
 	 * (its owner, signed in)? False for every other availability.
 	 */
 	canAllowInSpace: boolean;
+	/** `allowed`: may this person turn public copies off again in that space? */
+	canTurnOffInSpace: boolean;
+	/** `policy_denies` for anybody else: the owner's name, who can allow them. */
+	askWho: string | null;
 	/**
 	 * Do this space's public pages answer at all? A live copy in a space whose
 	 * public pages are off reads as "unavailable" to everyone. Null when
@@ -39399,6 +39462,20 @@ export interface PageShareListing {
 	people: PageSharePerson[];
 	truncated: boolean;
 }
+/** One declared read, as the person about to send the page is told of it. */
+export interface PublishedReadPlan {
+	op: string;
+	/** The kind of record it lists, when it names one. */
+	kind: string | null;
+	/** That kind as the page's space calls it. */
+	kindName: string | null;
+	/** The role it keeps to, when it names one. */
+	role: string | null;
+	/** The most it lists, when it says. */
+	limit: string | null;
+	/** A copy made now would hold its answer; false = left out of every copy. */
+	goesOut: boolean;
+}
 /** A column every record has, named by the reader's language. */
 export type CoreColumn = "created" | "title" | "updated";
 /** What a copy would hold, shown before it goes. */
@@ -39484,6 +39561,32 @@ export interface LooseViewCopy {
 	/** Who sent it, by name; null when the account has none. */
 	sentBy: string | null;
 	sharedAt: Date | null;
+}
+export interface PageSendingVersion {
+	id: string;
+	/** Its place in the page's history. */
+	number: number;
+	createdAt: Date;
+	/** It holds the page exactly as it is now. */
+	isCurrent: boolean;
+}
+export interface PageSending {
+	/** What it is a part of, so it is not sent on its own; null = a page to send. */
+	partOf: "look" | null;
+	/** Null: the page never said what it reads, so a copy of it holds no data. */
+	reads: PublishedReadPlan[] | null;
+	/** Null, like the rest, for whoever does not send the page. */
+	versions: {
+		/** What a person is sent. Null: the page has no version yet. */
+		newest: PageSendingVersion | null;
+		/** What the public is sent instead, when the page has a release. */
+		released: (PageSendingVersion & {
+			releaseNumber: number;
+		}) | null;
+		/** The page's text as it is now, counted by its writes. */
+		revision: number;
+	} | null;
+	pageFingerprint: string | null;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -59581,6 +59684,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				agentUserId: string | null;
+				contentWithheld: boolean;
 				correlationId: string | null;
 				createdAt: Date;
 				createdByKind: ProvenanceKind | null;
@@ -59619,11 +59723,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				items: {
+					contentWithheld: boolean;
 					createdAt: Date;
 					id: string;
 					preview: string | null;
 					profileSlug: string;
-					propertiesPreview: string;
+					propertiesPreview: string | null;
 					status: string | null;
 					title: string | null;
 					updatedAt: Date;
@@ -60192,6 +60297,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				externalLinks?: {
 					createdAt: string;
 					externalId: string;
+					host?: string | undefined;
 					provider: string;
 					url?: string | undefined;
 				}[] | undefined;
@@ -69372,6 +69478,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						humanOnly: boolean;
 						key: string;
 						label: string;
+						quietAfterDays?: number | undefined;
 						requires?: ({
 							blockerKey: string;
 							clearedBy?: {
@@ -69446,6 +69553,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					humanOnly: boolean;
 					key: string;
 					label: string;
+					quietAfterDays?: number | undefined;
 					requires?: ({
 						blockerKey: string;
 						clearedBy?: {
@@ -69752,6 +69860,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				description: string | null;
 				harness: string;
+				installPackage: string | null;
 				mark: string | null;
 				name: string;
 				slug: string;
@@ -79153,6 +79262,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				cursor?: string | undefined;
 				detail?: "full" | "lean" | "summary" | undefined;
 				excludeBookkeeping?: boolean | undefined;
+				excludeDraftSessions?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
 				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
@@ -81180,6 +81290,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: SharedPage;
 		}>;
+		pageSending: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageSending;
+		}>;
 		policyChangeEffect: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -81201,6 +81318,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reasoning?: string | undefined;
 				resourceId: string;
 				resourceType: "document" | "entity" | "project" | "view";
+				shown?: {
+					pageFingerprint: string;
+					versionId: string;
+				} | undefined;
 			};
 			meta: object;
 			output: PublishResult;
@@ -81411,6 +81532,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 				email: string;
 				expiresAt?: unknown;
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				versionId: string;
 			};
@@ -81508,6 +81630,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updatePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				shareId: string;
 				versionId: string;

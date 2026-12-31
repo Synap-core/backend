@@ -65,25 +65,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import type { McpToolContext } from "./shared.js";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const { readHandlers } = await import("./read.js");
 const { hubRelationsRouter } = await import("../../hub-protocol/relations.js");
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    return `"${c.name}" ${type}${pk}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -165,7 +150,10 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values())
+    await h.client!.exec(
+      pgliteTableDdl(t).replace("create table", "create table if not exists")
+    );
 
   for (const u of [U, O]) {
     await q(`insert into users (id, email) values ($1, $2)`, [

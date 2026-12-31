@@ -74,17 +74,23 @@ describe("resolveAgentTemplate — the one template seam", () => {
       // Built in: the official template's wake, as the catalog publishes it
       // (a runner needs no copy of its own).
       wake: officialAgentTemplateOf("claude-code")!.spec.wake,
-      run: null,
-      // Built in: declares no accepts, so every work protocol.
-      accepts: null,
+      // How its run is read and resumed, from the same template.
+      run: officialAgentTemplateOf("claude-code")!.spec.run,
+      accepts: ["code", "work-folder"],
       // Built in: the official template's own wake, so Synap's own.
       official: true,
     });
     expect(CLAUDE.wake?.program).toBe("claude");
+    expect(CLAUDE.run).toMatchObject({
+      output: "stream-json",
+      resumeArgs: ["--resume", "{resumeId}"],
+    });
     expect(resolveAgentTemplate({ agentType: "codex" })).toMatchObject({
       label: "Codex",
       wakes: true,
       wake: { program: "codex" },
+      // Code work too: its wake may change files in the folder of its run.
+      accepts: ["code", "work-folder"],
     });
   });
 

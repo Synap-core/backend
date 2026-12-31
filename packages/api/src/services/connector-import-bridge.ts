@@ -44,6 +44,10 @@ import {
   type Readable,
 } from "../connectors/ConnectorRegistry.js";
 import { resolveNangoConnector } from "../connectors/index.js";
+import {
+  NOT_YOUR_ACCOUNT_MESSAGE,
+  callerOwnsMessagingAccount,
+} from "../connectors/messaging-account-scope.js";
 import { gateCapabilityExecution } from "./capabilities/gate-capability-execution.js";
 import { resolveNotEnabledRefusal } from "./capabilities/propose-capability-enable.js";
 import { ImportOrchestrator } from "./import-orchestrator.js";
@@ -237,6 +241,14 @@ export async function pullToImport(
             : "requires approval",
       };
     }
+  }
+
+  // A messaging read names a provider account: it is one of the caller's own.
+  if (
+    request.kind === "messaging" &&
+    !(await callerOwnsMessagingAccount(ctx.userId, request.accountId))
+  ) {
+    throw new Error(NOT_YOUR_ACCOUNT_MESSAGE);
   }
 
   const result: ReadResult = await readViaConnector(connector, request);
