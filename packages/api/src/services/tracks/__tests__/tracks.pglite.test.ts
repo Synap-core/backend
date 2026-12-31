@@ -2335,6 +2335,7 @@ describe("reopenTrack — a closed goal comes back as a NEW version (R8)", () =>
         proposalType: "create",
         workspaceId: null,
         agentUserId: AGENT,
+        subjectUserId: USER,
         data: { data },
       },
       userId: USER,
