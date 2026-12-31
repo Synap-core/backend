@@ -42,6 +42,7 @@ export const en = {
   "goal.lead.sendFailed":
     "We couldn’t confirm it was sent. Try again: it won’t be sent twice.",
   "goal.lead.nobody": "Nobody leads this goal yet",
+  "goal.lead.somebody": "Someone leads this goal",
   "goal.lead.charge": "Put in charge",
   "goal.lead.charge.aria": "Choose who leads this goal",
   "goal.lead.charge.held": "{name} now leads this goal.",
@@ -96,6 +97,7 @@ export const fr: Catalog<typeof en> = {
   "goal.lead.sendFailed":
     "Envoi non confirmé. Réessayez : le message ne partira pas deux fois.",
   "goal.lead.nobody": "Personne ne pilote encore cet objectif",
+  "goal.lead.somebody": "Quelqu’un pilote cet objectif",
   "goal.lead.charge": "Mettre aux commandes",
   "goal.lead.charge.aria": "Choisir qui pilote cet objectif",
   "goal.lead.charge.held": "{name} pilote maintenant cet objectif.",

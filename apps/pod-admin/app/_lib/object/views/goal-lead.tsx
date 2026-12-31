@@ -149,6 +149,7 @@ export function GoalLeadBlock({
   goalId,
   conversationId,
   lead,
+  led,
   closed,
   quietSend,
   viewerId,
@@ -160,6 +161,8 @@ export function GoalLeadBlock({
   /** `tracks.get`'s: undefined = the pod did not say, null = no room yet. */
   conversationId: string | null | undefined;
   lead: GoalLeadFacts | null | undefined;
+  /** Someone leads it, also when the reader may not open their session. */
+  led: boolean | undefined;
   closed: boolean;
   /** Another primary button shows on the page: Send is not filled. */
   quietSend: boolean;
@@ -234,7 +237,13 @@ export function GoalLeadBlock({
       variant="flat"
       title={t("goal.lead.title")}
       actions={
-        lead ? undefined : <NoLead choices={choices} control={control} />
+        lead ? undefined : led ? (
+          <span className="type-meta text-foreground/70">
+            {t("goal.lead.somebody")}
+          </span>
+        ) : (
+          <NoLead choices={choices} control={control} />
+        )
       }
     >
       <div className="flex flex-col gap-3" data-testid="goal-lead">

@@ -137,6 +137,15 @@ describe("tracks.setLead", () => {
     expect(await leadOf(g)).toBeNull();
   });
 
+  it("a reader who may not open the lead's session is told someone leads, never who", async () => {
+    const g = await goal();
+    const read = () =>
+      readGoalConversation(g, { userId: "user-colleague", roster: true });
+    expect(await read()).toMatchObject({ lead: null, led: false });
+    await as().setLead({ id: g, sessionId: await session(), lead: true });
+    expect(await read()).toMatchObject({ lead: null, led: true });
+  });
+
   it("refuses when a live lead exists, by name, and changes nothing", async () => {
     const g = await goal();
     const first = await session();

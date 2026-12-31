@@ -85299,6 +85299,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					status: string;
 					title: string;
 				} | null | undefined;
+				led?: boolean | undefined;
 				loop: GoalLoopSettings;
 				methodVersion: string;
 				movedAt?: string | null;

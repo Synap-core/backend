@@ -842,6 +842,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                   goalId={id}
                   conversationId={goal.conversationId}
                   lead={goal.lead}
+                  led={goal.led}
                   closed={closed}
                   quietSend={layout.primary !== null}
                   viewerId={viewerId}

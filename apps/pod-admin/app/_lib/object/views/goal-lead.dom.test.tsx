@@ -195,6 +195,7 @@ function Harness(props: Props) {
       goalId={h.GOAL}
       conversationId={h.ROOM}
       lead={null}
+      led={false}
       closed={false}
       quietSend={false}
       viewerId={ME}
@@ -570,6 +571,13 @@ describe("who leads", () => {
 
   it("a session list that could not be read offers no menu either", async () => {
     await mount({ sessions: null });
+    expect(button(en["goal.lead.charge"])).toBeUndefined();
+  });
+
+  it("with a lead this reader may not open, says someone leads, and offers no menu", async () => {
+    await mount({ led: true, sessions });
+    expect(text()).toContain(en["goal.lead.somebody"]);
+    expect(text()).not.toContain(en["goal.lead.nobody"]);
     expect(button(en["goal.lead.charge"])).toBeUndefined();
   });
 
