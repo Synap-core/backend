@@ -484,24 +484,25 @@ describe("countNeedsYouByScope", () => {
     expect(grouped.truncated).toBe(true);
   });
 
-  it("signals.list needs-you: a plain read and a kinds-filtered read of one scope share the attention read", async () => {
+  it("signals.list needs-you: a plain read and a kinds-filtered read of one scope share one attention read", async () => {
     // Both read at the full cluster page and cut after, so they share a key
-    // (`attention-share`); the plain read used to key on `input.limit`.
+    // (`attention-share`); the plain read used to key on `input.limit`. Run
+    // together so the second JOINS the first in flight (this fixture's read
+    // is not kept: not every half answers in it).
     h.owedReads = 0;
-    const plain = await signalsRouter
-      .createCaller(ctx)
-      .list({ lens: "needs-you", workspaceId: W5, limit: 5 } as never);
-    const readsAfterPlain = h.owedReads;
-    const filtered = await signalsRouter.createCaller(ctx).list({
-      lens: "needs-you",
-      workspaceId: W5,
-      limit: 5,
-      kinds: [SIGNAL_KINDS[0]],
-    } as never);
+    const [plain, filtered] = await Promise.all([
+      signalsRouter
+        .createCaller(ctx)
+        .list({ lens: "needs-you", workspaceId: W5, limit: 5 } as never),
+      signalsRouter.createCaller(ctx).list({
+        lens: "needs-you",
+        workspaceId: W5,
+        limit: 5,
+        kinds: [SIGNAL_KINDS[0]],
+      } as never),
+    ]);
     expect(plain.signals).toBeDefined();
     expect(filtered.signals).toBeDefined();
-    // The plain read computed (non-vacuity), the filtered read joined it.
-    expect(readsAfterPlain).toBeGreaterThan(0);
-    expect(h.owedReads).toBe(readsAfterPlain);
+    expect(h.owedReads).toBe(1);
   });
 });
