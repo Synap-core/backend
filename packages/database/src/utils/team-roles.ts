@@ -206,6 +206,40 @@ async function nearestSeats(
   return pod ? [{ kind: "pod", ...pod }] : [];
 }
 
+/**
+ * An owner is never limited, by any seat nearer than theirs: the pod's owner,
+ * and the owner of the space asked about. A project seat, a role given to
+ * them, or a limit stored on a row never narrows what they may do. Asked
+ * before the nearest seat is read.
+ */
+async function holdsOwnerSeat(
+  database: Database,
+  personId: string,
+  place: TeamRolePlace
+): Promise<boolean> {
+  const holders = membershipHolderIds(personId);
+  const [pod]: Array<{ role: string }> = await database
+    .select({ role: podMembers.podRole })
+    .from(podMembers)
+    .where(
+      and(inArray(podMembers.userId, holders), isNull(podMembers.removedAt))
+    )
+    .limit(1);
+  if (pod?.role === "owner") return true;
+  if (!place.workspaceId) return false;
+  const [space]: Array<{ role: string }> = await database
+    .select({ role: workspaceMembers.role })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, place.workspaceId),
+        inArray(workspaceMembers.userId, holders)
+      )
+    )
+    .limit(1);
+  return space?.role === "owner";
+}
+
 type RoleRow = {
   id: string;
   name: string;
@@ -405,6 +439,12 @@ export async function roleAnswerOf(
   personId: string,
   place: TeamRolePlace
 ): Promise<TeamRoleAnswer | null> {
+  if (await holdsOwnerSeat(database, personId, place))
+    return {
+      answer: "goes_ahead",
+      role: await systemTeamRole(database, "owner"),
+      seat: place.workspaceId ? "space" : "pod",
+    };
   const seats = await nearestSeats(database, personId, place);
   let held: TeamRoleAnswer | null = null;
   for (const seat of seats) {
@@ -772,6 +812,7 @@ export async function teamRoleWriteRefusal(
       ? req.projectIds.map((projectId) => ({ ...space, projectId }))
       : [space];
     for (const place of places) {
+      if (await holdsOwnerSeat(database, args.personId, place)) continue;
       const held = await teamRoleOf(database, args.personId, place);
       if (!held || held.role.id === null) continue;
       // A default row narrows only once edited: unedited, it answers as the
