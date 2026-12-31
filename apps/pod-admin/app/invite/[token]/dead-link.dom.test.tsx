@@ -32,21 +32,6 @@ const h = vi.hoisted(() => ({
   refetched: 0,
 }));
 
-const query = (read: () => Answer) => ({
-  useQuery: (_input: unknown, opts?: { enabled?: boolean }) => {
-    const on = opts?.enabled !== false;
-    return {
-      data: on ? read().data : undefined,
-      isError: on && read().isError === true,
-      error: on ? (read().error ?? null) : null,
-      isLoading: false,
-      refetch: async () => {
-        h.refetched += 1;
-      },
-    };
-  },
-});
-
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.params),
 }));
@@ -55,23 +40,40 @@ vi.mock("../../../lib/kratos-flow", async (importOriginal) => ({
   whoami: async () =>
     h.email ? { identity: { id: "p-1", traits: { email: h.email } } } : null,
 }));
-vi.mock("../../../lib/trpc", () => ({
-  trpc: {
-    workspaces: {
-      previewInvite: query(() => ({ data: h.preview })),
-      acceptInvite: {
-        useMutation: () => ({
-          isPending: false,
-          mutateAsync: async () => ({}),
-        }),
-      },
-      isPodMember: query(() => h.member),
-      list: query(() => h.spaces),
+vi.mock("../../../lib/trpc", () => {
+  const query = (read: () => Answer) => ({
+    useQuery: (_input: unknown, opts?: { enabled?: boolean }) => {
+      const on = opts?.enabled !== false;
+      return {
+        data: on ? read().data : undefined,
+        isError: on && read().isError === true,
+        error: on ? (read().error ?? null) : null,
+        isLoading: false,
+        refetch: async () => {
+          h.refetched += 1;
+        },
+      };
     },
-    preferences: { get: query(() => ({ data: {} })) },
-    apps: { podApproved: query(() => ({ data: [] })) },
-  },
-}));
+  });
+
+  return {
+    trpc: {
+      workspaces: {
+        previewInvite: query(() => ({ data: h.preview })),
+        acceptInvite: {
+          useMutation: () => ({
+            isPending: false,
+            mutateAsync: async () => ({}),
+          }),
+        },
+        isPodMember: query(() => h.member),
+        list: query(() => h.spaces),
+      },
+      preferences: { get: query(() => ({ data: {} })) },
+      apps: { podApproved: query(() => ({ data: [] })) },
+    },
+  };
+});
 vi.mock("../../_lib/receiver-shell", () => ({
   ReceiverShell: ({ children }: { children?: ReactNode }) =>
     createElement("div", null, children),
