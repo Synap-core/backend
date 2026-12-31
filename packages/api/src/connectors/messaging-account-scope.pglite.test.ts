@@ -116,8 +116,18 @@ beforeAll(async () => {
     isPodWide: true,
   } as never);
   await db.insert(schema.messagingAccounts).values([
-    { userId: USER_A, provider: "linkedin", externalId: ACCOUNT_A },
-    { userId: USER_B, provider: "linkedin", externalId: ACCOUNT_B },
+    {
+      id: "row-a",
+      userId: USER_A,
+      provider: "linkedin",
+      externalId: ACCOUNT_A,
+    },
+    {
+      id: "row-b",
+      userId: USER_B,
+      provider: "linkedin",
+      externalId: ACCOUNT_B,
+    },
   ] as never);
 });
 
