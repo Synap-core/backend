@@ -320,7 +320,9 @@ type ReviewedProposal = {
 };
 
 /** Whose a request on one person's own account is; `undefined` for any other. */
-function personalOwnerOf(row: ReviewedProposal): string | null | undefined {
+function personalOwnerOf(
+  row: Pick<ReviewedProposal, "targetType" | "subjectUserId">
+): string | null | undefined {
   return isPersonalTarget(row.targetType ?? null)
     ? (row.subjectUserId ?? null)
     : undefined;
@@ -794,6 +796,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
       | "targetId"
       | "sessionId"
       | "proposalType"
+      | "subjectUserId"
     >
   ) => ReviewAuthorityFacts
 > {
