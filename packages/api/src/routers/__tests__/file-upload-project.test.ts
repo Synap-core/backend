@@ -93,6 +93,11 @@ vi.mock("../../utils/stored-file-access.js", () => ({
   loadSignableDocument: vi.fn(),
   loadSignableFileEntity: vi.fn(),
 }));
+// The person's team role reads the database, which this mock does not serve:
+// pinned on real SQL in access/person-grant-outside-doors.pglite.test.ts.
+vi.mock("../../utils/team-role-write-check.js", () => ({
+  assertTeamRoleMayWrite: vi.fn(async () => undefined),
+}));
 vi.mock("@synap/auth", () => ({
   authMiddleware: async (
     c: { set: (k: string, v: unknown) => void },

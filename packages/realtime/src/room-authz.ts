@@ -82,7 +82,9 @@ export async function decidePrincipalJoinRoom(
   const self = selfRoomOnlyVerdict(roomId, principal);
   if (self !== null) return self;
   // The door's own rule (`canRead(p, {room})`, which `canJoinRoom` wraps):
-  // a failed grant or row read throws here instead of denying.
+  // a failed grant, team-role or row read throws here instead of denying.
+  // It enters the person's team roles itself, so a role narrowed while the
+  // socket is open answers here as it does at the join.
   return canRead(await principalOf(principal), { room: roomId });
 }
 

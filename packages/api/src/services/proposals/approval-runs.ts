@@ -83,6 +83,7 @@ import {
   type ProposalApproveOutcome,
   type ProposalApprovePayload,
 } from "@synap/jobs/workers/proposal-approve-worker.js";
+import { runForPerson } from "../../access/person-grant.js";
 import type { Context } from "../../context.js";
 import type { MaterializeProgress } from "../../utils/materialize-composite.js";
 import { readWeakDedupWire } from "../../utils/weak-dedup-wire.js";
@@ -684,25 +685,28 @@ export async function runApprovalJob(
       await import("../../routers/proposals/apply-approval.js");
     // The request's context, rebuilt: the approver as the human user, the
     // workspace header the request carried. Every gate already ran in the
-    // request (`applyProposalApproval`); no agent can reach this point.
+    // request (`applyProposalApproval`); no agent can reach this point. The
+    // approver's team roles bound what it reads, as they did the request.
     const ctx = {
       db,
       authenticated: true,
       userId: run.userId,
       workspaceId: run.requestWorkspaceId ?? null,
     } as unknown as Context;
-    const result = await completeProposalApproval(
-      {
-        proposal,
-        userId: run.userId,
-        input: {
-          ...(run.input as BackgroundApprovalInput),
-          proposalId: proposal.id,
+    const result = await runForPerson(run.userId, null, () =>
+      completeProposalApproval(
+        {
+          proposal,
+          userId: run.userId,
+          input: {
+            ...(run.input as BackgroundApprovalInput),
+            proposalId: proposal.id,
+          },
+          ctx,
         },
-        ctx,
-      },
-      (run.viaApp as ApprovalViaApp | null) ?? null,
-      { onProgress: progress.write }
+        (run.viaApp as ApprovalViaApp | null) ?? null,
+        { onProgress: progress.write }
+      )
     );
     await progress.flush();
     if (!result.success) {

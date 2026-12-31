@@ -43,7 +43,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
-import { canPrincipalJoinRoom } from "../room-authz.js";
+import {
+  canPrincipalJoinRoom,
+  decidePrincipalJoinRoom,
+} from "../room-authz.js";
 
 const asUser = (userId: string) => ({ kind: "user" as const, userId });
 
@@ -470,5 +473,52 @@ describe("canPrincipalJoinRoom(app presence ticket) — one channel, as its key"
     expect(await canPrincipalJoinRoom(`channel:${thread}`, stranger)).toBe(
       false
     );
+  });
+});
+
+/**
+ * Team roles (0597): the sweep of the open sockets (`decidePrincipalJoinRoom`)
+ * answers as the join does, so a role narrowed while the socket is open takes
+ * its person out of the room at the next sweep. A role that cannot be read is
+ * no verdict: it throws (the sweep then keeps the socket), never "allowed".
+ */
+describe("the sweep judges a room under the person's team role", () => {
+  const narrow = async (ws: string) => {
+    const role = randomUUID();
+    await q(
+      `insert into grant_roles (id, scope, name, permissions, for_people, base, acts)
+       values ($1,'pod','Field worker','{entity.engagement.read}'::text[],true,'editor','{}'::jsonb)`,
+      [role]
+    );
+    await q(
+      `update workspace_members set team_role_id = $1 where workspace_id = $2 and user_id = $3`,
+      [role, ws, WS_MEMBER]
+    );
+  };
+
+  it("a space's room: out once the role is narrowed; a colleague stays", async () => {
+    const ws = await world();
+    const room = `workspace:${ws}`;
+    expect(await decidePrincipalJoinRoom(room, asUser(WS_MEMBER))).toBe(true);
+    await narrow(ws);
+    expect(await canPrincipalJoinRoom(room, asUser(WS_MEMBER))).toBe(false);
+    expect(await decidePrincipalJoinRoom(room, asUser(WS_MEMBER))).toBe(false);
+    expect(await decidePrincipalJoinRoom(room, asUser(OWNER))).toBe(true);
+  });
+
+  it("roles that cannot be read: the sweep's check throws, the join is refused", async () => {
+    const ws = await world();
+    const room = `workspace:${ws}`;
+    await h.client!.exec(`alter table grant_roles rename to grant_roles_gone`);
+    try {
+      await expect(
+        decidePrincipalJoinRoom(room, asUser(WS_MEMBER))
+      ).rejects.toThrow();
+      expect(await canPrincipalJoinRoom(room, asUser(WS_MEMBER))).toBe(false);
+    } finally {
+      await h.client!.exec(
+        `alter table grant_roles_gone rename to grant_roles`
+      );
+    }
   });
 });

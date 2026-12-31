@@ -70,6 +70,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// Nobody here holds a team role (read from the DB): what a role hides from a
+// reader is pinned in access/person-grant-outside-doors.pglite.test.ts.
+vi.mock("../../../access/person-grant.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  runWithPersonGrantOf: async (_id: unknown, fn: () => unknown) => fn(),
+}));
+
 vi.mock("./_shared.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./_shared.js")>();
   return {

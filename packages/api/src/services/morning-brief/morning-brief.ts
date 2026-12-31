@@ -74,6 +74,7 @@ import {
 import { homeMoves } from "@synap-core/types/lens";
 import { needsYouBuckets } from "@synap-core/types/needs-you";
 import { proactivePostHeldBy } from "@synap/jobs/utils/proactive-post.js";
+import { runForPerson } from "../../access/person-grant.js";
 import type { Context } from "../../context.js";
 import {
   NotificationService,
@@ -287,7 +288,10 @@ async function readNeedsYouForBrief(userId: string): Promise<NeedsYouForBrief> {
     agentUserId: null,
     isHubProtocol: false,
   } as unknown as Context);
-  return needsYouForBrief(await caller.needsYou({}));
+  // Outside a request: read under the person's team roles, as Home is.
+  return needsYouForBrief(
+    await runForPerson(userId, null, () => caller.needsYou({}))
+  );
 }
 
 /**

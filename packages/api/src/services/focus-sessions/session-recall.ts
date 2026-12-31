@@ -107,6 +107,7 @@ import {
   type RecalledItem,
   type RecallSkipReason,
 } from "@synap-core/types/focus-sessions";
+import { runForPerson } from "../../access/person-grant.js";
 import { projectSessionKind, startedByAutomation } from "./session-kind.js";
 import { tokenize } from "../routing/suggest-routes.js";
 import { lensAffinity, type LensFocus } from "../retrieval/lens-signal.js";
@@ -310,14 +311,17 @@ async function defaultRetrieve(args: {
   const { retrieve } = await import("../retrieval/retrieve.js");
   // Pod-wide (header §2): the catalog is the pod-wide profile union.
   const { catalog } = await resolveKnowledgeLens(args.userId, undefined);
-  const result = await retrieve({
-    query: args.query,
-    userId: args.userId,
-    workspaceId: null,
-    focus: args.focus,
-    limit: args.limit,
-    catalog,
-  });
+  // Runs in a job: read under the owner's team roles, as their own ask is.
+  const result = await runForPerson(args.userId, null, () =>
+    retrieve({
+      query: args.query,
+      userId: args.userId,
+      workspaceId: null,
+      focus: args.focus,
+      limit: args.limit,
+      catalog,
+    })
+  );
   return result.entities.map((e) => ({
     id: String(e.id),
     title: (e.title as string | null) ?? null,

@@ -23,6 +23,8 @@ import {
   listableEntityWhere,
 } from "@synap/database";
 
+import { maskAnswer } from "../../../access/hidden-fields.js";
+import { runWithPersonGrantOf } from "../../../access/person-grant.js";
 import { entityReadVisibleWhere } from "../../entities/helpers.js";
 import { generateShareToken, hashToken } from "../../../utils/share-token.js";
 import { openLink } from "../../../utils/deep-links.js";
@@ -571,7 +573,12 @@ export function registerCalendarFeedRoutes(app: HubHono): void {
       );
     }
 
-    const visible = await loadOwnedCalendarEntities(row.userId);
+    // No sign-in ran here (the token is the credential), so the owner's team
+    // roles are entered here: the feed carries what they read in the app,
+    // without the fields hidden from them.
+    const visible = await runWithPersonGrantOf(row.userId, async () =>
+      maskAnswer(await loadOwnedCalendarEntities(row.userId))
+    );
     const now = new Date();
     const { ics, maxUpdatedAt } = buildSynapCalendarIcs(
       visible,

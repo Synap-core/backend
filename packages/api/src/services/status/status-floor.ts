@@ -49,6 +49,7 @@ import type { SQL } from "drizzle-orm";
 import type { StatusEventSubjectType } from "@synap-core/types/events";
 import { bridgeRequestHeaders } from "../../utils/chat-realtime-broadcast.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
+import { runForPerson } from "../../access/person-grant.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { readThingRoles } from "./status-roles.js";
@@ -260,7 +261,8 @@ async function readListeningUserIds(): Promise<string[] | null> {
 /**
  * Every listening account `mayRead` admits (every account of the pod when the
  * listening set cannot be read), asked OUTSIDE the request that made the
- * write (the writer's key grant never narrows another reader).
+ * write (the writer's key grant never narrows another reader), each under
+ * their OWN team roles: a push reaches them only if their read would.
  * THROWS: a failed read is not "nobody".
  */
 function readersOf(
@@ -274,7 +276,9 @@ function readersOf(
     const ask = async (ids: string[]) => {
       for (let i = 0; i < ids.length; i += AUDIENCE_CONCURRENCY) {
         const part = ids.slice(i, i + AUDIENCE_CONCURRENCY);
-        const ok = await Promise.all(part.map(mayRead));
+        const ok = await Promise.all(
+          part.map((id) => runForPerson(id, null, () => mayRead(id)))
+        );
         part.forEach((id, j) => {
           if (ok[j]) readers.push(id);
         });
