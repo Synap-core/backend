@@ -129,12 +129,15 @@ describe("output notification — routed through the canonical write door", () =
   });
 
   it("entityId becomes sourceId and derives a groupKey when config.groupKey is absent", async () => {
-    await run({ body: "note", entityId: "entity-9" });
+    await run({
+      body: "note",
+      entityId: "0b7e6a52-3c1d-4f8e-9a60-5d2f1c7b8e94",
+    });
 
     expect(createNotificationViaServiceMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        sourceId: "entity-9",
-        groupKey: `automation.auto-1.entity-9.${notificationDigest("Automation notification", "note")}`,
+        sourceId: "0b7e6a52-3c1d-4f8e-9a60-5d2f1c7b8e94",
+        groupKey: `automation.auto-1.0b7e6a52-3c1d-4f8e-9a60-5d2f1c7b8e94.${notificationDigest("Automation notification", "note")}`,
       })
     );
   });

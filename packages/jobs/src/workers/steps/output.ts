@@ -41,6 +41,7 @@ import {
   ChannelRepository,
   canonicalLifecycleOptionKey,
   verifyPermission,
+  CANONICAL_UUID_RE,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import {
@@ -1067,7 +1068,10 @@ export async function executeOutputStep(
         workspaceId,
         sourceType: "automation",
         // entityId takes priority as sourceId so frontend can deep-link to the entity
-        sourceId: entityId ?? automationContext.automationId,
+        sourceId:
+          entityId && CANONICAL_UUID_RE.test(entityId)
+            ? entityId
+            : automationContext.automationId,
         data: { title, body },
         ...(groupKey ? { groupKey } : {}),
       });

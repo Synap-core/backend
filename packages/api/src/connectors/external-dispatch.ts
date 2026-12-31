@@ -1583,7 +1583,6 @@ export async function sendExternalMessage(
       workspaceId: input.delivery.workspaceId,
       provider: provider ?? "messaging",
       channelRef: threadId,
-      content: body,
     });
   }
 

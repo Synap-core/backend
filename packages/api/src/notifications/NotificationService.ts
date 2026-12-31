@@ -38,6 +38,7 @@ import { emitChatEvent } from "../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../realtime/socket-events.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { getNotificationDef } from "./registry.js";
+import { mayOpenNotice } from "./subject-access.js";
 import { formatMessage, type ParamValue } from "@synap-core/types/i18n";
 import { sendExpoPush } from "./expo-push.js";
 import { openLink, podPublicOrigin } from "../utils/deep-links.js";
@@ -582,6 +583,22 @@ export const NotificationService = {
     const dedupeKey = resolveNotificationDedupeKey(def, groupKey);
 
     try {
+      // ── The reader ─────────────────────────────────────────────────────
+      // A notice goes only to someone who may open what it is about, by their
+      // own rights (`subject-access.ts`): else no row, no push, no socket.
+      if (!(await mayOpenNotice(input.userId, { ...input, groupKey }))) {
+        logger.debug(
+          {
+            type: input.type,
+            userId: input.userId,
+            sourceType: input.sourceType,
+            sourceId: input.sourceId,
+          },
+          "The recipient may not open what this is about — skipping"
+        );
+        return undefined;
+      }
+
       // ── Routing enforcement ────────────────────────────────────────────
       // Check user preferences: global kill switch, routing rules, quiet hours.
       // routingRules stores category-based rules: { "governance": "mute", "ai": "in_app", ... }
@@ -1201,14 +1218,17 @@ export const NotificationService = {
    * `rethrowFailure` the first one is thrown once everyone else was told.
    * `skipUserIds`: members a retrying producer already told. `subjectUserId` (in
    * `data`, optional) is the person the alert is ABOUT — never a recipient
-   * filter; every member is notified. Returns the created notification ids.
+   * filter; every member is notified. `dataFor`: what one member is told, when
+   * they are not all told the same. Returns the created notification ids.
    */
   async createForWorkspace({
     skipUserIds,
+    dataFor,
     ...input
   }: Omit<CreateNotificationInput, "userId"> & {
     workspaceId: string;
     skipUserIds?: ReadonlySet<string>;
+    dataFor?: (userId: string) => Record<string, unknown>;
   }): Promise<string[]> {
     const members = await db.query.workspaceMembers.findMany({
       where: eq(workspaceMembers.workspaceId, input.workspaceId),
@@ -1220,6 +1240,7 @@ export const NotificationService = {
       if (skipUserIds?.has(member.userId)) continue;
       const id = await NotificationService.create({
         ...input,
+        ...(dataFor ? { data: dataFor(member.userId) } : {}),
         userId: member.userId,
       }).catch((err) => {
         logger.warn(
