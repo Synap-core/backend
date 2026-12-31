@@ -26,7 +26,6 @@ import {
   eq,
   inArray,
   isNull,
-  links,
   or,
   messagingAccounts,
   skills,
@@ -38,6 +37,7 @@ import {
   isUnipileHost,
 } from "../../connectors/messaging-account-scope.js";
 import type { ProviderVerbSpec } from "@synap/database/schema";
+import { requiredToolIdsOf } from "./file-parameters.js";
 import {
   parseCredentialRef,
   type CredentialRefScheme,
@@ -215,25 +215,6 @@ async function declaredToolIds(
   return rows.map((r) => r.id);
 }
 
-/** The tools a verb DECLARES (`skill → requires → tool`, as `requiredToolIdsOf`). */
-async function requiredToolIds(
-  reader: Reader,
-  skillId: string
-): Promise<string[]> {
-  const rows = await reader
-    .select({ toolId: links.toId })
-    .from(links)
-    .where(
-      and(
-        eq(links.fromType, "skill"),
-        eq(links.fromId, skillId),
-        eq(links.toType, "tool"),
-        eq(links.linkType, "requires")
-      )
-    );
-  return rows.map((r) => r.toolId);
-}
-
 /**
  * Will the run a `capability.run` request asks for act with the account of
  * the person it runs as? Read from the request's own data as every filing
@@ -296,7 +277,7 @@ export async function runUsesAPersonsAccount(
   }
   const spec = skill.providerSpec as ProviderVerbSpec | null;
   if (spec?.tool && credentialRefIsPerPerson(spec.tool)) return true;
-  const toolIds = await requiredToolIds(reader, skillId);
+  const toolIds = await requiredToolIdsOf(skillId, reader);
   if (spec?.tool) {
     toolIds.push(
       ...(await declaredToolIds(reader, spec.tool, request.workspaceId))

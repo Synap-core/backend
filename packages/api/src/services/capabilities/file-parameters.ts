@@ -322,9 +322,15 @@ export async function checkPodFilesAtAsk(
   return problems.length > 0 ? refusal(problems) : { ok: true, files };
 }
 
-/** The tools a verb DECLARES (`skill → requires → tool` links). */
-export async function requiredToolIdsOf(skillId: string): Promise<string[]> {
-  const rows = await db
+/**
+ * The tools a verb DECLARES (`skill → requires → tool` links). `reader`: a
+ * transaction the caller is in (a filing reads in its own), else the pool.
+ */
+export async function requiredToolIdsOf(
+  skillId: string,
+  reader: Pick<typeof db, "select"> = db
+): Promise<string[]> {
+  const rows = await reader
     .select({ toolId: links.toId })
     .from(links)
     .where(

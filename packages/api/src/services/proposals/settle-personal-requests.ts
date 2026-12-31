@@ -44,7 +44,7 @@ import {
   RUN_REQUEST_TYPE,
   type PersonalRequestRow,
 } from "@synap/database";
-import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
+import { discardProposalSourceBlob } from "../../utils/store-entity-source-blob.js";
 import { personWhoseAccountRunUses } from "../capabilities/run-account.js";
 
 const logger = createLogger({ module: "settle-personal-requests" });
@@ -172,17 +172,10 @@ export async function settlePersonalRequests(
   let read = 0;
   let after: { at: Date; id: string } | null = null;
   for (let page = 0; page < PAGES_PER_SWEEP; page++) {
+    // The page names the runs; each is then read alone, whole, since the
+    // reading of its account looks at whatever its data says.
     const unread = await db
-      .select({
-        id: proposals.id,
-        createdAt: proposals.createdAt,
-        targetId: proposals.targetId,
-        workspaceId: proposals.workspaceId,
-        targetType: proposals.targetType,
-        proposalType: proposals.proposalType,
-        subjectUserId: proposals.subjectUserId,
-        data: proposals.data,
-      })
+      .select({ id: proposals.id, createdAt: proposals.createdAt })
       .from(proposals)
       .where(
         and(
@@ -202,8 +195,22 @@ export async function settlePersonalRequests(
       )
       .orderBy(proposals.createdAt, proposals.id)
       .limit(PER_SWEEP);
-    for (const row of unread) {
+    for (const { id } of unread) {
       try {
+        const [row] = await db
+          .select({
+            id: proposals.id,
+            targetId: proposals.targetId,
+            workspaceId: proposals.workspaceId,
+            targetType: proposals.targetType,
+            proposalType: proposals.proposalType,
+            subjectUserId: proposals.subjectUserId,
+            data: proposals.data,
+          })
+          .from(proposals)
+          .where(eq(proposals.id, id))
+          .limit(1);
+        if (!row) continue;
         await settleRunRequest(row);
         read++;
       } catch (err) {
@@ -264,9 +271,28 @@ export async function settlePersonalRequests(
       ended: { reason: "lapsed" },
       from: [...UNDECIDED_PROPOSAL_STATUSES],
       where: and(inArray(proposals.id, gone), NOT_PARTLY_APPLIED),
-    }).returning({ id: proposals.id });
-    for (const r of rows) expired.push(r.id);
-    markProposalNotificationsActioned(expired);
+    }).returning({
+      id: proposals.id,
+      // Only the staged-file key the blob discard reads, never the payload.
+      sourceFile: drizzleSql<unknown>`${proposals.data} -> 'sourceFile'`,
+    });
+    // Its bell rows are settled by the move's own effect; its staged file is
+    // discarded here, as every door that ends a request does.
+    for (const r of rows) {
+      expired.push(r.id);
+      try {
+        await discardProposalSourceBlob({
+          database: db,
+          userId: null,
+          proposalData: { sourceFile: r.sourceFile },
+        });
+      } catch (err) {
+        logger.warn(
+          { err, proposalId: r.id },
+          "discarding an ended request's staged file failed (status already written)"
+        );
+      }
+    }
   }
   return { read, handedToPerson, expired };
 }
