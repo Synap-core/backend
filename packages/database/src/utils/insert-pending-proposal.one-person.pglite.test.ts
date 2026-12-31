@@ -21,6 +21,7 @@ import {
 const ANA = "person-ana";
 const BEN = "person-ben";
 const SESSION = randomUUID();
+const SPACE = randomUUID();
 let client: PGlite;
 let db: ReturnType<typeof drizzle>;
 
@@ -46,8 +47,13 @@ const run = (person: string, account?: string | null) =>
     data: { parameters: { box: "in" } },
     ...(account === undefined ? {} : { actsWithAccountOf: account }),
   });
+/**
+ * An ordinary request: a change filed in a space. (One in no space about a
+ * record that cannot be read is its asker's, so one per person.)
+ */
 const change = (person: string) =>
   message(person, {
+    workspaceId: SPACE,
     targetType: "entity",
     targetId: "e1",
     proposalType: "update",

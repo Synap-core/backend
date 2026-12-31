@@ -841,9 +841,9 @@ async function withoutKeptApproval<
  * A request applies only as the person it showed: whose it is (the account a
  * run uses, whose records a request touches) is read again, with the filing
  * door's function, from what the row says now. Somebody else's now, or
- * several people's: nothing runs and the request is asked again. Nobody's
- * alone now: the request is stamped so, and the ordinary ladder decides
- * whether this approver may approve it.
+ * several people's: nothing runs and the request is asked again. The
+ * approver's own now: stamped so, and it goes on. Nobody's alone now: stamped
+ * so, and the ordinary ladder decides whether this approver may approve it.
  */
 async function requestAsShown<
   P extends {
@@ -874,17 +874,19 @@ async function requestAsShown<
   if (now === undefined || now === data[ACTS_WITH_ACCOUNT_OF_KEY]) {
     return proposal;
   }
-  if (now !== null) {
+  // Now somebody else's, or several people's: nothing runs.
+  if (now !== null && now !== userId) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
         "Whose this request is has changed since it was shown, so nothing ran. Ask for it again.",
     });
   }
+  // Now nobody's alone, or the approver's own: stamped so, and it goes on.
   await db
     .update(proposals)
     .set({
-      data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), '{${drizzleSql.raw(ACTS_WITH_ACCOUNT_OF_KEY)}}', 'null'::jsonb, true)`,
+      data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), '{${drizzleSql.raw(ACTS_WITH_ACCOUNT_OF_KEY)}}', ${JSON.stringify(now)}::jsonb, true)`,
     })
     .where(eq(proposals.id, proposal.id));
   const { requestChangedPerson } =
@@ -892,8 +894,10 @@ async function requestAsShown<
   await requestChangedPerson(proposal.id, proposal.subjectUserId);
   const stamped = {
     ...proposal,
-    data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: null },
+    data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: now },
   };
+  // Their own: theirs to approve. Nobody's alone: the ordinary ladder decides.
+  if (now === userId) return stamped;
   const { allowed, reason } = await computeCanReviewApproval({
     proposal: stamped,
     userId,

@@ -630,9 +630,10 @@ describe("LIVE SHAPE — the person sends an AI draft filed in their run in anot
 
 describe("the session rung judges the person, the key's reach stays", () => {
   it("as the person under the CRM grant: the live draft may be revised and approved", async () => {
+    // The draft is its person's own: the personal rung answers first.
     expect(await ladder("live", "reject")).toEqual({
       allowed: true,
-      reason: "agent-owner",
+      reason: "owner",
     });
     expect((await ladder("live", "approve")).allowed).toBe(true);
   });

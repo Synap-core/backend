@@ -155,13 +155,16 @@ describe("insertPendingProposal — persisted sessionSource marker", () => {
         }),
       }),
     });
+    // Filed in a space: an ordinary request, whose twin is anybody's. (One in
+    // no space about a private record is its person's, with its own hash.)
+    const inSpace = { ...BASE, workspaceId: "space-1" };
     await insertPendingProposal(
-      { ...BASE, agentUserId: "agent-1", sessionSource: "derived" },
+      { ...inSpace, agentUserId: "agent-1", sessionSource: "derived" },
       executor as never
     );
     expect(inserted[0].data).toEqual({ title: "x", sessionSource: "derived" });
     expect(inserted[0].dedupHash).toBe(
-      computeProposalDedupHash({ ...BASE, data: { title: "x" } })
+      computeProposalDedupHash({ ...inSpace, data: { title: "x" } })
     );
   });
 });

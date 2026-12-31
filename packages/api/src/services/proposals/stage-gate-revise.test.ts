@@ -93,6 +93,8 @@ beforeEach(() => {
     targetId: "s1",
     agentUserId: AGENT,
     createdBy: AGENT,
+    // The filing door names the person the agent works for.
+    subjectUserId: HUMAN,
     data: structuredClone(GATE),
     revisionHistory: [],
   };
