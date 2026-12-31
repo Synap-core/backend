@@ -890,6 +890,23 @@ describe("each half of an approved start, on its own", () => {
     expect(await goalsIn(synap)).toHaveLength(2);
   });
 
+  it("a goal recorded for an agent comes back as its person's", async () => {
+    const synap = await project("An agent's");
+    const request = await reopening(synap, {
+      person: AGENT,
+      owner: U,
+      judge: X,
+      by: M,
+    });
+    await approve(X, request);
+    expect(
+      await q(
+        `select user_id from project_tracks where project_id = $1 and status <> 'archived'`,
+        [synap]
+      )
+    ).toEqual([{ user_id: U }]);
+  });
+
   it("a record the person who asked cannot open does not become their goal", async () => {
     const synap = await project("From a record");
     const from = async (space: string, title: string) => {
