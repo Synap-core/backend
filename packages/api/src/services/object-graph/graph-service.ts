@@ -55,6 +55,7 @@ import {
   projectTracks,
   automationRuns,
   drizzleSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
 import { DAY_MS } from "@synap-core/types/time";
@@ -1407,7 +1408,26 @@ export async function proposalNeighborNames(
     userId,
     roster: opts.roster ?? false,
   });
-  return nameRedactedProposals(readable);
+  // A personal request is named for its person by what it holds, for anyone
+  // else by its type.
+  const mine = rows.length
+    ? await db
+        .select({ id: proposals.id })
+        .from(proposals)
+        .where(
+          and(
+            inArray(
+              proposals.id,
+              rows.map((r) => r.id)
+            ),
+            personalRequestVisibleWhere(userId)
+          )
+        )
+    : [];
+  const may = new Set(mine.map((r) => r.id));
+  return nameRedactedProposals(
+    readable.map((r) => (may.has(r.id) ? r : { ...r, data: {} }))
+  );
 }
 
 interface NameableProposalRow {

@@ -511,7 +511,8 @@ async function readPageNeedsYou<R extends PathSourceRow>(
       .where(
         and(
           inArray(proposals.sessionId, ids),
-          eq(proposals.status, ProposalStatus.PENDING)
+          eq(proposals.status, ProposalStatus.PENDING),
+          personalRequestVisibleWhere(userId)
         )
       ),
     // Which rows hold an open PR, read ONCE for the page under the caller's

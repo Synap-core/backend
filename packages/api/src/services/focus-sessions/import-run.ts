@@ -39,6 +39,7 @@ import {
   focusSessions,
   proposals,
   drizzleSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { isImportRunSession } from "@synap-core/types/imports";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
@@ -219,7 +220,12 @@ export async function readImportRun(args: {
         linkedBySignal: drizzleSql<unknown>`${proposals.data} #> '{identities,linkedBySignal}'`,
       })
       .from(proposals)
-      .where(eq(proposals.sessionId, session.id))
+      .where(
+        and(
+          eq(proposals.sessionId, session.id),
+          personalRequestVisibleWhere(args.userId)
+        )
+      )
       .orderBy(desc(proposals.createdAt), desc(proposals.id))
       .limit(IMPORT_RUN_PROPOSALS_MAX + 1),
     database
@@ -230,7 +236,12 @@ export async function readImportRun(args: {
         needsAHome: drizzleSql<unknown>`${proposals.data} -> 'needsAHome'`,
       })
       .from(proposals)
-      .where(eq(proposals.sessionId, session.id))
+      .where(
+        and(
+          eq(proposals.sessionId, session.id),
+          personalRequestVisibleWhere(args.userId)
+        )
+      )
       .orderBy(desc(proposals.createdAt), desc(proposals.id))
       .limit(IMPORT_RUN_DETAIL_MAX),
     // What its approved proposals made (the result page, decision 99b638b1).

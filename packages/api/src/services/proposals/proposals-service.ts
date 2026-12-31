@@ -26,6 +26,7 @@ import {
   computeProposalDedupHash,
   isUniqueViolation,
   ne,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import type { ProposalRevision } from "@synap/database";
 import { getRequestGrant } from "@synap/database";
@@ -140,7 +141,10 @@ async function listCreatedProposalRows(params: {
       .limit(1);
     if (!owned) return [];
 
-    const conditions = [eq(proposals.sessionId, params.sessionId)];
+    const conditions = [
+      eq(proposals.sessionId, params.sessionId),
+      personalRequestVisibleWhere(params.createdBy),
+    ];
     if (statusArg !== "all") conditions.push(eq(proposals.status, status));
     return db
       .select()
@@ -200,7 +204,10 @@ async function listCreatedProposalRows(params: {
     ownAgentUserFilter(proposals.agentUserId, params.createdBy),
     ownAgentUserFilter(proposals.createdBy, params.createdBy)
   )!;
-  const conditions = [authorFloor];
+  const conditions = [
+    authorFloor,
+    personalRequestVisibleWhere(params.createdBy),
+  ];
   if (params.workspaceId)
     conditions.push(eq(proposals.workspaceId, params.workspaceId));
   if (statusArg !== "all") conditions.push(eq(proposals.status, status));
@@ -216,7 +223,8 @@ async function listCreatedProposalRows(params: {
 
 /** Count PENDING proposals in a workspace (all authors). */
 export async function countPendingProposals(
-  workspaceId: string
+  workspaceId: string,
+  userId: string
 ): Promise<number> {
   const rows = await db
     .select({ count: drizzleSql<number>`cast(count(*) as integer)` })
@@ -224,7 +232,8 @@ export async function countPendingProposals(
     .where(
       and(
         eq(proposals.workspaceId, workspaceId),
-        eq(proposals.status, ProposalStatus.PENDING)
+        eq(proposals.status, ProposalStatus.PENDING),
+        personalRequestVisibleWhere(userId)
       )
     );
   return rows[0]?.count ?? 0;

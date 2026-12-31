@@ -39,6 +39,7 @@
 import {
   db,
   and,
+  not,
   eq,
   drizzleSql,
   focusSessions,
@@ -46,6 +47,7 @@ import {
   entities,
   messages,
   proposals,
+  personalRequestSql,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import {
@@ -333,7 +335,7 @@ async function earlyContext(row: CandidateRow): Promise<string> {
       summary: drizzleSql<string | null>`${proposals.data}->>'summary'`,
     })
     .from(proposals)
-    .where(eq(proposals.sessionId, row.id))
+    .where(and(eq(proposals.sessionId, row.id), not(personalRequestSql())))
     .orderBy(proposals.createdAt)
     .limit(5);
   parts.push(...filed.map((p) => p.summary).filter((s): s is string => !!s));
@@ -378,7 +380,7 @@ async function rollingContext(row: CandidateRow): Promise<string> {
       summary: drizzleSql<string | null>`${proposals.data}->>'summary'`,
     })
     .from(proposals)
-    .where(eq(proposals.sessionId, row.id))
+    .where(and(eq(proposals.sessionId, row.id), not(personalRequestSql())))
     .orderBy(drizzleSql`${proposals.createdAt} DESC`)
     .limit(ROLL_CONTEXT_PROPOSALS);
   parts.push(...filed.map((p) => p.summary).filter((s): s is string => !!s));

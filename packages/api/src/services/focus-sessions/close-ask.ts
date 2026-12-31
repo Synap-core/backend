@@ -29,12 +29,14 @@
  * the projector's next fact, the close stands.
  */
 import {
+  and,
   db,
   eq,
   focusSessions,
   proposals,
   users,
   workspaces,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
 import { isOwedByYouIn } from "@synap-core/types/units";
@@ -176,7 +178,12 @@ export async function nameOfAwaited(
         workspaceId: proposals.workspaceId,
       })
       .from(proposals)
-      .where(eq(proposals.id, target.ref.proposalId))
+      .where(
+        and(
+          eq(proposals.id, target.ref.proposalId),
+          personalRequestVisibleWhere(ownerId)
+        )
+      )
       .limit(1);
     if (!row) return null;
     // Lazy: the object graph's naming sits far above this door.

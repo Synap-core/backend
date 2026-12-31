@@ -88,6 +88,7 @@ import {
   proposals,
   users,
   sessionStarterAgentIdSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   ACTIVITY_MAX_LIMIT,
@@ -969,7 +970,12 @@ async function enrich(
             workspaceId: proposals.workspaceId,
           })
           .from(proposals)
-          .where(inArray(proposals.id, proposalIds))
+          .where(
+            and(
+              inArray(proposals.id, proposalIds),
+              personalRequestVisibleWhere(q.access.userId)
+            )
+          )
       : Promise.resolve([]),
     userIds.length
       ? database

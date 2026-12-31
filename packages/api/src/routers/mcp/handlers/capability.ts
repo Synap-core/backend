@@ -321,7 +321,7 @@ export const capabilityHandlers = {
     // An agent asking reads its OWN lens (its rules, flags, space, computer):
     // the answer to "will MY write propose?".
     const policy = await getEffectiveGovernance(wsId, { agentUserId, userId });
-    const pendingCount = await countPendingProposals(wsId);
+    const pendingCount = await countPendingProposals(wsId, userId);
 
     // THE CALLER'S OWN BUDGET. The workspace policy above answers "will my
     // write propose?"; it never answered "can I propose AT ALL right now?" —

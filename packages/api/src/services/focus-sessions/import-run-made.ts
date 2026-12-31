@@ -17,7 +17,15 @@
  *
  * `null` when no proposal of the run is approved yet (nothing made).
  */
-import { db, and, eq, drizzleSql, playbooks, proposals } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  drizzleSql,
+  playbooks,
+  proposals,
+  personalRequestVisibleWhere,
+} from "@synap/database";
 import { readVaultStructure } from "@synap-core/types/imports";
 import { AccessContext } from "../../access/context.js";
 import { scopedDb } from "../../access/scoped-db.js";
@@ -81,6 +89,7 @@ export async function readImportRunMade(args: {
   const database = args.database ?? db;
   const approved = and(
     eq(proposals.sessionId, args.sessionId),
+    personalRequestVisibleWhere(args.userId),
     eq(proposals.status, "approved")
   );
   const [kindResult, structureRows] = await Promise.all([
@@ -92,6 +101,7 @@ export async function readImportRunMade(args: {
                THEN ${proposals.data} -> 'operations' ELSE '[]'::jsonb END
         ) AS op
        WHERE ${proposals.sessionId} = ${args.sessionId}
+         AND ${personalRequestVisibleWhere(args.userId)}
          AND ${proposals.status} = 'approved'
          AND op ->> 'op' = 'create_entity'
          AND ${proposals.data} #> ARRAY['materialized', 'byOp', op ->> 'ref', 'entityId'] IS NOT NULL
