@@ -17,6 +17,7 @@ import {
   getWorkspaceMembership,
   inArray,
   isFullAccessGrant,
+  personOfOwner,
   personalRequestOwner,
   runWithoutGrant,
   users,
@@ -1156,6 +1157,8 @@ export async function computeCanReviewApproval(args: {
  *   evaluated against the DESTINATION workspace's own policy/membership (a
  *   plain member of the destination is not enough if its policy requires
  *   admin, exactly as if the proposal had originated there).
+ *   Whoever moves it and whoever it is for must also both be able to file
+ *   there, a pod admin included.
  * - destination = `null` (pod-wide downgrade) → require pod-admin
  *   (`isPodAdmin`) — a workspace reviewer must never be able to widen a
  *   proposal's visibility to the whole pod.
@@ -1213,17 +1216,40 @@ export async function assertCanRetargetProposalDestination(args: {
     userId,
     roster,
   });
-  if (!canReviewDest) {
+  // Deciding a request, as its own person or as a pod admin, says nothing of
+  // the destination: whoever moves it and whoever it is for must both be able
+  // to file one there. One refusal for all of it, a space that is not there
+  // included.
+  const named =
+    personalOwnerOf({ ...proposal, workspaceId: destWorkspaceId }) ??
+    proposal.subjectUserId ??
+    proposal.createdBy;
+  const person = named ? await personOfOwner(db, named) : null;
+  if (
+    !canReviewDest ||
+    !person ||
+    !(await mayFileIn(destWorkspaceId, userId)) ||
+    !(await mayFileIn(destWorkspaceId, person))
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
         "Not authorized to move this proposal into the destination workspace",
     });
   }
-  // Deciding a request because it is one's own says nothing of the
-  // destination: it moves only where its mover may file one.
-  if (!(await isPodAdmin(userId))) {
-    await assertWorkspaceWrite(db, userId, { workspaceId: destWorkspaceId });
+}
+
+/** May `userId` file in this space: the write floor's own answer. */
+async function mayFileIn(
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  try {
+    await assertWorkspaceWrite(db, userId, { workspaceId });
+    return true;
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
+    throw err;
   }
 }
 
