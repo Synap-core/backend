@@ -28,6 +28,7 @@ import {
 } from "./presence-auth.js";
 import { startPresenceSweep, type SweptSocket } from "./presence-sweep.js";
 import { startYjsSweep } from "./yjs-sweep.js";
+import { recheckPerson } from "./member-recheck.js";
 import { isAllowedRealtimeOrigin } from "./realtime-origin.js";
 
 const PORT = parseInt(process.env.REALTIME_PORT || "4001", 10);
@@ -69,7 +70,16 @@ const io = new SocketIOServer(httpServer, {
 // Also handles Yjs state management endpoints
 // Use lazy getter because yjsServer is created after bridge setup
 let yjsServerRef: YjsServerInstance | null = null;
-setupBridge(io, httpServer, () => yjsServerRef);
+setupBridge(
+  io,
+  httpServer,
+  () => yjsServerRef,
+  (personId) =>
+    void recheckPerson(personId, {
+      presence: io.of("/presence").sockets.values() as Iterable<SweptSocket>,
+      yjs: yjsServerRef?.openSockets() ?? [],
+    })
+);
 
 // Log all connection attempts (for debugging WebSocket routing)
 io.engine.on("connection_error", (err) => {

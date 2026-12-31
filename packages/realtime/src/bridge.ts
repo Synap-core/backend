@@ -54,6 +54,9 @@ type YjsServerAccessor = () => {
 } | null;
 let getYjsServer: YjsServerAccessor = () => null;
 
+/** Re-checks a removed person's open sockets (`member-recheck.ts`), wired in server.ts. */
+let memberRemoved: (personId: string) => void = () => {};
+
 /** Track last successful MinIO/DB write for /health/yjs */
 let lastPersistAt: Date | null = null;
 /** Track last upload failure for /health/yjs — a non-null value means the durable layer is degraded */
@@ -139,8 +142,10 @@ export function hasDesktopScreen(
 export function setupBridge(
   io: SocketIOServer,
   httpServer: any,
-  yjsServerGetter?: YjsServerAccessor
+  yjsServerGetter?: YjsServerAccessor,
+  onMemberRemoved?: (personId: string) => void
 ) {
+  memberRemoved = onMemberRemoved ?? (() => {});
   if (yjsServerGetter) {
     getYjsServer = yjsServerGetter;
   }
@@ -332,6 +337,18 @@ export function bridgeSecretOk(
 /** Same string as `@synap/database` `DOCUMENT_CONTENT_REPLACED_EVENT` (pinned by a test). */
 export const DOCUMENT_CONTENT_REPLACED_EVENT = "document:content-replaced";
 
+/** The pod's word that a person's membership of a space is gone. */
+export const MEMBER_REMOVED_EVENT = "workspace:member_removed";
+
+/**
+ * Who was removed: the event's SUBJECT. Its `userId` is who removed them
+ * (`domain-event-bridge.ts` writes the actor over the event's own field).
+ */
+export function removedPersonOf(data: unknown): string | null {
+  const id = (data as { subjectId?: unknown } | null)?.subjectId;
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
 /** Hand a `document:content-replaced` payload to the open room, if any. */
 export function noteReplacedDocument(data: unknown): string | null {
   const d = data as { documentId?: unknown; revision?: unknown } | null;
@@ -449,6 +466,11 @@ async function handleEmit(
     // (the sockets above only reach the per-client banner).
     if (event === DOCUMENT_CONTENT_REPLACED_EVENT) {
       noteReplacedDocument(data);
+    }
+
+    if (event === MEMBER_REMOVED_EVENT) {
+      const personId = removedPersonOf(data);
+      if (personId) memberRemoved(personId);
     }
 
     console.log(`[Bridge] Emitted '${event}' to ${emitCount} room(s)`, {
