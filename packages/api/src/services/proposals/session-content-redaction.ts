@@ -136,7 +136,7 @@ interface RedactableRow {
  *  - a request read without its person, its space or its filer, that could be
  *    one person's, is withheld: the door that read it must project them (the
  *    row type requires them);
- *  - a request filed IN a space before its reading existed, about a record
+ *  - a request filed IN a space with no reading, about a record
  *    that may be private (`awaitsInSpaceReading`), shows no words until it is
  *    read, to anybody but whom it was filed for.
  */
@@ -165,7 +165,7 @@ function isAnothersPersonal(row: RedactableRow, userId: string): boolean {
 }
 
 /**
- * Of these rows, those filed in a space before their reading existed, about a
+ * Of these rows, those filed in a space with no reading, about a
  * record that may be private, read by somebody they were not filed for. A
  * record target counts only while the record itself lies in no space (one in
  * a space is that space's); the same rows the sweep reads

@@ -6,8 +6,8 @@
  * SAME functions it uses:
  *
  *  - a request whose reading never happened (a capability run whose read
- *    failed, a request in no space about private records filed before its
- *    reading existed), in any status, is read now
+ *    failed, a request in no space about private records with no reading),
+ *    in any status, is read now
  *    (`personWhoseAccountRequestUses`) and the answer is written on it. The
  *    page and the apply door read their one row first; this sweep reads the
  *    rest. Until then the row is judged as its own person's, in the lists and

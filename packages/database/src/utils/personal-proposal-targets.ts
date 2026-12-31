@@ -134,7 +134,7 @@ export type PersonalRequestRow = {
   proposalType: string | null;
   subjectUserId: string | null;
   data: unknown;
-  /** Its space: a request in no space about private records with no reading yet is its person's ({@link isUnreadRequest}). */
+  /** Its space: a request in no space about private records with no reading is its person's ({@link isUnreadRequest}). */
   workspaceId: string | null;
   /**
    * Who filed it: the request's person when nobody else is recorded (an old
@@ -199,8 +199,8 @@ function hasReading(data: unknown): boolean {
 }
 
 /**
- * A request filed IN a space with no reading yet (filed before its reading
- * existed) that may take a private record: it shows no words until it is
+ * A request filed IN a space with no reading that may take a private
+ * record: it shows no words until it is
  * read, to anybody but whom it was filed for, and the sweep reads it. Its
  * record target counts only while the record lies in no space, which only
  * the SQL twin ({@link awaitsInSpaceReadingSql}) and the redaction can see.

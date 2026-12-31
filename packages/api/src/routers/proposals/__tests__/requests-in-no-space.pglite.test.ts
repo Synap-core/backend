@@ -478,7 +478,7 @@ describe("a request in no space about records only their owner reads", () => {
     }
   });
 
-  it("one filed before it was read is his alone until it is read", async () => {
+  it("one with no reading is his alone until it is read", async () => {
     const id = randomUUID();
     await q(
       `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id)
@@ -760,7 +760,7 @@ describe("a request in no space about records only their owner reads", () => {
     expect((await sees(BEN, id)).batch).toBe(false);
   });
 
-  it("one filed in a space before its reading, about his private record, shows no words to the space's owner until it is read, then is his alone", async () => {
+  it("one in a space with no reading, about his private record, shows its words only to whom it was filed for until it is read, then is his alone", async () => {
     const id = randomUUID();
     const WORDS_OF_IT = "Rename to the lease draft";
     await q(
