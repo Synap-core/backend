@@ -142,6 +142,17 @@ export const en = {
   "repair.approveFailed": "Repaired, but couldn’t approve",
   "repair.failed": "Couldn’t repair this request",
   "repair.cause": "Open the server error",
+  // The pod's refusals about whose request it is (`refusal-words.ts`).
+  "refusal.accountOfAnother":
+    "This request uses somebody's own account: only they can approve it.",
+  "refusal.ofNobody":
+    "This request does not say whose it is, so it cannot use anybody's account. Ask again.",
+  "refusal.notStarted":
+    "This request does not say whose it is, so nothing was started. Ask again.",
+  "refusal.mayNotStart":
+    "The person this run is for may not start it in this space, so nothing was started.",
+  "refusal.wrongRuntime":
+    "This request is another person's, and this pod runs skills on the Intelligence Service, which cannot keep it to their accounts. Nothing ran.",
   "stopped.filed":
     "{filed} of {total, plural, one {# item} other {# items}} filed",
   "stopped.couldNot": "{n} could not be filed",
@@ -605,6 +616,16 @@ export const fr: Catalog<typeof en> = {
   "repair.approveFailed": "Corrigée, mais impossible de l’approuver",
   "repair.failed": "Impossible de corriger cette demande",
   "repair.cause": "Ouvrir l’erreur serveur",
+  "refusal.accountOfAnother":
+    "Cette demande utilise le compte personnel de quelqu’un : seule cette personne peut l’approuver.",
+  "refusal.ofNobody":
+    "Cette demande n’indique pas pour qui elle est faite, elle ne peut donc utiliser le compte de personne. Refaites la demande.",
+  "refusal.notStarted":
+    "Cette demande n’indique pas pour qui elle est faite, rien n’a donc été lancé. Refaites la demande.",
+  "refusal.mayNotStart":
+    "La personne pour qui ce travail est demandé ne peut pas le lancer dans cet espace, rien n’a donc été lancé.",
+  "refusal.wrongRuntime":
+    "Cette demande est celle d’une autre personne, et ce pod exécute les compétences sur l’Intelligence Service, qui ne peut pas s’en tenir à ses comptes. Rien n’a été exécuté.",
   "stopped.filed":
     "{filed} sur {total, plural, one {# élément classé} other {# éléments classés}}",
   "stopped.couldNot":
