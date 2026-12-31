@@ -23,9 +23,15 @@
  * the tRPC `playbooks.scorecard` renders. No SQL is re-derived here. The
  * scanner calls `loadPlaybookScorecardRows` + `projectPlaybookScorecard`
  * (which IS the body of `computePlaybookScorecard`) rather than the wrapper
- * only because it also needs the row-level lineage — WHICH sessions the finding
- * came from, and the overriding person's own words — that the projected
- * scorecard summarises away.
+ * only because it also needs the row-level lineage (WHICH sessions the finding
+ * came from), which the projected scorecard summarises away.
+ *
+ * ── A RUN IS COUNTED, NEVER QUOTED ──────────────────────────────────────────
+ * The proposal is read in the playbook's space, a run by its own people. So a
+ * finding says how often something happened and names the criterion in the
+ * PLAYBOOK's words (`playbookStatements`). A person's reason for an override
+ * and a criterion a session wrote for itself stay in the run. The IS gets the
+ * same findings, so the lessons it writes are built on none of it.
  *
  * ── WHERE A LESSON LIVES ────────────────────────────────────────────────────
  * A criterion that belongs to a stage teaches that stage (`stages[].lessons`).
@@ -68,6 +74,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import {
   MAX_WHAT_WORKED_PARTS,
+  collectPlaybookCriteria,
   readCriteria,
   readPlaybookLessons,
   readStageLessons,
@@ -83,7 +90,6 @@ import {
 import {
   loadPlaybookScorecardRows,
   projectPlaybookScorecard,
-  findOverrides,
   loadRunsUsedParts,
   successfulRunIds,
   PLAYBOOK_LEARNING_WINDOW_DAYS,
@@ -178,6 +184,15 @@ export function criterionStageMap(stages: StoredStage[]): Map<string, string> {
   return map;
 }
 
+/** Each criterion the playbook declares, in the playbook's own words. */
+export function playbookStatements(
+  playbook: Pick<LessonsScanPlaybook, "stages" | "criteria">
+): Map<string, string> {
+  return new Map(
+    collectPlaybookCriteria(playbook).map((c) => [c.key, c.statement])
+  );
+}
+
 /**
  * The THRESHOLD, applied once, here. A criterion becomes a finding when — over
  * the scanned window — a REQUIRED one failed in at least `MIN_FINDING_OCCURRENCES`
@@ -185,31 +200,34 @@ export function criterionStageMap(stages: StoredStage[]): Map<string, string> {
  * are separate findings when both fire: "it keeps failing" and "the judge keeps
  * getting it wrong" ask for different lessons.
  *
+ * Each is named by `statements`, the playbook's own words; a criterion the
+ * playbook does not declare is about that run, and no finding.
+ *
  * `required` gates the FAILED arm only. An optional criterion that fails is not
  * a defect. An override is a person correcting the judge, which is worth
  * teaching whether or not the criterion was required.
  */
 export function findingsForPlaybook(
   card: PlaybookScorecard,
-  overrideRationales: Map<string, string>
+  statements: ReadonlyMap<string, string>
 ): Map<string, StageLessonFinding[]> {
   const byCriterion = new Map<string, StageLessonFinding[]>();
   for (const c of card.criteria) {
+    const statement = statements.get(c.key);
+    if (statement === undefined) continue;
     const out: StageLessonFinding[] = [];
     if (c.required && c.failed >= MIN_FINDING_OCCURRENCES) {
       out.push({
-        statement: c.statement,
+        statement,
         kind: "failed",
         occurrences: c.failed,
       });
     }
     if (c.overrides >= MIN_FINDING_OCCURRENCES) {
-      const rationale = overrideRationales.get(c.key);
       out.push({
-        statement: c.statement,
+        statement,
         kind: "overridden",
         occurrences: c.overrides,
-        ...(rationale ? { rationale } : {}),
       });
     }
     if (out.length) byCriterion.set(c.key, out);
@@ -225,11 +243,11 @@ export function findingsForPlaybook(
 export function planStageRevisions(
   stages: StoredStage[],
   card: PlaybookScorecard,
-  overrideRationales: Map<string, string>
+  statements: ReadonlyMap<string, string>
 ): StageRevision[] {
   if (card.runs.evaluated < MIN_EVALUATED_SESSIONS) return [];
   const stageOf = criterionStageMap(stages);
-  const findings = findingsForPlaybook(card, overrideRationales);
+  const findings = findingsForPlaybook(card, statements);
   const perStage = new Map<string, StageLessonFinding[]>();
   for (const [criterionKey, list] of findings) {
     const stageKey = stageOf.get(criterionKey);
@@ -269,11 +287,11 @@ export const PLAYBOOK_LEVEL_KEY = "";
 export function planPlaybookRevision(
   playbook: { name: string; stages: StoredStage[]; metadata: unknown },
   card: PlaybookScorecard,
-  overrideRationales: Map<string, string>
+  statements: ReadonlyMap<string, string>
 ): StageRevision | null {
   if (card.runs.evaluated < MIN_EVALUATED_SESSIONS) return null;
   const stageOf = criterionStageMap(playbook.stages);
-  const findings = [...findingsForPlaybook(card, overrideRationales)]
+  const findings = [...findingsForPlaybook(card, statements)]
     .filter(([criterionKey]) => !stageOf.has(criterionKey))
     .flatMap(([, list]) => list);
   if (findings.length === 0) return null;
@@ -397,6 +415,8 @@ export interface LessonsScanPlaybook {
   /** The definition version these stages were read at. */
   version: number;
   stages: StoredStage[];
+  /** The playbook-level criteria (`playbooks.criteria`). */
+  criteria: unknown;
   /** Where the playbook-level lessons and what worked live. */
   metadata: Record<string, unknown>;
   /** The human whose runs are the evidence — sessions are owner-private. */
@@ -510,29 +530,19 @@ export async function runPlaybookLessonsScan(
       );
       const card = projectPlaybookScorecard(mine, evaluations);
 
-      // Lineage + the overriding person's own words, from the SAME rows the
-      // projection read — never a second query.
+      // Lineage, from the SAME rows the projection read: never a second query.
       const closedIds = new Set(
         mine.filter((s) => s.status === "closed").map((s) => s.id)
       );
       const closedRows = evaluations.filter((e) => closedIds.has(e.sessionId));
-      const overrideRationales = new Map<string, string>();
-      for (const o of findOverrides(closedRows)) {
-        if (o.rationale && !overrideRationales.has(o.criterionKey)) {
-          overrideRationales.set(o.criterionKey, o.rationale);
-        }
-      }
+      const statements = playbookStatements(playbook);
 
       const stageRevisions = planStageRevisions(
         playbook.stages,
         card,
-        overrideRationales
+        statements
       );
-      const playbookRevision = planPlaybookRevision(
-        playbook,
-        card,
-        overrideRationales
-      );
+      const playbookRevision = planPlaybookRevision(playbook, card, statements);
       const revisions = playbookRevision
         ? [...stageRevisions, playbookRevision]
         : stageRevisions;
@@ -719,6 +729,7 @@ async function loadCandidatePlaybooks(
       workspaceId: playbooks.workspaceId,
       version: playbooks.version,
       stages: playbooks.stages,
+      criteria: playbooks.criteria,
       metadata: playbooks.metadata,
       status: playbooks.status,
     })
@@ -742,6 +753,7 @@ async function loadCandidatePlaybooks(
         workspaceId: row.workspaceId ?? null,
         version: row.version ?? 1,
         stages: Array.isArray(row.stages) ? (row.stages as StoredStage[]) : [],
+        criteria: row.criteria,
         metadata:
           row.metadata && typeof row.metadata === "object"
             ? (row.metadata as Record<string, unknown>)

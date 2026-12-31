@@ -83,6 +83,7 @@ const PLAYBOOK: LessonsScanPlaybook = {
   workspaceId: "ws1",
   version: 4,
   stages: STAGES,
+  criteria: [],
   metadata: {},
   userId: USER_ID,
 };
@@ -263,7 +264,6 @@ describe("threshold — the 2-of-3 rule", () => {
         statement: "No TODOs left behind",
         kind: "overridden",
         occurrences: 2,
-        rationale: "a TODO in a test fixture is fine",
       },
     ]);
   });
@@ -301,6 +301,7 @@ describe("one proposal per playbook", () => {
       ...PLAYBOOK,
       // Same criteria on the sessions, but the stages declare none of them.
       stages: [{ key: "ship", name: "Ship", category: "execute" }],
+      criteria: [criterion("tsc", "Typecheck passes with 0 errors")],
       metadata: { lessons: ["Old playbook lesson"], keep: "me" },
     };
     const { deps, filed, reviseLessons } = makeDeps({
@@ -327,7 +328,11 @@ describe("one proposal per playbook", () => {
   });
 
   it("covers a playbook with NO stages", async () => {
-    const stageless = { ...PLAYBOOK, stages: [] };
+    const stageless = {
+      ...PLAYBOOK,
+      stages: [],
+      criteria: [criterion("tsc", "Typecheck passes with 0 errors")],
+    };
     const { deps, filed } = makeDeps({
       ...history("tsc", 2),
       playbook: stageless,

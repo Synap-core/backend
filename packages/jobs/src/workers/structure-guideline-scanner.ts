@@ -50,6 +50,11 @@
  *     an existence check, and a guideline cannot deduplicate.
  * An UNREASONED reject is not evidence here (never fabricated).
  *
+ * ── COUNTED, NEVER QUOTED ────────────────────────────────────────────────────
+ * What a reviewer writes is about the record they reviewed, and is read where
+ * that record is. The proposal counts the reason codes; words typed with no
+ * code count as `other`. It names the reviewed proposals by id.
+ *
  * ── THE THRESHOLD IS UNVALIDATED ─────────────────────────────────────────────
  * `>= 3 reasoned corrections across >= 2 distinct proposals within 30 days` is a
  * hypothesis with a knob, mirroring the blocked-slot scanner. Instrument before
@@ -150,10 +155,8 @@ export interface StructureCorrection {
   workspaceId: string | null;
   scopeKind: StructureGuidelineScopeKind;
   scopeRef: string | null;
-  /** Taxonomy code, or the lowercased free text (reason-bucket precedence). */
+  /** Taxonomy code; `other` for a reason typed with no code. */
   bucket: string;
-  /** The reviewer's own words, when given. */
-  reasonText: string | null;
   at: Date;
 }
 
@@ -234,8 +237,7 @@ export function correctionsFromProposal(
       userId: row.userId!,
       workspaceId: row.workspaceId,
       ...scope,
-      bucket,
-      reasonText: text?.trim() || null,
+      bucket: KNOWN_REASON_CODES.has(bucket) ? bucket : "other",
       at: row.decidedAt,
     });
   };
@@ -382,10 +384,6 @@ export function draftStructureGuidelineAddition(
     const line = INSTRUCTION_BY_REASON[bucket];
     if (line) lines.push(line.replace("{kind}", kind));
   }
-  const examples = exampleReasons(corrections);
-  if (examples.length > 0) {
-    lines.push(`Reviewers said: ${examples.map((e) => `"${e}"`).join("; ")}.`);
-  }
   if (lines.length === 0) {
     lines.push(
       `Reviewers rejected ${corrections.length} extracted items of this type — describe here what to do differently.`
@@ -413,19 +411,6 @@ function reasonHistogram(
 ): Record<string, number> {
   const out: Record<string, number> = {};
   for (const c of corrections) out[c.bucket] = (out[c.bucket] ?? 0) + 1;
-  return out;
-}
-
-function exampleReasons(corrections: readonly StructureCorrection[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const c of corrections) {
-    const t = c.reasonText?.replace(/\s+/g, " ").slice(0, 160);
-    if (!t || seen.has(t.toLowerCase())) continue;
-    seen.add(t.toLowerCase());
-    out.push(t);
-    if (out.length >= 5) break;
-  }
   return out;
 }
 
@@ -487,7 +472,7 @@ export async function runStructureGuidelineScan(
           proposals: new Set(fresh.map((c) => c.proposalId)).size,
           windowDays: WINDOW_DAYS,
           reasonHistogram: reasonHistogram(fresh),
-          exampleReasons: exampleReasons(fresh),
+          exampleReasons: [],
           sampleProposalIds: [...new Set(fresh.map((c) => c.proposalId))].slice(
             0,
             10
