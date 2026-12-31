@@ -17,6 +17,7 @@ import {
 import type { SQL } from "drizzle-orm";
 import { grantReadClauseFor } from "@synap/database/grant-read-hook";
 import {
+  buildUnderEachOwnRole,
   everybodyReadsClause,
   readersOf,
 } from "@synap/database/channel-visibility";
@@ -247,12 +248,17 @@ export async function runFacetReadWhere(args: {
   readScope?: AutomationReadScope;
 }): Promise<SQL> {
   const people = await runReaders(args);
+  // Each reader's own team roles on the roles they read, built under theirs.
+  const readers = await buildUnderEachOwnRole(db, people ?? [], (person) =>
+    and(
+      or(eq(entityFacets.userId, person), podSharedFacetGrantWhere(person)),
+      grantReadClauseFor(entityFacets.id, person)
+    )!
+  );
   const podWide = and(
     isNull(entityFacets.workspaceId),
     eq(entityFacets.userId, args.ownerId),
-    ...(people ?? []).map((person) =>
-      or(eq(entityFacets.userId, person), podSharedFacetGrantWhere(person))!
-    )
+    ...readers
   )!;
   // The owner's own team roles (0597) on the roles a run shows.
   return and(

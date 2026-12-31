@@ -122,6 +122,7 @@ import {
   runOutsideRequestContext,
   runWithPersonGrant,
 } from "./request-write-context.js";
+import { grantReadClauseFor } from "./grant-read-hook.js";
 import { seatedWithARole, withPersonGrantOf } from "./team-roles.js";
 
 /**
@@ -552,9 +553,34 @@ export async function canUserSeeChannel(
   const rows = await database
     .select({ id: channels.id })
     .from(channels)
-    .where(and(eq(channels.id, channelId), channelVisibilityWhere(userId)))
+    .where(
+      and(
+        eq(channels.id, channelId),
+        channelVisibilityWhere(userId),
+        // The person's own team role, when theirs is the one entered: a role
+        // that does not read `channel` reads no room (0597).
+        grantReadClauseFor(channels.id, userId)
+      )
+    )
     .limit(1);
   return rows.length > 0;
+}
+
+/**
+ * Can `personId` read channel `channelId`, by their OWN team roles and nobody
+ * else's: asked outside the request (neither the key nor the roles of whoever
+ * is acting count), for a reader below the API (an automation's person).
+ */
+export async function canPersonSeeChannel(
+  database: SelectDb,
+  channelId: string,
+  personId: string
+): Promise<boolean> {
+  return runOutsideRequestContext(() =>
+    withPersonGrantOf(database, personId, () =>
+      canUserSeeChannel(database, channelId, personId)
+    )
+  );
 }
 
 /**

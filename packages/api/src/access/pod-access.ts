@@ -87,9 +87,27 @@ export function podAudienceOf(
 export async function holdsNoSeat(ctx: {
   userId: string;
   req?: object | null;
+  apiKeyId?: unknown;
+  keyType?: unknown;
 }): Promise<boolean> {
+  // The pod's own service principal (its AI service, a pod-admin system key)
+  // belongs to the pod without a seat: known by the key it signed in with, as
+  // the auth middleware read it from the stored key, never by a user id a
+  // caller can send.
+  if (
+    typeof ctx.apiKeyId === "string" &&
+    typeof ctx.keyType === "string" &&
+    POD_SERVICE_KEY_TYPES.has(ctx.keyType)
+  )
+    return false;
   return (await podAudienceOf(ctx.userId, ctx.req)) === "unknown";
 }
+
+/** The key types the pod mints for its own services (`system`, `is_internal`). */
+const POD_SERVICE_KEY_TYPES: ReadonlySet<string> = new Set([
+  "is_internal",
+  "system",
+]);
 
 /** Does `userId` hold access (`hasActivePodAccess`)? Memoized per request; a failed read throws. */
 function holdsPodAccess(

@@ -42,7 +42,7 @@ import {
 import type { AutomationTriggerConfig } from "@synap/database";
 import { matchMessageShape, type MessageEnvelope } from "@synap/database";
 import {
-  canUserSeeChannel,
+  canPersonSeeChannel,
   channelsEverybodyReads,
 } from "@synap/database/channel-visibility";
 import { tellLeftOut } from "../utils/left-out-conversations.js";
@@ -1512,7 +1512,7 @@ export async function dropNotReadingTheConversation<
   const reads = new Map<string, boolean>();
   for (const person of new Set(persons.values())) {
     if (!person || typeof channelId !== "string") continue;
-    reads.set(person, await canUserSeeChannel(db, channelId, person));
+    reads.set(person, await canPersonSeeChannel(db, channelId, person));
   }
   return candidates.filter((a) => {
     if (actors.has(a.createdBy)) return true;

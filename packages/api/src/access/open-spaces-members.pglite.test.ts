@@ -297,6 +297,37 @@ it.each([
   expect(profiles.map((p) => p.slug).sort()).toEqual(expected);
 });
 
+describe("the pod's own service principal is not an account with no seat", () => {
+  const asKey = (userId: string, keyType: string | null) =>
+    ({
+      authenticated: true,
+      userId,
+      user: { id: userId },
+      session: { id: "s" },
+      workspaceId: null,
+      ...(keyType ? { apiKeyId: randomUUID(), keyType } : {}),
+    }) as never;
+  const kinds = async (c: never) =>
+    (
+      await profilesRouter.createCaller(c).list({ profileSlugs: ["note"] })
+    ).profiles.map((p) => p.slug);
+
+  it("its service key (no user row) is given the pod's kinds", async () => {
+    expect(await kinds(asKey("system", "system"))).toEqual(["note"]);
+    expect(await kinds(asKey("system", "is_internal"))).toEqual(["note"]);
+  });
+
+  it("an account with no seat is still given none, with or without a user key", async () => {
+    expect(await kinds(asKey("joined-nothing", null))).toEqual([]);
+    expect(await kinds(asKey("joined-nothing", "user_pat"))).toEqual([]);
+  });
+
+  it("somebody who only sends the id 'system' is given none", async () => {
+    expect(await kinds(asKey("system", null))).toEqual([]);
+    expect(await kinds(asKey("system", "user_pat"))).toEqual([]);
+  });
+});
+
 it("opens a space to nobody the older rule kept out", async () => {
   // The older rule let every pod reader into an open space. The people of the
   // pod are fewer, never others.
