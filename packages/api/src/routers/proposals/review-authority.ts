@@ -407,6 +407,8 @@ async function sessionRungAsPerson(
  *   1c. record rung — the proposal names a record the viewer may not read.
  *   1d. record-owner rung, the one that ADMITS: the owner of a record this
  *       space does not hold, for a change they could make themselves.
+ *   1e. personal rung, which ADMITS too: the person of a request on their own
+ *       account.
  *   2. ownership — `data.sourceId === viewer`, or the viewer owns the acting
  *      agent (`agentCreatedByUserId`), itself floored by the agent class.
  *   3a. pod-wide (no workspace) — owner, else pod-admin, else refuse.
@@ -467,17 +469,15 @@ export function computeCanReviewApprovalFromFacts(args: {
   }
 
   // PERSONAL RUNG (`personal-proposal-targets.ts`): a personal request is its
-  // person's alone. Its person decides it whatever the space's policy and
-  // before every rung below; anybody else never does. An agent never decides
-  // one as its person: only a person does.
-  if (facts.personalOwner !== undefined) {
-    if (
-      facts.personalOwner !== null &&
-      facts.personalOwner === userId &&
-      !facts.viewerIsAgent
-    ) {
-      return { allowed: true, reason: "owner" };
-    }
+  // person's alone; anybody else never decides it, whatever the space's
+  // policy. Its person is admitted below, once the rungs that ask who may read
+  // it agree. An agent never decides one as its person: only a person does.
+  if (
+    facts.personalOwner !== undefined &&
+    (facts.personalOwner === null ||
+      facts.personalOwner !== userId ||
+      facts.viewerIsAgent)
+  ) {
     // Never a dead end: one nobody is left to decide, a pod admin refuses.
     return purpose === "reject" &&
       facts.personalHasNoPerson === true &&
@@ -503,6 +503,13 @@ export function computeCanReviewApprovalFromFacts(args: {
   // What an approval applies was shown, or it is not theirs to decide.
   if (facts.partNotShown) {
     return { allowed: false, reason: "not-shown" };
+  }
+
+  // PERSONAL RUNG (`personal-proposal-targets.ts`): the person of a request on
+  // their own account decides it, whatever the space's policy, once they may
+  // read it (the rungs above). An agent never decides one as its person.
+  if (facts.personalOwner === userId && !facts.viewerIsAgent) {
+    return { allowed: true, reason: "owner" };
   }
 
   // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):

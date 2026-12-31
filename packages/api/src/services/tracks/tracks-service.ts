@@ -1014,10 +1014,12 @@ export interface StartTrackInput {
   /**
    * ONLY the `track/create` approval replay passes it: the proposal and the
    * agent that proposed it (the proposal's own column, never its payload),
-   * for the attribution of what the start writes.
+   * for the attribution of what the start writes. `approvedBy`: the person
+   * whose yes it is, who must be allowed this start too.
    */
   approval?: {
     proposalId: string;
+    approvedBy: string;
     agentUserId: string | null;
   };
 }
@@ -1049,6 +1051,61 @@ export type StartTrackResult = (
 };
 
 /**
+ * A goal is its person's, and nobody approves a start they could not make
+ * themselves: the checks of {@link startTrack} that read who starts it, on the
+ * approver.
+ */
+async function assertApproverMayStart(
+  input: StartTrackInput,
+  approverId: string
+): Promise<void> {
+  const approver: TrackActor = { userId: approverId };
+  const project = await loadVisibleProject(
+    await getDb(),
+    input.projectId,
+    approverId
+  );
+  if (!project) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+  }
+  if (input.playbookId && !input.goalOrigin) {
+    await loadTrackMethod(input.playbookId, approver);
+  }
+  await assertProjectWrite(project, approverId);
+  if (input.approvedHome) {
+    await (
+      await goalHomes()
+    ).recheckGoalHome({
+      opening: input.approvedHome,
+      project,
+      userId: approverId,
+    });
+  } else if (input.approvedReopen) {
+    await (await goalHomes()).recheckReopen(project, approverId);
+  }
+  if (input.replacesTrackId) {
+    await assertReplaceableTrack(input.replacesTrackId, project.id, approver);
+  }
+  if (input.fromEntity) {
+    await assertGoalSource(input.fromEntity, project, approver);
+  }
+  if (input.spawnedFromTrackId) {
+    await assertOperationSource(input.spawnedFromTrackId, project.id, approver);
+  }
+  await checkGoalPlacement(
+    parseGoalPlacementInput(
+      pickGoalPlacementInput(input as unknown as Record<string, unknown>)
+    ),
+    {
+      projectId: project.id,
+      userId: approverId,
+      trackId: input.id,
+      goalExists: false,
+    }
+  );
+}
+
+/**
  * Start a track on a project — a goal, open as long as it matters, closed by
  * a person with a verdict once its criteria are met. The method
  * (a project-scoped playbook, with stages) is optional; with none, `name` is
@@ -1066,6 +1123,10 @@ export async function startTrack(
 ): Promise<StartTrackResult> {
   const { actor } = input;
   const db = await getDb();
+  // First, so what a refusal below names is something the approver may read.
+  if (input.approval && input.approval.approvedBy !== actor.userId) {
+    await assertApproverMayStart(input, input.approval.approvedBy);
+  }
 
   const chosen = await loadVisibleProject(db, input.projectId, actor.userId);
   if (!chosen) {

@@ -225,10 +225,11 @@ export function registerTrackExecutors(): void {
         // The agent the proposal's COLUMN names, for the attribution.
         approval: {
           proposalId: input.proposalId,
+          approvedBy: userId,
           agentUserId: proposal.agentUserId ?? null,
         },
-        // Its person's goal: the runs it starts later are theirs, and every
-        // floor above is re-read as them. The approver only allows it.
+        // Its person's goal: the runs it starts later are theirs. Every floor
+        // above is read as them AND as the approver: a yes lends no right.
         actor: { userId: await personStartingRequest(proposal, userId) },
       });
       assertApplied(result);

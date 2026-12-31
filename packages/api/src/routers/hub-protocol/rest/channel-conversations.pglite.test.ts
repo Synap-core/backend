@@ -132,7 +132,7 @@ vi.mock("../../proposals.js", async (importOriginal) => {
             await h.client!.query<Record<string, unknown>>(
               `select id, workspace_id as "workspaceId", session_id as "sessionId",
                       target_type as "targetType", target_id as "targetId", proposal_type as "proposalType",
-                      agent_user_id as "agentUserId", data from proposals where id=$1`,
+                      agent_user_id as "agentUserId", subject_user_id as "subjectUserId", data from proposals where id=$1`,
               [input.proposalId]
             )
           ).rows[0]!;

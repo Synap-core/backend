@@ -928,17 +928,45 @@ describe("what an approval starts is its person's", () => {
       "a goal",
       () => start("track", "create", { projectId: randomUUID(), name: "G" }),
     ],
-    [
-      "an orchestrator",
-      () =>
-        start("focus_session", "orchestrate", {
-          goal: "Run these",
-          sessionIds: [randomUUID()],
-        }),
-    ],
   ])("%s", async (_what, file) => {
     await approve(await file(), BEN);
     expect(h.started).toEqual([ANA]);
+  });
+
+  it("an orchestrator over a person's sessions, on their own yes", async () => {
+    const file = () =>
+      start("focus_session", "orchestrate", {
+        goal: "Run these",
+        sessionIds: [randomUUID()],
+      });
+    expect(await approve(await file(), BEN)).toMatch(
+      /only they can approve this/
+    );
+    expect(h.started).toEqual([]);
+    await approve(await file(), ANA);
+    expect(h.started).toEqual([ANA]);
+  });
+
+  it("no run of what its approver cannot open", async () => {
+    const playbook = randomUUID();
+    const project = randomUUID();
+    await q(
+      `insert into playbooks (id, name, created_by, workspace_id, status, goal_template) values ($1,'Kept by Ana',$2,$3,'active','Look')`,
+      [playbook, ANA, randomUUID()]
+    );
+    await q(
+      `insert into projects (id, name, user_id, status) values ($1,'Kept by Ana',$2,'active')`,
+      [project, ANA]
+    );
+    for (const run of [
+      { playbookId: playbook },
+      { playbookId: PLAYBOOK, projectId: project },
+      { playbookId: PLAYBOOK, trackId: randomUUID() },
+    ]) {
+      const row = await start("playbook", "run", run);
+      expect(await approve(row, BEN)).toMatch(/something you cannot open/);
+    }
+    expect(h.started).toEqual([]);
   });
 
   it("a session", async () => {
