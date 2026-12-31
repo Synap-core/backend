@@ -146,6 +146,7 @@ vi.mock("../installations/request-installation.js", async (importOriginal) => {
   };
 });
 
+import { runAsApprovedRequest } from "@synap/database";
 import { pickComputerSpec } from "@synap-core/types/capability-manifest";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerHostJobsRoutes } from "../../routers/hub-protocol/rest/host-jobs.js";
@@ -339,6 +340,29 @@ describe("computer.run_recipe — the ask", () => {
     ).rejects.toMatchObject(
       refusal("NOT_INSTALLED", "target_missing", /synap_request_installation/)
     );
+  });
+
+  it("runs on the computer of the request's own person only", async () => {
+    // Asked by somebody else, approved by the computer's person.
+    const asked = (personId: string) => ({
+      approvedBy: PERSON,
+      personId,
+      workspaceId: SPACE,
+    });
+    await expect(
+      runAsApprovedRequest(asked("person-b"), () => run(ask(), ctx))
+    ).rejects.toMatchObject(
+      refusal("ACCOUNT_OF_ANOTHER", "permission", /somebody's own account/)
+    );
+    expect(
+      await runAsApprovedRequest(asked("person-b"), () =>
+        recipeRunRefusalAtFiling(ask(), ctx)
+      )
+    ).toMatchObject({ reasonCode: "ACCOUNT_OF_ANOTHER" });
+    expect((await q(`SELECT 1 FROM host_jobs`)).rows).toHaveLength(0);
+    // Their own request, approved by them.
+    await runAsApprovedRequest(asked(PERSON), () => run(ask(), ctx));
+    expect((await q(`SELECT 1 FROM host_jobs`)).rows).toHaveLength(1);
   });
 
   it("never sends a run to a computer whose check failed", async () => {
