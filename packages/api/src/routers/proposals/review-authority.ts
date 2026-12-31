@@ -17,6 +17,7 @@ import {
   getWorkspaceMembership,
   inArray,
   isFullAccessGrant,
+  personOfOwner,
   runWithoutGrant,
   users,
   type KeyGrant,
@@ -25,6 +26,7 @@ import { patternMatches, permits } from "@synap/governance-policy/grants";
 import { workspaceMembers, workspaces } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import { isPodAdmin } from "../../utils/workspace-role.js";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { isAgentCaller } from "../../services/library/agent-door.js";
 import { makesCellLive } from "../../services/cells/cell-live-rule.js";
 import {
@@ -991,6 +993,8 @@ export async function computeCanReviewApproval(args: {
  *   evaluated against the DESTINATION workspace's own policy/membership (a
  *   plain member of the destination is not enough if its policy requires
  *   admin, exactly as if the proposal had originated there).
+ *   Whoever moves it and whoever it is for must also both be able to file
+ *   there, a pod admin included.
  * - destination = `null` (pod-wide downgrade) → require pod-admin
  *   (`isPodAdmin`) — a workspace reviewer must never be able to widen a
  *   proposal's visibility to the whole pod.
@@ -1004,7 +1008,11 @@ export async function assertCanRetargetProposalDestination(args: {
     | "targetId"
     | "sessionId"
     | "proposalType"
-  >;
+  > & {
+    /** Whose request it is, and who filed it (its person when no other is named). */
+    subjectUserId: string | null;
+    createdBy: string | null;
+  };
   destWorkspaceId: string | null;
   userId: string;
   roster: boolean;
@@ -1044,12 +1052,37 @@ export async function assertCanRetargetProposalDestination(args: {
     userId,
     roster,
   });
-  if (!canReviewDest) {
+  // Deciding a request, as its own person or as a pod admin, says nothing of
+  // the destination: whoever moves it and whoever it is for must both be able
+  // to file one there. One refusal for all of it, a space that is not there
+  // included.
+  const named = proposal.subjectUserId ?? proposal.createdBy;
+  const person = named ? await personOfOwner(db, named) : null;
+  if (
+    !canReviewDest ||
+    !person ||
+    !(await mayFileIn(destWorkspaceId, userId)) ||
+    !(await mayFileIn(destWorkspaceId, person))
+  ) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
         "Not authorized to move this proposal into the destination workspace",
     });
+  }
+}
+
+/** May `userId` file in this space: the write floor's own answer. */
+async function mayFileIn(
+  workspaceId: string,
+  userId: string
+): Promise<boolean> {
+  try {
+    await assertWorkspaceWrite(db, userId, { workspaceId });
+    return true;
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "FORBIDDEN") return false;
+    throw err;
   }
 }
 
