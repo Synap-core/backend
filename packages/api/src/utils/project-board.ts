@@ -97,7 +97,7 @@ export async function holdsProjectRole(
   const held = await teamRoleOf(db, userId, { projectId });
   if (
     held?.seat === "project" &&
-    BASES_AT_LEVEL[level].includes(cap(held.role.base))
+    held.role.base !== undefined
   )
     return true;
   const [owned] = await db
