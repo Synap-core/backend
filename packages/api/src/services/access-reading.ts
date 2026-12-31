@@ -64,6 +64,7 @@ import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { resolveLocale, type Locale } from "@synap-core/types/i18n";
 import {
   AREA_LEVELS,
+  describedPermissions,
   memberRolePermissions,
   resolveHolderAccess,
   type AccessAreaId,
@@ -451,7 +452,8 @@ type MemberSeat = {
 /**
  * A member's grants from their pod-admin role (Full everywhere) or the team
  * role each space seat holds: a role a person made or a template shipped
- * reads as what it lists (the grant enforcement reads, `personGrantOf`); a
+ * reads as what it lists and, where it names nothing, as every read and its
+ * base's writes, the checks' own answer (`describedPermissions`); a
  * default row as its member role (`memberRolePermissions`: viewer → See,
  * editor → Change, admin/owner → Full; every area but Secrets below Full).
  * Pure.
@@ -474,7 +476,7 @@ function memberGrantsOf(
       permissions:
         r.held.systemKey && !isEditedDefault(r.held)
           ? memberRolePermissions(r.role)
-          : r.held.permissions,
+          : describedPermissions(r.held),
       workspaceIds: [r.workspaceId],
       expiresAt: null,
     });

@@ -7,8 +7,8 @@
  *
  * Rows, each ruling out a wrong outcome:
  *  - a Field worker (editor base; records of one kind, documents to read) does
- *    NOT read as "Editor: change everything": its work area is None and its
- *    content area See, while a plain editor in the same space reads Change on
+ *    NOT read as "Editor: change everything": its content area is See (its work
+ *    area, which it does not name, follows its base), while a plain editor in the same space reads Change on
  *    both (NEGATIVE CONTROL: build the grants from `memberRolePermissions(role)`
  *    again, and the Field worker reads as the editor);
  *  - a plain editor (a default row) reads as its member role, as before;
@@ -128,7 +128,8 @@ beforeAll(async () => {
 describe("the access reading names the team role a seat holds", () => {
   it("a Field worker does not read as an Editor who changes everything", async () => {
     const field = await levelsOf(FIELD, JOBS);
-    expect(field.work).toBe("none");
+    // An area the role does not name is not limited by it.
+    expect(field.work).toBe("change");
     expect(field.content).toBe("see");
   });
 
@@ -154,7 +155,8 @@ describe("the access reading names the team role a seat holds", () => {
       [["entity.*.read", "document.read", "view.read"]]
     );
     const editor = await levelsOf(EDITOR, JOBS);
-    expect(editor.work).not.toBe("change");
+    // An area the role does not name is not limited by it.
+    expect(editor.work).toBe("change");
     expect(editor.content).toBe("see");
   });
 });
