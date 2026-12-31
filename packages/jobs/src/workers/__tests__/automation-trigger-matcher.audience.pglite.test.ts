@@ -519,19 +519,19 @@ describe("a run in no space", () => {
 });
 
 describe("a decided personal request", () => {
-  const decided = async (targetType: string) => {
+  const decided = async (targetType: string, space = WS) => {
     const id = randomUUID();
     await q(
       `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, subject_user_id, created_by)
        values ($1, $2, $3, $4, 'x.send', 'approved', '{}'::jsonb, $5, $5)`,
-      [id, WS, targetType, randomUUID(), PERSON]
+      [id, space, targetType, randomUUID(), PERSON]
     );
     await handleAutomationTriggerMatch({
       data: {
         eventType: "proposal.approved.completed",
         subjectId: id,
         userId: PERSON,
-        workspaceId: WS,
+        workspaceId: space,
         eventId: randomUUID(),
         data: { proposalStatus: "approved" },
       } as never,
@@ -555,5 +555,30 @@ describe("a decided personal request", () => {
     // CONTROL: an ordinary request starts all three.
     await decided("entity");
     expect(count()).toEqual([1, 1, 2]);
+  });
+
+  it("starts the rules of a space only that person reads, until somebody joins", async () => {
+    const home = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Home',$2,'{}'::jsonb)`,
+      [home, PERSON]
+    );
+    const join = (user: string) =>
+      q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+        [randomUUID(), home, user]
+      );
+    await join(PERSON);
+    // Their agent there reads as them.
+    await join(AUTHOR_AGENT);
+    const homes = await rule(home, PERSON);
+    await decided("messaging", home);
+    expect(fired(homes)).toBe(1);
+    await join(OTHER);
+    await decided("messaging", home);
+    expect(fired(homes)).toBe(1);
+    // CONTROL: an ordinary request starts it, whoever reads there.
+    await decided("entity", home);
+    expect(fired(homes)).toBe(2);
   });
 });

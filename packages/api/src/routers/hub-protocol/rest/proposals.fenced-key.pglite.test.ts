@@ -547,6 +547,112 @@ describe("unchanged for a key that is not limited to spaces", () => {
   });
 });
 
+// ─── Every key: a request belongs to its target's own space ─────────────────
+
+describe("a request is filed in the space its target is kept in", () => {
+  const filedIn = async (body: Record<string, unknown>) => {
+    const { rows } = await q<{ workspace_id: string | null }>(
+      `select workspace_id from proposals where id = $1`,
+      [body.id]
+    );
+    return rows[0]!.workspace_id;
+  };
+
+  it("another space than the record's own is refused, and the right one is named to who may read it", async () => {
+    const before = await proposalCount();
+    for (const key of ["full", "owner"] as const) {
+      const res = await file(
+        key,
+        update(IN_BRAND, { title: "x" }, { workspaceId: CRM })
+      );
+      const body = await json(res);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(body.code).toBe("PROPOSAL_TARGET_SPACE_MISMATCH");
+      expect(body.error).toContain(BRAND);
+    }
+    expect(await proposalCount()).toBe(before);
+  });
+
+  it("a record the caller may not read: refused in any space but its own, and its space is not named", async () => {
+    const [THEIRS, THEIR_RECORD] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Theirs',$2,'{}'::jsonb)`,
+      [THEIRS, TEAMMATE]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data) values ($1,$2,$3,$4,'person','e','{}'::jsonb,'{}'::jsonb)`,
+      [THEIR_RECORD, TEAMMATE, THEIRS, PERSON_KIND]
+    );
+    for (const workspaceId of [CRM, null]) {
+      const res = await file(
+        "full",
+        update(THEIR_RECORD, { title: "x" }, { workspaceId })
+      );
+      const body = await json(res);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(body.error).not.toContain(THEIRS);
+    }
+  });
+
+  it("the record the change names counts as its target", async () => {
+    const res = await file(
+      "full",
+      update(IN_CRM, { data: { id: IN_BRAND } }, { workspaceId: CRM })
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("no space named: the record's own; a pod-wide record or a new one keeps what was named", async () => {
+    for (const [target, workspaceId, expected] of [
+      [IN_BRAND, undefined, BRAND],
+      [IN_BRAND, BRAND, BRAND],
+      [POD_WIDE, CRM, CRM],
+      [POD_WIDE, undefined, null],
+      [randomUUID(), CRM, CRM],
+    ] as const) {
+      const res = await file(
+        "full",
+        update(target, { title: "x" }, { workspaceId })
+      );
+      const body = await json(res);
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      expect(await filedIn(body)).toBe(expected);
+    }
+  });
+
+  it("a conversation, a document and a session are judged by their own row", async () => {
+    const [chat, doc, session] = [randomUUID(), randomUUID(), randomUUID()];
+    await q(
+      `insert into channels (id, user_id, workspace_id, title) values ($1,$2,$3,'c')`,
+      [chat, OWNER, BRAND]
+    );
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type) values ($1,$2,$3,'d','markdown')`,
+      [doc, OWNER, BRAND]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status) values ($1,$2,$3,'g','active')`,
+      [session, OWNER, BRAND]
+    );
+    for (const [targetType, targetId, proposalType] of [
+      ["channel", chat, "channel.mcp.add"],
+      ["document", doc, "update"],
+      ["focus_session", session, "update"],
+    ]) {
+      const filed = (workspaceId: string) =>
+        file("full", {
+          targetType,
+          targetId,
+          proposalType,
+          workspaceId,
+          data: { note: "x" },
+        });
+      expect((await filed(CRM)).status, targetType).toBe(400);
+      expect((await filed(BRAND)).status, targetType).toBe(200);
+    }
+  });
+});
+
 // ─── capability.run approval re-checks the skill ────────────────────────────
 
 describe("approving a capability.run runs only a skill the approver could run", () => {
