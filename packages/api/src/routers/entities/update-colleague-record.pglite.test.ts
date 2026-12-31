@@ -219,6 +219,13 @@ beforeAll(async () => {
     `update workspace_members set team_role_id = $2 where workspace_id = $1 and user_id = $3`,
     [MONEY, CAUTIOUS, ASKS]
   );
+  // The default Viewer row, which this database does not come with: without it
+  // the seat would point to nothing, as one nobody chose.
+  await q(
+    `insert into grant_roles (id, name, permissions, for_people, system_key, base, acts, came_from)
+     values ($1, 'Viewer', array['*.read'], true, 'viewer', 'viewer', '{}'::jsonb, 'system')`,
+    [randomUUID()]
+  );
   await q(
     `update workspace_members set team_role_id = (select id from grant_roles where system_key = 'viewer') where workspace_id = $1 and user_id = $2`,
     [MONEY, CHOSEN]
