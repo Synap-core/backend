@@ -3,7 +3,7 @@
  * open it. Two people, Olive and Ben, one shared space; the real channel,
  * record, document, view and session read rules on PGlite.
  *
- * Real: the recap, the `tell_other_rooms` effect, the outputs reader, the room
+ * Real: the recap, the telling of other rooms, the outputs reader, the room
  * audience. Faked: the model, the room's insert, the review gate, the close.
  */
 import { randomUUID } from "node:crypto";
@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
       metadata?: { eventId?: string | null };
     }>,
     asked: [] as string[],
+    /** Who each read of "may they open it" was for. */
+    checks: [] as string[][],
     filed: [] as Array<{ data: Record<string, unknown> }>,
     closed: [] as string[],
     async init(): Promise<unknown> {
@@ -79,6 +81,17 @@ vi.mock("@synap/intelligence-client", async (importOriginal) => ({
     return { text: "" };
   },
 }));
+vi.mock("../../../utils/read-by-all.js", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("../../../utils/read-by-all.js")>();
+  return {
+    ...real,
+    readByAll: (...args: Parameters<typeof real.readByAll>) => {
+      h.checks.push([...args[2]]);
+      return real.readByAll(...args);
+    },
+  };
+});
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   checkPermissionOrPropose: async (p: (typeof h.filed)[number]) => {
@@ -105,7 +118,7 @@ import {
 } from "../../focus-sessions/session-outputs.js";
 import { SESSION_DOCUMENT_LABEL } from "../../session-document/label.js";
 import { runSessionRecap } from "../../session-recap/run-session-recap.js";
-import { tellOtherRoomsReactionEffect } from "../tell-other-rooms-effect.js";
+import { tellOtherRooms } from "../tell-other-rooms.js";
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 const id = () => randomUUID();
@@ -244,6 +257,7 @@ beforeAll(async () => {
 beforeEach(() => {
   h.posted.length = 0;
   h.asked.length = 0;
+  h.checks.length = 0;
   h.filed.length = 0;
   h.closed.length = 0;
 });
@@ -308,20 +322,21 @@ describe("the recap of a session", () => {
 });
 
 describe("a change told in the other rooms", () => {
-  const told = async (subjectType: string, subjectId: string) => {
-    const outcome = await tellOtherRoomsReactionEffect.apply(
-      {
-        target: { subjectType, subjectId },
-        detail: { factId: id(), sessionId: null },
-      } as never,
-      {} as never
-    );
-    expect(outcome.status).toBe("applied");
+  const told = async (
+    subjectType: "entity" | "document",
+    subjectId: string
+  ) => {
+    await tellOtherRooms({
+      subjectType,
+      subjectId,
+      factId: id(),
+      sessionId: null,
+    });
     expect(h.posted).toHaveLength(2);
     return Object.fromEntries(h.posted.map((m) => [m.channelId, m.content]));
   };
 
-  it.each([
+  it.each<["entity" | "document", string, string, string]>([
     ["entity", OWN_NOTE, 'note "OWN-NOTE"', "A record changed"],
     ["document", OWN_DOC, 'document "OWN-DOC"', "A document changed"],
   ])(
@@ -335,13 +350,50 @@ describe("a change told in the other rooms", () => {
     }
   );
 
-  it.each([
+  it.each<["entity" | "document", string, string]>([
     ["entity", TEAM_NOTE, 'note "TEAM-NOTE"'],
     ["document", TEAM_DOC, 'document "TEAM-DOC"'],
   ])("%s of the space: named in both", async (type, thing, name) => {
     const lines = await told(type, thing);
     expect(lines[OWN_ROOM]).toContain(name);
     expect(lines[TEAM_ROOM]).toContain(name);
+  });
+
+  it("asks each person once per change, however many rooms they read", async () => {
+    const rooms = Array.from({ length: 8 }, id);
+    for (const room of rooms)
+      await q(
+        `insert into channels (id, user_id, workspace_id, channel_type, scope, status, title) values ($1, $2, $3, 'group', 'workspace', 'active', 'room')`,
+        [room, OLIVE, TEAM]
+      );
+    const tell = async (thing: string) => {
+      for (const room of rooms)
+        await q(
+          `insert into channel_context_items (id, channel_id, object_type, object_id, relationship_type, user_id) values ($1, $2, 'document', $3, 'referenced', $4)`,
+          [id(), room, thing, OLIVE]
+        );
+      await tellOtherRooms({
+        subjectType: "document",
+        subjectId: thing,
+        factId: id(),
+        sessionId: null,
+      });
+      const lines = h.posted.splice(0).map((m) => m.content);
+      expect(lines).toHaveLength(rooms.length);
+      return { lines: [...new Set(lines)], asked: h.checks.splice(0).flat() };
+    };
+    // Both may open it: each is asked once for the eight rooms.
+    const open = await tell(CANVAS_DOC);
+    expect(open.lines).toEqual([
+      '[Cross-channel update] The document "CANVAS-DOC" was updated in another conversation.',
+    ]);
+    expect(open.asked.sort()).toEqual([OLIVE, BEN].sort());
+    // Nobody may open one that is gone: the first answer holds for every room.
+    const gone = await tell(GONE_DOC);
+    expect(gone.lines).toEqual([
+      "[Cross-channel update] A document changed in another conversation.",
+    ]);
+    expect(gone.asked).toHaveLength(1);
   });
 });
 
