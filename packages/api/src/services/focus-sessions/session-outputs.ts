@@ -45,6 +45,10 @@ import {
   inArray,
   isNull,
   drizzleSql,
+  not,
+  exists,
+  uuidFromTextSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   normalizeObjectKind,
@@ -676,6 +680,30 @@ async function joinOne(
 }
 
 /**
+ * What a personal request made (`props.requestId`, `recordSessionArtifact`) is
+ * an output only when every reader may read that request: judged here, so
+ * that a seat given later opens nothing.
+ */
+function madeForEveryReader(database: typeof db, readers: readonly string[]) {
+  return not(
+    exists(
+      database
+        .select({ one: drizzleSql`1` })
+        .from(proposals)
+        .where(
+          and(
+            eq(
+              proposals.id,
+              uuidFromTextSql(drizzleSql`${artifactsTable.props}->>'requestId'`)
+            ),
+            not(and(...readers.map(personalRequestVisibleWhere))!)
+          )
+        )
+    )
+  );
+}
+
+/**
  * THE three-ledger fetch + join for a SET of sessions, in a FIXED number of
  * queries whatever the set size: one artifacts read, one produced-edge read,
  * one satisfying-proposal read and the batched title reads (each with the
@@ -724,7 +752,12 @@ export async function listOutputsForSessions(
         props: artifactsTable.props,
       })
       .from(artifactsTable)
-      .where(inArray(artifactsTable.sessionId, ids)),
+      .where(
+        and(
+          inArray(artifactsTable.sessionId, ids),
+          madeForEveryReader(database, readers)
+        )
+      ),
     database
       .select({
         sessionId: links.fromId,

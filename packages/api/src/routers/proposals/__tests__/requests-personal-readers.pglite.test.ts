@@ -66,6 +66,9 @@ import { emitAiCorrection } from "../../../utils/ai-feedback-events.js";
 import { ordinaryApprovalVerdict } from "../../../services/proposals/ordinary-approval.js";
 import { pauseEarnedRuleAfterReverts } from "../../../services/proposals/recommend-tighten.js";
 import { applyCleanupPack } from "../executors/pod-hygiene.js";
+import { completeProposalApproval } from "../apply-approval.js";
+import { registerProposalExecutor } from "../execution-registry.js";
+import { listSessionOutputs } from "../../../services/focus-sessions/session-outputs.js";
 import { loadDecisions } from "../../../services/session-document/closing-report.js";
 import { channelsRouter } from "../../channels.js";
 
@@ -629,5 +632,79 @@ describe("a cleanup approved by somebody else", () => {
       .from(proposals)
       .where(eq(proposals.id, target));
     expect(row!.status).toBe("pending");
+  });
+});
+
+describe("what an approved personal request made, on a session shared later", () => {
+  it("is Ana's to see, and never the person seated afterwards", async () => {
+    const [session, room, id, made] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, channel_id, goal, status) values ($1,$2,$3,$4,'solo','active')`,
+      [session, ANA, SPACE, room]
+    );
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, status, context_object_type, context_object_id) values ($1,$2,$3,'ai_thread','active','focus_session',$4)`,
+      [room, ANA, SPACE, session]
+    );
+    // Personal because approving it acts with Ana's account.
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id)
+       values ($1,$2,'entity',$3,'create',$4::jsonb,'pending',$5,$5,$6)`,
+      [
+        id,
+        SPACE,
+        made,
+        JSON.stringify({ actsWithAccountOf: ANA, targetName: BODY }),
+        ANA,
+        session,
+      ]
+    );
+    registerProposalExecutor({
+      key: "entity/create",
+      async execute({ proposal }) {
+        await q(`update proposals set status = 'approved' where id = $1`, [
+          proposal.id,
+        ]);
+        return { success: true };
+      },
+    });
+    const [proposal] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, id));
+    await completeProposalApproval(
+      {
+        proposal: proposal!,
+        userId: ANA,
+        input: { proposalId: id },
+        ctx: { db, authenticated: true, userId: ANA } as never,
+      },
+      null
+    );
+    // Seated after the approval.
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind) values ($1,$2,$3,'human')`,
+      [randomUUID(), room, BEN]
+    );
+    const outputs = async (userId: string) =>
+      JSON.stringify(
+        await listSessionOutputs({
+          db,
+          userId,
+          sessionId: session,
+          roster: true,
+        })
+      );
+    expect(await outputs(ANA)).toContain(made);
+    const colleague = await outputs(BEN);
+    // Ben does read the session.
+    expect(colleague).not.toBe("null");
+    expect(colleague).not.toContain(made);
+    expect(colleague).not.toContain(BODY);
   });
 });
