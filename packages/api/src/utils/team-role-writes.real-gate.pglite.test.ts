@@ -132,6 +132,7 @@ const COPY = randomUUID();
 const CLERK_AGENT = randomUUID();
 const GUIDE = randomUUID();
 const GUIDE_AGENT = randomUUID();
+const SEATED = randomUUID(); // space editor, project viewer: chosen on Site B, from before on Site A
 const SPACE = randomUUID();
 const PROJECT = randomUUID();
 const QUIET_PROJECT = randomUUID();
@@ -284,6 +285,7 @@ beforeAll(async () => {
     [CLERK, "clerk@x.test"],
     [COPY, "copy@x.test"],
     [GUIDE, "guide@x.test"],
+    [SEATED, "seated@x.test"],
   ] as const)
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
@@ -373,6 +375,16 @@ beforeAll(async () => {
   await q(
     `insert into project_members (project_id, user_id, role, team_role_id) values ($1, $2, 'editor', $3)`,
     [QUIET_PROJECT, GUIDE, quiet[0]!.id]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+    [SPACE, SEATED]
+  );
+  await q(
+    `insert into project_members (project_id, user_id, role, team_role_id)
+     values ($1, $2, 'viewer', null),
+            ($3, $2, 'viewer', (select id from grant_roles where system_key = 'viewer'))`,
+    [PROJECT, SEATED, QUIET_PROJECT]
   );
   // A role given at the pod: a member of no space.
   await q(
@@ -632,6 +644,18 @@ describe("where a write lands decides: a role on a project only limits further",
     expect(
       await gate({ person: GUIDE, action: "update", kind: "deal" })
     ).toEqual({ granted: true });
+  });
+
+  it("a Viewer seat somebody chose on a project limits a space editor there; one from before limits nothing", async () => {
+    for (const action of ["create", "update"] as const) {
+      const at = (projectId: string) =>
+        gate({ person: SEATED, action, kind: "deal", projectId });
+      expect(await at(QUIET_PROJECT), action).toEqual({
+        denied: true,
+        reason: ROLE_NEVER_DOES,
+      });
+      expect(await at(PROJECT), action).toEqual({ granted: true });
+    }
   });
 
   it("nor a role on its record, nor the document of its record", async () => {

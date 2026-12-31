@@ -428,6 +428,7 @@ describe("a project gives no more than the seat held in its space", () => {
   const WRITES_AND_OWNS = "space-editor-project-owner";
   const OWNS_ONLY_THERE = "no-space-seat-project-owner";
   const VIEWS_THE_DESK = "desk-viewer-project-editor";
+  const OWNS_VIEWS_DESK = "desk-viewer-project-owner";
 
   beforeAll(async () => {
     await q(
@@ -441,6 +442,7 @@ describe("a project gives no more than the seat held in its space", () => {
       [WRITES_AND_OWNS, "editor", "owner"],
       [OWNS_ONLY_THERE, null, "owner"],
       [VIEWS_THE_DESK, null, "editor"],
+      [OWNS_VIEWS_DESK, null, "owner"],
     ] as const) {
       if (space)
         await q(
@@ -453,8 +455,8 @@ describe("a project gives no more than the seat held in its space", () => {
       );
     }
     await q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
-      [randomUUID(), DESK, VIEWS_THE_DESK]
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer'),($4,$2,$5,'viewer')`,
+      [randomUUID(), DESK, VIEWS_THE_DESK, randomUUID(), OWNS_VIEWS_DESK]
     );
     for (const [doc, space] of [
       [DESK_DOC, DESK],
@@ -494,35 +496,40 @@ describe("a project gives no more than the seat held in its space", () => {
       expect(await codeOf(loadReadableDocument(VIEWS_AND_EDITS, doc))).toBe(
         "OK"
       );
-      for (const who of [VIEWS_AND_EDITS, VIEWS_AND_OWNS]) {
-        expect(await codeOf(loadEditableDocument(who, doc)), who).toBe(
-          "FORBIDDEN"
-        );
-        expect(
-          await canEditDocument(who, await loadReadableDocument(who, doc))
-        ).toEqual({ allowed: false, reason: "view_only" });
-      }
+      expect(await codeOf(loadEditableDocument(VIEWS_AND_EDITS, doc))).toBe(
+        "FORBIDDEN"
+      );
+      expect(
+        await canEditDocument(
+          VIEWS_AND_EDITS,
+          await loadReadableDocument(VIEWS_AND_EDITS, doc)
+        )
+      ).toEqual({ allowed: false, reason: "view_only" });
       for (const who of [EDITS_ONLY_THERE, WRITES_AND_OWNS, OWNS_ONLY_THERE])
         expect(await codeOf(loadEditableDocument(who, doc)), who).toBe("OK");
     }
   );
 
-  it("who only views the document's own space reads it, and saves the project's others", async () => {
+  it("who only views the document's own space reads it, the project's owner too, and saves the project's others", async () => {
     expect(await codeOf(loadReadableDocument(VIEWS_THE_DESK, DESK_DOC))).toBe(
       "OK"
     );
     expect(await codeOf(loadEditableDocument(VIEWS_THE_DESK, DESK_DOC))).toBe(
       "FORBIDDEN"
     );
-    expect(await codeOf(loadEditableDocument(VIEWS_THE_DESK, LOOSE_DOC))).toBe(
-      "OK"
+    expect(await codeOf(loadEditableDocument(OWNS_VIEWS_DESK, DESK_DOC))).toBe(
+      "FORBIDDEN"
     );
+    for (const who of [VIEWS_THE_DESK, OWNS_VIEWS_DESK, VIEWS_AND_OWNS])
+      expect(await codeOf(loadEditableDocument(who, LOOSE_DOC)), who).toBe(
+        "OK"
+      );
   });
 
-  it("the project's board: the same people draw, and an owner who only views the space no longer manages it", async () => {
+  it("the project's board: its owner draws and manages whatever their seat in the space", async () => {
     for (const [who, room, manages] of [
       [VIEWS_AND_EDITS, "read", false],
-      [VIEWS_AND_OWNS, "read", false],
+      [VIEWS_AND_OWNS, "edit", true],
       [EDITS_ONLY_THERE, "edit", false],
       [WRITES_AND_OWNS, "edit", true],
       [OWNS_ONLY_THERE, "edit", true],

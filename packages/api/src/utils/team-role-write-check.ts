@@ -43,7 +43,9 @@ import {
   eq,
   heldPersonGrants,
   isChange,
-  mayNarrow,
+  isNotNull,
+  inArray,
+  membershipHolderIds,
   personGrantOf,
   profiles,
   hiddenFieldNames,
@@ -62,6 +64,7 @@ import {
   documents,
   focusSessions,
   playbooks,
+  projectMembers,
   projects,
   views,
 } from "@synap/database/schema";
@@ -203,7 +206,7 @@ export async function teamRoleWriteDenial(
     write.subjectType === "entity" && write.action === "purge"
       ? { ...write, action: "delete" }
       : write;
-  let asked: readonly GrantRequest[] = [];
+  let asked: readonly GrantRequest[] | null = null;
   const refused = await teamRoleWriteRefusal(db, {
     personId,
     // Read only once a role of theirs can limit them.
@@ -225,19 +228,36 @@ export async function teamRoleWriteDenial(
  * A role given on a PROJECT may answer "never" for changing things there
  * (`record.change`). The gate asks the act at the space; this asks it at each
  * project the write lands in or its record is filed in. Deleting has its own
- * answer (`recordDeleteAnswer`). Only a role that can limit is asked, as for
- * the permissions above.
+ * answer (`recordDeleteAnswer`). Only a seat somebody CHOSE the role of is
+ * asked (`team_role_id` written, a default role included): one from before
+ * roles were given limits nothing it did not limit then.
  */
 async function projectRoleNeverChanges(
   personId: string,
   write: GrantWriteInput,
-  asked: readonly GrantRequest[]
+  asked: readonly GrantRequest[] | null
 ): Promise<boolean> {
-  if (asked.length === 0) return false;
   if (
     ACT_OF_PERMISSION[requiredPermissionFor(write.action)] !== "record.change"
   )
     return false;
+  const chosen = new Set(
+    (
+      await db
+        .select({ projectId: projectMembers.projectId })
+        .from(projectMembers)
+        .where(
+          and(
+            inArray(projectMembers.userId, membershipHolderIds(personId)),
+            isNotNull(projectMembers.teamRoleId)
+          )
+        )
+    ).map((r) => r.projectId)
+  );
+  if (chosen.size === 0) return false;
+  const requests =
+    asked ??
+    (await grantRequestsForWrite(write, undefined, { forPerson: true }));
   const data = write.data ?? {};
   // A role follows the record wearing it, a document the record it belongs to.
   const about =
@@ -249,20 +269,16 @@ async function projectRoleNeverChanges(
         ? { type: "document", id: data.id }
         : null;
   const projectIds = new Set([
-    ...asked.flatMap((r) => r.projectIds ?? []),
+    ...requests.flatMap((r) => r.projectIds ?? []),
     ...(about ? await projectsOfObject(about) : []),
   ]);
   for (const projectId of projectIds) {
+    if (!chosen.has(projectId)) continue;
     const said = await roleAnswerOf(db, "record.change", personId, {
-      workspaceId: asked[0]!.workspaceId ?? null,
+      workspaceId: requests[0]?.workspaceId ?? null,
       projectId,
     });
-    if (
-      said?.seat === "project" &&
-      said.answer === "never" &&
-      mayNarrow(said.role)
-    )
-      return true;
+    if (said?.seat === "project" && said.answer === "never") return true;
   }
   return false;
 }
