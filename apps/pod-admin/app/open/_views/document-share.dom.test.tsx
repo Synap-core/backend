@@ -950,7 +950,9 @@ describe("the public link", () => {
     pod().versions.push({ id: "v2", number: 2, html: pod().html });
     await openShare();
     await press(row("public"));
-    expect(said()).toContain("This turns them on for everyone in that space.");
+    expect(said()).toContain(
+      "Updating turns them on for everyone in that space."
+    );
     await press(button("Turn on and update", panel()));
     expect(h.calls.map(([path]) => path)).toEqual([
       "shares.setPolicy",

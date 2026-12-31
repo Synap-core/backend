@@ -500,6 +500,7 @@ function PeopleRows({
             key={p.shareId}
             row={p.shareId}
             icon={User}
+            person
             initials={p.name ? initials(p.name) : undefined}
             title={p.name ?? p.email}
             line={old ? t("share.page.status.behind") : personLine(p, allowed)}

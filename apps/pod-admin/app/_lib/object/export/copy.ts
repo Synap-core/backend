@@ -57,6 +57,10 @@ export const en = {
     "Public links are off in {space}. This turns them on for everyone in that space.",
   "share.link.turnsOn.unnamed":
     "Public links are off in this space. This turns them on for everyone in it.",
+  "share.link.updateTurnsOn":
+    "Public links are off in {space}. Updating turns them on for everyone in that space.",
+  "share.link.updateTurnsOn.unnamed":
+    "Public links are off in this space. Updating turns them on for everyone in it.",
   "share.link.turnOnCreate": "Turn on and create link",
   "share.link.turnOnUpdate": "Turn on and update",
   "share.link.rule.off": "Turn public links off in {space}",
@@ -462,6 +466,10 @@ export const fr: Catalog<typeof en> = {
     "Les liens publics sont désactivés dans {space}. Ceci les active pour toutes les personnes de cet espace.",
   "share.link.turnsOn.unnamed":
     "Les liens publics sont désactivés dans cet espace. Ceci les active pour toutes les personnes qui y sont.",
+  "share.link.updateTurnsOn":
+    "Les liens publics sont désactivés dans {space}. Mettre à jour les active pour toutes les personnes de cet espace.",
+  "share.link.updateTurnsOn.unnamed":
+    "Les liens publics sont désactivés dans cet espace. Mettre à jour les active pour toutes les personnes qui y sont.",
   "share.link.turnOnCreate": "Activer et créer le lien",
   "share.link.turnOnUpdate": "Activer et mettre à jour",
   "share.link.rule.off": "Désactiver les liens publics dans {space}",

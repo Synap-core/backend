@@ -147,7 +147,7 @@ export function InviteStep({
           size="sm"
           variant="light"
           radius="md"
-          className="self-start"
+          className="-ms-3 self-start"
           startContent={<CalendarPlus className="h-4 w-4" aria-hidden />}
           onPress={() => setDated(true)}
         >
@@ -278,7 +278,7 @@ export function PersonStep({
           size={mustCopy ? "md" : "sm"}
           variant={mustCopy ? "solid" : "light"}
           color={mustCopy ? "primary" : "default"}
-          className={mustCopy ? "w-full" : "self-start"}
+          className={mustCopy ? "w-full" : "-ms-3 self-start"}
           onResult={onCopyResult}
         />
       )}
@@ -304,7 +304,7 @@ export function PersonStep({
         color="danger"
         variant="light"
         radius="md"
-        className="self-start"
+        className="-ms-3 self-start"
         startContent={<CircleSlash className="h-4 w-4" aria-hidden />}
         data-share-stop=""
         onPress={onAskStop}

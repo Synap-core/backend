@@ -45,9 +45,10 @@ export function SharedMark({ now }: { now: SharedNow | null }) {
   return (
     <span
       aria-hidden
-      className="inline-flex items-center gap-1 border-s border-current/25 ps-2 tabular-nums"
+      className="inline-flex items-center gap-1 tabular-nums"
       data-shared-mark=""
     >
+      <span className="me-1 h-4 w-px bg-current opacity-30" />
       {now.publicLink && <Globe className="h-3.5 w-3.5" />}
       {!!now.people && (
         <>

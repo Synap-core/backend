@@ -108,7 +108,7 @@ export function PanelHost({
           placement: "bottom" as const,
           classNames: {
             wrapper: "h-dvh items-end",
-            base: "h-auto min-h-0 rounded-t-3xl",
+            base: "h-auto min-h-0 !rounded-t-3xl",
           },
         })}
       >

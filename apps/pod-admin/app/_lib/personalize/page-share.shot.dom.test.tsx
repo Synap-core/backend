@@ -445,7 +445,7 @@ const STATES: {
       publicCopy: { ...OFF, canAllowInSpace: true, publication: OLD },
     }),
     element: <Panel at={["public"]} />,
-    shows: ["This turns them on for everyone", "Turn on and update"],
+    shows: ["Updating turns them on for everyone", "Turn on and update"],
     fr: ["Activer et mettre à jour"],
   },
   {

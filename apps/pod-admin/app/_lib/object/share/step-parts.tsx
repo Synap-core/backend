@@ -74,17 +74,19 @@ export function StepHead({
 function RowMark({
   icon: Icon,
   initials,
+  person,
   live,
 }: {
   icon: LucideIcon;
   initials?: string;
+  person?: boolean;
   live?: boolean;
 }) {
   return (
     <span
       aria-hidden
       className={`grid h-8 w-8 shrink-0 place-items-center text-foreground ${
-        initials ? "rounded-full" : "rounded-xl"
+        person ? "rounded-full" : "rounded-xl"
       } ${live ? "bg-status-healthy/10 text-status-healthy" : "bg-foreground/[0.06]"}`}
     >
       {initials ? (
@@ -136,6 +138,7 @@ export function StepRow({
   row,
   onPress,
   initials,
+  person,
   live,
   warns,
   leads = true,
@@ -146,6 +149,8 @@ export function StepRow({
   row: string;
   onPress: () => void;
   initials?: string;
+  /** It is somebody: a round mark. */
+  person?: boolean;
   live?: boolean;
   warns?: boolean;
   /** It opens a step, rather than doing something at once. */
@@ -162,7 +167,12 @@ export function StepRow({
         data-share-row={row}
         onPress={onPress}
       >
-        <RowMark icon={text.icon} initials={initials} live={live} />
+        <RowMark
+          icon={text.icon}
+          initials={initials}
+          person={person}
+          live={live}
+        />
         <RowText title={text.title} line={text.line} warns={warns} />
         {leads && !beside && <Leads />}
       </Button>

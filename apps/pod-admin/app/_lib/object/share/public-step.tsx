@@ -49,13 +49,18 @@ export function linksOffWords(
 }
 
 /** It is for everyone in the space, said before the press that does it. */
-function TurnsOn({ spaceName }: { spaceName: string | null }) {
+function TurnsOn({
+  spaceName,
+  updating = false,
+}: {
+  spaceName: string | null;
+  updating?: boolean;
+}) {
   const t = exportT();
+  const words = updating ? "share.link.updateTurnsOn" : "share.link.turnsOn";
   return (
     <p className={LINE} data-share-turns-on="">
-      {spaceName
-        ? t("share.link.turnsOn", { space: spaceName })
-        : t("share.link.turnsOn.unnamed")}
+      {spaceName ? t(words, { space: spaceName }) : t(`${words}.unnamed`)}
     </p>
   );
 }
@@ -77,7 +82,7 @@ function SpaceRule({
       size="sm"
       variant="light"
       radius="md"
-      className="self-start text-foreground/65"
+      className="-ms-3 self-start text-foreground/65"
       isLoading={copy.pending === (on ? "disallow" : "allow")}
       onPress={on ? copy.onTurnOff : copy.onAllow}
     >
@@ -184,7 +189,7 @@ function LiveLink({
   return (
     <>
       {old && !view.canUpdate && view.canAllow && (
-        <TurnsOn spaceName={spaceName} />
+        <TurnsOn spaceName={spaceName} updating />
       )}
       {old && (
         <ChangedNote
@@ -240,7 +245,7 @@ function LiveLink({
         color="danger"
         variant="light"
         radius="md"
-        className="self-start"
+        className="-ms-3 self-start"
         startContent={<CircleSlash className="h-4 w-4" aria-hidden />}
         data-share-stop=""
         onPress={onAskStop}
