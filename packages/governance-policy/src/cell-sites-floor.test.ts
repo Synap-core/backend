@@ -3,7 +3,9 @@
  * 30 and 31 Dec 2026, decision 5085b77b): a website allowed can receive what
  * the cell reads. No rule, owned space, held draft or optimistic pod answers.
  *
- * NEGATIVE CONTROL, in the test itself: off the floor, the same rule applies it.
+ * TWO floors hold it, each shown alone: the human gate (2.05), and, with that
+ * one taken away, the act that cannot be taken back (2.52: what a website
+ * received stays there).
  */
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -53,10 +55,11 @@ describe("the websites a cell reaches: always a person's yes", () => {
     expect(INTERNAL_CLASS_EVENT_KEYS).not.toContain(KEY);
   });
 
-  it("off the floor, the same rule applies it", () => {
+  it("off that floor, the irreversible-act floor still holds it", () => {
     floor.splice(floor.indexOf(KEY), 1);
-    expect(decideAgentPolicy({ ...NAMING_RULE, ...WRITE }).verdict).toBe(
-      "execute"
-    );
+    expect(decideAgentPolicy({ ...NAMING_RULE, ...WRITE })).toMatchObject({
+      verdict: "propose",
+      reasonCode: "IRREVERSIBLE_ACT",
+    });
   });
 });
