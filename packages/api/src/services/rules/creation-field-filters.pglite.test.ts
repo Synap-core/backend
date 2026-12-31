@@ -359,6 +359,31 @@ describe("an event about a record kept for its person", () => {
     expect(JSON.stringify(stored.rows)).not.toContain("Quarterly plan");
   });
 
+  it("the space's own named owner holds no member row and still counts as seated", async () => {
+    const OWNS = randomUUID(); // owns a space by name, holds no member row in it
+    const THEIRS_WS = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, 'n@x.test', 'human')`,
+      [OWNS]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Theirs', $2, '{}'::jsonb)`,
+      [THEIRS_WS, OWNS]
+    );
+    const theirs = await automation({
+      createdBy: OWNS,
+      workspaceId: THEIRS_WS,
+      filters: {},
+    });
+    await announce(CREATE, await record(THEIRS_WS), THEIRS_WS);
+    expect(fired(theirs)).toBe(1);
+    const { rows } = await q<{ status: string }>(
+      `select status from automations where id = $1`,
+      [theirs]
+    );
+    expect(rows[0]?.status).toBe("active");
+  });
+
   it("reaching every space (a role attach), starts no other member's automation", async () => {
     const mine = await automation({
       filters: {},
