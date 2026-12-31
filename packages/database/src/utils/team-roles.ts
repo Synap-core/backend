@@ -1145,7 +1145,12 @@ async function placedSeatsOf(
   // (`nearestSeats`): never for somebody with a pod seat; otherwise the place
   // of each ROW says it, so they are kept apart.
   type ProjectRow = Omit<PlacedSeat, "kind"> & { workspaceId: string | null };
-  const placed = projectRows.map((r: ProjectRow) => ({
+  type PlacedProject = {
+    guest: boolean;
+    workspaceId: string | null;
+    seat: PlacedSeat;
+  };
+  const placed: PlacedProject[] = projectRows.map((r: ProjectRow) => ({
     guest: r.role === GUEST_PROJECT_ROLE,
     workspaceId: r.workspaceId,
     seat: {
