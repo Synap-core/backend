@@ -484,13 +484,14 @@ describe("countNeedsYouByScope", () => {
     expect(grouped.truncated).toBe(true);
   });
 
-  it("signals.list needs-you: a plain read and a kinds-filtered read of one scope share ONE attention read", async () => {
+  it("signals.list needs-you: a plain read and a kinds-filtered read of one scope share the attention read", async () => {
     // Both read at the full cluster page and cut after, so they share a key
     // (`attention-share`); the plain read used to key on `input.limit`.
     h.owedReads = 0;
     const plain = await signalsRouter
       .createCaller(ctx)
       .list({ lens: "needs-you", workspaceId: W5, limit: 5 } as never);
+    const readsAfterPlain = h.owedReads;
     const filtered = await signalsRouter.createCaller(ctx).list({
       lens: "needs-you",
       workspaceId: W5,
@@ -499,6 +500,8 @@ describe("countNeedsYouByScope", () => {
     } as never);
     expect(plain.signals).toBeDefined();
     expect(filtered.signals).toBeDefined();
-    expect(h.owedReads).toBe(1);
+    // The plain read computed (non-vacuity), the filtered read joined it.
+    expect(readsAfterPlain).toBeGreaterThan(0);
+    expect(h.owedReads).toBe(readsAfterPlain);
   });
 });
