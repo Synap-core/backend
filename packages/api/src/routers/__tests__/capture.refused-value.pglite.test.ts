@@ -103,6 +103,8 @@ import {
   externalLinksUniqueIndexDdl,
   pgliteAllTablesDdl,
 } from "../../__tests__/pglite-ddl.js";
+// The API's entity floors, as a running pod registers them.
+import "../../utils/object-room-floors.js";
 
 const { captureRouter } = await import("../capture.js");
 

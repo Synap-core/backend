@@ -78,6 +78,12 @@ import {
 } from "./team-person-bridge.js";
 import { ensureTeamMemberRoleProfile } from "../utils/ensure-system-profiles.js";
 import { WORKSPACE_MEMBERSHIP_ROLE_CATEGORY } from "../utils/facet-visibility.js";
+import { sql as openFloorSql } from "drizzle-orm";
+import { registerObjectRoomFloor as registerOpenFloor } from "../utils/channel-visibility.js";
+
+// Who may read is not this suite's subject: the read floor (registered by the
+// api in a pod) admits every record here, so a match is judged at all.
+registerOpenFloor("entity", () => openFloorSql`true`);
 
 /** CREATE TABLE from the drizzle definition — columns, types and literal defaults. */
 function ddlFor(table: PgTable): string {

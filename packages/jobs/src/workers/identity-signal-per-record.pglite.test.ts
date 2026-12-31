@@ -70,6 +70,12 @@ import {
 } from "@synap/database";
 import { handleLinkedInBulkImport } from "./linkedin-bulk-import.js";
 import { handleEntityExtract } from "./entity-extract-worker.js";
+import { sql as openFloorSql } from "drizzle-orm";
+import { registerObjectRoomFloor as registerOpenFloor } from "@synap/database/channel-visibility";
+
+// Who may read is not this suite's subject: the read floor (registered by the
+// api in a pod) admits every record here, so a match is judged at all.
+registerOpenFloor("entity", () => openFloorSql`true`);
 
 const MIGRATIONS = resolve(
   dirname(fileURLToPath(import.meta.url)),
