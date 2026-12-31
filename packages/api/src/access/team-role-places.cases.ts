@@ -19,6 +19,8 @@ export const PLACE_ROLES = {
   deals: ["entity.deal.read", "entity.deal.update"],
   /** Names sessions, and neither reads nor changes one. */
   noSessions: ["session.create"],
+  /** Names documents and views, and neither reads nor changes one. */
+  noPages: ["document.create", "view.create"],
   /** Tasks only, on Admin's base. */
   leads: ["entity.task.read", "entity.task.update", "document.delete"],
 } as const;
@@ -30,7 +32,7 @@ export const PLACE_ROLES = {
 export type PlaceRole =
   keyof typeof PLACE_ROLES | "default" | "owner" | "guest" | "copied";
 
-/** P, Q and R sit in space A; N in no space. */
+/** P, Q and R sit in space A (P runs through B too); N in no space. */
 type Project = "P" | "Q" | "R" | "N";
 type Space = "A" | "B" | null;
 
@@ -39,7 +41,7 @@ export interface PlaceCase {
   seats: Partial<Record<"pod" | "A" | "B" | "P" | "Q" | "N", PlaceRole>>;
   /** Kind, space (null: in none), and the projects it is filed in. */
   record: {
-    kind: "task" | "deal" | "session";
+    kind: "task" | "deal" | "session" | "document" | "view";
     space: Space;
     filed: Project[];
     /** In no space, homed in this one. */
@@ -52,6 +54,11 @@ export interface PlaceCase {
   /** The default Viewer row, as an owner edited it (what a guest holds). */
   viewer?: readonly string[];
   allowed: boolean;
+  /**
+   * Whether they may change it, where that is not `allowed`: a view of a project
+   * is read from its project or its space, and changed by its space's role.
+   */
+  mayChange?: boolean;
   /**
    * The answer if a role on a project could only limit FURTHER than the role in
    * the space, never answer in front of it. Set only where that differs.
@@ -74,6 +81,11 @@ const session = (space: Space, ...filed: Project[]): PlaceCase["record"] => ({
   space,
   filed,
 });
+const page = (
+  kind: "document" | "view",
+  space: Space,
+  ...filed: Project[]
+): PlaceCase["record"] => ({ kind, space, filed });
 const when = (
   seats: PlaceCase["seats"],
   rows: Array<[string, PlaceCase["record"], boolean]>
@@ -138,7 +150,7 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ])
   ),
   ...when({ A: "tasks", P: "default" }, [
-    ["and for what is filed in P alone", deal("A"), false],
+    ["and lifts nothing for a deal filed nowhere", deal("A"), false],
   ]),
   ...when({ A: "tasks", B: "default" }, [
     [
@@ -227,6 +239,33 @@ export const PLACE_CASES: readonly PlaceCase[] = [
       false,
     ],
   ]),
+  ...when({ A: "noSessions", B: "default" }, [
+    [
+      "a session in no space, its project in A and B: the pod answers, not A",
+      session(null, "P"),
+      true,
+    ],
+  ]),
+  ...when({ pod: "noSessions", A: "default", B: "default" }, [
+    [
+      "a session in no space, its project in A and B: the pod answers, not them",
+      session(null, "P"),
+      false,
+    ],
+  ]),
+  ...when({ A: "noPages", B: "default" }, [
+    ["a document of A, limited there", page("document", "A"), false],
+    ["a document of B", page("document", "B"), true],
+    ["a view of A, limited there", page("view", "A"), false],
+    ["a view of B", page("view", "B"), true],
+  ]),
+  ...when({ A: "default", P: "noPages" }, [
+    ["a document of A is no project's to answer", page("document", "A"), true],
+    ["nor is a view of P", page("view", "A", "P"), true],
+  ]),
+  ...when({ A: "noPages", P: "default" }, [
+    ["a view of P, limited in A: read through P", page("view", "A", "P"), true],
+  ]).map((c) => ({ ...c, mayChange: false })),
   ...when({ A: "owner", P: "tasks" }, [
     [
       "nor what is homed in a space they own",

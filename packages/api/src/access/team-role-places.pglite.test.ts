@@ -36,12 +36,16 @@ import {
   db,
   eq,
   GrantRoleRepository,
+  grantOfScope,
   personGrantOf,
+  runWithGrant,
 } from "@synap/database";
 import {
+  documents,
   entities,
   focusSessions,
   type GrantRoleRecord,
+  views,
 } from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import {
@@ -49,8 +53,12 @@ import {
   recordDeleteAnswer,
 } from "../utils/record-delete-answer.js";
 import { teamRoleWriteDenial } from "../utils/team-role-write-check.js";
-import { personGrantReadClause } from "./grant-read.js";
-import { personReadsWholeStream } from "./person-grant.js";
+import { grantWriteDenial } from "../utils/grant-write-check.js";
+import { grantReadPredicate, personGrantReadClause } from "./grant-read.js";
+import {
+  personReadsWholeStream,
+  runWithPersonGrantOf,
+} from "./person-grant.js";
 import {
   PLACE_CASES,
   PLACE_ROLES,
@@ -152,6 +160,21 @@ async function world(c: PlaceCase) {
     );
     return { person, id, space };
   }
+  if (c.record.kind === "document") {
+    await q(
+      `insert into documents (id, user_id, title, type, workspace_id, current_version, content_revision) values ($1, $2, 'D', 'markdown', $3, 1, 1)`,
+      [id, AUTHOR, space]
+    );
+    return { person, id, space };
+  }
+  if (c.record.kind === "view") {
+    const [project] = c.record.filed;
+    await q(
+      `insert into views (id, user_id, name, type, category, workspace_id, project_id) values ($1, $2, 'V', 'table', 'structured', $3, $4)`,
+      [id, AUTHOR, space, project ? PROJECTS[project] : null]
+    );
+    return { person, id, space };
+  }
   await q(
     `insert into entities (id, user_id, title, type, workspace_id, home_workspace_id, properties, system_data) values ($1, $2, 'R', $3, $4, $5, '{}'::jsonb, '{}'::jsonb)`,
     [
@@ -177,10 +200,25 @@ async function world(c: PlaceCase) {
   return { person, id, space };
 }
 
+const TABLES = {
+  task: entities,
+  deal: entities,
+  session: focusSessions,
+  document: documents,
+  view: views,
+} as const;
+const SUBJECTS = {
+  task: "entity",
+  deal: "entity",
+  session: "focus_session",
+  document: "document",
+  view: "view",
+} as const;
+
 /** Does the person's own clause let the case's row through? */
 async function reads(c: PlaceCase, person: string, id: string) {
   const grant = await personGrantOf(db, person);
-  const table = c.record.kind === "session" ? focusSessions : entities;
+  const table = TABLES[c.record.kind];
   const rows = await db
     .select({ id: table.id })
     .from(table)
@@ -205,9 +243,9 @@ async function changes(
 ) {
   const denied = await teamRoleWriteDenial(
     person,
-    c.record.kind === "session"
+    TABLES[c.record.kind] !== entities
       ? {
-          subjectType: "focus_session",
+          subjectType: SUBJECTS[c.record.kind],
           action: "update",
           workspaceId: row.space,
           data: { id: row.id },
@@ -248,6 +286,10 @@ beforeAll(async () => {
       `insert into projects (id, user_id, name, workspace_id) values ($1, $2, $3, $4)`,
       [id, AUTHOR, `Project ${key}`, key === "N" ? null : SPACES.A]
     );
+  await q(
+    `insert into links (id, user_id, from_type, from_id, to_type, to_id, link_type) values (gen_random_uuid(), $1, 'project', $2, 'workspace', $3, 'uses')`,
+    [AUTHOR, PROJECTS.P, SPACES.B]
+  );
   for (const [slug, id, space] of [
     ["worn", WORN, null],
     ["shared-a", SHARED.A, SPACES.A],
@@ -303,10 +345,71 @@ describe("the same table answers for reading and for changing", () => {
 
   it.each(CASES)("changes: %s", async (_title, c) => {
     const { person, ...row } = await world(c);
-    expect(await changes(c, person, row)).toBe(c.allowed);
+    expect(await changes(c, person, row)).toBe(c.mayChange ?? c.allowed);
     if (c.record.home)
       for (const named of Object.values(SPACES))
         expect(await changes(c, person, row, named)).toBe(c.allowed);
+  });
+});
+
+describe("an agent with a key acts for the person: both must allow it", () => {
+  const key = (kind: string) =>
+    grantOfScope({
+      permissions: [`entity.${kind}.read`, `entity.${kind}.update`],
+      workspaceIds: [SPACES.A],
+    });
+
+  it.each<[string, "tasks" | "default", string, "task" | "deal", boolean]>([
+    ["both hold tasks", "tasks", "task", "task", true],
+    ["the key holds every kind, the person tasks", "tasks", "*", "deal", false],
+    ["the key holds every kind, the person tasks", "tasks", "*", "task", true],
+    ["the key holds deals, the person tasks", "tasks", "deal", "deal", false],
+    ["the key holds deals, the person tasks", "tasks", "deal", "task", false],
+    [
+      "the key holds deals, the person everything",
+      "default",
+      "deal",
+      "deal",
+      true,
+    ],
+    [
+      "the key holds deals, the person everything",
+      "default",
+      "deal",
+      "task",
+      false,
+    ],
+  ])("%s (%s, %s): a %s → %s", async (_n, role, kind, record, allowed) => {
+    const { person, id } = await world({
+      name: "agent",
+      seats: { A: role },
+      record: { kind: record, space: "A", filed: [] },
+      allowed,
+    });
+    const agent = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type, created_by_user_id) values ($1, $2, 'Agent', 'agent', $3)`,
+      [agent, `${agent}@x.test`, person]
+    );
+    await runWithGrant(key(kind), () =>
+      runWithPersonGrantOf(agent, async () => {
+        const rows = await db
+          .select({ id: entities.id })
+          .from(entities)
+          .where(and(eq(entities.id, id), grantReadPredicate(entities, agent)));
+        expect(rows.length === 1).toBe(allowed);
+        const write = {
+          subjectType: "entity",
+          action: "update",
+          workspaceId: SPACES.A,
+          data: { id },
+        };
+        const denied =
+          (await grantWriteDenial(write)) ??
+          (await teamRoleWriteDenial(agent, write));
+        expect(denied === null).toBe(allowed);
+      })
+    );
   });
 });
 
