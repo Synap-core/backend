@@ -8,12 +8,13 @@ const logger = createLogger({ module: "proposal-notifications" });
 /**
  * An undecided request turned out to be one person's own: its rows leave the
  * bell of everybody else (`owner` null: of everybody). Its person's row stays.
+ * Returns whose rows left.
  */
 export async function clearRequestFromOtherBells(
   proposalId: string,
   owner: string | null
-): Promise<void> {
-  await db
+): Promise<string[]> {
+  const left = await db
     .update(notifications)
     .set({ status: "actioned", readAt: new Date() })
     .where(
@@ -23,7 +24,9 @@ export async function clearRequestFromOtherBells(
         owner === null ? undefined : ne(notifications.userId, owner),
         ne(notifications.status, "actioned")
       )
-    );
+    )
+    .returning({ userId: notifications.userId });
+  return [...new Set(left.map((row) => row.userId))];
 }
 
 /**

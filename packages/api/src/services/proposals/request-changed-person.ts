@@ -24,7 +24,7 @@ const logger = createLogger({ module: "request-changed-person" });
 
 export async function requestChangedPerson(
   proposalId: string,
-  /** Whose it was taken for until now. */
+  /** Whom it was filed for: they were told of it then. */
   before: string | null
 ): Promise<void> {
   try {
@@ -45,10 +45,11 @@ export async function requestChangedPerson(
       .limit(1);
     if (!row || !isProposalUndecided(row.status)) return;
     const owner = personalRequestOwner(row);
-    if (owner === before) return;
-    if (owner !== undefined)
-      await clearRequestFromOtherBells(proposalId, owner);
-    if (owner) {
+    const others =
+      owner === undefined
+        ? []
+        : await clearRequestFromOtherBells(proposalId, owner);
+    if (owner && owner !== before) {
       // Told once: a person already told of it is not told again.
       await notifyPodWideProposal({
         proposalId,
@@ -59,10 +60,9 @@ export async function requestChangedPerson(
         onlyFor: owner,
       });
     }
-    await projectRequestNow(
-      proposalId,
-      [before, owner].filter((id): id is string => !!id)
-    );
+    await projectRequestNow(proposalId, [
+      ...new Set([before, owner, ...others].filter((id): id is string => !!id)),
+    ]);
   } catch (err) {
     logger.warn(
       { err, proposalId },
