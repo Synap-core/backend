@@ -27,6 +27,10 @@ import {
   movedOnSentence,
   subjectsMovedOn,
 } from "../../../services/playbooks/start-moved-on.js";
+import { AccessContext, scopedDb } from "../../../access/index.js";
+import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
+import { getTrack } from "../../../services/tracks/tracks-service.js";
+import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
 import { discardProposalSourceBlob } from "../../../utils/store-entity-source-blob.js";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
 // `createLinks` is the ONE link door and it lives in @synap/api, not
@@ -120,6 +124,34 @@ export function notStartedReason(
   return /^[A-Z][a-z]/.test(clause)
     ? clause[0]!.toLowerCase() + clause.slice(1)
     : clause;
+}
+
+/** May the approver open and start what this run names? Refused when not. */
+async function assertApproverMayRun(
+  proposal: { data: unknown },
+  playbookId: string,
+  workspaceId: string,
+  approverId: string
+): Promise<void> {
+  await assertWorkspaceWrite(db, approverId, { workspaceId });
+  const inner = ((proposal.data as Record<string, unknown> | null)?.data ??
+    {}) as Record<string, unknown>;
+  const opens =
+    (await scopedDb(AccessContext.from({ userId: approverId })).findFirst(
+      playbooks,
+      { where: eq(playbooks.id, playbookId) }
+    )) &&
+    (typeof inner.projectId !== "string" ||
+      (await loadVisibleProject(db, inner.projectId, approverId))) &&
+    (typeof inner.trackId !== "string" ||
+      (await getTrack(inner.trackId, { userId: approverId })));
+  if (!opens) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "This would run something you cannot open, so nothing was started. Somebody who can open it has to approve it.",
+    });
+  }
 }
 
 export function registerPlaybookExecutors(): void {
@@ -758,6 +790,13 @@ export function registerPlaybookExecutors(): void {
         runsAs === userId
           ? membership.role
           : (await getWorkspaceMembership(db, workspaceId, runsAs))?.role;
+
+      // A yes lends no right, and nobody says it to what they cannot open: the
+      // run door reads the rest as its person, so the approver is asked here.
+      // (The records it names are the review ladder's: `record-gate.ts`.)
+      if (runsAs !== userId) {
+        await assertApproverMayRun(proposal, playbookId, workspaceId, userId);
+      }
 
       // Re-read the playbook AT APPROVAL TIME and refuse the runs whose
       // arguments the gate discarded (see the ⚠️ note above).

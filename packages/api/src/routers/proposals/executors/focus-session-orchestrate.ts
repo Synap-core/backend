@@ -37,7 +37,15 @@ export function registerFocusSessionOrchestrateExecutor(): void {
       }
       const agentId = str(data.agentId);
       // The orchestrator is the request's person's, over their own sessions.
+      // They are nobody else's to pause, so only their person approves it.
       const ownerId = await personStartingRequest(proposal, userId);
+      if (ownerId !== userId) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "These sessions belong to the person who asked: only they can approve this. Nothing was started.",
+        });
+      }
 
       // THE route again, at approval: the agent may have been paused since.
       if (agentId) {
