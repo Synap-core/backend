@@ -66,6 +66,7 @@ import {
   checkPermissionOrPropose,
   createPendingProposal,
 } from "../utils/permission-check.js";
+import { waitsForAccountOwner } from "../services/proposals/waits-for-account-owner.js";
 import { gateCapabilityExecution } from "../services/capabilities/gate-capability-execution.js";
 import {
   APPROVED_VERSION_IN_USE_NOTE,
@@ -2587,11 +2588,13 @@ export const skillsRouter = router({
           },
           notificationDescription: `Run skill ${skill.name}`,
         });
+        const waits = waitsForAccountOwner(proposal, userId);
         return {
           success: false as const,
           proposed: true as const,
           proposalId: proposal.id,
           executionTimeMs: 0,
+          ...(waits ? { hint: waits } : {}),
         };
       }
       if (skillDecision.decision === "dry-run") {

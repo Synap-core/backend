@@ -8,9 +8,10 @@
  * apply door runs it as nobody else, and the filing door is the only one that
  * says whose account a run uses.
  *
- * Real, on PGlite: the filing door (`createPendingProposal`), the list floor
- * (`proposalUserFloor`), the access layer, the page (`assertProposalVisibleTo`)
- * and the apply door (`completeProposalApproval`), on PGlite.
+ * Real, on PGlite: the filing door (`createPendingProposal`) and its answer,
+ * the list floor (`proposalUserFloor`), the access layer, the page
+ * (`assertProposalVisibleTo`), the review ladder, a revision, the Hub's
+ * request door and the apply door (`completeProposalApproval`).
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -48,6 +49,10 @@ import { proposalUserFloor } from "../scope-conditions.js";
 import { completeProposalApproval } from "../apply-approval.js";
 import { settlePersonalRequests } from "../../../services/proposals/settle-personal-requests.js";
 import { mergeProposalRevision } from "../../../services/proposals/proposals-service.js";
+import {
+  WAITS_FOR_ACCOUNT_OWNER,
+  waitsForAccountOwner,
+} from "../../../services/proposals/waits-for-account-owner.js";
 import { resolveViewerReviewVerdicts } from "../review-authority.js";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { registerProposalsRoutes } from "../../hub-protocol/rest/proposals.js";
@@ -265,9 +270,15 @@ describe("the filing door reads whose account a run uses", () => {
         path,
       });
     // Ana's own account.
-    expect(accountOf(await call("/acc-ana/chats"))).toBe(ANA);
-    // Ben's account, asked for by Ana: it would act on Ben's, so it is Ben's.
-    expect(accountOf(await call("/acc-ben/chats"))).toBe(BEN);
+    const hers = await call("/acc-ana/chats");
+    expect(accountOf(hers)).toBe(ANA);
+    expect(waitsForAccountOwner(hers, ANA)).toBeUndefined();
+    // Ben's account, asked for by Ana: it would act on Ben's, so it is Ben's,
+    // and the answer to her filing says it waits for him.
+    const bens = await call("/acc-ben/chats");
+    expect(accountOf(bens)).toBe(BEN);
+    expect(waitsForAccountOwner(bens, ANA)).toBe(WAITS_FOR_ACCOUNT_OWNER);
+    expect(waitsForAccountOwner(bens, BEN)).toBeUndefined();
     // An account nobody here holds, the account list, no account named.
     expect(accountOf(await call("/acc-unknown/chats"))).toBe(ANA);
     expect(accountOf(await call("/accounts", "GET"))).toBe(ANA);

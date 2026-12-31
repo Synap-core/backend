@@ -44,7 +44,13 @@ export const DOCUMENT_PDF_VERB = "pdf.from_document";
 /** What a page shows after "PDF on the pod". */
 export type DocumentPdfExportAnswer =
   | { status: "created"; fileEntityId: string; title: string }
-  | { status: "proposed"; proposalId: string | null; reviewUrl: string | null }
+  | {
+      status: "proposed";
+      proposalId: string | null;
+      reviewUrl: string | null;
+      /** Set when the request is another person's own: it waits for them. */
+      hint?: string;
+    }
   | {
       status: "failed";
       /**
@@ -67,6 +73,7 @@ export function documentPdfAnswer(outcome: {
   message?: string;
   reason?: string;
   reasonCode?: string;
+  hint?: string;
 }): DocumentPdfExportAnswer {
   switch (outcome.kind) {
     case "run": {
@@ -98,6 +105,7 @@ export function documentPdfAnswer(outcome: {
         status: "proposed",
         proposalId: outcome.proposalId ?? null,
         reviewUrl: outcome.reviewUrl ?? null,
+        ...(outcome.hint ? { hint: outcome.hint } : {}),
       };
     case "deny":
       return {

@@ -75,6 +75,7 @@ import {
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import { gateCapabilityExecution } from "../services/capabilities/gate-capability-execution.js";
 import { createPendingProposal } from "../utils/permission-check.js";
+import { waitsForAccountOwner } from "../services/proposals/waits-for-account-owner.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import {
   resolveNotEnabledRefusal,
@@ -4244,11 +4245,13 @@ export async function triggerProviderAction(
         sessionId: input.sessionId ?? null,
         notificationDescription: `Run tool ${govTool.name}`,
       });
+      const waits = waitsForAccountOwner(proposal, input.userId);
       return {
         success: true,
         status: 202,
         proposed: true,
         proposalId: proposal.id,
+        ...(waits ? { hint: waits } : {}),
       };
     }
     // decision.decision === "run" → consume one grant use, then dispatch.

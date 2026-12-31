@@ -219,6 +219,7 @@ externalSkillsApp.post(
             proposed: true as const,
             proposalId: outcome.proposalId,
             reviewUrl: outcome.reviewUrl,
+            ...(outcome.hint ? { hint: outcome.hint } : {}),
           },
           202
         );

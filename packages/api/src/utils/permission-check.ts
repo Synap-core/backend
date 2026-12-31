@@ -181,6 +181,7 @@ import {
   isRunRequest,
   personalRequestOwner,
 } from "@synap/database";
+import { waitsForAccountOwner } from "../services/proposals/waits-for-account-owner.js";
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
 import { isPodAdmin } from "./workspace-role.js";
@@ -734,6 +735,8 @@ export type PermissionResult =
       deferred?: true;
       /** The kept write's `ref` (`data.deferredOutcomes[ref]`). */
       deferredRef?: string;
+      /** `WAITS_FOR_ACCOUNT_OWNER`: the request is another person's own. */
+      hint?: string;
     }
   | {
       denied: true;
@@ -5517,6 +5520,7 @@ async function createProposal(args: {
     await notifyProposalCreated(proposal, pendingInput);
   }
   await settleSupersededProposals(superseded, userId);
+  const waits = waitsForAccountOwner(proposal, userId);
 
   return {
     granted: false,
@@ -5527,6 +5531,7 @@ async function createProposal(args: {
     reviewPath: openPath(proposal.id),
     reviewUrl: openLink(proposal.id),
     ...(deduped ? { deduped: true } : {}),
+    ...(waits ? { hint: waits } : {}),
   };
 }
 

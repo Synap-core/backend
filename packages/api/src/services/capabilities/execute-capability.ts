@@ -166,6 +166,7 @@ import {
   createPendingProposal,
   resolveActingChannelId,
 } from "../../utils/permission-check.js";
+import { waitsForAccountOwner } from "../proposals/waits-for-account-owner.js";
 import { openLink } from "../../utils/deep-links.js";
 import {
   capabilityNextAction,
@@ -240,6 +241,8 @@ export type ExecuteCapabilityResult =
        * generic capability.run proposal: nothing ran.
        */
       result?: unknown;
+      /** `WAITS_FOR_ACCOUNT_OWNER`: the request is another person's own. */
+      hint?: string;
     }
   | {
       kind: "deny";
@@ -1252,11 +1255,13 @@ export async function executeCapability(input: {
     }
     // Every other governed write hands the caller a clickable review link —
     // this door must too (IS/MCP tools surface it to the user).
+    const waits = waitsForAccountOwner(proposal, userId);
     return {
       kind: "proposed",
       proposalId: proposal.id,
       reviewUrl: openLink(proposal.id),
       ackState: "proposed",
+      ...(waits ? { hint: waits } : {}),
     };
   }
 

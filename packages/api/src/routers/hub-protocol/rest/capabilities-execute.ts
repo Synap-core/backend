@@ -110,6 +110,9 @@ const ExecuteCapabilityProposedSchema = z
      * `pod_hygiene.propose_pack`: filed, refused, failed, suppressed).
      * Absent for a generic capability-run proposal. */
     result: z.unknown().optional(),
+    /** Set when the request is another person's own (it uses their account):
+     * it waits for them, and the caller will not see it. */
+    hint: z.string().optional(),
   })
   .openapi("ExecuteCapabilityProposed");
 
@@ -577,6 +580,7 @@ export function registerCapabilitiesExecuteRoutes(app: HubHono): void {
             ackState: outcome.ackState,
             // A self-gated verb's own answer (what it filed, refused…).
             ...(outcome.result !== undefined ? { result: outcome.result } : {}),
+            ...(outcome.hint ? { hint: outcome.hint } : {}),
           });
         case "run":
           return c.json(
