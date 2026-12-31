@@ -21,6 +21,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   const schema = await import("@synap/database/schema");
   const client = new PGlite();
   const db = drizzle(client, { schema });
+  // PGlite is one connection: a revision reads who may decide through the
+  // global handle while its transaction is open, which would wait for itself.
+  Object.assign(db, {
+    transaction: (run: (tx: typeof db) => Promise<unknown>) => run(db),
+  });
   return {
     ...(await importOriginal<Record<string, unknown>>()),
     db,
