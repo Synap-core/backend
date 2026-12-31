@@ -62,6 +62,7 @@ import {
   standsDeclinedSql,
   personOfOwner,
   recordRoleRequest,
+  storedSpaceOf,
   teamRoleRefusalSentence,
   teamRoleWriteRefusal,
   type PlaybookRunWorkerSpec,
@@ -365,11 +366,16 @@ async function decideAutomationWriteByLadder(
             ];
           const { subject, action: act } = grantRequestKey(subjectType, action);
           const id = opts.data?.id;
+          // A stored row is judged where it sits, whatever the run's space.
+          const stored =
+            typeof id === "string" && act !== "create"
+              ? await storedSpaceOf(db, subject, id)
+              : undefined;
           return [
             {
               subject,
               action: act,
-              workspaceId,
+              workspaceId: stored === undefined ? workspaceId : stored,
               entityId: typeof id === "string" ? id : null,
               projectIds: null,
             },

@@ -28,8 +28,6 @@
  * Pure: safe in the pod, the browser, relay and the CLI.
  */
 
-import { areaOfSubject } from "./access-areas.js";
-import { LEVEL_EXCLUDED } from "./access-levels.js";
 import { permissionWithin } from "./algebra.js";
 import {
   GRANT_SUBJECT_CATALOG,
@@ -447,26 +445,16 @@ export function effectivePermissionsOn(
 /**
  * What a role reads as wherever it is described: what it lists, and for each
  * resource it does not name what it effectively permits there, so a role that
- * sets no limit on documents never reads as one that sees none. What no level
- * gives (`LEVEL_EXCLUDED`, adding to one's own Library) raises no area the role
- * speaks of: a role that sees documents reads See there, not Change.
+ * sets no limit on documents never reads as one that sees none.
  */
 export function describedPermissions(role: PermittingTeamRole): string[] {
   if (role.permissions.includes("*")) return ["*"];
-  const spokenOf = new Set(
-    role.permissions.map((p) => areaOfSubject(p.split(".")[0]!))
-  );
   return [
     ...new Set([
       ...role.permissions,
       ...GRANT_SUBJECT_CATALOG.filter(
         (s) => !namesSubject(role.permissions, s.subject)
-      ).flatMap((s) =>
-        effectivePermissionsOn(role, s.subject).filter(
-          (p) =>
-            !LEVEL_EXCLUDED.has(p) || !spokenOf.has(areaOfSubject(s.subject))
-        )
-      ),
+      ).flatMap((s) => effectivePermissionsOn(role, s.subject)),
     ]),
   ];
 }

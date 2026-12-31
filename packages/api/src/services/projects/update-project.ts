@@ -401,6 +401,7 @@ async function detachAsParentEditor(
   const perm = await checkPermissionOrPropose({
     userId,
     workspaceId: parent.workspaceId ?? undefined,
+    grantTakesOutOfParent: parent.id,
     subjectType: "project",
     action: "update",
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),

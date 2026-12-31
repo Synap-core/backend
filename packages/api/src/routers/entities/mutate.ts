@@ -48,6 +48,10 @@ import {
   proposedMessageFor,
 } from "../../utils/permission-check.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
+import {
+  assertTeamRoleMayWrite,
+  teamRoleWriteDenial,
+} from "../../utils/team-role-write-check.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { loadEditableDocument } from "../../utils/document-edit-access.js";
 import { assertBodyNotReplacedSilently } from "../../services/entity-body/body-replace-guard.js";
@@ -749,7 +753,13 @@ export const mutateProcs = {
         await assertKeyMayWrite({
           subjectType: "entity",
           action: "update",
-          workspaceId: null,
+          movesTo: null,
+          data: { id: input.id },
+        });
+        await assertTeamRoleMayWrite(ctx.userId, {
+          subjectType: "entity",
+          action: "update",
+          movesTo: null,
           data: { id: input.id },
         });
       }
@@ -759,7 +769,13 @@ export const mutateProcs = {
         await assertKeyMayWrite({
           subjectType: "entity",
           action: "update",
-          workspaceId: input.homeWorkspaceId,
+          movesTo: input.homeWorkspaceId,
+          data: { id: input.id },
+        });
+        await assertTeamRoleMayWrite(ctx.userId, {
+          subjectType: "entity",
+          action: "update",
+          movesTo: input.homeWorkspaceId,
           data: { id: input.id },
         });
       }
@@ -1775,14 +1791,17 @@ export const mutateProcs = {
             continue;
           }
 
-          // The key's grant must allow writing this record in the
-          // destination, not only where it lives today (TF-1).
-          const targetDenial = await grantWriteDenial({
+          // The key's grant, and the person's team role, must allow writing
+          // this record in the destination, not only where it lives today (TF-1).
+          const move = {
             subjectType: "entity",
             action: "update",
-            workspaceId: input.workspaceId,
+            movesTo: input.workspaceId,
             data: { id: entityId },
-          });
+          };
+          const targetDenial =
+            (await grantWriteDenial(move)) ??
+            (await teamRoleWriteDenial(ctx.userId, move));
           if (targetDenial) {
             errors.push({ entityId, error: targetDenial });
             continue;

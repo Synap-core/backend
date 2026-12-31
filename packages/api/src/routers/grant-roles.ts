@@ -35,6 +35,7 @@
  *    project seat), `projectSeats` (a person's).
  */
 
+import { holdsNoSeat } from "../access/pod-access.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -46,6 +47,7 @@ import {
   projectSeatsOf,
   seatTeamRole,
   teamRoleHolders,
+  renewPersonGrants,
 } from "@synap/database";
 import { projects, users, type GrantRoleRecord } from "@synap/database/schema";
 import { isPodAdmin } from "../utils/workspace-role.js";
@@ -279,7 +281,7 @@ async function editRole<T>(
     tx: RoleConn
   ) => Promise<T>
 ): Promise<T> {
-  return door(() =>
+  const edited = await door(() =>
     db.transaction(async (tx) => {
       const roles = new GrantRoleRepository(tx);
       const current = await roles.lock({ id }, "update");
@@ -287,6 +289,9 @@ async function editRole<T>(
       return edit(current, roles, tx);
     })
   );
+  // What this request reads next follows the edited role.
+  await renewPersonGrants(db);
+  return edited;
 }
 
 /**
@@ -315,7 +320,9 @@ async function assertMaySeeSeats(
 
 export const grantRolesRouter = router({
   list: protectedProcedure.query(async ({ ctx }) =>
-    toRoles(await repo().listVisible(ctx.userId))
+    (await holdsNoSeat(ctx))
+      ? []
+      : toRoles(await repo().listVisible(ctx.userId))
   ),
 
   create: protectedProcedure
@@ -564,6 +571,7 @@ export const grantRolesRouter = router({
       await assertManager(ctx);
       if (!(await door(() => repo().archive(ctx.userId, input.id))))
         throw new TRPCError({ code: "NOT_FOUND" });
+      await renewPersonGrants(db);
       return { archived: true as const };
     }),
 

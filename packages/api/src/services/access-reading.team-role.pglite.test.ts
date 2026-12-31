@@ -25,6 +25,7 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
+  db: null as unknown,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -35,11 +36,15 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
+  h.db = db;
   return { ...actual, db, getDb: async () => db };
 });
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { listHolderAccess } from "./access-reading.js";
+import { and, eq, personGrantOf, type db as database } from "@synap/database";
+import { entities } from "@synap/database/schema";
+import { personGrantReadClause } from "../access/grant-read.js";
+import { listHolderAccess, loadHolderAccess } from "./access-reading.js";
 
 const M0597 = readFileSync(
   resolve(
@@ -87,6 +92,8 @@ beforeAll(async () => {
           "entity.engagement.update",
           "document.read",
           "view.read",
+          "relation.read",
+          "library.read",
         ],
       ]
     )
@@ -145,6 +152,162 @@ describe("the access reading names the team role a seat holds", () => {
     expect(field.content).toBe("change");
   });
 
+  it("a role on a project that reads less there is said: only some of the records", async () => {
+    const person = randomUUID();
+    const project = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      person,
+      `${person}@x.test`,
+    ]);
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1,'member')`,
+      [person]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'editor')`,
+      [JOBS, person]
+    );
+    await q(
+      `insert into projects (id, user_id, name, workspace_id) values ($1,$2,'Site',$3)`,
+      [project, OWNER, JOBS]
+    );
+    const read = async () => {
+      const { holders } = await listHolderAccess({
+        viewerId: OWNER,
+        kind: "member",
+      });
+      const listed = holders.find((x) => x.id === person)!;
+      // Their own page says the same.
+      const own = (
+        await loadHolderAccess({ kind: "member", id: person }, person)
+      ).reading;
+      expect(own.sentence).toBe(listed.sentence);
+      expect(own.areas).toEqual(listed.areas);
+      return {
+        sentence: listed.sentence,
+        partial: Object.fromEntries(
+          listed.areas.map((a) => [a.area, a.partial])
+        ),
+      };
+    };
+    const before = await read();
+    expect(before.partial.records).toBe(false);
+
+    const [role] = await q<{ id: string }>(
+      `select id from grant_roles where name = 'Field worker'`
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values (gen_random_uuid(),$1,$2,'editor',$3)`,
+      [project, person, role!.id]
+    );
+    const after = await read();
+    expect(after.partial.records).toBe(true);
+    // A project role does not answer for documents: their space's does.
+    expect(after.partial.content).toBe(before.partial.content);
+    expect(after.sentence).toContain("Less on some projects");
+    // The server: a deal filed there is one they do not read.
+    const grant = await personGrantOf(h.db as never, person);
+    const deal = randomUUID();
+    await q(
+      `insert into entities (id, user_id, title, type, workspace_id, properties, system_data) values ($1,$2,'D','deal',$3,'{}'::jsonb,'{}'::jsonb)`,
+      [deal, OWNER, JOBS]
+    );
+    const reads = async () =>
+      (
+        await (h.db as typeof database)
+          .select({ id: entities.id })
+          .from(entities)
+          .where(
+            and(
+              eq(entities.id, deal),
+              personGrantReadClause(entities, grant!, person)
+            )
+          )
+      ).length;
+    expect(await reads()).toBe(1);
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state) values (gen_random_uuid(),$1,$2,$3,'belongs_to_project','active')`,
+      [OWNER, deal, project]
+    );
+    expect(await reads()).toBe(0);
+  });
+
+  describe("a limited role held at the pod", () => {
+    const POD_ADMIN = randomUUID();
+    const reading = async (
+      podRole: "admin" | "member",
+      permissions: string[]
+    ) => {
+      const person = randomUUID();
+      const name = `Pod ${person}`;
+      await q(
+        `insert into users (id, email, user_type) values ($1,$2,'human')`,
+        [person, `${person}@x.test`]
+      );
+      const [role] = await q<{ id: string }>(
+        `insert into grant_roles (name, permissions, for_people, base, came_from)
+         values ($1, $2::text[], true, $3, 'person') returning id`,
+        [name, permissions, podRole === "admin" ? "admin" : "editor"]
+      );
+      await q(
+        `insert into pod_members (user_id, pod_role, team_role_id) values ($1,$2,$3)`,
+        [person, podRole, role!.id]
+      );
+      if (podRole === "admin")
+        await q(
+          `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'admin')`,
+          [POD_ADMIN, person]
+        );
+      else
+        await q(
+          `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'editor')`,
+          [JOBS, person]
+        );
+      const { holders } = await listHolderAccess({
+        viewerId: OWNER,
+        kind: "member",
+      });
+      const listed = holders.find((x) => x.id === person)!;
+      const own = (
+        await loadHolderAccess({ kind: "member", id: person }, person)
+      ).reading;
+      expect(own.sentence).toBe(listed.sentence);
+      return {
+        name,
+        sentence: listed.sentence,
+        records: listed.areas.find((a) => a.area === "records")!.level,
+      };
+    };
+    beforeAll(async () => {
+      await q(
+        `insert into workspaces (id, name, system_slug, owner_id, settings) values ($1,'Pod admin','pod-admin',$2,'{}'::jsonb)`,
+        [POD_ADMIN, OWNER]
+      );
+    });
+
+    it("an admin reads as what it lists, never as Full", async () => {
+      const admin = await reading("admin", [
+        "entity.task.read",
+        "facet.read",
+        "document.delete",
+      ]);
+      expect(admin.records).toBe("see");
+      // CONTROL: an admin whose role lists everything.
+      expect((await reading("admin", ["*"])).records).toBe("full");
+    });
+
+    it("a member's page names it, and what it limits", async () => {
+      const member = await reading("member", ["entity.task.read", "view.read"]);
+      expect(member.sentence).toContain(
+        `At the pod: ${member.name}, which limits`
+      );
+      expect(member.sentence).toMatch(/limits [^.]*views/);
+      expect(member.sentence).not.toMatch(/limits [^.]*documents/);
+      // Their seat in the space is still the space's.
+      expect(member.records).toBe("change");
+    });
+  });
+
   // Last: it edits the Editor row for the rest of the file.
   it("an edited default row reads as what it lists, as enforcement reads it", async () => {
     // An owner narrows Editor to seeing (within its seed, as the write door
@@ -152,7 +315,15 @@ describe("the access reading names the team role a seat holds", () => {
     await q(
       // The edit is marked, as the write door marks it (`edited_at`).
       `update grant_roles set permissions = $1::text[], edited_at = now() where system_key = 'editor'`,
-      [["entity.*.read", "document.read", "view.read"]]
+      [
+        [
+          "entity.*.read",
+          "document.read",
+          "view.read",
+          "relation.read",
+          "library.read",
+        ],
+      ]
     );
     const editor = await levelsOf(EDITOR, JOBS);
     // An area the role does not name is not limited by it.

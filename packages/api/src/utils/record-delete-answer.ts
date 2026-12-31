@@ -1,7 +1,8 @@
 /**
  * What a person's TEAM ROLE answers for deleting a record (0597), read at the
  * record's NEAREST place: a seat on one of the record's projects
- * (`belongs_to_project`; several: the strictest), else the seat in its space,
+ * (`belongs_to_project`; several: the strictest), else the seat in its space
+ * (its home space when it sits in none),
  * else the pod seat (`roleAnswerOf`). The role's own answer, else its base's
  * default; an owner goes ahead. Null when they hold no seat there: then the
  * role check decides as before. The gate asks it for `entity/delete` and
@@ -21,13 +22,15 @@
 import {
   and,
   db,
+  answeringSpaceOfRecord,
   eq,
   inArray,
+  isNull,
   projectIdsOfRecord,
   roleAnswerOf,
   type TeamRoleAnswer,
 } from "@synap/database";
-import { liveRelationWhere, relations } from "@synap/database/schema";
+import { entities, liveRelationWhere, relations } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
 
 /** A record a door is about to remove: its space, and its id when known. */
@@ -38,13 +41,20 @@ export interface RemovedRecord {
 
 export async function recordDeleteAnswer(
   personId: string,
-  record: { workspaceId: string; entityId?: string | null }
+  record: { workspaceId: string | null; entityId?: string | null }
 ): Promise<TeamRoleAnswer | null> {
+  // Where the stored record sits, whatever space the door names.
+  const sits = record.entityId
+    ? await answeringSpaceOfRecord(db, record.entityId)
+    : undefined;
+  const workspaceId = sits === undefined ? record.workspaceId : sits;
+  // A record in no space and homed nowhere has no role in a space to ask.
+  if (!workspaceId) return null;
   const projectIds = record.entityId
     ? await projectIdsOfRecord(db, record.entityId)
     : [];
   return roleAnswerOf(db, "record.delete", personId, {
-    workspaceId: record.workspaceId,
+    workspaceId,
     projectIds,
   });
 }
@@ -58,7 +68,8 @@ export const ROLE_NEVER_DELETES =
  * purge, a pod admin's batch delete) asks this: where the person's role may
  * never delete, it may not remove a record either. "Asks first" and "goes
  * ahead" are the deletion door's alone: those doors keep their own way of
- * asking. A record in no space has no role in a space to ask.
+ * asking. A record in no space, and homed in none, has no role in a space to
+ * ask.
  *
  * Each record is asked at its own nearest place; records that share a space
  * and the same projects are asked once (one read of every record's projects).
@@ -67,10 +78,27 @@ export async function assertRoleMayRemove(
   personId: string,
   records: readonly RemovedRecord[]
 ): Promise<void> {
-  const inSpace = records.filter(
-    (r): r is { workspaceId: string; entityId?: string | null } =>
-      !!r.workspaceId
+  // One in no space is its home space's to answer, read from the row.
+  const homeless = records.flatMap((r) =>
+    !r.workspaceId && r.entityId ? [r.entityId] : []
   );
+  const homes = new Map(
+    homeless.length === 0
+      ? []
+      : (
+          await db
+            .select({ id: entities.id, home: entities.homeWorkspaceId })
+            .from(entities)
+            .where(
+              and(inArray(entities.id, homeless), isNull(entities.workspaceId))
+            )
+        ).map((r) => [r.id, r.home] as const)
+  );
+  const inSpace = records.flatMap((r) => {
+    const workspaceId =
+      r.workspaceId ?? (r.entityId ? homes.get(r.entityId) : null);
+    return workspaceId ? [{ ...r, workspaceId }] : [];
+  });
   if (inSpace.length === 0) return;
   const ids = [
     ...new Set(inSpace.flatMap((r) => (r.entityId ? [r.entityId] : []))),

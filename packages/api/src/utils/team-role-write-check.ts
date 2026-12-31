@@ -12,7 +12,8 @@
  * name follows its base (`teamRoleWriteRefusal`). The check itself is the
  * database's (`teamRoleWriteRefusal`), shared with the automation door.
  *
- *  - Where: each project the row is filed in, else its space, else the pod;
+ *  - Where: each project the row is filed in, else its space (its home space
+ *    when it sits in none), else the pod;
  *    the nearest seat the person holds there answers.
  *  - Only a role a person made or a template shipped is asked: a person whose
  *    seats all hold system rows is asked nothing more (one read) and writes
@@ -27,16 +28,22 @@
  *    it lives (a pack of engagements and one invoice is refused).
  *  - A capture or an import graph (`teamRoleCaptureDenial`) and a merge
  *    (`applyEntityMerge`) are asked op by op, on the door each performs.
+ *  - Nobody changes what they cannot read (`readsWhatItChanges`): the stored row
+ *    passes the person's own read clause first.
  *  - No access request is filed: a role is changed by the pod's owners and
  *    admins, never widened by asking.
  *  - A failed read THROWS; the gate then refuses.
  */
 import { TRPCError } from "@trpc/server";
 import {
+  and,
   db,
   entities,
   entityFacets,
   eq,
+  heldPersonGrants,
+  isChange,
+  personGrantOf,
   profiles,
   hiddenFieldNames,
   hiddenFieldRefusal,
@@ -46,8 +53,18 @@ import {
   teamRoleWriteRefusal,
   viewerMaskOf,
   type MaskPlace,
+  type SQL,
 } from "@synap/database";
-import { grantRequestKeys } from "@synap/governance-policy";
+import {
+  automations,
+  documents,
+  focusSessions,
+  playbooks,
+  projects,
+  views,
+} from "@synap/database/schema";
+import { isUuid } from "@synap-core/types/property-render";
+import { grantRequestKey, grantRequestKeys } from "@synap/governance-policy";
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
 import { compositeOpEventKeys } from "../services/capture-agent/capture-graph-policy.js";
 import {
@@ -178,12 +195,83 @@ export async function teamRoleWriteDenial(
       : write;
   const refused = await teamRoleWriteRefusal(db, {
     personId,
-    requests: () => grantRequestsForWrite(judged),
+    requests: () =>
+      grantRequestsForWrite(judged, undefined, { forPerson: true }),
     actions: grantRequestKeys(judged.subjectType, judged.action).map(
       (k) => k.action
     ),
   });
-  return refused ? roleRefusal(refused.role, refused.key) : null;
+  if (refused) return roleRefusal(refused.role, refused.key);
+  return (await readsWhatItChanges(personId, judged)) ? null : UNREAD_ROW;
+}
+
+/** What somebody who does not read the row they would change is told. */
+const UNREAD_ROW =
+  "Your role does not let you read this, so you cannot change it. The pod's owners and admins can change what your role may do in Permissions.";
+
+/**
+ * NOBODY CHANGES WHAT THEY CANNOT READ: the stored row passes the person's own
+ * read clause (`personGrantReadClause`), the one every list asks, so the two
+ * never disagree: a record's body follows the record, a role follows the record
+ * wearing it. True when no role of theirs limits what they read, when the write
+ * changes no stored row, and when there is no such row (the door says so).
+ */
+async function readsWhatItChanges(
+  personId: string,
+  write: GrantWriteInput
+): Promise<boolean> {
+  const { subject, action } = grantRequestKey(write.subjectType, write.action);
+  const id = (v: unknown) => (typeof v === "string" && isUuid(v) ? v : null);
+  const data = write.data ?? {};
+  const tables = {
+    entity: entities,
+    facet: entityFacets,
+    document: documents,
+    view: views,
+    session: focusSessions,
+    automation: automations,
+    playbook: playbooks,
+    project: projects,
+  } as const;
+  const rows: Array<[keyof typeof tables, string | null]> = [];
+  if (subject === "facet") {
+    // Adding a role to a record changes the record too.
+    const facetId = isChange(action) ? id(data.facetId) : null;
+    rows.push(["facet", facetId], ["entity", id(data.entityId)]);
+    if (facetId && !id(data.entityId)) {
+      const [facet] = await db
+        .select({ entityId: entityFacets.entityId })
+        .from(entityFacets)
+        .where(eq(entityFacets.id, facetId))
+        .limit(1);
+      rows.push(["entity", facet?.entityId ?? null]);
+    }
+  } else if (isChange(action) && Object.hasOwn(tables, subject))
+    rows.push([
+      subject as keyof typeof tables,
+      id(data.id) ?? (subject === "entity" ? id(data.entityId) : null),
+    ]);
+  const asked = rows.flatMap(([name, rowId]) =>
+    rowId ? [[tables[name], rowId] as const] : []
+  );
+  if (asked.length === 0) return true;
+  const held = heldPersonGrants().find((h) => h.personId === personId);
+  const grant = held ? held.grant : await personGrantOf(db, personId);
+  if (!grant) return true;
+  const { personGrantReadClause } = await import("../access/grant-read.js");
+  for (const [table, rowId] of asked) {
+    const clause = personGrantReadClause(table, grant, personId);
+    if (!clause) continue;
+    const find = (reads?: SQL) =>
+      db
+        .select({ id: table.id })
+        .from(table as typeof entities)
+        .where(and(eq(table.id, rowId), reads))
+        .limit(1);
+    if ((await find(clause)).length > 0) continue;
+    if ((await find()).length > 0) return false;
+  }
+  return true;
 }
 
 /**

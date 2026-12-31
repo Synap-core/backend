@@ -50,6 +50,7 @@ import {
   projects,
   readPodManagedMark,
   getWorkspaceMembership,
+  renewPersonGrants,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import {
@@ -293,6 +294,8 @@ async function giveSeatRole<T>(
     return write(new WorkspaceMemberRepository(tx, echoes.repo));
   });
   await echoes.flush();
+  // What this request reads next follows the seat just written.
+  await renewPersonGrants(args.dbConn);
   return written;
 }
 
@@ -569,6 +572,8 @@ export const inviteProcedures = {
         },
         ctx.userId
       );
+
+      await renewPersonGrants(dbConn);
 
       // That was their last place on the pod: the pages sent to them end too.
       if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {

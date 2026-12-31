@@ -101,6 +101,103 @@ describe.skipIf(!answers && !process.env.CI)(
       await q(drizzleSql`delete from users where id in (${ids(people)})`);
     });
 
+    /** A role as narrow as the giver's, and somebody of SPACE to give it to. */
+    const crew = async () => {
+      const role = await as(OWNER).create({
+        name: `Crew ${randomUUID()}`,
+        grant: { permissions: NARROW },
+        forPeople: true,
+      });
+      made.push(role.id);
+      const target = randomUUID();
+      people.push(target);
+      await addPerson(target);
+      await addSeat(SPACE, target, "viewer");
+      return { id: role.id, base: role.base!, target };
+    };
+
+    /**
+     * `first` holds its transaction open on the role; `second` starts, and is
+     * released only once the database says it waits for the first, or once it
+     * ended without waiting. The overlap is certain, never a matter of timing.
+     */
+    async function heldThen<T>(first: SQL[], second: () => Promise<T>) {
+      let release!: () => void;
+      const released = new Promise<void>((done) => (release = done));
+      let holds!: (pid: number) => void;
+      const holding = new Promise<number>((done) => (holds = done));
+      const holder = db.transaction(async (tx) => {
+        for (const step of first) await tx.execute(step);
+        const [me] = (await tx.execute(
+          drizzleSql`select pg_backend_pid() as pid`
+        )) as unknown as Array<{ pid: number }>;
+        holds(me!.pid);
+        await released;
+      });
+      // A first step that fails ends the wait for it too.
+      const pid = await Promise.race([holding, holder.then(() => -1)]);
+      let ended = false;
+      const result = second().then(
+        () => "went through" as const,
+        (err: unknown) => err
+      );
+      void result.then(() => (ended = true));
+      let waited = false;
+      try {
+        for (const until = Date.now() + 20_000; Date.now() < until;) {
+          const [blocked] = await q(
+            drizzleSql`select pid from pg_stat_activity where ${pid}::int = any(pg_blocking_pids(pid))`
+          );
+          waited = !!blocked;
+          if (waited || ended) break;
+          await new Promise((done) => setTimeout(done, 25));
+        }
+      } finally {
+        release();
+        await holder;
+      }
+      return { waited, result: await result };
+    }
+
+    it("a role being edited is given only once the edit is done, as it then is", async () => {
+      const { id, target } = await crew();
+      const { waited, result } = await heldThen(
+        // An edit that has written, and not committed yet.
+        [
+          drizzleSql`update grant_roles set permissions = array_append(permissions, 'entity.deal.read') where id = ${id}`,
+        ],
+        () =>
+          as(GIVER).give({
+            roleId: id,
+            userId: target,
+            at: { kind: "space", workspaceId: SPACE },
+          })
+      );
+      expect(waited).toBe(true);
+      expect(result).toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it("a role being given is edited only once it is given, where it then is held", async () => {
+      const { id, base, target } = await crew();
+      const { waited, result } = await heldThen(
+        // A give that has written, and not committed yet.
+        [
+          drizzleSql`select id from grant_roles where id = ${id} for share`,
+          drizzleSql`update workspace_members set team_role_id = ${id}, role = ${base} where user_id = ${target} and workspace_id = ${SPACE}`,
+        ],
+        () =>
+          as(EDITOR).update({
+            id,
+            name: `Crew ${id}`,
+            grant: { permissions: [...NARROW, "entity.deal.read"] },
+          })
+      );
+      // Any edit waits, at its write at the latest: the refusal is the proof
+      // that it looked again after the wait.
+      expect(waited).toBe(true);
+      expect(result).toMatchObject({ code: "FORBIDDEN" });
+    });
+
     it("exactly one of the two goes through, every time", async () => {
       const outcomes: string[] = [];
       for (let i = 0; i < ROUNDS; i++) {

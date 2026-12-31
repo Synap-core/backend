@@ -9,6 +9,7 @@
  *  - agents.getById/:id   — individual agent detail
  */
 
+import { holdsNoSeat } from "../access/pod-access.js";
 import { z } from "zod";
 import {
   router,
@@ -115,6 +116,7 @@ export const agentsRouter = router({
       })
     )
     .query(async ({ input, ctx }) => {
+      if (await holdsNoSeat(ctx)) return [];
       // Never another person's private adjunct (audit F2): the same floor
       // getById / workspaceList apply, AND-ed with the caller's filters.
       const conditions = [
@@ -181,6 +183,11 @@ export const agentsRouter = router({
   getById: podProcedure
     .input(z.object({ id: z.string().uuid() }))
     .query(async ({ input, ctx }) => {
+      if (await holdsNoSeat(ctx))
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Agent ${input.id} not found`,
+        });
       // Single-object read: user-floor visibility, lens-free. system/provider
       // agents are shared; user-owned agents are private to their owner. The
       // previous query had NO ownership predicate — it returned any user's

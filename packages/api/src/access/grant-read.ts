@@ -88,6 +88,7 @@ import {
   inboxItems,
   intelligenceCommands,
   libraryGroups,
+  liveRelationWhere,
   links,
   mcpServers,
   messagingAccounts,
@@ -120,7 +121,16 @@ import {
   eventOutbox,
   widgetDefinitions,
 } from "@synap/database/schema";
-import { and, eq, exists, not, sql, type SQL } from "drizzle-orm";
+import {
+  and,
+  eq,
+  exists,
+  isNotNull,
+  not,
+  notInArray,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   allowedQualifiers,
@@ -134,6 +144,7 @@ import {
 import { grantRequestKey } from "@synap/governance-policy";
 import {
   accessScopeWhere,
+  BELONGS_TO_PROJECT,
   homeSpaceDocumentInSpacesWhere,
   homeSpaceInSpacesMemberWhere,
   podSharedDocumentInSpacesWhere,
@@ -171,6 +182,18 @@ export interface GrantReadSpec {
    * (a channel follows its person).
    */
   spaceReach?: (spaces: string[], scope: GrantScope, userId?: string) => SQL;
+  /**
+   * The projects a row is FILED in, where a write on it asks the person's role
+   * on each of them (`grantRequestsForWrite`): `in` one of these, or in any
+   * `beyond` them (absent: a row sits in one project at most). A person's role
+   * on such a project answers for the row before their role in its space.
+   */
+  filed?: {
+    /** The space a row in NO space is homed in: a person's role there answers. */
+    home?: AnyPgColumn;
+    in: (projects: string[]) => SQL;
+    beyond?: (projects: string[]) => SQL;
+  };
 }
 
 /** `subject` is folded to the grammar spelling (`relationDef` → `relation_def`). */
@@ -193,6 +216,26 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
       kind: { typeColumn: entities.type, profileIdColumn: entities.profileId },
       // Filed in the project (`belongs_to_project`).
       projectReach: (ids) => projectLensWhere(entities.id, ids),
+      filed: {
+        home: entities.homeWorkspaceId,
+        in: (ids) => projectLensWhere(entities.id, ids),
+        beyond: (ids) =>
+          inArray(
+            entities.id,
+            db
+              .select({ id: relations.sourceEntityId })
+              .from(relations)
+              .innerJoin(projects, eq(projects.id, relations.targetEntityId))
+              .where(
+                and(
+                  eq(relations.type, BELONGS_TO_PROJECT),
+                  isNotNull(relations.sourceEntityId),
+                  notInArray(relations.targetEntityId, ids),
+                  liveRelationWhere()
+                )
+              )
+          ),
+      },
       // (a) a live facet stamped in a granted space, (b) a pod-wide entity
       // wearing a live pod-wide facet whose role is granted to one, or (c) a
       // pod-wide entity whose HOME is one (decision e1b59d38 "A").
@@ -291,12 +334,14 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
     projects,
     spec("project", projects, {
       projectReach: (ids) => inArray(projects.id, ids),
+      filed: { in: (ids) => inArray(projects.id, ids) },
     }),
   ],
   [
     projectTracks,
     spec("track", projectTracks, {
       projectReach: (ids) => inArray(projectTracks.projectId, ids),
+      filed: { in: (ids) => inArray(projectTracks.projectId, ids) },
     }),
   ],
   // No workspace of its own: a grant on the GOAL reads who is on it.
@@ -340,6 +385,7 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
     spec("session", focusSessions, {
       spaceReach: (spaces) => sessionCountsInSpacesWhere(spaces),
       projectReach: (ids) => inArray(focusSessions.projectId, ids),
+      filed: { in: (ids) => inArray(focusSessions.projectId, ids) },
     }),
   ],
   [sessionEvaluations, spec("session", sessionEvaluations)],
@@ -602,7 +648,12 @@ function kindClause(
 export function grantReadClause(
   table: object,
   grant: GrantScope,
-  userId?: string
+  userId?: string,
+  /**
+   * A PERSON's role in its spaces: beyond them it reaches only rows in no
+   * space (`spaceReach`). A row that sits in a space is that space's role's.
+   */
+  forPerson = false
 ): SQL | undefined {
   const s = GRANT_READ_SPECS.get(table);
   // No spec → no column a space/project/object limit could narrow: only an
@@ -636,9 +687,13 @@ export function grantReadClause(
     } else {
       const spaces = [...grant.workspaceIds];
       const stamped = inArray(s.workspaceColumn, spaces);
+      const reach = s.spaceReach?.(spaces, grant, userId);
       parts.push(
-        s.spaceReach
-          ? or(stamped, s.spaceReach(spaces, grant, userId))
+        reach
+          ? or(
+              stamped,
+              forPerson ? and(isNull(s.workspaceColumn), reach) : reach
+            )
           : stamped
       );
     }
@@ -721,8 +776,8 @@ export function personGrantReadPredicate(
 }
 
 /**
- * The clause for a person's grant (team roles, 0597): their roles' scopes,
- * OR'd as a key's are. A table with no place column (preferences,
+ * The clause for a person's grant (team roles, 0597): each of their roles at
+ * its place (`personKeyReadClause`). A table with no place column (preferences,
  * personalities…) is no space's: the role held at the POD decides it, by its
  * permissions alone (a key's space-limited scope reads none of it; a person
  * must still read their own preferences).
@@ -739,14 +794,14 @@ export function personGrantReadClause(
       { permissions: person.podPermissions },
       userId
     );
-  const clause = personKeyReadClause(table, person.grant, userId);
+  const clause = personKeyReadClause(table, person, userId);
   // An event about a record FOLLOWS the record: a role that does not read
   // deals reads no deal's history (its title and fields ride in the event).
   if (table === events)
-    return and(clause, eventSubjectReadWhere(person.grant, userId));
+    return and(clause, eventSubjectReadWhere(person, userId));
   // A record's body FOLLOWS the record: a deal's notes are the deal's.
   if (table === documents)
-    return and(clause, documentBodyReadWhere(person.grant, userId));
+    return and(clause, documentBodyReadWhere(person, userId));
   return clause;
 }
 
@@ -767,20 +822,134 @@ function personScopeReadClause(
   return grantReadClause(table, scope, userId);
 }
 
-/** `keyGrantReadClause` for a person's scopes: see `personScopeReadClause`. */
+/**
+ * What a person's roles let them read of a table, each role at ITS PLACE, the
+ * nearest place answering for a row exactly as it does for a write on it
+ * (`teamRoleWriteRefusal`; one table of cases pins both,
+ * `team-role-places.cases.ts`):
+ *
+ *  - no role of theirs that can limit names the subject: no clause, in any of
+ *    their places;
+ *  - a role that does not name it reads everything IN ITS PLACE, as a default
+ *    role does, and says nothing about their other places;
+ *  - a row filed in a project where their role limits the subject is that role's
+ *    to answer; filed in several, each of them must allow it, and the role in its
+ *    space answers for any other project: a default seat on one lifts no limit;
+ *  - any other row: the role in its space (a role the record wears in another
+ *    space changes nothing), its home space when it sits in none, else the one
+ *    at the pod;
+ *  - a GUEST seat on a project answers only for a row in a place where they
+ *    hold no other seat;
+ *  - what sits in a space they own is never limited.
+ *
+ * A table whose rows are not filed (`GrantReadSpec.filed`: a write on them asks
+ * the space alone) reads what any of the places gives.
+ */
 function personKeyReadClause(
   table: object,
-  grant: KeyGrant,
+  person: PersonGrant,
   userId?: string
 ): SQL | undefined {
-  const clauses: SQL[] = [];
-  for (const scope of grant.scopes) {
-    const clause = personScopeReadClause(table, scope, userId);
-    if (clause === undefined) return undefined;
-    clauses.push(clause);
+  const s = GRANT_READ_SPECS.get(table);
+  const { scopes } = person.grant;
+  const names = (scope: GrantScope) =>
+    !s || namesSubject(scope.permissions, s.subject);
+  // `*` names everything and limits nothing: a default role never adds a clause.
+  const guests = person.guestScopes ?? [];
+  if (
+    ![...scopes, ...guests].some(
+      (x) => names(x) && !x.permissions.includes("*")
+    )
+  )
+    return undefined;
+  /** What a role reads, wherever; undefined: everything. */
+  const reads = (permissions: readonly string[]) =>
+    s && !namesSubject(permissions, s.subject)
+      ? undefined
+      : grantReadClause(table, { permissions }, userId);
+  /** A seat on a project that sets no limit here: it lifts none either. */
+  const limitsReadsOf = (scope: GrantScope) =>
+    names(scope) && !scope.permissions.includes("*");
+  const filed = s?.filed;
+  if (!filed) {
+    // Everything in the scope's place, or what its role reads there.
+    const places = scopes.filter(
+      (x) => !x.projectIds?.length || limitsReadsOf(x)
+    );
+    const clauses = places.map((scope) =>
+      grantReadClause(
+        table,
+        names(scope) ? scope : { ...scope, permissions: ["*"] },
+        userId,
+        true
+      )
+    );
+    if (clauses.includes(undefined)) return undefined;
+    return clauses.length === 0 ? NONE : or(...clauses);
   }
-  if (clauses.length === 0) return NONE;
-  return clauses.length === 1 ? clauses[0] : or(...clauses);
+
+  // The row's own space, or its home when it sits in none, where a write on it asks: the role of the seat held
+  // there, else the one at the pod (in another space, or in none).
+  const inSpaces = (spaces: readonly string[]) => {
+    const own = inArray(s!.workspaceColumn!, [...spaces]);
+    return filed.home
+      ? or(
+          own,
+          and(isNull(s!.workspaceColumn!), inArray(filed.home, [...spaces]))
+        )!
+      : own;
+  };
+  const spaceScopes = scopes.filter(
+    (x) => !!x.workspaceIds && !isPodPlaceSpaceList(x.workspaceIds)
+  );
+  const seatedSpaces =
+    person.seatedSpaceIds ?? spaceScopes.flatMap((x) => [...x.workspaceIds!]);
+  /** The row sits in no space where they hold a seat. */
+  const unseated =
+    seatedSpaces.length > 0
+      ? sql`(${inSpaces(seatedSpaces)}) IS NOT TRUE`
+      : sql`true`;
+  const byPlace = [
+    ...spaceScopes.flatMap((x) => {
+      const spaces = x.workspaceIds!.filter((id) => seatedSpaces.includes(id));
+      return spaces.length === 0
+        ? []
+        : [and(inSpaces(spaces), reads(x.permissions))];
+    }),
+    and(unseated, reads(person.podPermissions)),
+  ];
+  const place = or(...byPlace);
+  const seats = scopes.filter(
+    (x) => !!x.projectIds?.length && limitsReadsOf(x)
+  );
+  const seated = [...new Set(seats.flatMap((x) => [...x.projectIds!]))];
+  // A guest seat reaches nothing here: where it answers, no other seat of
+  // theirs does, so nothing else limits the row either.
+  const reached =
+    seated.length === 0
+      ? place
+      : or(
+          place,
+          and(
+            filed.in(seated),
+            filed.beyond ? not(filed.beyond(seated)) : undefined
+          )
+        );
+  const owned = person.ownedSpaceIds ?? [];
+  const limits = [...seats, ...guests].filter(names).flatMap((seat) => {
+    const read = reads(seat.permissions);
+    if (!read) return [];
+    return [
+      // A row in no project answers NULL to "filed in": it is not limited here.
+      sql`(${and(
+        filed.in([...seat.projectIds!]),
+        guests.includes(seat) ? unseated : undefined,
+        sql`(${read}) IS NOT TRUE`,
+        owned.length > 0 ? sql`(${inSpaces(owned)}) IS NOT TRUE` : undefined
+      )}) IS NOT TRUE`,
+    ];
+  });
+  return and(reached, ...limits);
 }
 
 /**
@@ -788,10 +957,10 @@ function personKeyReadClause(
  * is the body of is, under the same grant. Any other document passes.
  */
 function documentBodyReadWhere(
-  grant: KeyGrant,
+  person: PersonGrant,
   userId?: string
 ): SQL | undefined {
-  const record = personKeyReadClause(entities, grant, userId);
+  const record = personKeyReadClause(entities, person, userId);
   if (record === undefined) return undefined;
   return not(
     exists(
@@ -813,7 +982,7 @@ function documentBodyReadWhere(
  * the same grant (its kinds, its places). Any other event passes. A record
  * that no longer exists hides its events (fail closed).
  */
-function eventSubjectReadWhere(grant: KeyGrant, userId?: string): SQL {
+function eventSubjectReadWhere(person: PersonGrant, userId?: string): SQL {
   return or(
     sql`${events.subjectType} IS DISTINCT FROM 'entity'`,
     exists(
@@ -823,7 +992,7 @@ function eventSubjectReadWhere(grant: KeyGrant, userId?: string): SQL {
         .where(
           and(
             eq(entities.id, uuidFromTextSql(sql`${events.subjectId}`)),
-            personKeyReadClause(entities, grant, userId)
+            personKeyReadClause(entities, person, userId)
           )
         )
     )

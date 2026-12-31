@@ -46,6 +46,8 @@ import {
   type TeamRolePlace,
   type TeamRoleSeat,
   type TeamRoleView,
+  mayNarrow,
+  renewPersonGrants,
 } from "@synap/database";
 import {
   grantRoles,
@@ -146,7 +148,15 @@ async function ownAt(
       "owner"
   )
     return OWNER;
-  const held = await teamRoleOf(conn, actorId, place);
+  let held = await teamRoleOf(conn, actorId, place);
+  // A default seat on the project gives no more than the role that limits them
+  // in its space, or at the pod.
+  if (held?.seat === "project" && !mayNarrow(held.role)) {
+    const beneath = await teamRoleOf(conn, actorId, {
+      workspaceId: place.workspaceId,
+    });
+    if (beneath && mayNarrow(beneath.role)) held = beneath;
+  }
   if (at.kind === "pod" && podRole === "admin" && held?.seatRole !== "admin") {
     const admin = await systemTeamRole(conn, "admin");
     return {
@@ -637,6 +647,8 @@ export async function giveTeamRole(args: {
       message:
         "This person has no seat here. Add them first, then give them a role.",
     });
+  // What this request reads next follows the role just given.
+  await renewPersonGrants(db);
   // A seat in a space or a project: the same fact as a change of its role.
   // (A pod seat has no catalogued fact yet.)
   if (at.kind !== "pod")

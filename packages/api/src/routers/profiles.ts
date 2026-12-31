@@ -5,7 +5,7 @@
  * Profiles define entity types as configuration, not code.
  */
 
-import { podAudienceOf } from "../access/pod-access.js";
+import { holdsNoSeat } from "../access/pod-access.js";
 import { z } from "zod";
 import { PROFILE_CONTENT_KINDS } from "@synap-core/types/renderables";
 import {
@@ -259,8 +259,7 @@ export const profilesRouter = router({
     .query(async ({ input, ctx }) => {
       // The pod's kinds are for the people of the pod: an account that holds
       // no seat has none.
-      if ((await podAudienceOf(ctx.userId, ctx.req)) === "unknown")
-        return { profiles: [] };
+      if (await holdsNoSeat(ctx)) return { profiles: [] };
       const db = await getDb();
       const profileRepo = new ProfileRepository(db);
 
@@ -329,6 +328,11 @@ export const profilesRouter = router({
       })
     )
     .query(async ({ input, ctx }) => {
+      if (await holdsNoSeat(ctx))
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `Profile not found: ${input.identifier}`,
+        });
       const db = await getDb();
       const resolutionService = new ProfileResolutionService(db);
 
@@ -1640,6 +1644,7 @@ export const profilesRouter = router({
       })
     )
     .query(async ({ input, ctx }) => {
+      if (await holdsNoSeat(ctx)) return { profiles: [] };
       const { validateWorkspaceAccess } =
         await import("../utils/workspace-membership.js");
 
@@ -1700,6 +1705,7 @@ export const profilesRouter = router({
       })
     )
     .query(async ({ input, ctx }) => {
+      if (await holdsNoSeat(ctx)) return { profiles: [] };
       const { validateWorkspaceAccess } =
         await import("../utils/workspace-membership.js");
 

@@ -212,4 +212,55 @@ describe("an invite accepted by signing up", () => {
       )
     ).toEqual([{ role: "editor" }]);
   });
+
+  it("a pod invite that fails after its first seat leaves none, and works again later", async () => {
+    // A second open space, where the seat cannot be written.
+    const closed = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, $2, $3, '{"workspaceVisibility":"pod_visible"}'::jsonb)`,
+      [closed, `${MARK} second`, OWNER]
+    );
+    const failing = async (on: boolean) => {
+      await h.client!.exec(
+        `drop trigger if exists seat_fails on workspace_members;
+         create or replace function seat_fails() returns trigger language plpgsql as
+         $f$ begin raise exception 'the seat was not written'; end $f$;`
+      );
+      if (on)
+        await h.client!.exec(
+          `create trigger seat_fails before insert on workspace_members
+           for each row when (new.workspace_id = '${closed}') execute function seat_fails();`
+        );
+    };
+    const email = `${randomUUID()}@x.test`;
+    const token = randomUUID() + randomUUID();
+    const columns = inviteTokenColumns(token) as {
+      token: string;
+      tokenDigest: string;
+    };
+    await q(
+      `insert into invites (id, type, email, role, token, token_digest, invited_by, expires_at, created_at)
+       values (gen_random_uuid(), 'pod', $1, 'editor', $2, $3, $4, now() + interval '7 days', now())`,
+      [email, columns.token, columns.tokenDigest, OWNER]
+    );
+    const id = randomUUID();
+    const left = async () => ({
+      user: (await userOf(email)).length,
+      pod: (await q(`select 1 from pod_members where user_id = $1`, [id]))
+        .length,
+      spaces: (
+        await q(`select 1 from workspace_members where user_id = $1`, [id])
+      ).length,
+    });
+    const join = () =>
+      acceptInviteAtSignUp({ token, kratosIdentityId: id, email });
+
+    await failing(true);
+    await expect(join()).rejects.toThrow();
+    expect(await left()).toEqual({ user: 0, pod: 0, spaces: 0 });
+
+    await failing(false);
+    await expect(join()).resolves.toBe("accepted");
+    expect(await left()).toEqual({ user: 1, pod: 1, spaces: 2 });
+  });
 });

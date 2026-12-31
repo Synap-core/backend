@@ -79,6 +79,18 @@ export function podAudienceOf(
   );
 }
 
+/**
+ * An ACCOUNT WITH NO SEAT: signed in, and nobody of this pod. The pod's kinds,
+ * fields, roles and agents are for its people, so a read of them that no other
+ * floor bounds answers such an account with nothing.
+ */
+export async function holdsNoSeat(ctx: {
+  userId: string;
+  req?: object | null;
+}): Promise<boolean> {
+  return (await podAudienceOf(ctx.userId, ctx.req)) === "unknown";
+}
+
 /** Does `userId` hold access (`hasActivePodAccess`)? Memoized per request; a failed read throws. */
 function holdsPodAccess(
   userId: string,

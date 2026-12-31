@@ -308,8 +308,9 @@ describe("New role for people", () => {
     answerRoles();
     mount(<RolesPage />);
     const text = document.body.textContent ?? "";
-    expect(text).toMatch(/Field workerSees [^·]*Content/);
-    expect(text).not.toMatch(/Sales helperSees [^·]*Content/);
+    expect(text).toContain("Field workerSees Records, Content,");
+    // Records alone: the next words are the row's "No one yet".
+    expect(text).toContain("Sales helperSees RecordsNo one yet");
   });
 
   it("creates a key role when it is for agents and keys", async () => {

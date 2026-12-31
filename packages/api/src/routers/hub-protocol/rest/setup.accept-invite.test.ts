@@ -15,6 +15,7 @@
  * the connection cleanup the old path ran first.
  */
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const EXISTING = "0aaaaaaa-0000-4000-8000-000000000001";
@@ -141,6 +142,21 @@ describe("POST /setup/accept-invite", () => {
     expect(acceptInviteFor).not.toHaveBeenCalled();
     createIdentity.mockReset();
   });
+
+  it.each([
+    ["gives nothing any more", new TRPCError({ code: "FORBIDDEN" }), 409],
+    ["cannot be written", new Error("connection lost"), 500],
+  ])(
+    "an invite that %s once the account is made takes the identity back",
+    async (_why, failure, status) => {
+      createIdentity.mockResolvedValueOnce({ data: { id: FRESH } });
+      acceptInviteFor.mockRejectedValueOnce(failure);
+      const res = await accept(BODY);
+      expect(res.status).toBe(status);
+      expect(deleteIdentity).toHaveBeenCalledTimes(1);
+      expect(deleteIdentity).toHaveBeenCalledWith({ id: FRESH });
+    }
+  );
 
   it("an invite for another email is refused before any account work", async () => {
     const res = await accept({ ...BODY, email: "mallory@example.com" });

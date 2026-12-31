@@ -47,7 +47,13 @@ import {
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { grantRoles } from "../schema/grant-roles.js";
+import { automations } from "../schema/automations.js";
+import { documents } from "../schema/documents.js";
 import { entities } from "../schema/entities.js";
+import { entityFacets } from "../schema/entity-facets.js";
+import { focusSessions } from "../schema/focus-sessions.js";
+import { playbooks } from "../schema/playbooks.js";
+import { views } from "../schema/views.js";
 import { profiles } from "../schema/profiles.js";
 import { projectMembers } from "../schema/project-members.js";
 import {
@@ -62,6 +68,7 @@ import { membershipHolderIds } from "./owner-person.js";
 import { GUEST_PROJECT_ROLE } from "./pod-membership.js";
 import { podRoleOf } from "./pod-role.js";
 import {
+  heldPersonGrants,
   personGrantBuiltFor,
   runWithPersonGrant,
   runWithViewerMask,
@@ -427,6 +434,10 @@ export async function teamRoleOf(
   return seat ? roleOfSeat(database, seat) : null;
 }
 
+/** Can the role limit its holder: made for people, or an edited default row? */
+export const mayNarrow = (role: TeamRoleView): boolean =>
+  role.systemKey === null || isEditedDefault(role);
+
 /** What a person's team role answers for an act at a place. */
 export interface TeamRoleAnswer {
   answer: RoleAnswer;
@@ -455,14 +466,23 @@ export async function roleAnswerOf(
       role: await systemTeamRole(database, "owner"),
       seat: place.workspaceId ? "space" : "pod",
     };
-  const seats = await nearestSeats(database, personId, place);
+  const roles = [];
+  for (const seat of await nearestSeats(database, personId, place))
+    roles.push(await roleOfSeat(database, seat));
+  // A default seat on a project loosens nothing for somebody a role limits in
+  // the space, or at the pod: that role answers too.
+  if (roles.some((r) => r.seat === "project" && !mayNarrow(r.role))) {
+    const beneath = await teamRoleOf(database, personId, {
+      workspaceId: place.workspaceId,
+    });
+    if (beneath && mayNarrow(beneath.role)) roles.push(beneath);
+  }
   let held: TeamRoleAnswer | null = null;
-  for (const seat of seats) {
-    const { role } = await roleOfSeat(database, seat);
+  for (const { role, seat } of roles) {
     const answer = roleAnswer(role, act);
-    // Several project seats: the strictest answers.
+    // Several: the strictest answers.
     if (!held || !answerWithin(held.answer, answer))
-      held = { answer, role, seat: seat.kind };
+      held = { answer, role, seat };
   }
   return held;
 }
@@ -486,6 +506,60 @@ export async function projectIdsOfRecord(
       )
     );
   return rows.flatMap((r) => (r.projectId ? [r.projectId] : []));
+}
+
+/** The rows a write changes by id, by grant subject, and the space they sit in. */
+const placedRows = () =>
+  ({
+    document: { id: documents.id, space: documents.workspaceId },
+    view: { id: views.id, space: views.workspaceId },
+    session: { id: focusSessions.id, space: focusSessions.workspaceId },
+    automation: { id: automations.id, space: automations.workspaceId },
+    playbook: { id: playbooks.id, space: playbooks.workspaceId },
+    project: { id: projects.id, space: projects.workspaceId },
+    facet: { id: entityFacets.id, space: entityFacets.workspaceId },
+  }) as const;
+
+/**
+ * The space a stored row sits in, read from the row itself whatever a door
+ * names: null in no space, undefined when there is no such row (or its subject
+ * is not one read here). A record is read with its kind and its home
+ * (`recordRoleRequest`, api `storedEntity`).
+ */
+export async function storedSpaceOf(
+  database: Database,
+  subject: string,
+  id: string
+): Promise<string | null | undefined> {
+  const rows = placedRows();
+  if (!Object.hasOwn(rows, subject)) return undefined;
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+    return undefined;
+  const row = rows[subject as keyof typeof rows];
+  const [found]: Array<{ space: string | null }> = await database
+    .select({ space: row.space })
+    .from(row.id.table)
+    .where(eq(row.id, id))
+    .limit(1);
+  return found ? (found.space ?? null) : undefined;
+}
+
+/**
+ * The space whose role answers for a stored record: its own, or its home when
+ * it sits in none. Null for one in no space and homed nowhere (the pod's role
+ * answers), undefined when there is no such record.
+ */
+export async function answeringSpaceOfRecord(
+  database: Database,
+  entityId: string
+): Promise<string | null | undefined> {
+  const [row]: Array<{ space: string | null; home: string | null }> =
+    await database
+      .select({ space: entities.workspaceId, home: entities.homeWorkspaceId })
+      .from(entities)
+      .where(eq(entities.id, entityId))
+      .limit(1);
+  return row ? (row.space ?? row.home) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -778,7 +852,7 @@ export interface TeamRoleWriteRefusal {
  * A request is the key grammar's, derived by the door from the stored row
  * (its kind, its space, the projects it is filed in), exactly as a key's
  * grant is asked. Where it lands: each project it is filed in, else its
- * space, else the pod; the nearest seat the person holds there answers
+ * space (its home space when it sits in none), else the pod; the nearest seat the person holds there answers
  * (`teamRoleOf`). Only a role that can narrow is asked: one a person made or a
  * template shipped, or a default row an owner or admin edited (bounded by its
  * seed); an unedited default row answers as the seat's member role always has.
@@ -818,7 +892,11 @@ export async function teamRoleWriteRefusal(
       : [space];
     for (const place of places) {
       if (await holdsOwnerSeat(database, args.personId, place)) continue;
-      const held = await teamRoleOf(database, args.personId, place);
+      let held = await teamRoleOf(database, args.personId, place);
+      // A seat on a project that sets no limit here lifts none: the role in the
+      // space, or at the pod, is asked.
+      if (held?.seat === "project" && !limitsOn(held.role, req.subject))
+        held = await teamRoleOf(database, args.personId, space);
       if (!held || held.role.id === null) continue;
       // A default row narrows only once edited: unedited, it answers as the
       // seat's member role always has.
@@ -827,8 +905,19 @@ export async function teamRoleWriteRefusal(
       if (!namesSubject(held.role.permissions, req.subject)) continue;
       const scope = { permissions: held.role.permissions };
       const actions = args.actions?.length ? args.actions : [req.action];
-      if (actions.some((action) => permits(scope, { ...req, action })))
-        continue;
+      if (actions.some((action) => permits(scope, { ...req, action }))) {
+        // Nobody changes what they do not read.
+        if (
+          !CHANGED_ONCE_READ.has(req.subject) ||
+          !isChange(req.action) ||
+          permits(scope, { ...req, action: "read" })
+        )
+          continue;
+        return {
+          role: held.role.name,
+          key: [req.subject, req.qualifier, "read"].filter(Boolean).join("."),
+        };
+      }
       return {
         role: held.role.name,
         key: [req.subject, req.qualifier, req.action].filter(Boolean).join("."),
@@ -836,6 +925,37 @@ export async function teamRoleWriteRefusal(
     }
   }
   return null;
+}
+
+/**
+ * Does this role set a limit on the subject: one made for people, or a default
+ * row as an owner edited it, that names it and not everything? Only such a role
+ * on a project answers in front of the role in the space (`limitsReadsOf`, api
+ * `access/grant-read.ts`, is the same question of a read scope).
+ */
+function limitsOn(role: TeamRoleView, subject: string): boolean {
+  return (
+    mayNarrow(role) &&
+    !role.permissions.includes("*") &&
+    namesSubject(role.permissions, subject)
+  );
+}
+
+/** The rows a person changes only when they read them. */
+const CHANGED_ONCE_READ: ReadonlySet<string> = new Set([
+  "entity",
+  "facet",
+  "document",
+  "view",
+  "session",
+  "automation",
+  "playbook",
+  "project",
+]);
+
+/** Does this action change a stored row? Making one, or running one, does not. */
+export function isChange(action: string): boolean {
+  return action !== "create" && action !== "run" && action !== "read";
 }
 
 /** What somebody whose team role does not allow a write is told. */
@@ -879,7 +999,12 @@ export async function recordRoleRequest(
   };
   if (!entityId) return request;
   const [row] = await database
-    .select({ slug: profiles.slug, type: entities.type })
+    .select({
+      slug: profiles.slug,
+      type: entities.type,
+      workspaceId: entities.workspaceId,
+      home: entities.homeWorkspaceId,
+    })
     .from(entities)
     .leftJoin(profiles, eq(entities.profileId, profiles.id))
     .where(eq(entities.id, entityId))
@@ -902,6 +1027,8 @@ export async function recordRoleRequest(
   return {
     ...request,
     qualifier: row.slug ?? row.type ?? request.qualifier,
+    // Where it sits, whatever space the door names.
+    workspaceId: row.workspaceId ?? row.home,
     projectIds: projectIds.length ? projectIds : null,
   };
 }
@@ -961,6 +1088,8 @@ async function placedSeatsOf(
   podSeat: PlacedSeat | null;
   spaceSeats: PlacedSeat[];
   projectSeats: PlacedSeat[];
+  /** Guest seats, with the space of their project. */
+  guestSeats: Array<{ seat: PlacedSeat; workspaceId: string | null }>;
 }> {
   const holders = membershipHolderIds(personId);
   const [spaceRows, projectRows, podRows] = await Promise.all([
@@ -1003,7 +1132,9 @@ async function placedSeatsOf(
     ? await podRoleOf(personId, database)
     : null;
   const spaceSeats: PlacedSeat[] = spaceRows
-    .filter((r: SpaceRow) => !(mayBeCopiedSeat(r) && podRole === r.role))
+    .filter(
+      (r: SpaceRow) => !(podSeat && mayBeCopiedSeat(r) && podRole === r.role)
+    )
     .map(({ placeId, role, teamRoleId }: SpaceRow) => ({
       kind: "space" as const,
       placeId,
@@ -1011,22 +1142,29 @@ async function placedSeatsOf(
       teamRoleId,
     }));
   // A guest seat answers only where no other seat of theirs does
-  // (`nearestSeats`): not for a member of the pod or of the project's space.
+  // (`nearestSeats`): never for somebody with a pod seat; otherwise the place
+  // of each ROW says it, so they are kept apart.
   type ProjectRow = Omit<PlacedSeat, "kind"> & { workspaceId: string | null };
-  const seatedIn = new Set(spaceRows.map((r: SpaceRow) => r.placeId));
-  const projectSeats: PlacedSeat[] = projectRows
-    .filter(
-      (r: ProjectRow) =>
-        r.role !== GUEST_PROJECT_ROLE ||
-        !(podSeat || (r.workspaceId && seatedIn.has(r.workspaceId)))
-    )
-    .map(({ placeId, role, teamRoleId }: ProjectRow) => ({
+  type PlacedProject = {
+    guest: boolean;
+    workspaceId: string | null;
+    seat: PlacedSeat;
+  };
+  const placed: PlacedProject[] = projectRows.map((r: ProjectRow) => ({
+    guest: r.role === GUEST_PROJECT_ROLE,
+    workspaceId: r.workspaceId,
+    seat: {
       kind: "project" as const,
-      placeId,
-      role,
-      teamRoleId,
-    }));
-  return { podSeat, spaceSeats, projectSeats };
+      placeId: r.placeId,
+      role: r.role,
+      teamRoleId: r.teamRoleId,
+    } satisfies PlacedSeat,
+  }));
+  const projectSeats: PlacedSeat[] = placed.flatMap((p) =>
+    p.guest ? [] : [p.seat]
+  );
+  const guestSeats = podSeat ? [] : placed.filter((p) => p.guest);
+  return { podSeat, spaceSeats, projectSeats, guestSeats };
 }
 
 /**
@@ -1043,9 +1181,9 @@ async function placedSeatsOf(
  *    and in every space where the person holds no seat of their own;
  *  - a project seat → its role's permissions in that project.
  * A system row reads `*` at its place (the floor decides there, as before).
- * Scopes are OR'd (`keyGrantReadClause`), so a project role reaches what is
- * in its project beside what the space role reads; a project role that NARROWS
- * inside a wider space role is a later step (plan step 8).
+ * How the scopes combine is the read clause's (`personKeyReadClause`, api
+ * `access/grant-read.ts`): the nearest place answers for a row, as it does for
+ * a write on it (`teamRoleWriteRefusal`).
  *
  * Read once at a request's entry door; a read that fails THROWS.
  */
@@ -1099,11 +1237,17 @@ export async function personGrantOf(
   // An owner is never limited (the Owner row has nothing to narrow). The pod
   // role's one reader says who owns the pod, as everywhere else.
   if ((await podRoleOf(personId, database)) === "owner") return null;
-  const { podSeat, spaceSeats, projectSeats } = await placedSeatsOf(
+  const { podSeat, spaceSeats, projectSeats, guestSeats } = await placedSeatsOf(
     database,
     personId
   );
-  const seats = [...spaceSeats, ...projectSeats, ...(podSeat ? [podSeat] : [])];
+  const guests = guestSeats.map((g) => g.seat);
+  const seats = [
+    ...spaceSeats,
+    ...projectSeats,
+    ...guests,
+    ...(podSeat ? [podSeat] : []),
+  ];
 
   const roleIds = [
     ...new Set(
@@ -1163,6 +1307,14 @@ export async function personGrantOf(
     personId,
     grant: { scopes, clientId: null },
     podPermissions,
+    seatedSpaceIds: [...seated],
+    guestScopes: guests.map((s) => ({
+      permissions: readsWith(s),
+      projectIds: [s.placeId!],
+    })),
+    ownedSpaceIds: spaceSeats
+      .filter((s) => s.role === "owner")
+      .map((s) => s.placeId!),
   };
 }
 
@@ -1229,7 +1381,7 @@ export async function viewerMaskOf(
   if (!(await anyRoleHidesAField(database))) return null;
   // An owner is never limited, read as `personGrantOf` reads it.
   if ((await podRoleOf(personId, database)) === "owner") return null;
-  const { podSeat, spaceSeats, projectSeats } = await placedSeatsOf(
+  const { podSeat, spaceSeats, projectSeats, guestSeats } = await placedSeatsOf(
     database,
     personId
   );
@@ -1264,13 +1416,38 @@ export async function viewerMaskOf(
   };
   const pod = podSeat ? hiddenAt(podSeat) : new Set<string>();
   const spaces = new Map(spaceSeats.map((s) => [s.placeId!, hiddenAt(s)]));
-  const projects = new Map(projectSeats.map((s) => [s.placeId!, hiddenAt(s)]));
+  // A guest seat hides nothing from a member of the project's own space.
+  const guests = guestSeats
+    .filter((g) => !(g.workspaceId && spaces.has(g.workspaceId)))
+    .map((g) => g.seat);
+  const projects = new Map(
+    [...projectSeats, ...guests].map((s) => [s.placeId!, hiddenAt(s)])
+  );
   const any = new Set([
     ...pod,
     ...[...spaces.values()].flatMap((s) => [...s]),
     ...[...projects.values()].flatMap((s) => [...s]),
   ]);
   return any.size === 0 ? null : { personId, pod, spaces, projects, any };
+}
+
+/**
+ * After a role or a seat changed: read again the grant of every person this
+ * request acts for, so what it reads next follows the change. Each entry keeps
+ * its own person (a door that asks for somebody else enters theirs). Outside a
+ * request nothing is held, and nothing is read. Call it once the write has
+ * committed. A failed read THROWS, as at the entry.
+ */
+export async function renewPersonGrants(database: Database): Promise<void> {
+  const grants = new Map<string, PersonGrant | undefined>();
+  for (const held of heldPersonGrants()) {
+    if (!grants.has(held.personId))
+      grants.set(
+        held.personId,
+        (await personGrantOf(database, held.personId)) ?? undefined
+      );
+    held.grant = grants.get(held.personId);
+  }
 }
 
 /**

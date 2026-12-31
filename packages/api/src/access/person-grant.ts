@@ -39,7 +39,12 @@ import {
   type PersonGrant,
   type ViewerMask,
 } from "@synap/database";
-import { allowedQualifiers, permits } from "@synap/governance-policy/grants";
+import {
+  allowedQualifiers,
+  permits,
+  type GrantScope,
+} from "@synap/governance-policy/grants";
+import { namesSubject } from "@synap-core/types/grants";
 import { maskJsonResponse, runMaskedExit } from "./hidden-fields.js";
 
 /** Run `fn` with the person's grant in force (see the head). */
@@ -79,6 +84,17 @@ export async function personGrantHubMiddleware(
   );
 }
 
+/** A project role that names records, or events, reads them all. */
+function readsAllOfProject({ permissions }: GrantScope): boolean {
+  const names = (subject: string) => namesSubject(permissions, subject);
+  return (
+    (!names("entity") ||
+      allowedQualifiers({ permissions }, "entity", "read") === "all") &&
+    (!names("event") ||
+      permits({ permissions }, { subject: "event", action: "read" }))
+  );
+}
+
 /**
  * Does the person read EVERYTHING a space streams (every kind and its
  * events)? A live room carries every record of its space, which no per-row
@@ -94,6 +110,18 @@ export function personReadsWholeStream(
     spaceId === null
       ? [{ permissions: person.podPermissions }]
       : person.grant.scopes.filter((s) => s.workspaceIds?.includes(spaceId));
+  // A role on a project reads less of what is filed there, in whichever space
+  // it sits: the room cannot leave those records out. In a space they own, no
+  // role limits them.
+  const inProjects = [
+    ...person.grant.scopes.filter((s) => !!s.projectIds?.length),
+    ...(person.guestScopes ?? []),
+  ];
+  if (
+    !(spaceId && person.ownedSpaceIds?.includes(spaceId)) &&
+    inProjects.some((s) => !readsAllOfProject(s))
+  )
+    return false;
   return scopes.some(
     (s) =>
       allowedQualifiers(s, "entity", "read") === "all" &&

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { areaLevelsOfPermissions } from "./access-areas.js";
+import { accessArea, areaLevelOf } from "./access-areas.js";
 import { memberRolePermissions } from "./member-roles.js";
 import {
   ANSWERED_ROLE_ACTS,
@@ -19,8 +19,8 @@ import {
   systemRoleActs,
   systemRolePermissions,
   teamRoleBase,
+  describedPermissions,
 } from "./team-roles.js";
-import { describedPermissions } from "./team-roles.js";
 
 describe("a team role's base: the lowest member role whose permissions cover it", () => {
   it("each system row's permissions derive its own base (Member sits on Viewer)", () => {
@@ -276,26 +276,30 @@ describe("what a role answers", () => {
   });
 });
 
-describe("what a role reads as", () => {
-  const levels = (permissions: string[]) =>
-    areaLevelsOfPermissions(
-      describedPermissions({ permissions, base: "editor" })
+describe("what a role reads as in an area", () => {
+  const content = (permissions: string[]) =>
+    areaLevelOf(
+      describedPermissions({ permissions, base: "editor" }),
+      accessArea("content")
     );
+  const seen = ["document.read", "view.read"];
 
-  it("an area it speaks of reads as what it says there", () => {
-    const seesContent = levels(["document.read", "view.read"]);
-    expect(seesContent.content).toBe("see");
-    // Nothing it says limits these.
-    expect(seesContent.records).toBe("change");
-    expect(seesContent.work).toBe("change");
+  it("everything it says of the area: that level", () => {
+    expect(content([...seen, "relation.read", "library.read"])).toEqual({
+      level: "see",
+      partial: false,
+    });
   });
 
-  it("an area it does not speak of reads as its base", () => {
-    expect(levels(["entity.task.read"]).content).toBe("change");
+  it("links it says nothing of stay its base's: Change, only some", () => {
+    expect(content(seen)).toEqual({ level: "change", partial: true });
   });
 
-  it("adding to the Library counts when the role says it", () => {
-    expect(levels(["document.read", "library.create"]).content).toBe("change");
+  it("nothing said of the area: its base's level", () => {
+    expect(content(["entity.task.read"])).toEqual({
+      level: "change",
+      partial: false,
+    });
   });
 });
 

@@ -75,7 +75,16 @@ vi.mock("./synap-ai-ceiling.js", async (importOriginal) => ({
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { proposals, type db as database } from "@synap/database";
+import {
+  and,
+  eq,
+  personGrantOf,
+  proposals,
+  type db as database,
+} from "@synap/database";
+import { entities } from "@synap/database/schema";
+import { personGrantReadClause } from "../access/grant-read.js";
+import { teamRoleWriteDenial } from "../utils/team-role-write-check.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { grantRolesRouter } from "../routers/grant-roles.js";
 import { relationsRouter } from "../routers/relations.js";
@@ -781,6 +790,77 @@ describe("hidden fields switched off", () => {
     // CONTROL: switched on, the same call goes through.
     await roles(OLGA).setHiddenFields({ id, cannotSee: [PHONE] });
     expect((await stored(id)).cannot_see).toEqual([PHONE]);
+  });
+});
+
+describe("somebody limited in the space, on a project they own", () => {
+  /** An editor of jobs in the space, or a plain one, owner of a project there. */
+  async function owns(teamRole: string | null) {
+    const me = await person();
+    await seat(JOBS_SPACE, me, "editor", teamRole);
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, $4)`,
+      [project, me, JOBS_SPACE, `Site ${project}`]
+    );
+    const deal = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data)
+       values ($1, $2, $3, 'deal', 'A deal', '{}'::jsonb, '{}'::jsonb)`,
+      [deal, OLGA, JOBS_SPACE]
+    );
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state)
+       values (gen_random_uuid(), $1, $2, $3, 'belongs_to_project', 'active')`,
+      [OLGA, deal, project]
+    );
+    const give = (userId: string, to: "owner" | "editor" | "viewer") =>
+      relationsRouter
+        .createCaller(ctx(me))
+        .grantAnchorMembership({ anchorId: project, userId, role: to });
+    const may = async () => {
+      const changes =
+        (await teamRoleWriteDenial(me, {
+          subjectType: "entity",
+          action: "update",
+          data: { id: deal },
+        })) === null;
+      const grant = await personGrantOf(h.db as never, me);
+      const rows = await (h.db as typeof database)
+        .select({ id: entities.id })
+        .from(entities)
+        .where(
+          and(
+            eq(entities.id, deal),
+            grant ? personGrantReadClause(entities, grant, me) : undefined
+          )
+        );
+      return { changes, reads: rows.length === 1 };
+    };
+    return { me, project, give, may };
+  }
+
+  it("a default seat they give themself there lifts nothing", async () => {
+    const { me, give, may } = await owns(await role(JOBS));
+    expect(await may()).toEqual({ changes: false, reads: false });
+    await give(me, "viewer");
+    expect(await may()).toEqual({ changes: false, reads: false });
+  });
+
+  it("nor do they give others more than they hold, by an owner's seat there", async () => {
+    const { me, project, give } = await owns(await role(JOBS));
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+      [project, me]
+    );
+    await expect(give(await person(), "editor")).rejects.toMatchObject(WIDER);
+  });
+
+  it("CONTROL: with no limiting role, nothing changes for them", async () => {
+    const { me, give, may } = await owns(null);
+    await give(me, "viewer");
+    expect(await may()).toEqual({ changes: true, reads: true });
+    await give(await person(), "editor");
   });
 });
 

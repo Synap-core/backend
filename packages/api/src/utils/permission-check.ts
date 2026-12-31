@@ -1212,6 +1212,8 @@ export interface PermissionCheckBaseOpts {
    * Rung 0 only.
    */
   grantFilesIntoProject?: boolean;
+  /** `GrantWriteInput.takesOutOfParent`: the parent a project is taken out of. */
+  grantTakesOutOfParent?: string;
   /**
    * `projectId` is the row's STORED project, read by the door from the row
    * itself (a goal's project, a session's): rung 0 checks a key's project
@@ -1941,6 +1943,9 @@ async function evaluatePermission(
     data: data as Record<string, unknown> | undefined,
     namedPermission: opts.grantNamedPermission,
     ...(opts.grantFilesIntoProject ? { filesIntoProject: true } : {}),
+    ...(opts.grantTakesOutOfParent
+      ? { takesOutOfParent: opts.grantTakesOutOfParent }
+      : {}),
     ...(opts.grantProjectIdIsStored
       ? { storedProjectIds: projectId ? [projectId] : null }
       : {}),
@@ -2025,6 +2030,21 @@ async function evaluatePermission(
     // refused too, never proposed: approving would let the role do what it
     // may not.
     if (!workspaceId) {
+      // A record homed in a space: "never" there is never, as in the space.
+      if (
+        roleActOf({
+          subjectType: judged.subjectType,
+          action: judged.action,
+        }) === "record.delete" &&
+        typeof data?.id === "string" &&
+        (
+          await recordDeleteAnswer(userId, {
+            workspaceId: null,
+            entityId: data.id,
+          })
+        )?.answer === "never"
+      )
+        return { denied: true, reason: ROLE_NEVER_DELETES };
       const roleDenied = await teamRoleWriteDenial(userId, grantInput);
       if (roleDenied) return { denied: true, reason: roleDenied };
     }

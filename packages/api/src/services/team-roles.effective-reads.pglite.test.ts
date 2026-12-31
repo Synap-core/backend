@@ -5,6 +5,8 @@
  *  - For each pair of roles: where the check says "no wider than the giver's",
  *    every row the new role reads, the giver reads, through the REAL read
  *    clause (`personGrantReadClause` under `personGrantOf`), table by table.
+ *  - A role limits reads at the place it is given: a role that names no record
+ *    in one space takes nothing from the limit of another.
  *  - A guest seat answers only for somebody no other seat reaches there.
  *
  * Asked: the clause itself, below which the floors decide who reads a space.
@@ -128,11 +130,14 @@ beforeAll(async () => {
       `insert into documents (id, user_id, title, type, workspace_id, current_version, content_revision) values (gen_random_uuid(), $1, 'D', 'markdown', $2, 1, 1)`,
       [AUTHOR, space]
     );
-    for (const table of ["views", "automations"])
-      await q(
-        `insert into ${table} (id, user_id, name, workspace_id) values (gen_random_uuid(), $1, 'N', $2)`,
-        [AUTHOR, space]
-      );
+    await q(
+      `insert into views (id, user_id, name, workspace_id) values (gen_random_uuid(), $1, 'N', $2)`,
+      [AUTHOR, space]
+    );
+    await q(
+      `insert into automations (id, created_by, name, trigger_type, workspace_id) values (gen_random_uuid(), $1, 'N', 'manual', $2)`,
+      [AUTHOR, space]
+    );
   }
   await q(
     `insert into projects (id, user_id, name, workspace_id) values ($1, $2, 'Site', $3)`,
@@ -189,6 +194,19 @@ describe("a role no wider than the giver's reads no row the giver does not", () 
     // Neither answer is the only one.
     expect(within).toBeGreaterThan(LISTS.length);
     expect(refused).toBeGreaterThan(LISTS.length);
+  });
+});
+
+describe("a role limits reads at its own place", () => {
+  it("a role naming no record in one space leaves the other space's limit", async () => {
+    const me = await person();
+    await seat(S, me, await role(["entity.task.read"]));
+    await seat(S2, me, await role(["document.read"]));
+    const seen = await reads(me);
+    expect(seen.has(`entities:${rows.taskS}`)).toBe(true);
+    expect(seen.has(`entities:${rows.dealS}`)).toBe(false);
+    // Where nothing names records, nothing limits them.
+    expect(seen.has(`entities:${rows.dealS2}`)).toBe(true);
   });
 });
 
