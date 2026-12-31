@@ -39,6 +39,7 @@
  * decided, the cursor stops at the last one reported, so the rest arrive on the
  * next calls instead of being dropped.
  */
+import { filerWord } from "./filer-view.js";
 import {
   and,
   asc,
@@ -49,6 +50,7 @@ import {
   lte,
   notInArray,
   proposals,
+  isAnothersPersonalRequest,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
@@ -141,6 +143,8 @@ export async function takeProposalUpdates(
     proposalType: string;
     rejectionReason: string | null;
     reviewedAt: Date | null;
+    subjectUserId: string | null;
+    data: unknown;
   }>;
   try {
     rows = await db
@@ -151,6 +155,8 @@ export async function takeProposalUpdates(
         proposalType: proposals.proposalType,
         rejectionReason: proposals.rejectionReason,
         reviewedAt: proposals.reviewedAt,
+        subjectUserId: proposals.subjectUserId,
+        data: proposals.data,
       })
       .from(proposals)
       .where(
@@ -180,6 +186,30 @@ export async function takeProposalUpdates(
   for (const [id, ms] of reported) if (ms <= floor) reported.delete(id);
   setCursor(key, { at, reported });
   return rows.map((r) => ({
+    ...(isAnothersPersonalRequest(r, userId)
+      ? {
+          id: r.id,
+          status: filerWord(r.status) as ProposalUpdate["status"],
+          change: "request",
+          reviewedAt: (r.reviewedAt ?? now).toISOString(),
+          reviewUrl: openLink(r.id),
+        }
+      : ownUpdate(r, now)),
+  }));
+}
+
+function ownUpdate(
+  r: {
+    id: string;
+    status: string;
+    targetType: string;
+    proposalType: string;
+    rejectionReason: string | null;
+    reviewedAt: Date | null;
+  },
+  now: Date
+): ProposalUpdate {
+  return {
     id: r.id,
     status: r.status as ProposalUpdate["status"],
     change: `${r.targetType}/${r.proposalType}`,
@@ -188,5 +218,5 @@ export async function takeProposalUpdates(
       : {}),
     reviewedAt: (r.reviewedAt ?? now).toISOString(),
     reviewUrl: openLink(r.id),
-  }));
+  };
 }
