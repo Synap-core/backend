@@ -1335,6 +1335,14 @@ export const proposalsRouter = router({
          */
         excludeBookkeeping: z.boolean().optional(),
         /**
+         * Leave out proposals filed under an undecided agent DRAFT session,
+         * as `groups` does for the needs-you count
+         * (`notUnderTriagePendingSessionWhere`, the one triage rule): a queue
+         * that lists or approves everything waiting must not reach into a
+         * draft nobody accepted. In SQL, so drafts never fill the page.
+         */
+        excludeDraftSessions: z.boolean().optional(),
+        /**
          * Filter to proposals produced by a specific automation's runs.
          * Resolved through `automation_step_runs`/`automation_runs`
          * (`proposals.stepRunId` → `runId` → `automationId`) — `proposals`
@@ -1415,6 +1423,10 @@ export const proposalsRouter = router({
 
       if (input.excludeBookkeeping) {
         conditions.push(notSessionBookkeepingWhere());
+      }
+
+      if (input.excludeDraftSessions) {
+        conditions.push(notUnderTriagePendingSessionWhere(proposals.sessionId));
       }
 
       /** Filter to proposals with a specific correlationId (used to link back to focus sessions) */

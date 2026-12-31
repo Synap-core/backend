@@ -53,6 +53,7 @@ import {
   readGoalConversation,
   setSessionHold,
 } from "../object-hold.js";
+import { heldRooms } from "../conversation-holder.js";
 
 /** "One room per object", as the migration declares it: the arbiter two takers meet on. */
 const ONE_ROOM = readFileSync(
@@ -249,5 +250,30 @@ describe("taking charge of a goal", () => {
     );
     expect(await conversationHolder(db, a.channelId)).toBeNull();
     expect(await holderSessionOf(a.channelId)).toBeNull();
+  });
+});
+
+describe("the rooms a session holds", () => {
+  it("returns the held room to a reader, and nothing to a person who may not read it", async () => {
+    const g = await goal();
+    const a = await session();
+    await take(a.id, g);
+    const roomId = (await read(g.id)).conversationId!;
+    expect(await heldRooms(a.id, OWNER)).toEqual([
+      { channelId: roomId, type: g.type, id: g.id },
+    ]);
+    expect(await heldRooms(a.id, STRANGER)).toEqual([]);
+  });
+
+  it("with no room held, sends one read that carries no reader check", async () => {
+    const a = await session();
+    const sent = vi.spyOn(h.client!, "query");
+    try {
+      expect(await heldRooms(a.id, OWNER)).toEqual([]);
+      expect(sent.mock.calls).toHaveLength(1);
+      expect(sent.mock.calls[0]![0]).not.toMatch(/\(\s*select\b/i);
+    } finally {
+      sent.mockRestore();
+    }
   });
 });

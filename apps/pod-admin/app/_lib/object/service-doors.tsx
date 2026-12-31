@@ -31,7 +31,9 @@ export function ServiceDoors({
             className="inline-flex h-7 items-center gap-1.5 rounded-full bg-foreground/[0.04] px-2.5 type-meta text-foreground/80 ring-1 ring-inset ring-foreground/10 transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
             <ServiceMark service={door.provider} size={14} decorative />
-            {t("door.open", { service: door.service })}
+            {door.host
+              ? t("door.openAt", { service: door.service, host: door.host })
+              : t("door.open", { service: door.service })}
             <ArrowUpRight className="h-3 w-3" aria-hidden />
           </a>
         </li>

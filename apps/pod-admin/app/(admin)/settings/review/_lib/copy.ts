@@ -1,8 +1,8 @@
 /**
- * Réglages' words (the language, and how requests are laid out), as catalogs
+ * Réglages' words (the language, and how your AIs act), as catalogs
  * (`@synap-core/types/i18n`): English is the source and the type. A language
  * is named in its own words in every catalog ("Français", "English").
- * Package, grouping and layout names come from the vocabulary. DRAFT French
+ * DRAFT French
  * ("vous"), awaiting the founder's review.
  */
 import type { Catalog } from "@synap-core/types/i18n";
@@ -10,7 +10,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   title: "Settings",
   description:
-    "Your language, how requests from your AIs are laid out, how your AIs act, and what you always or never allow.",
+    "Your language, how your AIs act, and what you always or never allow.",
   "language.title": "Language",
   "language.hint":
     "The language this site speaks to you, wherever you sign in.",
@@ -23,20 +23,6 @@ export const en = {
     "The language the names of your company’s spaces, kinds and fields are written in, read by every AI that works here. Your own screen language is separate.",
   "podLanguage.unread": "Couldn’t read the company’s language",
   "podLanguage.failed": "Couldn’t change the company’s language",
-  "groupBy.title": "Group requests by",
-  "groupBy.unread":
-    "Your saved choice couldn’t be read; requests are grouped by kind of decision until it can.",
-  "groupBy.hint.package":
-    "By the decision each request asks: questions first, then access, releases, rules, changes, hand-offs, knowledge, bookkeeping and heads-up.",
-  "groupBy.hint.work":
-    "Each piece of work shows its questions and its changes together.",
-  "groupBy.hint.agent": "Each AI shows what it asks for.",
-  "groupBy.hint.time": "One list, newest first.",
-  "groupBy.hint.project": "Each project shows what waits in it.",
-  "layout.title": "Layout of each kind of decision",
-  "layout.hint":
-    "Each kind of decision opens in its own shape. Switch any of them to a plain list.",
-  "layout.aria": "{name}: layout",
   "podMode.notChanged": "Couldn’t change how your AIs work",
   "podMode.saved": "Your AIs now work: {mode}",
   "podMode.failed": "Couldn’t read how your AIs work.",
@@ -54,7 +40,7 @@ export const en = {
   "podDefaults.turnedOff": "Off: {name}",
   "podDefaults.adminOnly": "Only an admin can change these.",
   "podDefaults.floors": "These always ask",
-  "podDefaults.rulesDoor": "Your approval rules",
+  "podDefaults.rulesDoor": "Your exceptions",
   "podDefaults.switchesFailed": "Couldn’t read the other switches.",
   "podDefaults.floorsFailed": "Couldn’t read what always asks.",
   "podDefaults.change": "Change",
@@ -120,10 +106,10 @@ export const en = {
   "codeHost.passesOff": "Passes are switched off on Synap Cloud.",
   "codeHost.reposFailed":
     "Couldn’t read the repositories this connection covers.",
-  "requestRules.title": "Your approvals",
+  "requestRules.title": "Your exceptions",
   "requestRules.hint":
     "What you answered “always” or “never” on a request. Take one back and that AI asks you again.",
-  "requestRules.failed": "Couldn’t load your approvals.",
+  "requestRules.failed": "Couldn’t load your exceptions.",
   "requestRules.empty":
     "Nothing yet. “Always” or “never” on a request adds a line here.",
   "requestRules.always": "Always, without asking: {what}",
@@ -133,15 +119,15 @@ export const en = {
   "requestRules.takenBack": "{name} asks you again",
   "requestRules.yourAIs": "Your AIs",
   "requestRules.takenBackAll": "Your AIs ask you again",
-  "requestRules.notChanged": "Couldn’t take this approval back",
+  "requestRules.notChanged": "Couldn’t take this exception back",
   "requestRules.notChangedHint": "Nothing changed. Try again.",
-  "requestRules.all": "All approvals",
+  "requestRules.all": "All exceptions",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   title: "Réglages",
   description:
-    "Votre langue, la présentation des demandes de vos IA, la façon dont vos IA agissent, et ce que vous autorisez toujours ou jamais.",
+    "Votre langue, la façon dont vos IA agissent, et ce que vous autorisez toujours ou jamais.",
   "language.title": "Langue",
   "language.hint": "La langue de ce site, partout où vous vous connectez.",
   "language.en": "English",
@@ -153,21 +139,6 @@ export const fr: Catalog<typeof en> = {
     "La langue dans laquelle sont écrits les noms des espaces, types et champs de votre entreprise, lue par chaque IA qui y travaille. La langue de votre écran est distincte.",
   "podLanguage.unread": "Impossible de lire la langue de l’entreprise",
   "podLanguage.failed": "Impossible de changer la langue de l’entreprise",
-  "groupBy.title": "Regrouper les demandes par",
-  "groupBy.unread":
-    "Votre choix n’a pas pu être lu ; les demandes sont regroupées par type de décision en attendant.",
-  "groupBy.hint.package":
-    "Selon la décision demandée : les questions d’abord, puis les accès, les mises en service, les règles, les modifications, les passations, les connaissances, le suivi et les nouvelles.",
-  "groupBy.hint.work":
-    "Chaque travail montre ses questions et ses modifications ensemble.",
-  "groupBy.hint.agent": "Chaque IA montre ce qu’elle demande.",
-  "groupBy.hint.time":
-    "Une seule liste, de la plus récente à la plus ancienne.",
-  "groupBy.hint.project": "Chaque projet montre ce qui l’attend.",
-  "layout.title": "Présentation de chaque type de décision",
-  "layout.hint":
-    "Chaque type de décision s’ouvre dans sa propre forme. Passez-en n’importe lequel en simple liste.",
-  "layout.aria": "{name} : présentation",
   "podMode.notChanged":
     "Impossible de changer la façon dont les IA travaillent",
   "podMode.saved": "Les IA travaillent désormais\u00a0: {mode}",
@@ -187,7 +158,7 @@ export const fr: Catalog<typeof en> = {
   "podDefaults.turnedOff": "Désactivé\u00a0: {name}",
   "podDefaults.adminOnly": "Seul un administrateur peut les modifier.",
   "podDefaults.floors": "Ceci demande toujours",
-  "podDefaults.rulesDoor": "Vos règles d’approbation",
+  "podDefaults.rulesDoor": "Vos exceptions",
   "podDefaults.switchesFailed": "Impossible de lire les autres réglages.",
   "podDefaults.floorsFailed": "Impossible de lire ce qui demande toujours.",
   "podDefaults.change": "Modifier",
@@ -256,10 +227,10 @@ export const fr: Catalog<typeof en> = {
   "codeHost.passesOff": "Les passes sont coupés sur Synap Cloud.",
   "codeHost.reposFailed":
     "Impossible de lire les dépôts que couvre cette connexion.",
-  "requestRules.title": "Vos approbations",
+  "requestRules.title": "Vos exceptions",
   "requestRules.hint":
     "Ce que vous avez répondu «\u00a0toujours\u00a0» ou «\u00a0jamais\u00a0» sur une demande. Retirez-en un et cette IA vous demandera de nouveau.",
-  "requestRules.failed": "Impossible de charger vos approbations.",
+  "requestRules.failed": "Impossible de charger vos exceptions.",
   "requestRules.empty":
     "Rien pour l’instant. «\u00a0Toujours\u00a0» ou «\u00a0jamais\u00a0» sur une demande ajoute une ligne ici.",
   "requestRules.always": "Toujours, sans vous demander\u00a0: {what}",
@@ -269,7 +240,7 @@ export const fr: Catalog<typeof en> = {
   "requestRules.takenBack": "{name} vous demandera de nouveau",
   "requestRules.yourAIs": "Vos IA",
   "requestRules.takenBackAll": "Vos IA vous demanderont de nouveau",
-  "requestRules.notChanged": "Impossible de retirer cette approbation",
+  "requestRules.notChanged": "Impossible de retirer cette exception",
   "requestRules.notChangedHint": "Rien n’a changé. Réessayez.",
-  "requestRules.all": "Toutes les approbations",
+  "requestRules.all": "Toutes les exceptions",
 };

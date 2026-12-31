@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { externalTargetFor } from "./external-target.js";
+import { externalTargetFor, linkDoorFor } from "./external-target.js";
 
 describe("externalTargetFor", () => {
   it("google calendar: passes the stored htmlLink through", () => {
@@ -91,5 +91,69 @@ describe("externalTargetFor", () => {
     it("an unparseable url", () => {
       expect(externalTargetFor("google", "not a url")).toBeNull();
     });
+  });
+});
+
+describe("linkDoorFor — what a person may click", () => {
+  const track = "https://open.spotify.com/track/1";
+
+  it("opens a known provider on its own hosts, naming none", () => {
+    expect(linkDoorFor("spotify", track)).toEqual({
+      url: track,
+      host: "open.spotify.com",
+      provider: "spotify",
+      pinned: true,
+    });
+    expect(externalTargetFor("spotify", track)).toEqual({ webUrl: track });
+  });
+
+  it("gives a known provider no door off its hosts", () => {
+    for (const url of [
+      "https://open.spotify.com.evil.example/track/1",
+      "https://evil.example/track/1",
+      "http://open.spotify.com/track/1",
+    ]) {
+      expect(linkDoorFor("spotify", url)).toBeNull();
+      expect(linkDoorFor(" Spotify ", url)).toBeNull();
+    }
+  });
+
+  it("opens a tool it does not know as stored, never without a click", () => {
+    for (const url of [
+      "https://app.acme.example/things/7",
+      "http://devbox:3006/things/7",
+    ]) {
+      expect(linkDoorFor("acme", url)).toEqual({
+        url,
+        host: new URL(url).host,
+        provider: "acme",
+        pinned: false,
+      });
+      expect(externalTargetFor("acme", url)).toBeNull();
+    }
+    for (const bad of [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "https://open.spotify.com@evil.example/",
+      "",
+      null,
+    ]) {
+      expect(linkDoorFor("acme", bad)).toBeNull();
+    }
+  });
+
+  it("answers for an address with no service", () => {
+    expect(linkDoorFor(null, "https://a.example/x")).toEqual({
+      url: "https://a.example/x",
+      host: "a.example",
+      provider: null,
+      pinned: false,
+    });
+  });
+
+  it("is not fooled by a provider named like an object member", () => {
+    expect(linkDoorFor("constructor", "https://a.example/")?.pinned).toBe(
+      false
+    );
   });
 });

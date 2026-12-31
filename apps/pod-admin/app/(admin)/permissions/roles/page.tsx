@@ -6,10 +6,10 @@
  * rows only (founder, 22 Dec 2026: one grid), the seven areas once as column
  * headers; on a phone, a list:
  *
- *   Built-in, for agents   the pod's presets (Standard first), fixed
+ *   Built-in, for agents   the pod's presets (Normal first), fixed
  *   Custom                 the roles made here (`grantRoles.list`), each
  *                          editable on its page; none yet: an INVITE to
- *                          duplicate Standard
+ *                          duplicate Normal, in the group's own place
  *   For people             Owner, Admin, Member: a person's pod role, with
  *                          who holds it, read-only, opening People
  *   In a space             Owner, Admin, Editor, Viewer: what each allows
@@ -66,6 +66,13 @@ import { PERMISSIONS_CATALOGS } from "../_lib/copy";
 import { useCreateRole } from "../_lib/use-create-role";
 import { RoleHoldersMark } from "../_lib/role-holders";
 import { useRolesData } from "../_lib/use-roles";
+
+/** What a group with no role to draw says, wide (a row) and on a phone. */
+interface SectionState {
+  line: string;
+  action?: ReactNode;
+  node: ReactNode;
+}
 
 const FOR_PARAM = "for";
 type ForFilter = "agents" | "people";
@@ -134,7 +141,9 @@ function RolesInner() {
   });
   const holderMarks = new Map<string, ReactNode>();
   const sections: RoleSection[] = [];
-  const notes: ReactNode[] = [];
+  // A group with no role to draw (loading, failed, none yet) says so in its
+  // own place, never under the whole list.
+  const states = new Map<string, SectionState>();
   if (forWho !== "people") {
     for (const role of [...builtInRoles(), ...custom])
       holderMarks.set(role.id, agentHolders(role));
@@ -152,40 +161,54 @@ function RolesInner() {
     // Custom roles belong to the pod: everyone sees them, admins make them.
     // None yet: an INVITE for whoever may make one, else nothing (OMIT).
     if (stored.isLoading)
-      notes.push(<ResourceRowSkeleton key="custom" count={1} />);
-    else if (stored.isError)
-      notes.push(
-        <ResourceRowError
-          key="custom"
-          message={t("home.rolesFailed")}
-          onRetry={() => void stored.refetch()}
-        />
-      );
-    else if (custom.length === 0 && canManage)
+      states.set("custom", {
+        line: t("roles.loading"),
+        node: <ResourceRowSkeleton count={1} />,
+      });
+    else if (stored.isError) {
+      const retry = () => void stored.refetch();
+      states.set("custom", {
+        line: t("home.rolesFailed"),
+        action: (
+          <Button size="sm" radius="md" variant="flat" onPress={retry}>
+            {t("roles.retry")}
+          </Button>
+        ),
+        node: (
+          <ResourceRowError message={t("home.rolesFailed")} onRetry={retry} />
+        ),
+      });
+    } else if (custom.length === 0 && canManage) {
       // INVITE: the person can fill it themselves.
-      notes.push(
-        <div key="custom" className="flex flex-wrap items-center gap-3">
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="type-caption font-medium text-foreground">
-              {t("roles.customEmpty.title")}
-            </span>
-            <span className="type-meta text-foreground/65">
-              {t("roles.customEmpty.body")}
-            </span>
+      const action = standard ? (
+        <Button
+          size="sm"
+          radius="md"
+          variant="flat"
+          isLoading={newRole.isPending}
+          onPress={() => newRole.run(standard)}
+        >
+          {t("roles.customEmpty.action")}
+        </Button>
+      ) : null;
+      states.set("custom", {
+        line: t("roles.customEmpty.title"),
+        action,
+        node: (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 flex-1 flex-col">
+              <span className="type-caption font-medium text-foreground">
+                {t("roles.customEmpty.title")}
+              </span>
+              <span className="type-meta text-foreground/65">
+                {t("roles.customEmpty.body")}
+              </span>
+            </div>
+            {action}
           </div>
-          {standard ? (
-            <Button
-              size="sm"
-              radius="md"
-              variant="flat"
-              isLoading={newRole.isPending}
-              onPress={() => newRole.run(standard)}
-            >
-              {t("roles.customEmpty.action")}
-            </Button>
-          ) : null}
-        </div>
-      );
+        ),
+      });
+    }
   }
   if (forWho !== "agents") {
     for (const p of members.isSuccess ? people : [])
@@ -234,23 +257,45 @@ function RolesInner() {
         href: navHref("members"),
       })),
     });
-    notes.push(
-      members.isLoading ? (
-        <ResourceRowSkeleton key="people" count={2} />
-      ) : members.isError ? (
-        <ResourceRowError
-          key="people"
-          message={t("home.peopleFailed")}
-          onRetry={() => void members.refetch()}
-        />
-      ) : (
-        <span key="people" className="type-meta text-foreground/55">
-          {t("roles.peopleReadOnly")}
-        </span>
-      )
-    );
+    if (members.isLoading)
+      states.set("people", {
+        line: t("roles.loading"),
+        node: <ResourceRowSkeleton count={2} />,
+      });
+    else if (members.isError) {
+      const retry = () => void members.refetch();
+      states.set("people", {
+        line: t("home.peopleFailed"),
+        action: (
+          <Button size="sm" radius="md" variant="flat" onPress={retry}>
+            {t("roles.retry")}
+          </Button>
+        ),
+        node: (
+          <ResourceRowError message={t("home.peopleFailed")} onRetry={retry} />
+        ),
+      });
+    }
   }
-  const rows = roleOnlyRows(sections, folded);
+  const rows = sections.flatMap((s): AccessGridRow[] => {
+    const state = states.get(s.key);
+    if (!state) return roleOnlyRows([s], folded);
+    return [
+      {
+        key: s.key,
+        isGroup: false,
+        level: 1,
+        kind: null,
+        label: s.label,
+        count: 0,
+        holder: null,
+        cells: null,
+        role: { levels: null, href: null, line: state.line },
+      },
+    ];
+  });
+  for (const [key, state] of states)
+    if (state.action) holderMarks.set(key, state.action);
   const extra = (row: AccessGridRow) => holderMarks.get(row.key);
 
   const agentCount =
@@ -311,9 +356,13 @@ function RolesInner() {
           roleExtra={extra}
         />
       ) : (
-        <RolesList sections={sections} holders={holderMarks} />
+        <RolesList sections={sections} holders={holderMarks} states={states} />
       )}
-      <div className="mt-3 flex flex-col gap-3">{notes}</div>
+      {forWho !== "agents" && members.isSuccess ? (
+        <p className="mt-3 type-meta text-foreground/55">
+          {t("roles.peopleReadOnly")}
+        </p>
+      ) : null}
     </PageShell>
   );
 }
@@ -322,15 +371,17 @@ function RolesInner() {
 function RolesList({
   sections,
   holders,
+  states,
 }: {
   sections: readonly RoleSection[];
   holders: ReadonlyMap<string, ReactNode>;
+  states: ReadonlyMap<string, SectionState>;
 }) {
   const router = useRouter();
   return (
     <div className="flex flex-col gap-4">
       {sections
-        .filter((s) => s.roles.length > 0)
+        .filter((s) => s.roles.length > 0 || states.has(s.key))
         .map((s) => (
           <section
             key={s.key}
@@ -340,6 +391,7 @@ function RolesList({
             <h3 className="px-1 type-meta font-medium text-foreground/80">
               {s.label}
             </h3>
+            {states.get(s.key)?.node}
             <div className="-mx-2 divide-y divide-foreground/[0.05]">
               {s.roles.map((r) => {
                 const href = r.href;
