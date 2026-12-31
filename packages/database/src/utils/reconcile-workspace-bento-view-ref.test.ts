@@ -48,7 +48,8 @@ vi.mock("../client-pg.js", () => {
     // recorded template (`where().limit()`), read before the merge: none here.
     select: () => ({
       from: () => ({
-        where: () => Object.assign(Promise.resolve([]), { limit: async () => [] }),
+        where: () =>
+          Object.assign(Promise.resolve([]), { limit: async () => [] }),
         orderBy: () => ({ limit: async () => [] }),
       }),
     }),
