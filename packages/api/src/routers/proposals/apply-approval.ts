@@ -853,6 +853,7 @@ async function requestAsShown<
     targetId: string | null;
     workspaceId: string | null;
     subjectUserId: string | null;
+    createdBy: string | null;
     sessionId: string | null;
     data: unknown;
   },
