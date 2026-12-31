@@ -205,9 +205,10 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
    * The access predicates that decide WHO SEES / WHO MAY APPROVE key on
    * `users.createdByUserId`. None of them may narrow on `subjectUserId` alone:
    * the column is NULL on rows from before migration 0248, so a floor on it
-   * would HIDE rows. Two exceptions, each named below with its exact forms: a
-   * Library proposal, and a proposal in no space, where the subject is one
-   * MORE person who may see it, so it can only show.
+   * would HIDE rows. Three exceptions, each named below with its exact forms: a
+   * Library proposal; a proposal in no space, where the subject is one MORE
+   * person who may see it, so it can only show; and a request moved to another
+   * space, which asks about its person and hides nothing.
    */
   const FILTERS = [
     join(API_SRC, "utils", "proposal-visibility.ts"),
@@ -269,9 +270,19 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
    */
   const NO_SPACE_ARM =
     /proposal\.createdBy === userId \|\|\s+proposal\.subjectUserId === userId\s+\);\n\}/g;
+  /**
+   * The third exception: moving a request to another space
+   * (`assertCanRetargetProposalDestination`) asks whether the person it is for
+   * may file there too. An empty column falls to who wrote the row. It is asked
+   * of a move only, never of who sees a request or who decides it.
+   */
+  const MOVED_REQUEST_FORMS = [
+    /^\s*subjectUserId: string \| null;$/,
+    /^\s*const named = proposal\.subjectUserId \?\? proposal\.createdBy;$/,
+  ];
   const NO_SPACE_FIELDS = /^\s*"sourceId" \| "createdBy" \| "subjectUserId"$/;
 
-  /** The lines that name `subjectUserId` outside the two exceptions. */
+  /** The lines that name `subjectUserId` outside the three exceptions. */
   const unexplainedLines = (src: string): string[] =>
     src
       .replace(NO_SPACE_ARM, "")
@@ -279,7 +290,11 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
       .filter((line) => /subjectUserId/.test(line))
       .filter(
         (line) =>
-          ![...LIBRARY_SUBJECT_FORMS, NO_SPACE_FIELDS].some((f) => f.test(line))
+          ![
+            ...LIBRARY_SUBJECT_FORMS,
+            ...MOVED_REQUEST_FORMS,
+            NO_SPACE_FIELDS,
+          ].some((f) => f.test(line))
       );
 
   it("the no-space arm stands once, in isOwnRequest, and in no other module", () => {
@@ -305,6 +320,19 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
     expect(unexplainedLines(code)).toHaveLength(1);
   });
 
+  it("a request's person is read for a move once, where it is moved", () => {
+    const [visibility, authority] = FILTERS.map((path) =>
+      stripComments(readFileSync(path, "utf8"), "ts")
+    );
+    const named = /const named = proposal\.subjectUserId \?\? /g;
+    expect(visibility!.match(named)).toBeNull();
+    expect(authority!.match(named)).toHaveLength(1);
+    const before = authority!.slice(0, authority!.search(named));
+    expect(before.slice(before.lastIndexOf("\nexport "))).toMatch(
+      /^\nexport async function assertCanRetargetProposalDestination\(/
+    );
+  });
+
   // The behaviour itself: `requests-in-no-space.pglite.test.ts`, "in a space,
   // its maker is not enough".
   it("isOwnRequest is asked only where the proposal lies in no space", () => {
@@ -327,7 +355,7 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
   });
 
   for (const path of FILTERS) {
-    it(`${path.split("/").slice(-1)[0]}: names subjectUserId only in the two exceptions`, () => {
+    it(`${path.split("/").slice(-1)[0]}: names subjectUserId only in the three exceptions`, () => {
       expect(
         unexplainedLines(stripComments(readFileSync(path, "utf8"), "ts"))
       ).toEqual([]);
