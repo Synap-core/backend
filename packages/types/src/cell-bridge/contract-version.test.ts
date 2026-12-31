@@ -185,6 +185,7 @@ import {
  * 71 adds the ordered members of a record (`relations.members`).
  * 72 adds the line the bar sends into a conversation (`sendLine.preview`,
  * `send_line`).
+ * 75 adds what the bar makes (`create_document`, `create_view`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -279,6 +280,11 @@ const RECORDED_SHAPES: Record<number, string> = {
   71: "a42357eaa7cb673ac20e38d6e0b7be3db33e8b33666d3ef56aa306d97cdaf448",
   // 72: printed by this test on the devbox, on top of #3187.
   72: "780f30fbd8eda9b8bb7dd09a17bcc35a7251e0e2dc4bc29f60bbc1d99b281b99",
+  // 75: TODO(frame contract 75): record the sha256 this test's failure message
+  // prints ("the contract changed: bump ... and record <hash>") from CI's run;
+  // the Mac runs no tests. Until then the shape test below is red on purpose.
+  // Open changes hold 73 and 74, and 75 is re-assigned at merge: the hash
+  // then also changes with what they add to the tables.
 };
 
 describe("the frame contract's version", () => {
@@ -708,6 +714,21 @@ describe("the frame contract at 72 (the bar sends a line)", () => {
       "document",
       "session",
     ]);
+  });
+});
+
+describe("the frame contract at 75 (the bar makes)", () => {
+  it("is at least 75 from what the bar makes on (create_document: a title alone; create_view: a type, a name, a kind; both governed by the view's trust)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(75);
+    expect(CELL_BRIDGE_WRITE_OPS.create_document).toEqual({ title: "string" });
+    expect(CELL_BRIDGE_WRITE_OPS.create_view).toEqual({
+      type: "string!",
+      name: "string",
+      profileSlug: "string",
+    });
+    // Both answer within the usual wait: no longer wait of their own.
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).not.toHaveProperty("create_document");
+    expect(CELL_BRIDGE_WRITE_WAIT_MS).not.toHaveProperty("create_view");
   });
 });
 

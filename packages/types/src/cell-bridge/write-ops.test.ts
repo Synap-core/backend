@@ -21,6 +21,8 @@ import {
   commandArgumentValues,
   createRuleFrameScope,
   CREATE_RULE_NEEDS_SPACE,
+  CREATE_VIEW_FRAME_TYPES,
+  createViewFrameType,
   isCellBridgePersonWriteOp,
   isCellBridgeWriteOp,
   pickBridgeFields,
@@ -55,6 +57,9 @@ describe("the write table", () => {
         "keep_link",
         // Frame contract 72: what the command bar sends.
         "send_line",
+        // Frame contract 75: what the command bar makes.
+        "create_document",
+        "create_view",
       ].sort()
     );
     // The person-gesture ops: the block action and, from frame contract 50,
@@ -568,6 +573,92 @@ describe("what the bar keeps (capture_text, keep_link: frame contract 69)", () =
     });
     expect(CELL_BRIDGE_WRITE_WAIT_OVER).toMatch(/not known whether/i);
     expect(CELL_BRIDGE_WRITE_WAIT_OVER).not.toMatch(/not saved\./i);
+  });
+});
+
+describe("what the bar makes (create_document, create_view: frame contract 75)", () => {
+  it("create_document carries a title alone: never a space, a project, a type or a trust", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.create_document).toEqual({ title: "string" });
+    expect(
+      pickBridgeWritePayload("create_document", {
+        title: "Plan",
+        workspaceId: ID,
+        projectId: ID,
+        type: "html",
+        viewContext: { typeKey: "x" },
+      })
+    ).toEqual({ ok: true, payload: { title: "Plan" } });
+    // No title is fine: the create door names it.
+    expect(pickBridgeWritePayload("create_document", {})).toEqual({
+      ok: true,
+      payload: {},
+    });
+    expect(pickBridgeWritePayload("create_document", { title: "" }).ok).toBe(
+      false
+    );
+    expect(pickBridgeWritePayload("create_document", { title: 3 }).ok).toBe(
+      false
+    );
+  });
+
+  it("create_view needs a type; the name and the kind are optional, and nothing else gets through", () => {
+    expect(CELL_BRIDGE_WRITE_OPS.create_view).toEqual({
+      type: "string!",
+      name: "string",
+      profileSlug: "string",
+    });
+    expect(
+      pickBridgeWritePayload("create_view", {
+        type: "kanban",
+        name: "Deals",
+        profileSlug: "deal",
+        workspaceId: ID,
+        scopeProfileIds: [ID],
+        source: "ai",
+      })
+    ).toEqual({
+      ok: true,
+      payload: { type: "kanban", name: "Deals", profileSlug: "deal" },
+    });
+    expect(pickBridgeWritePayload("create_view", { type: "table" }).ok).toBe(
+      true
+    );
+    expect(pickBridgeWritePayload("create_view", {}).ok).toBe(false);
+    expect(pickBridgeWritePayload("create_view", { type: "" }).ok).toBe(false);
+    expect(
+      pickBridgeWritePayload("create_view", { type: "table", name: 3 }).ok
+    ).toBe(false);
+  });
+
+  it("neither is a person-gesture op: both are governed by the view's trust", () => {
+    for (const op of ["create_document", "create_view"])
+      expect(isCellBridgePersonWriteOp(op)).toBe(false);
+  });
+
+  it("the views a frame may make are the pod's catalogue of what a person creates: a whiteboard in, the branch tree and the pipeline out", () => {
+    expect(CREATE_VIEW_FRAME_TYPES).toContain("whiteboard");
+    expect(CREATE_VIEW_FRAME_TYPES).toContain("table");
+    expect(CREATE_VIEW_FRAME_TYPES).not.toContain("branch_tree");
+    expect(CREATE_VIEW_FRAME_TYPES).not.toContain("pipeline");
+  });
+
+  it("createViewFrameType refuses a type that cannot be made, names a view by its type, and says which types need a kind", () => {
+    expect(createViewFrameType("whiteboard", undefined)).toEqual({
+      ok: true,
+      type: "whiteboard",
+      name: "Whiteboard",
+      needsKind: false,
+    });
+    expect(createViewFrameType("table", "  Deals ")).toEqual({
+      ok: true,
+      type: "table",
+      name: "Deals",
+      needsKind: true,
+    });
+    for (const type of ["nonsense", "branch_tree", "pipeline", "__proto__"])
+      expect(createViewFrameType(type, undefined).ok).toBe(false);
+    expect(createViewFrameType("whiteboard", "x".repeat(101)).ok).toBe(false);
+    expect(createViewFrameType("whiteboard", "x".repeat(100)).ok).toBe(true);
   });
 });
 

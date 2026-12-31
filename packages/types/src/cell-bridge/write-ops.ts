@@ -23,6 +23,7 @@
  */
 
 import { isUuid } from "../property-render/structured-value.js";
+import { CREATABLE_VIEW_DEFINITIONS } from "../renderables/views.js";
 import type { CellBridgeErrorCode } from "./error-codes.js";
 import { CELL_BRIDGE_WRITE_REFUSED } from "./protocol.js";
 
@@ -110,6 +111,23 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // Neither is a person-gesture op: both are governed by the view's trust.
   capture_text: { text: "text!" },
   keep_link: { url: "text!" },
+  // THE BAR MAKES SOMETHING NEW (frame contract 75: ⌘K "new"). Each goes to
+  // the ONE door a person's own session calls, stamped with the frame's
+  // identity (trust resolved by the pod, never the frame's claim; an
+  // untrusted view writes nothing), in the page's space:
+  //   create_document → documents.create (`title`: absent = the door's own
+  //     "Untitled"). An empty markdown document. Answered `approved`
+  //     `{ documentId }` (`CreateDocumentAnswerData`).
+  //   create_view → views.create (`type`: one of the types a person can
+  //     create, `CREATE_VIEW_FRAME_TYPES`, a whiteboard included, an unknown
+  //     one refused before anything is stored; `name`: absent = the type's
+  //     own name; `profileSlug`: the kind a structured view shows, resolved
+  //     by the host to the pod's kind, `createViewFrameType`). Answered
+  //     `approved` `{ viewId, documentId? }` (`CreateViewAnswerData`;
+  //     `documentId` only for a whiteboard).
+  // Neither is a person-gesture op: both are governed by the view's trust.
+  create_document: { title: "string" },
+  create_view: { type: "string!", name: "string", profileSlug: "string" },
   // THE BAR SPEAKS FOR THE PERSON (frame contract 72: ⌘K sends a typed line
   // into a conversation). `send_line` → sendLine.send (`targetKind`: one of
   // `SEND_LINE_TARGET_KINDS`; `targetId`: the goal, record, document or
@@ -320,6 +338,10 @@ export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
  * `keep_link` answers `approved` with a `KeepLinkAnswerData`. Frame contract
  * 70: `send_line` answers `approved` with a `SendLineAnswerData`, or `denied`
  * with the pod's sentence, a `code` and `data.reason` (the pod's reasonCode).
+ * Frame contract 75: `create_document` answers `approved` with a
+ * `CreateDocumentAnswerData`, `create_view` with a `CreateViewAnswerData`, or
+ * `denied` with the pod's sentence (an untrusted view, a type or kind that
+ * cannot be made); a view that waits for review is `proposed`.
  */
 export type CellBridgeMutateResult = {
   status: "approved" | "proposed" | "denied";
@@ -358,6 +380,59 @@ export type CaptureTextAnswerData =
 
 /** `keep_link`'s `data` on an `approved` answer. */
 export type KeepLinkAnswerData = { itemId: string; deduplicated: boolean };
+
+/** `create_document`'s `data` on an `approved` answer: the new document. */
+export type CreateDocumentAnswerData = { documentId: string };
+
+/**
+ * `create_view`'s `data` on an `approved` answer: the new view, and its
+ * document when the type keeps its content in one (a whiteboard).
+ */
+export type CreateViewAnswerData = { viewId: string; documentId?: string };
+
+/**
+ * The view types a frame may ask for (`create_view` `type`): the pod's ONE
+ * catalogue of what a person creates (`CREATABLE_VIEW_DEFINITIONS`: a
+ * whiteboard in, the branch tree and the pipeline out), never a list of its
+ * own. `views.create` itself takes any text, so the frame host checks here.
+ */
+export const CREATE_VIEW_FRAME_TYPES: readonly string[] =
+  CREATABLE_VIEW_DEFINITIONS.map((definition) => definition.key);
+
+/** The longest name `views.create` takes. */
+export const CREATE_VIEW_NAME_MAX = 100;
+
+/**
+ * A frame's `create_view`, checked before anything is asked of the pod: the
+ * type is one a person can create, the name (absent: the type's own) fits,
+ * and a structured view names the kind it shows (`needsKind`: the host
+ * resolves `profileSlug` to the kind's id, as `views.create` takes it).
+ */
+export function createViewFrameType(
+  type: string,
+  name: string | undefined
+):
+  | { ok: true; type: string; name: string; needsKind: boolean }
+  | { ok: false; error: string } {
+  const definition = CREATABLE_VIEW_DEFINITIONS.find((d) => d.key === type);
+  if (!definition)
+    return {
+      ok: false,
+      error: `"${type}" is not a view a person can make here.`,
+    };
+  const named = name?.trim() || definition.name;
+  if (named.length > CREATE_VIEW_NAME_MAX)
+    return {
+      ok: false,
+      error: `A view's name is at most ${CREATE_VIEW_NAME_MAX} characters.`,
+    };
+  return {
+    ok: true,
+    type: definition.key,
+    name: named,
+    needsKind: definition.category === "structured",
+  };
+}
 
 /**
  * What a line may be sent to (frame contract 72): the targets the pod's

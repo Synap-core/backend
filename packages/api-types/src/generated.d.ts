@@ -10522,6 +10522,9 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly capture_text: {
 		readonly text: "text!";
 	};
+	readonly create_document: {
+		readonly title: "string";
+	};
 	readonly create_entity: {
 		readonly profileSlug: "string!";
 		readonly properties: "object";
@@ -10535,6 +10538,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly create_rule: {
 		readonly scope: "string";
 		readonly text: "text!";
+	};
+	readonly create_view: {
+		readonly name: "string";
+		readonly profileSlug: "string";
+		readonly type: "string!";
 	};
 	readonly delete_entity: {
 		readonly id: "uuid!";
@@ -59219,8 +59227,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reads?: unknown;
 				refreshAutomationId?: string | null | undefined;
 				scope?: unknown;
-				title: string;
+				title?: string | undefined;
 				type?: "code" | "docx" | "html" | "markdown" | "pdf" | "text" | undefined;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;
@@ -86246,6 +86258,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				scopeProfileIds?: string[] | undefined;
 				source?: "ai" | "intelligence" | "system" | "user" | undefined;
 				type: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
 				workspaceId?: string | undefined;
 			};
 			meta: object;

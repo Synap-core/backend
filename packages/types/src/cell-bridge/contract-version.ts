@@ -631,5 +631,26 @@
  *
  *      A bundle that reads `sendLine.preview` or declares `send_line` needs
  *      72: a pod on 71 refuses the op, so it holds the bundle.
+ *
+ *      (73 and 74 are taken by open changes; this one is 75 and is
+ *      re-assigned at merge if they land differently.)
+ *  75  the command bar makes something new. The writes `create_document`
+ *      (`title`, absent = the create door's own "Untitled") and `create_view`
+ *      (`type` one of `CREATE_VIEW_FRAME_TYPES`, the views a person can
+ *      create, a whiteboard included; `name`, absent = the type's own name;
+ *      `profileSlug`, the kind a structured view shows). Each goes to the ONE
+ *      door a person's own session calls (`documents.create`,
+ *      `views.create`), in the page's space, stamped with the view
+ *      (`viewContext`): the pod resolves its trust, and an untrusted view is
+ *      refused before anything is stored. Neither is a person-gesture op.
+ *      `create_document` answers `approved` `{ documentId }`
+ *      (`CreateDocumentAnswerData`); `create_view` answers `approved`
+ *      `{ viewId, documentId? }` (`CreateViewAnswerData`; `documentId` for a
+ *      whiteboard) or `proposed` when the pod holds it for review; a type or
+ *      kind that cannot be made is `denied` with `BAD_REQUEST` before
+ *      anything is sent.
+ *
+ *      A bundle that declares either write needs 75: a pod on 72 refuses the
+ *      op, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 72;
+export const CELL_BRIDGE_CONTRACT_VERSION = 75;
