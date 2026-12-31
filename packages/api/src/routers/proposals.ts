@@ -12,6 +12,7 @@
  * verbatim) plus re-exports of everything an external importer needs.
  */
 
+import { requestEventData } from "../lib/event-helpers.js";
 import { withProposalTargetPlace } from "../access/proposal-target-place.js";
 import {
   isPresenceCode,
@@ -4344,13 +4345,19 @@ export const proposalsRouter = router({
           userId,
           workspaceId: proposal.workspaceId ?? undefined,
           data: {
-            reverted: true,
-            opKey: input.opKey,
-            opKeys: opPlan.opKeys,
+            ...requestEventData(
+              { ...proposal, userId: proposal.subjectUserId ?? userId },
+              {
+                reverted: true,
+                opKey: input.opKey,
+                opKeys: opPlan.opKeys,
+                sourceProposalId: input.proposalId,
+                revertReason: input.reason,
+                deletedEntityIds: creations.undone.entityIds,
+                deletedRelationIds: creations.undone.relationIds,
+              }
+            ),
             sourceProposalId: input.proposalId,
-            revertReason: input.reason,
-            deletedEntityIds: creations.undone.entityIds,
-            deletedRelationIds: creations.undone.relationIds,
           },
           source: "api",
         });
@@ -4921,24 +4928,30 @@ export const proposalsRouter = router({
         userId,
         workspaceId: proposal.workspaceId ?? undefined,
         data: {
-          reverted: true,
+          ...requestEventData(
+            { ...proposal, userId: proposal.subjectUserId ?? userId },
+            {
+              reverted: true,
+              sourceProposalId: input.proposalId,
+              revertReason: input.reason,
+              deletedEntityIds: deleted.entityIds,
+              deletedRelationIds: deleted.relationIds,
+              deletedDocumentIds: deleted.documentIds,
+              ...(restoredEntityId ? { restoredEntityId } : {}),
+              ...(restoredDocumentId ? { restoredDocumentId } : {}),
+              // One line for the act, never one per record.
+              ...(restoredRecords
+                ? { restoredCount: restoredRecords.restored.length }
+                : {}),
+              ...(unmerged
+                ? {
+                    unmergeWinnerId: unmerged.winnerId,
+                    unmergeLoserId: unmerged.loserId,
+                  }
+                : {}),
+            }
+          ),
           sourceProposalId: input.proposalId,
-          revertReason: input.reason,
-          deletedEntityIds: deleted.entityIds,
-          deletedRelationIds: deleted.relationIds,
-          deletedDocumentIds: deleted.documentIds,
-          ...(restoredEntityId ? { restoredEntityId } : {}),
-          ...(restoredDocumentId ? { restoredDocumentId } : {}),
-          // One line for the act, never one per record.
-          ...(restoredRecords
-            ? { restoredCount: restoredRecords.restored.length }
-            : {}),
-          ...(unmerged
-            ? {
-                unmergeWinnerId: unmerged.winnerId,
-                unmergeLoserId: unmerged.loserId,
-              }
-            : {}),
         },
         source: "api",
       });
