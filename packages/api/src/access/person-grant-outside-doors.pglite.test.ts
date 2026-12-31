@@ -648,6 +648,17 @@ describe("a record's own conversation is read as the record is", () => {
         expect(theirs, `asked by ${asking}`).toBe(false);
         expect(colleague, `asked by ${asking}`).toBe(true);
       }
+      // Nor does the key of whoever asks: one that reads no conversation.
+      const [byKey] = await runWithGrant(
+        {
+          clientId: null,
+          scopes: [
+            { permissions: ["entity.engagement.read"], workspaceIds: [W] },
+          ],
+        },
+        () => Promise.all([canPersonSeeChannel(db, room, ED)])
+      );
+      expect(byKey, "asked under a key that reads no conversation").toBe(true);
     } finally {
       await q(`delete from channels where id = $1`, [room]);
       await q(`delete from workspace_members where user_id = $1`, [quiet]);
