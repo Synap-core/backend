@@ -145,13 +145,15 @@ async function administersProject(
   conn: RoleConn,
   actorId: string,
   at: Extract<TeamRoleGivenAt, { kind: "project" }>
-): Promise<boolean> {
+): Promise<{ maker: boolean } | null> {
   const [project] = await conn
     .select({ workspaceId: projects.workspaceId, userId: projects.userId })
     .from(projects)
     .where(eq(projects.id, at.projectId))
     .limit(1);
-  return !!project && (await isAnchorAdmin(conn, actorId, project));
+  return project && (await isAnchorAdmin(conn, actorId, project))
+    ? { maker: project.userId === actorId }
+    : null;
 }
 
 async function ownAt(
@@ -174,14 +176,17 @@ async function ownAt(
   const seated = await teamRoleOf(conn, actorId, place);
   // Whoever administers a project (its maker, its space's admins) holds it as
   // its owner does, with or without a seat on it.
-  const held =
-    at.kind === "project" && (await administersProject(conn, actorId, at))
-      ? {
-          role: await systemTeamRole(conn, "owner"),
-          seat: "project" as const,
-          seatRole: "owner",
-        }
-      : seated;
+  // It gives them the project's powers, never a seat above their own: only the
+  // one who made it gives its owner's seat; an admin of its space gives Admin.
+  const administers =
+    at.kind === "project" ? await administersProject(conn, actorId, at) : null;
+  const held = administers
+    ? {
+        role: await systemTeamRole(conn, administers.maker ? "owner" : "admin"),
+        seat: "project" as const,
+        seatRole: administers.maker ? "owner" : "admin",
+      }
+    : seated;
   // A role on the project gives no more than the one that limits them in its
   // space, or at the pod: what they give is within both.
   let beneath: Own | undefined;

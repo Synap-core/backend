@@ -496,7 +496,7 @@ describe("a member role given by itself is measured as its default row", () => {
     expect(await seated(ADA)).toEqual([JOBS_SPACE]);
   });
 
-  it("and only where they manage, with every space chosen", async () => {
+  it("with every space chosen: each working space they edit, never one they hold less in", async () => {
     vi.stubEnv("HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY", "all");
     try {
       const seated = async (owner: string) =>
@@ -505,8 +505,12 @@ describe("a member role given by itself is measured as its default row", () => {
             parentOwnerUserId: owner,
           })
         )?.seatedIn;
-      expect(await seated(ED)).toEqual([]);
+      // An editor holds as much as the seat given (an editor's), so it is given
+      // where they edit; managing each is not asked of a pod set to "all".
+      expect(await seated(ED)).toEqual([JOBS_SPACE]);
       expect(await seated(ADA)).toContain(JOBS_SPACE);
+      // A member holds less than an editor: nowhere.
+      expect(await seated(PIA)).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -611,6 +615,9 @@ describe("an edit that makes a role wider asks every place it is held", () => {
       (r) => r.systemKey === "viewer"
     )!;
     const all = row.grant.permissions;
+    // A Viewer somebody CHOSE in a space ADA does not manage holds this row (one
+    // nobody chose holds the Member row: `UNCHOSEN_VIEWERS`).
+    await seat(PRIVATE, await person(), "viewer", row.id);
     await roles(OLGA).update(edit(row.id, ["entity.job.read"], "Viewer"));
     await expect(
       roles(ADA).update(edit(row.id, all, "Viewer"))
