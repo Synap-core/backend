@@ -158,11 +158,16 @@ describe("search hits: every caller passes the shared check or is named", () => 
   }
 
   it("the calls with no shared check are exactly the named ones", () => {
-    const seen = Object.fromEntries(found);
-    const named = Object.fromEntries(
-      Object.entries(ALLOWED).map(([f, a]) => [f, a.count])
+    const off = [...new Set([...found.keys(), ...Object.keys(ALLOWED)])].filter(
+      (f) => (found.get(f) ?? 0) !== (ALLOWED[f]?.count ?? 0)
     );
-    expect(seen).toEqual(named);
+    if (off.length > 0 && process.env.SCAN_NAMES && !process.env.CI)
+      console.log(off.join("\n"));
+    // A count, never names: the list is for one's own machine.
+    expect(
+      off.length,
+      `${off.length} file(s) with a search call that reaches no shared check, or with a stale allowance. To list them, run this file on your machine with SCAN_NAMES=1.`
+    ).toBe(0);
   });
 
   it("every allowance states its reason", () => {
