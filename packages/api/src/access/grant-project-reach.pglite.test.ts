@@ -45,7 +45,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: h.db, getDb: async () => h.db };
 });
 
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import { PgTable } from "drizzle-orm/pg-core";
 import { is } from "drizzle-orm";
 import * as schema from "@synap/database/schema";
 import {
@@ -80,6 +80,7 @@ import { approveProjectFiling } from "../routers/proposals/executors/project-fil
 import { assertMayDecideProposalAt } from "../routers/proposals/review-authority.js";
 import { startOrchestrator } from "../services/focus-sessions/start-orchestrator.js";
 import { gateSessionFiling } from "../services/focus-sessions/session-filing-gate.js";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const ALICE = randomUUID();
 const W = randomUUID();
@@ -131,33 +132,17 @@ const VIEW = { p: randomUUID(), q: randomUUID(), n: randomUUID() };
 const TRACK = { p: randomUUID(), q: randomUUID() };
 const PART = { p: randomUUID(), q: randomUUID() };
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t)
-      ? t.replace(/\(.*\)/, "")
-      : t.endsWith("[]")
-        ? t
-        : "text";
-    const key = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : "";
-    return `"${c.name}" ${type}${key}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 beforeAll(async () => {
   for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
+    if (is(value, PgTable))
+      await h.client!.exec(
+        pgliteTableDdl(value).replace(
+          "create table",
+          "create table if not exists"
+        )
+      );
   }
   await q(
     `insert into users (id, email, user_type) values ($1,'a@x','human')`,

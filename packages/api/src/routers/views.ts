@@ -40,6 +40,7 @@ import {
   documentVersions,
   entities,
   profiles,
+  liveRelationWhere,
   relations,
   profileScopeConditions,
   loadFacetSlugsBatch,
@@ -1711,7 +1712,8 @@ export const viewsRouter = router({
               .where(
                 and(
                   inArray(relations.sourceEntityId, entityIds),
-                  inArray(relations.targetEntityId, entityIds)
+                  inArray(relations.targetEntityId, entityIds),
+                  liveRelationWhere()
                 )
               )
           : [];

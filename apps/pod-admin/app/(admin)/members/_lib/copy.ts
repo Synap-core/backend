@@ -2,8 +2,7 @@
  * People's header words (a client place, audit a48761f2 PA-G-06; the Team
  * group's first row, founder 10–11 Dec 2026, so French says "Équipe" on the
  * group and "Personnes" here), as catalogs
- * (`@synap-core/types/i18n`): English is the source and the type. The lists,
- * invite form keeps its English words for now. DRAFT
+ * (`@synap-core/types/i18n`): English is the source and the type. DRAFT
  * French ("vous"), awaiting the founder's review.
  *
  * "Change the owner", the pod roles and Make / Remove admin (founder,
@@ -46,7 +45,6 @@ export const en = {
   "owner.pending.copyFailed": "Couldn’t copy the new link. Try again.",
   "owner.pending.revoke": "Cancel the change",
   "owner.pending.revoked": "The change of owner is cancelled.",
-  "owner.failed": "That didn’t work",
   "admin.make": "Make admin",
   "admin.remove": "Remove admin",
   "admin.made": "{name} is now a pod admin.",
@@ -101,6 +99,36 @@ export const en = {
     "They can be invited again with the same email, and the data they created stays on the pod.",
   "person.remove.confirm": "Remove user",
   "person.remove.done": "{email} has been removed from the pod.",
+  "invites.title": "Pending invites",
+  "invites.hint": "Sent but not yet accepted",
+  "invites.count": "{n} pending",
+  "invites.pending": "pending",
+  "invites.copy": "Copy a new link",
+  "invites.copied": "New link copied",
+  "invites.copied.hint": "The previous link no longer works.",
+  "invites.copyFailed": "Couldn’t copy the new link",
+  "invites.copyFailed.hint":
+    "The previous link no longer works. Copy a new link again.",
+  "invites.linkFailed": "Couldn’t make a new link",
+  "invites.revoke": "Revoke",
+  "invites.revoked": "Invite revoked",
+  "invites.revokeFailed": "Couldn’t revoke the invite",
+  "invites.loadFailed": "Couldn’t load pending invites.",
+  "invite.expires": "expires {when}",
+  "invite.expired": "expired",
+  "invite.noExpiry": "no expiry date",
+  "list.failed": "Couldn’t load space members.",
+  "list.none": "No space members yet.",
+  "list.showAll": "Show all {n}",
+  "list.showFewer": "Show fewer",
+  "person.spaces.saveFailed": "Couldn’t change the role",
+  "seat.failed": "Couldn’t remove them from the space",
+  "person.reset.failed": "Couldn’t reset the password",
+  "person.revoke.failed": "Couldn’t revoke the keys",
+  "person.remove.failed": "Couldn’t remove the person",
+  "admin.makeFailed": "Couldn’t make {name} admin",
+  "admin.removeFailed": "Couldn’t remove {name} as admin",
+  "owner.pending.revokeFailed": "Couldn’t cancel the change of owner",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -142,7 +170,6 @@ export const fr: Catalog<typeof en> = {
     "Impossible de copier le nouveau lien. Réessayez.",
   "owner.pending.revoke": "Annuler le changement",
   "owner.pending.revoked": "Le changement de propriétaire est annulé.",
-  "owner.failed": "Cela n’a pas fonctionné",
   "admin.make": "Nommer administrateur",
   "admin.remove": "Retirer l’administration",
   "admin.made": "{name} est maintenant administrateur du pod.",
@@ -197,4 +224,35 @@ export const fr: Catalog<typeof en> = {
     "Elle peut être invitée à nouveau avec la même adresse, et les données qu’elle a créées restent sur le pod.",
   "person.remove.confirm": "Retirer la personne",
   "person.remove.done": "{email} a été retiré du pod.",
+  "invites.title": "Invitations en attente",
+  "invites.hint": "Envoyées, pas encore acceptées",
+  "invites.count": "{n} en attente",
+  "invites.pending": "en attente",
+  "invites.copy": "Copier un nouveau lien",
+  "invites.copied": "Nouveau lien copié",
+  "invites.copied.hint": "L’ancien lien ne fonctionne plus.",
+  "invites.copyFailed": "Impossible de copier le nouveau lien",
+  "invites.copyFailed.hint":
+    "L’ancien lien ne fonctionne plus. Copiez à nouveau un lien.",
+  "invites.linkFailed": "Impossible de créer un nouveau lien",
+  "invites.revoke": "Révoquer",
+  "invites.revoked": "Invitation révoquée",
+  "invites.revokeFailed": "Impossible de révoquer l’invitation",
+  "invites.loadFailed": "Impossible de charger les invitations en attente.",
+  "invite.expires": "expire {when}",
+  "invite.expired": "expirée",
+  "invite.noExpiry": "sans date d’expiration",
+  "list.failed": "Impossible de charger les membres des espaces.",
+  "list.none": "Aucun membre dans vos espaces pour l’instant.",
+  "list.showAll": "Tout afficher ({n})",
+  "list.showFewer": "Afficher moins",
+  "person.spaces.saveFailed": "Impossible de modifier le rôle",
+  "seat.failed": "Impossible de retirer cette personne de l’espace",
+  "person.reset.failed": "Impossible de réinitialiser le mot de passe",
+  "person.revoke.failed": "Impossible de révoquer les clés",
+  "person.remove.failed": "Impossible de retirer la personne",
+  "admin.makeFailed": "Impossible de nommer {name} administrateur",
+  "admin.removeFailed": "Impossible de retirer l’administration à {name}",
+  "owner.pending.revokeFailed":
+    "Impossible d’annuler le changement de propriétaire",
 };

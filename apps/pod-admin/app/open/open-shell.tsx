@@ -67,7 +67,7 @@ export function OpenObject({
 }: ObjectPageProps & {
   width?: ReceiverWidth;
   reader?: ReaderLayout | null;
-  /** The reader bar's modes (a document's Read · Source); reader only. */
+  /** The ways to look at the body (a document: read, edit, source); reader only. */
   modes?: ReaderModes | null;
   /** What takes the kind noun's place in the bar (`OpenReader`); reader only. */
   nounDoor?: ReactNode;

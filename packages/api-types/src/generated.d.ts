@@ -529,49 +529,6 @@ export interface RequestLine {
 	readonly subject: string;
 	readonly kind: string | null;
 }
-declare const MEMBER_ROLES: readonly [
-	"owner",
-	"admin",
-	"editor",
-	"viewer"
-];
-export type MemberRole = (typeof MEMBER_ROLES)[number];
-declare const TEAM_ROLE_SYSTEM_KEYS: readonly [
-	"owner",
-	"admin",
-	"editor",
-	"viewer",
-	"member"
-];
-export type TeamRoleSystemKey = (typeof TEAM_ROLE_SYSTEM_KEYS)[number];
-declare const ROLE_ANSWERS: readonly [
-	"never",
-	"asks_first",
-	"goes_ahead"
-];
-export type RoleAnswer = (typeof ROLE_ANSWERS)[number];
-declare const ROLE_ACTS: readonly [
-	"record.create",
-	"record.change",
-	"record.delete",
-	"record.restore",
-	"record.move",
-	"record.status",
-	"record.look",
-	"record.merge",
-	"role.add",
-	"role.change",
-	"role.remove",
-	"message.post",
-	"comment.create",
-	"session.start",
-	"ask.answer",
-	"proposal.approve",
-	"space.manage"
-];
-export type RoleAct = (typeof ROLE_ACTS)[number];
-/** A role's answers, by act. An act it does not name takes its base's. */
-export type TeamRoleActs = Partial<Record<RoleAct, RoleAnswer>>;
 declare const CommentLocatorSchema: z.ZodDiscriminatedUnion<[
 	z.ZodObject<{
 		blockId: z.ZodOptional<z.ZodString>;
@@ -10414,6 +10371,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"prefix"
 	];
+	readonly "sendLine.preview": readonly [
+		"targetKind",
+		"targetId"
+	];
 	readonly "sessions.ask": readonly [
 		"id",
 		"slot"
@@ -10594,6 +10555,13 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly baseRevision: "posint!";
 		readonly deck: "structure!";
 		readonly documentId: "uuid!";
+	};
+	readonly send_line: {
+		readonly answering: "uuid";
+		readonly clientRequestId: "uuid!";
+		readonly targetId: "uuid!";
+		readonly targetKind: "string!";
+		readonly text: "text!";
 	};
 	readonly start_session: {
 		readonly goal: "text!";
@@ -20556,110 +20524,6 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
 	/** `reviewBy` has passed: a signal for the watcher, never a move. */
 	reviewDue: boolean;
 }
-/** A team role as the answer reads it. */
-export interface TeamRoleView {
-	/** The row; null only for a system row a pod does not have (pre-0597). */
-	id: string | null;
-	name: string;
-	base: MemberRole;
-	acts: TeamRoleActs;
-	systemKey: TeamRoleSystemKey | null;
-	/** What it holds (`heldPermissions`): a default row's from the code unless edited. */
-	permissions: string[];
-	/** A default row an owner or admin edited (`edited_at`); false otherwise. */
-	edited: boolean;
-}
-/** Where a seat is: the pod, a space or a project, with its name. */
-export type SeatPlace = {
-	kind: "pod";
-} | {
-	kind: "space";
-	name: string | null;
-	workspaceId: string;
-} | {
-	kind: "project";
-	name: string | null;
-	projectId: string;
-};
-/** A seat that points to a team role. */
-export interface TeamRoleHolder {
-	roleId: string;
-	userId: string;
-	userName: string | null;
-	at: SeatPlace;
-	/** The seat's role column (the role's base, in the words of the place). */
-	seatRole: string;
-}
-/** What ONE seat holds: its role column, its pointer, and the role it holds. */
-export interface SeatTeamRole {
-	seatRole: string;
-	/** The live pointer, or null (the seat holds its role's default row). */
-	teamRoleId: string | null;
-	role: TeamRoleView;
-}
-/** A person's seat on a project. */
-export interface ProjectSeat {
-	projectId: string;
-	projectName: string | null;
-	workspaceId: string | null;
-	seatRole: string;
-	teamRoleId: string | null;
-}
-/**
- * What a merge wrote onto a PRE-EXISTING entity, with the values it replaced.
- *
- * A strong-identity dedup does not create a row — it enriches one that was
- * already there. Revert must never delete that entity (it is somebody's), but
- * it must be able to put back what the run overwrote. So the merge records,
- * per key, the prior value and the value it wrote; revert restores a key only
- * while it still holds the written value (a key edited since is left alone).
- *
- * JSON cannot hold `undefined`, so "the key did not exist before" is a list
- * (`absentBefore`), never a missing entry in `before`.
- */
-export interface EntityPropertyDiff {
-	entityId: string;
-	/**
-	 * The keys are a ROLE's (this `entity_facets` row, worn by `entityId`), not
-	 * the record's own. Such a diff carries properties only.
-	 */
-	facetId?: string;
-	/** Prior value of every changed key that EXISTED before the merge. */
-	before: Record<string, unknown>;
-	/** Value the merge wrote, for every changed key. */
-	after: Record<string, unknown>;
-	/** Changed keys that did not exist before the merge. */
-	absentBefore: string[];
-	/**
-	 * Body document the write linked onto the entity. Revert takes it off only
-	 * while the entity still points at it.
-	 */
-	bodyDocumentId?: string;
-	/**
-	 * The body the write REPLACED or unlinked (decision B9g), `null` when the
-	 * entity had none. Present only when an update changed the body link; revert
-	 * puts it back while the entity still points at what the write left
-	 * (`bodyDocumentId`, or no body). Absent on a merge record, which only ever
-	 * links onto an entity with no body.
-	 */
-	bodyDocumentIdBefore?: string | null;
-	/**
-	 * Keys the write REMOVED (an update's `deleteProperties`). Their prior value
-	 * is in `before`; revert restores one only while it is still absent.
-	 */
-	absentAfter?: string[];
-	/**
-	 * Entity COLUMNS an update changed (title; `preview` is the description;
-	 * a pod-wide record's home space).
-	 * Revert restores one only while it still holds the written value.
-	 */
-	fields?: {
-		after: Partial<Record<EntityDiffField, string | null>>;
-		before: Partial<Record<EntityDiffField, string | null>>;
-	};
-}
-/** The entity columns an update can change and revert can restore. */
-export type EntityDiffField = "homeWorkspaceId" | "preview" | "title";
 /** IS persona-agent · BYOA external agent (Claude Code, CLI) · hybrid. */
 export type ExecutorRef = "external-agent" | "generate" | "hybrid" | "is-agent";
 /**
@@ -21857,6 +21721,91 @@ export interface CapabilityParamObtain {
 	/** What to do there, in order. 1 to 7 steps. */
 	steps: string[];
 }
+export type DecisionFilingOutcome = {
+	decisionId: string;
+	slotStamped: boolean;
+	status: "filed";
+} | {
+	decisionId: string;
+	status: "updated";
+}
+/**
+ * No longer produced (S10: a relayed answer files as the person). Kept on
+ * the wire type the apps typecheck against until they stop reading it.
+ */
+ | {
+	decisionId?: string;
+	proposalId: string;
+	status: "proposed";
+} | {
+	reason: string;
+	status: "failed";
+};
+export type AnswerExpectedOutputResult = {
+	status: "not_found";
+} | {
+	status: "unknown_label";
+} | {
+	status: "already_done";
+}
+/** `said`: why it is closed, and where the same question stands now. */
+ | {
+	said?: string;
+	status: "retired";
+} | {
+	status: "empty_answer";
+}
+/** The slot's ask is no longer the one the answer was given against. */
+ | {
+	status: "ask_changed";
+}
+/** `askVersion`: the question was revised after the person saw it. */
+ | {
+	status: "ask_revised";
+}
+/** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
+ | {
+	status: "not_open";
+}
+/** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
+ | {
+	status: "no_pending_relay";
+} | {
+	answer: SlotAnswer;
+	/** The slot as it stood BEFORE the answer — who it was delegated to, etc. */
+	before: ExpectedOutput;
+	/**
+	 * The `decision` entity an answered confirm/choose filed or updated
+	 * (`services/decisions/`). `failed` is a LOUD outcome — the answer is
+	 * recorded, the decision is not. Absent for asks that file no decision.
+	 */
+	decision?: DecisionFilingOutcome;
+	/** The DECLARED label (the slot's own casing). */
+	expectedLabel: string;
+	/** `true` ⇒ the slot was the person's and is now back with the agent. */
+	handedBack: boolean;
+	kind: string;
+	/**
+	 * A NO to an orchestrator's `plan-approval` (decision D-O2): the
+	 * orchestrator was closed (`cancelled`, "Plan declined") through the
+	 * one close door, or why not. The held sessions resume either way (the
+	 * answer ends their wait). Absent for every other answer.
+	 */
+	planDeclined?: {
+		closed: true;
+	} | {
+		closed: false;
+		error: string;
+	};
+	session: {
+		agentIds: string[];
+		channelId: string | null;
+		id: string;
+		projectId: string | null;
+		workspaceId: string | null;
+	};
+	status: "answered";
+};
 declare const FACT_CLASSES: readonly [
 	"fact",
 	"projection-signal"
@@ -26658,6 +26607,148 @@ export type CoreTable = (typeof CORE_TABLES)[number];
  * V2.1: Added .approved phase for 3-phase flow
  */
 export type GeneratedEventType = `${CoreTable}.create.requested` | `${CoreTable}.create.approved` | `${CoreTable}.create.validated` | `${CoreTable}.update.requested` | `${CoreTable}.update.approved` | `${CoreTable}.update.validated` | `${CoreTable}.delete.requested` | `${CoreTable}.delete.approved` | `${CoreTable}.delete.validated`;
+/** What filing one more question costs, said back on every result (§11.4 Friction). */
+export interface AskCost {
+	/** Open questions in the session, this one included. */
+	openInSession: number;
+	/** The soft cap of open questions per session. */
+	openPerSessionCap: number;
+	/** Questions this agent filed today, this one included. */
+	askedTodayByAgent: number;
+	/** The soft cap of questions per agent per day. */
+	perAgentPerDayCap: number;
+}
+/**
+ * What a room reply did to the slot its question named. `kept_owed` ⇒ the
+ * reply answered the QUESTION only — the slot's typed ask does not take free
+ * words, or the reply was a follow-up in an "ask about it" thread.
+ */
+export type OwnerRoomReplySlotStatus = AnswerExpectedOutputResult["status"] | "kept_owed";
+export type OwnerRoomReplyResult = {
+	status: "failed" | "no_session" | "not_owner";
+} | {
+	/** An agent could be woken, but was woken moments ago: it is not woken again yet. */
+	held?: true;
+	status: "no_open_question";
+	/** A free message that woke the session's agent (`wakeOnFreeMessage`); absent otherwise. */
+	woke?: true;
+} | {
+	questionId: string;
+	/** The slot outcome when the question named one; absent otherwise. */
+	slot?: OwnerRoomReplySlotStatus;
+	status: "answered";
+	woke: boolean;
+}
+/** The question was revised while they replied: nothing was recorded. */
+ | {
+	questionId?: string;
+	status: "ask_revised";
+};
+export type AnswerSessionSlotResult = Exclude<AnswerExpectedOutputResult, {
+	status: "answered";
+}>
+/** The answer does not fit the slot's ask (or the ask resolves by attest). */
+ | {
+	code: AskAnswerRefusalCode;
+	message: string;
+	status: "ask_invalid";
+}
+/** `confirmRelayed` on a slot with no relay waiting for the person's tap. */
+ | {
+	status: "no_pending_relay";
+} | {
+	answer: Extract<AnswerExpectedOutputResult, {
+		status: "answered";
+	}>["answer"];
+	/** The `decision` entity this answer filed or updated. */
+	decision?: Extract<AnswerExpectedOutputResult, {
+		status: "answered";
+	}>["decision"];
+	expectedLabel: string;
+	/**
+	 * A CRITERION slot's answer is a grade: present when the pass/fail went
+	 * through the grade door (`gradeCriterionAsOwner`), which discharged
+	 * the slot. Also present, always `pass`, when the answer handed over a
+	 * person's task that meets a criterion (`criterionMetBy`). `recorded`
+	 * false ⇒ the answer stands but the grade did not land (the criterion
+	 * was removed in between) — said, never hidden.
+	 */
+	graded?: {
+		recorded: boolean;
+		resumed: boolean;
+		verdict: "fail" | "pass";
+	};
+	handedBack: boolean;
+	kind: string;
+	/** The room message now carrying the answer; `null` when no room. */
+	messageId: string | null;
+	/** The agent question this answered, when one was open for the slot. */
+	questionId: string | null;
+	/**
+	 * A handed-over SECRET only: whether the agent that asked may now read
+	 * it (`@synap-core/types/ask` `ProvideSecretGrant`) — the receipt.
+	 */
+	secretGrant?: ProvideSecretGrant;
+	status: "answered";
+	triggered: boolean;
+	/** The agent type woken (an IS turn, or a dispatched agent's `send`), or `null` when none the pod can reach. */
+	wokeAgentType: string | null;
+};
+/**
+ * What a merge wrote onto a PRE-EXISTING entity, with the values it replaced.
+ *
+ * A strong-identity dedup does not create a row — it enriches one that was
+ * already there. Revert must never delete that entity (it is somebody's), but
+ * it must be able to put back what the run overwrote. So the merge records,
+ * per key, the prior value and the value it wrote; revert restores a key only
+ * while it still holds the written value (a key edited since is left alone).
+ *
+ * JSON cannot hold `undefined`, so "the key did not exist before" is a list
+ * (`absentBefore`), never a missing entry in `before`.
+ */
+export interface EntityPropertyDiff {
+	entityId: string;
+	/**
+	 * The keys are a ROLE's (this `entity_facets` row, worn by `entityId`), not
+	 * the record's own. Such a diff carries properties only.
+	 */
+	facetId?: string;
+	/** Prior value of every changed key that EXISTED before the merge. */
+	before: Record<string, unknown>;
+	/** Value the merge wrote, for every changed key. */
+	after: Record<string, unknown>;
+	/** Changed keys that did not exist before the merge. */
+	absentBefore: string[];
+	/**
+	 * Body document the write linked onto the entity. Revert takes it off only
+	 * while the entity still points at it.
+	 */
+	bodyDocumentId?: string;
+	/**
+	 * The body the write REPLACED or unlinked (decision B9g), `null` when the
+	 * entity had none. Present only when an update changed the body link; revert
+	 * puts it back while the entity still points at what the write left
+	 * (`bodyDocumentId`, or no body). Absent on a merge record, which only ever
+	 * links onto an entity with no body.
+	 */
+	bodyDocumentIdBefore?: string | null;
+	/**
+	 * Keys the write REMOVED (an update's `deleteProperties`). Their prior value
+	 * is in `before`; revert restores one only while it is still absent.
+	 */
+	absentAfter?: string[];
+	/**
+	 * Entity COLUMNS an update changed (title; `preview` is the description;
+	 * a pod-wide record's home space).
+	 * Revert restores one only while it still holds the written value.
+	 */
+	fields?: {
+		after: Partial<Record<EntityDiffField, string | null>>;
+		before: Partial<Record<EntityDiffField, string | null>>;
+	};
+}
+/** The entity columns an update can change and revert can restore. */
+export type EntityDiffField = "homeWorkspaceId" | "preview" | "title";
 export type RevertTarget = {
 	id: string;
 	kind: "entity";
@@ -26927,6 +27018,20 @@ export interface Context {
 	 * the first of: the AI service is told, and reads no history back.
 	 */
 	newThread?: boolean;
+	/**
+	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+	 * send-a-line service (`services/send-line`) on the person context it passes
+	 * to `chat.sendMessage`: the words are stored and delivered, and NO model
+	 * turn is started or waited on. `answering` is the open question they may
+	 * answer (an id), or null for "beside it". The send path writes `outcome`
+	 * (what the owner-reply step did) so the service can say how it was delivered.
+	 */
+	sendLine?: {
+		answering: string | null;
+		outcome?: {
+			ownerReply: OwnerRoomReplyResult | null;
+		};
+	};
 	/**
 	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
 	 * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
@@ -28948,17 +29053,6 @@ export interface TimeWindowResult {
 	truncated: boolean;
 	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
 	temporalFields: number;
-}
-/** What filing one more question costs, said back on every result (§11.4 Friction). */
-export interface AskCost {
-	/** Open questions in the session, this one included. */
-	openInSession: number;
-	/** The soft cap of open questions per session. */
-	openPerSessionCap: number;
-	/** Questions this agent filed today, this one included. */
-	askedTodayByAgent: number;
-	/** The soft cap of questions per agent per day. */
-	perAgentPerDayCap: number;
 }
 /**
  * Acknowledgment integrity for the write doors: the shared pieces.
@@ -32010,13 +32104,6 @@ export interface RefusedLatelyRow {
 	 * merges in), so a row allows only when it shows all of it.
 	 */
 	readonly requestPermissions: readonly string[] | null;
-}
-/** What a change of hidden fields queued: the kinds, and the records. */
-export interface HiddenFieldsReindex {
-	kinds: string[];
-	records: number;
-	/** False when the queue could not be reached: the role is saved, the index is not. */
-	queued: boolean;
 }
 export interface RoleReapplyResult {
 	/** Agents written now. */
@@ -39893,141 +39980,6 @@ export interface FormSummary {
 	createdAt: Date;
 	updatedAt: Date;
 }
-export type DecisionFilingOutcome = {
-	decisionId: string;
-	slotStamped: boolean;
-	status: "filed";
-} | {
-	decisionId: string;
-	status: "updated";
-}
-/**
- * No longer produced (S10: a relayed answer files as the person). Kept on
- * the wire type the apps typecheck against until they stop reading it.
- */
- | {
-	decisionId?: string;
-	proposalId: string;
-	status: "proposed";
-} | {
-	reason: string;
-	status: "failed";
-};
-export type AnswerExpectedOutputResult = {
-	status: "not_found";
-} | {
-	status: "unknown_label";
-} | {
-	status: "already_done";
-}
-/** `said`: why it is closed, and where the same question stands now. */
- | {
-	said?: string;
-	status: "retired";
-} | {
-	status: "empty_answer";
-}
-/** The slot's ask is no longer the one the answer was given against. */
- | {
-	status: "ask_changed";
-}
-/** `askVersion`: the question was revised after the person saw it. */
- | {
-	status: "ask_revised";
-}
-/** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
- | {
-	status: "not_open";
-}
-/** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
- | {
-	status: "no_pending_relay";
-} | {
-	answer: SlotAnswer;
-	/** The slot as it stood BEFORE the answer — who it was delegated to, etc. */
-	before: ExpectedOutput;
-	/**
-	 * The `decision` entity an answered confirm/choose filed or updated
-	 * (`services/decisions/`). `failed` is a LOUD outcome — the answer is
-	 * recorded, the decision is not. Absent for asks that file no decision.
-	 */
-	decision?: DecisionFilingOutcome;
-	/** The DECLARED label (the slot's own casing). */
-	expectedLabel: string;
-	/** `true` ⇒ the slot was the person's and is now back with the agent. */
-	handedBack: boolean;
-	kind: string;
-	/**
-	 * A NO to an orchestrator's `plan-approval` (decision D-O2): the
-	 * orchestrator was closed (`cancelled`, "Plan declined") through the
-	 * one close door, or why not. The held sessions resume either way (the
-	 * answer ends their wait). Absent for every other answer.
-	 */
-	planDeclined?: {
-		closed: true;
-	} | {
-		closed: false;
-		error: string;
-	};
-	session: {
-		agentIds: string[];
-		channelId: string | null;
-		id: string;
-		projectId: string | null;
-		workspaceId: string | null;
-	};
-	status: "answered";
-};
-export type AnswerSessionSlotResult = Exclude<AnswerExpectedOutputResult, {
-	status: "answered";
-}>
-/** The answer does not fit the slot's ask (or the ask resolves by attest). */
- | {
-	code: AskAnswerRefusalCode;
-	message: string;
-	status: "ask_invalid";
-}
-/** `confirmRelayed` on a slot with no relay waiting for the person's tap. */
- | {
-	status: "no_pending_relay";
-} | {
-	answer: Extract<AnswerExpectedOutputResult, {
-		status: "answered";
-	}>["answer"];
-	/** The `decision` entity this answer filed or updated. */
-	decision?: Extract<AnswerExpectedOutputResult, {
-		status: "answered";
-	}>["decision"];
-	expectedLabel: string;
-	/**
-	 * A CRITERION slot's answer is a grade: present when the pass/fail went
-	 * through the grade door (`gradeCriterionAsOwner`), which discharged
-	 * the slot. Also present, always `pass`, when the answer handed over a
-	 * person's task that meets a criterion (`criterionMetBy`). `recorded`
-	 * false ⇒ the answer stands but the grade did not land (the criterion
-	 * was removed in between) — said, never hidden.
-	 */
-	graded?: {
-		recorded: boolean;
-		resumed: boolean;
-		verdict: "fail" | "pass";
-	};
-	handedBack: boolean;
-	kind: string;
-	/** The room message now carrying the answer; `null` when no room. */
-	messageId: string | null;
-	/** The agent question this answered, when one was open for the slot. */
-	questionId: string | null;
-	/**
-	 * A handed-over SECRET only: whether the agent that asked may now read
-	 * it (`@synap-core/types/ask` `ProvideSecretGrant`) — the receipt.
-	 */
-	secretGrant?: ProvideSecretGrant;
-	status: "answered";
-	triggered: boolean;
-	/** The agent type woken (an IS turn, or a dispatched agent's `send`), or `null` when none the pod can reach. */
-	wokeAgentType: string | null;
-};
 export interface ObjectRef {
 	type: ObjectRoomType;
 	id: string;
@@ -46335,6 +46287,49 @@ export type ChangeTrackParticipantsResult = {
 	status: "updated";
 	trackId: string;
 } | ProposedOutcome;
+/** Who can read the words, as a value (never a sentence). */
+export type SendLineAudience = {
+	kind: "object_readers";
+	objectKind: "document" | "entity" | "track";
+} | {
+	kind: "session_room";
+	sessionId: string;
+};
+/** Who is in charge there. A session the caller may not read is only "somebody". */
+export type SendLineHolder = {
+	kind: "session";
+	lastSeenAt: string | null;
+	/** A runner of it is live now (THE runner rule, `RUNNER_LIVE_WINDOW_SECONDS`). */
+	seenRecently: boolean;
+	sessionId: string;
+	title: string;
+} | {
+	kind: "somebody";
+};
+export interface SendLineQuestion {
+	id: string;
+	text: string;
+	/**
+	 * `approval_card` and `commitment` are answered on their card, never here;
+	 * `question` may be answered by a line (`answering: id`) or sent beside.
+	 */
+	kind: "approval_card" | "commitment" | "question";
+	askedAt: string;
+}
+export interface SendLinePreview {
+	name: string | null;
+	/** The room, or null when nobody has spoken there yet. */
+	conversationId: string | null;
+	holder: SendLineHolder | null;
+	audience: SendLineAudience;
+	question: SendLineQuestion | null;
+}
+export type SendLineDelivery = "answered" | "delivered" | "nobody_to_wake" | "unknown" | "woken";
+export interface SendLineSent {
+	conversationId: string;
+	messageId: string;
+	delivery: SendLineDelivery;
+}
 export interface ProposeSetupResult {
 	proposalId: string;
 	/** True when a pending setup already existed and was handed back. */
@@ -52860,7 +52855,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
-						everyMinutes: 15 | 60 | 1440 | 360;
+						everyMinutes: 60 | 15 | 1440 | 360;
 					};
 					drill: {
 						everyDays: 7 | 30 | 14;
@@ -53857,7 +53852,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "declarative";
 						props?: Record<string, unknown> | undefined;
 						schema: ({
-							level?: 2 | 1 | 3 | undefined;
+							level?: 1 | 2 | 3 | undefined;
 							text: string;
 							type: "heading";
 						} | {
@@ -66341,9 +66336,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		create: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				acts?: Record<string, "asks_first" | "goes_ahead" | "never"> | undefined;
 				description?: string | undefined;
-				forPeople?: boolean | undefined;
 				grant: {
 					entityIds?: string[] | undefined;
 					expiresInDays?: number | null | undefined;
@@ -66356,17 +66349,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				acts: TeamRoleActs;
-				base: "admin" | "editor" | "owner" | "viewer" | null;
-				cameFrom: "person" | "system" | "template" | null;
-				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
 					name: string | null;
 				} | null;
 				description: string;
-				forPeople: boolean;
 				grant: {
 					entityIds?: string[] | undefined;
 					expiresInDays: null;
@@ -66389,29 +66377,8 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				name: string;
 				scope: "person" | "pod";
 				stored: true;
-				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
-			};
-		}>;
-		give: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				at: {
-					kind: "pod";
-				} | {
-					kind: "space";
-					workspaceId: string;
-				} | {
-					kind: "project";
-					projectId: string;
-				};
-				roleId: string;
-				userId: string;
-			};
-			meta: object;
-			output: {
-				given: true;
-				seatRole: string;
 			};
 		}>;
 		holders: import("@trpc/server").TRPCQueryProcedure<{
@@ -66425,17 +66392,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: {
-				acts: TeamRoleActs;
-				base: "admin" | "editor" | "owner" | "viewer" | null;
-				cameFrom: "person" | "system" | "template" | null;
-				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
 					name: string | null;
 				} | null;
 				description: string;
-				forPeople: boolean;
 				grant: {
 					entityIds?: string[] | undefined;
 					expiresInDays: null;
@@ -66458,17 +66420,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				name: string;
 				scope: "person" | "pod";
 				stored: true;
-				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
 			}[];
-		}>;
-		projectSeats: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				userId: string;
-			};
-			meta: object;
-			output: ProjectSeat[];
 		}>;
 		reapply: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -66513,122 +66467,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: RoleReapplyResult;
 		}>;
-		seatTeamRole: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				at: {
-					kind: "pod";
-				} | {
-					kind: "project";
-					projectId: string;
-				};
-				userId: string;
-			};
-			meta: object;
-			output: SeatTeamRole | null;
-		}>;
-		setActs: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				acts: Record<string, "asks_first" | "goes_ahead" | "never">;
-				id: string;
-			};
-			meta: object;
-			output: {
-				acts: TeamRoleActs;
-				base: "admin" | "editor" | "owner" | "viewer" | null;
-				cameFrom: "person" | "system" | "template" | null;
-				cannotSee?: string[] | undefined;
-				createdAt: Date;
-				createdBy: {
-					id: string;
-					name: string | null;
-				} | null;
-				description: string;
-				forPeople: boolean;
-				grant: {
-					entityIds?: string[] | undefined;
-					expiresInDays: null;
-					permissions: string[];
-					projectIds?: string[] | undefined;
-					workspaceIds?: string[] | undefined;
-				} | {
-					entityIds?: string[] | undefined;
-					expiresInDays: number;
-					permissions: string[];
-					projectIds?: string[] | undefined;
-					workspaceIds?: string[] | undefined;
-				} | {
-					entityIds?: string[] | undefined;
-					permissions: string[];
-					projectIds?: string[] | undefined;
-					workspaceIds?: string[] | undefined;
-				};
-				id: string;
-				name: string;
-				scope: "person" | "pod";
-				stored: true;
-				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
-				updatedAt: Date;
-				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
-			};
-		}>;
-		setHiddenFields: import("@trpc/server").TRPCMutationProcedure<{
-			input: {
-				cannotSee: string[];
-				id: string;
-			};
-			meta: object;
-			output: {
-				acts: TeamRoleActs;
-				base: "admin" | "editor" | "owner" | "viewer" | null;
-				cameFrom: "person" | "system" | "template" | null;
-				cannotSee?: string[] | undefined;
-				createdAt: Date;
-				createdBy: {
-					id: string;
-					name: string | null;
-				} | null;
-				description: string;
-				forPeople: boolean;
-				grant: {
-					entityIds?: string[] | undefined;
-					expiresInDays: null;
-					permissions: string[];
-					projectIds?: string[] | undefined;
-					workspaceIds?: string[] | undefined;
-				} | {
-					entityIds?: string[] | undefined;
-					expiresInDays: number;
-					permissions: string[];
-					projectIds?: string[] | undefined;
-					workspaceIds?: string[] | undefined;
-				} | {
-					entityIds?: string[] | undefined;
-					permissions: string[];
-					projectIds?: string[] | undefined;
-					workspaceIds?: string[] | undefined;
-				};
-				id: string;
-				name: string;
-				reindex: HiddenFieldsReindex;
-				scope: "person" | "pod";
-				stored: true;
-				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
-				updatedAt: Date;
-				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
-			};
-		}>;
-		teamRoleHolders: import("@trpc/server").TRPCQueryProcedure<{
-			input: {
-				roleId?: string | undefined;
-			} | undefined;
-			meta: object;
-			output: TeamRoleHolder[];
-		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				acts?: Record<string, "asks_first" | "goes_ahead" | "never"> | undefined;
 				description?: string | undefined;
-				forPeople?: boolean | undefined;
 				grant: {
 					entityIds?: string[] | undefined;
 					expiresInDays?: number | null | undefined;
@@ -66642,17 +66483,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: {
-				acts: TeamRoleActs;
-				base: "admin" | "editor" | "owner" | "viewer" | null;
-				cameFrom: "person" | "system" | "template" | null;
-				cannotSee?: string[] | undefined;
 				createdAt: Date;
 				createdBy: {
 					id: string;
 					name: string | null;
 				} | null;
 				description: string;
-				forPeople: boolean;
 				grant: {
 					entityIds?: string[] | undefined;
 					expiresInDays: null;
@@ -66680,7 +66516,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				name: string;
 				scope: "person" | "pod";
 				stored: true;
-				systemKey: "admin" | "editor" | "member" | "owner" | "viewer" | null;
 				updatedAt: Date;
 				uses?: ("chat" | "hub" | "mcp" | "n8n" | "n8n-analyze" | "realtime" | "skills")[] | undefined;
 			};
@@ -78084,7 +77919,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "declarative";
 					props?: Record<string, unknown> | undefined;
 					schema: ({
-						level?: 2 | 1 | 3 | undefined;
+						level?: 1 | 2 | 3 | undefined;
 						text: string;
 						type: "heading";
 					} | {
@@ -78185,7 +78020,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "declarative";
 					props?: Record<string, unknown> | undefined;
 					schema: ({
-						level?: 2 | 1 | 3 | undefined;
+						level?: 1 | 2 | 3 | undefined;
 						text: string;
 						type: "heading";
 					} | {
@@ -78250,7 +78085,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "declarative";
 					props?: Record<string, unknown> | undefined;
 					schema: ({
-						level?: 2 | 1 | 3 | undefined;
+						level?: 1 | 2 | 3 | undefined;
 						text: string;
 						type: "heading";
 					} | {
@@ -78315,7 +78150,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "declarative";
 					props?: Record<string, unknown> | undefined;
 					schema: ({
-						level?: 2 | 1 | 3 | undefined;
+						level?: 1 | 2 | 3 | undefined;
 						text: string;
 						type: "heading";
 					} | {
@@ -78586,9 +78421,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				mayEdit?: boolean;
 				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
-				pillars?: {
+				pillars?: Pillar[] | {
 					readonly status: "unavailable";
-				} | Pillar[] | undefined;
+				} | undefined;
 				project: {
 					colorSlot: number | null;
 					createdAt: Date;
@@ -78608,9 +78443,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				};
-				rootHealth?: {
+				rootHealth?: ProjectRootHealth | {
 					readonly status: "unavailable";
-				} | ProjectRootHealth | undefined;
+				} | undefined;
 				subject: ProjectSubject | null;
 				usedWorkspaceIds: string[];
 				usedWorkspaces: UsedWorkspaceRef[];
@@ -81409,6 +81244,69 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SecretUsage[];
+		}>;
+	}>>;
+	sendLine: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		preview: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				target: {
+					id: string;
+					kind: "document" | "entity" | "session" | "track";
+				};
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
+			};
+			meta: object;
+			output: SendLinePreview;
+		}>;
+		send: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				answering: string | null;
+				clientRequestId: string;
+				target: {
+					id: string;
+					kind: "document" | "entity" | "session" | "track";
+				};
+				text: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
+			};
+			meta: object;
+			output: SendLineSent;
 		}>;
 	}>>;
 	setup: import("@trpc/server").TRPCBuiltRouter<{
@@ -88779,7 +88677,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					} | undefined;
 					rules?: unknown[] | undefined;
 					skills?: unknown[] | undefined;
-					teamRoles?: unknown[] | undefined;
 				};
 				linkedAgentId?: string | undefined;
 				packageSlug?: string | undefined;
@@ -88797,14 +88694,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		createInvite: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				email: string;
-				role?: "admin" | "editor" | "viewer" | undefined;
-				teamRoleId?: string | undefined;
+				role: "admin" | "editor" | "viewer";
 				type: "workspace";
 				workspaceId: string;
 			} | {
 				email: string;
 				role?: "admin" | "editor" | "viewer" | undefined;
-				teamRoleId?: string | undefined;
 				type: "pod";
 			};
 			meta: object;
@@ -88958,7 +88853,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resourceId: string | null;
 				resourceType: "document" | "entity" | "view" | null;
 				role: string;
-				teamRoleId: string | null;
 				type: InviteType;
 				workspaceId: string | null;
 			}[];
@@ -88973,7 +88867,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				invitedBy: string | null;
 				joinedAt: Date;
 				role: string;
-				teamRoleId: string | null;
 				user: {
 					agentType: string | null;
 					avatarUrl: string | null;
@@ -88999,7 +88892,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				resourceId: string | null;
 				resourceType: "document" | "entity" | "view" | null;
 				role: string;
-				teamRoleId: string | null;
 				token: string;
 				type: InviteType;
 				workspace: {
@@ -89252,7 +89144,6 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					}[] | undefined;
 					rules?: unknown[] | undefined;
 					skills?: unknown[] | undefined;
-					teamRoles?: unknown[] | undefined;
 					views?: {
 						colorBy?: string | undefined;
 						config?: Record<string, unknown> | undefined;

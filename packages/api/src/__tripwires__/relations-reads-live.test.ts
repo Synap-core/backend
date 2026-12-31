@@ -44,27 +44,17 @@ import {
  * Ledger:
  * - 22 Dec 2026 (W1): set at 114 reads in 66 files, all unfiltered. The helper
  *   exists, nothing calls it.
+ * - 28 Dec 2026 (W2a): routers, access and utils converted (36 reads in 14
+ *   files, now asking `liveRelationWhere()`). With the services of W2b, 33
+ *   reads in 18 files remain.
  */
 const REPO_ROOT = join(import.meta.dirname, "..", "..", "..", "..");
 
 /** Unfiltered reads of `relations`, per file (relative to the repo root). */
 const UNFILTERED_READ_ALLOWANCE: Record<string, number> = {
-  "packages/api/src/access/proposal-target-place.ts": 1,
-  "packages/api/src/routers/graph.ts": 7,
-  "packages/api/src/routers/hub-protocol/rest/projects.ts": 2,
-  "packages/api/src/routers/projects.ts": 1,
-  "packages/api/src/routers/proposals/display.ts": 2,
-  "packages/api/src/routers/proposals/executors/entity.ts": 2,
-  "packages/api/src/routers/proposals/executors/project.ts": 1,
-  "packages/api/src/routers/relations.ts": 11,
-  "packages/api/src/routers/views.ts": 1,
   "packages/api/src/services/pod-hygiene/actions/add-link.ts": 1,
   "packages/api/src/services/proposals/revert-creations.ts": 1,
   "packages/api/src/services/reversibility/safe-revert.ts": 1,
-  "packages/api/src/utils/entity-link-idempotency.ts": 2,
-  "packages/api/src/utils/members-of-scope.ts": 1,
-  "packages/api/src/utils/project-scope.ts": 3,
-  "packages/api/src/utils/stored-file-access.ts": 1,
   "packages/database/src/conversions/engine.ts": 5,
   "packages/database/src/repositories/relation-repository.ts": 8,
   "packages/database/src/services/entity-merge-service.ts": 2,

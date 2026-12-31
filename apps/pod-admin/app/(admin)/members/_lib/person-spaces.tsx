@@ -35,6 +35,9 @@ import type { PodMember } from "./helpers";
 
 const CATALOGS = { en, fr };
 
+/** Spaces listed before "Show all N". */
+const SPACES_CAP = 8;
+
 export function PersonSpaces({
   userId,
   name,
@@ -53,6 +56,7 @@ export function PersonSpaces({
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
   const [adding, setAdding] = useState(false);
+  const [all, setAll] = useState(false);
   const [leaving, setLeaving] = useState<
     PodMember["workspaces"][number] | null
   >(null);
@@ -62,10 +66,13 @@ export function PersonSpaces({
     void utils.access.list.invalidate();
     void utils.access.forHolder.invalidate();
   };
-  const failed = (err: Parameters<typeof redirectToLoginIfUnauthorized>[0]) => {
+  const failed = (
+    title: string,
+    err: Parameters<typeof redirectToLoginIfUnauthorized>[0]
+  ) => {
     if (redirectToLoginIfUnauthorized(err)) return;
     addToast({
-      title: t("owner.failed"),
+      title,
       description: personError(err),
       color: "danger",
     });
@@ -83,7 +90,7 @@ export function PersonSpaces({
       setLeaving(null);
     },
     onError: (err) => {
-      failed(err);
+      failed(t("seat.failed"), err);
       setLeaving(null);
     },
   });
@@ -111,7 +118,7 @@ export function PersonSpaces({
         <ResourceRowEmpty message={t("person.spaces.none")} />
       ) : (
         <div className="-mx-2 divide-y divide-foreground/[0.05]">
-          {spaces.map((space) => {
+          {(all ? spaces : spaces.slice(0, SPACES_CAP)).map((space) => {
             const href = consolePath({ page: "space", id: space.id });
             const editable = viewerIsPodAdmin && space.role !== "owner";
             return (
@@ -169,6 +176,17 @@ export function PersonSpaces({
           })}
         </div>
       )}
+      {spaces.length > SPACES_CAP ? (
+        <Button
+          size="sm"
+          radius="md"
+          variant="light"
+          className="self-start"
+          onPress={() => setAll((v) => !v)}
+        >
+          {all ? t("list.showFewer") : t("list.showAll", { n: spaces.length })}
+        </Button>
+      ) : null}
 
       {adding && email ? (
         <AddPeopleModal

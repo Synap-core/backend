@@ -35,6 +35,7 @@ import {
   entityFacets,
   entityPropertyIndex,
   propertyDefs,
+  liveRelationWhere,
   relations,
 } from "@synap/database/schema";
 import { accessScopeWhere, projectLensWhere } from "../utils/project-scope.js";
@@ -336,7 +337,8 @@ export async function readSystemMapOverview(
         where: and(
           inArray(relations.sourceEntityId, entityIds),
           inArray(relations.targetEntityId, entityIds),
-          inSpaces ? inArray(relations.workspaceId, [...inSpaces]) : undefined
+          inSpaces ? inArray(relations.workspaceId, [...inSpaces]) : undefined,
+          liveRelationWhere()
         ),
         columns: {
           sourceEntityId: true,
@@ -584,7 +586,7 @@ export const graphRouter = router({
         entityIds.length === 0
           ? Promise.resolve([] as SystemMapSemanticRelation[])
           : relationAccess.findMany<typeof relations.$inferSelect>(relations, {
-              where: semanticWhere,
+              where: and(semanticWhere, liveRelationWhere()),
               columns: {
                 sourceEntityId: true,
                 targetEntityId: true,
@@ -617,7 +619,13 @@ export const graphRouter = router({
           : db
               .select({ count: drizzleSql<number>`count(*)::int` })
               .from(relations)
-              .where(and(semanticWhere, relationAccess.predicate(relations))),
+              .where(
+                and(
+                  semanticWhere,
+                  relationAccess.predicate(relations),
+                  liveRelationWhere()
+                )
+              ),
         entityIds.length === 0
           ? Promise.resolve([{ count: 0 }])
           : db
@@ -761,7 +769,7 @@ export const graphRouter = router({
 
       const [fetchedRelations, dependencyRelations] = await Promise.all([
         db.query.relations.findMany({
-          where: relationWhere,
+          where: and(relationWhere, liveRelationWhere()),
           orderBy: [desc(relations.createdAt)],
         }),
         // Dependencies are links now; the graph still draws them.
@@ -875,7 +883,8 @@ export const graphRouter = router({
           and(
             inArray(relations.sourceEntityId, ids),
             inArray(relations.targetEntityId, ids)
-          )
+          ),
+          liveRelationWhere()
         ),
       });
 
@@ -927,7 +936,8 @@ export const graphRouter = router({
               or(
                 eq(relations.sourceEntityId, input.entityId),
                 eq(relations.targetEntityId, input.entityId)
-              )
+              ),
+              liveRelationWhere()
             )
           );
 
@@ -970,7 +980,7 @@ export const graphRouter = router({
       });
 
       const allRelations = await db.query.relations.findMany({
-        where: eq(relations.userId, ctx.userId),
+        where: and(eq(relations.userId, ctx.userId), liveRelationWhere()),
       });
 
       const typeDistribution: Record<string, number> = {};
