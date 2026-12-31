@@ -1225,16 +1225,21 @@ export async function executeCapability(input: {
           // same connection the original call intended (see runResolvedSkill).
           connectionSelector: input.connectionSelector ?? null,
           // The key each of its tools is reviewed with: the approved run uses
-          // that one or is refused (`reviewed-keys.ts`).
-          reviewedKeys: await reviewedKeysFor(
-            await requiredToolIdsOf(skillRow.id),
-            {
-              userId,
-              agentUserId: input.agentUserId ?? null,
-              connectionSelector: input.connectionSelector ?? null,
-              verb: skillRow.name,
-            }
-          ),
+          // that one or is refused (`reviewed-keys.ts`). A builtin verb calls
+          // its services itself, so it has none.
+          ...(skillRow.kind === "builtin"
+            ? {}
+            : {
+                reviewedKeys: await reviewedKeysFor(
+                  await requiredToolIdsOf(skillRow.id),
+                  {
+                    userId,
+                    agentUserId: input.agentUserId ?? null,
+                    connectionSelector: input.connectionSelector ?? null,
+                    verb: skillRow.name,
+                  }
+                ),
+              }),
           // C1: correlate an approved run + any retry to one logical invocation.
           ...(input.idempotencyKey
             ? { idempotencyKey: input.idempotencyKey }
