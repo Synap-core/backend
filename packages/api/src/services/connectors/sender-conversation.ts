@@ -19,6 +19,7 @@ import {
   db,
   eq,
   inArray,
+  NoEntityReadFloorError,
   resolveIdentity,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
@@ -59,6 +60,8 @@ async function addressMatch(
       ? resolution.entity.id
       : null;
   } catch (err) {
+    // No floor to judge by is never answered by the address: it fails loudly.
+    if (err instanceof NoEntityReadFloorError) throw err;
     logger.warn(
       { err },
       "sender-conversation: identity resolution failed — keying by the address"

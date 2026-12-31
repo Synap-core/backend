@@ -18,7 +18,11 @@ export {
   type RowWriteRefusal,
   type WritableRow,
 } from "./utils/row-write-access.js";
-export { matchVerdicts, type MatchVerdict } from "./utils/match-verdicts.js";
+export {
+  matchVerdicts,
+  NoEntityReadFloorError,
+  type MatchVerdict,
+} from "./utils/match-verdicts.js";
 
 // Export RLS functions
 export {
