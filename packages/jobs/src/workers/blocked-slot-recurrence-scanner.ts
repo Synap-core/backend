@@ -429,7 +429,7 @@ export async function handleBlockedSlotRecurrenceScan(): Promise<void> {
     } catch (err) {
       failed += 1;
       logger.error(
-        { err, key: cluster.key },
+        { err, userId: cluster.userId, blockedReason: cluster.blockedReason },
         "blocked-slot-recurrence-scanner: failed for cluster, skipping"
       );
     }

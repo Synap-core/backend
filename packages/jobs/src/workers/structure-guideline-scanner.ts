@@ -166,8 +166,9 @@ export function reasonBucket(
   reason: string | null | undefined
 ): string | undefined {
   if (reasonCode && KNOWN_REASON_CODES.has(reasonCode)) return reasonCode;
-  const freeText = reason?.trim().toLowerCase();
-  return freeText || undefined;
+  const typed = reason?.trim().toLowerCase();
+  if (!typed) return undefined;
+  return KNOWN_REASON_CODES.has(typed) ? typed : "other";
 }
 
 interface EntityOpLike {
@@ -237,7 +238,7 @@ export function correctionsFromProposal(
       userId: row.userId!,
       workspaceId: row.workspaceId,
       ...scope,
-      bucket: KNOWN_REASON_CODES.has(bucket) ? bucket : "other",
+      bucket,
       at: row.decidedAt,
     });
   };
