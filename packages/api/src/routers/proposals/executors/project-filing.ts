@@ -1,11 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import {
-  db,
-  eq,
-  getDb,
-  proposals,
-  transitionProposal,
-} from "@synap/database";
+import { db, eq, getDb, proposals, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import {
   applyProjectFiling,
