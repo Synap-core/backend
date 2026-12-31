@@ -43,12 +43,16 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { db, getRequestPersonGrant } from "@synap/database";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+// Registers the read clause a person's role adds to a room.
+import "./grant-read.js";
 
 const { personGrantsForMessage, runWithPersonGrantOf } =
   await import("./person-grant.js");
 const { teamRoleWriteDenial } =
   await import("../utils/team-role-write-check.js");
 const { renewPersonGrants } = await import("@synap/database");
+const { listChannelAudienceUserIds } =
+  await import("@synap/database/channel-visibility");
 
 /** A seat on the default Editor row: what every new seat now holds. */
 const EDITOR = randomUUID();
@@ -226,5 +230,76 @@ describe("a failed probe", () => {
         data: { id: RECORD },
       })
     ).rejects.toThrow();
+  });
+});
+
+describe("a live message to a room held by people with a role", () => {
+  const ROOM = randomUUID();
+  const SPACE = randomUUID();
+  const READS = randomUUID();
+  const PEOPLE = Array.from({ length: 30 }, () => randomUUID());
+  const give = (personId: string, role: string) =>
+    q(`update workspace_members set team_role_id = $2 where user_id = $1`, [
+      personId,
+      role,
+    ]);
+
+  beforeAll(async () => {
+    const [editor] = (
+      await q(`select id from grant_roles where system_key = 'editor'`)
+    ).rows as Array<{ id: string }>;
+    await q(`insert into workspaces (id, name, owner_id) values ($1,'S',$2)`, [
+      SPACE,
+      randomUUID(),
+    ]);
+    await q(
+      `insert into grant_roles (id, name, base, for_people, permissions, created_at) values ($1,'All','editor',true,'{*}',now())`,
+      [READS]
+    );
+    for (const id of PEOPLE) {
+      await q(`insert into users (id, email) values ($1,$2)`, [
+        id,
+        `${id}@example.test`,
+      ]);
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+        [randomUUID(), SPACE, id, editor!.id]
+      );
+    }
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type) values ($1,$2,$3,'group')`,
+      [ROOM, PEOPLE[0], SPACE]
+    );
+  });
+
+  const audience = async () => {
+    let ids: string[] = [];
+    const statements = await counted(async () => {
+      ids = await listChannelAudienceUserIds(db, ROOM);
+    });
+    return { ids: ids.sort(), statements };
+  };
+  const all = () => [...PEOPLE].sort();
+  const without = (...out: string[]) => all().filter((id) => !out.includes(id));
+
+  it("reads thirty people, five holders, at the price of one holder, each judged by their own role", async () => {
+    // Nobody holds a role: the room, what it follows, and the probe.
+    expect(await audience()).toEqual({ ids: all(), statements: 3 });
+
+    await give(PEOPLE[1]!, CUSTOM);
+    const one = await audience();
+    expect(one.ids).toEqual(without(PEOPLE[1]!));
+
+    for (const id of PEOPLE.slice(2, 5)) await give(id, READS);
+    await give(PEOPLE[5]!, CUSTOM);
+    const five = await audience();
+    expect(five.ids).toEqual(without(PEOPLE[1]!, PEOPLE[5]!));
+    expect(five.statements).toBe(one.statements);
+
+    // Asked anew: a role taken away counts from the next message.
+    await give(PEOPLE[2]!, CUSTOM);
+    expect((await audience()).ids).toEqual(
+      without(PEOPLE[1]!, PEOPLE[2]!, PEOPLE[5]!)
+    );
   });
 });

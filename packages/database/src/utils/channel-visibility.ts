@@ -120,10 +120,13 @@ import { ownsSpaceWhere, personOwnsSpaceWhere } from "./space-owner.js";
 import {
   getRequestPersonGrant,
   runOutsideRequestContext,
-  runWithPersonGrant,
 } from "./request-write-context.js";
 import { grantReadClauseFor } from "./grant-read-hook.js";
-import { seatedWithARole, withPersonGrantOf } from "./team-roles.js";
+import {
+  personGrantsForEach,
+  seatedWithARole,
+  withPersonGrantOf,
+} from "./team-roles.js";
 
 /**
  * Shared-type channels, visible to all members of their workspace. An EXTERNAL
@@ -276,15 +279,10 @@ export async function buildUnderEachOwnRole<T>(
   people: readonly string[],
   build: (person: string) => T
 ): Promise<T[]> {
-  const roled = await seatedWithARole(database, people);
+  const enter = await personGrantsForEach(database, people);
   const built: T[] = [];
-  for (const person of people) {
-    built.push(
-      roled.has(person)
-        ? await withPersonGrantOf(database, person, async () => build(person))
-        : await runWithPersonGrant(person, null, async () => build(person))
-    );
-  }
+  for (const person of people)
+    built.push(await enter(person, async () => build(person)));
   return built;
 }
 
@@ -553,17 +551,58 @@ export async function canUserSeeChannel(
   const rows = await database
     .select({ id: channels.id })
     .from(channels)
-    .where(
-      and(
-        eq(channels.id, channelId),
-        channelVisibilityWhere(userId),
-        // The person's own team role, when theirs is the one entered: a role
-        // that does not read `channel` reads no room (0597).
-        grantReadClauseFor(channels.id, userId)
-      )
-    )
+    .where(channelReadBy(channelId, userId))
     .limit(1);
   return rows.length > 0;
+}
+
+/**
+ * The read of channel `channelId` by `userId`, as a clause on `channels`. Build
+ * it with the person's own roles entered: they are read as it is built.
+ */
+function channelReadBy(channelId: string, userId: string): SQL {
+  return and(
+    eq(channels.id, channelId),
+    channelVisibilityWhere(userId),
+    // The person's own team role, when theirs is the one entered: a role
+    // that does not read `channel` reads no room (0597).
+    grantReadClauseFor(channels.id, userId)
+  )!;
+}
+
+/**
+ * Of `people`, those who read channel `channelId`, each under their OWN team
+ * roles: what they hold is read at once (`personGrantsForEach`) and they are
+ * all judged in one statement.
+ */
+async function readersUnderOwnRoles(
+  database: SelectDb,
+  channelId: string,
+  people: readonly string[]
+): Promise<string[]> {
+  if (people.length === 0) return [];
+  const enter = await personGrantsForEach(database, people);
+  const asked: SQL[] = [];
+  for (const person of people) {
+    asked.push(
+      await enter(person, () =>
+        and(
+          eq(users.id, person),
+          exists(
+            qb
+              .select({ one: drizzleSql`1` })
+              .from(channels)
+              .where(channelReadBy(channelId, person))
+          )
+        )!
+      )
+    );
+  }
+  const rows = await database
+    .select({ id: users.id })
+    .from(users)
+    .where(or(...asked));
+  return rows.map((r) => r.id);
 }
 
 /**
@@ -594,9 +633,9 @@ export async function listChannelAudienceUserIds(
 ): Promise<string[]> {
   // Each person's own answer: outside the request, so neither the roles nor the
   // key of whoever posts count, and under their OWN team roles (0597). Who
-  // holds one is one read for them all; only those have theirs looked up, one
-  // by one, in every room: a role that limits `channel` counts in an ordinary
-  // room as in a record's.
+  // holds one is one read for them all; what those hold is one more set of
+  // reads for them all, and they are judged together, in every room: a role
+  // that limits `channel` counts in an ordinary room as in a record's.
   return runOutsideRequestContext(async () => {
     const base = await correlatedAudience(database, channelId);
     // Branches 5 and 6 need a literal id, so the audience of a channel that
@@ -617,16 +656,17 @@ export async function listChannelAudienceUserIds(
       : base;
     const roled = await seatedWithARole(database, candidates);
     const seen = new Set(base.filter((id) => !roled.has(id)));
-    for (const id of candidates) {
-      if (seen.has(id)) continue;
-      // An ordinary room: only those holding a role are asked again.
-      if (!room && !roled.has(id)) continue;
-      const asks = () => canUserSeeChannel(database, channelId, id);
-      const reads = roled.has(id)
-        ? await withPersonGrantOf(database, id, asks)
-        : await asks();
-      if (reads) seen.add(id);
+    // A room that follows its record: the others are asked one by one.
+    if (room) {
+      for (const id of candidates) {
+        if (seen.has(id) || roled.has(id)) continue;
+        if (await canUserSeeChannel(database, channelId, id)) seen.add(id);
+      }
     }
+    for (const id of await readersUnderOwnRoles(database, channelId, [
+      ...roled,
+    ]))
+      seen.add(id);
     return [...seen];
   });
 }

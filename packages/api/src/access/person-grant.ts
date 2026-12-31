@@ -34,7 +34,8 @@ import {
   getRequestViewerMask,
   hiddenFieldsAt,
   namesSubject,
-  personRoleProbes,
+  personGrantsForEach,
+  type EnterPerson,
   runWithGrant,
   withPersonGrantOf,
   type KeyGrant,
@@ -65,16 +66,14 @@ export function runWithPersonGrantOf<T>(
 }
 
 /**
- * For ONE live message with many listeners: one statement asks whether any role
- * limits any of them, and each is then entered with that answer. Asked anew for
+ * For ONE live message with many listeners: what the roles of all of them say
+ * is read at once, and each is then entered with their own. Asked anew for
  * every message (a socket outlives role changes; the answer is never kept).
  */
-export async function personGrantsForMessage(
+export function personGrantsForMessage(
   personIds: readonly string[]
-): Promise<<T>(personId: string, fn: () => T | Promise<T>) => Promise<T>> {
-  const probes = await personRoleProbes(db, personIds);
-  return (personId, fn) =>
-    withPersonGrantOf(db, personId, fn, { probe: probes.get(personId) });
+): Promise<EnterPerson> {
+  return personGrantsForEach(db, personIds);
 }
 
 /**
