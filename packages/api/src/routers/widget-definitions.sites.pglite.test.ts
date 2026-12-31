@@ -448,25 +448,35 @@ describe("new code written outside a person's browser session", () => {
       [deals, { op: "documents.get" }],
     ]) {
       await allowed([deals]);
-      // The code names the website, so without it the write is refused.
-      await expect(write(wider), JSON.stringify(wider)).rejects.toThrow(
-        /tvmaze/
-      );
+      expect((await write(wider)).lostSites).toEqual([API]);
+      expect(
+        (await stored())!.external_hosts,
+        JSON.stringify(wider)
+      ).toBeNull();
     }
   });
 
-  it("keeps the sites when the code is the same, or the change was reviewed or installed", async () => {
+  it("keeps the sites for the same code; other code keeps only a list somebody allowed, reviewed or installed alike", async () => {
+    const reviewed = { proposalId: "33333333-3333-4333-8333-333333333333" };
+    const installed = { trustLevel: "installed" as const };
     await saveWithYes(reads(API));
     await write({ rendererSource: reads(API) });
+    await write({ rendererSource: reads(API), ...installed });
     expect((await stored()).external_hosts).toEqual([API]);
-    await write({ proposalId: "33333333-3333-4333-8333-333333333333" });
-    expect((await stored()).external_hosts).toEqual([API]);
-    await write({
-      rendererSource: reads(API),
-      externalHosts: [API],
-      trustLevel: "installed",
-    });
-    expect((await stored()).external_hosts).toEqual([API]);
+
+    for (const silent of [reviewed, installed]) {
+      await saveWithYes(reads(API));
+      await write(silent);
+      expect((await stored()).external_hosts).toBeNull();
+    }
+    for (const said of [
+      { ...reviewed, sitesAllowedBy: "person" as const },
+      { ...installed, sitesAllowedBy: "package" as const },
+    ]) {
+      await saveWithYes(reads(API));
+      await write({ ...said, externalHosts: [OTHER] });
+      expect((await stored()).external_hosts).toEqual([OTHER]);
+    }
   });
 });
 

@@ -237,13 +237,15 @@ export async function installCellFromDefinition(
     viewTypes: Array.isArray(definition.viewTypes)
       ? definition.viewTypes
       : undefined,
-    // Undefined (not `[]`) when the payload says nothing about egress, so a
-    // re-install from a source-only payload cannot silently REVOKE a declared
-    // grant — the same omit-is-silence contract as `viewTypes`. An explicit
-    // `[]` in the package DOES clear it.
-    externalHosts: Array.isArray(definition.externalHosts)
-      ? definition.externalHosts
-      : undefined,
+    // The websites it declares are the list a person accepts with it. When it
+    // names none, an update with other code or more reads loses the ones a
+    // person had allowed (`sitesAsWritten`): a silent update keeps no grant.
+    ...(Array.isArray(definition.externalHosts)
+      ? {
+          externalHosts: definition.externalHosts,
+          sitesAllowedBy: "package" as const,
+        }
+      : {}),
     contentKind: resolveCellContentKind(
       definition.contentKind,
       definition.viewTypes

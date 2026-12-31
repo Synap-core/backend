@@ -7,9 +7,10 @@
  *
  *  1. It is PERSISTED on insert — otherwise the whole publish→install chain
  *     ends in a column nobody wrote and the cell installs contained.
- *  2. OMIT IS SILENCE — a re-push that says nothing about egress must leave a
- *     stored grant untouched, or a source-only republish silently revokes it.
- *     An explicit `[]` is a real revocation and must land.
+ *  2. OMIT IS SILENCE for the SAME cell: a re-push of the same code and reads
+ *     that says nothing about egress leaves a stored grant untouched (other
+ *     code or more reads take it back: `widget-definitions.sites`). An explicit
+ *     `[]` is a real revocation and must land.
  *  3. CHANGING it DEMOTES `trust_level` back to `generated`. That column is
  *     what lets a frame cell's mutations skip the propose gate
  *     (`resolveViewTrust`), so re-pointing an APPROVED cell at a new origin
@@ -94,9 +95,12 @@ const BASE = {
   rendererSource: "export default () => null;",
   typeKey: "cell:vendor:panel",
   userId: "u-1",
+  sitesAllowedBy: "package" as const,
 };
 
 beforeEach(() => {
+  vi.stubEnv("PUBLIC_URL", "https://pod.acme.example");
+  vi.stubEnv("POD_ADMIN_URL", "https://pod-admin.acme.example");
   existingRows = [];
   insertedValues = undefined;
   updatedSet = undefined;
@@ -113,6 +117,42 @@ describe("defineCell — externalHosts", () => {
       "https://api.vendor.com",
       "wss://live.vendor.com",
     ]);
+  });
+
+  it("grants nothing when nobody is named as having allowed the list", async () => {
+    await defineCell({
+      ...BASE,
+      sitesAllowedBy: undefined,
+      externalHosts: ["https://api.vendor.com"],
+    });
+    expect(insertedValues?.externalHosts).toBeNull();
+
+    // On a stored cell it can only shorten the list.
+    existingRows = [
+      { externalHosts: ["https://api.vendor.com", "https://b.vendor.com"] },
+    ];
+    updateReturns = [{ id: "w1" }];
+    await defineCell({
+      ...BASE,
+      sitesAllowedBy: undefined,
+      externalHosts: ["https://b.vendor.com", "https://evil.tld"],
+    });
+    expect(updatedSet?.externalHosts).toEqual(["https://b.vendor.com"]);
+  });
+
+  it.each([
+    ["an address with no https", ["http://api.vendor.com"]],
+    ["the pod itself", ["https://pod.acme.example"]],
+    ["a number", ["https://93.184.216.34"]],
+    [
+      "more than ten",
+      Array.from({ length: 11 }, (_, i) => `https://s${i}.vendor.com`),
+    ],
+  ])("a package's list is held to the same rules: %s", async (_w, hosts) => {
+    await expect(defineCell({ ...BASE, externalHosts: hosts })).rejects.toThrow(
+      /Nothing was saved|nothing was saved/
+    );
+    expect(insertedValues).toBeUndefined();
   });
 
   it("writes NULL — a contained frame — when nothing is declared", async () => {
