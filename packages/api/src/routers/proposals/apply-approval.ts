@@ -45,7 +45,6 @@ import {
   proposalReviewFactType,
   personalRequestOwner,
 } from "@synap/database";
-import { othersMayOpenSession } from "../../access/session-visibility.js";
 import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
 import { deliverOwedProposalMove } from "../../notifications/proposal-settle-reactor.js";
@@ -935,17 +934,14 @@ export async function completeProposalApproval(
       // (the materializer ran above), and a failure here must not unwind an
       // approval that already succeeded. Same non-fatal contract as the
       // `satisfyExpectedOutputs` swallow above.
-      // What a personal request made is named nowhere others read: its title
-      // and id stay off a session somebody else may open.
-      const unnamed =
-        personalRequestOwner(args.proposal) !== undefined &&
-        (await othersMayOpenSession(
-          args.proposal.sessionId,
-          personalRequestOwner(args.proposal) ?? args.userId
-        ));
-      const record: typeof recordSessionArtifact = async (made) =>
-        unnamed ? null : recordSessionArtifact(made);
-      await record({
+      // What a personal request made is read with that request
+      // (`recordSessionArtifact`): judged when outputs are read, not now.
+      const requestId =
+        personalRequestOwner(args.proposal) === undefined
+          ? undefined
+          : args.proposal.id;
+      await recordSessionArtifact({
+        requestId,
         sessionId: args.proposal.sessionId,
         workspaceId: args.ctx.workspaceId ?? null,
         userId: args.userId,
@@ -976,7 +972,8 @@ export async function completeProposalApproval(
         proposalPatchOf(args.proposal.data)
       );
       if (attachedFile) {
-        await record({
+        await recordSessionArtifact({
+          requestId,
           sessionId: args.proposal.sessionId,
           workspaceId: args.ctx.workspaceId ?? null,
           userId: args.userId,
