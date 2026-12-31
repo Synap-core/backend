@@ -97,8 +97,8 @@ vi.mock("../file-upload-presign.js", async (importOriginal) => ({
   }) => {
     const id = randomUUID();
     await h.client!.query(
-      `insert into documents (id, user_id, workspace_id, title, type, storage_key) values ($1,$2,$3,'notes.txt','text',$1::text)`,
-      [id, p.userId, p.uploadToken]
+      `insert into documents (id, user_id, workspace_id, title, type, storage_key) values ($1,$2,$3,'notes.txt','text',$4)`,
+      [id, p.userId, p.uploadToken, `files/${id}`]
     );
     return {
       ok: true,
@@ -106,9 +106,9 @@ vi.mock("../file-upload-presign.js", async (importOriginal) => ({
       mimeType: "text/plain",
       filename: "notes.txt",
       stored: {
-        document: { id, storageKey: id },
+        document: { id, storageKey: `files/${id}` },
         documentId: id,
-        storageKey: id,
+        storageKey: `files/${id}`,
         storageUrl: "u",
         size: 1,
       },
