@@ -30,8 +30,34 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
-  return { ...actual, db, getDb: async () => db };
+  // The event log appends over its own connection: not under test.
+  const eventRepository = new Proxy(
+    {},
+    { get: () => async () => ({ id: "event" }) }
+  );
+  return { ...actual, db, getDb: async () => db, eventRepository };
 });
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({ send: async () => null }),
+}));
+// What a post sets off (the live fan-out, the AI's turn) and the gate that files
+// a request to join: which of them a post reaches is under test, not their work.
+vi.mock("../utils/chat-realtime-broadcast.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitChatEvent: () => undefined,
+}));
+vi.mock("../utils/trigger-auto-respond.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  triggerAutoRespond: async () => true,
+}));
+vi.mock("../utils/permission-check.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  checkPermissionOrPropose: async () => ({
+    granted: false,
+    proposalId: "request",
+  }),
+}));
 
 import { and, eq } from "drizzle-orm";
 import { db } from "@synap/database";
@@ -47,6 +73,8 @@ import { channelsRouter } from "../routers/channels.js";
 import { assertChannelMembershipAccess } from "../routers/channels/helpers.js";
 import { seatableInSpace } from "../routers/channels/seatable-in-space.js";
 import { channelsRouter as hubChannels } from "../routers/hub-protocol/channels.js";
+import { proposalExecRegistry } from "../routers/proposals/execution-registry.js";
+import { registerChannelExecutors } from "../routers/proposals/executors/channel.js";
 import { SESSION_DOCUMENT_LABEL } from "../services/session-document/label.js";
 import {
   sessionDocumentReadableWhere,
@@ -57,11 +85,12 @@ import {
 const OWNER = randomUUID(); // the space's owner, by name and with no seat there
 const HOST = randomUUID(); // a member who owns the rooms
 const PERSON = randomUUID(); // joins, leaves and joins again
-const AGENT = randomUUID(); // an agent nobody owns
+const AGENT = randomUUID(); // a pod agent with a live key and no person
 const LINKED = randomUUID(); // an agent with a live key linked to PERSON
+const INSTALLED = randomUUID(); // PERSON installed it; a live key linked to nobody
 const OWNERS = randomUUID(); // an agent with a live key linked to OWNER
 const STRANGER = randomUUID(); // in the pod, never in the space
-const AGENTS: string[] = [AGENT, LINKED, OWNERS];
+const AGENTS: string[] = [AGENT, LINKED, INSTALLED, OWNERS];
 const WS = randomUUID();
 const ELSEWHERE = randomUUID(); // a space whose people are HOST and PERSON
 
@@ -207,7 +236,16 @@ async function readsSession(
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
-  for (const id of [OWNER, HOST, PERSON, AGENT, LINKED, OWNERS, STRANGER]) {
+  for (const id of [
+    OWNER,
+    HOST,
+    PERSON,
+    AGENT,
+    LINKED,
+    INSTALLED,
+    OWNERS,
+    STRANGER,
+  ]) {
     await q(`insert into users (id, email, user_type) values ($1, $2, $3)`, [
       id,
       `${id}@example.test`,
@@ -233,9 +271,14 @@ beforeAll(async () => {
   await join(HOST);
   await q(
     `insert into api_keys (id, user_id, linked_user_id, key_name, is_active)
-     values (gen_random_uuid(), $1, $2, 'key', true), (gen_random_uuid(), $3, $4, 'key', true)`,
-    [LINKED, PERSON, OWNERS, OWNER]
+     values (gen_random_uuid(), $1, $2, 'key', true), (gen_random_uuid(), $3, $4, 'key', true),
+            (gen_random_uuid(), $5, null, 'key', true), (gen_random_uuid(), $6, null, 'key', true)`,
+    [LINKED, PERSON, OWNERS, OWNER, INSTALLED, AGENT]
   );
+  await q(`update users set created_by_user_id = $1 where id = $2`, [
+    PERSON,
+    INSTALLED,
+  ]);
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1, 'Elsewhere', $2, '{}'::jsonb)`,
     [ELSEWHERE, HOST]
@@ -310,13 +353,95 @@ describe("a seat in a space's room holds while its person belongs to the space",
     expect(await everybodyReads()).toBe(false);
   });
 
-  it("an agent that acts for somebody holds its seat while they are a member", async () => {
-    const id = await room({ type: "thread", seats: [LINKED] });
-    expect(await reads(id, LINKED)).toBe(true);
+  it.each([
+    ["the person its key is linked to", LINKED],
+    ["the person who installed it", INSTALLED],
+  ])("an agent holds its seat while %s is a member", async (_, agent) => {
+    const id = await room({ type: "thread", seats: [agent] });
+    expect(await reads(id, agent)).toBe(true);
     await leave(PERSON);
-    expect(await reads(id, LINKED)).toBe(false);
+    expect(await reads(id, agent)).toBe(false);
     await join(PERSON);
-    expect(await reads(id, LINKED)).toBe(true);
+    expect(await reads(id, agent)).toBe(true);
+  });
+
+  it.each(["closed", "open"] as const)(
+    "an agent posts in a %s collaboration room while its seat holds",
+    async (visibility) => {
+      const id = await room({
+        type: "agent_collab",
+        seats: [LINKED],
+        metadata: { visibility },
+      });
+      const post = () =>
+        hubChannels
+          .createCaller({
+            db,
+            authenticated: true,
+            userId: PERSON,
+            agentUserId: LINKED,
+            apiKeyId: "key",
+            scopes: ["hub-protocol.write"],
+            isHubProtocol: true,
+          } as never)
+          .postToA2AIChannel({
+            agentUserId: LINKED,
+            channelId: id,
+            // A space the person is always in; the room's own space decides.
+            workspaceId: ELSEWHERE,
+            content: "hello",
+          });
+      const count = async () =>
+        (
+          await q<{ n: number }>(
+            `select count(*)::int as n from messages where channel_id = $1`,
+            [id]
+          )
+        ).rows[0]!.n;
+      expect((await post()).status).toBe("sent");
+      expect(await count()).toBe(2);
+      await leave(PERSON);
+      expect((await post()).status).toBe(
+        visibility === "closed" ? "denied" : "proposed"
+      );
+      expect(await count()).toBe(2);
+    }
+  );
+
+  it("a request to join is approved for an agent that belongs to the space", async () => {
+    if (!proposalExecRegistry.resolveExact("a2ai/join"))
+      registerChannelExecutors();
+    const executor = proposalExecRegistry.resolveExact("a2ai/join")!;
+    const proposalId = randomUUID();
+    await q(
+      `insert into proposals (id, status, target_type, proposal_type, data)
+       values ($1, 'pending', 'a2ai', 'join', '{}'::jsonb)`,
+      [proposalId]
+    );
+    const id = await room({ type: "agent_collab" });
+    const approve = () =>
+      executor.execute({
+        proposal: { data: { channelId: id, agentUserId: LINKED } },
+        userId: HOST,
+        input: { proposalId },
+        deps: {
+          emitProposalReviewed: () => undefined,
+          reportProposalOutcome: () => undefined,
+        },
+      } as never);
+    const seated = async () =>
+      (
+        await q(
+          `select 1 from channel_members where channel_id = $1 and member_id = $2`,
+          [id, LINKED]
+        )
+      ).rows.length === 1;
+    await leave(PERSON);
+    await expect(approve()).rejects.toThrow("not in this workspace");
+    expect(await seated()).toBe(false);
+    await join(PERSON);
+    await approve();
+    expect(await seated()).toBe(true);
   });
 
   it("the space's owner, and an agent that acts for them, hold a seat with no membership row", async () => {

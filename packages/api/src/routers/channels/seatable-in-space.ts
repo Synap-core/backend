@@ -1,5 +1,5 @@
 /**
- * Who may be seated in a new collaboration room of a space: a person who
+ * Who may be seated in a collaboration room of a space: a person who
  * belongs to it, an agent whose person does, and an agent with no person.
  */
 import { TRPCError } from "@trpc/server";
