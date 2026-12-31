@@ -40,7 +40,12 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db, getDb: async () => db };
 });
 
-import { executeQueryStep } from "@synap/jobs/workers/steps/query.js";
+import {
+  countNotShared,
+  executeQueryStep,
+} from "@synap/jobs/workers/steps/query.js";
+import { entityCreateDedupeSkip } from "@synap/jobs/workers/steps/output.js";
+import { notSharedWords } from "../services/runs/run-content.js";
 import {
   executeEntityReadStep,
   executeRelatedEntitiesStep,
@@ -61,6 +66,8 @@ const TEAM_DEAL = randomUUID(); // kept in Team
 const ANA_PRIVATE = randomUUID(); // Ana's, in no space
 const ANA_SHARED = randomUUID(); // Ana's, in no space, wears a Team role
 const BENS_DEAL = randomUUID(); // kept in Ben's space
+const BEN_PRIVATE = randomUUID(); // Ben's, in no space
+const ANA_DUP = randomUUID(); // Ana's, in no space, code "dup-1"
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 const ctx = () =>
@@ -82,8 +89,11 @@ const listed = (space: string | null, readScope?: "space" | "pod") =>
     null,
     readScope
   ).then(ids);
-const read = (entityId: string, space: string | null) =>
-  executeEntityReadStep({ entityId }, ctx(), space, ANA);
+const read = (
+  entityId: string,
+  space: string | null,
+  readScope?: "space" | "pod"
+) => executeEntityReadStep({ entityId }, ctx(), space, ANA, readScope);
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
@@ -127,6 +137,7 @@ beforeAll(async () => {
     [ANA_PRIVATE, ANA, null],
     [ANA_SHARED, ANA, null],
     [BENS_DEAL, BEN, BENS],
+    [BEN_PRIVATE, BEN, null],
   ] as const) {
     await q(
       `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
@@ -134,6 +145,11 @@ beforeAll(async () => {
       [id, user, space, KIND]
     );
   }
+  await q(
+    `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data)
+     values ($1,$2,null,$3,'person','e','{"code":"dup-1"}'::jsonb,'{}'::jsonb)`,
+    [ANA_DUP, ANA, KIND]
+  );
   await q(
     `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties)
      values ($1,$2,$3,$4,$5,'{}'::jsonb)`,
@@ -185,5 +201,56 @@ describe("readScope pod: what everyone on the pod reads", () => {
     expect(await listed(TEAM, "pod")).toEqual(
       [ANA_SHARED, BENS_DEAL, TEAM_DEAL].sort()
     );
+  });
+});
+
+describe("readScope pod never reaches a record kept for one person", () => {
+  it("lists and reads no one's no-space record, the owner's or another's", async () => {
+    const pod = await listed(TEAM, "pod");
+    for (const kept of [ANA_PRIVATE, ANA_DUP, BEN_PRIVATE]) {
+      expect(pod).not.toContain(kept);
+    }
+    await expect(read(ANA_PRIVATE, TEAM, "pod")).rejects.toThrow(/not visible/);
+    await expect(read(BEN_PRIVATE, TEAM, "pod")).rejects.toThrow(/not visible/);
+  });
+});
+
+describe("the other reads of a run follow the same floor", () => {
+  const dedupe = (space: string) =>
+    entityCreateDedupeSkip({
+      dedupeBy: "code",
+      properties: { code: "dup-1" },
+      profileSlug: "person",
+      workspaceId: space,
+      ownerId: ANA,
+    });
+
+  it("a create's duplicate check never names a record not everybody reads", async () => {
+    expect(await dedupe(TEAM)).toBeNull();
+    // CONTROL: alone in the space, the owner's own record is the duplicate.
+    expect(await dedupe(SOLO)).toMatchObject({ entityId: ANA_DUP });
+  });
+});
+
+describe("a run that reads less says so, to its owner", () => {
+  const notShared = (space: string | null) =>
+    countNotShared(
+      { profileSlug: "person", limit: 50 },
+      ctx(),
+      space,
+      ANA,
+      null
+    );
+
+  it("counts the records it left out because not everybody reads them", async () => {
+    expect(await notShared(TEAM)).toBe(2); // ANA_PRIVATE, ANA_DUP
+    expect(notSharedWords(2)).toBe(
+      "2 records left out: not everybody in this space can read them."
+    );
+  });
+
+  it("CONTROL: alone in a space, or in no space, nothing is left out", async () => {
+    expect(await notShared(SOLO)).toBe(0);
+    expect(await notShared(null)).toBe(0);
   });
 });

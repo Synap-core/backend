@@ -22116,6 +22116,7 @@ declare const OperationalEventTypes: {
 				read: "read";
 				start: "start";
 				unnamed: "unnamed";
+				records: "records";
 			}>;
 		}, import("zod/v4/core").$loose>;
 		readonly reach: "fan-out";

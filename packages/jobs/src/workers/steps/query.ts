@@ -8,6 +8,7 @@ import {
   asc,
   desc,
   entities,
+  isNull,
   drizzleSql,
   listableEntityWhere,
   ownerPrivateVisibleWhere,
@@ -19,7 +20,10 @@ import {
   workspaces,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
-import { runReadWhere } from "../entity-query-scope.js";
+import {
+  entityQueryVisibilityWhere,
+  runReadWhere,
+} from "../entity-query-scope.js";
 import type { AutomationReadScope } from "@synap-core/types/automations";
 import {
   resolveQueryProfileSlug,
@@ -111,7 +115,7 @@ export async function countNotListed(
   ruleProjectId?: string | null,
   /** {@link LIST_TOOL} with scope "pod" reads only roles worn pod-wide. */
   roleSpace: string | null = workspaceId,
-  /** What the run reads (`runReadWhere`): what it leaves out is counted. */
+  /** `"pod"`: the step looks in every space (`whereItLooks`). */
   readScope?: AutomationReadScope
 ): Promise<number> {
   const theirs = await db
@@ -131,12 +135,7 @@ export async function countNotListed(
     ruleProjectId
   );
   if (!anywhere || !here) return 0;
-  const looksAt = await runReadWhere({
-    workspaceId,
-    ownerId,
-    readScope,
-    podOnly: data.scope === "pod",
-  });
+  const looksAt = whereItLooks(data, workspaceId, ownerId, readScope);
   const [row] = await db
     .select({ n: drizzleSql<number>`count(*)::int` })
     .from(entities)
@@ -149,6 +148,70 @@ export async function countNotListed(
           ownerId
         ),
         drizzleSql`(${and(...here, looksAt)}) is not true`
+      )
+    );
+  return Number(row?.n ?? 0);
+}
+
+/**
+ * Where the step looks, before the rule of who else reads the run: the
+ * run's space and the owner's pod-wide records (`entityQueryVisibilityWhere`),
+ * or, for `readScope: "pod"`, every space. Undefined: no narrowing.
+ */
+function whereItLooks(
+  data: QueryStepData,
+  workspaceId: string | null,
+  ownerId: string,
+  readScope: AutomationReadScope | undefined
+): SQL | undefined {
+  const podOnly = data.scope === "pod";
+  if (readScope === "pod" && workspaceId !== null) {
+    return podOnly ? isNull(entities.workspaceId) : undefined;
+  }
+  return entityQueryVisibilityWhere({ workspaceId, ownerId, podOnly });
+}
+
+/**
+ * How many records the step found where it looks, that its owner may read,
+ * and that it left out because not everybody who reads the run may read them
+ * (`runReadWhere`). For the OWNER alone, like {@link countNotListed}, and
+ * never in the step's output. Zero in no space: such a run reads as its owner.
+ */
+export async function countNotShared(
+  data: QueryStepData,
+  context: StepContext,
+  workspaceId: string | null,
+  ownerId: string,
+  ruleProjectId?: string | null,
+  readScope?: AutomationReadScope
+): Promise<number> {
+  if (workspaceId === null) return 0;
+  const here = await askedFor(
+    data,
+    context,
+    { userId: ownerId, workspaceId },
+    ruleProjectId
+  );
+  if (!here) return 0;
+  const reads = await runReadWhere({
+    workspaceId,
+    ownerId,
+    readScope,
+    podOnly: data.scope === "pod",
+  });
+  const [row] = await db
+    .select({ n: drizzleSql<number>`count(*)::int` })
+    .from(entities)
+    .where(
+      and(
+        ...here,
+        whereItLooks(data, workspaceId, ownerId, readScope),
+        ownerPrivateVisibleWhere(
+          entities.workspaceId,
+          entities.userId,
+          ownerId
+        ),
+        drizzleSql`(${reads}) is not true`
       )
     );
   return Number(row?.n ?? 0);

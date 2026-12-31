@@ -118,12 +118,13 @@ import { executeTransformStep } from "./steps/transform.js";
 import { executeFetchStep } from "./steps/fetch.js";
 import {
   countNotListed,
+  countNotShared,
   executeQueryStep,
   LIST_TOOL,
   type QueryStepData,
 } from "./steps/query.js";
 import { READ_ONLY_NODE_TYPES, unverifiedHoldOutput } from "./node-effects.js";
-import { NOT_LISTED_KEY } from "../utils/not-listed.js";
+import { NOT_LISTED_KEY, NOT_SHARED_KEY } from "../utils/not-listed.js";
 import {
   executeEntityReadStep,
   executeRelatedEntitiesStep,
@@ -493,6 +494,7 @@ async function executeAutomationFlow(params: {
       automation: {
         id: automation.id,
         state: (automation.state as Record<string, unknown> | null) ?? {},
+        readScope,
       },
     };
     // shouldRunFlow throws on an unparseable precondition (fail-closed) — that
@@ -784,6 +786,7 @@ async function executeAutomationFlow(params: {
       automation: {
         id: loadedAutomation.id,
         state: (loadedAutomation.state as Record<string, unknown> | null) ?? {},
+        readScope,
       },
     };
 
@@ -954,24 +957,27 @@ async function executeAutomationFlow(params: {
      */
     const persistNotListed = async (
       stepRunId: string,
-      count: () => Promise<number>
-    ): Promise<void> => {
+      count: () => Promise<number>,
+      key: typeof NOT_LISTED_KEY | typeof NOT_SHARED_KEY = NOT_LISTED_KEY
+    ): Promise<number | null> => {
       try {
         const n = await count().catch((err: unknown) => {
           logger.warn({ err, runId }, "Counting what a list left out failed");
           return null;
         });
-        if (n === 0) return;
+        if (n === 0) return 0;
         await db
           .update(automationStepRuns)
           .set({
             resolvedInputs: drizzleSql`coalesce(${automationStepRuns.resolvedInputs}, '{}'::jsonb) || ${JSON.stringify(
-              { [NOT_LISTED_KEY]: n }
+              { [key]: n }
             )}::jsonb`,
           })
           .where(eq(automationStepRuns.id, stepRunId));
+        return n;
       } catch (err) {
         logger.warn({ err, runId }, "Storing what a list left out failed");
+        return null;
       }
     };
 
@@ -1023,6 +1029,7 @@ async function executeAutomationFlow(params: {
           runContext,
           producerAgentUserId,
           report: dry.report,
+          readScope,
         }
       : null;
     /** Record one step of a dry run, at `at` (its place in the walk). */
@@ -1957,6 +1964,30 @@ async function executeAutomationFlow(params: {
                     readScope
                   )
                 );
+              if (!dry && ownerId) {
+                const notShared = await persistNotListed(
+                  stepRun.id,
+                  () =>
+                    countNotShared(
+                      data,
+                      context,
+                      workspaceId,
+                      ownerId,
+                      ruleProjectId,
+                      readScope
+                    ),
+                  NOT_SHARED_KEY
+                );
+                // Told to its person once, as a conversation left out is. A
+                // count that failed is said on the run, as unknown.
+                if (notShared)
+                  await tellLeftOut({
+                    automationId,
+                    ownerId,
+                    workspaceId: workspaceId ?? null,
+                    what: "records",
+                  });
+              }
               break;
             }
 

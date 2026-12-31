@@ -12,6 +12,8 @@ import {
   noSpaceRecordReach,
   runWriteSpace,
 } from "../../utils/run-space.js";
+import { runReadWhere } from "../entity-query-scope.js";
+import type { AutomationReadScope } from "@synap-core/types/automations";
 import { createHash, randomUUID } from "crypto";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import { automationProposedSentence } from "@synap-core/types/proposals";
@@ -341,6 +343,8 @@ export async function entityCreateDedupeSkip(input: {
   ownerId: string;
   /** Where a run in no space saves: its earlier records are there. */
   saveWorkspaceId?: string | null;
+  /** What the run reads (`runReadWhere`): a duplicate it may not read is none. */
+  readScope?: AutomationReadScope;
 }): Promise<Record<string, unknown> | null> {
   const { dedupeBy, properties, profileSlug, workspaceId, ownerId } = input;
   if (!dedupeBy) return null;
@@ -367,17 +371,19 @@ export async function entityCreateDedupeSkip(input: {
     ).allowed
       ? input.saveWorkspaceId
       : null;
+  const readable = await runReadWhere({
+    workspaceId,
+    ownerId,
+    readScope: input.readScope,
+  });
   const [existing] = await db
     .select({ id: entities.id })
     .from(entities)
     .where(
       and(
         saveSpace
-          ? or(
-              eq(entities.workspaceId, saveSpace),
-              entityInRunSpace(workspaceId, ownerId)
-            )
-          : entityInRunSpace(workspaceId, ownerId),
+          ? or(eq(entities.workspaceId, saveSpace), readable)
+          : readable,
         eq(entities.type, profileSlug),
         isNull(entities.deletedAt),
         drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
@@ -530,6 +536,7 @@ export async function executeOutputStep(
         workspaceId,
         ownerId,
         saveWorkspaceId: automationContext.saveWorkspaceId,
+        readScope: context.automation?.readScope,
       });
       if (duplicate) return duplicate;
 
@@ -878,6 +885,7 @@ export async function executeOutputStep(
         ownerId,
         actingUserId,
         workspaceId,
+        readScope: context.automation?.readScope,
         automationContext,
         attribution,
         producerAgentUserId,

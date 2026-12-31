@@ -470,10 +470,12 @@ export const AccessRequestDecidedPayload = z.looseObject({
 
 /**
  * `automation.conversation_left_out`: it read less, a message did not start it,
- * or the message named no conversation. Its person's own event, in no space.
+ * the message named no conversation, or it read fewer records because not
+ * everybody who reads the run may read them. Its person's own event, in no
+ * space.
  */
 export const AutomationConversationLeftOutPayload = z.looseObject({
-  what: z.enum(["read", "start", "unnamed"]),
+  what: z.enum(["read", "start", "unnamed", "records"]),
   inSpace: z.boolean(),
 });
 
