@@ -1,6 +1,6 @@
 /**
  * Where Display's items live (founder, 15 Dec 2026): the ONE rule every
- * Display page, read and count reads. The scope Display was opened in
+ * place, read and count reads. The scope Display was opened in
  * (`?scope=`) bounds; the Space chip (`?space=`) narrows inside it.
  */
 import { describe, expect, it } from "vitest";

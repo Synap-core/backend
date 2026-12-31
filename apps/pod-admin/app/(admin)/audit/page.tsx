@@ -25,11 +25,12 @@ import {
   readPresenceMissingLens,
 } from "./_lib/presence-missing-link";
 import { PresenceMissingMark } from "./_lib/presence-missing-mark";
+import { useSettingsTitle } from "../components/use-settings-title";
 
-const TITLE = "Audit log";
 const DESCRIPTION = "What happened on this pod.";
 
 function AuditInner() {
+  const settingsTitle = useSettingsTitle("audit");
   // `?presence=missing[&kind=…]`: what went through without a proof of
   // presence, the list the Security card's counts open.
   const params = useSearchParams();
@@ -74,7 +75,7 @@ function AuditInner() {
 
   return (
     <PageShell>
-      <PageHeader title={TITLE} description={DESCRIPTION} />
+      <PageHeader title={settingsTitle} description={DESCRIPTION} />
 
       <FilterBar
         filters={filters}

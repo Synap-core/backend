@@ -50,6 +50,8 @@ const m = vi.hoisted(() => ({
   read: vi.fn(),
   isAdmin: vi.fn(),
   conn: vi.fn(),
+  /** The caller's role in the space named. */
+  spaceRole: vi.fn(),
 }));
 
 // The proof-of-presence mode (W3 slice 3) is a pod setting read from the
@@ -64,6 +66,7 @@ vi.mock("../utils/split-brain-service.js", () => ({
 }));
 vi.mock("../utils/workspace-role.js", () => ({
   isPodAdmin: (...a: unknown[]) => m.isAdmin(...a),
+  getWorkspaceRole: async () => m.spaceRole(),
 }));
 vi.mock("../utils/tier-check.js", () => ({
   assertPackageTierAccess: async () => undefined,
@@ -86,6 +89,7 @@ vi.mock("../services/capabilities/marketplace-install.js", () => ({
   resolveCatalogDefinition: (...a: unknown[]) => m.resolve(...a),
   resolveInstalledFlag: async () => undefined,
   runMarketInstall: (...a: unknown[]) => m.run(...a),
+  resolveMarketInstallReach: async () => "space",
 }));
 // The person's live connections (the broker read): what `connect` is judged by.
 vi.mock("../services/capabilities/capability-catalog.js", async (orig) => ({
@@ -619,6 +623,24 @@ describe("marketplace — what an agent or a key may read", () => {
 });
 
 describe("marketplace.preflight", () => {
+  it("says who has to ask an admin: not a pod admin, not the space's owner", async () => {
+    m.lookup.mockResolvedValue(entry("digest", "Digest", "automation"));
+    m.resolve.mockResolvedValue({ automations: [{ name: "Digest" }] });
+    const needs = async (isAdmin: boolean, role: string) => {
+      m.isAdmin.mockResolvedValue(isAdmin);
+      m.spaceRole.mockReturnValue(role);
+      const out = await caller().preflight({
+        kind: "automation",
+        slug: "digest",
+        workspaceId: WS,
+      });
+      return out.needsAdmin;
+    };
+    expect(await needs(false, "editor")).toBe(true);
+    expect(await needs(false, "owner")).toBe(false);
+    expect(await needs(true, "editor")).toBe(false);
+  });
+
   it("an added source's slug it does not list is NOT_FOUND — never Synap's entry", async () => {
     m.lookup.mockResolvedValue(null);
     await expect(

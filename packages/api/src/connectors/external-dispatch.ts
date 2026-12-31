@@ -310,7 +310,7 @@ export { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { refuseWorkerSendPastCeiling } from "../services/playbooks/worker-send-ceiling.js";
 import { sourcesConnectUrl } from "../utils/pod-admin-origin.js";
 import {
-  doNotContactRefusal,
+  doNotContactRefusalFor,
   readRecipientDoNotContact,
 } from "../services/channels/do-not-contact.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
@@ -337,12 +337,13 @@ import {
   GITHUB_API_BASE_URL,
 } from "./code-host-credential.js";
 import { isUuid } from "@synap-core/types/property-render";
-import { credentialKind } from "../services/capabilities/credential-kind.js";
+import { askersAccountRefusal, type Asker } from "./askers-account.js";
 import {
   reviewedKeyChangedMessage,
   reviewedKeyOf,
   type ReviewedKeys,
 } from "./reviewed-keys.js";
+import { credentialKind } from "../services/capabilities/credential-kind.js";
 import {
   acceptedWays,
   describeWay,
@@ -1213,9 +1214,11 @@ export async function sendExternalMessage(
           columns: {
             id: true,
             externalSource: true,
+            externalId: true,
             workspaceId: true,
             contextObjectType: true,
             contextObjectId: true,
+            metadata: true,
           },
         })
       : undefined;
@@ -1267,17 +1270,21 @@ export async function sendExternalMessage(
     }
   }
 
-  // Do not contact (founder, 2026-11-09): the person the conversation is
-  // bound to may be flagged, and then NOTHING goes to them, whoever asks (a
-  // person, an app, an agent, an automation). Refused before the gate, so
-  // nothing is filed; and on an approved replay too, since the flag may have
-  // been set after the send was filed. A conversation bound to no person goes
-  // on as before (`services/channels/do-not-contact.ts`).
+  // Do not contact (founder, 2026-11-09): when a mark holds for the
+  // conversation's one recipient (the person it is bound to, or any marked
+  // record of their addresses: `services/channels/do-not-contact.ts`),
+  // NOTHING goes to them, whoever asks (a person, an app, an agent, an
+  // automation). Refused before the gate, so nothing is filed; and on an
+  // approved replay too, since the mark may have been set after the send was
+  // filed. The refusal names the person only to a sender who may read them.
   const doNotContact = await readRecipientDoNotContact(linkedChannel);
   if (doNotContact) {
     return {
       success: false,
-      error: doNotContactRefusal(doNotContact),
+      error: await doNotContactRefusalFor(doNotContact, {
+        userId,
+        agentUserId: input.agentUserId ?? null,
+      }),
       errorClass: "do_not_contact",
       providerRef: linkedChannel?.externalSource ?? undefined,
     };
@@ -2377,6 +2384,12 @@ export interface TriggerProviderActionInput {
    * only by an approval's replay: the call uses that key or is refused.
    */
   reviewedKeys?: ReviewedKeys | null;
+  /**
+   * Who the approved request was made as (`askers-account.ts`), set only by an
+   * approval's replay; null when the request does not say. Another person's
+   * personal connection never acts in its place.
+   */
+  askedAs?: Asker | null;
   /**
    * BYPASS CONTRACT (Wave 3a/3b): set ONLY by the `capability/run` proposal
    * executor (and the auto `run` decision re-entry), and by
@@ -4026,6 +4039,32 @@ export async function triggerProviderAction(
       error: `Tool "${provider}" has no credentialRef and cannot be executed.`,
     };
   }
+  // ── An approved request keeps its asker's account ─────────────────────────
+  // Before the pick, so the approver is told who can approve it and not that
+  // they have no connection of their own. With the way unknown (a request
+  // filed before it was recorded), one personal way is enough to refuse.
+  const reviewedWay = ways
+    ? (ways.pinnedByRow ??
+      input.authMethod ??
+      input.reviewedKeys?.[ways.anchor.id]?.way ??
+      null)
+    : null;
+  const askersAccount = await askersAccountRefusal({
+    askedAs: input.askedAs,
+    runsAs: input.userId,
+    rows: ways
+      ? ways.rows.filter((w) => !reviewedWay || wayKey(w) === reviewedWay)
+      : [tool],
+  });
+  if (askersAccount) {
+    return {
+      success: false,
+      status: 409,
+      errorCode: "bad_request",
+      errorClass: "permission",
+      error: askersAccount,
+    };
+  }
   if (ways) {
     if (
       ways.pinnedByRow &&
@@ -4049,11 +4088,7 @@ export async function triggerProviderAction(
     const picked = await pickWayToConnect({
       anchor: ways.anchor,
       ways: ways.rows,
-      pinned:
-        ways.pinnedByRow ??
-        input.authMethod ??
-        input.reviewedKeys?.[ways.anchor.id]?.way ??
-        null,
+      pinned: reviewedWay,
       verb,
       input,
     });

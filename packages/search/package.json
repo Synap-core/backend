@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
+    "drizzle-orm": "^0.45.2",
     "typescript": "^5.0.0"
   }
 }

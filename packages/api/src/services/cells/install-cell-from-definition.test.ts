@@ -7,6 +7,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { runWithActingAgent } from "@synap/database";
 
 const defineCell = vi.fn(async (_input: Record<string, unknown>) => ({
   typeKey: "stub",
@@ -324,5 +325,24 @@ describe("installCellFromDefinition", () => {
       })
     ).rejects.toThrow(/no key/);
     expect(defineCell).not.toHaveBeenCalled();
+  });
+
+  it("refuses an acting agent, lab preview or not, on a pod that is not a lab", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "");
+    for (const labPreview of [undefined, true as const]) {
+      await expect(
+        runWithActingAgent("agent-1", () =>
+          installCellFromDefinition({
+            definition: BASE,
+            name: "Todo Table",
+            packageSlug: "crm",
+            userId: "u-1",
+            labPreview,
+          })
+        )
+      ).rejects.toThrow(/An agent cannot write the cell/);
+    }
+    expect(defineCell).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
   });
 });

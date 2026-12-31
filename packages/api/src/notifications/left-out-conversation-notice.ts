@@ -30,6 +30,18 @@ export const leftOutConversationNotice: ReactionNoticeBuilder = async ({
   if (!fact.success || !to) return null;
   const { what, inSpace } = fact.data;
   const name = facts.name ?? "An automation";
+  if (what === "records") {
+    return {
+      to,
+      sourceType: "automation",
+      sourceId: target.subjectId,
+      groupKey: leftOutGroupKey(target.subjectId, what),
+      data: {
+        title: `${name} left records out`,
+        body: `Other people read what it writes, and some records it found are not readable by everybody ${inSpace ? "in this space" : "on this pod"}. It ran without them: the run says how many, to you only.`,
+      },
+    };
+  }
   const why = `Other people read what it writes, and your conversation is not shared ${notSharedWith(inSpace)}.`;
   return {
     to,

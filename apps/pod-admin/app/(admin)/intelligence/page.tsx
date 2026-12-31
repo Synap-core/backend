@@ -30,6 +30,7 @@ import { PROVIDER_CATALOGS } from "./_lib/copy";
 import { ModelsTab } from "./_lib/models-tab";
 import { ServiceTab } from "./_lib/service-tab";
 import { YourAiTab } from "./_lib/your-ai-tab";
+import { useSettingsTitle } from "../components/use-settings-title";
 
 const CONTENT: Record<
   (typeof INTELLIGENCE_TABS)[number]["key"],
@@ -41,6 +42,7 @@ const CONTENT: Record<
 };
 
 export default function IntelligencePage() {
+  const settingsTitle = useSettingsTitle("aiProviders");
   const t = useT(PROVIDER_CATALOGS);
   const sections: UrlTab[] = INTELLIGENCE_TABS.map(({ key }) => ({
     key,
@@ -62,7 +64,7 @@ export default function IntelligencePage() {
         </span>
         <div className="flex flex-col gap-1">
           <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
-            {navWord("intelligence")}
+            {settingsTitle}
           </h1>
           <p className="type-caption text-foreground/65">{t("page.lead")}</p>
         </div>

@@ -92,6 +92,7 @@ const h = vi.hoisted(() => {
     search: "",
     /** The project's census has not answered yet. */
     projectUnread: false,
+    role: "admin" as "admin" | "member",
   };
 });
 
@@ -102,6 +103,9 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(h.search),
 }));
 vi.mock("../../../../lib/trpc", () => ({ trpc: h.trpc }));
+vi.mock("../../components/side-nav-role", () => ({
+  useConsoleRole: () => h.role,
+}));
 
 import { useCells } from "../blocks/cells/_lib/use-cells";
 import { AttachedSurfacesTab } from "./attached/attached-tab";
@@ -147,6 +151,7 @@ beforeEach(() => {
   for (const k of Object.keys(h.answers)) delete h.answers[k];
   h.search = "";
   h.projectUnread = false;
+  h.role = "admin";
   answer("views.adminList", viewsAnswer);
   answer("renderers.status", { installed: [] });
   answer("workspaces.adminListAll", [
@@ -222,6 +227,40 @@ describe("Views and boards follows the scope", () => {
     h.search = "";
     const pod = probe(useUndrawnViews);
     expect(pod.state === "ready" && pod.summary.count).toBe(20);
+  });
+});
+
+describe("a member reads through their own doors", () => {
+  beforeEach(() => {
+    h.role = "member";
+    answer("views.list", { items: [], pagination: { hasMore: false } });
+    answer("workspaces.list", [{ id: A, name: "Sales" }]);
+    answer("projects.get", {
+      project: { id: P, workspaceId: A },
+      usedWorkspaceIds: [B],
+    });
+  });
+
+  it("Views asks views.list for the scope, never a pod admin's read", () => {
+    h.search = `scope=workspace:${A}`;
+    renderToStaticMarkup(<ViewsTab />);
+    expect(asked("views.list").at(-1)).toMatchObject({ workspaceId: A });
+    h.search = `scope=project:${P}`;
+    renderToStaticMarkup(<ViewsTab />);
+    expect(asked("views.list").at(-1)).toMatchObject({ workspaceIds: [A, B] });
+    expect(asked("views.adminList")).toEqual([]);
+    expect(asked("workspaces.adminListAll")).toEqual([]);
+  });
+
+  it("Cells keeps a project's spaces, naming only their own", () => {
+    h.search = `scope=project:${P}`;
+    expect(
+      probe(useCells)
+        .shown.map((r) => r.key)
+        .sort()
+    ).toEqual(["cell:a", "cell:b"]);
+    expect(asked("views.adminList")).toEqual([]);
+    expect(asked("workspaces.adminListAll")).toEqual([]);
   });
 });
 

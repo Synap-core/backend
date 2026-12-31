@@ -15,7 +15,11 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect } from "react";
+import { getQueryKey } from "@trpc/react-query";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { trpc } from "../../../lib/trpc";
+import { useConsoleRole } from "../components/side-nav-role";
+import { FindInMarketplace } from "../marketplace/_lib/marketplace-link";
 import { PageHeader, PageShell } from "../components/page-header";
 import { ResourceRowSkeleton } from "../components/resource-row";
 import { TOOLS_CATALOGS } from "./_lib/copy";
@@ -24,9 +28,20 @@ import { ToolsList } from "./_lib/tools-list";
 
 export default function ToolsPage() {
   const t = useT(TOOLS_CATALOGS);
+  const role = useConsoleRole();
   return (
     <PageShell>
-      <PageHeader title={t("title")} description={t("description")} />
+      <PageHeader
+        title={t("title")}
+        description={t("description")}
+        actions={
+          <FindInMarketplace
+            kind="capability"
+            label={t(role === "admin" ? "header.add" : "header.find")}
+            reads={() => [getQueryKey(trpc.skills.list)]}
+          />
+        }
+      />
       {/* The list and the old-link receiver read the URL. */}
       <Suspense fallback={<ResourceRowSkeleton count={5} />}>
         <ToolsBody />

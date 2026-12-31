@@ -11,8 +11,31 @@
  * An object's place in the list is its place in the stack: the last is on top.
  */
 
-import { safeHref } from "../made-page/escape.js";
 import type { PageLanguage } from "../made-page/render.js";
+import {
+  FAR,
+  MAX_LINES,
+  Problem,
+  fail,
+  id,
+  list,
+  number,
+  oneOf,
+  readLine,
+  readSource,
+  readTable,
+  record,
+  words,
+  type Raw,
+} from "../structure/read.js";
+import {
+  TEXT_ALIGNS,
+  plainRuns,
+  type TableText,
+  type TextAlign,
+  type TextLine,
+  type TextSource,
+} from "../structure/text.js";
 
 /** The slide is this wide, whatever its shape; places and sizes are in it. */
 export const SLIDE_WIDTH = 960;
@@ -31,9 +54,6 @@ export const TEXT_STYLES = {
 } as const;
 export type TextStyle = keyof typeof TEXT_STYLES;
 
-export const TEXT_ALIGNS = ["left", "center", "right"] as const;
-export type TextAlign = (typeof TEXT_ALIGNS)[number];
-
 export const SHAPES = [
   "box",
   "round",
@@ -43,45 +63,6 @@ export const SHAPES = [
   "star",
 ] as const;
 export type Shape = (typeof SHAPES)[number];
-
-export const TEXT_MARKS = [
-  "bold",
-  "italic",
-  "underline",
-  "strike",
-  "highlight",
-  "code",
-] as const;
-export type TextMark = (typeof TEXT_MARKS)[number];
-
-/** Words with the same marks. */
-export type TextRun = { text: string; href?: string } & {
-  [M in TextMark]?: true;
-};
-
-export const LINE_KINDS = ["p", "sub", "quote", "code", "ul", "ol"] as const;
-export type LineKind = (typeof LINE_KINDS)[number];
-
-/** One line (a paragraph, a list item, …). A break inside it is "\n". */
-export interface TextLine {
-  kind: LineKind;
-  runs: TextRun[];
-  /** How deep a list item sits (0 to 3). */
-  level?: number;
-  /** An item continued on a second paragraph carries no mark of its own. */
-  bare?: true;
-  /** A numbered item's number. */
-  number?: number;
-}
-
-/** Where a text comes from in the document, found by name, never by place. */
-export interface TextSource {
-  /** The section it came from (`sourceKey`). */
-  section: string;
-  part: "title" | "body";
-  /** Which text of that part, when a table splits it. */
-  index: number;
-}
 
 interface Placed {
   id: string;
@@ -114,12 +95,9 @@ export interface ShapeObject extends Placed {
 }
 
 /** A table of the document: it moves, sizes and turns; its cells are read. */
-export interface TableObject extends Placed {
+export interface TableObject extends Placed, TableText {
   kind: "table";
   size: number;
-  align: (TextAlign | null)[];
-  /** The first row is its head. */
-  rows: TextRun[][][];
   source?: TextSource;
 }
 
@@ -147,118 +125,10 @@ export const MAX_SLIDES = 200;
 export const MAX_OBJECTS = 200;
 /** What a deck may weigh as JSON: a body, never a picture store. */
 export const MAX_DECK_CHARS = 1_000_000;
-const MAX_LINES = 500;
-const MAX_RUNS = 500;
-const MAX_CELLS = 40;
-const FAR = 10_000;
 export const MIN_SIDE = 8;
 
 export type ReadDeck =
   { ok: true; deck: Deck } | { ok: false; problem: string };
-
-class Problem extends Error {}
-const fail = (problem: string): never => {
-  throw new Problem(problem);
-};
-
-type Raw = Record<string, unknown>;
-
-function record(value: unknown, what: string, fields: readonly string[]): Raw {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return fail(`${what} is not an object.`);
-  const unknown = Object.keys(value).find((k) => !fields.includes(k));
-  if (unknown !== undefined) return fail(`${what} has no field "${unknown}".`);
-  return value as Raw;
-}
-
-function list(value: unknown, what: string, max: number): unknown[] {
-  if (!Array.isArray(value)) return fail(`${what} is not a list.`);
-  if (value.length > max) return fail(`${what} holds more than ${max}.`);
-  return value;
-}
-
-function words(value: unknown, what: string, max: number): string {
-  if (typeof value !== "string") return fail(`${what} is not text.`);
-  if (value.length > max) return fail(`${what} is too long.`);
-  // Controls have no place on a slide; a break and a tab do.
-  return [...value]
-    .filter((c) => c >= " " || c === "\n" || c === "\t")
-    .join("");
-}
-
-function number(
-  value: unknown,
-  what: string,
-  min: number,
-  max: number
-): number {
-  if (typeof value !== "number" || !Number.isFinite(value))
-    return fail(`${what} is not a number.`);
-  if (value < min || value > max)
-    return fail(`${what} is not between ${min} and ${max}.`);
-  return Math.round(value * 10) / 10;
-}
-
-function oneOf<T extends string>(
-  value: unknown,
-  what: string,
-  options: readonly T[]
-): T {
-  return options.includes(value as T)
-    ? (value as T)
-    : fail(`${what} is none of ${options.join(", ")}.`);
-}
-
-/** What a slide or an object may be called. */
-export const isId = (value: string): boolean =>
-  /^[A-Za-z0-9_-]{1,64}$/.test(value);
-
-function id(value: unknown, what: string, taken: Set<string>): string {
-  if (typeof value !== "string" || !isId(value))
-    return fail(`${what} has no usable id.`);
-  if (taken.has(value)) return fail(`Two things have the id "${value}".`);
-  taken.add(value);
-  return value;
-}
-
-function readRuns(value: unknown, what: string): TextRun[] {
-  return list(value, what, MAX_RUNS).map((raw) => {
-    const r = record(raw, what, ["text", "href", ...TEXT_MARKS]);
-    const run: TextRun = { text: words(r.text, what, 50_000) };
-    for (const mark of TEXT_MARKS) if (r[mark] === true) run[mark] = true;
-    if (r.href !== undefined) {
-      // A refused address loses the link, never the words.
-      const href = safeHref(words(r.href, what, 4_000));
-      if (href !== null) run.href = href;
-    }
-    return run;
-  });
-}
-
-function readLine(raw: unknown): TextLine {
-  const l = record(raw, "A line", ["kind", "runs", "level", "bare", "number"]);
-  const line: TextLine = {
-    kind: oneOf(l.kind, "A line's kind", LINE_KINDS),
-    runs: readRuns(l.runs, "A line"),
-  };
-  if (line.kind === "ul" || line.kind === "ol") {
-    if (l.level !== undefined)
-      line.level = Math.round(number(l.level, "A line's level", 0, 3));
-    if (l.bare === true) line.bare = true;
-    if (line.kind === "ol" && l.number !== undefined)
-      line.number = Math.round(number(l.number, "A line's number", -FAR, 1e9));
-  }
-  return line;
-}
-
-function readSource(raw: unknown): TextSource {
-  const s = record(raw, "A source", ["section", "part", "index"]);
-  return {
-    section: words(s.section, "A source", 300),
-    part: oneOf(s.part, "A source's part", ["title", "body"] as const),
-    index: Math.round(number(s.index, "A source's index", 0, 1_000)),
-  };
-}
 
 const PLACED = ["id", "kind", "x", "y", "w", "h", "rot", "opacity"];
 
@@ -294,12 +164,7 @@ function readObject(raw: unknown, taken: Set<string>): SlideObject {
       ...placed,
       kind: "table",
       size,
-      align: list(o.align, "A table's columns", MAX_CELLS).map((a) =>
-        a === null ? null : oneOf(a, "A column's side", TEXT_ALIGNS)
-      ),
-      rows: list(o.rows, "A table", MAX_LINES).map((row) =>
-        list(row, "A row", MAX_CELLS).map((cell) => readRuns(cell, "A cell"))
-      ),
+      ...readTable(o),
       ...source,
     };
   return {
@@ -386,10 +251,6 @@ export function sameDeck(a: unknown, b: unknown): boolean {
       JSON.stringify({ ...y.deck, title: "" })
   );
 }
-
-/** The words of runs, with no marks. */
-export const plainRuns = (runs: readonly TextRun[]): string =>
-  runs.map((r) => r.text).join("");
 
 /** What a slide is called in a list: its first title, else its first words. */
 export function slideName(slide: Slide): string {

@@ -14,12 +14,11 @@ export const en = {
   // A pod with no Synap plan has no bundle carrying the map (founder,
   // 2 Dec 2026): the page says what the map is and where it comes from, in
   // a plain tone. No error, no dead button.
-  "map.plan.title": "The map comes with a Synap plan",
   "map.plan.body":
     "{kind, select, project {It shows what this project holds, runs, shows and connects to, across its spaces.} other {It shows what this space holds, runs, shows and connects to.}}",
   "map.old.title": "This pod’s renderers are older than the map",
   "map.old.body":
-    "Update them (Building blocks > Renderers) to get the map. Until then, the page keeps its identity and its tabs.",
+    "Update them (Settings > Renderers) to get the map. Until then, the page keeps its identity and its tabs.",
   "map.absent.unavailable": "The space map can’t be shown here.",
   "project.notFound": "This project couldn’t be found.",
   "project.notFoundHint": "It may have been deleted, or the link is stale.",
@@ -52,13 +51,12 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "map.tab": "Carte",
   "map.title": "Carte de {name}",
-  "map.plan.title": "La carte est incluse dans un abonnement Synap",
   "map.plan.body":
     "{kind, select, project {Elle montre ce que ce projet contient, exécute, affiche et relie, dans tous ses espaces.} other {Elle montre ce que cet espace contient, exécute, affiche et relie.}}",
   "map.old.title":
     "Les moteurs de rendu de ce pod sont plus anciens que la carte",
   "map.old.body":
-    "Mettez-les à jour (Briques > Moteurs de rendu) pour l’obtenir. D’ici là, la page garde son identité et ses onglets.",
+    "Mettez-les à jour (Réglages > Moteurs de rendu) pour l’obtenir. D’ici là, la page garde son identité et ses onglets.",
   "map.absent.unavailable":
     "La carte de l’espace ne peut pas être affichée ici.",
   "project.notFound": "Ce projet est introuvable.",

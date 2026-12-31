@@ -9,8 +9,9 @@
  * frame there), never re-drawn here.
  *
  * `color` (an identity token from the vocabulary door, `objectMark`) tints the
- * glyph chip and draws a thin top edge, so a type reads at a glance; the
- * chip word stays, so colour is never the only cue.
+ * glyph chip, so a type reads at a glance; the chip word stays, so colour is
+ * never the only cue. The card's one border is its ring: no coloured edge
+ * (founder: "the border style is cleaner").
  *
  * The whole card is ONE door to `href`: the name is the link, stretched over
  * the card. `actions` (a menu, a Change button) sit above the stretched link
@@ -111,14 +112,6 @@ export function GalleryCard({
           : "",
       ].join(" ")}
     >
-      {color && (
-        <span
-          aria-hidden
-          data-type-edge
-          className="pointer-events-none absolute inset-x-5 top-0 h-[3px] rounded-b-full"
-          style={{ backgroundColor: color }}
-        />
-      )}
       {preview}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">

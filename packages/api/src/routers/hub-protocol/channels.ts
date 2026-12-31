@@ -37,6 +37,8 @@ import {
   getWorkspaceMembership,
 } from "@synap/database";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import { canUserSeeChannel } from "@synap/database/channel-visibility";
+import { seatableInSpace } from "../channels/seatable-in-space.js";
 import { queryChannelMessages } from "../../utils/query-channel-messages.js";
 import {
   agents,
@@ -552,7 +554,9 @@ export const channelsRouter = router({
    * Requires: hub-protocol.write scope
    *
    * Governance rules:
-   *   - closed channels: agentUserId must be in metadata.participants → denied if not
+   *   - a participant is an agent whose seat holds (the channel read rule, in the
+   *     channel's own space, never the one the caller names)
+   *   - closed channels: participants only → denied if not
    *   - open channels:   first post from a new agent → lightweight "a2ai.join" proposal
    *                      subsequent posts from known participants → auto-approved
    *
@@ -571,13 +575,6 @@ export const channelsRouter = router({
     .mutation(async ({ input, ctx }) => {
       checkHubRateLimit(ctx.apiKeyId, "postToA2AIChannel");
       const agentUserId = (await actingAgentUserId(ctx, input.agentUserId))!;
-      // Verify agentUserId is a member of the workspace
-      await assertAgentInWorkspace(
-        agentUserId,
-        input.workspaceId,
-        ctx.userId ?? agentUserId
-      );
-
       // Verify channel exists and is A2AI type
       const channel = await db.query.channels.findFirst({
         where: and(
@@ -607,7 +604,10 @@ export const channelsRouter = router({
       // Membership is read from channel_members (source of truth) so the
       // per-member capability flags govern A2AI writes like every other channel.
       const participants: string[] = await getA2AIMemberIds(input.channelId);
-      const isKnownParticipant = participants.includes(agentUserId);
+      // The seat itself: what the key may do was asked just above.
+      const isKnownParticipant =
+        participants.includes(agentUserId) &&
+        (await canUserSeeChannel(db, channel.id, agentUserId));
 
       // Enforce closed channel access
       if (visibility === "closed" && !isKnownParticipant) {
@@ -625,7 +625,7 @@ export const channelsRouter = router({
         const perm = await checkPermissionOrPropose({
           userId,
           agentUserId,
-          workspaceId: input.workspaceId,
+          workspaceId: channel.workspaceId ?? undefined,
           grantWorkspaceId: channel.workspaceId ?? null,
           subjectType: "a2ai",
           action: "join",
@@ -653,6 +653,9 @@ export const channelsRouter = router({
           return { status: "denied" as const, reason: perm.reason };
         }
 
+        if (channel.workspaceId) {
+          await seatableInSpace(channel.workspaceId, [agentUserId]);
+        }
         // Auto-approved: add to channel_members (source of truth). Default
         // capability flags apply (canDraft/canPropose true, canAct false).
         await db
@@ -711,7 +714,7 @@ export const channelsRouter = router({
           userId: channel.userId,
           channelId: input.channelId,
           messageId,
-          workspaceId: input.workspaceId,
+          workspaceId: channel.workspaceId,
           data: { agentUserId },
         });
       });
@@ -735,7 +738,7 @@ export const channelsRouter = router({
           },
           userId: channel.userId,
         },
-        workspaceId: input.workspaceId ?? null,
+        workspaceId: channel.workspaceId,
         userId: channel.userId,
       });
 
@@ -813,12 +816,16 @@ export const channelsRouter = router({
     .query(async ({ input, ctx }) => {
       checkHubRateLimit(ctx.apiKeyId, "pollA2AIChannel");
 
-      const channel = await db.query.channels.findFirst({
-        where: and(
-          eq(channels.id, input.channelId),
-          eq(channels.channelType, ChannelType.AGENT_COLLAB)
-        ),
-      });
+      // One the caller reads; the participant rule below narrows it further.
+      const channel = ctx.userId
+        ? await db.query.channels.findFirst({
+            where: and(
+              eq(channels.id, input.channelId),
+              eq(channels.channelType, ChannelType.AGENT_COLLAB),
+              channelVisibilityWhere(ctx.userId)
+            ),
+          })
+        : undefined;
 
       if (!channel) {
         throw new TRPCError({

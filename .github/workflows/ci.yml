@@ -126,6 +126,10 @@ jobs:
       negctl: ${{ steps.decide.outputs.negctl }}
       negctl_tests: ${{ steps.decide.outputs.negctl_tests }}
       hold: ${{ steps.decide.outputs.hold }}
+      # 'true': a draft that waits for the merge queue. Every job below but
+      # Preflight is then skipped before it takes a runner. Only with
+      # hold=draft and the artifact the merge bot looks for uploaded.
+      held: ${{ steps.held.outcome == 'success' && 'true' || '' }}
       dependents: ${{ steps.decide.outputs.dependents }}
       cp_parity: ${{ steps.decide.outputs.cp_parity }}
       reuse: ${{ steps.decide.outputs.reuse }}
@@ -167,6 +171,31 @@ jobs:
           # off is a reviewed one-line PR.
           QUEUE_VERDICT: "on"
         run: node scripts/ci-changes.mjs
+
+      # MERGE QUEUE FIRST (founder, 2026-12-31): while the merge queue has an
+      # entry, a draft's jobs wait; the merge bot runs this again once it is
+      # empty (scripts/ci/queue-first.mjs). Never a ready PR, a queue entry or
+      # a push. If either step fails, the draft does not wait.
+      - name: Merge queue first (a draft waits while it has entries)
+        id: queue-first
+        if: ${{ github.event_name == 'pull_request' && steps.decide.outputs.hold == 'draft' }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HELD_FILE: ${{ runner.temp }}/queue-first/held.txt
+        run: node scripts/ci/queue-first.mjs
+
+      - name: This draft waits for the merge queue
+        id: held
+        if: ${{ steps.queue-first.outputs.busy == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waits-for-merge-queue
+          path: ${{ runner.temp }}/queue-first/held.txt
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
       # The tier this run's Full suite runs, in a step NAME beside "Tested
       # commit": a merge-queue entry reuses only a run of the FULL tier
@@ -281,7 +310,7 @@ jobs:
   gate-lint:
     name: "Release gate: lint"
     needs: [changes, preflight]
-    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gate == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gate == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -331,7 +360,7 @@ jobs:
   gate-build:
     name: "Release gate: typecheck, build, boot"
     needs: [changes, preflight]
-    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gate == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.gate == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -570,7 +599,7 @@ jobs:
   gate-deploy:
     name: "Release gate: deploy tests"
     needs: [changes, preflight]
-    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || (needs.changes.outputs.gate == 'true' && needs.changes.outputs.image == 'true')) }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || (needs.changes.outputs.gate == 'true' && needs.changes.outputs.image == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -590,7 +619,7 @@ jobs:
   gate-image:
     name: "Release gate: Docker image"
     needs: [changes, preflight]
-    if: ${{ !cancelled() && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || (needs.changes.outputs.gate == 'true' && needs.changes.outputs.image == 'true')) }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' && needs.preflight.outputs.hold != 'true' && (needs.changes.result != 'success' || (needs.changes.outputs.gate == 'true' && needs.changes.outputs.image == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -619,9 +648,11 @@ jobs:
   # run's summary. A job skipped by its `if:` would pass the required check
   # silently (#441: skipped never counts as passed).
   release-gate:
-    name: Release gate
+    # Another name while it waits: GitHub counts a skipped job as passed (#441).
+    # (It shows a skipped job under this expression's text, never evaluated.)
+    name: ${{ needs.changes.outputs.held == 'true' && 'Release gate not run (merge queue first)' || 'Release gate' }}
     needs: [changes, preflight, gate-lint, gate-build, gate-deploy, gate-image]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -1021,7 +1052,7 @@ jobs:
     # One line: the tripwires read a job's `needs:` as one line.
     # prettier-ignore
     needs: [changes, preflight, full-suite-shard, full-suite-infra, full-suite-shard-rerun]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -1151,13 +1182,15 @@ jobs:
   # (the failed run prints the command), or with a built tree `pnpm regen`,
   # and commit docs/reference/.
   reference-docs:
-    name: Reference docs are current
+    # Another name while it waits: GitHub counts a skipped job as passed (#441).
+    # (It shows a skipped job under this expression's text, never evaluated.)
+    name: ${{ needs.changes.outputs.held == 'true' && 'Reference docs not run (merge queue first)' || 'Reference docs are current' }}
     needs: [changes, preflight]
     # NEVER SKIPPED (2026-10-29): a merge-queue entry that reuses its PR's
     # all-green run on the same tree (`reuse`) passes through the "Reused"
     # step, which names the reused run; a failed `changes` leaves reuse empty:
     # the work runs.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -1343,7 +1376,7 @@ jobs:
     # touch the API surface (scripts/ci/affected.mjs API_SURFACE) passes
     # through the "Not affected" step, which names the decision in the run's
     # summary. Main runs the e2e suite on every push.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -1531,9 +1564,11 @@ jobs:
   # relay-tsc at every new main head): its red is fixed by one owner, as a red
   # main is (.claude/rules/github-ci.md), in the dependent or in backend.
   dependent-repos:
-    name: Dependent repos typecheck
+    # Another name while it waits: GitHub counts a skipped job as passed (#441).
+    # (It shows a skipped job under this expression's text, never evaluated.)
+    name: ${{ needs.changes.outputs.held == 'true' && 'Dependent repos not run (merge queue first)' || 'Dependent repos typecheck' }}
     needs: [changes, preflight]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.changes.outputs.held != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     # Two halves in ONE required check (founder, 1 Dec 2026, option D of

@@ -286,7 +286,7 @@
     ],
     "skillGroup": "build",
     "alwaysOn": false,
-    "summary": "Document grammar: :::synap-entity/view/cell embeds (settings in a ```json body block, never cellProps; charts are snapshots by default: data + capturedAt) + [[kind:id|label]] inline markers.",
+    "summary": "Document grammar: :::synap-entity/view/cell embeds (settings in a ```json body block, never cellProps; charts are snapshots by default: data + capturedAt) + [[kind:id|label]] inline markers. Also how to show a view, chart or card in a room message.",
     "delivery": {
       "autoSeed": true,
       "cliBundle": true,
