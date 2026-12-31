@@ -116,7 +116,7 @@ describe("Approvals › By tool", () => {
       agentAction("document.update"),
       agentAction("entity.create"),
     ]);
-    expect(html).toContain("Approvals on tools only.");
+    expect(html).toContain("Exceptions on tools only.");
     expect(html).toContain("data-tools-grid-off");
     expect(html).toContain(
       "2 exceptions are on the pod’s own actions, not on a tool."

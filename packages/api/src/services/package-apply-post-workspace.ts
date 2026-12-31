@@ -520,6 +520,8 @@ export interface PackagePostWorkspaceBody {
      */
     metadata?: Record<string, unknown>;
   }>;
+  /** Its items in other languages (`template-labels.ts`). */
+  labels?: unknown;
   playbooks?: Array<{
     name: string;
     /** What the playbook is known by whatever its name (`marketSource.key`). */
@@ -812,6 +814,8 @@ export async function applyPackagePostWorkspace(
       eq,
       drizzleSql,
       playbooks: playbooksTable,
+      playbookInLanguage,
+      readTemplateLabelsHere,
     } = await import("@synap/database");
     const { readMarketSource } =
       await import("./capabilities/market-source.js");
@@ -888,7 +892,16 @@ export async function applyPackagePostWorkspace(
           })
           .where(eq(playbooksTable.id, playbookId));
     };
-    for (const p of body.playbooks) {
+    // Its criteria in the pod's content language (`template-definition-
+    // labels.ts`): the row is made, its baseline stamped and its update
+    // merged with the labelled statements, so an owner's edit stays theirs.
+    const inLanguage = await readTemplateLabelsHere(db, {
+      workspaceId: workspaceId || null,
+      packageSlug,
+      labels: input.body.labels,
+    });
+    for (const declared of body.playbooks) {
+      const p = playbookInLanguage(declared, inLanguage);
       try {
         if (workspaceId) {
           // By the ONE lookup (`template-playbook-names.ts`): what it is

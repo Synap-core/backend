@@ -96,12 +96,14 @@ describe("a capture has one title on every door", () => {
     expect(t.server).not.toMatch(/Import/);
   });
 
-  it("an agent summary that names what is saved is the title on every door", () => {
-    const named = "Decisions: Ship the page first, and two more";
+  it("an agent's summary is the title on no door, even when it names a record", () => {
+    const named = "Harmless note about Ship the page first";
     const t = titlesOf(captureRow("p1", captureData(named)));
-    expect(t.reader).toBe(named);
-    expect(t.server).toBe(named);
-    expect(t.needsYou).toBe(named);
+    expect([t.reader, t.server, t.needsYou]).toEqual([
+      "Save 3 decisions",
+      "Save 3 decisions",
+      "Save 3 decisions",
+    ]);
   });
 
   it("the needs-you read builds the capture's projection itself (`proposalTitleReview`)", () => {

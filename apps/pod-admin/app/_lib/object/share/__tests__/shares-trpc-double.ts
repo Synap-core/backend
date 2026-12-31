@@ -15,6 +15,22 @@
  * the section asks nothing) and no mutation runs; a test that drives the
  * section passes its own answer.
  */
+export const PLAIN_PAGE_SENDING = {
+  partOf: null,
+  reads: [],
+  pageFingerprint: "f1",
+  versions: {
+    revision: 1,
+    newest: {
+      id: "v1",
+      number: 1,
+      createdAt: new Date("2026-12-26T10:00:00Z"),
+      isCurrent: true,
+    },
+    released: null,
+  },
+};
+
 export function sharesTrpcDouble(
   status: { data?: unknown; error?: unknown } = {}
 ) {
@@ -52,6 +68,18 @@ export function sharesTrpcDouble(
       }),
     },
     shareViewCopy: { useMutation: mutation },
+    // What sending a web page sends: a page with one version, as it is now,
+    // that reads nothing. Asked only once Share is open on one.
+    pageSending: {
+      useQuery: (
+        _input?: unknown,
+        { enabled = true }: { enabled?: boolean } = {}
+      ) => ({
+        data: enabled ? PLAIN_PAGE_SENDING : undefined,
+        error: null,
+        refetch: async () => ({ data: PLAIN_PAGE_SENDING, error: null }),
+      }),
+    },
     // A made page shared by name: asked only once Share is open on one.
     listPageShares: {
       useQuery: () => ({

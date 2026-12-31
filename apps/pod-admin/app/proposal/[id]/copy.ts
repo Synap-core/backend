@@ -316,18 +316,18 @@ export const en = {
   // The one line a decided document request shows (design §3.4).
   "decided.approvedByYou": "Approved by you",
   "decided.approvedBy": "Approved by {who}",
-  "decided.approvedByRule": "Approved by a standing rule",
-  "decided.approvedByYourRule": "Approved by your rule “{rule}”",
+  "decided.approvedByRule": "Approved by an exception",
+  "decided.approvedByYourRule": "Approved by your exception “{rule}”",
   // Approved with some of its items left out (a board change's shapes).
   "decided.kept": "Kept {kept} of {of}",
-  "decided.undoRule": "Undo rule",
-  "decided.editRule": "Edit rule",
-  "decided.ruleUndone": "Rule taken back",
+  "decided.undoRule": "Undo exception",
+  "decided.editRule": "Edit exception",
+  "decided.ruleUndone": "Exception removed",
   "decided.ruleUndoneHint":
     "The next request like this one will ask you again.",
-  "decided.ruleUndoFailed": "The rule wasn’t taken back",
+  "decided.ruleUndoFailed": "The exception wasn’t removed",
   // The reason mark's door: the rule or the setting behind the ask.
-  "reason.openRule": "See the rule",
+  "reason.openRule": "See the exception",
   "reason.openDefaults": "See your approval settings",
   "decided.approved": "Approved",
   "decided.rejectedByYou": "Rejected by you",
@@ -784,16 +784,17 @@ export const fr: Catalog<typeof en> = {
     "Toutes les modifications sont laissées de côté\u00a0: rejetez tout pour clore la demande. Tout approuver les appliquerait quand même.",
   "decided.approvedByYou": "Approuvé par vous",
   "decided.approvedBy": "Approuvé par {who}",
-  "decided.approvedByRule": "Approuvé par une règle permanente",
-  "decided.approvedByYourRule": "Approuvé par votre règle «\u00a0{rule}\u00a0»",
+  "decided.approvedByRule": "Approuvé par une exception",
+  "decided.approvedByYourRule":
+    "Approuvé par votre exception «\u00a0{rule}\u00a0»",
   "decided.kept": "{kept} sur {of} gardées",
-  "decided.undoRule": "Annuler la règle",
-  "decided.editRule": "Modifier la règle",
-  "decided.ruleUndone": "Règle retirée",
+  "decided.undoRule": "Annuler l’exception",
+  "decided.editRule": "Modifier l’exception",
+  "decided.ruleUndone": "Exception retirée",
   "decided.ruleUndoneHint":
     "La prochaine demande comme celle-ci vous sera de nouveau soumise.",
-  "decided.ruleUndoFailed": "La règle n’a pas été retirée",
-  "reason.openRule": "Voir la règle",
+  "decided.ruleUndoFailed": "L’exception n’a pas été retirée",
+  "reason.openRule": "Voir l’exception",
   "reason.openDefaults": "Voir vos réglages d’approbation",
   "decided.approved": "Approuvé",
   "decided.rejectedByYou": "Rejeté par vous",
@@ -912,34 +913,34 @@ export function proposalPageT() {
  * opt-in "Also approve the N waiting like this one". The option and rule
  * words are the derivation's (`@synap-core/types`); the sheet's own words are
  * here. A rule set from a request is taken back in Settings › Review, which
- * lists the "your AIs" rows too, or in Approvals.
+ * lists the "your AIs" rows too, or in Exceptions.
  * `never.reason` is the rejection reason the AI reads.
  */
 export const alwaysEn = {
   "always.trigger": "Always approve…",
   "always.title": "Always approve",
-  "always.save": "Approve and save rule",
+  "always.save": "Approve and save exception",
   "always.alsoWaiting":
     "{n, plural, one {Also approve the other request waiting like this one} other {Also approve the # waiting like this one}}",
   "always.done.body": "From now on: {name}. Take it back in Settings.",
-  "always.ruleSaved": "Rule saved",
-  "always.ruleFailed": "Approved, but the rule wasn’t saved",
+  "always.ruleSaved": "Exception saved",
+  "always.ruleFailed": "Approved, but the exception wasn’t saved",
   "always.ruleFailedHint": "The next request like this one will ask you again.",
-  "always.editRule": "Edit rule",
+  "always.editRule": "Edit exception",
   "sheet.levels": "Who it applies to",
   "sheet.cancel": "Cancel",
-  "sheet.changeLater": "Change it later in Approvals",
-  "sheet.loading": "Reading what this rule would cover…",
-  "sheet.failed": "What this rule would cover couldn’t be read.",
-  "sheet.none": "No standing rule fits this change. Decide it here.",
-  "sheet.refused": "No rule can skip this: {sentence}",
+  "sheet.changeLater": "Change it later in Exceptions",
+  "sheet.loading": "Reading what this exception would cover…",
+  "sheet.failed": "What this exception would cover couldn’t be read.",
+  "sheet.none": "No exception fits this change. Decide it here.",
+  "sheet.refused": "No exception can skip this: {sentence}",
   "never.trigger": "Always reject…",
   "never.title": "Always reject",
-  "never.save": "Reject and save rule",
+  "never.save": "Reject and save exception",
   "never.reason":
     "Refused for good: you will not be allowed to make this change again.",
   "never.done.body": "From now on: {name}. Take it back in Settings.",
-  "never.ruleFailed": "Nothing changed: the rule wasn’t saved",
+  "never.ruleFailed": "Nothing changed: the exception wasn’t saved",
   "never.ruleFailedHint": "This request is still waiting for you.",
   "never.rejectFailed": "Refused from now on, but this request is still open",
 } as const;
@@ -947,32 +948,32 @@ export const alwaysEn = {
 export const alwaysFr: Catalog<typeof alwaysEn> = {
   "always.trigger": "Toujours approuver…",
   "always.title": "Toujours approuver",
-  "always.save": "Approuver et enregistrer la règle",
+  "always.save": "Approuver et enregistrer l’exception",
   "always.alsoWaiting":
     "{n, plural, one {Approuver aussi l’autre demande en attente comme celle-ci} other {Approuver aussi les # en attente comme celle-ci}}",
   "always.done.body":
     "Désormais\u00a0: {name}. Vous pouvez le retirer dans Réglages.",
-  "always.ruleSaved": "Règle enregistrée",
-  "always.ruleFailed": "Approuvée, mais la règle n’a pas été enregistrée",
+  "always.ruleSaved": "Exception enregistrée",
+  "always.ruleFailed": "Approuvée, mais l’exception n’a pas été enregistrée",
   "always.ruleFailedHint":
     "La prochaine demande comme celle-ci vous sera de nouveau soumise.",
-  "always.editRule": "Modifier la règle",
+  "always.editRule": "Modifier l’exception",
   "sheet.levels": "À qui elle s’applique",
   "sheet.cancel": "Annuler",
-  "sheet.changeLater": "Modifiable ensuite dans Approbations",
-  "sheet.loading": "Lecture de ce que cette règle couvrirait…",
-  "sheet.failed": "Ce que cette règle couvrirait n’a pas pu être lu.",
-  "sheet.none":
-    "Aucune règle permanente ne convient à ce changement. Décidez-le ici.",
-  "sheet.refused": "Aucune règle ne peut éviter ceci\u00a0: {sentence}",
+  "sheet.changeLater": "Modifiable ensuite dans Exceptions",
+  "sheet.loading": "Lecture de ce que cette exception couvrirait…",
+  "sheet.failed": "Ce que cette exception couvrirait n’a pas pu être lu.",
+  "sheet.none": "Aucune exception ne convient à ce changement. Décidez-le ici.",
+  "sheet.refused": "Aucune exception ne peut éviter ceci\u00a0: {sentence}",
   "never.trigger": "Toujours rejeter…",
   "never.title": "Toujours rejeter",
-  "never.save": "Rejeter et enregistrer la règle",
+  "never.save": "Rejeter et enregistrer l’exception",
   "never.reason":
     "Refusé définitivement\u00a0: vous ne pourrez plus faire ce changement.",
   "never.done.body":
     "Désormais\u00a0: {name}. Vous pouvez le retirer dans Réglages.",
-  "never.ruleFailed": "Rien n’a changé\u00a0: la règle n’a pas été enregistrée",
+  "never.ruleFailed":
+    "Rien n’a changé\u00a0: l’exception n’a pas été enregistrée",
   "never.ruleFailedHint": "Cette demande vous attend toujours.",
   "never.rejectFailed": "Refusé désormais, mais cette demande reste ouverte",
 };
