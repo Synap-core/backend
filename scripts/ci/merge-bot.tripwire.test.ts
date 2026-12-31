@@ -1351,6 +1351,9 @@ if (path.includes("workflows/merge-bot.yml/runs?status=success")) { if (data.bot
 if (path.includes("runs?branch=main&event=push")) { if (data.mainRuns === null) die("gh: HTTP 502"); say({ workflow_runs: data.mainRuns || [] }); }
 if ((m = /runs\\?event=pull_request&head_sha=([0-9a-f]+)/.exec(path))) say({ workflow_runs: (data.prRuns || {})[m[1]] || [] });
 if (path.includes("pulls?state=closed&base=main")) { if (data.merged === null) die("gh: HTTP 502"); say(data.merged || []); }
+if (path.includes("actions/artifacts?name=waits-for-merge-queue")) say({ artifacts: data.held || [] });
+if (method === "POST" && /actions\\/runs\\/\\d+\\/rerun$/.test(path)) say({});
+if ((m = /actions\\/runs\\/(\\d+)$/.exec(path))) say((data.runs || {})[m[1]] || {});
 if (path.endsWith("git/ref/heads/main")) say({ object: { sha: data.mainSha } });
 if (path.includes("rules/branches/main")) { if (data.rules === undefined) die("gh: Not Found (HTTP 404)"); say(data.rules); }
 if ((m = /pulls\\/(\\d+)\\/files\\?per_page=100&page=(\\d+)/.exec(path))) {
@@ -2830,6 +2833,94 @@ describe("merge-bot: a /hold from a member whose org membership is private (find
     const other = await run("stranger");
     expect(other.r.dequeued).toEqual([]);
     expect(mutations(other.calls, "dequeuePullRequest")).toEqual([]);
+  });
+});
+
+describe("merge-bot: drafts wait for the merge queue (H)", () => {
+  const D = sha("d");
+  const draft = () =>
+    pr({ number: 3, id: "PR_3", headRefOid: D, isDraft: true });
+  const data = (over: Pr = {}) => ({
+    prs: [draft()],
+    held: [
+      {
+        name: "waits-for-merge-queue",
+        expired: false,
+        created_at: "2026-10-29T11:01:00Z",
+        workflow_run: { id: 77, head_sha: D },
+      },
+    ],
+    runs: {
+      77: {
+        id: 77,
+        name: "CI",
+        path: ".github/workflows/ci.yml",
+        event: "pull_request",
+        status: "completed",
+        head_sha: D,
+        head_branch: "feat/a-thing",
+        head_repository: { full_name: BACKEND },
+        run_started_at: "2026-10-29T11:00:00Z",
+      },
+    },
+    prRuns: { [D]: [{ id: 77 }] },
+    pulls: { 3: { state: "open", draft: true, head: { sha: D } } },
+    ...over,
+  });
+  const reruns = (calls: Call[]) =>
+    calls.filter((c) => /\/rerun$/.test(c.args[3] ?? ""));
+
+  it("an empty queue: the held run starts again, with the job's token", async () => {
+    const { r, calls, out } = await bot(data());
+    expect(r).toMatchObject({ code: 0, released: [77] });
+    expect(reruns(calls)).toHaveLength(1);
+    expect(reruns(calls)[0]).toMatchObject({ token: "read-token" });
+    expect(reruns(calls)[0].args.slice(1, 4)).toEqual([
+      "-X",
+      "POST",
+      `repos/${BACKEND}/actions/runs/77/rerun`,
+    ]);
+    expect(out).toContain("#3 CI started again (run 77)");
+  });
+  it("a PR's own pass starts every draft's run, not only its own", async () => {
+    const { r } = await bot(data(), {
+      vars: { GITHUB_EVENT_NAME: "workflow_run" },
+      payload: {
+        workflow_run: { id: 9, event: "pull_request", head_sha: sha("9") },
+      },
+    });
+    expect(r.released).toEqual([77]);
+  });
+  it("a queue with an entry: nothing starts, nothing is even listed", async () => {
+    const queued = pr({
+      number: 1,
+      id: "PR_1",
+      headRefOid: sha("1"),
+      isInMergeQueue: true,
+    });
+    const { r, calls, out } = await bot(data({ prs: [queued, draft()] }));
+    expect(r.released).toEqual([]);
+    expect(out).toContain("drafts wait: 1 PR(s) in the merge queue");
+    expect(calls.some((c) => /artifacts/.test(c.args[3] ?? ""))).toBe(false);
+  });
+  it("a PR enqueued in this pass counts as in the queue", async () => {
+    const green = pr({ number: 1, id: "PR_1", headRefOid: sha("1") });
+    const { r, calls } = await bot(
+      data({
+        prs: [green, draft()],
+        checks: { [sha("1")]: greenOn(sha("1")) },
+      })
+    );
+    expect(r.enqueued).toEqual([1]);
+    expect(r.released).toEqual([]);
+    expect(reruns(calls)).toEqual([]);
+  });
+  it("a dry run says it and writes nothing", async () => {
+    const { calls, out } = await bot(data(), {
+      vars: { MERGE_BOT_DRY_RUN: "true" },
+    });
+    expect(out).toContain("#3 WOULD run CI again (run 77)");
+    expect(calls.filter(isWrite)).toEqual([]);
   });
 });
 

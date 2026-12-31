@@ -72,7 +72,11 @@ const jobsOf = (text: string) =>
       if: /^ {4}if: (.+)$/m.exec(block)?.[1] ?? "",
       block,
     }));
-const JOBS = jobsOf(WF);
+const ALL_JOBS = jobsOf(WF);
+/** The job that asks whether the merge queue has entries (queue-first.mjs). */
+const GATE = ALL_JOBS.find((j) => j.id === "queue-first");
+/** The jobs that test the draft. */
+const JOBS = ALL_JOBS.filter((j) => j.id !== "queue-first");
 // The per-package vitest loop of a `run:` block: from `failed=""` to `done`.
 const loopOf = (block: string) => {
   const lines = block.split("\n").map((l) => l.trim());
@@ -267,7 +271,8 @@ describe("3b. the early post payload: files, kinds and a fix hint", () => {
 });
 
 describe("4. the workflow can never pass for CI", () => {
-  it("finds its two jobs", () => {
+  it("finds its two jobs, and the one that makes them wait", () => {
+    expect(GATE).toBeDefined();
     expect(JOBS.map((j) => j.id)).toEqual([
       "early-tripwires",
       "targeted-tests",
@@ -277,7 +282,7 @@ describe("4. the workflow can never pass for CI", () => {
   it("is not named CI, and no job is named like a required check", () => {
     expect(/^name: (.+)$/m.exec(WF)?.[1]).toBe("Draft tests");
     expect(REQUIRED_CHECKS.length).toBeGreaterThanOrEqual(5);
-    for (const j of JOBS) {
+    for (const j of ALL_JOBS) {
       expect(j.name, j.id).not.toBe("");
       for (const req of [...REQUIRED_CHECKS, ...QUEUE_REUSE_CHECKS])
         expect(j.name.toLowerCase().startsWith(req.toLowerCase()), j.name).toBe(
@@ -348,7 +353,8 @@ describe("4. the workflow can never pass for CI", () => {
 
   it("read-only, no PR comment, and only the secrets ci.yml's setup passes", () => {
     expect(WF).toMatch(/^permissions:\n {2}contents: read\n\n/m);
-    expect(WF).not.toMatch(/^ {4}permissions:/m);
+    for (const j of JOBS)
+      expect(j.block, j.id).not.toMatch(/^ {4}permissions:/m);
     expect(WF).not.toMatch(/: write\b/);
     expect(WF).not.toMatch(/gh (pr|issue) comment|\/comments\b|createComment/);
     const secrets = [...WF.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]);
@@ -357,7 +363,8 @@ describe("4. the workflow can never pass for CI", () => {
       "CROSS_REPO_TOKEN",
       "SYNAP_READER_APP_KEY",
     ]);
-    expect(WF).not.toContain("github.token");
+    // The gate reads the merge queue; the jobs that run the PR's tests get none.
+    for (const j of JOBS) expect(j.block, j.id).not.toContain("github.token");
   });
 
   it("the early job's last step keeps the verdict file as an artifact, and holds no secret", () => {

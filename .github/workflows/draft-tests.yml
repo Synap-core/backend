@@ -53,9 +53,54 @@ permissions:
   contents: read
 
 jobs:
+  # MERGE QUEUE FIRST (founder, 2026-12-31): while the merge queue has an
+  # entry, the two jobs below are skipped before they take a runner; the merge
+  # bot runs this again once it is empty (scripts/ci/queue-first.mjs). Its `if:`
+  # is the two jobs' own conditions, joined. No concurrency group: `opened` and
+  # `labeled` arrive together and each needs its own answer. If it fails, the
+  # tests run.
+  queue-first:
+    name: Merge queue first (drafts wait)
+    if: ${{ github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && (github.event.action != 'labeled' || github.event.label.name == 'run-tests') && (github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'run-tests')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # The merge queue's length (GraphQL).
+      pull-requests: read
+    outputs:
+      held: ${{ steps.held.outcome == 'success' && 'true' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci/queue-first.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Does the merge queue have entries
+        id: queue-first
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HELD_FILE: ${{ runner.temp }}/queue-first/held.txt
+        run: node scripts/ci/queue-first.mjs
+
+      - name: This draft waits for the merge queue
+        id: held
+        if: ${{ steps.queue-first.outputs.busy == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: waits-for-merge-queue
+          path: ${{ runner.temp }}/queue-first/held.txt
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
   early-tripwires:
     name: Early tripwires (draft, shadow)
-    if: ${{ github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && github.event.action != 'labeled' && (github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'run-tests')) }}
+    needs: queue-first
+    if: ${{ !cancelled() && needs.queue-first.outputs.held != 'true' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && github.event.action != 'labeled' && (github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'run-tests')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One run per PR; a newer push cancels the older one. A `labeled` event, or
@@ -140,7 +185,8 @@ jobs:
 
   targeted-tests:
     name: Draft tests (run-tests label)
-    if: ${{ github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && contains(github.event.pull_request.labels.*.name, 'run-tests') && (github.event.action != 'labeled' || github.event.label.name == 'run-tests') }}
+    needs: queue-first
+    if: ${{ !cancelled() && needs.queue-first.outputs.held != 'true' && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'negctl/') && contains(github.event.pull_request.labels.*.name, 'run-tests') && (github.event.action != 'labeled' || github.event.label.name == 'run-tests') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One run per PR; a newer push cancels the older one. Another label's
