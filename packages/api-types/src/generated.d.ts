@@ -8219,6 +8219,15 @@ export type VerbOffer = {
 	/** The row's words. */
 	text: string;
 };
+/**
+ * An offer as the pod keeps it: with the catalog its package came from, written
+ * by the installer, never read from the package. `synap` = Synap's official
+ * catalog (`OFFICIAL_SOURCE_ID`), another id = a catalog added on this pod,
+ * null = a definition applied by hand.
+ */
+export type StoredVerbOffer = VerbOffer & {
+	source: string | null;
+};
 export type SkillKind = "builtin" | "code" | "declarative" | "instruction";
 /**
  * Declarative spec for a `kind:'declarative'` capability verb — a deterministic
@@ -36010,6 +36019,8 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
 }
 /** A verb's offer, and what choosing its row would do. */
 export interface VerbOfferState extends VerbOffer {
+	/** The catalog its package came from (`StoredVerbOffer.source`). */
+	publisher: string | null;
 	/** The skill does not declare itself a read (`metadata.readOnly`). */
 	writes: boolean;
 	/** It needs more than the typed text (another required input) or is metered. */
@@ -82113,6 +82124,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				offer?: {
 					accepts: "email" | "hostname";
 					input: string;
+					source: string | null;
 					text: string;
 				} | undefined;
 				parameters?: Record<string, unknown> | undefined;
@@ -82285,7 +82297,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: SkillKind;
 					metadata: Record<string, unknown>;
 					name: string;
-					offer: VerbOffer | null;
+					offer: StoredVerbOffer | null;
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
@@ -82573,7 +82585,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: SkillKind;
 					metadata: Record<string, unknown>;
 					name: string;
-					offer: VerbOffer | null;
+					offer: StoredVerbOffer | null;
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
@@ -82650,6 +82662,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				offer?: {
 					accepts: "email" | "hostname";
 					input: string;
+					source: string | null;
 					text: string;
 				} | null | undefined;
 				parameters?: Record<string, unknown> | undefined;
@@ -84654,7 +84667,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: SkillKind;
 					metadata: Record<string, unknown>;
 					name: string;
-					offer: VerbOffer | null;
+					offer: StoredVerbOffer | null;
 					parameters: unknown;
 					provenAt: Date | null;
 					providerSpec: ProviderVerbSpec | null;
