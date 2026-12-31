@@ -167,6 +167,6 @@ describe("the team-person bridge under the match verdict", () => {
 
 describe("a sync's held match", () => {
   it.todo(
-    "plans no update on a record its owner reads but may not change (with the connection guard, once it is shared)"
+    "plans no update on a record its owner reads but may not change"
   );
 });

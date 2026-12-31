@@ -312,7 +312,7 @@ export class EntityUpsertService {
       );
 
     // The exact link's record, judged for the person: one they read but may
-    // not change is held (nothing written), and so is one they may no longer
+    // not change is held (nothing written), and so is one they may not
     // read that carries this link of theirs (never a new copy at each run).
     const linkVerdict = match?.entity
       ? (

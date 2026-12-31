@@ -5,7 +5,7 @@
  * caller that asks for the pod-wide answer passes `podWideBecause`; each one
  * is listed here with what it does with a record the person may not read.
  *
- * Does NOT cover: an indexed signal table read that skips the resolver.
+ * It reads the callers of the resolver.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
