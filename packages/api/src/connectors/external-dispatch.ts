@@ -2987,8 +2987,9 @@ function isPlacedForRequest(placedIn: string | null): boolean {
  * Is this the key of a tool PLACED in the space of the approved request being
  * applied, or for the whole pod? Whoever put it there gave it to them: the
  * tool's own static key, set by the key's owner (they made the tool, or the
- * key is their connection of the tool's capability). Never a key picked for
- * the call, nor one resolved per person.
+ * key is their connection of the tool's capability). The tool must be on: a
+ * change of its key or address turns it off until it is reviewed. Never a key
+ * picked for the call, nor one resolved per person.
  */
 async function isKeyOfPlacedTool(
   secretRow: { userId: string; capabilityId: string | null },
@@ -3004,6 +3005,14 @@ async function isKeyOfPlacedTool(
     input.connectionSelector?.contextObjectId
   )
     return false;
+  // A way to connect is governed by its tool.
+  const governing = tool.methodOf
+    ? await db.query.tools.findFirst({
+        where: eq(tools.id, tool.methodOf),
+        columns: { approved: true },
+      })
+    : tool;
+  if (!governing?.approved) return false;
   return (
     tool.createdBy === secretRow.userId ||
     (await isOwnCapabilityKey(

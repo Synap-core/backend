@@ -155,6 +155,7 @@ import { capabilityContainersRouter } from "../../routers/capability-containers.
 import { CAPABILITY_DEFINITION_APPLIER } from "./definition-applier.js";
 import type { Context } from "../../types/context.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
+import { assertMayNameKeys } from "../vault/may-name-key.js";
 import { requireServerManager } from "../../utils/workspace-role.js";
 import {
   interpolateDeep,
@@ -1202,6 +1203,20 @@ export async function createCapabilityFromDefinition(
           t,
           null,
           verbs
+        );
+        const held = await db
+          .select({ ref: toolsTable.credentialRef })
+          .from(toolsTable)
+          .where(eq(toolsTable.methodOf, existingAnchor.id));
+        await assertMayNameKeys(
+          methodRows
+            .map((m) => m.credentialRef)
+            .filter((ref) => !held.some((h) => h.ref === ref)),
+          {
+            userId,
+            workspaceId: connWorkspaceId ?? null,
+            what: `Tool "${t.name}"`,
+          }
         );
         await writeToolMethodRows(
           db,
