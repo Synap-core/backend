@@ -10,14 +10,22 @@
  * re-admits a person (identity-link receipts, the invite-is-the-consent
  * link). Membership is read on each use, never from the moment of linking.
  *
- * Access = a live space or project membership, OWNING a live space (its
- * `owner_id`: a space's owner may hold no member row, and every read floor
- * already counts them), the Pod owner/admin role, or a LIVE `pod_members` row (a pod invite on a pod with no ordinary space yet;
- * founder Q-B1, 0357). A removed person's row carries `removed_at`.
+ * Access = a space or project membership, OWNING a space (its `owner_id`: a
+ * space's owner may hold no member row, and every read floor already counts
+ * them), the Pod owner/admin role, or a LIVE `pod_members` row (a pod invite on
+ * a pod with no ordinary space yet; founder Q-B1, 0357). A removed person's row
+ * carries `removed_at`.
+ *
+ * Archiving a space, or a project that is no longer active, takes nobody's seat
+ * away: its people still read it. And whoever the Pod Admin space names as its
+ * owner is never locked out for want of a seat. Neither gives a scope or a role
+ * (`otherPlace`: a scope is a place to work in now), and neither lets back in
+ * somebody who was removed from the pod.
  */
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../client-pg.js";
+import { events } from "../schema/events.js";
 import { projectMembers } from "../schema/project-members.js";
 import { projects } from "../schema/projects.js";
 import {
@@ -43,6 +51,11 @@ export type PodUserAccess = {
     workspaceId: string | null;
     role: "owner" | "admin" | "editor" | "viewer";
   }>;
+  /**
+   * Set when they hold a place that is no scope: in an archived space, in a
+   * project that is not active, or as the named owner of the Pod Admin space.
+   */
+  otherPlace?: true;
 };
 
 type WorkspaceMembershipSnapshot = {
@@ -129,10 +142,12 @@ export function projectPodUserAccess(
  *
  * A live space they OWN with no member row reads as a scope with the role
  * `owner`; where a member row exists, its role is the answer. A system space
- * never counts this way: the Pod role comes from a seat, never from `owner_id`.
+ * never does: the Pod role comes from a seat, never from `owner_id`.
  * Nor does any space for a person REMOVED from the pod (`removed_at` set): the
  * name a space still carries must not let them back in. A seat given since
- * does, on its own; a new pod invite clears the removal.
+ * does, on its own; a new pod invite clears the removal. In an archived space
+ * or a project that is not active, only a seat younger than the removal does,
+ * a removal known from the log included ({@link removedFromPodAt}).
  *
  * `pod_members` counts only while LIVE (`removed_at` null): the row records
  * how a person joined, and `removeFromPod` stamps `removed_at` instead of
@@ -150,6 +165,7 @@ export async function readPodUserAccess(
           role: workspaceMembers.role,
           systemSlug: workspaces.systemSlug,
           workspaceArchivedAt: workspaces.archivedAt,
+          since: workspaceMembers.joinedAt,
         })
         .from(workspaceMembers)
         .innerJoin(workspaces, eq(workspaces.id, workspaceMembers.workspaceId))
@@ -162,6 +178,7 @@ export async function readPodUserAccess(
           status: projects.status,
           workspaceArchivedAt: workspaces.archivedAt,
           workspaceSystemSlug: workspaces.systemSlug,
+          since: projectMembers.createdAt,
         })
         .from(projectMembers)
         .innerJoin(projects, eq(projects.id, projectMembers.projectId))
@@ -176,16 +193,14 @@ export async function readPodUserAccess(
         .where(eq(podMembers.userId, userId))
         .limit(1),
       conn
-        .select({ workspaceId: workspaces.id })
+        .select({
+          workspaceId: workspaces.id,
+          systemSlug: workspaces.systemSlug,
+          archivedAt: workspaces.archivedAt,
+        })
         .from(workspaces)
-        .where(
-          and(
-            // The name counts only while no seat contradicts it (the one rule).
-            ownsSpaceWhere(userId),
-            isNull(workspaces.archivedAt),
-            isNull(workspaces.systemSlug)
-          )
-        ),
+        // The name counts only while no seat contradicts it (the one rule).
+        .where(ownsSpaceWhere(userId)),
     ]);
   const [podMember] = podMemberRows;
   const removed = !!podMember?.removedAt;
@@ -195,8 +210,14 @@ export async function readPodUserAccess(
     [
       ...memberships,
       ...owned
-        .filter((space) => !removed && !seated.has(space.workspaceId))
-        .map((space) => ({ ...space, role: "owner", systemSlug: null })),
+        .filter(
+          (space) =>
+            !removed &&
+            !space.systemSlug &&
+            !space.archivedAt &&
+            !seated.has(space.workspaceId)
+        )
+        .map((space) => ({ ...space, role: "owner" })),
     ],
     projectMemberships,
     live !== null
@@ -210,13 +231,53 @@ export async function readPodUserAccess(
     live?.podRole ?? null,
     "readPodUserAccess"
   );
-  return access;
+  if (hasActivePodAccess(access)) return access;
+  // What is no scope: whoever the live Pod Admin space names (the system space
+  // is the only one whose name counts here), and the seats that stay in an
+  // archived space or a project that is not active.
+  const namesThePod = owned.some((s) => s.systemSlug && !s.archivedAt);
+  const seats = [
+    ...memberships.filter((m) => m.workspaceArchivedAt && !m.systemSlug),
+    ...projectMemberships,
+  ].filter((seat) => workspaceRoles.has(seat.role));
+  if (!namesThePod && seats.length === 0) return access;
+  const left = podMember?.removedAt ?? (await removedFromPodAt(userId, conn));
+  const holds =
+    !left || seats.some((seat) => !!seat.since && seat.since > left);
+  return holds ? { ...access, otherPlace: true } : access;
 }
 
 /**
- * Does `access` hold any live access on this Pod: a live space (a seat, or
- * owned) or project membership, a live `pod_members` row, or the Pod owner/admin role (who may
- * hold no ordinary space yet)?
+ * When `userId` was last removed from the pod, by the fact the removal door has
+ * logged since it exists; null when there is none. Before `removed_at`, and
+ * until it was stamped for everybody (28 Dec 2026), it is all a removal left.
+ * The fact cannot say whether they kept a place elsewhere, and it may be
+ * missing: a log write that failed, or a pod that keeps its events for a time.
+ * Asked only for somebody whose one place is no scope.
+ */
+async function removedFromPodAt(
+  userId: string,
+  conn: Pick<typeof db, "select">
+): Promise<Date | null> {
+  const [fact] = await conn
+    .select({ at: events.timestamp })
+    .from(events)
+    .where(
+      and(
+        eq(events.subjectType, "workspaceMember"),
+        eq(events.subjectId, userId),
+        eq(events.type, "workspaceMember.removeFromPod.completed")
+      )
+    )
+    .orderBy(desc(events.timestamp))
+    .limit(1);
+  return fact?.at ?? null;
+}
+
+/**
+ * Does `access` hold any access on this Pod: a live space (a seat, or owned) or
+ * project membership, a live `pod_members` row, the Pod owner/admin role (who
+ * may hold no ordinary space yet), or a place that is no scope (`otherPlace`)?
  */
 export function hasActivePodAccess(access: PodUserAccess): boolean {
   return (
@@ -224,7 +285,8 @@ export function hasActivePodAccess(access: PodUserAccess): boolean {
     access.projectScopes.length > 0 ||
     access.podMember ||
     access.podRole === "owner" ||
-    access.podRole === "admin"
+    access.podRole === "admin" ||
+    access.otherPlace === true
   );
 }
 

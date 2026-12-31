@@ -45,7 +45,11 @@ import { mcpHttpApp } from "../routers/mcp/http-handler.js";
 import { apiKeyService } from "../services/api-keys.js";
 import { describeKeyForHolder } from "../services/key-holder-state.js";
 import { NO_ACCESS_MESSAGE } from "../utils/auth-error.js";
-import { GUEST_REFUSED_MESSAGE } from "./guest-containment.js";
+import {
+  GUEST_REFUSED_MESSAGE,
+  refuseGuestSession,
+} from "./guest-containment.js";
+import { podAccessOf } from "./pod-access.js";
 
 const PERSON = randomUUID();
 const AGENT = randomUUID(); // the person's
@@ -108,6 +112,14 @@ hub.all("/api/hub/*", (c) => c.json({ ok: true }));
 const external = new Hono();
 external.use("*", externalApiKeyAuth("hub-protocol.read") as never);
 external.get("/", (c) => c.json({ ok: true }));
+/** A door a person's own session opens, reads and writes. */
+const own = new Hono();
+own.use("*", async (c, next) => {
+  c.set("userId" as never, c.req.header("x-person") as never);
+  return next();
+});
+own.use("*", refuseGuestSession);
+own.all("/", (c) => c.json({ ok: true }));
 const trpc = router({ ping: apiKeyProcedure.query(() => "ok") });
 
 const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
@@ -294,6 +306,75 @@ describe("a key acts for its person only while they hold access to the pod", () 
     } finally {
       await q(`delete from pod_members where user_id = $1`, [PERSON]);
     }
+  });
+});
+
+describe("somebody with a place that is not a live seat is in, by key and by session", () => {
+  const person = async () => {
+    const id = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      `${id}@x.test`,
+    ]);
+    return id;
+  };
+  const space = async (owner: string, over: string, slug: string | null) => {
+    const id = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings, system_slug, archived_at)
+       values ($1,'S',$2,'{}'::jsonb,$3,${over})`,
+      [id, owner, slug]
+    );
+    return id;
+  };
+  const PLACES: Array<[string, (id: string) => Promise<unknown>]> = [
+    [
+      "the owner the Pod Admin space names, with no seat there",
+      (id) => space(id, "null", "pod-admin"),
+    ],
+    [
+      "a member of an archived space",
+      async (id) =>
+        q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
+          [randomUUID(), await space(randomUUID(), "now()", null), id]
+        ),
+    ],
+    [
+      "a member of a project that is not active",
+      async (id) => {
+        const project = randomUUID();
+        await q(
+          `insert into projects (id, name, status) values ($1,'Done','completed')`,
+          [project]
+        );
+        return q(
+          `insert into project_members (project_id, user_id, role) values ($1,$2,'viewer')`,
+          [project, id]
+        );
+      },
+    ],
+  ];
+
+  it.each(PLACES)("%s", async (_who, give) => {
+    const id = await person();
+    const secret = await key(id);
+    const session = async () => {
+      const statuses: number[] = [];
+      for (const method of ["GET", "POST"])
+        statuses.push(
+          (await own.request("/", { method, headers: { "x-person": id } }))
+            .status
+        );
+      return [await podAccessOf(id), ...statuses];
+    };
+    // CONTROL: with no place at all, out.
+    expect(await answers(secret)).toEqual(REFUSED);
+    expect(await session()).toEqual(["none", 200, 403]);
+
+    await give(id);
+    expect(await answers(secret)).toEqual(IN);
+    expect(await session()).toEqual(["member", 200, 200]);
   });
 });
 
