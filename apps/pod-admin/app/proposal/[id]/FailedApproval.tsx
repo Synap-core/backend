@@ -46,6 +46,11 @@ import type { FailureHandlingView } from "@synap-core/types/proposals/readings";
 import { trpc } from "../../../lib/trpc";
 import { PresenceDeclined } from "../../_lib/presence/presence-model";
 import { useApproveProposal } from "../../_lib/presence/use-approve";
+import {
+  decisionFailure,
+  decisionReceipt,
+} from "../../_lib/receipt/decision-receipt";
+import { showReceipt } from "../../_lib/receipt/decision-receipt-toast";
 import { useProposalDecision } from "./use-proposal-decision";
 import { openIn } from "../../../lib/open-in";
 import { proposalPageT } from "./copy";
@@ -415,7 +420,7 @@ export function FailedApproval({
     },
     onError: (e) =>
       e instanceof PresenceDeclined
-        ? addToast({ title: e.message, color: "default" })
+        ? showReceipt(decisionReceipt(decisionFailure("approve", e)))
         : failed(t("repair.approveFailed"))(e),
   });
   const repair = trpc.proposals.repair.useMutation({
