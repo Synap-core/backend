@@ -33,6 +33,9 @@ import {
 import { createLogger } from "@synap-core/core";
 import type { RunToolProfile } from "@synap/intelligence-client";
 import { resolveTurnPrincipal } from "../services/messaging/turn-principal.js";
+import {
+  conversationSessionWhere,
+} from "../services/focus-sessions/session-room.js";
 
 const logger = createLogger({ module: "trigger-auto-respond" });
 
@@ -166,20 +169,6 @@ async function startAutoRespond(params: {
     return { status: "skipped", reason: "capture_part" };
   }
   try {
-    // Resolve active focus session if not provided by the caller — the channel
-    // may have an explicit user-visible session that the IS needs to know about.
-    const resolvedFocusSessionId =
-      params.focusSessionId ??
-      (
-        await db.query.focusSessions.findFirst({
-          where: and(
-            eq(focusSessions.channelId, params.channelId),
-            eq(focusSessions.status, "active")
-          ),
-          columns: { id: true },
-          orderBy: (fs, { desc }) => [desc(fs.startedAt)],
-        })
-      )?.id;
     // WHO the turn runs as (founder decision D): the SUMMONER, never the room
     // owner on someone else's behalf. The IS turns this `userId` into its
     // X-Delegated-Operator-Id, i.e. the read floor and the governance operator
@@ -189,6 +178,20 @@ async function startAutoRespond(params: {
       roomOwnerId: channel.userId,
       summonerId: params.sourceUserId,
     });
+    // Resolve active focus session if not provided by the caller — the channel
+    // may have an explicit user-visible session that the IS needs to know about.
+    const resolvedFocusSessionId =
+      params.focusSessionId ??
+      (
+        await db.query.focusSessions.findFirst({
+          where: and(
+            conversationSessionWhere(params.channelId, principal.userId),
+            eq(focusSessions.status, "active")
+          ),
+          columns: { id: true },
+          orderBy: (fs, { desc }) => [desc(fs.startedAt)],
+        })
+      )?.id;
     const { resolveIntelligenceService } =
       await import("./intelligence-routing.js");
     const { getBoss, A2AI_TRIGGER_QUEUE, A2AI_TRIGGER_JOB_OPTIONS } =

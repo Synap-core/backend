@@ -49,17 +49,9 @@ vi.mock("@synap/jobs/workers/session-recall-worker.js", () => ({
   },
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import {
-  focusSessions,
-  playbooks,
-  entities,
-  links,
-  channelMembers,
-  workspaceMembers,
-  apiKeys,
-  users,
-} from "@synap/database";
+import { is } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
+import * as schema from "@synap/database/schema";
 import {
   runSessionRecall,
   buildRecallQuery,
@@ -174,18 +166,15 @@ async function meta(): Promise<Record<string, unknown>> {
 }
 
 beforeAll(async () => {
-  for (const t of [
-    focusSessions,
-    playbooks,
-    entities,
-    links,
-    channelMembers,
-    workspaceMembers,
-    apiKeys,
-    users,
-  ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
+  // Every table: the channel read rule reads more than recall names.
+  for (const t of Object.values(schema)) {
+    if (is(t, PgTable)) await h.client!.exec(ddlFor(t));
   }
+  // The session's own room, as the one mint stamps it.
+  await q(
+    `insert into channels (id, user_id, channel_type, context_object_type, context_object_id) values ($1, $2, 'group', 'focus_session', $3)`,
+    [CHANNEL, USER, SESSION]
+  );
   await q(`insert into playbooks (id, name) values ($1, 'DJ set prep')`, [
     PLAYBOOK,
   ]);
@@ -357,6 +346,10 @@ describe("PRIVACY — recall never shows a room what a member could not open", (
 
   it("another PERSON in the room: only the workspace's items, never owner-private ones", async () => {
     await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+      [randomUUID(), WS, OTHER]
+    );
+    await q(
       `insert into channel_members (id, channel_id, member_id, member_kind) values ($1,$2,$3,'human')`,
       [randomUUID(), CHANNEL, OTHER]
     );
@@ -369,7 +362,7 @@ describe("PRIVACY — recall never shows a room what a member could not open", (
     expect(posts[0]!.content).not.toContain("Midnight City");
   });
 
-  it("another person in the WORKSPACE counts too", async () => {
+  it("with a room, the readers are the room's: a space member outside it does not count", async () => {
     await q(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
       [randomUUID(), WS, OTHER]
@@ -379,7 +372,37 @@ describe("PRIVACY — recall never shows a room what a member could not open", (
     const ids = ((await meta()).recalled as Array<{ entityId: string }>).map(
       (r) => r.entityId
     );
+    expect(ids).toContain(TRACK_A);
+  });
+
+  it("a room read by someone outside the space gets no post", async () => {
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind) values ($1,$2,$3,'human')`,
+      [randomUUID(), CHANNEL, OTHER]
+    );
+    const { d, posts } = teamDeps();
+    await runSessionRecall({ sessionId: SESSION }, d);
+    expect(posts).toHaveLength(0);
+  });
+
+  it("without a room, another person in the space counts", async () => {
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+      [randomUUID(), WS, OTHER]
+    );
+    await q(`update focus_sessions set channel_id = null where id = $1`, [
+      SESSION,
+    ]);
+    const { d } = teamDeps();
+    await runSessionRecall({ sessionId: SESSION }, d);
+    const ids = ((await meta()).recalled as Array<{ entityId: string }>).map(
+      (r) => r.entityId
+    );
     expect(ids).toEqual([TEAM_TRACK]);
+    await q(`update focus_sessions set channel_id = $2 where id = $1`, [
+      SESSION,
+      CHANNEL,
+    ]);
   });
 
   it("a shared session with no workspace recalls nothing, and says why (skipped, not empty)", async () => {

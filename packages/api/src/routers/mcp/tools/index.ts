@@ -3150,7 +3150,7 @@ export function toolDefinitions() {
             .string()
             .optional()
             .describe(
-              "Optional channel UUID to BORROW as its room. Omit it and the session mints its own (`channelId`): ask the person there."
+              "Optional channel UUID to BORROW as its room. Omit it and the session mints its own (`channelId`): ask the person there. The conversation of a record, document or goal is never borrowed: the session then gets its own room (`roomNote`)."
             )
         ),
         agentIds: groupedInput(

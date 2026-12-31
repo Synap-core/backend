@@ -33,6 +33,12 @@ const h = vi.hoisted(() => ({
   gated: [] as Array<Record<string, unknown>>,
 }));
 
+// The object-room read is pinned on PGlite (`focus-sessions.own-room`); this
+// file's channels are ordinary ones.
+vi.mock("../../../services/focus-sessions/session-room.js", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  objectRoomOf: async () => null,
+}));
 vi.mock("../../../utils/channel-visibility.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   canUserSeeChannel: async (
