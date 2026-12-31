@@ -267,23 +267,62 @@ describe("a page drawn from kept answers, when its refresh settles", () => {
   });
 });
 
-describe("a page that says it failed", () => {
-  it("is shown as stopped, and Retry runs it again in a new frame", async () => {
-    await mount();
-    const first = frame()!;
-    await act(async () => {
+describe("a page that says it cannot go on", () => {
+  const says = (reason?: string) =>
+    act(async () => {
       window.dispatchEvent(
         new MessageEvent("message", {
-          data: { type: "synap:error", message: "no rows" },
-          source: first.contentWindow,
+          data: { type: "synap:error", message: "no rows", reason },
+          source: frame()!.contentWindow,
           origin: "null",
         })
       );
     });
+
+  it("failed: is shown as stopped, and Retry runs it again in a new frame", async () => {
+    await mount();
+    const first = frame()!;
+    await says();
     expect(frame()).toBeNull();
     expect(container.textContent).toContain(en["renderer.failed.step.stopped"]);
     await act(async () => container.querySelector("button")!.click());
     expect(frame()).not.toBeNull();
     expect(frame()).not.toBe(first);
+  });
+
+  it.each([
+    ["needs-subject", "renderer.needsInput"],
+    ["not-drawn", "renderer.declined.line"],
+  ] as const)(
+    "%s: nothing failed, so the module cell's words and no Retry",
+    async (reason, words) => {
+      await mount();
+      await says(reason);
+      expect(frame()).toBeNull();
+      expect(container.textContent).toContain(en[words]);
+      expect(container.textContent).not.toContain(
+        en["renderer.failed.step.stopped"]
+      );
+      expect(container.querySelector("button")).toBeNull();
+    }
+  );
+
+  it("needs-subject: a record to draw arrives, and the page runs", async () => {
+    await mount();
+    await says("needs-subject");
+    expect(frame()).toBeNull();
+    await act(async () => {
+      root.render(
+        withCache(
+          <HtmlFrame
+            html={PAGE + "<script>SynapWidget.onInit(function () {})</script>"}
+            workspaceId={null}
+            title="Work page"
+            surface={{ kind: "document", id: "d1" }}
+          />
+        )
+      );
+    });
+    expect(frame()).not.toBeNull();
   });
 });
