@@ -22,8 +22,12 @@ import type {
   CompositeProposalOperation,
 } from "@synap-core/types/proposals";
 import { shouldMaterializeAsDocument } from "@synap-core/types/documents";
+import { entities } from "@synap/database/schema";
 import {
   db,
+  and,
+  eq,
+  isNull,
   resolveIdentity,
   KnowledgeFormConflictError,
   completeKnowledgeClaim,
@@ -777,7 +781,15 @@ export function makeGraphResolver(
           normTitle(doc.title) === want &&
           (doc.entityType ?? "note") === profileSlug
         ) {
-          return doc.id;
+          // A match counts only for a record this person's role reads.
+          const [read] = await db
+            .select({ id: entities.id })
+            .from(entities)
+            .where(
+              and(eq(entities.id, doc.id), isNull(entities.deletedAt), scope)
+            )
+            .limit(1);
+          if (read) return doc.id;
         }
       }
     } catch {

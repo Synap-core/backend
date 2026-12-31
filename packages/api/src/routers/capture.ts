@@ -7,6 +7,8 @@
  * - execute:    Batch entity + relation creation (AI pipeline step 2)
  */
 
+import { withoutUnlistableEntityHits } from "../services/retrieval/listable-search-hits.js";
+import { searchPrincipal } from "../services/retrieval/readable-search-hits.js";
 import {
   deprecatedCapturePaths,
   recordDeprecatedIntakePaths,
@@ -1873,10 +1875,15 @@ const captureBaseRouter = router({
       // entities collection; cap + best-effort (never fail the capture on this).
       let existingEntityNames: string[] = [];
       try {
-        const existing = await searchService.searchCollection(
-          "entities",
-          inputText.slice(0, 200),
-          { userId, workspaceId: workspaceId ?? undefined, limit: 30 }
+        // Only the titles this person's role reads (same check as the
+        // search door).
+        const existing = await withoutUnlistableEntityHits(
+          await searchService.searchCollection(
+            "entities",
+            inputText.slice(0, 200),
+            { userId, workspaceId: workspaceId ?? undefined, limit: 30 }
+          ),
+          searchPrincipal({ userId })
         );
         existingEntityNames = Array.from(
           new Set(
@@ -2790,15 +2797,14 @@ const captureBaseRouter = router({
           let titleCandidates: DedupCandidate[] = [];
           try {
             if (wantTitle) {
-              const searchResult = await searchService.searchCollection(
-                "entities",
-                entity.title,
-                {
+              const searchResult = await withoutUnlistableEntityHits(
+                await searchService.searchCollection("entities", entity.title, {
                   userId,
                   workspaceId: workspaceId ?? undefined,
                   limit: 3,
                   titleOnly: true,
-                }
+                }),
+                searchPrincipal({ userId })
               );
 
               // Score by honest title similarity, not Typesense's raw

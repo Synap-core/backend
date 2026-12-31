@@ -19,6 +19,8 @@
  * way a builtin verb becomes runnable, so the surface is explicit + auditable.
  */
 
+import { withoutUnlistableEntityHits } from "../retrieval/listable-search-hits.js";
+import { searchPrincipal } from "../retrieval/readable-search-hits.js";
 import { z } from "zod";
 import {
   CLEANUP_PACK_ACTIONS,
@@ -680,10 +682,13 @@ const messageInterpretHandler: BuiltinVerbHandler = async (params, ctx) => {
   let existingEntityNames: string[] | undefined;
   try {
     const { searchService } = await import("@synap/search");
-    const existing = await searchService.searchCollection(
-      "entities",
-      input.content.slice(0, 200),
-      { userId: ctx.userId, workspaceId: workspaceId ?? undefined, limit: 30 }
+    const existing = await withoutUnlistableEntityHits(
+      await searchService.searchCollection(
+        "entities",
+        input.content.slice(0, 200),
+        { userId: ctx.userId, workspaceId: workspaceId ?? undefined, limit: 30 }
+      ),
+      searchPrincipal({ userId: ctx.userId })
     );
     existingEntityNames = Array.from(
       new Set(
