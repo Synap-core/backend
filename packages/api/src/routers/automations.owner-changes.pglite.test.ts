@@ -11,7 +11,8 @@
  *   - that editor may pause it (and rename it);
  *   - the owner, and an agent working for the owner, may update it;
  *   - an approved change replays as its approver: only the owner applies it;
- *   - a pod admin who is not the owner is refused like any editor;
+ *   - a pod admin who is not the owner is refused like any editor, but for
+ *     what its runs read (`triggerConfig.readScope`), which they may set;
  *   - a copy the editor makes is theirs and runs as them;
  *   - `trigger`: the editor runs it as it stands, on a record they can
  *     read; a payload of their own, or a record only the owner reads, is
@@ -361,6 +362,42 @@ describe("an editor who is not the owner cannot change what it does", () => {
     expect((await row()).flow_definition).toMatchObject({
       nodes: [{ id: "n1" }, { data: { label: "Other step" } }],
     });
+  });
+});
+
+describe("what its runs read (triggerConfig.readScope)", () => {
+  it("a pod admin who is not the owner sets it, and nothing else changes", async () => {
+    await caller(POD_ADMIN).update({
+      id: AUTOMATION,
+      triggerConfig: { readScope: "pod" },
+    });
+    const after = await row();
+    expect(after.trigger_config).toEqual({ readScope: "pod" });
+    expect(after.flow_definition).toEqual(flow());
+  });
+
+  it("an editor who is not the owner is refused, and so is a pod admin changing more with it", async () => {
+    await refusedAndUnchanged(() =>
+      caller(EDITOR).update({
+        id: AUTOMATION,
+        triggerConfig: { readScope: "pod" },
+      })
+    );
+    await refusedAndUnchanged(() =>
+      caller(POD_ADMIN).update({
+        id: AUTOMATION,
+        triggerConfig: { readScope: "pod", note: "x" },
+      })
+    );
+  });
+
+  it("refuses a value its runs would not read", async () => {
+    await expect(
+      caller(OWNER).update({
+        id: AUTOMATION,
+        triggerConfig: { readScope: "everyone" },
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
 

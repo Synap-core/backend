@@ -156,6 +156,8 @@ import {
   type AutomationSkipReason,
   type PlaybookRunMode,
   readAutomationSaveSpace,
+  readAutomationReadScope,
+  DEFAULT_AUTOMATION_READ_SCOPE,
 } from "@synap-core/types/automations";
 import {
   AiDispatchCapError,
@@ -426,6 +428,12 @@ async function executeAutomationFlow(params: {
     requestedByAgentUserId: payloadAutomationContext.requestedByAgentUserId,
   });
   const saveSpace = readAutomationSaveSpace(automation.triggerConfig);
+  // What its record reads return (`runReadWhere`). A stored value the doors
+  // would refuse reads as the narrower default, never as the wider one.
+  const readScopeRead = readAutomationReadScope(automation.triggerConfig);
+  const readScope = readScopeRead.ok
+    ? readScopeRead.value
+    : DEFAULT_AUTOMATION_READ_SCOPE;
   const automationContext: RunChainContext = {
     ...payloadAutomationContext,
     // Always set, so a child never inherits its parent's choice.
@@ -1751,7 +1759,8 @@ async function executeAutomationFlow(params: {
                           context,
                           workspaceId,
                           ownerId,
-                          ruleProjectId
+                          ruleProjectId,
+                          readScope
                         );
                         break;
                       case "fetch":
@@ -1933,7 +1942,8 @@ async function executeAutomationFlow(params: {
                 context,
                 workspaceId,
                 ownerId,
-                ruleProjectId
+                ruleProjectId,
+                readScope
               );
               if (!dry && ownerId)
                 await persistNotListed(stepRun.id, () =>
@@ -1942,7 +1952,9 @@ async function executeAutomationFlow(params: {
                     context,
                     workspaceId,
                     ownerId,
-                    ruleProjectId
+                    ruleProjectId,
+                    workspaceId,
+                    readScope
                   )
                 );
               break;
@@ -1953,7 +1965,8 @@ async function executeAutomationFlow(params: {
                 node.data as { entityId: string },
                 context,
                 workspaceId,
-                ownerId
+                ownerId,
+                readScope
               );
               break;
             }
@@ -1971,7 +1984,8 @@ async function executeAutomationFlow(params: {
                 },
                 context,
                 workspaceId,
-                ownerId
+                ownerId,
+                readScope
               );
               break;
             }
@@ -2204,7 +2218,8 @@ async function executeAutomationFlow(params: {
                         workspaceId,
                         ownerId,
                         ruleProjectId,
-                        asked.scope === "pod" ? null : workspaceId
+                        asked.scope === "pod" ? null : workspaceId,
+                        readScope
                       );
                 });
               break;

@@ -17,7 +17,9 @@ import {
   automationClaims,
   drizzleSql,
 } from "@synap/database";
-import { entityInRunSpace, inRunSpace } from "../../utils/run-space.js";
+import { inRunSpace } from "../../utils/run-space.js";
+import { runReadWhere } from "../entity-query-scope.js";
+import type { AutomationReadScope } from "@synap-core/types/automations";
 import { resolveTemplate, resolveBoundValue } from "../template-resolve.js";
 import type { StepContext } from "../automation-executor-types.js";
 
@@ -25,10 +27,17 @@ export async function executeEntityReadStep(
   data: { entityId: string },
   context: StepContext,
   workspaceId: string | null,
-  viewerUserId: string
+  viewerUserId: string,
+  /** The automation's `triggerConfig.readScope` (`runReadWhere`). */
+  readScope?: AutomationReadScope
 ): Promise<Record<string, unknown>> {
   const entityId = resolveTemplate(data.entityId, context);
   if (!entityId) throw new Error("entity_read node: entityId is required");
+  const readable = await runReadWhere({
+    workspaceId,
+    ownerId: viewerUserId,
+    readScope,
+  });
 
   const [entity] = await db
     .select({
@@ -42,12 +51,7 @@ export async function executeEntityReadStep(
       updatedAt: entities.updatedAt,
     })
     .from(entities)
-    .where(
-      and(
-        eq(entities.id, entityId),
-        entityInRunSpace(workspaceId, viewerUserId)
-      )
-    )
+    .where(and(eq(entities.id, entityId), readable))
     .limit(1);
   if (!entity)
     throw new Error(
@@ -101,7 +105,9 @@ export async function executeRelatedEntitiesStep(
   },
   context: StepContext,
   workspaceId: string | null,
-  ownerId: string
+  ownerId: string,
+  /** The automation's `triggerConfig.readScope` (`runReadWhere`). */
+  readScope?: AutomationReadScope
 ): Promise<Record<string, unknown>> {
   const entityId = resolveTemplate(data.entityId, context);
   if (!entityId) throw new Error("related_entities node: entityId is required");
@@ -155,10 +161,8 @@ export async function executeRelatedEntitiesStep(
   if (visibleRelatedIds.length === 0)
     return { entities: [], relations: [], count: 0 };
 
-  const conditions = [
-    inArray(entities.id, visibleRelatedIds),
-    entityInRunSpace(workspaceId, ownerId),
-  ];
+  const readable = await runReadWhere({ workspaceId, ownerId, readScope });
+  const conditions = [inArray(entities.id, visibleRelatedIds), readable];
   for (const [key, rawValue] of Object.entries(data.propertyEquals ?? {})) {
     const value = resolveBoundValue(rawValue, context);
     conditions.push(
@@ -187,14 +191,24 @@ export async function executeRelatedEntitiesStep(
     .from(entities)
     .where(and(...conditions))
     .limit(limit);
-  // In no space a link may name a record the owner cannot read: leave it out.
-  const shown = workspaceId
-    ? relationRows
-    : relationRows.filter((r) =>
-        related.some(
-          (e) => e.id === r.sourceEntityId || e.id === r.targetEntityId
-        )
-      );
+  // A link may name a record the run does not read: leave it out. In no
+  // space, one its owner cannot read; in a space, one not everybody there
+  // reads (`runReadWhere`).
+  const reached = workspaceId
+    ? new Set(
+        (
+          await db
+            .select({ id: entities.id })
+            .from(entities)
+            .where(and(inArray(entities.id, relatedIds), readable))
+        ).map((r) => r.id)
+      )
+    : new Set(related.map((e) => e.id));
+  const shown = relationRows.filter((r) => {
+    const other =
+      r.sourceEntityId === entityId ? r.targetEntityId : r.sourceEntityId;
+    return reached.has(other ?? "") || (workspaceId !== null && !other);
+  });
   return { entities: related, relations: shown, count: related.length };
 }
 

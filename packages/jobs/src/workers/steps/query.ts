@@ -19,7 +19,8 @@ import {
   workspaces,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
-import { entityQueryVisibilityWhere } from "../entity-query-scope.js";
+import { runReadWhere } from "../entity-query-scope.js";
+import type { AutomationReadScope } from "@synap-core/types/automations";
 import {
   resolveQueryProfileSlug,
   resolveQueryRoleCategory,
@@ -109,7 +110,9 @@ export async function countNotListed(
   ownerId: string,
   ruleProjectId?: string | null,
   /** {@link LIST_TOOL} with scope "pod" reads only roles worn pod-wide. */
-  roleSpace: string | null = workspaceId
+  roleSpace: string | null = workspaceId,
+  /** What the run reads (`runReadWhere`): what it leaves out is counted. */
+  readScope?: AutomationReadScope
 ): Promise<number> {
   const theirs = await db
     .select({ id: workspaces.id })
@@ -128,9 +131,10 @@ export async function countNotListed(
     ruleProjectId
   );
   if (!anywhere || !here) return 0;
-  const looksAt = entityQueryVisibilityWhere({
+  const looksAt = await runReadWhere({
     workspaceId,
     ownerId,
+    readScope,
     podOnly: data.scope === "pod",
   });
   const [row] = await db
@@ -171,7 +175,9 @@ export async function executeQueryStep(
    * A rule built for the demo project lists that project's demo records;
    * every other run leaves demo rows out (THE listing rule).
    */
-  ruleProjectId?: string | null
+  ruleProjectId?: string | null,
+  /** The automation's `triggerConfig.readScope` (`runReadWhere`). */
+  readScope?: AutomationReadScope
 ): Promise<Record<string, unknown>> {
   const limit = Math.min(Math.max(Number(data.limit ?? 20), 1), 100);
   const asked = await askedFor(
@@ -189,15 +195,15 @@ export async function executeQueryStep(
   // Visibility lens = this workspace's rows ∪ pod-wide rows (owner-floored).
   // Pod-scoped kinds (company/person/bookmark…) live at `workspace_id IS NULL`,
   // so a plain `workspace_id = X` read missed them ALL — the bug that made every
-  // per-client daily loop fan out over ZERO rows. `entityQueryVisibilityWhere`
-  // is the @synap/jobs-local mirror of the canonical `accessScopeWhere` door
-  // (packages/api/src/utils/project-scope.ts); see that file for the SSOT.
-  // scope "pod" narrows to ONLY pod-wide rows.
+  // per-client daily loop fan out over ZERO rows. In a space, only what
+  // everybody there reads (`runReadWhere`). scope "pod" narrows to ONLY
+  // pod-wide rows.
   const conditions = [
     ...asked,
-    entityQueryVisibilityWhere({
+    await runReadWhere({
       workspaceId,
       ownerId,
+      readScope,
       podOnly: data.scope === "pod",
     }),
   ];

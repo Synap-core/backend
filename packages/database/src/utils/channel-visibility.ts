@@ -204,6 +204,58 @@ export async function readableObjectIds(
 }
 
 /**
+ * The objects of `type` EVERYBODY reads who reads what a run writes, as SQL
+ * over `objectId`: by the registered floor of `type`, the one
+ * {@link readableObjectIds} asks, for each of them. What an automation run
+ * in a space reads is what everybody in that space may read (the record
+ * twin of {@link channelsEverybodyReads}, founder decision eff3f76e).
+ *
+ * Everybody is, in a space, its people ({@link peopleOf}); on the pod, the
+ * pod's members (`wholePodReaderWhere`): a run that reads what everyone on
+ * the pod may read. `knownReader`, whose own floor the caller already
+ * applies, is not asked again. Undefined: nobody else, nothing to narrow.
+ * Agents are not counted, each reads as its person. No floor registered in
+ * this process THROWS: an unread rule is never an empty answer.
+ */
+export async function everybodyReadsWhere(
+  database: SelectDb,
+  type: ObjectRoomType,
+  objectId: AnyColumn,
+  where: { readers: { space: string } | "pod"; knownReader: string | null }
+): Promise<SQL | undefined> {
+  const people =
+    where.readers === "pod"
+      ? (
+          await database
+            .select({ id: users.id })
+            .from(users)
+            .where(
+              and(ne(users.userType, "agent"), wholePodReaderWhere(users.id))
+            )
+        ).map((r) => r.id)
+      : await peopleOf(database, where.readers.space);
+  const others = people.filter((id) => id !== where.knownReader);
+  if (others.length === 0) return undefined;
+  const floor = objectRoomFloors.get(type);
+  if (!floor) {
+    throw new Error(
+      `No read floor is registered for ${type} in this process: what everybody reads cannot be judged.`
+    );
+  }
+  // Aliased, as in `readableObjectIds`: the floor queries the object's own
+  // table, which would otherwise shadow the id it is handed.
+  const table = OBJECT_ROOM_TABLES[type] as typeof entities;
+  const asked = alias(table, "everybody_reads");
+  return inArray(
+    objectId,
+    qb
+      .select({ id: asked.id })
+      .from(asked)
+      .where(and(...others.map((person) => floor(person, asked.id))))
+  );
+}
+
+/**
  * The LENS of an object room (founder decision 2026-09-27): absent → the
  * object's SHARED room (comments, pod-wide recaps); a workspace id → a
  * workspace-scoped recap room, readable only through that workspace. Written

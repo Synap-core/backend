@@ -130,6 +130,10 @@ export {
   readAutomationAudience,
   AUTOMATION_SAVE_SPACE_KEY,
   readAutomationSaveSpace,
+  AUTOMATION_READ_SCOPE_KEY,
+  AUTOMATION_READ_SCOPES,
+  DEFAULT_AUTOMATION_READ_SCOPE,
+  readAutomationReadScope,
 } from "./rule-run-policy.js";
 // ── Webhook event filter (pollers plan b14ac588, G1) ────────────────────────
 export {
@@ -150,6 +154,8 @@ export type {
   AutomationAudience,
   AutomationAudienceRead,
   AutomationSaveSpaceRead,
+  AutomationReadScope,
+  AutomationReadScopeRead,
 } from "./rule-run-policy.js";
 
 // ── AI dispatch guardrails: per-run / per-day caps, required filter, cooldown ─

@@ -7,8 +7,12 @@ import {
   entities,
   podSharedEntityIdsFor,
   homeSpaceSharedWhere,
+  db,
+  personOfOwner,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
+import { everybodyReadsWhere } from "@synap/database/channel-visibility";
+import type { AutomationReadScope } from "@synap-core/types/automations";
 
 /**
  * Visibility WHERE for an automation `query` node — the workspace-lens union:
@@ -126,4 +130,50 @@ export function runEntityVisibilityWhere(
   ownerId: string
 ): SQL {
   return entityQueryVisibilityWhere({ workspaceId, ownerId });
+}
+
+/**
+ * WHAT A RUN READS: the records a `query`, `entity_read` or
+ * `related_entities` step of an automation run may return. Its records land
+ * where others read them (the step's output, the run's history, what it
+ * writes), so a run in a space reads a record only when everybody in that
+ * space may read it (founder, 31 Dec 2026; the record twin of decision
+ * eff3f76e, which `messages_query` applies to conversations). One rule for a
+ * run started by hand, by an event or on a schedule.
+ *
+ *   space  (default) where the run looks ({@link entityQueryVisibilityWhere})
+ *          AND what everybody in its space reads, by the entity read floor
+ *          the API registers (`everybodyReadsWhere`);
+ *   pod    what everyone on the pod reads, in any space: never a record kept
+ *          for one person.
+ *
+ * A run in no space reads as its owner, unchanged. Its owner alone in the
+ * space: nothing narrows.
+ */
+export async function runReadWhere(args: {
+  workspaceId: string | null;
+  /** Unknown: the run looks only at its space's records. */
+  ownerId?: string;
+  readScope?: AutomationReadScope;
+  podOnly?: boolean;
+}): Promise<SQL> {
+  const { workspaceId, ownerId, podOnly } = args;
+  const looks = entityQueryVisibilityWhere({ workspaceId, ownerId, podOnly });
+  if (workspaceId === null) return looks;
+  if (args.readScope === "pod") {
+    const everyone = await everybodyReadsWhere(db, "entity", entities.id, {
+      readers: "pod",
+      knownReader: null,
+    });
+    if (everyone) {
+      return podOnly ? and(isNull(entities.workspaceId), everyone)! : everyone;
+    }
+  }
+  const everybody = await everybodyReadsWhere(db, "entity", entities.id, {
+    readers: { space: workspaceId },
+    knownReader: ownerId
+      ? ((await personOfOwner(db, ownerId)) ?? ownerId)
+      : null,
+  });
+  return everybody ? and(looks, everybody)! : looks;
 }
