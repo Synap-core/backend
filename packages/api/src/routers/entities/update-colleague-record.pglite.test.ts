@@ -121,7 +121,8 @@ import { entitiesRouter } from "../entities.js";
 
 const OWNER = randomUUID();
 const EDITOR = randomUUID();
-const VIEWER = randomUUID();
+const VIEWER = randomUUID(); // an editor whose role asks first, in MONEY
+const CAUTIOUS = randomUUID();
 const OUTSIDER = randomUUID();
 const AGENT = randomUUID(); // the editor's
 const ADMIN = randomUUID(); // a pod admin
@@ -187,7 +188,9 @@ beforeAll(async () => {
   for (const [ws, user, role] of [
     [MONEY, OWNER, "owner"],
     [MONEY, EDITOR, "editor"],
-    [MONEY, VIEWER, "viewer"],
+    // An editor whose role asks first for every change (a viewer never asks:
+    // its write is refused in words, one table 0608).
+    [MONEY, VIEWER, "editor"],
     [ELSEWHERE, OWNER, "owner"],
     [ELSEWHERE, OUTSIDER, "owner"],
     [MINE, VIEWER, "owner"],
@@ -200,6 +203,15 @@ beforeAll(async () => {
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, $4)`,
       [randomUUID(), ws, user, role]
     );
+  await q(
+    `insert into grant_roles (id, name, permissions, for_people, base, acts, came_from)
+     values ($1, 'Asks first', array['entity.*.read','entity.*.create','entity.*.update','entity.*.delete'], true, 'editor', '{"record.change":"asks_first","record.delete":"asks_first"}'::jsonb, 'person')`,
+    [CAUTIOUS]
+  );
+  await q(
+    `update workspace_members set team_role_id = $2 where workspace_id = $1 and user_id = $3`,
+    [MONEY, CAUTIOUS, VIEWER]
+  );
   await q(
     `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active)
      values ($1, 'invoice', 'Invoice', 'system', 'kind', 'workspace', true)`,
@@ -361,7 +373,7 @@ describe("a record in a shared space", () => {
     expect(await rowOf(id)).toEqual(CHANGED);
   });
 
-  it("a viewer's change waits for somebody who may make it", async () => {
+  it("a change by somebody whose role asks first waits for somebody who may make it", async () => {
     const id = await invoice(MONEY);
     const out = await (await as(VIEWER)).update({ id, ...change });
     expect(out).toMatchObject({

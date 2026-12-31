@@ -31,6 +31,13 @@ vi.mock("../access/person-grant.js", async (importOriginal) => ({
 // The caller is a participant. Guest containment probes the caller's audience
 // for every served mutation; it has its own tests
 // (access/guest-containment.pglite.test.ts), so the probe answers "member" here.
+// Hidden fields (team roles): a request served over tRPC leaves through the
+// mask door; no role hides a field here, and the mocked `@synap/database` has
+// no mask reader. Pinned: hidden-fields.pglite.test.ts.
+vi.mock("../access/hidden-fields.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../access/hidden-fields.js")>()),
+  trpcMaskedExit: (_isServed: boolean, next: () => unknown) => next(),
+}));
 vi.mock("../access/context.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../access/context.js")>();
   actual.AccessContext.prototype.audience = async () => "member";

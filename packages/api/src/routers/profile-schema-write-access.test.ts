@@ -149,6 +149,24 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: fakeDb,
     getDb: vi.fn(async () => fakeDb),
+    // The gate's membership rung (`teamRoleAllows`, one table, 0608) on this
+    // fake database: a seat in the space, a write needing an editor or more.
+    // The real role check: team-roles tests.
+    teamRoleAllows: async (a: {
+      userId: string;
+      workspaceId: string;
+      act?: string | null;
+    }) => {
+      const seat = h.members.find(
+        (m) => m.workspaceId === a.workspaceId && m.userId === a.userId
+      );
+      const reads = typeof a.act === "string" && a.act.endsWith(".read");
+      const allowed =
+        !!seat && (reads || ["owner", "admin", "editor"].includes(seat.role));
+      return allowed
+        ? { allowed: true, reason: "role" }
+        : { allowed: false, reason: "Your role may not do this here." };
+    },
     ProfileResolutionService: class {
       async resolveProfile(identifier: string) {
         return h.profiles.get(identifier) ?? null;
