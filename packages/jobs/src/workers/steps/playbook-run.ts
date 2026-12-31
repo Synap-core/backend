@@ -50,7 +50,7 @@ import { findInFlightRunSession } from "../../utils/run-in-flight.js";
 import { readPlaybookWorkLeft } from "../../utils/playbook-work-left.js";
 import { linkWouldLoop } from "../../utils/link-lineage.js";
 import { logger } from "../automation-executor-logger.js";
-import { runEntityVisibilityWhere } from "../entity-query-scope.js";
+import { runReadWhere } from "../entity-query-scope.js";
 import { isUuid } from "@synap-core/types/property-render";
 import type {
   StepContext,
@@ -383,9 +383,9 @@ export async function executePlaybookRun(
     (context.trigger.payload.subjectId as string | undefined) ??
     null;
 
-  // Bind the subject ONLY if the run's owner can read it in the run's space
-  // (a run's entity floor, `runEntityVisibilityWhere`: this space's records
-  // and the owner's pod-wide ones), or if it is kept in another space and a
+  // Bind the subject ONLY if the run reads it (`runReadWhere`: in a space,
+  // what everybody there reads; in none, the owner's own), or if it is kept
+  // in another space and a
   // run here can be about it (`subjectReachInSpace`, the run door's rule: a
   // client saved in the sales space, onboarded in this one). A crafted paramsMapping or
   // trigger payload must not bind a session to an entity of another space or
@@ -398,7 +398,11 @@ export async function executePlaybookRun(
       columns: { id: true, properties: true, status: true },
       where: and(
         eq(entities.id, candidateSubjectId),
-        runEntityVisibilityWhere(workspaceId, ownerId)
+        await runReadWhere({
+          workspaceId,
+          ownerId,
+          readScope: context.automation?.readScope,
+        })
       ),
     });
     const other = here
