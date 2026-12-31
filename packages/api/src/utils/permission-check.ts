@@ -2025,6 +2025,21 @@ async function evaluatePermission(
     // refused too, never proposed: approving would let the role do what it
     // may not.
     if (!workspaceId) {
+      // A record homed in a space: "never" there is never, as in the space.
+      if (
+        roleActOf({
+          subjectType: judged.subjectType,
+          action: judged.action,
+        }) === "record.delete" &&
+        typeof data?.id === "string" &&
+        (
+          await recordDeleteAnswer(userId, {
+            workspaceId: null,
+            entityId: data.id,
+          })
+        )?.answer === "never"
+      )
+        return { denied: true, reason: ROLE_NEVER_DELETES };
       const roleDenied = await teamRoleWriteDenial(userId, grantInput);
       if (roleDenied) return { denied: true, reason: roleDenied };
     }

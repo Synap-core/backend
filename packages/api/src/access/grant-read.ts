@@ -189,6 +189,8 @@ export interface GrantReadSpec {
    * on such a project answers for the row before their role in its space.
    */
   filed?: {
+    /** The space a row in NO space is homed in: a person's role there answers. */
+    home?: AnyPgColumn;
     in: (projects: string[]) => SQL;
     beyond?: (projects: string[]) => SQL;
   };
@@ -215,6 +217,7 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
       // Filed in the project (`belongs_to_project`).
       projectReach: (ids) => projectLensWhere(entities.id, ids),
       filed: {
+        home: entities.homeWorkspaceId,
         in: (ids) => projectLensWhere(entities.id, ids),
         beyond: (ids) =>
           inArray(
@@ -833,7 +836,8 @@ function personScopeReadClause(
  *    filed in several, each of them must allow it, and the role in its space
  *    answers for a project where they hold none;
  *  - any other row: the role in its space (a role the record wears in another
- *    space changes nothing), else the one at the pod;
+ *    space changes nothing), its home space when it sits in none, else the one
+ *    at the pod;
  *  - a GUEST seat on a project answers only for a row in a place where they
  *    hold no other seat;
  *  - what sits in a space they own is never limited.
@@ -878,10 +882,17 @@ function personKeyReadClause(
     return clauses.length === 0 ? NONE : or(...clauses);
   }
 
-  // The row's own space, where a write on it asks: the role of the seat held
+  // The row's own space, or its home when it sits in none, where a write on it asks: the role of the seat held
   // there, else the one at the pod (in another space, or in none).
-  const inSpaces = (spaces: readonly string[]) =>
-    inArray(s!.workspaceColumn!, [...spaces]);
+  const inSpaces = (spaces: readonly string[]) => {
+    const own = inArray(s!.workspaceColumn!, [...spaces]);
+    return filed.home
+      ? or(
+          own,
+          and(isNull(s!.workspaceColumn!), inArray(filed.home, [...spaces]))
+        )!
+      : own;
+  };
   const spaceScopes = scopes.filter(
     (x) => !!x.workspaceIds && !isPodPlaceSpaceList(x.workspaceIds)
   );
@@ -926,9 +937,7 @@ function personKeyReadClause(
         filed.in([...seat.projectIds!]),
         guests.includes(seat) ? unseated : undefined,
         sql`(${read}) IS NOT TRUE`,
-        owned.length > 0 && s!.workspaceColumn
-          ? sql`(${inArray(s!.workspaceColumn, [...owned])}) IS NOT TRUE`
-          : undefined
+        owned.length > 0 ? sql`(${inSpaces(owned)}) IS NOT TRUE` : undefined
       )}) IS NOT TRUE`,
     ];
   });

@@ -488,6 +488,23 @@ export async function projectIdsOfRecord(
   return rows.flatMap((r) => (r.projectId ? [r.projectId] : []));
 }
 
+/**
+ * The space a record in NO space is homed in (`home_workspace_id`): the role a
+ * person holds there answers for it. Null for one in a space (its own answers),
+ * one homed nowhere, or no record. Read from the row, never from a door.
+ */
+export async function homeSpaceOfRecord(
+  database: Database,
+  entityId: string
+): Promise<string | null> {
+  const [row]: Array<{ home: string | null }> = await database
+    .select({ home: entities.homeWorkspaceId })
+    .from(entities)
+    .where(and(eq(entities.id, entityId), isNull(entities.workspaceId)))
+    .limit(1);
+  return row?.home ?? null;
+}
+
 // ---------------------------------------------------------------------------
 // Reads for pod admin's Roles page (PR 6 of the series): who holds a role,
 // what one seat holds, a person's project seats. A space seat's pointer is
@@ -778,7 +795,7 @@ export interface TeamRoleWriteRefusal {
  * A request is the key grammar's, derived by the door from the stored row
  * (its kind, its space, the projects it is filed in), exactly as a key's
  * grant is asked. Where it lands: each project it is filed in, else its
- * space, else the pod; the nearest seat the person holds there answers
+ * space (its home space when it sits in none), else the pod; the nearest seat the person holds there answers
  * (`teamRoleOf`). Only a role that can narrow is asked: one a person made or a
  * template shipped, or a default row an owner or admin edited (bounded by its
  * seed); an unedited default row answers as the seat's member role always has.
@@ -879,7 +896,12 @@ export async function recordRoleRequest(
   };
   if (!entityId) return request;
   const [row] = await database
-    .select({ slug: profiles.slug, type: entities.type })
+    .select({
+      slug: profiles.slug,
+      type: entities.type,
+      workspaceId: entities.workspaceId,
+      home: entities.homeWorkspaceId,
+    })
     .from(entities)
     .leftJoin(profiles, eq(entities.profileId, profiles.id))
     .where(eq(entities.id, entityId))
@@ -902,6 +924,8 @@ export async function recordRoleRequest(
   return {
     ...request,
     qualifier: row.slug ?? row.type ?? request.qualifier,
+    workspaceId:
+      row.workspaceId === null && row.home ? row.home : request.workspaceId,
     projectIds: projectIds.length ? projectIds : null,
   };
 }

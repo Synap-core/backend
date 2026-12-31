@@ -44,6 +44,10 @@ import {
   type GrantRoleRecord,
 } from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import {
+  assertRoleMayRemove,
+  recordDeleteAnswer,
+} from "../utils/record-delete-answer.js";
 import { teamRoleWriteDenial } from "../utils/team-role-write-check.js";
 import { personGrantReadClause } from "./grant-read.js";
 import { personReadsWholeStream } from "./person-grant.js";
@@ -149,8 +153,14 @@ async function world(c: PlaceCase) {
     return { person, id, space };
   }
   await q(
-    `insert into entities (id, user_id, title, type, workspace_id, properties, system_data) values ($1, $2, 'R', $3, $4, '{}'::jsonb, '{}'::jsonb)`,
-    [id, AUTHOR, c.record.kind, space]
+    `insert into entities (id, user_id, title, type, workspace_id, home_workspace_id, properties, system_data) values ($1, $2, 'R', $3, $4, $5, '{}'::jsonb, '{}'::jsonb)`,
+    [
+      id,
+      AUTHOR,
+      c.record.kind,
+      space,
+      c.record.home ? SPACES[c.record.home] : null,
+    ]
   );
   for (const p of c.record.filed)
     await q(
@@ -183,11 +193,15 @@ async function reads(c: PlaceCase, person: string, id: string) {
   return rows.length === 1;
 }
 
-/** Does the gate's check of their role let them change it? */
+/**
+ * Does the gate's check of their role let them change it? `named`: the space
+ * the door names, which never moves where a homed record is asked.
+ */
 async function changes(
   c: PlaceCase,
   person: string,
-  row: { id: string; space: string | null }
+  row: { id: string; space: string | null },
+  named?: string
 ) {
   const denied = await teamRoleWriteDenial(
     person,
@@ -198,7 +212,12 @@ async function changes(
           workspaceId: row.space,
           data: { id: row.id },
         }
-      : { subjectType: "entity", action: "update", data: { id: row.id } }
+      : {
+          subjectType: "entity",
+          action: "update",
+          ...(named ? { workspaceId: named } : {}),
+          data: { id: row.id },
+        }
   );
   return denied === null;
 }
@@ -274,6 +293,34 @@ describe("the same table answers for reading and for changing", () => {
   it.each(CASES)("changes: %s", async (_title, c) => {
     const { person, ...row } = await world(c);
     expect(await changes(c, person, row)).toBe(c.allowed);
+    if (c.record.home)
+      for (const named of Object.values(SPACES))
+        expect(await changes(c, person, row, named)).toBe(c.allowed);
+  });
+});
+
+describe("deleting a record homed in a space", () => {
+  it("asks the role held there, whatever space the door names", async () => {
+    const { person, id } = await world({
+      name: "homed",
+      seats: { A: "readers", B: "default" },
+      record: { kind: "task", space: null, home: "A", filed: [] },
+      allowed: true,
+    });
+    for (const workspaceId of [null, SPACES.B])
+      expect(
+        (await recordDeleteAnswer(person, { workspaceId, entityId: id }))
+          ?.answer
+      ).toBe("never");
+    await expect(
+      assertRoleMayRemove(person, [{ workspaceId: null, entityId: id }])
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // CONTROL: homed where they are an editor.
+    await q(`update entities set home_workspace_id = $2 where id = $1`, [
+      id,
+      SPACES.B,
+    ]);
+    await assertRoleMayRemove(person, [{ workspaceId: null, entityId: id }]);
   });
 });
 

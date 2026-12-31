@@ -269,6 +269,7 @@ async function storedEntity(
   | {
       kind: string | undefined;
       workspaceId: string | null;
+      homeWorkspaceId: string | null;
       projectIds: string[];
     }
   | undefined
@@ -278,6 +279,7 @@ async function storedEntity(
       slug: profiles.slug,
       type: entities.type,
       workspaceId: entities.workspaceId,
+      homeWorkspaceId: entities.homeWorkspaceId,
     })
     .from(entities)
     .leftJoin(profiles, eq(entities.profileId, profiles.id))
@@ -286,7 +288,9 @@ async function storedEntity(
   if (!row) return undefined;
   const kind = row.slug ?? row.type ?? undefined;
   const workspaceId = row.workspaceId ?? null;
-  if (!withProjects) return { kind, workspaceId, projectIds: [] };
+  const homeWorkspaceId = row.homeWorkspaceId ?? null;
+  if (!withProjects)
+    return { kind, workspaceId, homeWorkspaceId, projectIds: [] };
   const filed = await db
     .select({ id: relations.targetEntityId })
     .from(relations)
@@ -301,6 +305,7 @@ async function storedEntity(
   return {
     kind,
     workspaceId,
+    homeWorkspaceId,
     projectIds: [
       ...new Set(filed.map((f) => f.id).filter((id): id is string => !!id)),
     ],
@@ -419,7 +424,15 @@ export async function grantRequestsForWrite(
    * are read only when one of its scopes is pinned to projects (no other
    * scope looks at them).
    */
-  grant?: KeyGrant
+  grant?: KeyGrant,
+  opts: {
+    /**
+     * Asked of a PERSON's role: a record in no space is its home space's to
+     * answer, read from the stored row whatever space the door names. A key's
+     * grant is not asked so (a home gives a key reading only).
+     */
+    homeAnswers?: boolean;
+  } = {}
 ): Promise<GrantRequest[]> {
   const readsProjects =
     !grant || grant.scopes.some((scope) => !!scope.projectIds);
@@ -435,6 +448,7 @@ export async function grantRequestsForWrite(
   // Where the row lives (its space), read for a write that is no create
   // (`writeSpaceOf`); undefined = not read or no row.
   let storedSpace: string | null | undefined;
+  let homeSpace: string | null = null;
   if (subject === "entity") {
     const row = entityId
       ? await storedEntity(entityId, readsProjects)
@@ -446,6 +460,8 @@ export async function grantRequestsForWrite(
     if (row && readsProjects)
       storedProjectIds = row.projectIds.length ? row.projectIds : null;
     storedSpace = row?.workspaceId;
+    if (opts.homeAnswers && row && row.workspaceId === null)
+      homeSpace = row.homeWorkspaceId;
   } else if (
     (subject === "view" || subject === "document") &&
     entityId &&
@@ -499,7 +515,8 @@ export async function grantRequestsForWrite(
     subject,
     qualifier: qualifier ?? null,
     action,
-    workspaceId: writeSpaceOf(action, input.workspaceId, storedSpace),
+    workspaceId:
+      homeSpace ?? writeSpaceOf(action, input.workspaceId, storedSpace),
     entityId: entityId ?? null,
     projectIds,
   };

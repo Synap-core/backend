@@ -12,7 +12,8 @@
  * name follows its base (`teamRoleWriteRefusal`). The check itself is the
  * database's (`teamRoleWriteRefusal`), shared with the automation door.
  *
- *  - Where: each project the row is filed in, else its space, else the pod;
+ *  - Where: each project the row is filed in, else its space (its home space
+ *    when it sits in none), else the pod;
  *    the nearest seat the person holds there answers.
  *  - Only a role a person made or a template shipped is asked: a person whose
  *    seats all hold system rows is asked nothing more (one read) and writes
@@ -178,7 +179,8 @@ export async function teamRoleWriteDenial(
       : write;
   const refused = await teamRoleWriteRefusal(db, {
     personId,
-    requests: () => grantRequestsForWrite(judged),
+    requests: () =>
+      grantRequestsForWrite(judged, undefined, { homeAnswers: true }),
     actions: grantRequestKeys(judged.subjectType, judged.action).map(
       (k) => k.action
     ),

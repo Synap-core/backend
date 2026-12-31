@@ -13,6 +13,8 @@
 export const PLACE_ROLES = {
   tasks: ["entity.task.read", "entity.task.update"],
   documents: ["document.read", "document.update"],
+  /** Tasks, to read: on Viewer's base. */
+  readers: ["entity.task.read"],
   /** Deals only. */
   deals: ["entity.deal.read", "entity.deal.update"],
   /** Names sessions, and neither reads nor changes one. */
@@ -40,6 +42,8 @@ export interface PlaceCase {
     kind: "task" | "deal" | "session";
     space: Space;
     filed: Project[];
+    /** In no space, homed in this one. */
+    home?: "A" | "B";
     /** Wears a role stamped in this space. */
     wearsIn?: "A" | "B";
     /** Wears a pod-wide role given to this space. */
@@ -178,7 +182,37 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ["a session of A, its project's space or not", session("A", "P"), false],
     ["a session of B", session("B"), true],
   ]),
+  ...when({ A: "tasks", B: "default" }, [
+    ["homed in A: A answers for a deal", { ...deal(null), home: "A" }, false],
+    ["homed in A: A answers for a task", { ...task(null), home: "A" }, true],
+    ["homed in B: B answers", { ...deal(null), home: "B" }, true],
+    [
+      "homed in A, with a role given to B: A answers",
+      { ...deal(null), home: "A", sharedWith: "B" },
+      false,
+    ],
+  ]),
+  ...when({ pod: "tasks", A: "documents" }, [
+    ["homed in A: before the pod's role", { ...deal(null), home: "A" }, true],
+    [
+      "homed in B, no seat there: the pod's role",
+      { ...deal(null), home: "B" },
+      false,
+    ],
+  ]),
+  ...when({ A: "tasks", P: "guest" }, [
+    [
+      "homed in A and filed in P, a guest there: A answers",
+      { ...deal(null, "P"), home: "A" },
+      false,
+    ],
+  ]),
   ...when({ A: "owner", P: "tasks" }, [
+    [
+      "nor what is homed in a space they own",
+      { ...deal(null, "P"), home: "A" },
+      true,
+    ],
     ["what sits in a space they own is not limited", deal("A", "P"), true],
   ]),
 ];
