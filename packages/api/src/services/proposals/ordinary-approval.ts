@@ -26,7 +26,8 @@
  *             records / documents, no pinning elsewhere, undoable, and
  *             nothing beside the change that the approval would also read
  *             (no claim on a session's expected output); a batch of new
- *             records only under {@link ORDINARY_BATCH_DOORS}
+ *             records only under {@link ORDINARY_BATCH_DOORS}; a document
+ *             the approval links only when it is this capture's own source
  *   fields    {@link changesOnlyWhatWasJudged}: every property name is a field
  *             of the record's kind, so the approval writes it under that name;
  *             a create names no existing record
@@ -67,11 +68,16 @@
  */
 
 import {
+  and,
+  documents,
+  drizzleSql,
   entities,
   eq,
   extractIdentitySignals,
   getDb,
   getRequestGrant,
+  inArray,
+  isNull,
   ProfileResolutionService,
   resolveMaterializedEntityWorkspaceId,
   users,
@@ -83,6 +89,7 @@ import {
   REVERSIBILITY_DOOR_CLASS,
 } from "@synap/governance-policy";
 import { sensitiveApprovalReason } from "@synap-core/types/presence";
+import { isUuid } from "@synap-core/types/property-render";
 import { hasAppliedItems } from "@synap-core/types/proposals/item-pack";
 import {
   isCompositeProposalData,
@@ -245,6 +252,9 @@ const ORDINARY_BATCH_INNER_KEYS: ReadonlySet<string> = new Set([
 
 const isEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length === 0;
 
+const isIdList = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((id) => typeof id === "string" && isUuid(id));
+
 /** Is this one key beside the change harmless to approve unseen? */
 function isOrdinarySibling(
   key: string,
@@ -257,9 +267,10 @@ function isOrdinarySibling(
     return !!bag && Object.keys(bag).length === 0;
   };
   switch (key) {
-    // The approval links these documents to what it creates.
+    // The approval links these documents to what it creates: which ones they
+    // are is read in {@link changesOnlyWhatWasJudged}.
     case "sourceDocumentIds":
-      return isEmptyList(value);
+      return isIdList(value);
     // Where the records go: no project, and no space but the request's own.
     case "homes": {
       const homes = asBag(value);
@@ -277,8 +288,10 @@ function isOrdinarySibling(
     case "dispositions":
       return emptyBag(value);
     // Its twins are kept beside the new record: the person reads them first.
-    case "duplicateCheck":
-      return isEmptyList(asBag(value)?.candidates);
+    case "duplicateCheck": {
+      const check = asBag(value);
+      return check?.status === "clear" && isEmptyList(check.candidates);
+    }
     // Files what is created into the project the request is filed in.
     case "projectId":
       return value === p.projectId;
@@ -353,7 +366,7 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
       Object.entries(inner).every(
         ([key, value]) =>
           ORDINARY_BATCH_INNER_KEYS.has(key) &&
-          (key !== "sourceDocumentIds" || isEmptyList(value))
+          (key !== "sourceDocumentIds" || isIdList(value))
       ) &&
       ops.length <= ORDINARY_COMPOSITE_MAX_OPS &&
       ops.every((raw) => {
@@ -411,6 +424,10 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
  * a field of an unknown one (`reconcileApprovedProperties`), so each name must
  * already be a field, read through the same kind and space the executor reads.
  * A create under an id that names a record lands on that record.
+ *
+ * And a document the approval links to what it creates is one this request's
+ * own capture kept: the approver's, stored as a capture's source in the
+ * session the request is filed in.
  */
 async function changesOnlyWhatWasJudged(
   p: OrdinaryProposalRow,
@@ -418,6 +435,30 @@ async function changesOnlyWhatWasJudged(
 ): Promise<boolean> {
   const data = asBag(p.data) ?? {};
   const db = await getDb();
+
+  const linked = [
+    ...new Set(
+      [data, asBag(data.data)].flatMap(
+        (bag) => (bag?.sourceDocumentIds as string[] | undefined) ?? []
+      )
+    ),
+  ];
+  if (linked.length > 0) {
+    if (!p.sessionId) return false;
+    const own = await db
+      .select({ id: documents.id })
+      .from(documents)
+      .where(
+        and(
+          inArray(documents.id, linked),
+          eq(documents.userId, userId),
+          isNull(documents.deletedAt),
+          drizzleSql`${documents.metadata} #>> '{intakeSource,sessionId}' = ${p.sessionId}`
+        )
+      );
+    if (own.length !== linked.length) return false;
+  }
+
   const profiles = new ProfileResolutionService(db);
 
   const areFields = async (

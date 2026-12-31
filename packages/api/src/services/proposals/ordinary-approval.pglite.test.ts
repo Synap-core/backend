@@ -81,6 +81,7 @@ vi.mock(
 
 import { runWithGrant, type KeyGrant } from "@synap/database";
 import {
+  documents,
   entities,
   profileProperties,
   profiles,
@@ -571,7 +572,7 @@ const verdictOfRow = async (id: string) => {
         targetId: r.target_id,
         proposalType: r.proposal_type,
         data: r.data,
-        sessionId: null,
+        sessionId: r.session_id,
         projectId: null,
       },
       userId: PERSON,
@@ -699,6 +700,10 @@ describe("what is judged is what the approval reads: beside the change", () => {
     ["a channel binding", { bindings: [{ externalChannelId: "1" }] }],
     ["a document to link", { sourceDocumentIds: [randomUUID()] }],
     ["an attached file", { sourceFile: { documentId: "d" } }],
+    [
+      "a duplicate check that did not run",
+      { duplicateCheck: { status: "unavailable", candidates: [] } },
+    ],
     ["a choice per item", { dispositions: { a: { status: "accept" } } }],
     ["an earlier attempt's record", { materialized: { entityIds: [] } }],
     ["an identity answer", { proposedIdentityResolutionByRef: { a: {} } }],
@@ -764,6 +769,79 @@ describe("what is judged is what the approval reads: beside the change", () => {
       data: batch({}, { bindings: [{ externalChannelId: "1" }] }),
     });
     await opensSheet(tap(id), id);
+  });
+});
+
+describe("a document the approval links is the capture's own source", () => {
+  const SESSION = randomUUID();
+
+  async function source(
+    over: {
+      userId?: string;
+      sessionId?: string | null;
+      deletedAt?: Date;
+    } = {}
+  ): Promise<string> {
+    const id = randomUUID();
+    const sessionId = over.sessionId === undefined ? SESSION : over.sessionId;
+    await (h.db as any).insert(documents).values({
+      id,
+      userId: over.userId ?? PERSON,
+      title: "What was said",
+      type: "markdown",
+      metadata: sessionId ? { intakeSource: { sessionId } } : {},
+      ...(over.deletedAt ? { deletedAt: over.deletedAt } : {}),
+    });
+    return id;
+  }
+
+  /** A batch filed in `session`, as the capture door files one. */
+  async function capture(
+    ids: string[],
+    session: string | null = SESSION
+  ): Promise<string> {
+    const id = await file({
+      data: batch(
+        {},
+        {
+          sourceDocumentIds: ids,
+          data: { ...batch(), sourceDocumentIds: ids },
+        }
+      ),
+    });
+    await q(`update proposals set session_id = $2 where id = $1`, [
+      id,
+      session,
+    ]);
+    return id;
+  }
+
+  it("the raw this capture kept is ordinary", async () => {
+    const id = await capture([await source(), await source()]);
+    expect((await verdictOfRow(id)).ok).toBe(true);
+  });
+
+  it.each<[string, () => Promise<string>]>([
+    ["another person's", () => source({ userId: randomUUID() })],
+    ["another session's", () => source({ sessionId: randomUUID() })],
+    ["not a capture's source", () => source({ sessionId: null })],
+    ["deleted", () => source({ deletedAt: new Date() })],
+    ["unknown to the pod", async () => randomUUID()],
+  ])("a document that is %s opens the sheet", async (_what, make) => {
+    const id = await capture([await source(), await make()]);
+    expect(await verdictOfRow(id)).toEqual(NOT_ORDINARY);
+  });
+
+  it("a request filed in no session links none", async () => {
+    const id = await capture([await source()], null);
+    expect(await verdictOfRow(id)).toEqual(NOT_ORDINARY);
+  });
+});
+
+describe("the kind is the one filed, by its slug", () => {
+  it("a create that names its kind another way opens the sheet", async () => {
+    const data = create({ city: "Bordeaux" }, { profileSlug: kindIds.person });
+    expect(await verdictOfRow(await file({ data }))).toEqual(NOT_ORDINARY);
   });
 });
 
