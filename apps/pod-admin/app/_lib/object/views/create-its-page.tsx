@@ -12,9 +12,10 @@
  *                         a space, a project, a goal. No other object has a
  *                         picker of pages yet, so it has no such row.
  *
- * A document and a view have their own way to pick what draws them (`pickLook`,
- * handed over by their page: the Look picker, the view's renderers): the
- * button opens that one, with no menu of its own.
+ * A view has its own way to pick what draws it (`pickLook`, handed over by its
+ * page: its renderers): the button opens that one, with no menu of its own.
+ * A document has no button: the switch after its title invites to make a page
+ * from it (`personalize/document-switch.tsx`).
  *
  * Only for a person who may give this object a look: the check every look
  * picker makes before the attach door makes it again (`homeWriteAccess`).
@@ -53,14 +54,12 @@ const MAKE_A_PAGE = "make-a-surface";
 /** What the Home picker has words for. */
 const PICKED: readonly SurfaceHomeOwner[] = ["workspace", "project", "track"];
 
-/** What a page can be attached to here. A document takes a cell only (`pickLook`). */
+/** What a page can be attached to here. A document takes a cell only. */
 const isGivenAPage = (kind: string): kind is SurfaceAnchorHostType =>
   kind !== "document" && isOpenableAnchorKind(kind);
 
 /** How an object's own page picks what draws it, opened by the given button. */
-export type PickLook = (
-  button: ReactElement<{ onPress?: () => void }>
-) => ReactNode;
+export type PickLook = (button: ReactElement) => ReactNode;
 
 export function CreateItsPage({
   kind,

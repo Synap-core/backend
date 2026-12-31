@@ -683,7 +683,7 @@ describe("a playbook no page was chosen for", () => {
     }
   });
 
-  it("opens an object's own way to pick its look (a document, a view), for who may write there", async () => {
+  it("opens a view's own way to pick its look, for who may write there", async () => {
     const at = () =>
       show(
         <CreateItsPage

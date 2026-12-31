@@ -103,7 +103,7 @@ interface ObjectVersionsProps {
   anchor?: FrameAnchor | null;
   /** `RenderedObject`'s: the live room a cell may join (a board's document). */
   roomDocumentId?: string | null;
-  /** Its own way to pick what draws it, for "Create its page" (a document, a view). */
+  /** Its own way to pick what draws it, for "Create its page" (a view). */
   pickLook?: PickLook;
   /** The normal version. */
   children: ReactNode;
