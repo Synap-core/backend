@@ -45,6 +45,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock("../entity-query-scope.js", () => ({
   runEntityVisibilityWhere: () => undefined,
+  runReadWhere: async () => undefined,
 }));
 // No run in flight on (playbook, subject): not this suite's subject.
 vi.mock("../../utils/run-in-flight.js", () => ({

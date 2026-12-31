@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({ proposals: 0 }));
 
 vi.mock("../entity-query-scope.js", () => ({
   runEntityVisibilityWhere: () => undefined,
+  runReadWhere: async () => undefined,
 }));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {

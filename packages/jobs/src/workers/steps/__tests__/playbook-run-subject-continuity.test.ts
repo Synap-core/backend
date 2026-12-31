@@ -29,13 +29,14 @@ const h = vi.hoisted(() => ({
     session: { id: "sess-followup", channelId: "chan-1" },
   })),
   entityFindFirstMock: vi.fn(),
-  runFloor: vi.fn(() => "run-floor"),
+  runFloor: vi.fn(async () => "run-floor"),
   and: vi.fn((first: unknown, ..._rest: unknown[]) => first),
 }));
 
 // The run floor is SQL; this suite stubs the database.
 vi.mock("../../entity-query-scope.js", () => ({
-  runEntityVisibilityWhere: h.runFloor,
+  runEntityVisibilityWhere: () => undefined,
+  runReadWhere: h.runFloor,
 }));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
@@ -153,7 +154,7 @@ describe("session close → follow-up keeps the subject", () => {
     expect(input.subjectId).toBe(ENTITY);
   });
 
-  it("reads the subject through the run's entity floor (its space, its owner)", async () => {
+  it("reads the subject through what the run reads (its space, its owner)", async () => {
     h.runFloor.mockClear();
     const context = {
       trigger: { payload: {}, subject: ENTITY },
@@ -163,7 +164,11 @@ describe("session close → follow-up keeps the subject", () => {
 
     await executePlaybookRun({ playbookId: "pb-x" }, context, "ws-1", "user-1");
 
-    expect(h.runFloor).toHaveBeenCalledWith("ws-1", "user-1");
+    expect(h.runFloor).toHaveBeenCalledWith({
+      workspaceId: "ws-1",
+      ownerId: "user-1",
+      readScope: undefined,
+    });
     expect(h.and).toHaveBeenCalledWith(ENTITY, "run-floor");
   });
 });
