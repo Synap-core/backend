@@ -35,6 +35,7 @@ import {
   drizzleSql,
   entities,
   entityExternalLinks,
+  liveRelationWhere,
   proposals,
   relations,
   secrets,
@@ -201,7 +202,8 @@ export function makeExternalLinkIdempotency(
                   eq(relations.sourceEntityId, sourceEntityId),
                   eq(relations.targetEntityId, targetEntityId),
                   eq(relations.type, type),
-                  eq(relations.sourceProposalId, sourceProposalId)
+                  eq(relations.sourceProposalId, sourceProposalId),
+                  liveRelationWhere()
                 )
               )
               .limit(1);
@@ -343,7 +345,8 @@ export function makeExternalLinkIdempotency(
           eq(relations.userId, userId),
           eq(relations.sourceEntityId, sourceEntityId),
           eq(relations.targetEntityId, targetEntityId),
-          eq(relations.type, type)
+          eq(relations.type, type),
+          liveRelationWhere()
         ),
         columns: { id: true },
       });

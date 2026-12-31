@@ -12100,7 +12100,7 @@
         "destructiveHint": true,
         "openWorldHint": false
       },
-      "description": "File EXISTING records into a project (entity --belongs_to_project--> project), so the project's members see them. Use this — not link_entities (refused for this edge) and not a projectId property (it files nothing). You must be able to write every record; one refused record refuses the batch. A proposal for an agent, one for the whole batch — `proposed` is success, surface reviewUrl — EXCEPT your own records from the last 24 hours, untouched by a person, filed into a project the person named (your project focus, or the project of the session you name in `sessionId`): those are filed directly, with a receipt and Undo, unless the person switched that off in Approvals. remove:true un-files them instead.",
+      "description": "File EXISTING records into a project (entity --belongs_to_project--> project), so the project's members see them. Use this — not link_entities (refused for this edge) and not a projectId property (it files nothing). You must be able to write every record; one refused record refuses the batch. A proposal for an agent, one for the whole batch — `proposed` is success, surface reviewUrl — EXCEPT your own records from the last 24 hours, untouched by a person, filed into a project the person named (your project focus, or the project of the session you name in `sessionId`): those are filed directly, with a receipt and Undo, unless the person switched that off in Settings › How your AIs act. remove:true un-files them instead.",
       "parameters": [
         {
           "name": "projectId",

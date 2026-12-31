@@ -5,6 +5,10 @@
  * it, through the ONE writer the person's own door uses
  * (`applyPersonalityUpsert` / `applyPersonalityArchive`), as themself.
  *
+ * The write and the proposal's APPROVED mark are two statements. A retry after
+ * a failed mark finds the row already as proposed: it is settled, not written
+ * again and not refused.
+ *
  * Three refusals, each leaving the proposal pending and writing nothing:
  *   1. a STALE edit: a field the edit covers changed since it was filed
  *      (`__editBase`, `assertUnchangedSinceBase`: CONFLICT), or the
@@ -29,6 +33,7 @@ import {
   applyPersonalityArchive,
   applyPersonalityUpsert,
   assertMayWritePersonality,
+  personalityAlreadyWritten,
   targetRow,
 } from "../../../services/personalities/personalities.js";
 import {
@@ -118,7 +123,11 @@ async function apply(
   // 3. The APPROVER may write it (a pod admin; the owner of a personal one).
   await assertMayWritePersonality(approverId, scope, owner).catch(refused);
   const { id: _id, __editBase, __before: _before, ...write } = fields;
-  const payload = { ...write, scope, ownerUserId: owner };
+  const payload = {
+    ...write,
+    scope,
+    ownerUserId: owner,
+  } as Parameters<typeof applyPersonalityUpsert>[0];
 
   if (act === "create") {
     // 2. A slug taken since it was filed, live or archived: never overwritten.
@@ -127,16 +136,14 @@ async function apply(
       scope,
       ownerUserId: owner,
     });
+    if (taken && personalityAlreadyWritten(taken, payload)) return taken;
     if (taken)
       conflict(
         taken.archivedAt
           ? `An archived personality now holds "${taken.slug}". Nothing was written; restoring it is a person's choice.`
           : `A personality "${taken.slug}" was made since this was proposed. Nothing was written.`
       );
-    return applyPersonalityUpsert(
-      payload as Parameters<typeof applyPersonalityUpsert>[0],
-      approverId
-    );
+    return applyPersonalityUpsert(payload, approverId);
   }
 
   const row = await namedRow(fields, scope, owner);
@@ -159,11 +166,9 @@ async function apply(
       message:
         "This personality edit carries no base version; it cannot be applied safely.",
     });
+  if (personalityAlreadyWritten(row, payload)) return row;
   assertUnchangedSinceBase("personality", row, __editBase);
-  return applyPersonalityUpsert(
-    payload as Parameters<typeof applyPersonalityUpsert>[0],
-    approverId
-  );
+  return applyPersonalityUpsert(payload, approverId);
 }
 
 type ExecuteContext = Parameters<
