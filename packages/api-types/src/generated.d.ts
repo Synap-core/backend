@@ -41388,6 +41388,11 @@ export interface CellSitesView {
 	proposalId: string | null;
 	/** What allowing them would let out, in words. */
 	note: string;
+	/**
+	 * What a yes to `allowed` and `missing` together names (`setSites`): this
+	 * code, what it reads and that list, as this answer shows them.
+	 */
+	contentSha256: string;
 	/** May this person allow them, or take one back? */
 	mayChange: boolean;
 }
