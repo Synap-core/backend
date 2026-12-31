@@ -87,13 +87,15 @@ describe("DELETE /facets/{facetId} — identity bound by the real mayActAsUser",
     expect(getCaller).not.toHaveBeenCalled();
   });
 
-  it("a system (pod) key cannot act on behalf of another user", async () => {
+  it("a system key may still act on behalf of another user", async () => {
     getCaller.mockClear();
     const res = await detach(
       makeApp({ ...agentKey, keyType: "system", agentUserId: undefined }),
       VICTIM
     );
-    expect(res.status).toBe(403);
-    expect(getCaller).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(getCaller).toHaveBeenCalledWith(expect.anything(), {
+      userId: VICTIM,
+    });
   });
 });

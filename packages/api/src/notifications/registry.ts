@@ -1781,8 +1781,9 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
     needsYou: "informational",
   },
   {
-    // A key for the pod was created (`apiKeys.createSystemKey`): the owner
-    // hears it, whoever made it. Token from `notifyPodKeyCreated`: `keyName`.
+    // A key for the pod was made or replaced: the owner hears it, whoever made
+    // it (`pod-key-created-notice.ts`, the rule `builtin:pod-key-told`).
+    // Token: `keyName`.
     type: "security.pod_key_created",
     category: "system",
     label: "Pod key created",
@@ -1793,6 +1794,7 @@ export const NOTIFICATION_REGISTRY: NotificationDef[] = [
       "{{keyName}}. If you did not expect it, revoke it in pod admin, Keys.",
     defaultChannels: ["in_app", "os"],
     ttl: 0,
+    dedupeWindowMs: windowMs("podKeyNoticeOnce"),
     needsYou: "informational",
   },
   {

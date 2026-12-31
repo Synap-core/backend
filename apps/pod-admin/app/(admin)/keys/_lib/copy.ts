@@ -42,6 +42,9 @@ export const en = {
   "category.service": "Service",
   "category.system": "System",
   "category.operator": "Operator",
+  "podKey.mark": "acts as any member",
+  "podKey.lead": "This key can act as any member of your pod and read what they can read.",
+  "podKey.detail": "Give it only to something you run yourself, and revoke it when you no longer need it.",
   "space.none": "No key matches in this space.",
 } as const;
 
@@ -83,6 +86,9 @@ export const fr: Catalog<typeof en> = {
   "category.service": "Service",
   "category.system": "Système",
   "category.operator": "Opérateur",
+  "podKey.mark": "agit comme n’importe quel membre",
+  "podKey.lead": "Cette clé peut agir comme n’importe quel membre de votre pod et lire ce qu’il peut lire.",
+  "podKey.detail": "Ne la donnez qu’à quelque chose que vous exploitez vous-même, et révoquez-la quand vous n’en avez plus besoin.",
   "space.none": "Aucune clé de cet espace ne correspond.",
 };
 

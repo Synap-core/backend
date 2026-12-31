@@ -1,11 +1,11 @@
 /**
- * The pod key (`keyType: system`): making one tells the pod's owner through
- * the notification door, and the agent roster sync still accepts it. Real
- * procedure and real route on PGlite. Stubbed: the pod role, the proof of
- * presence, the owner lookup, and the notification door (recorded).
+ * The pod key (`keyType: system`): making or rotating one sends no notice
+ * itself (a rule does, from its fact), and the agent roster sync still accepts
+ * it. Real procedure and real route on PGlite. Stubbed: the pod role, the proof
+ * of presence, the owner lookup, and the notification door (recorded).
  *
  * Does NOT cover: the key acting as another person (the hub
- * `acting-context` tests); delivery of the notification.
+ * `acting-context` tests); the notice itself (`pod-key-notice.pglite.test.ts`).
  */
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -76,25 +76,10 @@ beforeAll(async () => {
 });
 
 describe("the pod key", () => {
-  it("tells the pod owner when one is made, by whoever makes it", async () => {
-    const res = await apiKeysRouter
-      .createCaller({ db: h.db, authenticated: true, userId: ADMIN } as never)
-      .createSystemKey({
-        keyName: "Nightly export",
-        scope: ["hub-protocol.read"],
-      } as never);
-    expect(h.notices).toEqual([
-      {
-        type: "security.pod_key_created",
-        userId: OWNER,
-        sourceType: "system",
-        sourceId: res.id,
-        data: { keyName: "Nightly export" },
-      },
-    ]);
-  });
-
-  it("tells the owner again when one is rotated", async () => {
+  // The owner is told by the rule `builtin:pod-key-told`, from the facts these
+  // doors owe (`services/reactions/__tests__/pod-key-notice.pglite.test.ts`),
+  // never by a call beside the write.
+  it("makes and rotates a key without telling anybody itself", async () => {
     const api = apiKeysRouter.createCaller({
       db: h.db,
       authenticated: true,
@@ -104,17 +89,9 @@ describe("the pod key", () => {
       keyName: "Sync job",
       scope: ["hub-protocol.read"],
     } as never);
-    h.notices.length = 0;
     const next = await api.rotate({ keyId: made.id } as never);
-    expect(h.notices).toEqual([
-      {
-        type: "security.pod_key_created",
-        userId: OWNER,
-        sourceType: "system",
-        sourceId: next.id,
-        data: { keyName: "Sync job" },
-      },
-    ]);
+    expect(next.id).not.toBe(made.id);
+    expect(h.notices).toEqual([]);
   });
 
   it("still syncs the agent roster", async () => {

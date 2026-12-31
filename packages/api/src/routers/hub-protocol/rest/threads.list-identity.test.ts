@@ -96,11 +96,11 @@ describe("GET /threads — ?userId bound by mayActAsUser", () => {
     expect(state.reads).toBeGreaterThan(0);
   });
 
-  it("a system (pod) key naming another user → 403, never reads the db", async () => {
+  it("a system key may still name another user", async () => {
     const res = await makeApp({ ...readKey, keyType: "system" }).request(
       `/threads?userId=${VICTIM}`
     );
-    expect(res.status).toBe(403);
-    expect(state.reads).toBe(0);
+    expect(res.status).not.toBe(403);
+    expect(state.reads).toBeGreaterThan(0);
   });
 });
