@@ -66,6 +66,7 @@ import {
   getDb,
   getRequestGrant,
   users,
+  isPersonalRequest,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { patternMatches, permits } from "@synap/governance-policy/grants";
@@ -442,6 +443,8 @@ export async function ordinaryApprovalVerdict(
   if (!getRequestGrant() || !appSignInPublicId()) {
     return refuse("not_an_app_person");
   }
+  // A request that acts with one person's account is decided on its page.
+  if (isPersonalRequest(p)) return refuse("not_ordinary");
   const isRun = isRunDoor(p);
   if (!(isRun ? isOrdinaryRunShape(p) : isOrdinaryShape(p))) {
     return refuse("not_ordinary");
