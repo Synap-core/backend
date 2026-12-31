@@ -121,6 +121,9 @@ beforeEach(async () => {
   await q(`delete from entities`);
   await q(`delete from relations`);
   await q(`delete from entity_facets`);
+  await q(`delete from channels`);
+  await q(`delete from channel_members`);
+  await q(`delete from messages`);
   for (const [id, ws, props] of [
     [MY_CLIENT, null, {}],
     [TEAM_CLIENT, W, {}],
@@ -131,6 +134,61 @@ beforeEach(async () => {
       [id, ME, ws, JSON.stringify(props)]
     );
   }
+});
+
+/** My conversation with `client`, and a message I send in it at `at`. */
+async function conversationWith(client: string): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into channels (id, user_id, channel_type, context_object_type, context_object_id) values ($1,$2,'external','entity',$3)`,
+    [id, ME, client]
+  );
+  return id;
+}
+
+async function mail(channelId: string): Promise<void> {
+  const id = randomUUID();
+  await q(
+    `insert into messages (id, channel_id, user_id, content, direction, timestamp) values ($1,$2,$3,'hi','outbound',$4)`,
+    [id, channelId, ME, WHEN]
+  );
+  await noteInteractionsFrom(db(), { messageIds: [id] }, NOW);
+}
+
+const shareClient = () =>
+  q(`update entities set workspace_id = $2 where id = $1`, [MY_CLIENT, W]);
+
+describe("a conversation bound while the record was private", () => {
+  it("dates it while nobody else reads it", async () => {
+    await mail(await conversationWith(MY_CLIENT));
+    expect(await lastContact(MY_CLIENT)).toBe(WHEN);
+  });
+
+  it("dates nothing once the record is shared and a mail arrives", async () => {
+    const channel = await conversationWith(MY_CLIENT);
+    await shareClient();
+    await mail(channel);
+    expect(await lastContact(MY_CLIENT)).toBeNull();
+  });
+
+  it("dates it when the conversation is shared with them too", async () => {
+    const channel = await conversationWith(MY_CLIENT);
+    await shareClient();
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind) values ($1,$2,$3,'human')`,
+      [randomUUID(), channel, MATE]
+    );
+    await mail(channel);
+    expect(await lastContact(MY_CLIENT)).toBe(WHEN);
+  });
+
+  it("the rebuild empties a date the private conversation set before sharing", async () => {
+    const channel = await conversationWith(MY_CLIENT);
+    await mail(channel);
+    await shareClient();
+    await rebuildLastInteraction(db(), { apply: true, now: NOW });
+    expect(await lastContact(MY_CLIENT)).toBeNull();
+  });
 });
 
 describe("a private meeting and the last-contact date", () => {
