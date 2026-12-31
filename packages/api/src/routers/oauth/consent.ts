@@ -938,6 +938,12 @@ export interface PodConsentView {
    * device (`rememberedConnection`). Absent on an older pod's answer: `pod`.
    */
   source?: "pod" | "remembered";
+  /**
+   * The app's own picture (`logo_uri` of its document, on its own origin), for
+   * the "Opening <app>" screen. Sent ONLY when silent: an app the person still
+   * has to decide on chose its picture itself, so it is never handed over.
+   */
+  icon?: string;
 }
 
 /**
@@ -1596,7 +1602,12 @@ export async function getOAuthConsentContext(
   if (decided.decision === "not_allowed") throw decided.refusal;
   const podConsent: PodConsentView =
     decided.decision === "silent"
-      ? { decision: "silent", reason: null, source: decided.source }
+      ? {
+          decision: "silent",
+          reason: null,
+          source: decided.source,
+          ...(req.client.logoUri ? { icon: req.client.logoUri } : {}),
+        }
       : { decision: "consent", reason: decided.reason };
   const podWide = oauthAppPodWideOffer(
     permissions,

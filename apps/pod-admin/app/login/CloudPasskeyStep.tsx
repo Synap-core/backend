@@ -25,6 +25,7 @@ import {
   rememberCloudPasskeySkip,
 } from "../_lib/passkeys/cloud-passkey-offer";
 import { en, fr } from "../_lib/passkeys/copy";
+import { AppOpening } from "../_lib/app-opening/app-opening";
 import { SignInCard } from "./sign-in-card";
 
 const CATALOGS = { en, fr };
@@ -84,38 +85,32 @@ export function CloudPasskeyStep({
     goReturn();
   };
 
+  // Not known yet whether there is anything to ask: no card, the same quiet
+  // screen the consent page opens on.
+  if (!offered) return <AppOpening />;
+
   return (
     <SignInCard>
-      {offered ? (
-        <div className="flex flex-col gap-4" data-cloud-passkey-step="">
-          <div className="flex flex-col gap-1.5">
-            <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
-              {t("passkeys.cloudStep.title")}
-            </h1>
-            <p className="type-caption leading-relaxed text-foreground/65">
-              {t("passkeys.cloudStep.lead")}
-            </p>
-          </div>
-          <PasskeysCard returnTo={returnTo} onAdded={goReturn} />
-          <Button
-            variant="light"
-            radius="md"
-            className="min-h-11 self-start"
-            onPress={notNow}
-            data-cloud-passkey-skip=""
-          >
-            {t("passkeys.cloudStep.notNow")}
-          </Button>
+      <div className="flex flex-col gap-4" data-cloud-passkey-step="">
+        <div className="flex flex-col gap-1.5">
+          <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
+            {t("passkeys.cloudStep.title")}
+          </h1>
+          <p className="type-caption leading-relaxed text-foreground/65">
+            {t("passkeys.cloudStep.lead")}
+          </p>
         </div>
-      ) : (
-        <p
-          role="status"
-          aria-live="polite"
-          className="type-caption text-foreground/65"
+        <PasskeysCard returnTo={returnTo} onAdded={goReturn} />
+        <Button
+          variant="light"
+          radius="md"
+          className="min-h-11 self-start"
+          onPress={notNow}
+          data-cloud-passkey-skip=""
         >
-          {t("passkeys.cloudStep.checking")}
-        </p>
-      )}
+          {t("passkeys.cloudStep.notNow")}
+        </Button>
+      </div>
     </SignInCard>
   );
 }

@@ -31820,6 +31820,12 @@ export interface PodConsentView {
 	 * device (`rememberedConnection`). Absent on an older pod's answer: `pod`.
 	 */
 	source?: "pod" | "remembered";
+	/**
+	 * The app's own picture (`logo_uri` of its document, on its own origin), for
+	 * the "Opening <app>" screen. Sent ONLY when silent: an app the person still
+	 * has to decide on chose its picture itself, so it is never handed over.
+	 */
+	icon?: string;
 }
 /** Why the person decides on the consent screen (`podConsentDecision`). */
 export type PodConsentReason = 

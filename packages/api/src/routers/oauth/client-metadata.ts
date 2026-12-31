@@ -168,6 +168,8 @@ export interface ValidatedClientMetadataDocument {
   requestedTemplates: string[];
   clientUri: string | null;
   initiateLoginUri: string | null;
+  /** `logo_uri`, when it is on the app's own origin (`ownLogo`); else null. */
+  logoUri: string | null;
 }
 
 function sameOriginHttpsUrl(
@@ -198,6 +200,25 @@ function sameOriginHttpsUrl(
     );
   }
   return value;
+}
+
+/** The longest `logo_uri` kept. */
+const LOGO_URI_MAX_LENGTH = 2000;
+
+/**
+ * The picture a document names, or null. It is decoration: one that is missing,
+ * malformed or on another origin (a CDN) is left out, never a reason to refuse
+ * the document (it was ignored before 0614).
+ */
+function ownLogo(value: unknown, origin: string): string | null {
+  if (typeof value !== "string" || value.length > LOGO_URI_MAX_LENGTH) {
+    return null;
+  }
+  try {
+    return sameOriginHttpsUrl(value, origin, "logo_uri");
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -447,7 +468,10 @@ export function validateClientMetadataDocument(
     d.initiate_login_uri === undefined
       ? null
       : sameOriginHttpsUrl(d.initiate_login_uri, origin, "initiate_login_uri");
-  // `logo_uri` is deliberately ignored: no remote logo for unverified apps (T7).
+  // `logo_uri` is stored, never shown on trust: only an app an admin approved or
+  // the person already allowed is drawn with it (consent.ts `PodConsentView`), so
+  // an app nobody approved still shows no remote logo (T7).
+  const logoUri = ownLogo(d.logo_uri, origin);
 
   const requestedPermissions: string[] = [];
   // A permission listed twice keeps its first entry's reason.
@@ -558,6 +582,7 @@ export function validateClientMetadataDocument(
     requestedTemplates,
     clientUri,
     initiateLoginUri,
+    logoUri,
   };
 }
 

@@ -586,13 +586,31 @@ describe("CIMD — document validation", () => {
     ).toEqual([]);
   });
 
-  it("defaults the display name to the client_id host and ignores logo_uri", () => {
+  it("defaults the display name to the client_id host", () => {
     const v = validateClientMetadataDocument(
-      doc({ client_name: undefined, logo_uri: "https://cdn.evil/logo.png" }),
+      doc({ client_name: undefined }),
       CLIENT_ID
     );
     expect(v.clientName).toBe("studio.example.com");
-    expect(JSON.stringify(v)).not.toContain("logo");
+  });
+
+  it("keeps a logo_uri on the app's own origin; any other is left out, never a refusal", () => {
+    const logoOf = (logo_uri: unknown) =>
+      validateClientMetadataDocument(doc({ logo_uri }), CLIENT_ID).logoUri;
+    const own = new URL("/icon.png", CLIENT_ID).href;
+    expect(logoOf(own)).toBe(own);
+    for (const other of [
+      undefined,
+      42,
+      "/icon.png",
+      "https://cdn.evil/logo.png",
+      own.replace("https:", "http:"),
+      "data:image/png;base64,AAAA",
+      "javascript:alert(1)",
+      `${own}?${"a".repeat(2000)}`,
+    ]) {
+      expect(logoOf(other)).toBeNull();
+    }
   });
 
   it("an invalid fetched document is refused and never cached", async () => {

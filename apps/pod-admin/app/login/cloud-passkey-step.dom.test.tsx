@@ -119,9 +119,11 @@ describe("/login after a Synap Cloud sign-in", () => {
     expect(nav.replaced).toEqual([]);
   });
 
-  it("an account with a way in goes straight on", async () => {
+  it("an account with a way in goes straight on, with no card in between", async () => {
     pod.podHeldFactor = true;
     await mount();
+    expect($("[data-app-opening=unknown]")).not.toBeNull();
+    expect(document.querySelectorAll("button")).toHaveLength(0);
     expect($("[data-cloud-passkey-step]")).toBeNull();
     expect(nav.replaced).toEqual([DESTINATION]);
   });
