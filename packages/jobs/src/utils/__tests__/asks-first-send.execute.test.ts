@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 /**
  * SENDING an approved asks-first plan (`executeApprovedAsksFirstSend`): what
@@ -28,7 +29,8 @@ const h = vi.hoisted(() => ({
   entityOk: { value: true },
 }));
 
-vi.mock("@synap/shared-utils", () => ({
+vi.mock("@synap/shared-utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/shared-utils")>()),
   validateExternalUrl: vi.fn(() =>
     h.urlValid.value
       ? { valid: true }
@@ -46,7 +48,9 @@ vi.mock("../channel-destination.js", () => ({
   entityInRunScope: vi.fn(async () => h.entityOk.value),
   openChannelDestination: vi.fn(async () => "room-1"),
 }));
-vi.mock("@synap/database", () => ({ insertChannelMessage: h.insertMock }));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, { insertChannelMessage: h.insertMock })
+);
 
 import {
   executeApprovedAsksFirstSend,
