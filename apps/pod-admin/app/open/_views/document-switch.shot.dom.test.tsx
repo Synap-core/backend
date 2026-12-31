@@ -101,7 +101,7 @@ const page = (
   pageId,
   recipe: defaultRecipe(type),
   mine: true,
-  public: "off" as const,
+  public: "off" as "off" | "live",
   pdf: false,
   changedAt: when,
   ...over,
@@ -142,6 +142,13 @@ const answers = (on: On, pages: typeof PAGES) =>
       canEdit: true,
     } as never)
     .ok("documents.madePages", { pages, truncated: false } as never)
+    // What Share's button shows: the page's public link, as `pages` has it.
+    .ok("shares.sharedNow", {
+      publicLink: pages.some(
+        (p) => p.pageId === idOf[on] && p.public === "live"
+      ),
+      people: 0,
+    })
     .ok(
       "documents.pageSource",
       (on === "document"
