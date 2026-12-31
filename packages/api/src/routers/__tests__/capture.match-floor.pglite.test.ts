@@ -144,6 +144,10 @@ async function stateOf(id: string) {
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(externalLinksUniqueIndexDdl());
+  // One row per signal: a second record cannot take a held phone number.
+  await h.client!.exec(
+    `create unique index entity_identity_signals_type_value_idx on entity_identity_signals (signal_type, signal_value)`
+  );
   for (const id of [ME, OTHER]) {
     await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
       id,
@@ -279,8 +283,7 @@ describe.each(DOORS)("%s", (door, open) => {
     const reply = JSON.stringify(await open(HIDDEN_PHONE, title));
     expect(reply).not.toContain(hidden);
     expect(reply).not.toContain("Held Elsewhere");
-    const all = (await q(`select user_id, title, properties from entities`)).rows;
-    expect(await recordsNamed(title), reply + JSON.stringify(all)).toHaveLength(1);
+    expect(await recordsNamed(title)).toHaveLength(1);
     expect(await stateOf(hidden)).toEqual(before);
   });
 
