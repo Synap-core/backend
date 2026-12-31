@@ -54,6 +54,7 @@ import {
   events,
   lifecycleTransitionOutbox,
   listReactionOutcomes,
+  personalRequestOwner,
   proposals,
   recordReactionOutcomes,
   transitionProposal,
@@ -74,6 +75,7 @@ import { writePodSettingsKey } from "../services/media-copy/backfill-media-copy.
 import { settlePersonalRequests } from "../services/proposals/settle-personal-requests.js";
 import { renderProposalForPrompt } from "../routers/proposals/render-for-prompt.js";
 import { judgeRoomRead } from "../services/surfaces/frame-room-grant.js";
+import { visibleProposalIds } from "../utils/proposal-visibility.js";
 import { eventVisibleWhere } from "./event-visibility.js";
 
 const client = (
@@ -375,6 +377,89 @@ describe("a request on Ana's own account", () => {
     }
   );
 
+  it.each(NAMED_BY)(
+    "named by %s: she alone leaves one of its items out",
+    async (_how, empty) => {
+      const id = await hers(empty);
+      // In Ben's session, which Ana does not read: refusing is still hers.
+      await q(
+        `update proposals set session_id = $3, proposal_type = 'held_writes', data = $2::jsonb where id = $1`,
+        [
+          id,
+          JSON.stringify({ deferredWrites: [{ ref: "a" }, { ref: "b" }] }),
+          SESSION,
+        ]
+      );
+      const leftOut = async () => {
+        const [row] = await db
+          .select({ data: proposals.data })
+          .from(proposals)
+          .where(eq(proposals.id, id));
+        return (row!.data as Record<string, unknown>).dispositions ?? {};
+      };
+      const refusal = (proposalId: string) =>
+        as(BEN)
+          .rejectItem({ proposalId, itemRef: "a" })
+          .then(
+            () => "left out",
+            (e: { code: string; message: string }) => [e.code, e.message]
+          );
+      expect((await refusal(id))[0]).toBe("NOT_FOUND");
+      expect(await refusal(id)).toEqual(await refusal(randomUUID()));
+      expect(await leftOut()).toEqual({});
+      await as(ANA).rejectItem({ proposalId: id, itemRef: "a" });
+      expect(await leftOut()).toEqual({ a: { status: "reject" } });
+      expect(await statusOf(id)).toBe("pending");
+    }
+  );
+
+  it.each(NAMED_BY)(
+    "named by %s: refused among others, it is answered as no request",
+    async (_how, empty) => {
+      const mine = await hers(empty);
+      const plain = await request(false);
+      await q(
+        `update proposals set session_id = null, proposal_type = 'create', data = $2::jsonb where id = $1`,
+        [plain, newNote("Shared", null)]
+      );
+      const bens = await request(true);
+      await q(
+        `update proposals set session_id = null, subject_user_id = $2, created_by = $2 where id = $1`,
+        [bens, BEN]
+      );
+      const none = randomUUID();
+      const answer = await as(BEN).batchReject({
+        proposalIds: [bens, mine, plain, none],
+      });
+      expect([...answer.rejectedIds].sort()).toEqual([bens, plain].sort());
+      const said = (id: string) => {
+        const { proposalId, ...rest } = answer.results.find(
+          (r) => r.proposalId === id
+        )!;
+        expect(proposalId).toBe(id);
+        return rest;
+      };
+      expect(said(none)).toMatchObject({
+        success: false,
+        errorCode: "NOT_FOUND",
+      });
+      expect(said(mine)).toEqual(said(none));
+      expect(await Promise.all([bens, mine, plain].map(statusOf))).toEqual([
+        "rejected",
+        "pending",
+        "rejected",
+      ]);
+      // Ana's own no among others, in a session of Ben's she does not read.
+      await q(`update proposals set session_id = $2 where id = $1`, [
+        mine,
+        SESSION,
+      ]);
+      const hersOnly = await as(ANA).batchReject({ proposalIds: [mine, none] });
+      expect(hersOnly.rejectedIds).toEqual([mine]);
+      expect(await statusOf(mine)).toBe("rejected");
+    }
+  );
+
   it("what a question waits on is named to her alone", async () => {
     const titled = async (person: string | null) => {
       const id = await request(false);
@@ -388,6 +473,110 @@ describe("a request on Ana's own account", () => {
     expect(await nameOfAwaited(own, ANA)).toContain(WORDS);
     expect(await nameOfAwaited(own, BEN)).toBeNull();
     expect(await nameOfAwaited(await titled(null), BEN)).toContain(WORDS);
+  });
+});
+
+describe("moving a request on somebody's own account to another space", () => {
+  /** A space both own, one that is Ben's alone, and Ana's private record. */
+  const [BOTH, BENS, RECORD] = [randomUUID(), randomUUID(), randomUUID()];
+  beforeAll(async () => {
+    for (const [space, people] of [
+      [BOTH, [ANA, BEN]],
+      [BENS, [BEN]],
+    ] as const) {
+      await q(`insert into workspaces (id, owner_id, name) values ($1,$2,$3)`, [
+        space,
+        BEN,
+        `Space ${space}`,
+      ]);
+      for (const person of people)
+        await q(
+          `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+          [randomUUID(), space, person]
+        );
+    }
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'note','Ana alone','{}'::jsonb)`,
+      [RECORD, ANA]
+    );
+  });
+  const move = (userId: string, proposalId: string, workspaceId: string) =>
+    as(userId).revise({ proposalId, data: {}, workspaceId });
+  const spaceOf = async (id: string) =>
+    (
+      await db
+        .select({ space: proposals.workspaceId })
+        .from(proposals)
+        .where(eq(proposals.id, id))
+    )[0]!.space;
+  const sees = async (userId: string, id: string) =>
+    (await visibleProposalIds([id], userId)).has(id);
+
+  /** Hers in no session: a message to send, or a change to her record. */
+  const filed = {
+    message: () => request(true),
+    record: async () => {
+      const id = await request(false);
+      await q(
+        `update proposals set workspace_id = null, target_id = $2, data = $3::jsonb where id = $1`,
+        [
+          id,
+          RECORD,
+          JSON.stringify({
+            changeType: "update",
+            data: { id: RECORD, title: "Renamed" },
+            actsWithAccountOf: ANA,
+          }),
+        ]
+      );
+      return id;
+    },
+  };
+
+  it.each(
+    NAMED_BY.flatMap(([how, empty]) =>
+      (["message", "record"] as const).map((what) => [how, what, empty])
+    ) as Array<[string, keyof typeof filed, (typeof NAMED_BY)[number][1]]>
+  )(
+    "named by %s, a %s: she alone moves it, and it is hers alone there",
+    async (_how, what, empty) => {
+      const id = await filed[what]();
+      await q(
+        `update proposals set session_id = null, ${empty} = null where id = $1`,
+        [id]
+      );
+      const before = await spaceOf(id);
+      await expect(move(BEN, id, BOTH)).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      expect(await spaceOf(id)).toBe(before);
+
+      await expect(move(ANA, id, BOTH)).resolves.toEqual({ success: true });
+      expect(await spaceOf(id)).toBe(BOTH);
+      const [row] = await db
+        .select()
+        .from(proposals)
+        .where(eq(proposals.id, id));
+      // As the row says now, before anything reads it again.
+      expect(personalRequestOwner(row!)).toBe(ANA);
+      expect(await sees(ANA, id)).toBe(true);
+      expect(await sees(BEN, id)).toBe(false);
+      await expect(as(BEN).reject({ proposalId: id })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+    }
+  );
+
+  it("she moves it only to a space she may file in", async () => {
+    for (const file of Object.values(filed)) {
+      const id = await file();
+      await q(`update proposals set session_id = null where id = $1`, [id]);
+      const before = await spaceOf(id);
+      await expect(move(ANA, id, BENS)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await spaceOf(id)).toBe(before);
+    }
   });
 });
 
