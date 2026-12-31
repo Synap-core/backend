@@ -91,6 +91,7 @@ beforeAll(async () => {
     schema.workspaceMembers,
     schema.projectMembers,
     schema.podMembers,
+    schema.workspaces,
   ])
     await pg.exec(pgliteTableDdl(table));
   await pg.exec(read("0307_grant_roles.sql"));
