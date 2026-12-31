@@ -390,6 +390,8 @@ describe("one pending state for the whole bar", () => {
       for (const label of [/Approve/, REFUSE_TRIGGER, ALWAYS, NEVER]) {
         expect(held(html, label), String(label)).toBe(true);
       }
+      // An approval that is out has its line for a slow answer.
+      expect(html.includes("data-slow-answer")).toBe(which === "approving");
     }
   );
 

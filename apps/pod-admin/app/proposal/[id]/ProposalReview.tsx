@@ -10,6 +10,7 @@ import {
 import { statusPillFor } from "../../(admin)/components/status-tone";
 import { StoryStatusMark } from "../../_lib/request/request-story-view";
 import { DECISION_BAR_PIN } from "../../_lib/request/decision-footer";
+import { cannotDecide } from "../../_lib/request/cannot-decide";
 import { trpc } from "../../../lib/trpc";
 import { ReceiverShell } from "../../_lib/receiver-shell";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
@@ -248,6 +249,7 @@ export function ProposalReview({
             decided={decided}
             sheet={sheet}
             decidedBy={p.approverName ?? null}
+            cannotDecide={cannotDecide(p)}
           />
         )}
       </CardBody>

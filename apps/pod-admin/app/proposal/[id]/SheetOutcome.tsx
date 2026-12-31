@@ -12,7 +12,12 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@heroui/react";
 import { trpc } from "../../../lib/trpc";
 import { proposalPageT } from "./copy";
-import { performHandoff, sheetState, type SheetParams } from "./sheet-model";
+import {
+  leaveHandoff,
+  performHandoff,
+  sheetState,
+  type SheetParams,
+} from "./sheet-model";
 
 /** How long after `window.close()` the window is given to go away. */
 const CLOSE_GRACE_MS = 300;
@@ -23,6 +28,7 @@ export function SheetOutcome({
   decided,
   sheet,
   decidedBy = null,
+  cannotDecide = false,
 }: {
   proposalId: string;
   status: string;
@@ -31,6 +37,8 @@ export function SheetOutcome({
   sheet: SheetParams;
   /** Who decided it, when the request says (shown on an already-decided one). */
   decidedBy?: string | null;
+  /** The pod says this person may not decide it: the way back is all they have. */
+  cannotDecide?: boolean;
 }) {
   const t = proposalPageT();
   const clientId = sheet.clientId;
@@ -67,7 +75,42 @@ export function SheetOutcome({
     return () => clearTimeout(timer);
   }, [handoff]);
 
-  if (now.phase === "deciding") return null;
+  if (now.phase === "deciding") {
+    if (!cannotDecide) return null;
+    // Works while the trust read is out or failed too: nothing is posted
+    // then, and the app sees its window close.
+    const leave = () => {
+      const did = performHandoff(
+        leaveHandoff({
+          id: proposalId,
+          target: target.isError ? undefined : target.data,
+          returnTo: sheet.returnTo,
+          state: sheet.state,
+        }),
+        window
+      );
+      if (did === "redirected") return;
+      if (did === "none") window.close();
+      setTimeout(() => {
+        if (!window.closed) setStuckOpen(true);
+      }, CLOSE_GRACE_MS);
+    };
+    return (
+      <div className="mt-3 flex flex-col items-start gap-2">
+        <Button
+          color="primary"
+          className="min-h-11"
+          onPress={leave}
+          data-sheet-back=""
+        >
+          {t("confirmSheet.back")}
+        </Button>
+        <p role="status" className="text-sm text-default-500">
+          {stuckOpen ? t("confirmSheet.close") : ""}
+        </p>
+      </div>
+    );
+  }
   if (now.phase === "waiting")
     return (
       <p role="status" className="mt-3 text-sm text-default-500">

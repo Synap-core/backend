@@ -56,7 +56,12 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mount(decided: boolean, status = "approved", decidedBy?: string) {
+function mount(
+  decided: boolean,
+  status = "approved",
+  decidedBy?: string,
+  cannotDecide = false
+) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -67,6 +72,7 @@ function mount(decided: boolean, status = "approved", decidedBy?: string) {
         status={status}
         decided={decided}
         decidedBy={decidedBy}
+        cannotDecide={cannotDecide}
         sheet={{
           clientId: "https://app.example.com/c.json",
           returnTo: null,
@@ -106,6 +112,29 @@ describe("SheetOutcome", () => {
     read.data = { trusted: true, redirectUris: ["https://app.example.com/cb"] };
     mount(false, "pending");
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("someone who may not decide has a way back: the app hears `closed`", () => {
+    read.data = { trusted: true, redirectUris: ["https://app.example.com/cb"] };
+    const host = mount(false, "pending", undefined, true);
+    expect(post).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Back to the app");
+    act(() => host.querySelector("button")!.click());
+    expect(post).toHaveBeenCalledWith(
+      { type: "synap:proposal-decided", id: ID, status: "closed" },
+      "https://app.example.com"
+    );
+    expect(close).toHaveBeenCalledOnce();
+    act(() => vi.advanceTimersByTime(400));
+    expect(host.textContent).toContain("You can close this window.");
+  });
+
+  it("the way back works while the trust read is out: it closes, and posts nothing", () => {
+    read.data = undefined;
+    const host = mount(false, "pending", undefined, true);
+    act(() => host.querySelector("button")!.click());
+    expect(post).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it("an already-decided request posts back and says so", () => {

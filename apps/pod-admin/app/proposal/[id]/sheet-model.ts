@@ -152,13 +152,39 @@ export function handoffFor(input: {
   /** The request was decided before this window opened: the message says so. */
   already?: boolean;
 }): SheetHandoff {
-  const state = input.state ?? null;
-  const { target } = input;
-  if (!target || !target.trusted) return NO_HANDOFF;
   // Only approved or rejected go back, decided here or before (the SDK
   // refuses any other status): expired and the rest send nothing.
   if (!(REPORTED_STATUSES as readonly string[]).includes(input.status))
     return NO_HANDOFF;
+  return handBack(input);
+}
+
+/**
+ * Leaving without a decision (this person may not decide the request): the
+ * app is told `closed`, which it reads as "nobody decided here", through the
+ * same registered origins and return as a decision.
+ */
+export function leaveHandoff(input: {
+  id: string;
+  target: SheetTargetRead;
+  returnTo: string | null;
+  state?: string | null;
+}): SheetHandoff {
+  return handBack({ ...input, status: "closed" });
+}
+
+/** One status, to a trusted app's registered addresses only. */
+function handBack(input: {
+  id: string;
+  status: string;
+  target: SheetTargetRead;
+  returnTo: string | null;
+  state?: string | null;
+  already?: boolean;
+}): SheetHandoff {
+  const state = input.state ?? null;
+  const { target } = input;
+  if (!target || !target.trusted) return NO_HANDOFF;
   const origins = registeredOrigins(target.redirectUris);
   const back = acceptedReturnTo(input.returnTo, target.redirectUris);
   return {

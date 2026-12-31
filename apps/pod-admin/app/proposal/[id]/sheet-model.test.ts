@@ -13,6 +13,7 @@ import {
   acceptedReturnTo,
   handoffFor,
   NO_HANDOFF,
+  leaveHandoff,
   performHandoff,
   readSheetParams,
   revisionChanged,
@@ -407,6 +408,20 @@ describe("performHandoff", () => {
     expect(w.location.assign).toHaveBeenCalledWith(
       `${URIS[0]}?synap_proposal=${ID}&status=rejected`
     );
+  });
+
+  it("leaving undecided: `closed` goes only where a decision may go", () => {
+    const { w } = win(false);
+    const leave = (returnTo: string) =>
+      leaveHandoff({ id: ID, target: trusted, returnTo });
+    expect(performHandoff(leave(URIS[0]!), w)).toBe("redirected");
+    expect(w.location.assign).toHaveBeenCalledWith(
+      `${URIS[0]}?synap_proposal=${ID}&status=closed`
+    );
+    expect(leave("https://elsewhere.example/cb").redirect).toBeNull();
+    expect(
+      leaveHandoff({ id: ID, target: { trusted: false }, returnTo: URIS[0]! })
+    ).toEqual({ post: null, redirect: null });
   });
 });
 
