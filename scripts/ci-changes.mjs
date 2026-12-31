@@ -613,9 +613,7 @@ export function decide({
   if (!files)
     return {
       ...all,
-      ...(event === "merge_group"
-        ? { committedShards: QUEUE_MAX_SHARDS }
-        : {}),
+      ...(event === "merge_group" ? { committedShards: QUEUE_MAX_SHARDS } : {}),
       dependents: event === "pull_request",
       cpParity: event === "pull_request",
       reason: "changed files unknown: every check runs",
