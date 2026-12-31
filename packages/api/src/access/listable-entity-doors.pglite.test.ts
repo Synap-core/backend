@@ -930,7 +930,6 @@ const WITHHELD_FILES: Record<string, string> = {
     "one thing's status history (statusOf include=history), by id",
   "services/workspace-ops-doors.ts":
     "move: a bound key's write targets' spaces, by id (TF-1)",
-  "utils/identity-resolve-response.ts": "strong-match recheck, by id (dedup)",
   "utils/project-subject.ts": "a project's subject name + bind gate",
   "utils/record-write-rule.ts":
     "write target: may somebody note on this one person that they want no contact, by id",

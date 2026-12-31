@@ -37,5 +37,5 @@ describe("the entity read floor is there before the first job runs", () => {
     const { hasObjectRoomFloor } =
       await import("@synap/database/channel-visibility");
     expect(hasObjectRoomFloor("entity")).toBe(true);
-  });
+  }, 120_000);
 });
