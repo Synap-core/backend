@@ -34,6 +34,7 @@ import {
   INFRA_HOLD_HOURS,
   INFRA_PATHS,
   INFRA_REASON,
+  MAX_WHY_COMMENTS,
   MAX_QUEUE_FAILURES_PER_HEAD,
   MAX_TOGGLES_PER_SWEEP,
   MERGE_BOT_LOGIN,
@@ -42,11 +43,14 @@ import {
   COMPANION_MARKER,
   commitCarriers,
   companionHolds,
+  hasMarker,
+  notQueuedWhy,
   descendantNumbers,
   dependabotOnly,
   dependsState,
   dequeueReason,
   enqueueDecision,
+  enqueueReasons,
   ghTransport,
   greenSince,
   headCiSince,
@@ -2934,6 +2938,136 @@ describe("merge-bot: what it must never do", () => {
     expect(need.size).toBeGreaterThanOrEqual(6);
     expect(need).toContain("scripts/pod-observation.mjs");
     for (const f of need) expect(sparse).toContain(f);
+  });
+});
+
+describe("merge-bot: a green PR is told why it is not queued (I)", () => {
+  const S = "no `Pod session: <uuid>` line";
+  const noSession = (n: number, over: Pr = {}) =>
+    pr({
+      number: n,
+      id: `PR_${n}`,
+      headRefOid: sha(String(n)),
+      body: "What.",
+      ...over,
+    });
+  const told = (calls: Call[]) =>
+    calls.filter(
+      (c) => c.args[2] === "POST" && /\/comments$/.test(c.args[3] ?? "")
+    );
+  const bodyOf = (c: Call) => JSON.parse(c.input).body as string;
+
+  // Each kind, from the text enqueueReasons itself writes.
+  it.each([
+    ["session", { pr: noSession(1) }],
+    ["shared-commit", { pr: pr(), shared: { owner: 9, oid: "a".repeat(40) } }],
+    ["depends-on", { pr: pr(), depends: { state: "waiting", behind: [] } }],
+    ["depends-on", { pr: pr(), depends: { state: "rides", behind: [20] } }],
+    [
+      "infra",
+      { pr: pr(), files: [{ filename: "scripts/ci/x.mjs" }], now: NOW },
+    ],
+    ["dependabot", { pr: pr({ headRefName: "dependabot/x" }) }],
+    [
+      "dependabot",
+      { pr: pr({ author: { login: "dependabot" } }), commits: false },
+    ],
+  ])("%s: told, with what gets it queued", (kind, input) => {
+    const reasons = enqueueReasons(input);
+    const why = notQueuedWhy(reasons);
+    expect(why?.kinds, reasons.join("; ")).toEqual([kind]);
+    expect(why?.body.startsWith(`<!-- not-queued: ${kind} -->\n`)).toBe(true);
+    for (const r of reasons) expect(why?.body).toContain(`- ${r}. `);
+  });
+  it("silent when the PR says it already: a draft, a conflict, queued, a red check, a red main", () => {
+    for (const input of [
+      { pr: noSession(1, { isDraft: true }) },
+      { pr: noSession(1, { mergeable: "CONFLICTING" }) },
+      { pr: noSession(1, { isInMergeQueue: true }) },
+      { pr: noSession(1), mainRed: "red" },
+      {
+        pr: noSession(1),
+        checks: { ok: false, missing: [], notGreen: ["Full suite: failure"] },
+      },
+    ]) {
+      const reasons = enqueueReasons(input);
+      expect(reasons).toContain(S);
+      expect(notQueuedWhy(reasons), reasons.join("; ")).toBeNull();
+    }
+    expect(notQueuedWhy([])).toBeNull();
+  });
+
+  it("a green PR without a session line gets one comment, with the bot's token", async () => {
+    const { r, calls, out } = await bot({
+      prs: [noSession(1)],
+      checks: { [sha("1")]: greenOn(sha("1")) },
+    });
+    expect(r).toMatchObject({ code: 0, told: [1], enqueued: [] });
+    expect(told(calls)).toHaveLength(1);
+    expect(told(calls)[0].token).toBe("bot-token");
+    expect(bodyOf(told(calls)[0])).toContain(S);
+    expect(out).toContain("#1 told why it is not queued (session)");
+  });
+  it("a PR whose checks are not green is not told", async () => {
+    const { calls } = await bot({
+      prs: [noSession(1)],
+      checks: { [sha("1")]: greenOn(sha("1")).slice(1) },
+    });
+    expect(told(calls)).toEqual([]);
+  });
+  it("said once: the marker in the thread silences the next pass; other reasons speak again", async () => {
+    const thread = (kind: string) => ({
+      comments: { nodes: [{ body: `<!-- not-queued: ${kind} -->\nx` }] },
+    });
+    const checks = { [sha("1")]: greenOn(sha("1")) };
+    const again = await bot({ prs: [noSession(1, thread("session"))], checks });
+    expect(told(again.calls)).toEqual([]);
+    const other = await bot({ prs: [noSession(1, thread("infra"))], checks });
+    expect(told(other.calls)).toHaveLength(1);
+  });
+  it("a CI change is told when it will be queued", async () => {
+    const { calls } = await bot({
+      prs: [pr({ number: 6, id: "PR_6", headRefOid: sha("6") })],
+      checks: { [sha("6")]: greenOn(sha("6")) },
+      files: { 6: [{ filename: ".github/workflows/ci.yml" }] },
+    });
+    expect(told(calls).map(bodyOf).join()).toContain(INFRA_REASON);
+  });
+  it("at most MAX_WHY_COMMENTS a pass; a dry run writes none", async () => {
+    const nums = [1, 2, 3, 4, 5, 6, 7];
+    const data = {
+      prs: nums.map((n) => noSession(n)),
+      checks: Object.fromEntries(
+        nums.map((n) => [sha(String(n)), greenOn(sha(String(n)))])
+      ),
+    };
+    const live = await bot(data);
+    expect(told(live.calls)).toHaveLength(MAX_WHY_COMMENTS);
+    const dry = await bot(data, { vars: { MERGE_BOT_DRY_RUN: "true" } });
+    expect(dry.calls.filter(isWrite)).toEqual([]);
+    expect(dry.out).toContain("#1 WOULD be told why it is not queued");
+  });
+
+  it("the marker is found past the listing's last 50 comments; an unreadable thread counts as told", () => {
+    const M = "<!-- not-queued: session -->";
+    const long = pr({ comments: { totalCount: 130, nodes: [{ body: "x" }] } });
+    const page = (n: number, last = "x") =>
+      Array.from({ length: n }, (_, i) => ({ body: i === n - 1 ? last : "x" }));
+    const read = (pages: unknown[]) => ({
+      rest: (path: string) => {
+        const p = pages[Number(/&page=(\d+)$/.exec(path)?.[1]) - 1];
+        if (p instanceof Error) throw p;
+        return p;
+      },
+    });
+    const has = (pages: unknown[], on = long) =>
+      hasMarker(read(pages), BACKEND, on, M, "t");
+    expect(has([page(100), page(30, `${M}\n`)])).toBe(true);
+    expect(has([page(100), page(30)])).toBe(false);
+    expect(has([new Error("HTTP 502")])).toBe(true);
+    // A short thread is whole in the listing: nothing is read.
+    const short = pr({ comments: { totalCount: 1, nodes: [{ body: "x" }] } });
+    expect(has([new Error("read")], short)).toBe(false);
   });
 });
 
