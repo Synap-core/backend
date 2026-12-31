@@ -20,6 +20,7 @@ import {
   isWorkLinkType,
   normaliseDependencyRelation,
 } from "@synap-core/types/connections";
+import { assertMayGiveProjectSeat } from "../../../services/team-roles.js";
 import { handoffOf } from "../../../services/proposals/materialize-handoff.js";
 import {
   attachFailureMeta,
@@ -478,6 +479,26 @@ export function registerCatchAllExecutor(): void {
               subject: "link",
             });
           }
+        }
+
+        // A seat on a project is given NOW, not when it was asked for: the one
+        // who asked may hold less since, and the one who says yes gives it
+        // too. The same check as the door's (`relations.grantAnchorMembership`).
+        if (targetType === "projectMember" && changeType === "create") {
+          const asker = proposal.subjectUserId;
+          const projectId = eventPayload.projectId;
+          if (!asker || typeof projectId !== "string")
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: `Approval for '${doorKey}' refused: the request does not say who asked or for which project. Nothing was applied.`,
+            });
+          // The materializer's own default, so what is checked is what is given.
+          const seatRole =
+            typeof eventPayload.role === "string"
+              ? eventPayload.role
+              : "viewer";
+          for (const giver of new Set([asker, userId]))
+            await assertMayGiveProjectSeat(giver, projectId, seatRole);
         }
 
         // ── THE HONESTY GATE ────────────────────────────────────────────────
