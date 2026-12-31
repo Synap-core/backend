@@ -507,6 +507,8 @@ describe("test-ratchet-infra: ci.yml wiring", () => {
 
   it("the re-run job runs a shard's own migrate, selection and Test steps, line for line", () => {
     for (const name of [
+      /^name: Start the test database \(in the background\)$/,
+      /^name: Wait for the test database$/,
       /^name: Migrate the test database$/,
       /^name: Collect the test selection$/,
       /^name: Test \(shard /,
@@ -518,12 +520,19 @@ describe("test-ratchet-infra: ci.yml wiring", () => {
         shard
       );
     }
-    // the same Postgres service
-    const services = (id: string) =>
-      /\n {4}services:\n[\s\S]*?\n\n/.exec(job(id).block)?.[0];
-    expect(services("full-suite-shard-rerun")).toBe(
-      services("full-suite-shard")
-    );
+    // The same Postgres, pinned by the Start and Wait steps above: neither job
+    // has a `services:` block (one there would be a second, unpinned database).
+    for (const id of ["full-suite-shard", "full-suite-shard-rerun"]) {
+      expect(job(id).block, id).not.toMatch(/^ {4}services:/m);
+      // started before the install, waited for after it and before the migrate
+      const at = [
+        /^name: Start the test database/,
+        /^name: Monorepo layout/,
+        /^name: Wait for the test database/,
+        /^name: Migrate the test database/,
+      ].map((name) => job(id).steps.indexOf(step(id, name)));
+      expect(at, id).toEqual([...at].sort((a, b) => a - b));
+    }
   });
 
   it("each shard writes the setup file the infra check reads, beside its reports", () => {

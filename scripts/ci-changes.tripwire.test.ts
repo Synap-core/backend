@@ -581,6 +581,7 @@ describe("ci-changes: the PR tier on the real graph", () => {
       // the shard plans the shard jobs read
       "scripts/ci/shard-plan.json",
       "scripts/ci/shard-plan-8.json",
+      "scripts/ci/shard-plan-12.json",
       // the shard jobs: database service, env, migrate step, install layout
       ".github/workflows/ci.yml",
       ".github/actions/monorepo-setup/action.yml",
@@ -624,6 +625,7 @@ describe("ci-changes: the PR tier on the real graph", () => {
       // what the shard jobs read to place packages
       "scripts/ci/shard-plan.json",
       "scripts/ci/shard-plan-8.json",
+      "scripts/ci/shard-plan-12.json",
     ]) {
       expect(
         COMMITTED_PLAN.some((re: RegExp) => re.test(f)),
@@ -1504,7 +1506,7 @@ describe("ci-changes: the merge queue", () => {
       queue: { pr: 471, headSha: "bc328a622", suitesPassed: true, reuse: null },
     });
     expect([d.suites, d.scope, d.selection]).toEqual([true, "full", null]);
-    expect(shardMatrix(d)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(shardMatrix(d)).toHaveLength(QUEUE_MAX_SHARDS);
     expect(d.reason).toContain('the tier answered "selected"');
   });
 

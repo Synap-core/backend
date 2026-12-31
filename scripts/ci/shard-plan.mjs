@@ -4,10 +4,13 @@
  * scripts/ci/shard-plan.json (read by scripts/test-ratchet-shards.mjs).
  *
  * ── WHERE THE TIMES COME FROM ────────────────────────────────────────────────
- * The shards' own vitest JSON reports (the `ratchet-shard-*` artifacts every
- * CI run uploads, kept 7 days), from the last few main push runs whose shard
- * jobs all succeeded (4 or 8 of them: the per-file and per-package times do
- * not depend on the run's shard count):
+ * The shards' own vitest JSON reports (the `ratchet-shard-*` artifacts, kept
+ * 7 days) of the last few merge-queue runs whose 8 or more shard jobs all
+ * succeeded: a full suite. (Since a push to main takes the queue's verdict,
+ * queue-verdict.mjs, main pushes upload none.) Both report kinds are read: the
+ * committed plan's (`packages_api_shard<k>`, a whole package's `<dir with _>`)
+ * and a cost-sized plan's (`select_<dir with _>_shard<k>`); a package's wall in
+ * a run is the sum over that run's reports of it:
  *   - another package (packages/database, packages/jobs …) runs whole in one
  *     vitest process: its cost is that report's wall clock, from the report's
  *     `startTime` to its last file's `endTime`;
@@ -38,12 +41,15 @@
  * SHARD_SETUP_SECONDS (a constant per shard, so it moves no assignment).
  * Deterministic: same reports, same plan.
  * The repo-root tripwires stay in shard 1 (1 s).
+ * The queue's plan (--shards=12) also splits SPLIT_DIRS file by file (`split`
+ * in the plan), priced like packages/api files.
  *
  * ── REFRESH ──────────────────────────────────────────────────────────────────
  * Weekly, with check-scores.json, one plan per full-mode shard count
  * (test-ratchet-shards.mjs COMMITTED_SHARDS, MAIN_SHARDS):
  *   node scripts/ci/shard-plan.mjs              → shard-plan.json (4 shards)
  *   node scripts/ci/shard-plan.mjs --shards=8   → shard-plan-8.json (main)
+ *   node scripts/ci/shard-plan.mjs --shards=12  → shard-plan-12.json (queue)
  * The plan also prices a PR's selection (test-ratchet-shards.mjs fileCost,
  * planSelection): a packages/api file by its own cost, another package's file
  * by its package's wall over its test-file count.
@@ -67,7 +73,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { COMMITTED_SHARDS, shardPlanPath } from "../test-ratchet-shards.mjs";
+import {
+  COMMITTED_SHARDS,
+  SPLIT_DIRS,
+  shardPlanPath,
+} from "../test-ratchet-shards.mjs";
+import { QUEUE_MAX_SHARDS } from "../ci-changes.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -182,86 +193,111 @@ function readRunReports(runDir) {
 
 /**
  * The plan from the reports of several runs. `runs` is [{ id, reports: Map }].
- * Report ids follow test-ratchet.mjs: `packages_api_shard<k>`, `<dir with _>`.
+ * Report ids follow test-ratchet.mjs: `packages_api_shard<k>`, `<dir with _>`,
+ * and a cost-sized plan's `select_<dir with _>_shard<k>`. `splitDirs`: the
+ * packages priced and placed file by file beside packages/api.
  */
-export function buildPlan(runs, { shards, packageDirs, apiRoot }) {
-  const apiCosts = new Map(); // rel path → [seconds per run]
+export function buildPlan(
+  runs,
+  { shards, packageDirs, apiRoot, splitDirs = [] }
+) {
+  const repoRoot = resolve(apiRoot, "..", "..");
+  const byFile = [API_DIR, ...splitDirs];
+  const fileSecs = new Map(byFile.map((d) => [d, new Map()])); // rel → [s]
+  const workers = new Map(byFile.map((d) => [d, []]));
   const pkgWalls = new Map(); // dir → [seconds per run]
-  const workers = [];
   for (const run of runs) {
+    const walls = new Map(); // dir → this run's seconds
     for (const [id, report] of run.reports) {
-      if (/^packages_api_shard\d+(_retry)?$/.test(id)) {
-        if (id.endsWith("_retry")) continue;
-        const { costs, workers: w } = fileCosts(report);
-        workers.push(w);
-        for (const [abs, s] of costs) {
-          const rel = relative(apiRoot, abs).replaceAll("\\", "/");
-          // A CI path (/home/runner/work/backend/backend/packages/api/...) is
-          // re-rooted by its "packages/api/" segment.
-          const key = rel.startsWith("..")
-            ? abs.split(`/${API_DIR}/`).pop()
-            : rel;
-          if (!apiCosts.has(key)) apiCosts.set(key, []);
-          apiCosts.get(key).push(s);
-        }
+      if (id.endsWith("_retry")) continue;
+      const base =
+        /^select_(.+)_shard\d+$/.exec(id)?.[1] ?? id.replace(/_shard\d+$/, "");
+      const dir = packageDirs.find(
+        (d) => d.replace(/[^a-z0-9]+/gi, "_") === base
+      );
+      if (!dir) continue;
+      if (!byFile.includes(dir)) {
+        walls.set(dir, (walls.get(dir) ?? 0) + reportWall(report));
         continue;
       }
-      const dir = packageDirs.find(
-        (d) => d.replace(/[^a-z0-9]+/gi, "_") === id
-      );
-      if (!dir || dir === API_DIR) continue;
+      const { costs, workers: w } = fileCosts(report);
+      workers.get(dir).push(w);
+      const files = fileSecs.get(dir);
+      for (const [abs, s] of costs) {
+        const rel = relative(join(repoRoot, dir), abs).replaceAll("\\", "/");
+        // A CI path (/home/runner/work/backend/backend/packages/api/...) is
+        // re-rooted by its "packages/api/" segment.
+        const key = rel.startsWith("..") ? abs.split(`/${dir}/`).pop() : rel;
+        if (!files.has(key)) files.set(key, []);
+        files.get(key).push(s);
+      }
+    }
+    for (const [dir, s] of walls) {
       if (!pkgWalls.has(dir)) pkgWalls.set(dir, []);
-      pkgWalls.get(dir).push(reportWall(report));
+      pkgWalls.get(dir).push(s);
     }
   }
-  const W = workers.length ? median(workers) : 1;
+  const W = (dir) =>
+    workers.get(dir).length ? median(workers.get(dir)) : 1;
   const items = [
-    ...[...apiCosts].map(([f, xs]) => ({
-      key: `api:${f}`,
-      cost: median(xs) / W,
-    })),
+    ...byFile.flatMap((dir) =>
+      [...fileSecs.get(dir)].map(([f, xs]) => ({
+        key: `${dir}:${f}`,
+        dir,
+        cost: median(xs) / W(dir),
+      }))
+    ),
     ...[...pkgWalls].map(([d, xs]) => ({ key: `pkg:${d}`, cost: median(xs) })),
   ];
   const { assign, loads } = lpt(items, shards);
-  // Every shard runs a packages/api slice (test-ratchet-shards.mjs
+  // Every shard runs a slice of every split package (test-ratchet-shards.mjs
   // runsForShard throws on a shard without one, and the judge expects one
   // report per shard). At 8 shards packages/database alone (~1,426 s) is
   // more than a shard's share, so LPT gives its shard nothing else: move the
-  // cheapest api file of the shard with the most api files to it.
-  for (let k = 1; k <= shards; k++) {
-    const apiOf = (s) =>
-      items.filter(
-        (it) => it.key.startsWith("api:") && assign.get(it.key) === s
-      );
-    if (apiOf(k).length) continue;
-    let donor = 1;
-    for (let s = 2; s <= shards; s++)
-      if (apiOf(s).length > apiOf(donor).length) donor = s;
-    const moved = apiOf(donor).sort(
-      (a, b) => a.cost - b.cost || (a.key < b.key ? -1 : 1)
-    )[0];
-    if (!moved) break;
-    assign.set(moved.key, k);
-    loads[donor - 1] -= moved.cost;
-    loads[k - 1] += moved.cost;
-  }
-  const api = {};
-  for (const [f, xs] of [...apiCosts].sort(([a], [b]) => (a < b ? -1 : 1)))
-    api[f] = [assign.get(`api:${f}`), Number(median(xs).toFixed(2))];
+  // cheapest file of the shard with the most of them to it.
+  for (const dir of byFile)
+    for (let k = 1; k <= shards; k++) {
+      const of = (s) =>
+        items.filter((it) => it.dir === dir && assign.get(it.key) === s);
+      if (of(k).length) continue;
+      let donor = 1;
+      for (let s = 2; s <= shards; s++)
+        if (of(s).length > of(donor).length) donor = s;
+      const moved = of(donor).sort(
+        (a, b) => a.cost - b.cost || (a.key < b.key ? -1 : 1)
+      )[0];
+      if (!moved) break;
+      assign.set(moved.key, k);
+      loads[donor - 1] -= moved.cost;
+      loads[k - 1] += moved.cost;
+    }
+  const placed = (dir) =>
+    Object.fromEntries(
+      [...fileSecs.get(dir)]
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([f, xs]) => [
+          f,
+          [assign.get(`${dir}:${f}`), Number(median(xs).toFixed(2))],
+        ])
+    );
   const packages = {};
   const packageSeconds = {};
   for (const [d, xs] of [...pkgWalls].sort(([a], [b]) => (a < b ? -1 : 1))) {
     packages[d] = assign.get(`pkg:${d}`);
     packageSeconds[d] = Number(median(xs).toFixed(1));
   }
+  const split = Object.fromEntries(
+    splitDirs.filter((d) => fileSecs.get(d).size).map((d) => [d, placed(d)])
+  );
   return {
     shards,
-    apiWorkers: W,
+    apiWorkers: W(API_DIR),
     setupSeconds: SHARD_SETUP_SECONDS,
     predictedSeconds: loads.map((l) => Math.round(l + SHARD_SETUP_SECONDS)),
     packages,
     packageSeconds,
-    api,
+    api: placed(API_DIR),
+    ...(Object.keys(split).length ? { split } : {}),
   };
 }
 
@@ -289,15 +325,16 @@ function gh(argv) {
 }
 
 /**
- * The latest completed main push runs whose shard jobs all succeeded. Only
- * main: since lane L8 a PR runs a selection of test files (report ids
- * `select:<dir>#shard<k>`), whose times would read as whole packages here.
+ * The latest successful merge-queue runs that ran a full suite: 8 or more
+ * shard jobs, all green (an entry narrowed to pod admin runs fewer). Only the
+ * queue: since lane L8 a PR runs a selection, and a push to main takes the
+ * queue's verdict, so it uploads no report.
  */
 function recentShardRuns(repo, want) {
   const runs = JSON.parse(
     gh([
       "api",
-      `repos/${repo}/actions/workflows/ci.yml/runs?status=completed&branch=main&event=push&per_page=50`,
+      `repos/${repo}/actions/workflows/ci.yml/runs?event=merge_group&status=success&per_page=50`,
     ])
   ).workflow_runs;
   const out = [];
@@ -310,7 +347,7 @@ function recentShardRuns(repo, want) {
       /^Full suite \(shard \d+\/\d+\)$/.test(j.name)
     );
     if (
-      shardJobs.length >= 2 &&
+      shardJobs.length >= 8 &&
       shardJobs.every((j) => j.conclusion === "success")
     )
       out.push(r.id);
@@ -359,6 +396,7 @@ async function main() {
     shards,
     packageDirs: workspaceDirs(),
     apiRoot: join(REPO_ROOT, API_DIR),
+    splitDirs: shards === QUEUE_MAX_SHARDS ? SPLIT_DIRS : [],
   });
   const doc = {
     generatedAt: new Date().toISOString(),
@@ -370,17 +408,27 @@ async function main() {
     ...plan,
   };
   // One line per value: a refresh diffs as one changed line per moved file.
-  const lines = Object.entries(doc).map(([k, v]) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? `  ${JSON.stringify(k)}: {\n${Object.entries(v)
-          .map(([f, x]) => `    ${JSON.stringify(f)}: ${JSON.stringify(x)}`)
-          .join(",\n")}\n  }`
-      : `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`
-  );
+  const block = (v, pad) =>
+    `{\n${Object.entries(v)
+      .map(([f, x]) => `${pad}  ${JSON.stringify(f)}: ${JSON.stringify(x)}`)
+      .join(",\n")}\n${pad}}`;
+  const lines = Object.entries(doc).map(([k, v]) => {
+    if (k === "split")
+      return `  "split": {\n${Object.entries(v)
+        .map(([d, files]) => `    ${JSON.stringify(d)}: ${block(files, "    ")}`)
+        .join(",\n")}\n  }`;
+    return v && typeof v === "object" && !Array.isArray(v)
+      ? `  ${JSON.stringify(k)}: ${block(v, "  ")}`
+      : `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`;
+  });
   writeFileSync(shardPlanPath(shards), `{\n${lines.join(",\n")}\n}\n`);
   console.log(
     `shard-plan: ${Object.keys(plan.api).length} ${API_DIR} files, ${Object.keys(plan.packages).length} packages, ${shards} shards; predicted seconds per shard: ${plan.predictedSeconds.join(" / ")}`
   );
+  for (const [dir, files] of Object.entries(plan.split ?? {}))
+    console.log(
+      `  split ${dir}: ${Array.from({ length: shards }, (_, i) => Object.values(files).filter(([s]) => s === i + 1).length).join(" / ")} files per shard`
+    );
   for (let k = 1; k <= shards; k++)
     console.log(
       `  shard ${k}: ${Object.values(plan.api).filter(([s]) => s === k).length} api files + ${

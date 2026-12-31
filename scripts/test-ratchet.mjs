@@ -101,8 +101,9 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverTripwires } from "./tripwire-discovery.mjs";
 import {
-  API_FILES_REPORT,
   SHARDED_DIRS,
+  filesReport,
+  shardedDirs,
   loadShardPlan,
   mergeShardReports,
   soloRuns,
@@ -400,8 +401,12 @@ function readReport(dir, id) {
 // makes the whole package a `no-report`. Only the PACKAGE run is sharded:
 // shard 1 runs the tripwires that no package run reaches (the repo root's, a
 // package with no `vitest run` script) as one `tripwires:<dir>` report.
+// The judge's split packages: from the same committed plan the shards read.
+const JUDGED_SPLIT = SHARDS
+  ? shardedDirs(loadShardPlan(shardPlanPath(SHARDS)), SHARDS)
+  : [];
 const isShardedRun = (run) =>
-  !!SHARDS && SHARDED_DIRS.includes(run.dir) && run.id === run.dir;
+  JUDGED_SPLIT.includes(run.dir) && run.id === run.dir;
 function readRunReport(dir, run) {
   if (isShardedRun(run))
     return mergeShardReports(
@@ -843,25 +848,33 @@ if (!REPORTS_IN) {
   let shardOpts = {};
   if (SHARD) {
     // By measured time when the committed plan for this shard count fits
-    // (test-ratchet-shards.mjs shardPlanPath: 4 or MAIN_SHARDS).
+    // (test-ratchet-shards.mjs shardPlanPath: 4, MAIN_SHARDS or the queue's).
     const planPath = shardPlanPath(SHARD.n);
     const plan = loadShardPlan(planPath);
-    const apiRun = runs.find((r) => SHARDED_DIRS.includes(r.dir));
-    let apiFiles = null;
-    if (planFits(plan, SHARD.n) && apiRun) {
-      apiFiles = await listVitestFiles(apiRun);
-      if (apiFiles)
+    const listed = {};
+    if (planFits(plan, SHARD.n)) {
+      const split = shardedDirs(plan, SHARD.n);
+      for (const r of runs.filter((x) => split.includes(x.dir))) {
+        const files = await listVitestFiles(r);
+        if (!files) continue;
+        listed[r.dir] = files;
         writeFileSync(
-          join(reportsDir, API_FILES_REPORT),
-          `${JSON.stringify({ dir: apiRun.dir, files: apiFiles })}\n`
+          join(reportsDir, filesReport(r.dir)),
+          `${JSON.stringify({ dir: r.dir, files })}\n`
         );
+      }
     }
+    const apiRun = runs.find((r) => SHARDED_DIRS.includes(r.dir));
+    const apiFiles = listed[apiRun?.dir] ?? null;
+    const counts = Object.entries(listed)
+      .map(([dir, files]) => `${files.length} ${dir}`)
+      .join(", ");
     console.log(
       apiFiles
-        ? `test-ratchet: shard plan of ${plan.generatedAt?.slice(0, 10)} (${relative(REPO_ROOT, planPath)}), ${apiFiles.length} ${apiRun.dir} files listed`
+        ? `test-ratchet: shard plan of ${plan.generatedAt?.slice(0, 10)} (${relative(REPO_ROOT, planPath)}), ${counts} files listed`
         : `test-ratchet: no usable shard plan${plan ? " (plan does not fit or vitest list failed)" : ""}: vitest --shard=${SHARD.k}/${SHARD.n} by count, other packages in shard 1`
     );
-    shardOpts = { plan, apiFiles };
+    shardOpts = { plan, apiFiles, splitFiles: listed };
   }
   const toRun = runsForShard(runs, SHARD, shardOpts);
   console.log(
@@ -992,28 +1005,27 @@ if (unrun.length) {
 
 // A planned split must run every file it planned from: a file the plan gave to
 // no shard (or a shard that fell back to another split) is red, never unrun.
-if (SHARDS) {
+for (const dir of JUDGED_SPLIT) {
   let listed = null;
   try {
     listed = JSON.parse(
-      readFileSync(join(reportsDir, API_FILES_REPORT), "utf8")
+      readFileSync(join(reportsDir, filesReport(dir)), "utf8")
     );
   } catch {
     // no planned shard wrote a list: the shards split by vitest's own --shard
   }
-  if (listed) {
-    const unrunApi = listed.files
-      .map((f) => `${listed.dir}/${f}`)
-      .filter((f) => inScope(f) && !results.has(f));
-    if (unrunApi.length)
-      problems.push({
-        kind: "shard-unrun",
-        detail: `${unrunApi.length} ${listed.dir} test file(s) were listed by the shards but appear in no shard report (the shard plan gave them no shard, or a shard fell back to another split):\n${unrunApi
-          .slice(0, 20)
-          .map((f) => `      ${f}`)
-          .join("\n")}`,
-      });
-  }
+  if (!listed) continue;
+  const unrun = listed.files
+    .map((f) => `${listed.dir}/${f}`)
+    .filter((f) => inScope(f) && !results.has(f));
+  if (unrun.length)
+    problems.push({
+      kind: "shard-unrun",
+      detail: `${unrun.length} ${listed.dir} test file(s) were listed by the shards but appear in no shard report (the shard plan gave them no shard, or a shard fell back to another split):\n${unrun
+        .slice(0, 20)
+        .map((f) => `      ${f}`)
+        .join("\n")}`,
+    });
 }
 
 // Non-vacuity of the whole run.
