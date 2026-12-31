@@ -811,8 +811,8 @@ describe("what goes ahead without asking, on a project they own", () => {
     expect(await answer({ A: "default", P: "owner" })).toBe("asks_first");
     // A viewer's seat from before team roles is a Member's, who asks first.
     expect(await answer({ A: "viewer", P: "default" })).toBe("asks_first");
-    // A project seat from before, and no other: their reach decides alone.
-    expect(await answer({ P: "owner" })).toBeUndefined();
+    // No seat in the space: the project's is the one they hold.
+    expect(await answer({ P: "owner" })).toBe("goes_ahead");
     expect(await answer({ A: "tasks", P: "owner" })).toBe("asks_first");
     expect(await answer({ pod: "tasks", P: "owner" })).toBe("asks_first");
     // A role given on the project loosens it no more than a default seat.

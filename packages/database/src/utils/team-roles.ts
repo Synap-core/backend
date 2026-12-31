@@ -7,10 +7,10 @@
  * points to a role (`team_role_id`) holds that LIVE row; a seat that points to
  * none holds a default row (`defaultKeyOfSeat`).
  *
- * WAS THE ROLE CHOSEN (`wasChosen`)? Every seat made or changed since team
- * roles writes its role (`seat-role-write.ts`). A seat that points to none is
- * from before them, and nobody loses anything by them: such a Viewer in a space
- * is a Member, and such a seat on a project limits nothing.
+ * WAS A VIEWER CHOSEN (`isUnchosenViewer`)? Every seat made or changed since
+ * team roles writes its role (`seat-role-write.ts`), so a viewer's seat that
+ * points to none is one nobody chose. What it does until an owner answers for it
+ * is one line, `UNCHOSEN_VIEWERS`.
  *
  * A pointer is honoured only while the seat's `role` is the role's base in the
  * words of its place (`seatRoleOfBase`): the door that gives a role writes
@@ -48,6 +48,7 @@ import {
   type GrantRequest,
   type GrantScope,
   HIDDEN_FIELDS,
+  UNCHOSEN_VIEWERS,
 } from "@synap-core/types/grants";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -130,12 +131,27 @@ export function wasChosen(seat: { teamRoleId: string | null }): boolean {
 }
 
 /**
+ * A viewer's seat in a space or on a project, or an open invite for one, that
+ * NOBODY CHOSE: from before team roles, and no owner has answered for it.
+ */
+export function isUnchosenViewer(seat: {
+  role: string;
+  teamRoleId: string | null;
+}): boolean {
+  return seat.role === "viewer" && !wasChosen(seat);
+}
+
+/** Such a seat, while it does what it did before (`UNCHOSEN_VIEWERS`). */
+const isAsBefore = (seat: SeatRow): boolean =>
+  isUnchosenViewer(seat) && UNCHOSEN_VIEWERS.until === "as_before";
+
+/**
  * The default row a seat holds when it points to no live role: the one of its
- * `role`, and Member for a space's `viewer` from before team roles, who posts
- * and comments.
+ * `role`, and Member for a space's viewer nobody chose, while it does what it
+ * did before.
  */
 export function defaultKeyOfSeat(seat: SeatRow): TeamRoleSystemKey {
-  return seat.kind === "space" && seat.role === "viewer" && !wasChosen(seat)
+  return seat.kind === "space" && isAsBefore(seat)
     ? "member"
     : systemKeyOfSeatRole(seat.role, seat.kind);
 }
@@ -493,9 +509,13 @@ export async function roleAnswerOf(
     };
   const near = await nearestSeats(database, personId, place);
   const roles = [];
-  // A seat on a project from before team roles limits nothing.
+  // A guest's seat is no role given, and a project's viewer nobody chose limits
+  // nothing while it does what it did before.
   for (const seat of near)
-    if (seat.kind !== "project" || wasChosen(seat))
+    if (
+      seat.kind !== "project" ||
+      (seat.role !== GUEST_PROJECT_ROLE && !isAsBefore(seat))
+    )
       roles.push(await roleOfSeat(database, seat));
   // A role on a project only limits further: the seat in the space, or at the
   // pod, answers too, a default one included. Only a plain pod member's does

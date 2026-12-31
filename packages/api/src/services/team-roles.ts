@@ -426,10 +426,7 @@ function namedByInvite(
 ): boolean {
   return invite.teamRoleId
     ? invite.teamRoleId === role.id
-    : // As Viewer it gives Member (`inviteTeamRoleOf`).
-      (invite.role === "viewer"
-        ? "member"
-        : systemKeyOfSeatRole(invite.role, at.kind)) === role.systemKey;
+    : systemKeyOfSeatRole(invite.role, at.kind) === role.systemKey;
 }
 
 /**
