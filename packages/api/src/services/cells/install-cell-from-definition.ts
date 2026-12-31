@@ -19,6 +19,7 @@
  * upsert, dep validation, realtime emit). This is mapping only.
  */
 
+import { isLabPod } from "@synap/shared-utils";
 import { defineCell } from "./define-cell.js";
 import { askForLostSites } from "./ask-for-lost-sites.js";
 import { refuseAgentCell } from "./refuse-agent-cell.js";
@@ -186,6 +187,12 @@ export interface InstallCellFromDefinitionInput {
   liveRoomAllowed?: true;
   /** With `reads`: a bundle's declaration, held to the read ceiling (`DefineCellInput.bundleReads`). */
   bundleReads?: true;
+  /**
+   * A lab preview (`POST /api/hub/renderer-bundles/lab-preview`), whose door
+   * already judged the caller: a pod admin or their agent, whose key may
+   * install packages. Ignored on a pod that is not a lab.
+   */
+  labPreview?: true;
   /** Renderer bundles only: the cell's config (`{ editorSchema }`). */
   defaultConfig?: Record<string, unknown>;
   userId: string;
@@ -207,8 +214,9 @@ export function packageCellTypeKey(
 export async function installCellFromDefinition(
   input: InstallCellFromDefinitionInput
 ): Promise<{ typeKey: string; changeType: "created" | "updated" }> {
-  // Its callers ask about the package, never about this cell.
-  refuseAgentCell(input.name);
+  // Its callers ask about the package, never about this cell. A lab preview's
+  // door judges an agent itself, so it is the one install an agent may make.
+  if (!(input.labPreview && isLabPod())) refuseAgentCell(input.name);
   const { definition } = input;
   if (!definition?.code) {
     throw new Error(

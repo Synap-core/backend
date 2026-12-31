@@ -65,6 +65,8 @@ import {
 } from "./model";
 import { ToolSettingsForm } from "./settings-form";
 import { useRequestInstallation } from "../presence/use-sensitive-actions";
+import { OpensMarketplace } from "../../(admin)/marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 const CATALOGS = { en, fr };
 
@@ -221,12 +223,19 @@ export function InstalledHereBody({
             <ResourceRowEmpty
               message={t("here.empty", { computer: computer.name })}
             />
-            <Link
-              href="/marketplace"
-              className={`inline-flex items-center gap-1.5 rounded-sm type-meta font-medium text-primary hover:underline ${FOCUS_RING}`}
+            <OpensMarketplace
+              request={() => ({
+                filter: { kind: "capability" },
+                invalidate: [getQueryKey(trpc.installations.list)],
+              })}
             >
-              {t("here.browse")} <ArrowRight size={13} />
-            </Link>
+              <Link
+                href="/marketplace"
+                className={`inline-flex items-center gap-1.5 rounded-sm type-meta font-medium text-primary hover:underline ${FOCUS_RING}`}
+              >
+                {t("here.browse")} <ArrowRight size={13} />
+              </Link>
+            </OpensMarketplace>
           </div>
         ) : (
           <ul className="-mx-2 divide-y divide-foreground/[0.05]">

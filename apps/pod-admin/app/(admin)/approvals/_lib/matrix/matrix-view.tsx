@@ -53,6 +53,8 @@ import { VerdictMark } from "../../../components/verdict-mark";
 import { MatrixGrid } from "./matrix-grid";
 import { PartialBanner } from "./partial-banner";
 import { WhyDrawer, type WhyTarget } from "./why-drawer";
+import { OpensMarketplace } from "../../../marketplace/_lib/marketplace-link";
+import { getQueryKey } from "@trpc/react-query";
 
 const CATALOGS = { en, fr };
 const LEGEND: MatrixMark[] = ["auto", "ask", "off", "mixed"];
@@ -322,15 +324,22 @@ function NoProcesses() {
         </p>
         <p className="type-meta text-foreground/65">{t("noProcesses.body")}</p>
       </div>
-      <Button
-        as={Link}
-        href="/marketplace"
-        size="sm"
-        variant="flat"
-        radius="md"
+      <OpensMarketplace
+        request={() => ({
+          filter: { kind: "template" },
+          invalidate: [getQueryKey(trpc.governanceRules.matrix)],
+        })}
       >
-        {t("noProcesses.browse")}
-      </Button>
+        <Button
+          as={Link}
+          href="/marketplace"
+          size="sm"
+          variant="flat"
+          radius="md"
+        >
+          {t("noProcesses.browse")}
+        </Button>
+      </OpensMarketplace>
     </div>
   );
 }

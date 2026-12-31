@@ -20,7 +20,8 @@ export function accessContinue(state: WaysIn): "continue" | "skip" {
  * Where `/start/access` goes, and how it is drawn. It is the last chapter, so
  * it may be revisited once the journey is finished (the quiet "Keep your
  * access" line leads here): a finished journey renders it as a `revisit`
- * (Done goes Home, nothing is recorded). A FAILED read, or the work question
+ * (Done goes Home, nothing is recorded), and so does an admin who joined a pod
+ * already set up: no journey is due, so no question comes first. A FAILED read, or the work question
  * still unanswered, redirects exactly as every step page does
  * (`stepPageDestination`).
  */
@@ -29,7 +30,12 @@ export function accessPageDestination(
 ): { kind: "redirect"; href: string } | { kind: "render"; revisit: boolean } {
   const destination = stepPageDestination(read);
   if (destination.kind === "render") return { kind: "render", revisit: false };
-  if (read.ok && (read.data.next === null || read.data.next === "start:done")) {
+  if (
+    read.ok &&
+    (!read.data.due ||
+      read.data.next === null ||
+      read.data.next === "start:done")
+  ) {
     return { kind: "render", revisit: true };
   }
   return destination;

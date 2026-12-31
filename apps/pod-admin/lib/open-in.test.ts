@@ -82,8 +82,23 @@ describe("objectDoorExit — the grouped decisions row", () => {
 
 describe("openIn — landing surfaces are plain https", () => {
   it.each(ACCOUNT_PAGES)("account/%s is a web URL", (page) => {
-    const exit = openIn({ kind: "account", page });
+    const exit =
+      page === "renderer"
+        ? openIn({ kind: "account", page, pod: null })
+        : openIn({ kind: "account", page });
     expect(exit.href).toMatch(/^https:\/\/.+\/account\//);
+  });
+
+  it("the renderer's page is told which pod, encoded", () => {
+    const at = (pod: string | null) =>
+      openIn({ kind: "account", page: "renderer", pod }).href;
+    expect(at("ada.pod.synap.live")).toBe(
+      "https://www.synap.live/account/renderer?pod=ada.pod.synap.live"
+    );
+    expect(at("a&b=c")).toBe(
+      "https://www.synap.live/account/renderer?pod=a%26b%3Dc"
+    );
+    expect(at(null)).toBe("https://www.synap.live/account/renderer");
   });
 
   it("guides resolve under /guides", () => {
@@ -99,7 +114,11 @@ describe("openIn — never another app", () => {
       ...["proposal", "workspace", "settings", "session", "cell"].map(
         (objectKind) => ({ kind: "object", objectKind, id: ID }) as const
       ),
-      ...ACCOUNT_PAGES.map((page) => ({ kind: "account", page }) as const),
+      ...ACCOUNT_PAGES.map((page) =>
+        page === "renderer"
+          ? ({ kind: "account", page, pod: null } as const)
+          : ({ kind: "account", page } as const)
+      ),
       { kind: "guide", slug: "quickstart" } as const,
     ];
     for (const target of targets) {

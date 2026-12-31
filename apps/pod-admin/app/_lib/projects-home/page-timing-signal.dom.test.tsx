@@ -65,13 +65,9 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
   usePathname: () => "/home",
 }));
-// Not what is timed here: the microphone, a member's cards, the security
-// nudge, and the passkey door behind Approve all.
+// Not what is timed here: the microphone, the security nudge, and the passkey door behind Approve all.
 vi.mock("../command-bar/voice-door", () => ({
   useVoiceDoor: () => ({ shown: false }),
-}));
-vi.mock("../../(admin)/home/_lib/member-cards", () => ({
-  MemberHomeCards: () => null,
 }));
 vi.mock("../../(admin)/components/recovery-codes-nudge", () => ({
   SecurityNudge: () => null,

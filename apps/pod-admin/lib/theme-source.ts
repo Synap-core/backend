@@ -4,7 +4,7 @@
  *
  *   1. `POD_ADMIN_THEME_FILE` — a path on the host (an operator's deploy-level
  *      choice; re-read when its mtime changes).
- *   2. The pod — the file a pod admin uploaded in Settings › Appearance
+ *   2. The pod — the file a pod admin uploaded in Settings › Look
  *      (`consoleTheme.get`, public: the sign-in page is themed too).
  *
  * Neither is trusted: `compileTheme` parses, validates and re-serialises, and a
@@ -146,7 +146,7 @@ export async function themeStylesheet(): Promise<string | null> {
   return fileThemeStylesheet() ?? (await podThemeStylesheet());
 }
 
-/** Validate a theme file's text exactly as every page read will (Settings › Appearance › Check). */
+/** Validate a theme file's text exactly as every page read will (Settings › Look › Check). */
 export function checkThemeText(css: string): ReturnType<typeof compileTheme> {
   return compileTheme(css, MIRROR());
 }

@@ -1,6 +1,10 @@
 "use client";
 
 /**
+ * Entities — a member gets the list of the records they can see
+ * (`_lib/member-records-page.tsx`, person-filtered reads). The rest of this
+ * file is the pod admin's page.
+ *
  * Entities tab — the whole graph of every entity the person can read (the
  * default view, decision 2329f2e0: `entity-graph-view.tsx`), and the pod-wide
  * entity browser with delete capabilities (`?view=list`).
@@ -41,6 +45,9 @@ import { ConfirmModal } from "../components/confirm-modal";
 import { useFocusRow } from "../components/use-focus-row";
 import { formatRelative, isUuid, readableError } from "../../../lib/format";
 import { openIn } from "../../../lib/open-in";
+import { useConsoleRole } from "../components/side-nav-role";
+import { EntityTableHeader, EntityTableRowFrame } from "./_lib/entity-table";
+import { MemberRecordsPage } from "./_lib/member-records-page";
 
 // ─── Types ────────────────────────────────────────────────────────────
 
@@ -66,9 +73,11 @@ const POD_WIDE = "pod-wide";
 // ─── Page shell ───────────────────────────────────────────────────────
 
 export default function EntitiesPage() {
+  // Every read below the admin branch is pod-admin only.
+  const role = useConsoleRole();
   return (
     <Suspense fallback={<PageFallback />}>
-      <EntitiesFromLink />
+      {role === "admin" ? <EntitiesFromLink /> : <MemberRecordsPage />}
     </Suspense>
   );
 }
@@ -438,24 +447,19 @@ function EntitiesInner({
         }}
       >
         <div className="flex flex-col">
-          {/* Table header */}
-          <div className="flex items-center gap-3 border-b border-foreground/[0.06] px-3 pb-2 pt-1">
-            <Checkbox
-              size="sm"
-              isSelected={allSelected}
-              isIndeterminate={someSelected && !allSelected}
-              onValueChange={toggleAll}
-              aria-label="Select all on this page"
-            />
-            <div className="grid flex-1 grid-cols-[1fr_auto] gap-3 type-label font-medium uppercase tracking-wider text-foreground/65 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]">
-              <span>Title</span>
-              <span className="hidden sm:block">Type</span>
-              <span className="hidden sm:block">Space</span>
-              <span className="hidden sm:block">Created by</span>
-              <span className="hidden sm:block">Created</span>
-              <span className="hidden sm:block" />
-            </div>
-          </div>
+          <EntityTableHeader
+            columns="admin"
+            lead={
+              <Checkbox
+                size="sm"
+                isSelected={allSelected}
+                isIndeterminate={someSelected && !allSelected}
+                onValueChange={toggleAll}
+                aria-label="Select all on this page"
+              />
+            }
+            labels={["Title", "Type", "Space", "Created by", "Created"]}
+          />
 
           {/* Rows */}
           {items.map((item) => (
@@ -540,44 +544,42 @@ function EntityTableRow({
 
   return (
     <>
-      {/* `data-row-id` is the ⌘K focus receiver's hook — see `useFocusRow`. */}
-      <div
-        data-row-id={item.id}
-        className="group flex items-center gap-3 rounded-md px-3 py-2 hover:bg-content2/30"
-      >
-        <Checkbox
-          size="sm"
-          isSelected={isSelected}
-          onValueChange={onToggle}
-          aria-label={`Select entity ${item.id}`}
-        />
-        <div className="grid flex-1 grid-cols-[1fr_auto] items-center gap-3 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]">
-          <div className="flex min-w-0 items-center gap-2">
-            <Database className="h-3.5 w-3.5 shrink-0 text-foreground/35" />
-            {/* The name is the door to the entity's page; the checkbox and
-                the delete act stay their own controls. */}
-            <Link
-              href={
-                openIn({ kind: "object", objectKind: "entity", id: item.id })
-                  .href
-              }
-              className="truncate type-meta text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
-            >
-              {item.contentWithheld ? (
-                <span className="text-foreground/65 italic">
-                  Private record
-                </span>
-              ) : (
-                (item.title ?? (
-                  <span className="text-foreground/65 italic">Untitled</span>
-                ))
-              )}
-            </Link>
-          </div>
-          <span className="hidden truncate font-mono type-label text-foreground/65 sm:block">
+      <EntityTableRowFrame
+        id={item.id}
+        columns="admin"
+        lead={
+          <Checkbox
+            size="sm"
+            isSelected={isSelected}
+            onValueChange={onToggle}
+            aria-label={`Select entity ${item.id}`}
+          />
+        }
+        mark={<Database className="h-3.5 w-3.5 shrink-0 text-foreground/35" />}
+        // The name is the door to the entity's page; the checkbox and the
+        // delete act stay their own controls.
+        name={
+          <Link
+            href={
+              openIn({ kind: "object", objectKind: "entity", id: item.id }).href
+            }
+            className="truncate type-meta text-foreground hover:underline focus-visible:underline focus-visible:outline-none"
+          >
+            {item.contentWithheld ? (
+              <span className="text-foreground/65 italic">Private record</span>
+            ) : (
+              (item.title ?? (
+                <span className="text-foreground/65 italic">Untitled</span>
+              ))
+            )}
+          </Link>
+        }
+        cellClassName="type-label text-foreground/65"
+        cells={[
+          <span key="type" className="font-mono">
             {item.profileSlug}
-          </span>
-          <span className="hidden truncate font-mono type-label text-foreground/65 sm:block">
+          </span>,
+          <span key="space" className="font-mono">
             {item.workspaceName ? (
               item.workspaceName
             ) : item.workspaceId ? (
@@ -585,13 +587,13 @@ function EntityTableRow({
             ) : (
               <span>Pod-wide</span>
             )}
-          </span>
-          <span className="hidden truncate font-mono type-label text-foreground/65 sm:block">
+          </span>,
+          <span key="by" className="font-mono">
             {item.userId.slice(0, 8)}…
-          </span>
-          <span className="hidden truncate type-label text-foreground/65 sm:block">
-            {formatRelative(item.createdAt)}
-          </span>
+          </span>,
+          formatRelative(item.createdAt),
+        ]}
+        trailing={
           <Button
             isIconOnly
             variant="light"
@@ -604,8 +606,8 @@ function EntityTableRow({
           >
             <Trash2 className="h-3.5 w-3.5" />
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       <ConfirmModal
         isOpen={confirmDelete}

@@ -75,6 +75,8 @@ export interface RendererPackRow {
   setSha256: string;
   reactVersion: string;
   source: string;
+  /** `public` for a public part (0524); null for a full bundle. */
+  part: string | null;
   defaults: RendererBundleDefaultsRow;
   installedAt: Date;
   /** When its CURRENT version was installed (an update moves it). */
@@ -91,6 +93,7 @@ export async function readRendererPacks(tx?: Tx): Promise<RendererPackRow[]> {
       setSha256: rendererBundles.setSha256,
       reactVersion: rendererBundles.reactVersion,
       source: rendererBundles.source,
+      part: rendererBundles.part,
       defaults: rendererBundles.defaults,
       installedAt: rendererBundles.installedAt,
       versionInstalledAt: rendererBundles.updatedAt,

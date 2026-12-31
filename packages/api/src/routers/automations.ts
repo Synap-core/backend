@@ -76,7 +76,10 @@ import {
   type RunnableCapabilityAction,
 } from "../services/capabilities/action-projection.js";
 import { validateTriggerFilters } from "@synap-core/types/automations/filter-operators";
-import { recordClauseRefusal } from "../utils/record-clause-where.js";
+import {
+  findStepsRefusal,
+  recordClauseRefusal,
+} from "../utils/record-clause-where.js";
 import {
   keepRecordClause,
   actionPhrase,
@@ -917,6 +920,14 @@ function assertFilteredAiFanout(flowDefinition: unknown): void {
   if (error) throw new TRPCError({ code: "BAD_REQUEST", message: error });
 }
 
+/** CREATE/UPDATE-DOOR GATE for a find step's filters (`findStepsRefusal`). */
+async function assertFindStepsReadable(
+  ...args: Parameters<typeof findStepsRefusal>
+): Promise<void> {
+  const refusal = await findStepsRefusal(...args);
+  if (refusal) throw new TRPCError({ code: "BAD_REQUEST", message: refusal });
+}
+
 /**
  * What a package brings before its automations are made, so that naming it is
  * not an error yet. `unsure`: it also brings things nobody could list here, so
@@ -1015,6 +1026,10 @@ async function checkAutomationDefinition(
     throw new TRPCError({ code: "BAD_REQUEST", message: flowError });
   }
   assertFilteredAiFanout(input.flowDefinition);
+  await assertFindStepsReadable(input.flowDefinition, createdBy, {
+    // A package not installed yet may bring the kind a step names.
+    shapeOnly: !!toCome,
+  });
   await assertSubAutomationsSameOwner(
     database,
     createdBy,
@@ -3472,6 +3487,11 @@ export const automationsRouter = router({
           });
         }
         assertFilteredAiFanout(input.flowDefinition);
+        await assertFindStepsReadable(
+          input.flowDefinition,
+          existing.createdBy,
+          { stored: existing.flowDefinition }
+        );
         await assertSubAutomationsSameOwner(
           database,
           existing.createdBy,

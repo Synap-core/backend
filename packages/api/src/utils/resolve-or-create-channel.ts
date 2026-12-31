@@ -46,7 +46,10 @@ import {
   type ChannelOrigin,
 } from "../services/channels/channel-origin.js";
 import { assertProposalVisibleTo } from "./proposal-visibility.js";
-import { isObjectRoomType } from "./channel-visibility.js";
+import {
+  channelVisibilityWhere,
+  isObjectRoomType,
+} from "./channel-visibility.js";
 import { randomUUID } from "crypto";
 
 /**
@@ -197,6 +200,7 @@ export async function resolveOrCreateChannel(
       where: and(
         eq(channels.id, parentChannelId),
         eq(channels.userId, userId),
+        channelVisibilityWhere(userId),
         eq(channels.status, ChannelStatus.ACTIVE)
       ),
     });

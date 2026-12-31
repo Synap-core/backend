@@ -1,5 +1,5 @@
 /**
- * One toolbar row and no card around a list, for the whole Display page
+ * One toolbar row and no card around a list, for the whole place frame
  * (founder, 5 Dec 2026). Scans every page and component under `display/`
  * (derived: a new place joins by existing) and fails when one of them
  *   (1) draws a toolbar or a search box of its own (`ListToolbar`,
@@ -46,7 +46,7 @@ function listCards(text: string): string[] {
   return text.match(/<ListCard\b[^>]*?>/g) ?? [];
 }
 
-describe("the Display page's one toolbar row and flat lists", () => {
+describe("the place frame's one toolbar row and flat lists", () => {
   it("scans the places (non-vacuity)", () => {
     const rels = FILES.map((f) => f.rel);
     expect(rels).toContain(FRAME);
