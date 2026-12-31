@@ -95,7 +95,6 @@ import {
   canUserSeeChannel,
   isObjectRoomType,
   SESSION_ROOM_CONTEXT_TYPE,
-  listChannelAudienceUserIds,
 } from "../../utils/channel-visibility.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { ensureSessionChannel } from "../focus-sessions/ensure-session-channel.js";
@@ -752,11 +751,6 @@ async function notifyThreadAuthor(p: {
     const handles = extractHumanMentionHandles(p.content);
     const candidates = handleCandidatesFor(author?.name ?? null);
     if (handles.some((h) => candidates.has(h))) return;
-
-    // They wrote it when they read the object; the reply goes to them only if
-    // they still do.
-    const readers = await listChannelAudienceUserIds(db, p.channelId);
-    if (!readers.includes(root.userId)) return;
 
     const senderId = params.agentUserId ?? params.userId;
     const [sender] = await db

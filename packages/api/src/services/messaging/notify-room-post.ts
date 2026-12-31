@@ -91,10 +91,14 @@ export async function mentionedHumans(p: {
     );
   // An OBJECT ROOM has no roster: its people are everyone who may read the
   // object (the channel read rule, branch 5). A mention there reaches a
-  // reader of the document, never someone the document excludes. Whoever was
-  // seated there by hand and may read it is one of its readers already.
+  // reader of the document, never someone the document excludes.
   const readers = await objectRoomHumanReaders(p.channelId);
-  const humanMembers = readers ?? rosterMembers;
+  const humanMembers = [
+    ...rosterMembers,
+    ...readers.filter(
+      (r) => !rosterMembers.some((m) => m.memberId === r.memberId)
+    ),
+  ];
   const self = p.agentUserId ? null : p.senderUserId;
   const matched: typeof humanMembers = [];
   for (const member of humanMembers) {
@@ -172,7 +176,7 @@ export async function notifyHumanMentions(p: {
  */
 async function objectRoomHumanReaders(
   channelId: string
-): Promise<Array<{ memberId: string; name: string | null }> | null> {
+): Promise<Array<{ memberId: string; name: string | null }>> {
   const [room] = await db
     .select({
       channelType: channels.channelType,
@@ -186,7 +190,7 @@ async function objectRoomHumanReaders(
     room.channelType !== ChannelType.GROUP ||
     !isObjectRoomType(room.contextObjectType)
   ) {
-    return null;
+    return [];
   }
   const audience = await listChannelAudienceUserIds(db, channelId);
   if (audience.length === 0) return [];
