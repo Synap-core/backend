@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { accessArea, areaLevelOf } from "./access-areas.js";
 import { memberRolePermissions } from "./member-roles.js";
 import {
   ANSWERED_ROLE_ACTS,
@@ -18,6 +19,7 @@ import {
   systemRoleActs,
   systemRolePermissions,
   teamRoleBase,
+  describedPermissions,
 } from "./team-roles.js";
 
 describe("a team role's base: the lowest member role whose permissions cover it", () => {
@@ -271,6 +273,33 @@ describe("what a role answers", () => {
         "proposal.approve"
       )
     ).toBe("never");
+  });
+});
+
+describe("what a role reads as in an area", () => {
+  const content = (permissions: string[]) =>
+    areaLevelOf(
+      describedPermissions({ permissions, base: "editor" }),
+      accessArea("content")
+    );
+  const seen = ["document.read", "view.read"];
+
+  it("everything it says of the area: that level", () => {
+    expect(content([...seen, "relation.read", "library.read"])).toEqual({
+      level: "see",
+      partial: false,
+    });
+  });
+
+  it("links it says nothing of stay its base's: Change, only some", () => {
+    expect(content(seen)).toEqual({ level: "change", partial: true });
+  });
+
+  it("nothing said of the area: its base's level", () => {
+    expect(content(["entity.task.read"])).toEqual({
+      level: "change",
+      partial: false,
+    });
   });
 });
 

@@ -128,11 +128,14 @@ beforeAll(async () => {
       `insert into documents (id, user_id, title, type, workspace_id, current_version, content_revision) values (gen_random_uuid(), $1, 'D', 'markdown', $2, 1, 1)`,
       [AUTHOR, space]
     );
-    for (const table of ["views", "automations"])
-      await q(
-        `insert into ${table} (id, user_id, name, workspace_id) values (gen_random_uuid(), $1, 'N', $2)`,
-        [AUTHOR, space]
-      );
+    await q(
+      `insert into views (id, user_id, name, workspace_id) values (gen_random_uuid(), $1, 'N', $2)`,
+      [AUTHOR, space]
+    );
+    await q(
+      `insert into automations (id, created_by, name, trigger_type, workspace_id) values (gen_random_uuid(), $1, 'N', 'manual', $2)`,
+      [AUTHOR, space]
+    );
   }
   await q(
     `insert into projects (id, user_id, name, workspace_id) values ($1, $2, 'Site', $3)`,

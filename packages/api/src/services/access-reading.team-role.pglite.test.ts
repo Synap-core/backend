@@ -87,6 +87,8 @@ beforeAll(async () => {
           "entity.engagement.update",
           "document.read",
           "view.read",
+          "relation.read",
+          "library.read",
         ],
       ]
     )
@@ -152,7 +154,15 @@ describe("the access reading names the team role a seat holds", () => {
     await q(
       // The edit is marked, as the write door marks it (`edited_at`).
       `update grant_roles set permissions = $1::text[], edited_at = now() where system_key = 'editor'`,
-      [["entity.*.read", "document.read", "view.read"]]
+      [
+        [
+          "entity.*.read",
+          "document.read",
+          "view.read",
+          "relation.read",
+          "library.read",
+        ],
+      ]
     );
     const editor = await levelsOf(EDITOR, JOBS);
     // An area the role does not name is not limited by it.
