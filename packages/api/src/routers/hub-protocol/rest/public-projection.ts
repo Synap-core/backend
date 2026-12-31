@@ -43,7 +43,7 @@ import {
   parsePublicProjectionConfig,
   sharedRoleFacetPublishedBy,
   type PublicProjectionConfig,
-} from "./public-projection-reach.js";
+} from "../../../services/public-projection-reach.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import {

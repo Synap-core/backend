@@ -51,7 +51,7 @@ import {
 } from "@synap/database/schema";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { chosenSpaceOf } from "./declared-record-kinds.js";
-import { publiclyProjectedAmong } from "../../routers/hub-protocol/rest/public-projection-reach.js";
+import { publiclyProjectedAmong } from "../public-projection-reach.js";
 import { patchKindState, type KindSyncState } from "./sync-state-store.js";
 import type { SyncKindContext } from "./sync-kind-registry.js";
 
@@ -500,18 +500,24 @@ async function buildPrivateMatching(
   // Read once, outside any write's transaction (a transaction may hold the
   // only connection).
   const readers = await otherReaders(db, who);
+  const prime = async (ids: readonly (string | null)[]) => {
+    const wanted = [
+      ...new Set(ids.filter((id): id is string => !!id && !verdicts.has(id))),
+    ];
+    if (wanted.length === 0) return;
+    const answered = await classifyRecords(db, who, wanted, readers);
+    for (const [id, v] of answered) verdicts.set(id, v);
+  };
+  const remember = (source: string, externalId: string, entityId: string) => {
+    const key = matchKey(source, externalId);
+    dropped.delete(key);
+    pending[key] = { entityId, at: new Date().toISOString() };
+  };
   return {
-    async prime(ids) {
-      const wanted = [
-        ...new Set(ids.filter((id): id is string => !!id && !verdicts.has(id))),
-      ];
-      if (wanted.length === 0) return;
-      const answered = await classifyRecords(db, who, wanted, readers);
-      for (const [id, v] of answered) verdicts.set(id, v);
-    },
+    prime,
     async classify(entityId) {
       if (!entityId) return "none";
-      if (!verdicts.has(entityId)) await this.prime([entityId]);
+      if (!verdicts.has(entityId)) await prime([entityId]);
       return verdicts.get(entityId) ?? "none";
     },
     guardFor(item, executor) {
@@ -521,7 +527,7 @@ async function buildPrivateMatching(
           await classifyRecords(executor, who, [entityId], readers)
         ).get(entityId)!;
         if (verdict === "held")
-          this.remember(item.source, item.externalId, entityId);
+          remember(item.source, item.externalId, entityId);
         return verdict;
       };
     },
@@ -538,11 +544,7 @@ async function buildPrivateMatching(
       delete pending[key];
       return null;
     },
-    remember(source, externalId, entityId) {
-      const key = matchKey(source, externalId);
-      dropped.delete(key);
-      pending[key] = { entityId, at: new Date().toISOString() };
-    },
+    remember,
     async flush() {
       const fresh = Object.keys(pending);
       if (fresh.length === 0 && dropped.size === 0) return;
