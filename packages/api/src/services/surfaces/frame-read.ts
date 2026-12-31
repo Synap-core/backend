@@ -1539,6 +1539,7 @@ export async function frameRead(
           op,
           params,
           channelId: input.surface.channelId,
+          userId: principal.userId,
           grant: principal.grant,
         })
       : { ok: true };

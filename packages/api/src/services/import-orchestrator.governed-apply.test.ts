@@ -171,6 +171,30 @@ describe("applyThroughApproval — one refusal, authority first", () => {
     expect(result).toMatchObject({ proposalId: PID, governed: true });
   });
 
+  it("another person's own import answers the SAME not found, decided or not", async () => {
+    const own = { connectionSync: { connectionId: "c1" } };
+    for (const status of ["pending", "approved"]) {
+      h.findFirst.mockResolvedValue(
+        importProposal({ status, subjectUserId: "human-2", data: own })
+      );
+      await expect(
+        orchestrator().applyThroughApproval(PID, { source: "markdown" })
+      ).rejects.toThrow(NOT_FOUND);
+    }
+    expect(h.canReview).not.toHaveBeenCalled();
+    // Their own is theirs to apply.
+    h.findFirst.mockResolvedValue(
+      importProposal({
+        status: "approved",
+        subjectUserId: HUMAN,
+        data: own,
+      })
+    );
+    await expect(
+      orchestrator().applyThroughApproval(PID, { source: "markdown" })
+    ).rejects.toThrow(/not pending/);
+  });
+
   it("only an AUTHORIZED caller hears 'not pending'", async () => {
     h.findFirst.mockResolvedValue(importProposal({ status: "approved" }));
     await expect(
