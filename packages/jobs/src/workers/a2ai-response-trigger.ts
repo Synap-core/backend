@@ -656,6 +656,8 @@ export async function handleA2AIResponseTrigger(
         // Tool/thinking steps from the stream (mirrors channels.sendMessage +
         // Discord agent-turn provenance). Empty array when the stream had none.
         aiSteps,
+        // Who the turn ran for: the steps' inputs and results are theirs.
+        turnUserId: userId,
         intelligenceServiceId: serviceId,
         agentType,
       },

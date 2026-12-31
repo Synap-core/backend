@@ -2,29 +2,42 @@
  * A needs-you signal as its `needs_you_items` row, and the one write that
  * brings a set of open rows to what a recompute says.
  */
-import { db, eq, inArray, needsYouItems } from "@synap/database";
+import {
+  and,
+  db,
+  eq,
+  focusSessions,
+  inArray,
+  isNotNull,
+  needsYouItems,
+  proposals,
+} from "@synap/database";
 import { NEEDS_YOU_PRIORITIES } from "@synap-core/types/needs-you";
 import { isUuid } from "@synap-core/types/property-render";
+import { sessionReadableWhere } from "../../../access/session-visibility.js";
 import type { Signal } from "../needs-you-union.js";
+import { sessionIdOfSignal } from "../signal-goals.js";
 import {
-  diffAttentionRows,
   storedId,
+  type AttentionRowsDiff,
   type ComputedAttentionRow,
 } from "./diff.js";
+import { PERSON_KINDS, personKey } from "./kinds.js";
 
 /** The columns a signal does not carry itself. */
-export interface RowPlacement {
-  attentionKey: string;
-  userId: string;
-  sessionId: string | null;
-  workspaceId: string | null;
-  projectId: string | null;
-  trackId: string | null;
-  subjectType: string | null;
-  subjectId: string | null;
-}
+type RowPlacement = Pick<
+  ComputedAttentionRow,
+  | "attentionKey"
+  | "userId"
+  | "sessionId"
+  | "workspaceId"
+  | "projectId"
+  | "trackId"
+  | "subjectType"
+  | "subjectId"
+>;
 
-export function toAttentionRow(
+function toAttentionRow(
   signal: Signal,
   placement: RowPlacement
 ): ComputedAttentionRow {
@@ -56,13 +69,97 @@ export function toAttentionRow(
   };
 }
 
-/** Insert, update and settle `open` to match `computed`. */
-export async function writeAttentionRows(
-  open: ReadonlyArray<ComputedAttentionRow>,
-  computed: ReadonlyArray<ComputedAttentionRow>,
+/** The one value they all share, or null. */
+const oneOf = (values: Array<string | undefined>): string | null =>
+  new Set(values).size === 1 ? (values[0] ?? null) : null;
+
+/**
+ * request id → the project the request itself names (`proposals.project_id`).
+ * A request that names none has none here, whatever its session's is: a
+ * project's count reads the request's own (`buildProposalScopeConditions`).
+ * Read for the requests a card samples (its newest 20).
+ */
+async function requestProjects(
+  signals: readonly Signal[]
+): Promise<Map<string, string>> {
+  const ids = signals.flatMap((s) =>
+    s.kind === "proposal-cluster" ? (s.proposalIds ?? []) : []
+  );
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .select({ id: proposals.id, projectId: proposals.projectId })
+    .from(proposals)
+    .where(and(inArray(proposals.id, ids), isNotNull(proposals.projectId)));
+  return new Map(rows.map((r) => [r.id, r.projectId!]));
+}
+
+/**
+ * One person's signals as rows, each with the space, project and goal of its
+ * session. ONE placement for a fact's recompute and the tick's read, so the
+ * two never write the same row two ways. A session the person may not read
+ * places nothing.
+ */
+export async function placeSignals(
+  userId: string,
+  signals: readonly Signal[],
+  /** signal id → the one space it lives in, where no session says it. */
+  spaces: ReadonlyMap<string, string | null> = new Map()
+): Promise<ComputedAttentionRow[]> {
+  const ids = [
+    ...new Set(signals.map(sessionIdOfSignal).filter((id) => isUuid(id))),
+  ] as string[];
+  const sessions = ids.length
+    ? await db
+        .select({
+          id: focusSessions.id,
+          workspaceId: focusSessions.workspaceId,
+          projectId: focusSessions.projectId,
+          trackId: focusSessions.trackId,
+        })
+        .from(focusSessions)
+        .where(
+          and(
+            inArray(focusSessions.id, ids),
+            // The person themself (`rosterReadFor`).
+            sessionReadableWhere({ userId, roster: true })
+          )
+        )
+    : [];
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const named = await requestProjects(signals);
+  return signals.map((signal) => {
+    const session = byId.get(sessionIdOfSignal(signal) ?? "");
+    const own = PERSON_KINDS.includes(signal.kind);
+
+    return toAttentionRow(signal, {
+      attentionKey: own ? personKey(userId, signal.id) : signal.id,
+      userId,
+      sessionId: session?.id ?? null,
+      workspaceId: own
+        ? (spaces.get(signal.id) ?? null)
+        : (session?.workspaceId ?? null),
+      projectId:
+        signal.kind === "proposal-cluster"
+          ? oneOf((signal.proposalIds ?? []).map((id) => named.get(id)))
+          : (session?.projectId ?? null),
+      trackId: session?.trackId ?? null,
+      subjectType: own
+        ? (signal.target?.kind ?? null)
+        : signal.subjectEntityId
+          ? "entity"
+          : null,
+      subjectId: own
+        ? (signal.target?.id ?? null)
+        : (signal.subjectEntityId ?? null),
+    });
+  });
+}
+
+/** Insert, update and settle what the diff says. */
+export async function applyAttentionDiff(
+  diff: AttentionRowsDiff,
   factId: string | null
 ): Promise<void> {
-  const diff = diffAttentionRows(open, computed);
   if (diff.insert.length + diff.update.length + diff.settle.length === 0)
     return;
   const now = new Date();
