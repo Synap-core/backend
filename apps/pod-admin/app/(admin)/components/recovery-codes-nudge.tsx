@@ -1,10 +1,11 @@
 "use client";
 
 /**
- * The quiet pointer to "Keep your access" — what Home and the Safety page
- * show while the ways-in rule says the person is short (the ONE rule,
- * `securityNudge`, `_lib/presence/ways-in/ways-in-model.ts`). It is one line
- * and one link: not a warning, not a card, no skip. Admins go to the last
+ * The quiet pointer to "Keep your access" — what the Safety page shows while
+ * the ways-in rule says the person is short (the ONE rule, `securityNudge`,
+ * `_lib/presence/ways-in/ways-in-model.ts`). It is one line and one link: not
+ * a warning, not a card, no skip. On Home the same ask is a step of the "Get
+ * set up" card, then the top bar's mark. Admins go to the last
  * chapter (`/start/access`), members to their Security page
  * (`keepAccessHref`). The question itself is asked only there.
  *
@@ -13,8 +14,8 @@
  *     mark reads it too.
  *   - `useRecoveryCodesState` — the recovery codes' cached status.
  *
- * One nudge at a time, the journey first: while "Continue setup" points at
- * the secure-access step or before it, that step speaks and this line waits
+ * One nudge at a time, the journey first: while the secure-access step (or
+ * the first question) is due, setup speaks and this line waits
  * (`nudgeMarks`). A failed read shows nothing here: this is a pointer, not
  * the door; the door shows the failure with a Retry.
  */
@@ -33,7 +34,7 @@ import {
   type SecurityNudge as SecurityNudgeKind,
 } from "../../_lib/presence/ways-in/ways-in-model";
 import { keepAccessHref } from "../../_lib/keep-access/keep-access-model";
-import { useContinueSetupLine } from "./continue-setup-line";
+import { useDueSetupStep } from "./use-due-setup-step";
 import { useConsoleRole } from "./side-nav-role";
 
 export type { RecoveryCodesState } from "../../_lib/presence/ways-in/ways-in-model";
@@ -121,7 +122,7 @@ export function SecurityNudge() {
   const t = useT(CATALOGS);
   const role = useConsoleRole();
   const asked = useSecurityNudge();
-  const setup = useContinueSetupLine();
+  const setup = useDueSetupStep();
   if (!nudgeMarks(asked, setup?.step ?? null)) return null;
   return (
     <p className="mb-5 type-caption text-foreground/65">

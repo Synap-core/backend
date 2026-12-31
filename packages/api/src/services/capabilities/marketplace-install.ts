@@ -64,6 +64,7 @@
  * (`assertOfficialDefinition`, official-catalog-trust.ts) before it applies.
  */
 
+import { capabilityNeedsSpace } from "./market-preflight.js";
 import { capabilityHome } from "./capability-home.js";
 import { SYNAP_CATALOG } from "./container-address.js";
 import { TRPCError } from "@trpc/server";
@@ -686,6 +687,17 @@ async function applyCapabilityOnce(
   ctx: Context,
   opts: CreateCapabilityOptions
 ) {
+  // Asked before anything is written: found out halfway, it left pieces behind.
+  if (
+    !ctx.workspaceId &&
+    capabilityNeedsSpace(capabilityElementOf(definition))
+  ) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "This tool brings a process, and a process lives in a space. Pick the space to add it to. Nothing was installed.",
+    });
+  }
   const dependencies = await ensureCapabilityDependencies(
     definition,
     ctx,

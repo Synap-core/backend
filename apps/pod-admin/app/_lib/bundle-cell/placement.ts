@@ -6,8 +6,8 @@
  *
  *   loading  the pod's renderer status is being read
  *   failed   that read failed, or answered no status (step `resolve`)
- *   absent   no bundle on this pod, or a bundle without this frame cell: the
- *            cell comes with a Synap plan, and the page says so in its place,
+ *   absent   no bundle on this pod, only the bundle's public part, or a
+ *            bundle without this frame cell: the page says why in its place,
  *            never a blank
  *   cell     the cell's type key, to run in a frame
  */
@@ -18,7 +18,7 @@ import {
   type ReadLike,
 } from "../object/content/use-object-renderer";
 
-export type BundleCellAbsence = "no-bundle" | "no-cell";
+export type BundleCellAbsence = "no-bundle" | "public-part" | "no-cell";
 
 export type BundleCellPlacement =
   | { state: "loading" }
@@ -46,5 +46,8 @@ export function bundleCellPlacement(
   );
   return runs
     ? { state: "cell", cellKey }
-    : { state: "absent", reason: "no-cell" };
+    : {
+        state: "absent",
+        reason: read.bundle.part === "public" ? "public-part" : "no-cell",
+      };
 }

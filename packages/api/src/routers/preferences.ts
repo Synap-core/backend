@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import { CONSOLE_VIEW_AS } from "@synap-core/types/console";
 import { safeCodeHostReturnTo } from "@synap-core/types/service-marks";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
@@ -29,7 +30,7 @@ import { markHomeSeen } from "../services/preferences/home-seen.js";
 import { readConnectedPodApps } from "../services/preferences/connected-pod-apps.js";
 import {
   readConsoleView,
-  writeShowOperations,
+  writeViewAs,
 } from "../services/preferences/console-view.js";
 import {
   editPageTemplates,
@@ -890,29 +891,25 @@ export const preferencesRouter = router({
     ),
 
   /**
-   * Which console the caller is shown (founder, 15 Dec 2026, managed pods
-   * U1): `{ podRole, showOperations, view }`. An admin always gets `admin`;
-   * the owner gets `member` until their own "Show pod operations" choice is
-   * on. Pod admin's proxy reads it on the server to pick the console; it
-   * shapes what is OFFERED, never what is allowed (every procedure still
-   * checks `isPodAdmin`). The caller's own row and role only.
+   * Which console the caller is shown (decision 7020a986, 29 Dec 2026):
+   * `{ podRole, viewAs, view, showOperations }`. A pod owner or admin gets
+   * `admin` unless they chose to view as a member. Pod admin's proxy reads it
+   * on the server to pick the console; it shapes what is OFFERED, never what
+   * is allowed (every procedure still checks `isPodAdmin`). The caller's own
+   * row and role only.
    */
   consoleView: protectedProcedure.query(({ ctx }) =>
     readConsoleView(ctx.userId)
   ),
 
   /**
-   * Save the caller's own "Show pod operations" choice
-   * (`uiPreferences.console`), MERGED like `updateReview`. Anyone may save
-   * it; only an owner's changes what they see (`consoleViewFor`). Returns the
-   * view it now gives.
+   * Save the level the caller views the console as
+   * (`uiPreferences.console.viewAs`), MERGED like `updateReview`. Their own
+   * level or one below; a higher one is refused. Returns the view it gives.
    */
-  setShowOperations: protectedProcedure
-    .input(z.object({ showOperations: z.boolean() }))
-    .mutation(async ({ ctx, input }) => {
-      await writeShowOperations(ctx.userId, input.showOperations);
-      return readConsoleView(ctx.userId);
-    }),
+  setViewAs: protectedProcedure
+    .input(z.object({ viewAs: z.enum(CONSOLE_VIEW_AS) }))
+    .mutation(({ ctx, input }) => writeViewAs(ctx.userId, input.viewAs)),
 
   // ============================================================================
   // INTELLIGENCE SERVICE PREFERENCES

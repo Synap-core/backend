@@ -6,6 +6,7 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
+  "page.readyMade": "Ready-made spaces",
   "page.description":
     "Every space on this pod: what it is for, what it holds and what it is linked to.",
   "summary.line":
@@ -31,6 +32,7 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "page.readyMade": "Espaces prêts à l’emploi",
   "page.description":
     "Tous les espaces de ce pod : à quoi chacun sert, ce qu’il contient et ce à quoi il est relié.",
   "summary.line":

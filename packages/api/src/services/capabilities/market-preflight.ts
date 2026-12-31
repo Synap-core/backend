@@ -17,7 +17,8 @@ import type { CatalogKind } from "@synap/jobs";
 /**
  * Where the install lands:
  *   creates  — it builds (or converges onto) its own space (template).
- *   required — it is added INTO a space the installer names (automation, view).
+ *   required — it is added INTO a space the installer names (automation, view,
+ *              a capability that brings a process).
  *   optional — pod-wide unless a space is named (capability, skill, cell).
  */
 export type MarketWorkspaceNeed = "creates" | "required" | "optional";
@@ -114,6 +115,11 @@ function capabilityDef(definition: Def): Def {
   return asRecord(definition.capability) ?? definition;
 }
 
+/** Whether a capability brings a process, which only a space can hold. */
+export function capabilityNeedsSpace(def: unknown): boolean {
+  return asArray(asRecord(def)?.playbooks).length > 0;
+}
+
 function summarizeCapability(definition: Def): MarketInstallSummary {
   const def = capabilityDef(definition);
   const notices: string[] = [];
@@ -124,7 +130,8 @@ function summarizeCapability(definition: Def): MarketInstallSummary {
     );
   }
   return {
-    workspace: "optional",
+    // A process lives in a space, so a tool that brings one needs a space.
+    workspace: capabilityNeedsSpace(def) ? "required" : "optional",
     // A person installs ONE tool (the capability) and gets its actions (its
     // verbs, `skills[]`). Its `tools[]` rows are how it connects (a provider,
     // a key, each way to connect a row of its own): plumbing, never a second
