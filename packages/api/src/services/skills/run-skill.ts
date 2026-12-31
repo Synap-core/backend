@@ -120,8 +120,7 @@ export async function runSkill(
 
   const { provenance: _provenance, ...runArgs } = args;
   if (skillRuntime() === "pod") return runSkillInSandbox(runArgs);
-  // The skill's calls come back over HTTP there, without the request they
-  // apply: whose account they may use would not be known.
+  // Another person's request runs on the pod only.
   if (refusesAccountOf(args.userId)) {
     return {
       success: false,
