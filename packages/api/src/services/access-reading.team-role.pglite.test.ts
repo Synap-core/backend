@@ -230,6 +230,82 @@ describe("the access reading names the team role a seat holds", () => {
     expect(await reads()).toBe(0);
   });
 
+  describe("a limited role held at the pod", () => {
+    const POD_ADMIN = randomUUID();
+    const reading = async (
+      podRole: "admin" | "member",
+      permissions: string[]
+    ) => {
+      const person = randomUUID();
+      const name = `Pod ${person}`;
+      await q(
+        `insert into users (id, email, user_type) values ($1,$2,'human')`,
+        [person, `${person}@x.test`]
+      );
+      const [role] = await q<{ id: string }>(
+        `insert into grant_roles (name, permissions, for_people, base, came_from)
+         values ($1, $2::text[], true, $3, 'person') returning id`,
+        [name, permissions, podRole === "admin" ? "admin" : "editor"]
+      );
+      await q(
+        `insert into pod_members (user_id, pod_role, team_role_id) values ($1,$2,$3)`,
+        [person, podRole, role!.id]
+      );
+      if (podRole === "admin")
+        await q(
+          `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'admin')`,
+          [POD_ADMIN, person]
+        );
+      else
+        await q(
+          `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'editor')`,
+          [JOBS, person]
+        );
+      const { holders } = await listHolderAccess({
+        viewerId: OWNER,
+        kind: "member",
+      });
+      const listed = holders.find((x) => x.id === person)!;
+      const own = (
+        await loadHolderAccess({ kind: "member", id: person }, person)
+      ).reading;
+      expect(own.sentence).toBe(listed.sentence);
+      return {
+        name,
+        sentence: listed.sentence,
+        records: listed.areas.find((a) => a.area === "records")!.level,
+      };
+    };
+    beforeAll(async () => {
+      await q(
+        `insert into workspaces (id, name, system_slug, owner_id, settings) values ($1,'Pod admin','pod-admin',$2,'{}'::jsonb)`,
+        [POD_ADMIN, OWNER]
+      );
+    });
+
+    it("an admin reads as what it lists, never as Full", async () => {
+      const admin = await reading("admin", [
+        "entity.task.read",
+        "facet.read",
+        "document.delete",
+      ]);
+      expect(admin.records).toBe("see");
+      // CONTROL: an admin whose role lists everything.
+      expect((await reading("admin", ["*"])).records).toBe("full");
+    });
+
+    it("a member's page names it, and what it limits", async () => {
+      const member = await reading("member", ["entity.task.read", "view.read"]);
+      expect(member.sentence).toContain(
+        `At the pod: ${member.name}, which limits`
+      );
+      expect(member.sentence).toMatch(/limits [^.]*views/);
+      expect(member.sentence).not.toMatch(/limits [^.]*documents/);
+      // Their seat in the space is still the space's.
+      expect(member.records).toBe("change");
+    });
+  });
+
   // Last: it edits the Editor row for the rest of the file.
   it("an edited default row reads as what it lists, as enforcement reads it", async () => {
     // An owner narrows Editor to seeing (within its seed, as the write door

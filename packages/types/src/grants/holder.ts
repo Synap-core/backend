@@ -39,6 +39,7 @@ import {
   type AreaAccess,
 } from "./access-areas.js";
 import {
+  nounInSentence,
   resolveObjectNoun,
   resolveSpacesLabel,
   resolveStatusLabel,
@@ -133,6 +134,28 @@ export function limitedOnProjects(
     areas,
     sentence: `${access.sentence} ${t("vocabulary.access.lessOnProjects")}`,
   };
+}
+
+/**
+ * A member's reading with the role given to them at the POD, when it limits: it
+ * answers wherever they hold no seat of their own, which their spaces do not
+ * say. `subjects`: the grant subjects that role names.
+ */
+export function limitedAtPod(
+  access: HolderAccess,
+  role: { name: string; subjects: readonly string[] } | null,
+  locale?: Locale
+): HolderAccess {
+  const areas = (role?.subjects ?? []).map((s) =>
+    nounInSentence(grantSubjectLabel(s, locale))
+  );
+  if (!role || areas.length === 0) return access;
+  const t = sentences(catalogLocaleOf(locale));
+  const line = t("vocabulary.access.atThePod", {
+    role: role.name,
+    areas: areas.join(", "),
+  });
+  return { ...access, sentence: `${access.sentence} ${line}` };
 }
 
 /** What a grant with no space means for this holder (`parsePlace`). */

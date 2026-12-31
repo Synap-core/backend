@@ -70,6 +70,8 @@ import { resolveLocale, type Locale } from "@synap-core/types/i18n";
 import {
   AREA_LEVELS,
   describedPermissions,
+  GRANT_SUBJECT_CATALOG,
+  limitedAtPod,
   limitedOnProjects,
   memberRolePermissions,
   resolveHolderAccess,
@@ -556,6 +558,8 @@ function memberGrantsOf(
   grants: KeyAccessGrant[];
   source: AccessSource;
   limited: { projectId: string; subjects: string[] }[];
+  /** A limiting role held at the pod by somebody who is no admin. */
+  atPod: { name: string; subjects: string[] } | null;
 } {
   const owned = new Set(
     seats.spaces.filter((s) => s.role === "owner").map((s) => s.workspaceId)
@@ -601,6 +605,7 @@ function memberGrantsOf(
         ],
         source,
         limited,
+        atPod: null,
       };
     return {
       grants: [
@@ -609,12 +614,22 @@ function memberGrantsOf(
       ],
       source,
       limited,
+      atPod: null,
     };
   }
   return {
     grants: [...spaceGrants(seats.spaces), ...projectGrants],
     source: { kind: "role", role: "member", id: null, name: "member" },
     limited,
+    atPod:
+      seats.pod && limits(seats.pod)
+        ? {
+            name: seats.pod.name,
+            subjects: GRANT_SUBJECT_CATALOG.map((s) => s.subject).filter((s) =>
+              namesSubject(seats.pod!.permissions, s)
+            ),
+          }
+        : null,
   };
 }
 
@@ -901,7 +916,7 @@ export async function loadHolderAccess(
       if (!self && !(await viewerIsAdmin(viewerId))) throw notFound("Member");
       const person = await userById(ref.id);
       if (!person || person.userType === "agent") throw notFound("Member");
-      const { grants, source, limited } = memberGrantsOf(
+      const { grants, source, limited, atPod } = memberGrantsOf(
         await getPodAdminRole(person.id),
         (await memberSeatsOf(person.id))(person.id)
       );
@@ -919,22 +934,26 @@ export async function loadHolderAccess(
           )
         : {};
       const name = person.name ?? person.email ?? "Member";
-      const access = limitedOnProjects(
-        resolveHolderAccess({
-          kind: "member",
-          id: person.id,
-          name,
-          limits: {
-            source: "grants",
-            access: grants.length > 0 ? "granted" : "ungranted",
-            grants,
-          },
-          source,
-          workspaceNames: names,
-          now,
-          locale,
-        }),
-        limited,
+      const access = limitedAtPod(
+        limitedOnProjects(
+          resolveHolderAccess({
+            kind: "member",
+            id: person.id,
+            name,
+            limits: {
+              source: "grants",
+              access: grants.length > 0 ? "granted" : "ungranted",
+              grants,
+            },
+            source,
+            workspaceNames: names,
+            now,
+            locale,
+          }),
+          limited,
+          locale
+        ),
+        atPod,
         locale
       );
       return {
@@ -1292,24 +1311,28 @@ export async function listHolderAccess(
       if (!person || person.userType === "agent") continue;
       const podRole = roles.get(userId) ?? null;
       const seats = seatsOf(userId);
-      const { grants, source, limited } = memberGrantsOf(podRole, seats);
+      const { grants, source, limited, atPod } = memberGrantsOf(podRole, seats);
       const name = person.name ?? person.email ?? "Member";
-      const access = limitedOnProjects(
-        resolveHolderAccess({
-          kind: "member",
-          id: person.id,
-          name,
-          limits: {
-            source: "grants",
-            access: grants.length > 0 ? "granted" : "ungranted",
-            grants,
-          },
-          source,
-          workspaceNames: spaceNames,
-          now,
-          locale,
-        }),
-        limited,
+      const access = limitedAtPod(
+        limitedOnProjects(
+          resolveHolderAccess({
+            kind: "member",
+            id: person.id,
+            name,
+            limits: {
+              source: "grants",
+              access: grants.length > 0 ? "granted" : "ungranted",
+              grants,
+            },
+            source,
+            workspaceNames: spaceNames,
+            now,
+            locale,
+          }),
+          limited,
+          locale
+        ),
+        atPod,
         locale
       );
       const seat = opts.space
