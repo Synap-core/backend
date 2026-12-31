@@ -238,7 +238,6 @@ export async function readMembers(input: {
     ...new Set([
       ...typeRows.map((r) => r.type),
       ...source.types,
-      ...(input.type ? [input.type] : []),
     ]),
   ].sort();
   if (types.length === 0) {

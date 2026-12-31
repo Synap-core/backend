@@ -1164,8 +1164,6 @@ export async function runFrameReadOp(
       return relationsRouter.createCaller(ctx).members(
         defined({
           entityId: required(op, "an id", str(p.id)),
-          // Frame contract 74: the link type the page means, for a list made by hand.
-          type: str(p.type),
           limit: int(p.limit, 1, RELATIONS_MEMBERS_PAGE_MAX),
           offset: int(p.offset, 0, 100_000) ?? 0,
         })
