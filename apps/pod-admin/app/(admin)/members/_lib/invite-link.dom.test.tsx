@@ -31,6 +31,8 @@ vi.mock("../../../../lib/trpc", () => {
         workspaces: { ownerChange: idle, listInvites: idle },
       }),
       users: { me: query(undefined) },
+      // The roles an invite may give: none listed, the picker draws its empty state.
+      grantRoles: { list: query([]) },
       workspaces: {
         listInvites: query([
           {
