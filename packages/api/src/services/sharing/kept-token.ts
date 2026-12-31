@@ -29,7 +29,7 @@ export function sealShareToken(token: string, shareId: string): string | null {
       { shareId, code: err.code },
       "A public link was not kept: this pod cannot encrypt it"
     );
-    return token;
+    return null;
   }
 }
 
@@ -45,7 +45,7 @@ export function openShareToken(row: {
       column: "resource_shares.token_encrypted",
       rowId: row.id,
     });
-    return token;
+    return verifyToken(token, row.tokenHash) ? token : null;
   } catch (err) {
     if (!(err instanceof FieldCryptoError)) throw err;
     logger.warn(

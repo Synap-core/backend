@@ -59,6 +59,7 @@ export async function purgeEntityForGood(
     .set({
       revokedAt: now,
       state: "draft",
+      tokenEncrypted: null,
       updatedAt: now,
     })
     .where(

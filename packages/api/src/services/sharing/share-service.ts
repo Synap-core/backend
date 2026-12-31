@@ -1888,7 +1888,7 @@ export async function listShares(
           publishedAt: resourceShares.publishedAt,
           revokedAt: resourceShares.revokedAt,
           expiresAt: resourceShares.expiresAt,
-          tokenPrefix: resourceShares.tokenEncrypted,
+          tokenPrefix: resourceShares.tokenPrefix,
           tokenHash: resourceShares.tokenHash,
           publishedProperties: resourceShares.publishedProperties,
           siteShareId: resourceShares.siteShareId,
