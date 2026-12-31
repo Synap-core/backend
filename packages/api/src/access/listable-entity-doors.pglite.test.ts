@@ -824,6 +824,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "services/capabilities/builtin-verbs.ts": "searchCollection for dedup",
   "services/event-sync/declared-record-kinds.ts":
     "the record that holds a universal code (dedup)",
+  "services/team-roster-context.ts":
+    "the team's own person records, found by each member's atoms or unique name (dedup hints for capture and orient), never a listing",
   "services/proposals/record-gate.ts":
     "which of the records a request names this reader may read, by id: ids only, no row is listed",
   "services/whiteboards/place-on-board.ts":

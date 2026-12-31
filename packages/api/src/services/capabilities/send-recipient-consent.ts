@@ -22,6 +22,14 @@
  * `<provider>:<id>`), and for a chat the conversation's channel, read by the
  * messaging door's own derivation (`readRecipientDoNotContact`).
  *
+ * EVERY MARK HOLDS: an address names the record that holds its atom, and
+ * also every record whose own properties carry it. Every record marked do
+ * not contact, pod-wide, whoever keeps it, refuses a send to an address its
+ * own properties carry (the same extractor and normalizer as the atoms:
+ * `extractIdentitySignals`, `normalizeIdentitySignal`). It starts from the
+ * mark, the few records that carry it, never from the address. It only ever
+ * refuses.
+ *
  * UNRESOLVABLE RECIPIENT (no declared address, or an address that names no
  * person the pod knows): the run goes on, exactly as the messaging door goes
  * on for a conversation bound to nobody. This refuses a flagged person; it
@@ -40,17 +48,24 @@ import {
   and,
   eq,
   or,
+  isNull,
+  drizzleSql,
   channels,
   ChannelType,
+  extractIdentitySignals,
+  normalizeIdentitySignal,
   resolveIdentity,
   isLinkedinUrl,
   providerExternalId,
   PROVIDER_ID_PROPERTY_KEYS,
   type IdentitySignal,
 } from "@synap/database";
+import { entities } from "@synap/database/schema";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import {
+  DO_NOT_CONTACT_PROPERTY,
   doNotContactRefusal,
+  isDoNotContactSet,
   isPersonContactIntent,
   readPersonDoNotContact,
   readRecipientDoNotContact,
@@ -151,6 +166,41 @@ export function recipientSignals(a: RecipientAddressValue): IdentitySignal[] {
   }
 }
 
+/** One atom as the identity door stores it: its type and canonical value. */
+const atomKey = (s: IdentitySignal): string =>
+  `${s.type}\u0000${normalizeIdentitySignal(s.type, s.value)}`;
+
+/**
+ * The first record marked do not contact whose OWN properties carry one of
+ * these atoms, or null. Read pod-wide from the mark (whoever keeps the
+ * record): it only refuses, and names nobody the caller may not read.
+ */
+async function readMarkedRecordCarrying(
+  signals: readonly IdentitySignal[]
+): Promise<DoNotContactFlag | null> {
+  if (signals.length === 0) return null;
+  const wanted = new Set(signals.map(atomKey));
+  const marked = await db
+    .select({ id: entities.id, properties: entities.properties })
+    .from(entities)
+    .where(
+      and(
+        isNull(entities.deletedAt),
+        drizzleSql`trim(${entities.properties} ->> ${DO_NOT_CONTACT_PROPERTY}) = 'true'`
+      )
+    );
+  for (const row of marked) {
+    if (!isDoNotContactSet(row.properties)) continue;
+    const carried = extractIdentitySignals(
+      (row.properties ?? {}) as Record<string, unknown>
+    );
+    if (!carried.some((s) => wanted.has(atomKey(s)))) continue;
+    const flag = await readPersonDoNotContact(row.id);
+    if (flag) return flag;
+  }
+  return null;
+}
+
 /**
  * The first flagged person a send verb's run would reach, or null (not a
  * send, no recipient the pod can name, or nobody flagged).
@@ -167,6 +217,7 @@ export async function readCapabilityRecipientDoNotContact(
     if (flag) return flag;
   }
 
+  const named: IdentitySignal[] = [];
   for (const a of capabilityRecipientAddresses(verb, parameters)) {
     if (a.address === "chat") {
       const channel = await db.query.channels.findFirst({
@@ -185,6 +236,7 @@ export async function readCapabilityRecipientDoNotContact(
       continue;
     }
     for (const signal of recipientSignals(a)) {
+      named.push(signal);
       const resolved = await resolveIdentity(db, {
         userId: ctx.userId,
         kindSlug: "person",
@@ -195,7 +247,7 @@ export async function readCapabilityRecipientDoNotContact(
       if (flag) return flag;
     }
   }
-  return null;
+  return readMarkedRecordCarrying(named);
 }
 
 /** The capability door's refusal: a definite not-delivered, nothing sent. */
