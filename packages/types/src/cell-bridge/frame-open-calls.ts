@@ -26,6 +26,7 @@
  */
 
 import { UUID_RE } from "../property-render/structured-value.js";
+import { CELL_KEY_RE } from "../renderables/cell-key.js";
 import {
   FRAME_NAVIGATE_TYPE,
   FRAME_OPEN_KINDS,
@@ -42,6 +43,7 @@ export const FRAME_OPEN_CALLS = `function (post) {
     var SLUG_KINDS = ${JSON.stringify(FRAME_OPEN_SLUG_KINDS)};
     var SLUG = ${String(FRAME_OPEN_SLUG)};
     var ID = ${String(UUID_RE)};
+    var KEY = ${String(CELL_KEY_RE)};
     var FORM = 'To open something, call window.synap.open(kind, id) from a click, for example window.synap.open("entity", id). window.synap.opens lists the kinds.';
     var said = {};
     function say(call, why) {
@@ -54,7 +56,7 @@ export const FRAME_OPEN_CALLS = `function (post) {
       kind = String(kind);
       id = String(id);
       if (OPENS.indexOf(kind) === -1) { say(call, 'nothing opens for the kind "' + kind + '". ' + FORM); return; }
-      if (!(SLUG_KINDS.indexOf(kind) === -1 ? ID : SLUG).test(id)) { say(call, '"' + id + '" is not an id. ' + FORM); return; }
+      if (!(kind === 'cell' ? KEY : SLUG_KINDS.indexOf(kind) === -1 ? ID : SLUG).test(id)) { say(call, '"' + id + '" is not an id. ' + FORM); return; }
       post({ type: '${FRAME_SURFACE_OPEN_TYPE}', surface: { kind: 'object', objectKind: kind, objectId: id } });
     }
     // { entityId }, { viewId }, … names its kind; null when it names none.

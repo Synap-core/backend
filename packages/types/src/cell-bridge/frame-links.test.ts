@@ -142,6 +142,19 @@ describe("parseFrameOpen — a page names an object, never an address", () => {
     }
   });
 
+  it("a cell opens by its key, as it is written, and no other kind does", () => {
+    const parse = (objectKind: string, objectId: unknown) =>
+      parseFrameOpen(open({ kind: "object", objectKind, objectId }))?.surface
+        .objectId;
+    for (const key of ["generated:Weekly-pulse", "cell:acme:board", "a.b_c"]) {
+      expect(parse("cell", key)).toBe(key);
+      expect(parse("entity", key)).toBeUndefined();
+    }
+    for (const bad of ["", ".", "..", "../x", "a/b", "a b", "a?b", 7, null])
+      expect(parse("cell", bad), String(bad)).toBeUndefined();
+    expect(parse("cell", "a".repeat(129))).toBeUndefined();
+  });
+
   it("a kind's page opens by its slug, never by a path, and a slug is never taken for an id kind", () => {
     expect(FRAME_OPEN_SLUG_KINDS).toEqual(["kind"]);
     expect(FRAME_OPEN_KINDS as readonly string[]).not.toContain("kind");

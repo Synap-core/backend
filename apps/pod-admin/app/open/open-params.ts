@@ -26,6 +26,7 @@ import {
   OPENABLE_ANCHOR_KINDS,
   type OpenableAnchorKind,
 } from "@synap-core/types/surfaces";
+import { isCellKey } from "@synap-core/types/renderables";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { isUuid } from "../../lib/format";
 import { agentHref, navHref } from "../../lib/console-nav";
@@ -70,13 +71,10 @@ export function isSafeOpenId(value: string): boolean {
 }
 
 /**
- * A cell is addressed by its type KEY, not a row id (`generated:<slug>`,
- * `cell:<pkg>:<name>`): the colon is load-bearing. Same charset and length as
- * Hono's `OPEN_ID_RE` (`apps/api/src/open-dispatch.ts`). A key may arrive
- * percent-encoded (`objectPage` encodes it) or not.
+ * A cell is addressed by its type KEY, not a row id (`isCellKey`): the colon
+ * is load-bearing. A key may arrive percent-encoded (`objectPage` encodes it)
+ * or not.
  */
-const CELL_KEY_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
-
 function decodedKey(value: string): string {
   try {
     return decodeURIComponent(value);
@@ -146,7 +144,7 @@ export function parseOpenParams(type: string, id: string): ParsedOpen {
 
   if (kind === "cell") {
     const key = decodedKey(rawId);
-    return CELL_KEY_RE.test(key)
+    return isCellKey(key)
       ? { status: "host", type: kind, id: key }
       : { status: "invalid-id", type: kind, id: rawId };
   }

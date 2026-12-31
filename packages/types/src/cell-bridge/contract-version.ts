@@ -649,6 +649,7 @@
  *      written with them opens on every host that answers
  *      `synap:surface:open`. A host that shows no toast answers
  *      `synap:unanswered`, which the frame says in its console. A cell that
- *      calls `window.synap.open` from a module needs 74.
+ *      calls `window.synap.open` from a module needs 74. And a `cell` opens
+ *      by its key (`isCellKey`), beside the kinds that open by id.
  */
 export const CELL_BRIDGE_CONTRACT_VERSION = 74;

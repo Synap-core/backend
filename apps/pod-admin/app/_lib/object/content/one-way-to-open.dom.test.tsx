@@ -142,6 +142,17 @@ describe.each(Object.keys(DOCUMENTS) as Kind[])("%s", (kind) => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("a cell opens by its key; an address in its place opens nothing", async () => {
+    await runInFrame(kind, 'window.synap.open("cell", "generated:pulse")');
+    expect(opened.map(decodeURIComponent)).toEqual([
+      "/open/cell/generated:pulse",
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+    await runInFrame(kind, 'window.synap.open("cell", "../settings")');
+    expect(opened).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
   it("without a click nothing opens", async () => {
     clicked = false;
     await runInFrame(kind, `SynapWidget.navigate({ entityId: "${ID}" })`);

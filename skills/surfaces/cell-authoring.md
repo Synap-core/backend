@@ -359,7 +359,7 @@ Every cell reads what a session is, where it stands and how much it waits on. It
 
 #### Open an object
 
-One call, in a module cell and in an HTML page alike: `window.synap.open(kind, id)`. A cell knows no address: no pod URL reaches the frame. To open a session, an entity, a document, a saved view, a playbook, a goal (`track`) or a proposal, ask the host by kind and id; it opens the object where it opens everywhere (the console's page, the app's route). Nothing comes back. Call it from a click: without one the host may ignore it. `window.synap.opens` lists the kinds; a kind's own page opens by its slug, `open("kind", "deal")`. In a component: `onClick: () => window.synap.open("entity", id)`.
+One call, in a module cell and in an HTML page alike: `window.synap.open(kind, id)`. A cell knows no address: no pod URL reaches the frame. To open a session, an entity, a document, a saved view, a playbook, a goal (`track`) or a proposal, ask the host by kind and id; it opens the object where it opens everywhere (the console's page, the app's route). Nothing comes back. Call it from a click: without one the host may ignore it. `window.synap.opens` lists the kinds; a kind's own page opens by its slug, `open("kind", "deal")`, and another cell by its key, `open("cell", "generated:weekly-pulse")`. In a component: `onClick: () => window.synap.open("entity", id)`.
 
 ```html
 <button id="open">Open the session</button>
