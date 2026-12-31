@@ -608,7 +608,7 @@ describe("a person who may only ask", () => {
     const synap = await project("Again");
     const old = randomUUID();
     await q(
-      `insert into project_tracks (id, project_id, user_id, name, status) values ($1,$2,$3,'Grow','dropped')`,
+      `insert into project_tracks (id, project_id, user_id, name, status) values ($1,$2,$3,'Grow','archived')`,
       [old, synap, U]
     );
     const ask = () =>
@@ -626,6 +626,56 @@ describe("a person who may only ask", () => {
     await approve(U, await ask());
     const again = (await goalsIn(synap)).find((g) => g.id !== old);
     expect(await peopleOf(again!.id)).toEqual([{ user_id: U, owner: U }]);
+  });
+
+  it("a goal reopened on its judge's yes is its person's again, unless they have left", async () => {
+    const synap = await project("Judged");
+    const gone = randomUUID();
+    await q(
+      `insert into users (id, email, name, user_type) values ($1,$2,'Gone','human')`,
+      [gone, `${gone}@example.test`]
+    );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+      [randomUUID(), gone]
+    );
+    const closed = async (name: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into project_tracks (id, project_id, user_id, name, status) values ($1,$2,$3,$4,'archived')`,
+        [id, synap, gone, name]
+      );
+      for (const [person, role] of [
+        [gone, "owner"],
+        [X, "judge"],
+      ])
+        await q(
+          `insert into track_participants (id, track_id, principal_kind, principal_id, role, decided_by) values ($1,$2,'person',$3,$4,$3)`,
+          [randomUUID(), id, person, role]
+        );
+      return stored(M, {
+        id: randomUUID(),
+        projectId: synap,
+        name,
+        replacesTrackId: id,
+      });
+    };
+    const [first, second] = [await closed("Grow"), await closed("Learn")];
+    await approve(X, first);
+    const again = (await goalsIn(synap)).filter((g) => g.name === "Grow");
+    expect(again).toHaveLength(2);
+    for (const g of again)
+      expect(await peopleOf(g.id)).toEqual([{ user_id: gone, owner: gone }]);
+
+    await q(`update pod_members set removed_at = now() where user_id = $1`, [
+      gone,
+    ]);
+    await expect(approve(X, second)).rejects.toThrow(
+      "Its person has left. Start a new goal."
+    );
+    expect(
+      (await goalsIn(synap)).filter((g) => g.name === "Learn")
+    ).toHaveLength(1);
   });
 
   it("somebody who cannot open the project, or a space the home uses: nothing, whoever says yes", async () => {

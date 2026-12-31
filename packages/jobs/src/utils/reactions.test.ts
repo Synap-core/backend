@@ -153,6 +153,11 @@ describe("the built-in rules", () => {
         55,
       ],
       [
+        "builtin:reopened-goal-told",
+        "A goal somebody else reopens tells its person",
+        55,
+      ],
+      [
         "builtin:run-without-its-subject-told",
         "A playbook that cannot start for its record tells you",
         55,
@@ -576,6 +581,7 @@ describe("the one list", () => {
       "builtin:ended-goal-tells-waiting",
       CRITERIA_UNMET_REACTION_ID,
       "builtin:recounted-goal-told",
+      "builtin:reopened-goal-told",
       "builtin:run-without-its-subject-told",
       "builtin:approved-change-is-counted",
       "builtin:turned-off-automation-told",
