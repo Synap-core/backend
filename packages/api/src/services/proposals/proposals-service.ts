@@ -1562,8 +1562,12 @@ export async function mergeProposalRevision(
       // (`proposals_agent_dedup_uq`, global across agents), and a failed row is
       // outside that partial index.
       // A personal request is the same only between the same two people, and
-      // with nobody recorded it is the same as none.
-      const person = personOfRequest(existing);
+      // with nobody recorded it is the same as none. Read from the revised
+      // data: a revised run's account was read again above.
+      const person = personOfRequest({
+        ...existing,
+        data: merged as Record<string, unknown>,
+      });
       const dedupHash =
         existing.agentUserId && person !== null
           ? computeProposalDedupHash({
