@@ -318,6 +318,9 @@ export function MediaView({
           onClose={() => showViewer(false)}
           size="5xl"
           scrollBehavior="inside"
+          // Above a popover that holds the picture: react-aria puts every
+          // popover at 100000, a modal at 50.
+          classNames={{ wrapper: "z-[100001]", backdrop: "z-[100001]" }}
         >
           <ModalContent>
             <ModalHeader className="flex items-center justify-between gap-3 pr-12 type-row-title font-semibold">
