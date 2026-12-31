@@ -59,16 +59,18 @@ vi.mock("@synap/database", async (importOriginal) => {
       query: { workspaces: { findFirst: async () => undefined } },
       select: (shape: Record<string, unknown>) => ({
         from: () => ({
-          where: () => ({
-            limit: async () => {
-              // The workspace-settings select is the one asking for `settings`.
-              if (Object.hasOwn(shape, "settings")) {
-                return [{ settings: h.workspaceSettings }];
-              }
-              const row = h.users.get(lastEqValue ?? "");
-              return row ? [row] : [];
-            },
-          }),
+          // Read without a limit: the spaces the caller owns by name (none).
+          where: () =>
+            Object.assign(Promise.resolve([]), {
+              limit: async () => {
+                // The workspace-settings select is the one asking for `settings`.
+                if (Object.hasOwn(shape, "settings")) {
+                  return [{ settings: h.workspaceSettings }];
+                }
+                const row = h.users.get(lastEqValue ?? "");
+                return row ? [row] : [];
+              },
+            }),
         }),
       }),
     },

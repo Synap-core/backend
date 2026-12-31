@@ -80,6 +80,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     eq,
     inArray,
+    // The one membership, as the single read asks for it.
+    getWorkspaceMembership: async (_db: unknown, workspaceId: string) =>
+      h.memberships.find((m) => m.workspaceId === workspaceId),
     db: {
       query: {
         // `isPodAdmin` reads both of these.

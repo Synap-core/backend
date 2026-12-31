@@ -214,6 +214,10 @@ beforeAll(async () => {
 
 const PLAYBOOK = randomUUID();
 beforeAll(async () => {
+  // An index the table builder leaves out, and an automation's save leans on.
+  await q(
+    `create unique index on playbook_automations (playbook_id, automation_id)`
+  );
   await q(
     `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
     [randomUUID(), MAKER]
@@ -685,16 +689,18 @@ describe("who decides without a member's row", () => {
 
   it("the list's answer is the door's", async () => {
     const rows = [];
-    for (const [space, projectId] of [
-      [NO_SEAT, undefined],
-      [SEAT, undefined],
-      [NAMED, undefined],
-      [WITH_PROJECT, PROJECT],
-      [WITH_PROJECT, READ_ONLY_PROJECT],
-    ] as const)
-      rows.push(
-        await rowOf((await filed("document", space, { projectId })).id)
-      );
+    // Asked by the maker, then by their agent.
+    for (const by of ["person", "agent"] as const)
+      for (const [space, projectId] of [
+        [NO_SEAT, undefined],
+        [SEAT, undefined],
+        [NAMED, undefined],
+        [WITH_PROJECT, PROJECT],
+        [WITH_PROJECT, READ_ONLY_PROJECT],
+      ] as const)
+        rows.push(
+          await rowOf((await filed("document", space, { projectId, by })).id)
+        );
     const listed = await resolveViewerReviewVerdicts({
       userId: MAKER,
       roster: true,
@@ -711,7 +717,8 @@ describe("who decides without a member's row", () => {
       expect(listed.get(row.id)?.viewerCanReview).toBe(allowed);
       answers.push(allowed);
     }
-    expect(answers).toEqual([false, true, true, true, false]);
+    const each = [false, true, true, true, false];
+    expect(answers).toEqual([...each, ...each]);
   });
 
   it("whoever owns the record it is about, which that space does not hold", async () => {
@@ -1015,14 +1022,29 @@ describe("a goal's stage gate is judged where the goal's project is", () => {
     };
   };
 
-  it("refused in a space, or for a person, that is not theirs", async () => {
+  it("refused where its project is not theirs to open", async () => {
     for (const space of [NO_SEAT, null]) {
       const goal = await gated(space, MANAGER);
       await expect(approve(MAKER, goal.request)).rejects.toMatchObject({
-        code: "FORBIDDEN",
+        code: "NOT_FOUND",
+        message: "Goal not found",
       });
       expect(await goal.status()).toBe("paused");
     }
+  });
+
+  it("refused in a space they only read", async () => {
+    const open = randomUUID();
+    await q(
+      `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Open too','{"workspaceVisibility":"pod_visible"}'::jsonb)`,
+      [open, MANAGER]
+    );
+    const goal = await gated(open, MANAGER);
+    await expect(approve(MAKER, goal.request)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringMatching(/you hold no seat in the space/),
+    });
+    expect(await goal.status()).toBe("paused");
   });
 
   it("applied in a space where they hold a seat, or for their own", async () => {
