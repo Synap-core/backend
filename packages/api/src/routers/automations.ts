@@ -25,6 +25,7 @@ import { automationGoalsAndHealth } from "../services/playbooks/workers.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
+  assertMayStartAutomation,
   assertOwnerChangesAutomation,
   assertRunInputAllowed,
 } from "../services/automations/owner-rule.js";
@@ -4393,9 +4394,11 @@ export const automationsRouter = router({
         }
       }
 
-      // A hand-started run reads as the owner: its input is the owner's to
-      // give (`assertRunInputAllowed`), except what a server door composed
-      // itself (`ctx.runInputFromDoor`).
+      // A hand-started run works as the owner: a flow that uses the owner's
+      // accounts is started only by them (`assertMayStartAutomation`), and
+      // its input is the owner's to give (`assertRunInputAllowed`), except
+      // what a server door composed itself (`ctx.runInputFromDoor`).
+      await assertMayStartAutomation(database, ctx.userId, existing);
       await assertRunInputAllowed(
         database,
         ctx.userId,

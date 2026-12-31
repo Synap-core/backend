@@ -25,7 +25,12 @@ import {
   type ProposalPartReach,
 } from "@synap-core/types/proposals";
 import { isUuid } from "@synap-core/types/property-render";
-import { flowReach, readFlowStepSkillLookup } from "../proposals/part-reach.js";
+import { VAULT_REF_PREFIX } from "@synap-core/types/vault";
+import {
+  flowReach,
+  readFlowStepSkillLookup,
+  type StepSkillLookup,
+} from "../proposals/part-reach.js";
 
 export interface OutwardFlow {
   outward: boolean;
@@ -61,10 +66,17 @@ export async function automationReachesOutside(
   flow: unknown,
   lens: { userId: string; workspaceId: string | null }
 ): Promise<OutwardFlow> {
-  const reach = flowReach(
+  return reachOf(
     flow,
     await readFlowStepSkillLookup(flow, lens.userId, lens.workspaceId)
   );
+}
+
+async function reachOf(
+  flow: unknown,
+  lookup: StepSkillLookup
+): Promise<OutwardFlow> {
+  const reach = flowReach(flow, lookup);
   const ids = namedChannelIds(flow);
   const readable = ids.filter((id) => isUuid(id));
   const types = new Map<string, string>();
@@ -103,4 +115,143 @@ export function outwardAutomationReason(flow: OutwardFlow): string {
       : []),
   ];
   return `This automation reaches outside the pod (${parts.join("; ")}), so it asks you once before it runs.`;
+}
+
+/**
+ * The steps that run on whatever the owner can reach, so what they touch is
+ * not written in the flow: a playbook, a command, sandboxed code, another
+ * automation.
+ */
+const OWNER_REACH_STEP_TYPES = new Set([
+  "playbook_run",
+  "command",
+  "compute",
+  "sub_automation",
+]);
+
+/**
+ * The steps that only read, decide or write inside the pod. Any step type
+ * not here and not a capability, skill, fetch or output counts as using the
+ * owner's accounts (fail closed: a new step type is refused until it is
+ * judged here).
+ */
+const POD_ONLY_STEP_TYPES = new Set([
+  "trigger",
+  "condition",
+  "switch",
+  "select",
+  "transform",
+  "delay",
+  "loop",
+  "guard",
+  "claim",
+  "query",
+  "entity_read",
+  "related_entities",
+  "messages_query",
+  "runs_query",
+  "proposals_query",
+]);
+
+/**
+ * Built-in verbs that act through the person who runs them: their connected
+ * accounts, their computer, their search or reader provider. `flowReach`
+ * reads a built-in as reaching nothing, so these are named here.
+ */
+const OWNER_ACCOUNT_BUILTINS = new Set([
+  "connector.health_check",
+  "computer.run_recipe",
+  "messaging.accounts",
+  "messaging.send",
+  "channel.history",
+  "channel.ingest",
+  "library.search",
+  "web.search",
+  "capability.rotate_key",
+  "inbound_source.connect",
+]);
+
+export interface OwnerAccountsUse {
+  uses: boolean;
+  /** The first reason found, for logs and tests. */
+  why: string | null;
+}
+
+function holdsVaultRef(value: unknown): boolean {
+  if (typeof value === "string") return value.includes(VAULT_REF_PREFIX);
+  if (Array.isArray(value)) return value.some(holdsVaultRef);
+  if (value && typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).some(holdsVaultRef);
+  }
+  return false;
+}
+
+/**
+ * Does this flow act with its OWNER's accounts (a connection, a vault key,
+ * their computer, an outside conversation) or with something that cannot be
+ * read (counted as yes)? An automation runs as its owner, so such a flow is
+ * started by hand only by its owner (`assertMayStartAutomation`). Read in the
+ * owner's lens, with the review's own reader (`flowReach`).
+ */
+export function flowUsesOwnerAccountsWith(
+  flow: unknown,
+  lookup: StepSkillLookup,
+  outward: OutwardFlow
+): OwnerAccountsUse {
+  const yes = (why: string): OwnerAccountsUse => ({ uses: true, why });
+  if (outward.reach.connections.length > 0) {
+    return yes(`connection: ${outward.reach.connections.join(", ")}`);
+  }
+  if (outward.reach.unreadSteps > 0) return yes("a step that cannot be read");
+  if (outward.externalMessages > 0) return yes("an outside conversation");
+  if (holdsVaultRef(flow)) return yes("a saved key");
+  const nodes = bag(flow).nodes;
+  if (nodes !== undefined && !Array.isArray(nodes)) {
+    return yes("a flow that cannot be read");
+  }
+  for (const n of Array.isArray(nodes) ? nodes : []) {
+    const node = bag(n);
+    const type = typeof node.type === "string" ? node.type : "";
+    const data = bag(node.data);
+    if (OWNER_REACH_STEP_TYPES.has(type)) return yes(`a ${type} step`);
+    if (type === "capability" || type === "skill") {
+      const key =
+        type === "capability"
+          ? typeof data.verbId === "string"
+            ? lookup.byVerb(data.verbId)
+            : undefined
+          : typeof data.skillId === "string"
+            ? lookup.byId(data.skillId)
+            : undefined;
+      const name = typeof key?.name === "string" ? key.name : "";
+      if (key?.kind === "builtin" && OWNER_ACCOUNT_BUILTINS.has(name)) {
+        return yes(`the ${name} step`);
+      }
+      if (
+        key?.kind === "builtin" &&
+        name === "web.read" &&
+        bag(data.inputMapping).reader !== undefined
+      ) {
+        return yes("the web.read step through a reader");
+      }
+      continue;
+    }
+    if (type === "fetch" || type === "output") continue;
+    if (!POD_ONLY_STEP_TYPES.has(type))
+      return yes(`a ${type || "nameless"} step`);
+  }
+  return { uses: false, why: null };
+}
+
+/** {@link flowUsesOwnerAccountsWith}, read from the pod in the owner's lens. */
+export async function flowUsesOwnerAccounts(
+  flow: unknown,
+  owner: { userId: string; workspaceId: string | null }
+): Promise<OwnerAccountsUse> {
+  const lookup = await readFlowStepSkillLookup(
+    flow,
+    owner.userId,
+    owner.workspaceId
+  );
+  return flowUsesOwnerAccountsWith(flow, lookup, await reachOf(flow, lookup));
 }
