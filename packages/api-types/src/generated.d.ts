@@ -25489,6 +25489,25 @@ declare const OperationalEventTypes: {
 		readonly type: "sharing.delete.completed";
 		readonly waitable: false;
 	};
+	readonly SHARING_LINK_COPIED: {
+		readonly class: "fact";
+		readonly description: "A live public link was handed back to a person who may stop it. The link itself is never in it.";
+		readonly domain: "Sharing";
+		readonly label: "Public link shown again";
+		readonly payload: import("zod").ZodObject<{
+			resourceId: import("zod").ZodString;
+			resourceType: import("zod").ZodString;
+			shareId: import("zod").ZodString;
+		}, import("zod/v4/core").$loose>;
+		readonly reach: "log";
+		readonly source: "pod";
+		readonly subject: {
+			readonly id: "the share";
+			readonly type: "sharing";
+		};
+		readonly type: "sharing.copy_link.completed";
+		readonly waitable: false;
+	};
 	readonly SHARING_UPDATED: {
 		readonly class: "fact";
 		readonly description: "A share or a published site changed.";

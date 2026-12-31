@@ -2,7 +2,7 @@
 
 # Events
 
-The pod's fact catalog: the 211 event types its doors emit or log. 116 reach reactions and webhooks, 107 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
+The pod's fact catalog: the 212 event types its doors emit or log. 116 reach reactions and webhooks, 107 of them can start an automation (the others are emitted with no space, so no trigger matches them); the rest are logged only. Each type's payload schema is in `events.json`.
 
 ## Catalog
 

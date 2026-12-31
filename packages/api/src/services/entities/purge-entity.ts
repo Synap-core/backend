@@ -17,6 +17,7 @@ import {
   getDb,
   eventRepository,
   EntityBodyService,
+  isNotNull,
 } from "@synap/database";
 import { entities, resourceShares } from "@synap/database/schema";
 import { archiveObjectChannels } from "../comments/object-channel.js";
@@ -50,15 +51,22 @@ export async function purgeEntityForGood(
       systemData: entities.systemData,
     });
   if (!deleted) return null;
-  // Its share rows outlive it (no foreign key) and answer nothing any more: a
-  // public link kept on one goes with what it showed.
+  // Its share rows outlive it (no foreign key): a public link kept on one is
+  // revoked for good, as `revokePublication` does, and its token goes with it.
+  const now = new Date();
   await database
     .update(resourceShares)
-    .set({ tokenEncrypted: null })
+    .set({
+      revokedAt: now,
+      state: "draft",
+      tokenEncrypted: null,
+      updatedAt: now,
+    })
     .where(
       and(
         eq(resourceShares.resourceType, "entity"),
-        eq(resourceShares.resourceId, deleted.id)
+        eq(resourceShares.resourceId, deleted.id),
+        isNotNull(resourceShares.tokenEncrypted)
       )
     );
   // Its conversation outlives it, archived (Documents v2).

@@ -444,7 +444,7 @@ describe("the older format, on a pod with the service key alone", () => {
 });
 
 describe("a record deleted for good", () => {
-  it("takes its kept link with it, and nobody else's", async () => {
+  it("ends its public link and takes the kept one with it, and nobody else's", async () => {
     await publish();
     await caller(A).publish({ resourceType: "entity", resourceId: DEAL });
     const kept = () =>
@@ -456,6 +456,11 @@ describe("a record deleted for good", () => {
     expect(await kept()).toEqual({ [PAGE]: true, [DEAL]: true });
     expect((await purgeEntityForGood(DEAL))?.id).toBe(DEAL);
     expect(await kept()).toEqual({ [PAGE]: true, [DEAL]: false });
+    expect(
+      await q(
+        `select resource_id from resource_shares where revoked_at is null`
+      )
+    ).toEqual([{ resource_id: PAGE }]);
   });
 });
 
