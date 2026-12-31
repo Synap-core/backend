@@ -829,6 +829,10 @@ describe("a link reader installed before its catalog was recorded", () => {
     ).rows[0]!;
 
   it("the pod's own pass marks it official, and it stays on", async () => {
+    // The intent row migration 0329 inserts.
+    await h.client!.query(
+      `insert into capability_intents (slug, effect, statement) values ('read_webpage', 'read', 'Read one web page')`
+    );
     await installAsContainer();
     await createCapabilityFromDefinition(
       readerDef as never,
