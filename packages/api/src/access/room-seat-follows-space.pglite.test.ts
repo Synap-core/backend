@@ -61,7 +61,7 @@ const AGENT = randomUUID(); // an agent nobody owns
 const LINKED = randomUUID(); // an agent with a live key linked to PERSON
 const OWNERS = randomUUID(); // an agent with a live key linked to OWNER
 const STRANGER = randomUUID(); // in the pod, never in the space
-const AGENTS = [AGENT, LINKED, OWNERS];
+const AGENTS: string[] = [AGENT, LINKED, OWNERS];
 const WS = randomUUID();
 const ELSEWHERE = randomUUID(); // a space whose people are HOST and PERSON
 
