@@ -779,3 +779,58 @@ describe("whose account a run uses, once it is revised", () => {
     expect(still?.status).toBe("pending");
   });
 });
+
+describe("a failed run revised to another account and reopened", () => {
+  it("is told apart from a waiting twin by its new person", async () => {
+    const AGENT = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [AGENT, `${AGENT}@x.test`, ANA]
+    );
+    const fileAs = async (path: string) => {
+      let row: typeof proposals.$inferSelect | undefined;
+      await db.transaction(async (tx) => {
+        row = (await createPendingProposal(
+          {
+            userId: ANA,
+            agentUserId: AGENT,
+            workspaceId: SHARED,
+            targetType: "capability",
+            targetId: MESSAGING_TOOL,
+            proposalType: "capability.run",
+            data: {
+              capabilityKind: "tool",
+              capabilityId: MESSAGING_TOOL,
+              method: "POST",
+              path,
+            },
+          },
+          tx as Parameters<typeof createPendingProposal>[1]
+        )) as typeof proposals.$inferSelect;
+      });
+      return row!;
+    };
+    // Waiting: the call on Ben's account, Ben's request.
+    const twin = await fileAs("/acc-ben/chats");
+    expect(accountOf(twin)).toBe(BEN);
+    // Failed: the call on Ana's account; revised to Ben's, it reopens as the
+    // very request already waiting for Ben, so it is refused as its twin.
+    const failed = await fileAs("/acc-ana/chats");
+    expect(accountOf(failed)).toBe(ANA);
+    await q(`update proposals set status = 'approval_failed' where id = $1`, [
+      failed.id,
+    ]);
+    await expect(
+      mergeProposalRevision({
+        proposalId: failed.id,
+        patch: { kind: "envelope", fields: { path: "/acc-ben/chats" } },
+        actorId: ANA,
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const [still] = await db
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, failed.id));
+    expect(still?.status).toBe("approval_failed");
+  });
+});

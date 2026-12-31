@@ -30,7 +30,7 @@ import {
   isRunRequest,
   ACTS_WITH_ACCOUNT_OF_KEY,
   personalRequestSql,
-  personOfRequest,
+  storedRequestTwinHash,
 } from "@synap/database";
 import type { ProposalRevision } from "@synap/database";
 import { getRequestGrant } from "@synap/database";
@@ -1561,27 +1561,23 @@ export async function mergeProposalRevision(
       // THE DEDUP INDEX. A pending agent row is unique on its `dedup_hash`
       // (`proposals_agent_dedup_uq`, global across agents), and a failed row is
       // outside that partial index.
-      // A personal request is the same only between the same two people, and
-      // with nobody recorded it is the same as none. Read from the revised
-      // data: a revised run's account was read again above.
-      const person = personOfRequest({
-        ...existing,
-        data: merged as Record<string, unknown>,
-      });
-      const dedupHash =
-        existing.agentUserId && person !== null
-          ? computeProposalDedupHash({
-              workspaceId:
-                params.workspaceId !== undefined
-                  ? params.workspaceId
-                  : existing.workspaceId,
-              proposalType: existing.proposalType,
-              targetType: existing.targetType,
-              targetId: existing.targetId,
-              data: merged as Record<string, unknown>,
-              ...(person === undefined ? {} : { person }),
-            })
-          : null;
+      // Hashed as its filing hashes it (`storedRequestTwinHash`), from the
+      // revised data: a personal request is the same only between the same
+      // two people, read from the account its revision uses.
+      const dedupHash = existing.agentUserId
+        ? storedRequestTwinHash({
+            workspaceId:
+              params.workspaceId !== undefined
+                ? params.workspaceId
+                : existing.workspaceId,
+            proposalType: existing.proposalType,
+            targetType: existing.targetType,
+            targetId: existing.targetId,
+            subjectUserId: existing.subjectUserId,
+            agentUserId: existing.agentUserId,
+            data: merged as Record<string, unknown>,
+          })
+        : null;
       if (dedupHash) {
         const [twin] = await tx
           .select({

@@ -583,6 +583,26 @@ function judgedRow(input: PendingDuplicateProbe): PersonalRequestRow {
   };
 }
 
+/**
+ * The hash a request is stored under, read from the row as it is stored
+ * (whose account it uses inside its data): the hash its filing gave it, for a
+ * door that hashes a request again (a reopened revision). `null` = no twin.
+ */
+export function storedRequestTwinHash(
+  row: Omit<PendingDuplicateProbe, "actsWithAccountOf" | "data"> & {
+    data: Record<string, unknown>;
+  }
+): string | null {
+  const { [ACTS_WITH_ACCOUNT_OF_KEY]: account, ...data } = row.data;
+  return dedupHashOf({
+    ...row,
+    data,
+    actsWithAccountOf: Object.hasOwn(row.data, ACTS_WITH_ACCOUNT_OF_KEY)
+      ? ((account as string | null) ?? null)
+      : undefined,
+  });
+}
+
 /** The hash a filing is stored and looked up under; `null` = it has no twin. */
 function dedupHashOf(input: PendingDuplicateProbe): string | null {
   const person = personOfRequest(judgedRow(input));
