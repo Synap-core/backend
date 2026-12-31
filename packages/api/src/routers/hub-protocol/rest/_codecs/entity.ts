@@ -41,7 +41,7 @@ export const WireEntitySchema = z
       .nullable()
       .optional()
       .describe(
-        "When we last spoke to them (a meeting that happened, sent outreach, a dated conversation); null = never. Present on rows read from the pod's entity table."
+        "Last shared contact (a meeting that happened, sent outreach, a dated conversation); null = none recorded, not 'never spoken to'. Present on rows read from the pod's entity table."
       ),
     status: z
       .string()

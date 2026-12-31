@@ -1135,14 +1135,14 @@ export function registerEntitiesRoutes(app: HubHono): void {
           .optional()
           .describe(
             "Last-interaction window, INCLUSIVE lower bound (ISO-8601): " +
-              "people we last spoke to on or after this. 400 with `q`."
+              "records whose last shared contact is on or after this. 400 with `q`."
           ),
         lastInteractionBefore: z
           .string()
           .optional()
           .describe(
             "Last-interaction window, EXCLUSIVE upper bound (ISO-8601). " +
-              "'Who haven't I spoken to in a month' = this at now-30d with " +
+              "'No shared contact in a month' = this at now-30d with " +
               "`includeNever=true` and `sort=lastInteractionAt:asc`. 400 with `q`."
           ),
         includeNever: z

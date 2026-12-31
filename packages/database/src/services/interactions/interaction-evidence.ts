@@ -17,6 +17,9 @@
  *     (`contextObjectType` entity), dated by the message. The channel is the
  *     conversation; the outreach-touch kind is retired (its sent touches still
  *     count until the last ones are moved).
+ * A record in no space, or a conversation, dates a record only when nobody who
+ * reads that record is without the source (`interaction-audience-hook.ts`).
+ * One rule for every writer, the rebuild included.
  * Never: mentions, edits, drafts, a bounced touch, an undated record (an
  * imported note's `createdAt` is the import day, not the day you talked), a
  * meeting that has not happened yet (the sweep counts it once it has).
@@ -45,6 +48,10 @@ import {
   noteInteraction,
 } from "./note-interaction.js";
 import {
+  learnedByOthers,
+  type PrivateInteractionSource,
+} from "../../utils/interaction-audience-hook.js";
+import {
   ATTENDED_BY,
   DISCUSSED_WITH,
   INTERACTION_RELATION_TYPES,
@@ -70,6 +77,11 @@ export interface InteractionEvidence {
   at: Date;
   source: InteractionSource;
 }
+
+/** A piece of evidence, with its source when that source is private. */
+type SourcedEvidence = InteractionEvidence & {
+  privateSource?: PrivateInteractionSource;
+};
 
 /** Which edges to read. */
 export type EvidenceScope =
@@ -123,7 +135,7 @@ async function collectOutboundMessageEvidence(
   db: Db,
   scope: EvidenceScope,
   now: Date
-): Promise<InteractionEvidence[]> {
+): Promise<SourcedEvidence[]> {
   if ("relationIds" in scope || "touchIds" in scope) return [];
   const where: SQL[] = [
     eq(messages.direction, MessageDirection.OUTBOUND),
@@ -140,16 +152,31 @@ async function collectOutboundMessageEvidence(
     where.push(sql`${messages.timestamp} >= ${scope.recordDatesFrom}`);
   }
   const rows = await db
-    .select({ entityId: entities.id, at: messages.timestamp })
+    .select({
+      entityId: entities.id,
+      at: messages.timestamp,
+      channelId: channels.id,
+      channelOwner: channels.userId,
+    })
     .from(messages)
     .innerJoin(channels, eq(channels.id, messages.channelId))
     .innerJoin(entities, sql`${entities.id} = ${channels.contextObjectId}`)
     .where(and(...where));
-  const out: InteractionEvidence[] = [];
+  const out: SourcedEvidence[] = [];
   for (const r of rows) {
     const at = r.at instanceof Date ? r.at : parseDate(r.at as unknown);
     if (at && at.getTime() <= now.getTime())
-      out.push({ entityId: r.entityId, at, source: "outreach" });
+      out.push({
+        entityId: r.entityId,
+        at,
+        source: "outreach",
+        // A conversation is its owner's and its invitees', never a space's.
+        privateSource: {
+          kind: "channel",
+          id: r.channelId,
+          ownerUserId: r.channelOwner,
+        },
+      });
   }
   return out;
 }
@@ -160,15 +187,39 @@ export async function collectInteractionEvidence(
   now: Date = new Date()
 ): Promise<InteractionEvidence[]> {
   const sent = await collectOutboundMessageEvidence(db, scope, now);
-  if ("messageIds" in scope) return sent;
-  return [...sent, ...(await collectEdgeEvidence(db, scope, now))];
+  return keepShowable(
+    "messageIds" in scope
+      ? sent
+      : [...sent, ...(await collectEdgeEvidence(db, scope, now))]
+  );
+}
+
+/** Drop what a private source would tell another reader of the record. */
+async function keepShowable(
+  evidence: readonly SourcedEvidence[]
+): Promise<InteractionEvidence[]> {
+  const asked = new Map<string, boolean>();
+  const out: InteractionEvidence[] = [];
+  for (const { privateSource, ...e } of evidence) {
+    if (privateSource) {
+      const key = `${e.entityId}:${privateSource.id}`;
+      let told = asked.get(key);
+      if (told === undefined) {
+        told = await learnedByOthers(e.entityId, privateSource);
+        asked.set(key, told);
+      }
+      if (told) continue;
+    }
+    out.push(e);
+  }
+  return out;
 }
 
 async function collectEdgeEvidence(
   db: Db,
   scope: Exclude<EvidenceScope, { messageIds: readonly string[] }>,
   now: Date
-): Promise<InteractionEvidence[]> {
+): Promise<SourcedEvidence[]> {
   const s = alias(entities, "s");
   const t = alias(entities, "t");
   // `properties->>key` of either endpoint (the two aliases differ in type).
@@ -204,6 +255,10 @@ async function collectEdgeEvidence(
     .select({
       type: relations.type,
       sourceId: s.id,
+      sourceSpace: s.workspaceId,
+      sourceOwner: s.userId,
+      targetSpace: t.workspaceId,
+      targetOwner: t.userId,
       sourceKind: s.type,
       sourceStatus: s.status,
       sourceStartDate: prop(s.properties, "startDate"),
@@ -259,13 +314,29 @@ async function collectEdgeEvidence(
     }
   }
 
-  const out: InteractionEvidence[] = [];
+  const out: SourcedEvidence[] = [];
+  // `from` is the record that carries the date: private when in no space.
   const push = (
     entityId: string,
     at: Date | null,
-    source: InteractionSource
+    source: InteractionSource,
+    from: { id: string; space: string | null; owner: string }
   ) => {
-    if (at) out.push({ entityId, at, source });
+    if (!at) return;
+    out.push({
+      entityId,
+      at,
+      source,
+      ...(from.space === null
+        ? {
+            privateSource: {
+              kind: "record" as const,
+              id: from.id,
+              ownerUserId: from.owner,
+            },
+          }
+        : {}),
+    });
   };
   for (const r of rows) {
     const sourceAt = recordDate(
@@ -276,16 +347,26 @@ async function collectEdgeEvidence(
       { startDate: r.targetStartDate, date: r.targetDate },
       now
     );
+    const fromSource = {
+      id: r.sourceId,
+      space: r.sourceSpace,
+      owner: r.sourceOwner,
+    };
+    const fromTarget = {
+      id: r.targetId,
+      space: r.targetSpace,
+      owner: r.targetOwner,
+    };
     switch (r.type) {
       case ATTENDED_BY:
-        push(r.targetId, sourceAt, "meeting");
+        push(r.targetId, sourceAt, "meeting", fromSource);
         break;
       case MET_AT:
-        push(r.sourceId, targetAt, "meeting");
+        push(r.sourceId, targetAt, "meeting", fromTarget);
         break;
       case DISCUSSED_WITH:
-        push(r.targetId, sourceAt, "conversation");
-        push(r.sourceId, targetAt, "conversation");
+        push(r.targetId, sourceAt, "conversation", fromSource);
+        push(r.sourceId, targetAt, "conversation", fromTarget);
         break;
       case SENT_TO: {
         if (r.sourceKind !== OUTREACH_TOUCH_KIND) break;
@@ -300,7 +381,8 @@ async function collectEdgeEvidence(
         push(
           r.targetId,
           latestPast([sentAt, m?.replied ?? null], now),
-          "outreach"
+          "outreach",
+          fromSource
         );
         break;
       }

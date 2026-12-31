@@ -189,12 +189,12 @@ describe("the built-in rules", () => {
       ],
       [
         "builtin:linked-meeting-notes-last-spoke",
-        "A meeting or a talk you link updates when you last spoke to someone",
+        "A meeting or a talk you link updates the last shared contact date",
         61,
       ],
       [
         "builtin:sent-outreach-notes-last-spoke",
-        "An outreach sent or answered updates when you last spoke to someone",
+        "An outreach sent or answered updates the last shared contact date",
         62,
       ],
       [

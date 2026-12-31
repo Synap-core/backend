@@ -1127,7 +1127,7 @@ export function toolDefinitions() {
           .enum(["createdAt", "updatedAt", "title", "lastInteractionAt"])
           .optional()
           .describe(
-            "Sort field, applied to the WHOLE set before paging (page 2 continues page 1). Default createdAt, newest first. lastInteractionAt = when we last spoke to them; never-contacted rows come last."
+            "Sort field, applied to the WHOLE set before paging (page 2 continues page 1). Default createdAt, newest first. lastInteractionAt = last shared contact; rows with none come last."
           ),
         sortDir: z
           .enum(["asc", "desc"])
@@ -1139,19 +1139,19 @@ export function toolDefinitions() {
           .string()
           .optional()
           .describe(
-            "ISO-8601. Only entities we last spoke to BEFORE this (exclusive). 'Not spoken to in a month' = lastInteractionBefore <now - 30 days>, includeNever true, sortBy lastInteractionAt, sortDir asc. Spoke to = a meeting, outreach sent, a dated conversation."
+            "ISO-8601. Only entities whose last shared contact is BEFORE this (exclusive). 'No shared contact in a month' = lastInteractionBefore <now - 30 days>, includeNever true, sortBy lastInteractionAt, sortDir asc. Shared contact = a meeting, outreach sent or a dated conversation that everyone who reads the record may see; do not report its absence as never spoken to."
           ),
         lastInteractionAfter: z
           .string()
           .optional()
           .describe(
-            "ISO-8601. Only entities we last spoke to on or after this (inclusive)."
+            "ISO-8601. Only entities whose last shared contact is on or after this (inclusive)."
           ),
         includeNever: z
           .boolean()
           .optional()
           .describe(
-            "With a lastInteraction window: also return the people never contacted (no interaction recorded). Default false."
+            "With a lastInteraction window: also return the people with no shared contact recorded. Default false."
           ),
         filters: z
           .array(z.record(z.string(), z.unknown()))

@@ -31,6 +31,7 @@ import {
   noteInteractionsFrom,
   rebuildLastInteraction,
 } from "./interaction-evidence.js";
+import { registerInteractionAudienceProvider } from "../../utils/interaction-audience-hook.js";
 
 type Db = Parameters<typeof noteInteraction>[0];
 
@@ -135,6 +136,9 @@ async function row(eid: string) {
 }
 
 beforeEach(async () => {
+  // These records have no space: one person alone on the pod, unless a test
+  // says otherwise.
+  registerInteractionAudienceProvider(async () => false);
   client = new PGlite();
   for (const t of [entities, relations, events, channels, messages]) {
     await client.exec(ddlFor(t as unknown as PgTable));
@@ -333,5 +337,19 @@ describe("the evidence rule (reactor, sweep, recompute)", () => {
     expect(swept.filter((e) => e.entityId === lead)).toEqual([
       { entityId: lead, at: ago(2), source: "outreach" },
     ]);
+  });
+});
+
+describe("a process with no audience provider (a script)", () => {
+  it("dates nothing from a private record, and its rebuild brings none back", async () => {
+    registerInteractionAudienceProvider(null);
+    const alice = await entity("person", {}, { lastInteractionAt: ago(2) });
+    const mine = await entity("event", { startDate: ago(2).toISOString() });
+    const e = await edge("attended_by", mine, alice);
+    expect(
+      (await noteInteractionsFrom(db, { relationIds: [e] }, NOW)).evidence
+    ).toBe(0);
+    await rebuildLastInteraction(db, { apply: true, now: NOW });
+    expect((await row(alice)).at).toBeNull();
   });
 });

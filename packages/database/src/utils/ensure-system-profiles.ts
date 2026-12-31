@@ -7,6 +7,7 @@
  * Safe to run multiple times - checks for existing data before creating.
  */
 
+import { LAST_SHARED_CONTACT_LABEL } from "@synap-core/types/vocabulary";
 import { getDb } from "../client-pg.js";
 import { eq, sql as drizzleSql } from "drizzle-orm";
 import {
@@ -1892,7 +1893,7 @@ export async function ensureSystemProfiles(): Promise<EnsureSystemProfilesResult
         slug: "lastInteractionAt",
         valueType: PropertyValueType.DATE,
         constraints: {},
-        uiHints: { label: "Last Interaction" },
+        uiHints: { label: LAST_SHARED_CONTACT_LABEL },
       },
       {
         slug: "interactionCount",

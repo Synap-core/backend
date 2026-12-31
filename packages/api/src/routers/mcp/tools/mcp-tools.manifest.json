@@ -92,7 +92,7 @@
             "type": "string"
           },
           "sortBy": {
-            "description": "Sort field, applied to the WHOLE set before paging (page 2 continues page 1). Default createdAt, newest first. lastInteractionAt = when we last spoke to them; never-contacted rows come last.",
+            "description": "Sort field, applied to the WHOLE set before paging (page 2 continues page 1). Default createdAt, newest first. lastInteractionAt = last shared contact; rows with none come last.",
             "type": "string",
             "enum": ["createdAt", "updatedAt", "title", "lastInteractionAt"]
           },
@@ -102,15 +102,15 @@
             "enum": ["asc", "desc"]
           },
           "lastInteractionBefore": {
-            "description": "ISO-8601. Only entities we last spoke to BEFORE this (exclusive). 'Not spoken to in a month' = lastInteractionBefore <now - 30 days>, includeNever true, sortBy lastInteractionAt, sortDir asc. Spoke to = a meeting, outreach sent, a dated conversation.",
+            "description": "ISO-8601. Only entities whose last shared contact is BEFORE this (exclusive). 'No shared contact in a month' = lastInteractionBefore <now - 30 days>, includeNever true, sortBy lastInteractionAt, sortDir asc. Shared contact = a meeting, outreach sent or a dated conversation that everyone who reads the record may see; do not report its absence as never spoken to.",
             "type": "string"
           },
           "lastInteractionAfter": {
-            "description": "ISO-8601. Only entities we last spoke to on or after this (inclusive).",
+            "description": "ISO-8601. Only entities whose last shared contact is on or after this (inclusive).",
             "type": "string"
           },
           "includeNever": {
-            "description": "With a lastInteraction window: also return the people never contacted (no interaction recorded). Default false.",
+            "description": "With a lastInteraction window: also return the people with no shared contact recorded. Default false.",
             "type": "boolean"
           },
           "filters": {

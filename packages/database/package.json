@@ -32,6 +32,11 @@
       "import": "./dist/utils/channel-visibility.js",
       "default": "./dist/utils/channel-visibility.js"
     },
+    "./interaction-audience": {
+      "types": "./dist/utils/interaction-audience-hook.d.ts",
+      "import": "./dist/utils/interaction-audience-hook.js",
+      "default": "./dist/utils/interaction-audience-hook.js"
+    },
     "./grant-read-hook": {
       "types": "./dist/utils/grant-read-hook.d.ts",
       "import": "./dist/utils/grant-read-hook.js",

@@ -17,6 +17,15 @@ import { rebuildLastInteraction } from "../services/interactions/interaction-evi
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const apply = process.argv.includes("--apply");
+  // A script has no access floors, so it dates nothing from a private record
+  // or conversation: it lowers values a lone person's own calendar set.
+  if (apply && !process.argv.includes("--leave-private-sources-out")) {
+    console.error(
+      "Not applied: this script leaves out every private meeting, note and conversation. " +
+        "Read the dry run, then pass --apply --leave-private-sources-out."
+    );
+    process.exit(1);
+  }
   rebuildLastInteraction(db, { apply })
     .then(async (r) => {
       console.log(

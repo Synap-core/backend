@@ -76,6 +76,7 @@ export * from "./utils/server-faults.js";
 export * from "./utils/perf-report.js";
 export * from "./utils/listable-entity.js";
 export * from "./utils/grant-read-hook.js";
+export * from "./utils/interaction-audience-hook.js";
 export * from "./utils/exposure-policy-settings.js";
 export * from "./utils/backup-status.js";
 export * from "./utils/entity-create-guardrails.js";
