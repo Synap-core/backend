@@ -11,9 +11,8 @@
  *         `canGoHome`), then the trail back when the page opened from
  *         another object (its parents, each a door: a surface opened on its
  *         object), then the title and its kind noun.
- *         Right: Share (founder, 11 Dec 2026: ONE button, which opens
- *         who the link reaches and copies it, and for a document holds
- *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
+ *         Right: Share (founder, 11 Dec 2026: ONE button, and one list it
+ *         opens: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
  *         app"), and ⋯. A text document has the Page button in Share's
  *         place, and a web page its own filled Share (`shareDoor`),
  *         at every width: it is the page's next move. The title is never a door: the mark is.
