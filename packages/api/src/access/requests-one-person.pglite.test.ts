@@ -6,8 +6,9 @@
  * Real, on PGlite: the status door and its lines, the event floor, the
  * reaction log, the hold check, a room's frame check, a pod count, a source's
  * status, a conversation's proposed messages, a session's room, what an agent
- * is shown of a request, the revision door, the settling of a request's
- * person with the bell rows it moves. Captured: the queue.
+ * is shown of a request, the revision, refusal and reopening doors, the
+ * settling of a request's person with the bell rows it moves. Captured: the
+ * queue. Not delivered: the facts a decision owes, and the live refresh.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -37,6 +38,11 @@ vi.mock("@synap/events", async (importOriginal) => ({
       return "job";
     },
   }),
+  dispatchOwed: async () => 0,
+}));
+vi.mock("../utils/domain-event-bridge.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitHubRealtimeEvent: vi.fn(),
 }));
 
 import * as database from "@synap/database";
@@ -58,7 +64,10 @@ import { requestsNotShown } from "../services/event-sync/sync-phase.js";
 import { MEASURE_CHECK_VERB } from "../services/capabilities/measure-check.js";
 import { readOpenWithoutWait } from "../services/health/metrics/work/open-without-wait.js";
 import { countGoalReactionEffect } from "../services/reactions/count-goal-effect.js";
+import { proposalsRouter } from "../routers/proposals.js";
 import { listProposedMessages } from "../services/channels/person-channels.js";
+import { findDraftOnChannel } from "../services/channels/person-send.js";
+import { nameOfAwaited } from "../services/focus-sessions/close-ask.js";
 import { readSessionRoom } from "../services/focus-sessions/session-room-read.js";
 import { reviseProposal } from "../services/proposals/proposals-service.js";
 import { writePodSettingsKey } from "../services/media-copy/backfill-media-copy.js";
@@ -80,6 +89,34 @@ const q = (sql: string, params?: unknown[]) => client.query(sql, params);
 const [ANA, BEN] = [randomUUID(), randomUUID()];
 const [SPACE, SESSION, ROOM] = [randomUUID(), randomUUID(), randomUUID()];
 const WORDS = "do not write to Zed";
+
+/** A person at the app's own proposal doors. */
+const as = (userId: string) =>
+  proposalsRouter.createCaller({
+    db,
+    authenticated: true,
+    userId,
+    workspaceId: null,
+  } as never);
+const statusOf = async (id: string) =>
+  (
+    await db
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, id))
+  )[0]!.status;
+/** The payload of a request to create a note, `person`'s own (or nobody's). */
+const newNote = (title: string, person: string | null) =>
+  JSON.stringify({
+    changeType: "create",
+    data: { title, profileSlug: "note" },
+    actsWithAccountOf: person,
+  });
+/** The two ways a row names its person: whom it is for, or who filed it. */
+const NAMED_BY = [
+  ["whom it is for", "created_by"],
+  ["who filed it", "subject_user_id"],
+] as const;
 
 /** Ana's, filed in a session Ben owns. */
 async function request(personal: boolean): Promise<string> {
@@ -302,6 +339,58 @@ describe("a request that is decided", () => {
   });
 });
 
+describe("a request on Ana's own account", () => {
+  /** In no session, its row naming her in one column only. */
+  const hers = async (empty: (typeof NAMED_BY)[number][1]) => {
+    const id = await request(true);
+    await q(
+      `update proposals set session_id = null, ${empty} = null where id = $1`,
+      [id]
+    );
+    return id;
+  };
+
+  it.each(NAMED_BY)(
+    "named by %s: she alone refuses it, and she alone reopens it",
+    async (_how, empty) => {
+      const id = await hers(empty);
+      // Ben is an owner of the space it is filed in.
+      await expect(as(BEN).reject({ proposalId: id })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      expect(await statusOf(id)).toBe("pending");
+      await expect(as(ANA).reject({ proposalId: id })).resolves.toMatchObject({
+        success: true,
+      });
+      expect(await statusOf(id)).toBe("rejected");
+
+      await expect(as(BEN).reopen({ proposalId: id })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      expect(await statusOf(id)).toBe("rejected");
+      await expect(as(ANA).reopen({ proposalId: id })).resolves.toEqual({
+        success: true,
+      });
+      expect(await statusOf(id)).toBe("pending");
+    }
+  );
+
+  it("what a question waits on is named to her alone", async () => {
+    const titled = async (person: string | null) => {
+      const id = await request(false);
+      await q(
+        `update proposals set session_id = null, proposal_type = 'create', data = $2::jsonb where id = $1`,
+        [id, newNote(WORDS, person)]
+      );
+      return `proposal:${id}`;
+    };
+    const own = await titled(ANA);
+    expect(await nameOfAwaited(own, ANA)).toContain(WORDS);
+    expect(await nameOfAwaited(own, BEN)).toBeNull();
+    expect(await nameOfAwaited(await titled(null), BEN)).toContain(WORDS);
+  });
+});
+
 describe("naming a request that is somebody else's own", () => {
   it("a hold on it is refused as one on no request; whoever asked may wait", async () => {
     const hold = (id: string, owner: string) =>
@@ -486,6 +575,49 @@ describe("a request nobody is left to decide", () => {
     expect(plan.agent).toContain(SECRET);
   });
 
+  it("a pod admin refuses it, never reopens it, and nobody else finds it", async () => {
+    const { session } = await sessionWithRoom();
+    const id = await file("messaging.external.send", LONE_AGENT, session);
+    await expect(as(BEN).reject({ proposalId: id })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(as(ADMIN).reject({ proposalId: id })).resolves.toMatchObject({
+      success: true,
+    });
+    expect(await statusOf(id)).toBe("rejected");
+    await expect(as(ADMIN).reopen({ proposalId: id })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(await statusOf(id)).toBe("rejected");
+  });
+
+  it("its draft and its name are not a pod admin's to read", async () => {
+    const { session } = await sessionWithRoom();
+    const draft = async (person: string) => {
+      const id = await file("messaging.external.send", person, session);
+      await q(`update proposals set target_id = $2 where id = $1`, [id, CHAT]);
+      return findDraftOnChannel({
+        userId: ADMIN,
+        draftId: id,
+        channelId: CHAT,
+      });
+    };
+    expect(await draft(LONE_AGENT)).toBeNull();
+    expect(JSON.stringify(await draft(ADMIN))).toContain(SECRET);
+
+    // A new thing, named by its title.
+    const name = async (person: string | null) => {
+      const id = await file("capture.graph", person, session);
+      await q(
+        `update proposals set proposal_type = 'create', data = $2::jsonb where id = $1`,
+        [id, newNote(SECRET, person)]
+      );
+      return nameOfAwaited(`proposal:${id}`, ADMIN);
+    };
+    expect(await name(LONE_AGENT)).toBeNull();
+    expect(await name(null)).toContain(SECRET);
+  });
+
   it("a line that tells of it is not the pod admin's to read", async () => {
     const { session } = await sessionWithRoom();
     const line = async (person: string | null) => {
@@ -521,8 +653,11 @@ describe("a request whose reading is not written yet", () => {
       [RECORD, ANA]
     );
   });
-  /** Ana's agentless ask about her private record, with no person stamped. */
-  const unread = async (space: string | null) => {
+  /** An ask about Ana's private record, with no person stamped. */
+  const unread = async (
+    space: string | null,
+    { person = ANA, session = SESSION as string | null } = {}
+  ) => {
     const id = randomUUID();
     await q(
       `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id)
@@ -535,25 +670,29 @@ describe("a request whose reading is not written yet", () => {
           changeType: "update",
           data: { id: RECORD, title: "Renamed" },
         }),
-        ANA,
-        SESSION,
+        person,
+        session,
       ]
     );
     return id;
   };
 
-  it("is revised by its own person, and is not there for anybody else", async () => {
-    const id = await unread(null);
-    const revise = (actorId: string) =>
-      reviseProposal({ proposalId: id, summary: "In short", actorId });
-    await expect(revise(BEN)).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(revise(ANA)).resolves.toBeNull();
-    const [row] = await db
-      .select({ data: proposals.data })
-      .from(proposals)
-      .where(eq(proposals.id, id));
-    expect(row!.data).toMatchObject({ summary: "In short" });
-  });
+  it.each(NAMED_BY)(
+    "named by %s, is revised by its own person, and is not there for anybody else",
+    async (_how, empty) => {
+      const id = await unread(null, { session: null });
+      await q(`update proposals set ${empty} = null where id = $1`, [id]);
+      const revise = (actorId: string) =>
+        reviseProposal({ proposalId: id, summary: "In short", actorId });
+      await expect(revise(BEN)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(revise(ANA)).resolves.toBeNull();
+      const [row] = await db
+        .select({ data: proposals.data })
+        .from(proposals)
+        .where(eq(proposals.id, id));
+      expect(row!.data).toMatchObject({ summary: "In short" });
+    }
+  );
 
   it("once written, its bell rows leave everybody else, and the cards of all of them are drawn again", async () => {
     await writePodSettingsKey("needsYouProjection", true);
@@ -577,6 +716,29 @@ describe("a request whose reading is not written yet", () => {
       queued.filter((s) => s.queue.includes("needs-you")).map((s) => s.job)
     );
     for (const who of [ANA, BEN, SESSION]) expect(cards).toContain(who);
+  });
+
+  it("filed for somebody else, tells its person once, and leaves the other's bell", async () => {
+    const id = await unread(SPACE, { person: BEN });
+    await q(
+      `insert into notifications (id, user_id, workspace_id, type, title, body, source_type, source_id, status) values ($1,$2,$3,'proposal.created','To decide','','proposal',$4,'unread')`,
+      [randomUUID(), BEN, SPACE, id]
+    );
+    const bell = async () =>
+      (
+        (await q(
+          `select user_id, status from notifications where source_id = $1 and type = 'proposal.created' order by user_id = $2`,
+          [id, ANA]
+        )) as { rows: Array<{ user_id: string; status: string }> }
+      ).rows;
+    await settlePersonalRequests();
+    const told = [
+      { user_id: BEN, status: "actioned" },
+      { user_id: ANA, status: "unread" },
+    ];
+    expect(await bell()).toEqual(told);
+    await settlePersonalRequests();
+    expect(await bell()).toEqual(told);
   });
 });
 

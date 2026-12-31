@@ -725,6 +725,38 @@ describe("a request is filed in the space its target is kept in", () => {
     expect((await edit("skill", SKILL_FOREIGN, "update")).status).toBe(404);
   });
 
+  it("a person's own kind and personality are theirs too, and a colleague's is not there", async () => {
+    const own: Array<[string, string, string]> = [];
+    for (const person of [OWNER, TEAMMATE]) {
+      const [kind, personality] = [randomUUID(), randomUUID()];
+      await q(
+        `insert into profiles (id, slug, display_name, profile_kind, scope, user_id, is_active, ui_hints) values ($1,$2,'Mine','kind','user',$3,true,'{}'::jsonb)`,
+        [kind, `mine_${kind.slice(0, 8)}`, person]
+      );
+      await q(
+        `insert into personalities (id, slug, name, scope, owner_user_id) values ($1,$2,'Mine','person',$3)`,
+        [personality, `mine-${personality.slice(0, 8)}`, person]
+      );
+      own.push(["profile", kind, person], ["personality", personality, person]);
+    }
+    const before = await proposalCount();
+    for (const [targetType, targetId, person] of own) {
+      const res = await post("full", {
+        targetType,
+        targetId,
+        proposalType: "update",
+        workspaceId: CRM,
+        data: { name: "x" },
+      });
+      const mine = person === OWNER;
+      expect(res.status, `${targetType}: ${JSON.stringify(res.body)}`).toBe(
+        mine ? 200 : 404
+      );
+      if (mine) expect(res.body.workspaceId, targetType).toBeNull();
+    }
+    expect(await proposalCount()).toBe(before + 2);
+  });
+
   it("only a create may name what is not there, whatever the change carries", async () => {
     const before = await proposalCount();
     for (const [proposalType, data] of [
@@ -791,8 +823,12 @@ describe("a request is filed in the space its target is kept in", () => {
       }));
     boundTo(CRM);
     const before = await proposalCount();
-    for (const target of [IN_BRAND, POD_WIDE])
-      expect((await post("full", update(target))).status).toBe(403);
+    for (const target of [IN_BRAND, POD_WIDE]) {
+      const res = await post("full", update(target));
+      expect(res.status).toBe(403);
+      // This check's own answer, no other door's.
+      expect(res.body.code).toBe("PROPOSAL_TARGET_OUTSIDE_KEY");
+    }
     expect(await proposalCount()).toBe(before);
     const own = await post("full", update(IN_CRM));
     expect(own.status, JSON.stringify(own.body)).toBe(200);
