@@ -35,8 +35,14 @@ import {
   cellContentFingerprint,
   gatedRendererTypeOf,
   proposedCellContent,
+  payloadSites,
   stampedCellFingerprint,
+  type CellContent,
 } from "../../../services/cells/cell-content-fingerprint.js";
+import {
+  assertPodAdminPerson,
+  setCellSites,
+} from "../../../services/cells/cell-sites-request.js";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -193,9 +199,19 @@ export async function applyCellDefineProposal(
     };
   }
 
+  // THE WEBSITES IT ASKS FOR: approving allows them, so this yes is held to the
+  // rule of every other one. The stamp checked above is the fingerprint of this
+  // source with this whole list.
+  let externalHosts: string[] | undefined;
+  if (payloadSites(innerData).length > 0 && content) {
+    assertPodAdminPerson(args.ctx);
+    externalHosts = await allowedSitesOf(content, stamp ?? undefined);
+  }
+
   const cell = await defineCell({
     name,
     rendererSource,
+    externalHosts,
     typeKey: proposedTypeKey,
     // SCOPE = THE REVIEWED SCOPE, never the payload. This used to read
     // `innerData.workspaceId ?? proposal.workspaceId ?? null`, so the
@@ -289,6 +305,49 @@ export async function applyCellDefineProposal(
     primaryKind: "cell" as const,
     primaryRole: cell.changeType,
   };
+}
+
+/** The sites of an approved definition, through the one rule, or refused. */
+async function allowedSitesOf(
+  content: CellContent,
+  approvedContentSha256: string | undefined
+): Promise<string[] | undefined> {
+  const { resolveCellSites } =
+    await import("../../../services/cells/cell-sites.js");
+  const sites = [...(content.externalHosts ?? [])];
+  return asCellSitesRefusal(async () =>
+    resolveCellSites({
+      sites,
+      approvedContentSha256,
+      stored: [],
+      source: content.rendererSource,
+      rendererType: content.rendererType,
+      deps: undefined,
+      isPerson: true,
+    })
+  );
+}
+
+/** Run a site decision; its refusal keeps the proposal open, in plain words. */
+async function asCellSitesRefusal<T>(run: () => Promise<T>): Promise<T> {
+  const { CellSitesError } =
+    await import("../../../services/cells/cell-sites.js");
+  try {
+    return await run();
+  } catch (err) {
+    if (!(err instanceof CellSitesError)) throw err;
+    throw attachFailureMeta(
+      new TRPCError({
+        code: "CONFLICT",
+        message:
+          err.reasonCode === "CELL_SITES_NEED_A_YES"
+            ? "This cell, or the websites it needs, changed since this was asked. Nothing was allowed: ask the agent to file it again."
+            : err.message,
+        cause: { reasonCode: err.reasonCode },
+      }),
+      { errorClass: "conflict" }
+    );
+  }
 }
 
 /** Mark an applied `cell/define` proposal approved and say so. */
@@ -618,6 +677,53 @@ export function registerCellExecutors(): void {
         userId
       );
       return { success: true };
+    },
+  });
+
+  // ── cell / allow_sites ─────────────────────────────────────────────────────
+  // An agent's cell needs websites (`requestCellSites`). The yes is a person's,
+  // in pod admin, for exactly the code and the list the request names: the
+  // stored cell is read again and written by `setCellSites`, the same rule as
+  // a person's own save.
+  registerProposalExecutor({
+    key: "cell/allow_sites",
+    async execute({ proposal, payload, userId, input, deps, ctx }) {
+      if (await alreadyApproved(input.proposalId)) {
+        return { success: true, alreadyApproved: true };
+      }
+      assertPodAdminPerson(ctx);
+      const inner = innerDataOf(proposal.data);
+      const sites = payloadSites(inner);
+      if (typeof inner.id !== "string" || sites.length === 0) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This request names no cell or no website.",
+        });
+      }
+      const cellId = inner.id;
+      const cell = await asCellSitesRefusal(() =>
+        setCellSites({
+          at: { id: cellId },
+          sites,
+          approvedContentSha256: stampedCellFingerprint(inner) ?? undefined,
+          userId,
+          proposalId: input.proposalId,
+        })
+      );
+      await markApproved(input.proposalId, payload, userId, { sites });
+      reportApproved(deps, proposal, input.proposalId);
+      deps.emitProposalReviewed(
+        input.proposalId,
+        proposal.workspaceId,
+        "approved",
+        userId
+      );
+      return {
+        success: true,
+        primaryId: cell.id,
+        primaryKind: "cell" as const,
+        primaryRole: "updated" as const,
+      };
     },
   });
 

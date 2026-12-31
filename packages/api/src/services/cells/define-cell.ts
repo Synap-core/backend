@@ -49,7 +49,9 @@ import {
 import { slugify } from "../sharing/site-config.js";
 import { execFieldsChanged } from "../capabilities/skill-exec-fields.js";
 import { isBrowserPersonSession } from "../../utils/device-session.js";
+import { cellSitesNote } from "./cell-sites-note.js";
 import {
+  payloadSites,
   cellContentFingerprint,
   withCellContentFingerprint,
   type StoredCellContent,
@@ -188,6 +190,9 @@ export async function resolveCellTypeKey(
  * caller was silent on the mechanism or on `externalHosts`, the stored row is
  * read: a row kept as `builtin` / `mcp-app` is not drawn in a Synap frame (no
  * check), and a stored egress grant still counts for a source-only re-push.
+ * A site the author DECLARED (`declaredSites`) does not refuse the source
+ * either: the cell is stored without it and the frame blocks it until a person
+ * allows it.
  *
  * Existing rows are never re-checked: a stored cell that would be refused keeps
  * drawing as it does today, until its next write.
@@ -201,9 +206,11 @@ export async function assertCellSourceMounts(
     rendererType?: DefineCellInput["rendererType"];
     deps?: Record<string, string>;
     externalHosts?: string[] | null;
+    declaredSites?: readonly string[];
   },
   reader?: CellRowReader
 ): Promise<CellSourceAdvice> {
+  const declared = input.declaredSites ?? [];
   const explicit = input.rendererType;
   if (explicit === "builtin" || explicit === "mcp-app") return [];
   const mechanism =
@@ -212,7 +219,7 @@ export async function assertCellSourceMounts(
     source: input.rendererSource,
     mechanism,
     deps: input.deps ?? null,
-    externalHosts: input.externalHosts ?? null,
+    externalHosts: [...(input.externalHosts ?? []), ...declared],
   });
   if (first.refusals.length === 0) return first.advice;
   if (explicit !== undefined && input.externalHosts !== undefined) {
@@ -232,7 +239,7 @@ export async function assertCellSourceMounts(
           source: input.rendererSource,
           mechanism,
           deps: input.deps ?? null,
-          externalHosts: stored.externalHosts,
+          externalHosts: [...stored.externalHosts, ...declared],
         })
       : first;
   if (again.refusals.length > 0)
@@ -306,6 +313,9 @@ export async function storedCellContentForPayload(
 /** The payload key under which a `cell/define` review shows the sites the cell keeps reaching. */
 export const KEPT_CELL_SITES_KEY = "keptExternalHosts" as const;
 
+/** The payload key of the sentence that says what those sites can receive. */
+export const CELL_SITES_NOTE_KEY = "sitesNote" as const;
+
 /**
  * A `cell/define` payload stamped with the fingerprint of what its approval
  * writes to the row at `workspaceId` (decision Q9): the gate stamps it when the
@@ -325,10 +335,29 @@ export async function stampCellDefinePayload<T extends Record<string, unknown>>(
   );
   // The new source would run with the sites a person allowed for the old one:
   // whoever approves it reads that list. Always the row's, never the caller's.
-  const { [KEPT_CELL_SITES_KEY]: _claimed, ...rest } = payload;
+  // Nor is the sentence on what a site can receive: it is read off the reads
+  // the review runs with (none declared: none).
+  const {
+    [KEPT_CELL_SITES_KEY]: _claimed,
+    [CELL_SITES_NOTE_KEY]: _note,
+    ...rest
+  } = payload;
   const kept = stored?.externalHosts ?? [];
+  const reaches = kept.length > 0 || payloadSites(rest).length > 0;
   return withCellContentFingerprint(
-    (kept.length > 0 ? { ...rest, [KEPT_CELL_SITES_KEY]: kept } : rest) as T,
+    {
+      ...rest,
+      ...(kept.length > 0 ? { [KEPT_CELL_SITES_KEY]: kept } : {}),
+      ...(reaches
+        ? {
+            [CELL_SITES_NOTE_KEY]: cellSitesNote(
+              Array.isArray(rest.reads)
+                ? (rest.reads as CellBridgeDeclaredReads)
+                : null
+            ),
+          }
+        : {}),
+    } as unknown as T,
     stored
   );
 }
@@ -424,9 +453,10 @@ export interface DefineCellInput {
    * ONLY two callers pass this, each after a person saw the list: the
    * package-install path, and a person's own save in their browser session
    * (`widgetDefinitions.upsert`, through `resolveCellSites`, `cell-sites.ts`).
-   * The AI cell-define doors (`POST /cells/define`, `synap_create_cell`)
-   * deliberately do not accept it: a frame's egress is a grant a person gives,
-   * not one an agent writes for itself.
+   * (Also the person's yes to a request, `setCellSites` and the
+   * `cell/define` approval.) The AI cell-define doors (`POST /cells/define`,
+   * `synap_create_cell`) never pass it: they take the `sites` the cell NEEDS
+   * ({@link declaredSites}), and a person allows them.
    *
    * Same omit-is-silence rule as `viewTypes` / `contentKind` / `version`:
    * undefined on an upsert of an EXISTING row leaves the stored list untouched,
@@ -444,6 +474,11 @@ export interface DefineCellInput {
    * exactly the shape of CVE-2022-41042.
    */
   externalHosts?: string[] | null;
+  /**
+   * Sites the source may NAME without being refused, granting none of them:
+   * what an agent says the cell needs, or what a person just took back.
+   */
+  declaredSites?: readonly string[];
   /**
    * PACKAGE VERSION this cell was installed at — the source-link half cells
    * were missing (B3). `widget_definitions.version` is a REAL column that has
@@ -782,6 +817,7 @@ async function writeCell(
       rendererType: input.rendererType,
       deps: input.deps,
       externalHosts: sites,
+      declaredSites: input.declaredSites,
     },
     db
   );

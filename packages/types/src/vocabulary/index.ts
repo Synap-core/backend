@@ -559,6 +559,9 @@ const ACTION_VERB_ROWS = {
   // (`agent/wear_role`, 0530). With the preposition below it reads "Add a
   // role for "Claude Code on devbox"": the role itself is the reading's body.
   wear_role: { imperative: "Add a role", past: "Added a role" },
+  // The websites an agent's cell needs (`cell/allow_sites`): reads "Allow
+  // websites for "Random episode""; which ones is the reading's body.
+  allow_sites: { imperative: "Allow websites", past: "Allowed websites" },
   // An agent's held-writes pack (`agent/held_writes`, past its daily write
   // ceiling): a state the writes are in, not a verb a person performs, so both
   // moods read the same. Titled as a LEAD (`ACTION_TITLE_LEADS`): "Writes held
@@ -797,6 +800,7 @@ export const ACTION_OBJECT_PREPOSITIONS: Readonly<Record<string, string>> = {
   refresher_section_update: "in",
   widen_scopes: "for",
   wear_role: "for",
+  allow_sites: "for",
   update_shapes: "in",
   delete_shapes: "in",
 } satisfies Readonly<Record<string, TitlePreposition>>;

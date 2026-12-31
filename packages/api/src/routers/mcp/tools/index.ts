@@ -4738,6 +4738,12 @@ export function toolDefinitions() {
           .describe(
             'Reads its frame declares: [{op, params?}] of window.synap.query; param "*" = any. Others are refused.'
           ),
+        sites: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'Public websites it needs, pictures included (["https://api.vendor.com"]; a React cell only). A person allows them: hand over siteRequest.reviewUrl. Undeclared ones are refused.'
+          ),
         reasoning: z
           .string()
           .optional()

@@ -258,6 +258,10 @@ const CLASSIFIED: Record<string, { class: Class; why: string }> = {
     class: "approver",
     why: "cells.versions.approve and a named draft's approval",
   },
+  "packages/api/src/services/cells/cell-sites-request.ts": {
+    class: "approver",
+    why: "the websites a person allows or takes back (stored code, unchanged)",
+  },
   "packages/api/src/routers/widget-definitions.ts": {
     class: "studio",
     why: "Cell Studio (tRPC widgetDefinitions.upsert)",

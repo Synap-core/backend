@@ -36,6 +36,11 @@ import {
   resolveCellSites,
   type CellSitesRefusalCode,
 } from "../services/cells/cell-sites.js";
+import {
+  assertPodAdminPerson,
+  readCellSites,
+  setCellSites,
+} from "../services/cells/cell-sites-request.js";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
 import { isSignedInPerson } from "../utils/signed-in-person.js";
 import { isBrowserPersonSession } from "../utils/device-session.js";
@@ -647,6 +652,71 @@ export const widgetDefinitionsRouter = router({
         .limit(1);
 
       return row;
+    }),
+
+  /**
+   * The websites one cell reaches and needs (pod admin draws them beside the
+   * cell). `workspaceId` null: a pod-wide cell.
+   */
+  sites: podProcedure
+    .input(
+      z.object({
+        typeKey: z.string().min(1).max(200),
+        workspaceId: z.string().uuid().nullable(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      const [cell] = await scopedDb(
+        accessFor(ctx, { workspacelessFloor: "user" })
+      ).findMany<{ id: string }>(widgetDefinitions, {
+        columns: { id: true },
+        where: and(
+          eq(widgetDefinitions.typeKey, input.typeKey),
+          eq(widgetDefinitions.isActive, true),
+          input.workspaceId
+            ? eq(widgetDefinitions.workspaceId, input.workspaceId)
+            : isNull(widgetDefinitions.workspaceId)
+        ),
+      });
+      return cell ? readCellSites({ id: cell.id, userId }) : null;
+    }),
+
+  /**
+   * Choose the websites a cell reaches: a person, from pod admin only. Taking
+   * one back applies at once; allowing one is refused first with the list and
+   * its fingerprint (`error.data.cellSites`), as `upsert` does.
+   */
+  setSites: podProcedure
+    .input(
+      z.object({
+        typeKey: z.string().min(1).max(200),
+        workspaceId: z.string().uuid().nullable(),
+        sites: z.array(z.string().max(300)).max(100),
+        approvedContentSha256: z.string().max(64).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      assertPodAdminPerson(ctx);
+      try {
+        const cell = await setCellSites({
+          at: { typeKey: input.typeKey, workspaceId: input.workspaceId },
+          sites: input.sites,
+          approvedContentSha256: input.approvedContentSha256,
+          userId,
+        });
+        return await readCellSites({ id: cell.id, userId });
+      } catch (err) {
+        if (err instanceof CellSitesError) {
+          throw new TRPCError({
+            code: CELL_SITES_TRPC_CODE[err.reasonCode],
+            message: err.message,
+            cause: { reasonCode: err.reasonCode, cellSites: err.ask },
+          });
+        }
+        throw err;
+      }
     }),
 
   /**

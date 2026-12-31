@@ -538,10 +538,14 @@ export const buildHandlers = {
     // proposal a person approves and then watches fail on every open.
     const { assertCellSourceMounts, resolveCellTypeKey } =
       await import("../../../services/cells/define-cell.js");
+    const { readAskedSites } =
+      await import("../../../services/cells/cell-sites.js");
+    const sites = readAskedSites(args.sites, args.rendererSource);
     const advice = await assertCellSourceMounts({
       name: args.name,
       rendererSource: args.rendererSource,
       workspaceId: cellWorkspaceId,
+      declaredSites: sites,
     });
     // A placement that cannot land is refused now, before it becomes a
     // proposal a person approves and then sees fail. The view's name rides in
@@ -588,6 +592,8 @@ export const buildHandlers = {
         // What its frame declares it reads / writes: the reviewer sees it,
         // the executor stores it.
         ...declaredFields,
+        // The websites approving it allows, in pod admin.
+        ...(sites.length > 0 ? { sites } : {}),
       },
     });
     if ("denied" in perm && perm.denied) {
@@ -636,7 +642,17 @@ export const buildHandlers = {
       contentKind: args.contentKind,
       placeOn: placeNow ? args.placeOn : undefined,
       ...declaredFields,
+      declaredSites: sites,
       userId,
+    });
+    const { requestCellSites } =
+      await import("../../../services/cells/cell-sites-request.js");
+    const siteRequest = await requestCellSites({
+      cellId: result.id,
+      asked: sites,
+      userId,
+      agentUserId,
+      reasoning: readReasoning(args),
     });
     const placement =
       placeOn && !placeNow
@@ -659,6 +675,7 @@ export const buildHandlers = {
       status: result.changeType,
       ...result,
       ...(placement ? { placement } : {}),
+      ...(siteRequest ? { siteRequest } : {}),
     });
   },
   synap_promote_cell_to_renderer: async (ctx) => {

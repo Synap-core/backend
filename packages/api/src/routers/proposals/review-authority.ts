@@ -176,7 +176,8 @@ export function proposalPurgesRecord(proposal: {
 
 /**
  * Does approving this proposal make a cell version live (the cell rung of
- * the ladder)? A `cell/define` (or legacy `widget/register`) proposal, or a
+ * the ladder), or let it reach websites (`cell/allow_sites`)? A
+ * `cell/define` (or legacy `widget/register`) proposal, or a
  * proposal about a cell whose type is not given (stricter, never wider).
  */
 export function proposalMakesCellLive(proposal: {

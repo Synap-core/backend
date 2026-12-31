@@ -99,7 +99,8 @@ export interface StoredCellContent {
  * a stored `builtin` / `mcp-app` row keeps, else the one derived from the
  * source; no `deps` (the executor passes none, `defineCell` writes `{}`); and
  * the stored egress grant, which a write naming none keeps (an agent never
- * grants its own egress, and never drops an operator's). The SAME resolution
+ * grants its own egress, and never drops an operator's), plus the `sites` it
+ * asks for: approving in pod admin allows those too. The SAME resolution
  * stamps the proposal and checks it at approval, so the stamp is the
  * fingerprint the approval writes to the row (`content_sha256`). Null when the
  * payload carries no source.
@@ -111,6 +112,7 @@ export function proposedCellContent(
   const rendererSource = payload.rendererSource;
   if (typeof rendererSource !== "string" || rendererSource === "") return null;
   const derived = isHtmlPageSource(rendererSource) ? "iframe" : "frame";
+  const asked = payloadSites(payload);
   const kept =
     stored?.rendererType &&
     stored.rendererType !== "frame" &&
@@ -121,8 +123,18 @@ export function proposedCellContent(
     rendererType: gatedRendererTypeOf(payload.rendererType) ?? kept ?? derived,
     rendererSource,
     deps: null,
-    externalHosts: stored?.externalHosts ?? null,
+    externalHosts:
+      asked.length > 0
+        ? [...new Set([...(stored?.externalHosts ?? []), ...asked])]
+        : (stored?.externalHosts ?? null),
   };
+}
+
+/** The websites a `cell/define` payload asks for (`sites`), as stored text. */
+export function payloadSites(payload: Record<string, unknown>): string[] {
+  return Array.isArray(payload.sites)
+    ? payload.sites.filter((s): s is string => typeof s === "string")
+    : [];
 }
 
 /**

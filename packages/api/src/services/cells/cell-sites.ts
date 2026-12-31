@@ -22,6 +22,7 @@ import { frameExternalOrigins } from "@synap-core/types/cell-bridge";
 import {
   cellOutsideOrigins,
   checkCellSource,
+  isHtmlPageSource,
 } from "@synap-core/types/renderables";
 import {
   firstPartyBaseForPodHost,
@@ -132,6 +133,25 @@ function readSites(raw: readonly string[]): string[] {
     throw new CellSitesError(
       "CELL_SITE_NOT_ALLOWED",
       `This cell would reach ${sites.length} websites; ${MAX_CELL_SITES} is the most. Nothing was saved.`
+    );
+  }
+  return sites;
+}
+
+/**
+ * The sites an AGENT says its cell needs (`sites` on the create doors), held to
+ * the same rules as a person's list and granted to nobody: a person allows them
+ * (`cell-sites-request.ts`). `[]` when it names none.
+ */
+export function readAskedSites(
+  raw: readonly string[] | undefined,
+  source: string
+): string[] {
+  const sites = readSites(raw ?? []);
+  if (sites.length > 0 && isHtmlPageSource(source)) {
+    throw new CellSitesError(
+      "CELL_SITE_NOT_ALLOWED",
+      "Only a React cell can reach a website; this one is a page, and a page reaches none. Nothing was saved."
     );
   }
   return sites;

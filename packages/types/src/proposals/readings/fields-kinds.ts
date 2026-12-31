@@ -25,6 +25,7 @@ export const FIELD_READ_TYPES = [
   "capability/create",
   "capability/renderer.set",
   "capability/run",
+  "cell/allow_sites",
   "cell/create",
   "cell/define",
   "cell/install",

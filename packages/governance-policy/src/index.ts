@@ -859,6 +859,11 @@ export const HUMAN_GATE_EVENT_KEYS: readonly string[] = [
   "personality.create" satisfies GateEventKey,
   "personality.update" satisfies GateEventKey,
   "personality.archive" satisfies GateEventKey,
+  // WEBSITES A CELL REACHES (founder, 30 and 31 Dec 2026, decision 5085b77b):
+  // an agent says which it needs, a person allows them. A site allowed can
+  // receive what the cell reads, so no grant, rule, posture or optimistic pod
+  // answers for the person.
+  "cell.allow_sites" satisfies GateEventKey,
 ];
 
 /** `${targetType}.${proposalType}` for a direct proposal door. */
@@ -960,6 +965,7 @@ export const AGENT_STRUCTURE_DOOR_CLASS = {
   // `widget_definitions` row): what the pod can draw, for every view that uses it.
   "cell/install": "floored",
   "cell/retire": "floored",
+  "cell/allow_sites": "other-floor", // 2.05 human gate (what a frame reaches)
   "playbook/create": "floored",
   "playbook/promote": "floored",
   // Editing a playbook can switch on its schedule activator, which compiles an
@@ -1439,6 +1445,8 @@ const GRANT_ACTION_FOLDS: Readonly<Record<string, string>> = {
   // ASK to install or retire one. The doors govern it (both floored, 2.09).
   "cell/install": "define",
   "cell/retire": "define",
+  // A key that may define a cell may ASK for the websites it needs.
+  "cell/allow_sites": "define",
   // Putting a surface on an object, or taking it off, edits what that object
   // shows (`surface` folds onto `view`, above).
   "surface/attach": "update",
@@ -2836,6 +2844,7 @@ export const REVERSIBILITY_DOOR_CLASS = {
   "capability/delete_credential": "disruptive", // destroy: a credential stops working
   "capability/renderer.set": "disruptive", // struct: how a capability renders everywhere
   "capability/update_credential": "disruptive", // scope: which key a capability acts with
+  "cell/allow_sites": "disruptive", // egress: a frame reaches a website
   "cell/create": "disruptive", // struct (2.09)
   "cell/define": "disruptive", // struct (2.09)
   "cell/install": "disruptive", // struct (2.09)
@@ -3081,6 +3090,7 @@ export const GATE_DOOR_REACH = {
   "capability/delete_credential": "destroy-hard",
   "capability/renderer.set": "struct",
   "capability/update_credential": "scope",
+  "cell/allow_sites": "egress",
   "cell/create": "struct",
   "cell/define": "struct",
   "cell/install": "struct",
@@ -3569,6 +3579,10 @@ export const GATE_WRITE_DOORS = {
   // applies it as them
   // (`routers/proposals/executors/capability-credential.ts`).
   "capability/update_credential": "gate",
+  // An agent's ask that a person let a cell reach the websites it declared
+  // (`services/cells/cell-sites-request.ts`); always asks (rung 2.05).
+  // Approved by `routers/proposals/executors/cell.ts`.
+  "cell/allow_sites": "gate",
   "cell/create": "gate",
   "cell/define": "gate",
   // `POST /cells/install` and `DELETE /cells/:typeKey` (Hub REST). Approved by

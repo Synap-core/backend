@@ -26,8 +26,8 @@ import { isSpaceManageRole } from "@synap-core/types/workspaces";
 export const CELL_LIVE_REQUIRES_ADMIN = "CELL_LIVE_REQUIRES_ADMIN" as const;
 
 /**
- * Does this governed write (or proposal) make a cell version live? The
- * `cell/define` door, and the legacy `widget/register` payload its executor
+ * Does this governed write (or proposal) make a cell version live, or let a
+ * live one reach websites? The `cell/define` and `cell/allow_sites` doors, and the legacy `widget/register` payload its executor
  * still applies through the same path.
  */
 export function makesCellLive(
@@ -35,7 +35,8 @@ export function makesCellLive(
   action: string | null | undefined
 ): boolean {
   return (
-    (subjectType === "cell" && action === "define") ||
+    (subjectType === "cell" &&
+      (action === "define" || action === "allow_sites")) ||
     (subjectType === "widget" && action === "register")
   );
 }
