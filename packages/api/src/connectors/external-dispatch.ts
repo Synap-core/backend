@@ -1402,17 +1402,23 @@ export async function sendExternalMessage(
   }
   // The account is the caller's own, whichever door named it: a send by
   // thread alone has no channel to scope it, so it is checked here.
-  if (
-    accountId &&
-    connector.requiresAccount() &&
-    !(await callerOwnsMessagingAccount(userId, accountId))
-  ) {
-    return {
-      success: false,
-      error: NOT_YOUR_ACCOUNT_MESSAGE,
-      errorClass: "permission",
-      providerRef: provider,
-    };
+  if (connector.requiresAccount()) {
+    if (!accountId) {
+      return {
+        success: false,
+        error: "Name the account to send from; nothing was sent.",
+        errorClass: "validation",
+        providerRef: provider,
+      };
+    }
+    if (!(await callerOwnsMessagingAccount(userId, accountId))) {
+      return {
+        success: false,
+        error: NOT_YOUR_ACCOUNT_MESSAGE,
+        errorClass: "permission",
+        providerRef: provider,
+      };
+    }
   }
   // A LinkedIn account counts this message against its day (and pauses on
   // LinkedIn's "slow down"); a hold, or a count that could not be taken, is
@@ -2875,22 +2881,18 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
   // Account ownership: a call that acts on a messaging-provider account is
   // checked against the caller's own accounts before anything is resolved or
   // sent. It is decided on the URL the request really goes to (composed from
-  // the tool's host and the path), not on how the tool was configured. A
-  // URL that cannot be composed is refused further down as before.
+  // the tool's host and the path), not on how the tool was configured. A URL
+  // that cannot be composed is refused here; a session sign-in tool composes
+  // its own URL once signed in, and is checked there.
   const guardTarget = composeVaultUrl(
     typeof toolConfig.baseUrl === "string" ? toolConfig.baseUrl : undefined,
     path
   );
+  if (!guardTarget.ok && !isSessionAuth(toolConfig.auth)) {
+    return guardTarget.result;
+  }
   const accountScope = guardTarget.ok
-    ? await checkMessagingAccountScope(
-        userId,
-        deriveMessagingAccountScope({
-          method,
-          url: guardTarget.url,
-          query: guardTarget.url.searchParams,
-          body,
-        })
-      )
+    ? await guardMessagingAccount(userId, method, guardTarget.url, input)
     : undefined;
   if (accountScope?.kind === "refuse") return notYourAccountResult();
 
@@ -3013,6 +3015,37 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
   }
   return sent.result;
 };
+
+/**
+ * The body a call will carry, as the account check reads it: the fields of a
+ * file body (JSON or multipart) when there is one, else the plain body.
+ */
+function accountGuardBody(input: {
+  body?: unknown;
+  fileBody?: ProviderFileBody;
+}): unknown {
+  const file = input.fileBody;
+  if (!file) return input.body;
+  return file.encoding === "json-base64" ? file.json : (file.fields ?? {});
+}
+
+/** Derive the account scope of one outgoing call and check the caller owns it. */
+function guardMessagingAccount(
+  userId: string,
+  method: string,
+  url: URL,
+  input: { body?: unknown; fileBody?: ProviderFileBody }
+) {
+  return checkMessagingAccountScope(
+    userId,
+    deriveMessagingAccountScope({
+      method,
+      url,
+      query: url.searchParams,
+      body: accountGuardBody(input),
+    })
+  );
+}
 
 function notYourAccountResult(): TriggerProviderActionResult {
   return {
@@ -3280,6 +3313,17 @@ async function sessionAuthCall(args: {
       (typeof toolConfig.baseUrl === "string" ? toolConfig.baseUrl : undefined);
     const target = composeVaultUrl(baseUrl, input.path);
     if (!target.ok) return { done: true, result: target.result };
+    // The URL a signed-in call goes to is only known now: the same account
+    // check, on it. A list answer is not filtered on this path, so it is refused.
+    const accountScope = await guardMessagingAccount(
+      input.userId,
+      input.method,
+      target.url,
+      input
+    );
+    if (accountScope.kind === "refuse" || accountScope.kind === "list") {
+      return { done: true, result: notYourAccountResult() };
+    }
 
     // Custom headers FIRST so the token header and Content-Type always win.
     const headers: Record<string, string> = { ...(input.headers ?? {}) };

@@ -96,7 +96,8 @@ function call(
   method: string,
   path: string,
   body?: unknown,
-  tool: unknown = TOOL
+  tool: unknown = TOOL,
+  extra: Record<string, unknown> = {}
 ) {
   return vaultHandler({
     tool: tool as never,
@@ -106,6 +107,7 @@ function call(
       method,
       path,
       body,
+      ...extra,
     } as never,
   });
 }
@@ -344,5 +346,67 @@ describe("an account named in the query or the body", () => {
       `/${ACCOUNT_B}/chats?account_id=${ACCOUNT_B}`
     );
     expect(res.success).toBe(true);
+  });
+});
+
+describe("an account named inside a file body or an unreadable call", () => {
+  const send = `/${ACCOUNT_B}/chats/t1/messages/send`;
+  const file = {
+    storageKey: "k",
+    filename: "f.txt",
+    contentType: "text/plain",
+    size: 1,
+  };
+
+  it("refuses another account named in a JSON file body, and sends nothing", async () => {
+    const res = await call(USER_B, "POST", send, undefined, TOOL, {
+      fileBody: {
+        encoding: "json-base64",
+        json: { text: "hi", account_id: ACCOUNT_A, attachment: "" },
+        files: [{ path: ["attachment"], file }],
+      },
+    });
+    expect(res.success).toBe(false);
+    expect(res.error).toBe(NOT_YOUR_ACCOUNT_MESSAGE);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses another account named in the fields of a multipart body, and sends nothing", async () => {
+    const res = await call(USER_B, "POST", send, undefined, TOOL, {
+      fileBody: {
+        encoding: "multipart",
+        fields: { accounts: [ACCOUNT_A] },
+        files: [{ field: "attachments", file }],
+      },
+    });
+    expect(res.success).toBe(false);
+    expect(res.error).toBe(NOT_YOUR_ACCOUNT_MESSAGE);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses an account value that is not a plain id", async () => {
+    const res = await call(USER_B, "POST", send, {
+      accountId: { id: ACCOUNT_B },
+    });
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses a body it cannot read on the provider's host", async () => {
+    const res = await call(USER_B, "POST", send, "{ not json");
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses a URL that cannot be composed, whatever the account", async () => {
+    const noBase = {
+      id: "tool-nobase-2",
+      name: "unipile_nobase_2",
+      config: { auth: { in: "header", name: "X-API-KEY", prefix: "" } },
+    };
+    const res = await call(USER_B, "POST", send, {}, noBase);
+    expect(res.success).toBe(false);
+    expect(res.status).toBe(400);
+    expect(h.outward).toEqual([]);
   });
 });
