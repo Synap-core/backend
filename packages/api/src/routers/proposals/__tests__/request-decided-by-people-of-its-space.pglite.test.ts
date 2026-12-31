@@ -22,9 +22,9 @@ const h = vi.hoisted(() => {
         params?: unknown[]
       ) => Promise<{ rows: Array<Record<string, unknown>> }>;
     },
-    db: null as unknown,
+    opening: undefined as Promise<unknown> | undefined,
     async init(): Promise<unknown> {
-      if (!state.db) {
+      state.opening ??= (async () => {
         const { PGlite } = await import("@electric-sql/pglite");
         const { drizzle } = await import("drizzle-orm/pglite");
         const schema = await import("@synap/database/schema");
@@ -36,9 +36,9 @@ const h = vi.hoisted(() => {
         Object.assign(db, {
           transaction: (run: (tx: typeof db) => Promise<unknown>) => run(db),
         });
-        state.db = db;
-      }
-      return state.db;
+        return db;
+      })();
+      return state.opening;
     },
     async clientPgModule() {
       const db = await state.init();
@@ -583,6 +583,39 @@ describe("who decides without a member's row", () => {
       answers.push(allowed);
     }
     expect(answers).toEqual([false, true, true, true, false]);
+  });
+
+  it("whoever owns the record it is about, which that space does not hold", async () => {
+    const [record, id] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,null,'note','Mine','{}'::jsonb)`,
+      [record, MAKER]
+    );
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, revision_history, created_by, subject_user_id)
+       values ($1,$2,'entity',$3,'update',$4::jsonb,'pending','[]'::jsonb,$5,$5)`,
+      [
+        id,
+        NO_SEAT,
+        record,
+        JSON.stringify({
+          targetType: "entity",
+          targetId: record,
+          changeType: "update",
+          sourceId: MANAGER,
+          data: { id: record, title: "Renamed" },
+        }),
+        MANAGER,
+      ]
+    );
+    expect(
+      await computeCanReviewApproval({
+        proposal: (await rowOf(id)) as never,
+        userId: MAKER,
+        roster: true,
+        purpose: "approve",
+      })
+    ).toEqual({ allowed: true, reason: "record-owner" });
   });
 
   it("the person of a message from their own account, or of their Library", async () => {

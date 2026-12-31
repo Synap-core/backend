@@ -4,7 +4,10 @@
  * the door they replay). The ones below write the row themselves, so the one
  * approval door asks for them, before anything is applied, whichever way the
  * approval came: a person's click, a batch, an app, the background job, or a
- * retry of an approval already given.
+ * retry of an approval already given. An executor that changes a thing already
+ * there asks with the space it finds it in ({@link assertMayWriteInSpace}).
+ * Every executor is one or the other, or says why it asks nobody: tripwire
+ * `every-executor-asks-for-its-space`.
  */
 import { TRPCError } from "@trpc/server";
 import { holdsSeatFor } from "../../services/proposals/space-seat.js";
@@ -26,9 +29,12 @@ export const SEAT_ASKED_HERE: Readonly<Record<string, "row" | "payload">> = {
   "workspace/configure_public_projection": "row",
   "tool/create": "payload",
   "artifact/create": "payload",
+  // Written by the worker, which reads the payload's space first.
+  "cell/create": "payload",
   "cell/update": "payload",
   "capability/create": "payload",
   "knowledgeKey/create": "payload",
+  "capability/run": "payload",
 };
 
 type ApprovedRequest = Parameters<
