@@ -385,6 +385,55 @@ describe("an event about a record kept for its person", () => {
     expect(rows[0]?.status).toBe("active");
   });
 
+  describe("a message: the conversation decides, not the record it is filed on", () => {
+    const MESSAGE = "external_message.received.completed";
+    const conversation = async (type: "group" | "thread") => {
+      const id = randomUUID();
+      await q(
+        `insert into channels (id, user_id, workspace_id, title, channel_type, status, metadata)
+         values ($1, $2, $3, 'c', $4, 'active', '{}'::jsonb)`,
+        [id, PERSON, WS, type]
+      );
+      return id;
+    };
+    const arrives = (contact: string, channelId: string | undefined) =>
+      handleAutomationTriggerMatch({
+        data: {
+          eventType: MESSAGE,
+          subjectId: channelId ?? contact,
+          userId: PERSON,
+          workspaceId: WS,
+          eventId: randomUUID(),
+          data: { entityId: contact, channelId, content: "hello" },
+        } as never,
+      });
+    const onMessage = (createdBy: string) =>
+      automation({
+        createdBy,
+        filters: {},
+        config: { eventPattern: "message.received" },
+      });
+
+    it("shared with the space, on a contact the colleague cannot read: theirs starts", async () => {
+      const theirs = await onMessage(OTHER);
+      await arrives(await record(null), await conversation("group"));
+      expect(fired(theirs)).toBe(1);
+    });
+
+    it("CONTROL: a conversation only its person reads starts nobody's, as before", async () => {
+      const theirs = await onMessage(OTHER);
+      const mine = await onMessage(PERSON);
+      await arrives(await record(null), await conversation("thread"));
+      expect([fired(theirs), fired(mine)]).toEqual([0, 0]);
+    });
+
+    it("naming no conversation, on a private record: a colleague's does not start", async () => {
+      const theirs = await onMessage(OTHER);
+      await arrives(await record(null), undefined);
+      expect(fired(theirs)).toBe(0);
+    });
+  });
+
   it("reaching every space (a role attach), starts no other member's automation", async () => {
     const mine = await automation({
       filters: {},

@@ -1522,6 +1522,31 @@ export async function dropNotReadingTheConversation<
   });
 }
 
+/** The events the conversation rules judge (`dropNotReadingTheConversation`). */
+export function conversationRulesApply(eventType: string): boolean {
+  return eventType.startsWith("external_message.");
+}
+
+/**
+ * The conversation a message event names, when the conversation rules judge
+ * it: who reads it (`dropNotReadingTheConversation`) and whether everybody
+ * where the run happens does (`dropUnsharedConversation`), decision eff3f76e.
+ * Such an event is theirs to decide, not the record it is filed on. Undefined
+ * when they judge nothing (not a message, or one naming no conversation): the
+ * record check then applies. A conversation that is gone is still judged: no
+ * one reads it, so nobody else's automation starts.
+ */
+export function conversationJudged(
+  eventType: string,
+  data: Record<string, unknown> | undefined
+): string | undefined {
+  if (!conversationRulesApply(eventType)) return undefined;
+  const channelId = data?.channelId;
+  return typeof channelId === "string" && channelId.length > 0
+    ? channelId
+    : undefined;
+}
+
 /**
  * The automations an event about a RECORD may start: those whose person may
  * read that record, by the entity read floor every reader of the pod applies
@@ -2106,11 +2131,15 @@ export async function handleAutomationTriggerMatch(job: {
   // ── A record's event: only automations whose person reads it ──────────
   // Every space and audience rule above judges WHERE an automation may run;
   // this judges WHAT the event is about. Webhook deliveries name no record.
+  // A message whose conversation the conversation rules judge below is theirs
+  // to decide (decision eff3f76e): the record it is filed on does not.
   if (allAutomations.length > 0) {
     const keptEvent = await dropNotReadingTheRecord(
       [...allAutomations],
       eventActorIds,
-      deriveEventScopeEntityId({ eventType, subjectId, data })
+      conversationJudged(eventType, data) === undefined
+        ? deriveEventScopeEntityId({ eventType, subjectId, data })
+        : undefined
     );
     allAutomations.length = 0;
     allAutomations.push(...keptEvent);
@@ -2294,7 +2323,7 @@ export async function handleAutomationTriggerMatch(job: {
   // Asked of the matched ones only, so nobody is told of one that would not
   // have started.
   let eventRuns = eventDecisions.runs;
-  if (eventType.startsWith("external_message.") && eventRuns.length > 0) {
+  if (conversationRulesApply(eventType) && eventRuns.length > 0) {
     const kept = new Set(
       (
         await dropUnsharedConversation(
