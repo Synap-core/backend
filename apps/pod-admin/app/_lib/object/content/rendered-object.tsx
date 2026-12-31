@@ -682,7 +682,7 @@ export function CellByKey({
         acts={!review && !proposed && !query.local && cellMayAct(query.data)}
         // The same row, for its search (frame contract 75); the pod checks it.
         podLens={
-          !review && !proposed && !query.local && !cellEditsByHand(query.data)
+          !review && !proposed && !query.local && cellEditsByHand(query.data)
         }
         {...(narrow ? { narrow } : {})}
         proposed={proposed ?? null}

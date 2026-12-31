@@ -822,7 +822,7 @@ export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
  * On the viewer's own floor, as the command bar's; each row says its space.
  */
 export const CELL_BRIDGE_EDITOR_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
-  new Set<CellBridgeReadOp>(["palette.search", "search.records"]);
+  new Set<CellBridgeReadOp>(["palette.search"]);
 
 /** True only for a read a command bar's host may stamp pod-wide. */
 export function isCellBridgePodLensOp(op: unknown): boolean {
