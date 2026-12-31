@@ -4,6 +4,7 @@
  * reindex that succeeded stamps them, so the next boot queues nothing. A failed
  * collection stays unstamped and is retried at the next boot.
  */
+import { databaseMock } from "@synap/database/testing";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -42,16 +43,18 @@ const h = vi.hoisted(() => ({
   mostRunning: 0,
 }));
 
-vi.mock("@synap/database", () => ({
-  withAdvisoryLock: <T>(a: string, b: string, fn: () => Promise<T>) => {
-    const run = (h.locks.get(a + b) ?? Promise.resolve()).then(fn);
-    h.locks.set(
-      a + b,
-      run.catch(() => undefined)
-    );
-    return run;
-  },
-}));
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, {
+    withAdvisoryLock: <T>(a: string, b: string, fn: () => Promise<T>) => {
+      const run = (h.locks.get(a + b) ?? Promise.resolve()).then(fn);
+      h.locks.set(
+        a + b,
+        run.catch(() => undefined)
+      );
+      return run;
+    },
+  })
+);
 
 // Its own suite: `closed-files-in-search.pglite.test.ts`.
 vi.mock("../closed-files-in-search.js", () => ({
