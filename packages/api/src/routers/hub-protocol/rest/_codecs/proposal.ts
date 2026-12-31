@@ -690,5 +690,11 @@ export const CreateProposalResponseSchema = z
   .object({
     id: z.string(),
     status: z.literal("pending"),
+    workspaceId: z
+      .string()
+      .nullable()
+      .describe(
+        "The space it is filed in: the target's own. Null: in no space."
+      ),
   })
   .openapi("CreateProposalResponse");

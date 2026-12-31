@@ -3575,9 +3575,13 @@
         "type": "object",
         "properties": {
           "id": { "type": "string" },
-          "status": { "type": "string", "enum": ["pending"] }
+          "status": { "type": "string", "enum": ["pending"] },
+          "workspaceId": {
+            "type": ["string", "null"],
+            "description": "The space it is filed in: the target's own. Null: in no space."
+          }
         },
-        "required": ["id", "status"]
+        "required": ["id", "status", "workspaceId"]
       },
       "CreateProposalRequest": {
         "type": "object",
@@ -18331,7 +18335,7 @@
       "post": {
         "tags": ["Proposals"],
         "summary": "Create a proposal",
-        "description": "Creates a pending proposal on behalf of an agent. Returns the new proposal id with status `pending`.",
+        "description": "Creates a pending proposal on behalf of an agent. Returns the new proposal id with status `pending`. It is filed in the space its target is kept in, returned as `workspaceId`; the `workspaceId` sent places only a target that does not exist yet.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -18361,6 +18365,14 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "The target does not exist, or the caller may not read it",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }

@@ -1,75 +1,130 @@
 /**
  * WHERE A REQUEST FILED FROM CALLER DATA BELONGS (`POST /api/hub/proposals`).
  *
- * A request about a thing kept in a space is that space's: its people see it
- * and decide it. The door takes the space and the target from the body, so
- * the target's own row says which space that is, for every key:
- *  - a space that is not the target's own is refused;
- *  - no space named: the target's own, when the caller may read it.
- * A target kept in no space, a new thing, and a target that is no such thing
- * (a capability, a package) keep the space the caller named.
+ * A space reads requests about its own things only. So the target's own row
+ * says where its request is filed (its space, or none), whatever space the
+ * caller names; the caller's space places only what does not exist yet, and
+ * the kinds that have no row of their own here (a capability, a send).
+ *
+ * A target that is not there and one its caller may not read get one answer.
  */
 import {
+  and,
+  artifacts,
+  automations,
   channels,
   db,
   documents,
   entities,
+  entityFacets,
   eq,
   focusSessions,
+  playbooks,
   projects,
   projectTracks,
+  relations,
   views,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
-import { canUserSeeChannel } from "../utils/channel-visibility.js";
+import { isCompositeProposalData } from "@synap-core/types/proposals";
 import { readByAll } from "../utils/read-by-all.js";
+import { AccessContext } from "./context.js";
+import { scopedDb } from "./scoped-db.js";
 
-const readable =
-  (kind: Parameters<typeof readByAll>[0]) =>
-  async (id: string, userId: string) =>
-    (await readByAll(kind, [id], [userId])).has(id);
-
-const session = { table: focusSessions, mayRead: readable("session") };
-const view = { table: views, mayRead: readable("view") };
-
-/** The targets kept in a space, each with its table and its own read rule. */
+/** The kinds kept in a space, each with its table. */
 const PLACED = {
-  entity: { table: entities, mayRead: readable("entity") },
-  document: { table: documents, mayRead: readable("document") },
-  view,
-  whiteboard: view,
-  focus_session: session,
-  session,
-  channel: {
-    table: channels,
-    mayRead: (id: string, userId: string) => canUserSeeChannel(db, id, userId),
-  },
-  project: { table: projects, mayRead: readable("project") },
+  entity: entities,
+  document: documents,
+  view: views,
+  whiteboard: views,
+  focus_session: focusSessions,
+  session: focusSessions,
+  channel: channels,
+  project: projects,
+  relation: relations,
+  link: relations,
+  facet: entityFacets,
+  entity_facet: entityFacets,
+  artifact: artifacts,
+  playbook: playbooks,
+  automation: automations,
 } as const;
+type PlacedKind = keyof typeof PLACED;
 
 export type TargetSpaceVerdict =
   | { ok: true; workspaceId: string | null }
-  | { ok: false; error: string; code: "PROPOSAL_TARGET_SPACE_MISMATCH" };
+  | {
+      ok: false;
+      status: 400 | 404;
+      error: string;
+      code: "PROPOSAL_TARGET_NOT_FOUND" | "PROPOSAL_TARGET_UNRESOLVED";
+    };
 
-const NOT_THERE =
-  "The target of this request is not in the space it is filed for. Name the target's own space (workspaceId).";
+const NOT_FOUND: TargetSpaceVerdict = {
+  ok: false,
+  status: 404,
+  error: "The target of this request was not found.",
+  code: "PROPOSAL_TARGET_NOT_FOUND",
+};
+const unresolved = (why: string): TargetSpaceVerdict => ({
+  ok: false,
+  status: 400,
+  error: `The target of this request cannot be resolved: ${why}`,
+  code: "PROPOSAL_TARGET_UNRESOLVED",
+});
 
-/** The records the request changes: the one it names, and the payload's own. */
-function namedIds(targetId: string, data: Record<string, unknown>): string[] {
-  const nested = data.data;
-  const payload =
-    nested && typeof nested === "object" && !Array.isArray(nested)
-      ? (nested as Record<string, unknown>)
-      : data;
-  return [...new Set([targetId, payload.id])].filter(
-    (id): id is string => typeof id === "string" && isUuid(id)
-  );
+type Row = { workspaceId: string | null; readable: boolean };
+
+/** Where a thing is kept and whether this person reads it; null: not there. */
+async function placeOf(
+  kind: PlacedKind,
+  id: string,
+  userId: string
+): Promise<Row | null> {
+  const table = PLACED[kind];
+  const [row] = await db
+    .select({ workspaceId: table.workspaceId })
+    .from(table)
+    .where(eq(table.id, id))
+    .limit(1);
+  if (!row) return null;
+  // A document and a session are read by their own doors' rules.
+  const own =
+    table === documents
+      ? "document"
+      : table === focusSessions
+        ? "session"
+        : null;
+  if (own) {
+    const read = await readByAll(own, [id], [userId]);
+    return { workspaceId: row.workspaceId, readable: read.has(id) };
+  }
+  const [read] = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(
+      and(
+        eq(table.id, id),
+        scopedDb(AccessContext.operator({ userId })).predicate(table)
+      )
+    )
+    .limit(1);
+  return { workspaceId: row.workspaceId, readable: Boolean(read) };
 }
 
-/** The space to file under, or why the one named is not the target's. */
+function payloadOf(data: Record<string, unknown>): Record<string, unknown> {
+  const nested = data.data;
+  return nested && typeof nested === "object" && !Array.isArray(nested)
+    ? (nested as Record<string, unknown>)
+    : data;
+}
+
+/** Where to file the request, or why it cannot be filed. */
 export async function proposalTargetSpace(input: {
   targetType: string;
   targetId: string;
+  /** What the request does to its target (`create`, `update`…). */
+  action: string;
   data: Record<string, unknown>;
   /** The space the caller named, if any. */
   workspaceId: string | null;
@@ -77,45 +132,66 @@ export async function proposalTargetSpace(input: {
   userId: string;
 }): Promise<TargetSpaceVerdict> {
   const named = { ok: true, workspaceId: input.workspaceId } as const;
-  let type = input.targetType;
-  let ids = namedIds(input.targetId, input.data);
-  if (type === "track") {
-    // A goal is kept where its project is.
-    const [track] = ids[0]
-      ? await db
-          .select({ projectId: projectTracks.projectId })
-          .from(projectTracks)
-          .where(eq(projectTracks.id, ids[0]))
-          .limit(1)
-      : [];
-    if (!track?.projectId) return named;
-    type = "project";
-    ids = [track.projectId];
-  }
-  if (!Object.hasOwn(PLACED, type)) return named;
-  const { table, mayRead } = PLACED[type as keyof typeof PLACED];
+  const payload = payloadOf(input.data);
+  // What it makes does not exist yet: a new thing, or a plan's things.
+  const makes =
+    input.action === "create" || isCompositeProposalData(input.data as never);
 
-  let space = input.workspaceId;
-  for (const id of ids) {
-    const [row] = await db
-      .select({ workspaceId: table.workspaceId })
-      .from(table)
-      .where(eq(table.id, id))
+  let kind: PlacedKind;
+  let ids: string[];
+  if (input.targetType === "track") {
+    // A goal is kept where its project is, and read with it.
+    if (!isUuid(input.targetId))
+      return makes ? named : unresolved("targetId is not an id.");
+    const [track] = await db
+      .select({ projectId: projectTracks.projectId })
+      .from(projectTracks)
+      .where(eq(projectTracks.id, input.targetId))
       .limit(1);
-    if (!row?.workspaceId || row.workspaceId === space) continue;
-    // Which space is right is told only to who may read the target.
-    const reads = await mayRead(id, input.userId);
-    if (space === null && reads) {
-      space = row.workspaceId;
+    if (!track) return makes ? named : NOT_FOUND;
+    if (!track.projectId) return NOT_FOUND;
+    kind = "project";
+    ids = [track.projectId];
+  } else if (Object.hasOwn(PLACED, input.targetType)) {
+    kind = input.targetType as PlacedKind;
+    // An update applies to the record its change names, else to the target.
+    ids = [
+      ...new Set([
+        input.targetId,
+        ...(typeof payload.id === "string" ? [payload.id] : []),
+      ]),
+    ];
+  } else return named;
+
+  const spaces = new Set<string | null>();
+  for (const id of ids) {
+    if (!isUuid(id)) {
+      if (makes) continue;
+      return unresolved("targetId is not an id.");
+    }
+    const row = await placeOf(kind, id, input.userId);
+    if (row) {
+      if (!row.readable) return NOT_FOUND;
+      spaces.add(row.workspaceId);
       continue;
     }
-    return {
-      ok: false,
-      error: reads
-        ? `${NOT_THERE} Its space is ${row.workspaceId}.`
-        : NOT_THERE,
-      code: "PROPOSAL_TARGET_SPACE_MISMATCH",
-    };
+    if (makes) continue;
+    // A role put on a record: the role is new, the record is its place.
+    const record = payload.entityId;
+    if (
+      PLACED[kind] === entityFacets &&
+      typeof record === "string" &&
+      isUuid(record)
+    ) {
+      const on = await placeOf("entity", record, input.userId);
+      if (!on?.readable) return NOT_FOUND;
+      spaces.add(on.workspaceId ?? input.workspaceId);
+      continue;
+    }
+    return NOT_FOUND;
   }
-  return { ok: true, workspaceId: space };
+  if (spaces.size > 1)
+    return unresolved("it names two things kept in different spaces.");
+  const [space] = spaces;
+  return space === undefined ? named : { ok: true, workspaceId: space };
 }
