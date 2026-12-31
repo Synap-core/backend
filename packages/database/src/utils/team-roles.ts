@@ -1208,7 +1208,9 @@ async function forEachPerson<T>(
 ): Promise<Of<T>[]> {
   const [first, second, ...rest] = personIds.map(read) as any[];
   if (!first) return [];
-  return second ? unionAll(first, second, ...rest) : first;
+  return (second
+    ? unionAll(first, second, ...rest)
+    : first) as unknown as Promise<Of<T>[]>;
 }
 
 /**
@@ -1448,17 +1450,6 @@ function grantFrom(
   spaceIds: readonly string[]
 ): PersonGrant {
   const guests = guestSeats.map((g) => g.seat);
-  const seats = [
-    ...spaceSeats,
-    ...projectSeats,
-    ...guests,
-    ...(podSeat ? [podSeat] : []),
-  ];
-
-  const permissionsAt = new Map(
-    seats.map((s) => [s, customPermissionsOf(s, rolesById, edited)] as const)
-  );
-  if ([...permissionsAt.values()].every((p) => p === null)) return null;
   const readsWith = (s: PlacedSeat | null): readonly string[] =>
     (s && permissionsAt.get(s)) ?? ["*"];
 
