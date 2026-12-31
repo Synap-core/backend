@@ -31,6 +31,7 @@ import {
   refusesAccountOf,
   type ApprovedRequest,
 } from "./request-write-context.js";
+import { ownedByPerson } from "./owner-person.js";
 import { createLogger } from "@synap-core/core";
 // The pure parser lives in `vault-reference.ts` (no pg client), so a
 // repository can read a reference without loading this module's pool.
@@ -207,6 +208,11 @@ async function findGrantForRequest(
   const db = await getDb();
   const personId =
     request.approvedBy === request.personId ? request.personId : null;
+  const theirAgentId =
+    request.agentUserId &&
+    (await ownedByPerson(db, request.agentUserId, personId))
+      ? request.agentUserId
+      : null;
   const rows = await db.execute(drizzleSql`
     SELECT id FROM vault_grants
     WHERE grantable_type = 'secret'
@@ -217,12 +223,7 @@ async function findGrantForRequest(
       AND (workspace_id IS NULL OR workspace_id = ${request.workspaceId})
       AND (
         granted_to = ${personId}
-        OR granted_to = (
-          SELECT id FROM users
-          WHERE id = ${request.agentUserId ?? null}
-            AND user_type = 'agent'
-            AND created_by_user_id = ${personId}
-        )
+        OR granted_to = ${theirAgentId}
         OR (granted_to IS NULL AND workspace_id = ${request.workspaceId})
       )
     ORDER BY (max_uses IS NOT NULL) DESC, expires_at ASC NULLS LAST
