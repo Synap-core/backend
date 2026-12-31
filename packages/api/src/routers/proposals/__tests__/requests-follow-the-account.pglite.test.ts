@@ -68,6 +68,8 @@ const [SHARED, POD_ADMIN] = [randomUUID(), randomUUID()];
 const BROKER_TOOL = randomUUID();
 const PER_PERSON_TOOL = randomUUID();
 const KEY_TOOL = randomUUID();
+/** The messaging provider's API, on ONE stored key that serves every account. */
+const MESSAGING_TOOL = randomUUID();
 /**
  * Verbs: a code verb that requires the per-person tool; built-ins that write
  * into the pod, read the person's own accounts, read a link, and one the
@@ -112,6 +114,23 @@ beforeAll(async () => {
     await q(
       `insert into tools (id, created_by, name, kind, credential_ref, auth_binding) values ($1,$2,$3,'provider',$4,$5)`,
       [id, BEN, name, ref, binding]
+    );
+  await q(
+    `insert into tools (id, created_by, name, kind, credential_ref, auth_binding, config) values ($1,$2,'messaging','provider',$3,'static',$4::jsonb)`,
+    [
+      MESSAGING_TOOL,
+      BEN,
+      `vault://${randomUUID()}`,
+      JSON.stringify({ baseUrl: "https://api1.unipile.com:13111/api/v1" }),
+    ]
+  );
+  for (const [owner, account] of [
+    [ANA, "acc-ana"],
+    [BEN, "acc-ben"],
+  ])
+    await q(
+      `insert into messaging_accounts (id, user_id, provider, external_id) values ($1,$2,'linkedin',$3)`,
+      [randomUUID(), owner, account]
     );
   await q(
     `insert into skills (id, user_id, name, kind) values ($1,$3,'crm.update','code'), ($2,$3,'entity.create','builtin'), ($4,$3,'messaging.accounts','builtin'), ($5,$3,'web.read','builtin'), ($6,$3,'not.a.known.verb','builtin')`,
@@ -222,6 +241,24 @@ describe("the filing door reads whose account a run uses", () => {
     expect(accountOf(named)).toBe(ANA);
     expect(accountOf(own)).toBeNull();
     expect(accountOf(unknown)).toBe(ANA);
+  });
+
+  it("reads a messaging provider's call by the account it names: its holder's, else the asker's, never nobody's", async () => {
+    const call = (path: string, method = "POST") =>
+      fileRun(MESSAGING_TOOL, {
+        capabilityKind: "tool",
+        capabilityId: MESSAGING_TOOL,
+        method,
+        path,
+      });
+    // Ana's own account.
+    expect(accountOf(await call("/acc-ana/chats"))).toBe(ANA);
+    // Ben's account, asked for by Ana: it would act on Ben's, so it is Ben's.
+    expect(accountOf(await call("/acc-ben/chats"))).toBe(BEN);
+    // An account nobody here holds, the account list, no account named.
+    expect(accountOf(await call("/acc-unknown/chats"))).toBe(ANA);
+    expect(accountOf(await call("/accounts", "GET"))).toBe(ANA);
+    expect(accountOf(await call("/auth/hosted"))).toBe(ANA);
   });
 
   it("records nobody's account for a tool with its own key or a builtin verb", async () => {

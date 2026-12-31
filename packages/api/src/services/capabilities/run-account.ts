@@ -28,10 +28,15 @@ import {
   isNull,
   links,
   or,
+  messagingAccounts,
   skills,
   tools,
   users,
 } from "@synap/database";
+import {
+  deriveMessagingAccountScope,
+  isUnipileHost,
+} from "../../connectors/messaging-account-scope.js";
 import type { ProviderVerbSpec } from "@synap/database/schema";
 import {
   parseCredentialRef,
@@ -95,6 +100,7 @@ async function toolsArePerPerson(
     .select({
       authBinding: tools.authBinding,
       credentialRef: tools.credentialRef,
+      config: tools.config,
     })
     .from(tools)
     .where(
@@ -105,7 +111,86 @@ async function toolsArePerPerson(
           : inArray(tools.methodOf, ids)
       )
     );
-  return rows.some(toolRowIsPerPerson);
+  // A messaging provider's host is always somebody's account, whatever key the
+  // tool holds (one stored key serves every account): never nobody's.
+  return rows.some(
+    (row) => toolRowIsPerPerson(row) || isMessagingProviderHost(row.config)
+  );
+}
+
+/** The tool's configured host, as the dispatcher composes a call on it. */
+function baseUrlOf(config: unknown): string | undefined {
+  const base = (config as { baseUrl?: unknown } | null)?.baseUrl;
+  return typeof base === "string" && base ? base : undefined;
+}
+
+function isMessagingProviderHost(config: unknown): boolean {
+  const base = baseUrlOf(config);
+  if (!base) return false;
+  try {
+    return isUnipileHost(new URL(base).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** The URL a tool call goes to, composed as the dispatcher composes it (`composeVaultUrl`). */
+function composedUrl(baseUrl: string | undefined, path: string): URL | null {
+  try {
+    if (baseUrl) {
+      const relPath = path.replace(/^https?:\/\/[^/]+/i, "");
+      return new URL(
+        `${baseUrl.replace(/\/$/, "")}/${relPath.replace(/^\//, "")}`
+      );
+    }
+    return /^https?:\/\//i.test(path) ? new URL(path) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * For a run of the tool kind on a messaging provider's host: whose messaging
+ * account the call acts on, read with the dispatcher's own derivation
+ * (`deriveMessagingAccountScope`, the URL it will really be sent to).
+ * `undefined`: not the provider's host (the other rules decide). `"runner"`:
+ * the person it runs as (no account named, the account list, a call that
+ * cannot be read, or an account nobody here holds). Else the person who holds
+ * the account it names, who may not be the one who asked.
+ */
+async function messagingAccountHolder(
+  request: { targetId: string; data: Record<string, unknown> },
+  reader: Reader
+): Promise<string | "runner" | undefined> {
+  const { data } = request;
+  if (data.capabilityKind !== "tool") return undefined;
+  const toolId =
+    typeof data.capabilityId === "string" && data.capabilityId
+      ? data.capabilityId
+      : request.targetId;
+  if (!isUuid(toolId)) return undefined;
+  const [tool] = await reader
+    .select({ config: tools.config })
+    .from(tools)
+    .where(eq(tools.id, toolId))
+    .limit(1);
+  const path = typeof data.path === "string" ? data.path : "/";
+  const url = composedUrl(baseUrlOf(tool?.config), path);
+  if (!url) return isMessagingProviderHost(tool?.config) ? "runner" : undefined;
+  const scope = deriveMessagingAccountScope({
+    method: typeof data.method === "string" ? data.method : "POST",
+    url,
+    query: url.searchParams,
+    body: data.body ?? undefined,
+  });
+  if (scope.kind === "not_provider") return undefined;
+  if (scope.kind !== "account") return "runner";
+  const holders = await reader
+    .select({ userId: messagingAccounts.userId })
+    .from(messagingAccounts)
+    .where(eq(messagingAccounts.externalId, scope.accountId))
+    .limit(2);
+  return holders.length === 1 ? holders[0]!.userId : "runner";
 }
 
 /** The tools a declarative verb's `providerSpec.tool` can name, as the dispatcher resolves it. */
@@ -226,7 +311,10 @@ export async function runUsesAPersonsAccount(
  * and for a run left unread (`settle-personal-requests.ts`). `asUserId` is
  * whom the run runs as (`subjectUserId`): an agent reads as its person; an
  * agent with no person stays itself (nobody can decide it, and the expiry
- * sweep ends it). A failed read throws.
+ * sweep ends it). A call on a messaging provider's host is the account
+ * holder's when it names an account one person here holds, even when another
+ * person asked for it (the run would act on THEIR account), else the
+ * runner's; never nobody's. A failed read throws.
  */
 export async function personWhoseAccountRunUses(
   request: {
@@ -237,7 +325,10 @@ export async function personWhoseAccountRunUses(
   },
   reader: Reader = db
 ): Promise<string | null> {
-  if (!(await runUsesAPersonsAccount(request, reader))) return null;
+  const holder = await messagingAccountHolder(request, reader);
+  if (holder !== undefined && holder !== "runner") return holder;
+  if (holder === undefined && !(await runUsesAPersonsAccount(request, reader)))
+    return null;
   const [runner] = await reader
     .select({ userType: users.userType, person: users.createdByUserId })
     .from(users)
