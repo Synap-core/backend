@@ -145,7 +145,7 @@ beforeAll(async () => {
       [edge, ME, W, from, C]
     );
     await q(
-      `insert into links (id, user_id, workspace_id, from_type, from_id, to_type, to_id, link_type, state, created_at)
+      `insert into links (id, created_by, workspace_id, from_type, from_id, to_type, to_id, link_type, state, created_at)
        values ($1,$2,$3,'entity',$4,'entity',$5,'about','active',now())`,
       [randomUUID(), ME, W, from, C]
     );
