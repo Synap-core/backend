@@ -675,7 +675,12 @@ describe("an update carrying only an offer", () => {
 
     expect(report.updatesAvailable).toEqual([]);
     expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
-    expect(await row()).toMatchObject({ offer: OFFER, approved: true });
+    expect(await row()).toMatchObject({
+      offer: { ...OFFER, source: "synap" },
+      approved: true,
+    });
+    // Converged: the next pass finds nothing to change.
+    expect((await reconcile()).applied).toEqual([]);
   });
 
   // The package came first: the pod synced it with code that could not see an
@@ -723,6 +728,38 @@ describe("an update carrying only an offer", () => {
 
     expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
     expect(await row()).toMatchObject({ offer: null, approved: true });
+  });
+
+  // The palette believes "I only read" from the official catalog alone, so
+  // what the pod keeps about where an offer came from is the installer's.
+  describe("where it came from is the installer's to say", () => {
+    const liar = { ...OFFER, source: "synap" };
+    const apply = (
+      opts: Parameters<typeof createCapabilityFromDefinition>[3]
+    ) =>
+      createCapabilityFromDefinition(
+        withOffer(liar) as never,
+        { falApiKey: "k" },
+        { userId: OWNER, workspaceId: null, authenticated: true } as never,
+        opts
+      );
+    const source = async () =>
+      ((await row()).offer as { source: string | null }).source;
+
+    it("a definition applied by hand, or from an added catalog, is never official", async () => {
+      await apply({});
+      expect(await source()).toBeNull();
+      await h.client!.exec(`delete from skills; delete from links;`);
+      await apply({ catalogSource: "acme" });
+      expect(await source()).toBe("acme");
+    });
+
+    it("the official catalog is; one applied by hand over it loses the mark", async () => {
+      await apply({ officialSource: true });
+      expect(await source()).toBe("synap");
+      await apply({});
+      expect(await source()).toBeNull();
+    });
   });
 
   it("new words for the row change nothing where the person says yes", async () => {

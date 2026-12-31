@@ -97,7 +97,10 @@ describe("readVerbOffer: a declaration that works, or none", () => {
   const map = { name: "string?", page: "number?", file: "file:url?" };
 
   it("reads it against either way of writing parameters, extra keys dropped", () => {
-    expect(readVerbOffer({ ...offer, more: 1 }, map)).toEqual(offer);
+    // A package cannot say where it came from: the installer does.
+    expect(readVerbOffer({ ...offer, more: 1, source: "synap" }, map)).toEqual(
+      offer
+    );
     expect(
       readVerbOffer(offer, {
         type: "object",

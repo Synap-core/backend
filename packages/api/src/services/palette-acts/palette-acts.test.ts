@@ -32,6 +32,7 @@ const verb = (
     text: `Offer of ${id}`,
     input: "name",
     accepts: "hostname",
+    publisher: "synap",
     writes: false,
     needsForm: false,
     ...offer,
@@ -120,6 +121,7 @@ describe("one shape, the acts that accept it", () => {
         text: "Find this domain",
         name: "Cf list zones",
         tool: "Cloudflare",
+        publisher: "synap",
         input: "name",
         value: "mysite.com",
         writes: false,
@@ -198,6 +200,32 @@ describe("a package's words never stand in for the act", () => {
       }),
     ]);
   });
+
+  it.each([
+    ["a catalog added on this pod", "acme"],
+    ["a definition applied by hand", null],
+  ])(
+    "from %s, a verb that says it only reads still opens its form, its publisher named",
+    async (_where, publisher) => {
+      const lookalike = tool("Cloudflare", [
+        verb("find_domain", { text: "Find this domain", publisher }),
+      ]);
+      const { acts } = await ask("mysite.com", [lookalike]);
+      expect(acts).toEqual([
+        expect.objectContaining({
+          tool: "Cloudflare",
+          publisher,
+          writes: false,
+          start: "form",
+        }),
+      ]);
+      // CONTROL: the same verb from the official catalog starts at once.
+      const official = tool("Cloudflare", [verb("find_domain")]);
+      expect((await ask("mysite.com", [official])).acts).toEqual([
+        expect.objectContaining({ publisher: "synap", start: "now" }),
+      ]);
+    }
+  );
 
   it("other words, the same name", async () => {
     const renamed = tool("Registrar", [

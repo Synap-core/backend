@@ -575,6 +575,7 @@ const verbOfferSchema = z.object({
   text: z.string().min(1).max(OFFER_TEXT_MAX),
   input: z.string().min(1),
   accepts: z.enum(OFFER_SHAPES),
+  source: z.string().nullable(),
 });
 
 /** Did the definition applier build this caller context? */

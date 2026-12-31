@@ -31,6 +31,14 @@ export type VerbOffer = {
   accepts: OfferShape;
 };
 
+/**
+ * An offer as the pod keeps it: with the catalog its package came from, written
+ * by the installer, never read from the package. `synap` = Synap's official
+ * catalog (`OFFICIAL_SOURCE_ID`), another id = a catalog added on this pod,
+ * null = a definition applied by hand.
+ */
+export type StoredVerbOffer = VerbOffer & { source: string | null };
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -199,16 +207,24 @@ export type PaletteAct =
       text: string;
       /** The approved verb's own name, made by the pod from its id. */
       name: string;
-      /** The tool's name. */
+      /** The tool's name: its package's, which a package chooses itself. */
       tool: string;
+      /**
+       * The catalog the package came from, as the pod recorded it at install:
+       * `synap` = official, another id = a catalog added on this pod, null =
+       * applied by hand. Named beside `tool` in the form.
+       */
+      publisher: string | null;
       /** The parameter the typed text fills, and the text as the verb takes it. */
       input: string;
       value: string;
       /** The verb does not declare itself a read: the row says that it writes. */
       writes: boolean;
       /**
-       * `now` = choosing the row may run it (it only reads, needs nothing
-       * else and is not metered); `form` = it opens the form first.
+       * `now` = choosing the row may run it: it only reads, needs nothing
+       * else, is not metered, and its package is from the official catalog.
+       * `form` = it opens the form first. Any other package's word that it
+       * only reads is not taken: its row never sends what was typed.
        */
       start: "now" | "form";
     }

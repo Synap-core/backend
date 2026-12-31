@@ -46,7 +46,10 @@ import {
   isBroadUrlPattern,
   isValidUrlPattern,
 } from "@synap-core/types/url-read";
-import { readVerbOffer, type VerbOffer } from "@synap-core/types/verb-offer";
+import {
+  readVerbOffer,
+  type StoredVerbOffer,
+} from "@synap-core/types/verb-offer";
 import {
   SKILL_METADATA_PROPOSE_ONLY,
   declaredProposeOnly,
@@ -391,8 +394,12 @@ export function projectInputMap(
 }
 
 /**
- * THE applier's `skills.offer` projection (0610, design 0d156604) — and the
- * comparator's `expected`, so the two cannot disagree. Any package may offer
+ * THE applier's `skills.offer` projection (0610, design 0d156604). `source` is
+ * the catalog the definition came from, as the applier knows it (null = applied
+ * by hand): what a package writes there itself is ignored, and every apply
+ * writes it again, so a definition applied by hand over an official package
+ * does not keep the official mark. The comparator reads the declared part
+ * alone (`PROJECTED_SKILL_FIELDS.offer`). Any package may offer
  * (unlike a broad `urls` or an `inputMap`): an offer only suggests a verb the
  * person already turned on, and nothing typed reaches a tool before they
  * choose its row. One that cannot work is `null`, never a refused install
@@ -400,10 +407,19 @@ export function projectInputMap(
  * Always a value: a template that drops its offer clears the column.
  */
 export function projectVerbOffer(
-  skill: Pick<DefinitionSkillRow, "offer" | "parameters" | "kind">
-): VerbOffer | null {
+  skill: Pick<DefinitionSkillRow, "offer" | "parameters" | "kind">,
+  source: string | null
+): StoredVerbOffer | null {
   if (skill.kind === "instruction") return null;
-  return readVerbOffer(skill.offer, skill.parameters);
+  const offer = readVerbOffer(skill.offer, skill.parameters);
+  return offer && { ...offer, source };
+}
+
+/** The part of an offer its package declares: everything but its source. */
+function declaredOffer(offer: unknown): unknown {
+  if (!offer || typeof offer !== "object") return null;
+  const { source: _source, ...declared } = offer as Record<string, unknown>;
+  return declared;
 }
 
 /** The routing intent a reader verb declares (catalog `intent`, migration 0329). */
@@ -989,11 +1005,12 @@ export const PROJECTED_SKILL_FIELDS: Record<
   /**
    * What the verb offers for something typed (0610). Always written (`null` =
    * nothing), so it never skips: a template that drops its offer converges the
-   * column to null.
+   * column to null. Where it came from is not compared: a template does not
+   * say it, and it would read as a change on every package of another catalog.
    */
   offer: {
-    expected: (d) => projectVerbOffer(d),
-    actual: (i) => i.offer ?? null,
+    expected: (d) => declaredOffer(projectVerbOffer(d, null)),
+    actual: (i) => declaredOffer(i.offer),
   },
   // NARROWED ON PURPOSE. The applier's `.set({ metadata })` writes exactly the
   // definition-owned keys of this bag (`projectSkillMetadata` above); every

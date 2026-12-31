@@ -72,7 +72,12 @@ describe("skills.create: urlPatterns and intent are the applier's alone", () => 
   // What a verb offers for something typed (0610): it may change with no new
   // approval, so only a package may write it.
   it("a member naming an offer is FORBIDDEN; the applier's reaches the gate", async () => {
-    const offer = { text: "Find it", input: "q", accepts: "email" as const };
+    const offer = {
+      text: "Find it",
+      input: "q",
+      accepts: "email" as const,
+      source: null,
+    };
     await expect(member().create({ ...SKILL, offer })).rejects.toMatchObject({
       code: "FORBIDDEN",
     });

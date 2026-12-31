@@ -276,6 +276,8 @@ export function withUrlPatterns(
 
 /** A verb's offer, and what choosing its row would do. */
 export interface VerbOfferState extends VerbOffer {
+  /** The catalog its package came from (`StoredVerbOffer.source`). */
+  publisher: string | null;
   /** The skill does not declare itself a read (`metadata.readOnly`). */
   writes: boolean;
   /** It needs more than the typed text (another required input) or is metered. */
@@ -292,8 +294,10 @@ export function verbOfferStateOf(row: {
   const offer = readVerbOffer(row.offer, row.parameters);
   if (!offer) return null;
   const metadata = (row.metadata as Record<string, unknown> | null) ?? null;
+  const { source } = row.offer as { source?: unknown };
   return {
     ...offer,
+    publisher: typeof source === "string" ? source : null,
     writes: declaredReadOnly(metadata) !== true,
     needsForm:
       declaredMetering(metadata) !== undefined ||

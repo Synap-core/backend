@@ -1513,7 +1513,7 @@ export async function createCapabilityFromDefinition(
           intent: resolveVerbIntent(s, knownIntents),
           urlPatterns: projectUrlPatterns(s, readerTrust),
           inputMap: projectInputMap(s, readerTrust),
-          offer: projectVerbOffer(s),
+          offer: projectVerbOffer(s, catalogSource),
         });
         const metadata = projectSkillMetadata(null, s.metadata) as
           Record<string, unknown> | undefined;
@@ -1604,7 +1604,7 @@ export async function createCapabilityFromDefinition(
           // What the verb offers for something typed (0610). Always written.
           // Not in `execContentChanged` on purpose: it widens nothing, and its
           // words are never shown where the person says yes.
-          offer: projectVerbOffer(s),
+          offer: projectVerbOffer(s, catalogSource),
           // The ONLY definition-owned keys of this DB-owned bag. `undefined`
           // when the definition declares none, which Drizzle SKIPS — the
           // live bag (marketSource, rule, counters) is then untouched.
@@ -1660,7 +1660,7 @@ export async function createCapabilityFromDefinition(
       // The intent input map (0368), same projection as the update.
       inputMap: projectInputMap(s, readerTrust) ?? undefined,
       // What the verb offers for something typed (0610), same projection.
-      offer: projectVerbOffer(s) ?? undefined,
+      offer: projectVerbOffer(s, catalogSource) ?? undefined,
       // Persist the definition-owned keys of the `metadata` bag — the declared
       // sandbox egress allowlist. Without it a published package could never
       // grant its own skill egress: the sandbox is default-deny, so the skill

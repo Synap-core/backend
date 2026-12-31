@@ -16,6 +16,11 @@
  * beside the package's `text`: a form's title and a review card show the
  * name and the tool, never `text`. A verb that writes says so (`writes`).
  *
+ * A PACKAGE'S WORD THAT IT ONLY READS IS TAKEN FROM THE OFFICIAL CATALOG ONLY.
+ * A package names itself and its verb, so one could dress a verb that takes
+ * what was typed as a harmless search. Any other package's row opens the form
+ * first, every time, with the tool and its `publisher` named.
+ *
  * Order: a reader of this exact address, then what only reads and starts at
  * once, then what opens a form, then what writes; equal, by the tool's name.
  * A tool that is installed but off or not connected is ONE row, only when
@@ -24,6 +29,7 @@
  * This file is pure. The reads and the access rule are in
  * `palette-acts.deps.ts`. A failed read THROWS: it is never "no tool fits".
  */
+import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import type { UrlReaderOffer } from "@synap-core/types/url-read";
 import {
   lonelyShapeOf,
@@ -107,10 +113,16 @@ function readyOffers(
             text: offer.text,
             name: verbName(action.verbId),
             tool: toolNameOf(row),
+            publisher: offer.publisher,
             input: offer.input,
             value,
             writes: offer.writes,
-            start: offer.writes || offer.needsForm ? "form" : "now",
+            start:
+              offer.publisher !== OFFICIAL_SOURCE_ID ||
+              offer.writes ||
+              offer.needsForm
+                ? "form"
+                : "now",
           },
         },
       ];

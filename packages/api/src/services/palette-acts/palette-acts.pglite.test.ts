@@ -81,7 +81,12 @@ const PACK = randomUUID();
 const q = (sql: string, params: unknown[] = []) =>
   h.client!.query(sql, params) as Promise<{ rows: Array<Record<string, any>> }>;
 
-const FIND = { text: "Find this domain", input: "name", accepts: "hostname" };
+const FIND = {
+  text: "Find this domain",
+  input: "name",
+  accepts: "hostname",
+  source: "synap",
+};
 
 async function skill(
   name: string,
@@ -182,6 +187,7 @@ describe("a stored offer reaches the palette", () => {
         text: "Find this domain",
         name: "Cf list zones",
         tool: "Cloudflare",
+        publisher: "synap",
         input: "name",
         value: "mysite.com",
         writes: false,
@@ -207,6 +213,14 @@ describe("a stored offer reaches the palette", () => {
     invalidateUrlReaderCache();
     expect(await acts("ana@acme.com")).toEqual([
       expect.objectContaining({ writes: false, start: "form" }),
+    ]);
+  });
+
+  it("one with no recorded catalog is nobody's: it opens its form", async () => {
+    const { source: _source, ...unrecorded } = FIND;
+    await skill("cf_list_zones", { pack: PACK, offer: unrecorded });
+    expect(await acts("mysite.com")).toEqual([
+      expect.objectContaining({ publisher: null, start: "form" }),
     ]);
   });
 
