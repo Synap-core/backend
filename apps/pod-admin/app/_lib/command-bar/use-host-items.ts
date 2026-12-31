@@ -7,6 +7,12 @@
  * once the bar is mounted so the first ⌘K already has them. While it is not
  * answered, or when it failed, there are no app rows (and no section that
  * would claim the person has none).
+ *
+ * Read again at each opening once older than `LIST_FRESH_MS`: the window the
+ * desktop app keeps the bar in stays loaded for hours. The bar opens at once
+ * with the list it has; the cell takes rows only when it is shown (a second
+ * show would wipe what is typed), so what a refresh brought is in the next
+ * opening.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -30,16 +36,29 @@ export interface HostItemsDoor {
   run: (id: string) => void;
 }
 
-export function useHostItems(): HostItemsDoor {
+/** How old a list may be before an opening asks for it again. */
+const LIST_FRESH_MS = 60_000;
+
+export function useHostItems(isOpen: boolean): HostItemsDoor {
   const { theme, setTheme } = useTheme();
   const router = useRouter();
   const t = useT(COMMAND_BAR_CATALOGS);
   const apps = trpc.preferences.yourApps.useQuery(undefined, {
-    staleTime: 60_000,
+    staleTime: LIST_FRESH_MS,
   });
   const cells = trpc.widgetDefinitions.listMeta.useQuery(undefined, {
-    staleTime: 60_000,
+    staleTime: LIST_FRESH_MS,
   });
+  const utils = trpc.useUtils();
+  useEffect(() => {
+    if (!isOpen) return;
+    // Asks the pod only when the list is old. A failure keeps the one it had.
+    const old = { staleTime: LIST_FRESH_MS };
+    utils.preferences.yourApps.fetch(undefined, old).catch(() => undefined);
+    utils.widgetDefinitions.listMeta
+      .fetch(undefined, old)
+      .catch(() => undefined);
+  }, [isOpen, utils]);
   const host = useCommandBarHost();
   const app = host?.app ?? null;
   const desktop = host?.items;
