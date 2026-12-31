@@ -91,6 +91,7 @@ import {
   workspaceKindPagesSchema,
 } from "../../../schemas/workspace-kind-pages.js";
 import { packagePlaybookDefinitionSchema } from "../../../schemas/playbook-definition.js";
+import { playbookPageProblems } from "../../../services/playbooks/playbook-page.js";
 import { templateDocumentsSchema } from "../../../schemas/template-document.js";
 import { appliedPackageVersion } from "../../../services/applied-package-version.js";
 import { layerTwoFailedSentence } from "../../../services/template-health.js";
@@ -583,6 +584,9 @@ export const PackageApplySchema = PackageApplyShape.superRefine((body, ctx) => {
       path: ["layoutConfig", "kindPages"],
       message: problem,
     });
+  // So does a playbook's own page.
+  for (const { at, message } of playbookPageProblems(body))
+    ctx.addIssue({ code: "custom", path: ["playbooks", at, "page"], message });
 });
 
 // ─── Template data changes (TEMPLATE-LIFECYCLE Contract C) ──────────────────

@@ -473,7 +473,7 @@ export async function resolveDocumentRoomAccess(
  */
 export async function isReleasedOnlyReader(
   userId: string,
-  doc: DocumentRow
+  doc: Pick<DocumentRow, "id" | "userId" | "workspaceId">
 ): Promise<boolean> {
   if (doc.userId === userId) return false;
   const exposure = await db
