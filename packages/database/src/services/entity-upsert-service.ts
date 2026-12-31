@@ -122,6 +122,14 @@ export interface EntityUpsertInput {
    * on the created row (materializeEntity invariant 3).
    */
   projectId?: string | null;
+  /**
+   * Narrows what this upsert may MATCH: a record it answers false for is not a
+   * match (the item is created as a new record instead). Asked of the exact
+   * link match and of each strong identity match; absent = every record may be
+   * matched. A connection that writes only on records its owner alone reads
+   * passes its owner's read floor here.
+   */
+  canMatch?: (entityId: string) => Promise<boolean>;
 }
 
 export interface EntityUpsertResult {
@@ -285,16 +293,27 @@ export class EntityUpsertService {
         : l.nangoConnectionId === DIRECT_IMPORT_CONNECTION_ID
           ? 1
           : 2;
-    const match = [...links]
-      .sort((a, b) => linkRank(a) - linkRank(b))
-      .map((link) => ({ link, entity: entityById.get(link.entityId) }))
-      .find(
-        ({ link, entity }) =>
-          !!entity &&
-          (entity.userId === input.userId ||
-            (!!input.connectionId &&
-              link.nangoConnectionId === input.connectionId))
-      );
+    let match:
+      | {
+          link: (typeof links)[number];
+          entity: (typeof linkedEntities)[number] | undefined;
+        }
+      | undefined;
+    for (const link of [...links].sort((a, b) => linkRank(a) - linkRank(b))) {
+      const entity = entityById.get(link.entityId);
+      if (
+        !entity ||
+        !(
+          entity.userId === input.userId ||
+          (!!input.connectionId &&
+            link.nangoConnectionId === input.connectionId)
+        )
+      )
+        continue;
+      if (input.canMatch && !(await input.canMatch(entity.id))) continue;
+      match = { link, entity };
+      break;
+    }
 
     if (match) {
       const existingLink = match.link;
@@ -369,14 +388,19 @@ export class EntityUpsertService {
       const byExternalId = await strongMatch([
         { type: "external_id", value: `${input.source}:${input.externalId}` },
       ]);
-      if (byExternalId && byExternalId.userId === input.userId) {
+      if (
+        byExternalId &&
+        byExternalId.userId === input.userId &&
+        (!input.canMatch || (await input.canMatch(byExternalId.id)))
+      ) {
         return adoptMatch(byExternalId);
       }
     }
     // Person identity (email, phone, url, handle) is one subject pod-wide.
     if (normalizedSignals.length > 0) {
       const bySignal = await strongMatch(normalizedSignals);
-      if (bySignal) return adoptMatch(bySignal);
+      if (bySignal && (!input.canMatch || (await input.canMatch(bySignal.id))))
+        return adoptMatch(bySignal);
     }
 
     // ── Step 3: Create new entity ─────────────────────────────────────────────

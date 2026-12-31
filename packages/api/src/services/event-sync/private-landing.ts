@@ -30,6 +30,7 @@ import {
   and,
   db,
   drizzleSql,
+  entities,
   eq,
   exists,
   ne,
@@ -38,8 +39,10 @@ import {
   podVisibleSettingWhere,
   users,
 } from "@synap/database";
-import { workspaceMembers, workspaces } from "@synap/database/schema";
+import { secrets, workspaceMembers, workspaces } from "@synap/database/schema";
+import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { chosenSpaceOf } from "./declared-record-kinds.js";
+import { patchKindState } from "./sync-state-store.js";
 import type { SyncKindContext } from "./sync-kind-registry.js";
 
 /**
@@ -125,4 +128,159 @@ export async function keepConnectionRecordsPrivate(
     ctx.landing = { ...ctx.landing, workspaceId: null, homeWorkspaceId: null };
   }
   return true;
+}
+
+// ── Matching ─────────────────────────────────────────────────────────────────
+
+/**
+ * What a personal connection may match, and write on (founder, 31 Dec 2026).
+ *
+ * A PERSONAL connection (its registry row is not pod-wide) whose owner chose no
+ * space for the kind writes only on records its owner alone reads:
+ *  - a record the owner may not read is not a match: the item is a new record
+ *    (it lands privately, above);
+ *  - a matched record anybody but the owner reads takes NOTHING from the sync
+ *    (no property, no date, no link, no activity line). The association (this
+ *    connection's item <-> that record) is kept in the connection's own run
+ *    state (`privateMatches`), so the next run knows the item and writes
+ *    nothing again, never a duplicate;
+ *  - a matched record only the owner reads is written as before.
+ * A connection with a chosen space, or a pod-wide one, is unchanged.
+ */
+export interface PrivateMatching {
+  /** What a matched record is for this connection. */
+  classify(entityId: string | null): Promise<"none" | "own" | "shared">;
+  /** The record this connection's item was matched to before, if any. */
+  known(source: string, externalId: string): string | null;
+  /** Keep the association (held until `flush`). */
+  remember(source: string, externalId: string, entityId: string): void;
+  /** Write the associations kept since the last flush into the run state. */
+  flush(): Promise<void>;
+  /** The upsert's `canMatch`: only a record the owner may read. */
+  canMatch(entityId: string): Promise<boolean>;
+}
+
+/**
+ * Associations kept per connection and kind: the oldest go out past this cap
+ * (a jsonb object does not keep key order, so each carries the time it was
+ * made). An item whose association went out is matched again on its next
+ * read, and writes nothing again.
+ */
+export const PRIVATE_MATCHES_CAP = 5000;
+
+export type PrivateMatchesState = Record<
+  string,
+  { entityId: string; at: string }
+>;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const matchKey = (source: string, externalId: string) =>
+  `${source}:${externalId}`;
+
+const matchingByCtx = new WeakMap<object, Promise<PrivateMatching | null>>();
+
+/** Null when the connection is not personal or its owner chose a space. */
+export function privateMatchingFor(
+  ctx: Pick<
+    SyncKindContext,
+    "owner" | "connectionId" | "connectionSync" | "toolId" | "kind"
+  >
+): Promise<PrivateMatching | null> {
+  let held = matchingByCtx.get(ctx);
+  if (!held) {
+    held = buildPrivateMatching(ctx);
+    matchingByCtx.set(ctx, held);
+  }
+  return held;
+}
+
+async function buildPrivateMatching(
+  ctx: Pick<
+    SyncKindContext,
+    "owner" | "connectionId" | "connectionSync" | "toolId" | "kind"
+  >
+): Promise<PrivateMatching | null> {
+  if (chosenSpaceOf(ctx.connectionSync?.intake) !== null) return null;
+  // A connection with no registry row (nor an id that could name one) shares
+  // nothing: it is personal. A failed read throws.
+  const [row] = UUID.test(ctx.connectionId)
+    ? await db
+        .select({ podWide: secrets.isPodWide })
+        .from(secrets)
+        .where(eq(secrets.id, ctx.connectionId))
+        .limit(1)
+    : [];
+  if (row?.podWide === true) return null;
+  const owner = ctx.owner;
+  const stored = (): PrivateMatchesState =>
+    (ctx.connectionSync?.state.privateMatches as
+      PrivateMatchesState | undefined) ?? {};
+  const pending: PrivateMatchesState = {};
+  let others: Promise<string[]> | null = null;
+  const othersOf = () =>
+    (others ??= db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          ne(users.id, owner),
+          drizzleSql`NOT (COALESCE(${users.userType}, '') = 'agent' AND ${users.createdByUserId} IS NOT DISTINCT FROM ${owner})`
+        )
+      )
+      .then((rows) => rows.map((r) => r.id)));
+  return {
+    async classify(entityId) {
+      if (!entityId) return "none";
+      if (!(await this.canMatch(entityId))) return "none";
+      const readers = await othersOf();
+      if (readers.length === 0) return "own";
+      // The entity read floor of every other person: the one question "who
+      // reads it", asked of the one rule that answers it.
+      const [seen] = await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(
+          and(
+            eq(entities.id, entityId),
+            or(...readers.map((u) => entityReadVisibleWhere(u)))
+          )
+        )
+        .limit(1);
+      return seen ? "shared" : "own";
+    },
+    known(source, externalId) {
+      const key = matchKey(source, externalId);
+      return pending[key]?.entityId ?? stored()[key]?.entityId ?? null;
+    },
+    remember(source, externalId, entityId) {
+      pending[matchKey(source, externalId)] = {
+        entityId,
+        at: new Date().toISOString(),
+      };
+    },
+    async flush() {
+      const fresh = Object.keys(pending);
+      if (fresh.length === 0) return;
+      const next: PrivateMatchesState = { ...stored(), ...pending };
+      const keys = Object.keys(next);
+      if (keys.length > PRIVATE_MATCHES_CAP) {
+        keys
+          .sort((a, b) => next[a]!.at.localeCompare(next[b]!.at))
+          .slice(0, keys.length - PRIVATE_MATCHES_CAP)
+          .forEach((k) => delete next[k]);
+      }
+      await patchKindState(ctx, { privateMatches: next });
+      if (ctx.connectionSync) ctx.connectionSync.state.privateMatches = next;
+      for (const k of fresh) delete pending[k];
+    },
+    async canMatch(entityId) {
+      const rows = await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(eq(entities.id, entityId), entityReadVisibleWhere(owner)))
+        .limit(1);
+      return rows.length > 0;
+    },
+  };
 }

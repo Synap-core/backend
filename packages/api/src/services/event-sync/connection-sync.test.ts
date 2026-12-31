@@ -117,6 +117,8 @@ vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
 // readers from the database; its own suite is the real-path pglite test.
 vi.mock("./private-landing.js", () => ({
   keepConnectionRecordsPrivate: vi.fn(async () => false),
+  // Matching on records the owner alone reads: its own suite is the real-path test.
+  privateMatchingFor: vi.fn(async () => null),
 }));
 vi.mock("./sync-state-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sync-state-store.js")>();

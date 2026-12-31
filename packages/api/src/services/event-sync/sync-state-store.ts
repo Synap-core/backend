@@ -138,6 +138,14 @@ export interface KindSyncState {
    */
   landedPrivate?: boolean;
   /**
+   * A personal connection's items matched to a record somebody but its owner
+   * reads (`private-landing.ts`, `privateMatches`): `"<source>:<externalId>"`
+   * -> the record and when it was matched. Kept for the owner only, here and
+   * nowhere on the record; a later run knows the item and writes nothing.
+   * Bounded (the oldest go out past `PRIVATE_MATCHES_CAP`).
+   */
+  privateMatches?: Record<string, { entityId: string; at: string }>;
+  /**
    * The person paused this connection's sync of the kind
    * (`connectors.setPaused`): the scheduled run reads nothing and writes
    * nothing, the cursor and the page token stay where they are. Set apart
