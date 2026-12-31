@@ -42,8 +42,8 @@ import {
   canonicalLifecycleOptionKey,
   verifyPermission,
   CANONICAL_UUID_RE,
-  readableObjectIds,
 } from "@synap/database";
+import { readableObjectIds } from "@synap/database/channel-visibility";
 import type { SQL } from "@synap/database";
 import {
   ChannelType,

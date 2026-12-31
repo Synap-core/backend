@@ -31,12 +31,6 @@ vi.mock("@synap/database", (importOriginal) =>
       update: vi.fn(),
       insert: dbInsertMock,
     },
-    readableObjectIds: async (
-      _db: unknown,
-      _type: string,
-      _owner: string,
-      ids: string[]
-    ) => new Set(record.opens ? ids : []),
     eq: vi.fn(),
     and: vi.fn(),
     or: vi.fn(),
@@ -63,6 +57,15 @@ vi.mock("@synap/database", (importOriginal) =>
     verifyPermission: vi.fn(),
   })
 );
+vi.mock("@synap/database/channel-visibility", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  readableObjectIds: async (
+    _db: unknown,
+    _type: string,
+    _owner: string,
+    ids: string[]
+  ) => new Set(record.opens ? ids : []),
+}));
 vi.mock("@synap/database/agent-governance", () => ({
   resolveAgentGovernanceDecision: vi.fn(async () => ({
     decision: "not-agent" as const,

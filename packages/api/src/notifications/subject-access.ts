@@ -24,9 +24,9 @@ import {
   projects,
   projectTracks,
   proposals,
-  readEvents,
   runWithoutGrant,
 } from "@synap/database";
+import { readEvents } from "@synap/database/read-events";
 import {
   noticeRule,
   type NoticeRef,
