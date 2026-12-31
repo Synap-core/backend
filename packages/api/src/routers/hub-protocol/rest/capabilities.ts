@@ -134,8 +134,8 @@ export const ToolDefSchema = z.object({
   credentialRef: z.string().optional(),
   /**
    * Whose credential the tool runs with: "static" (its own credentialRef,
-   * the default), "per_user", "per_agent" or "per_entity" (a vault key per
-   * principal). Persisted on the tool row at install. The rule that a
+   * the default), "fixed" (the same key, always: a company account),
+   * "per_user", "per_agent" or "per_entity" (a vault key per principal). Persisted on the tool row at install. The rule that a
    * per-principal binding needs a vault credential is checked by the
    * installer (`capabilityAuthProblems`, @synap-core/types/capability-manifest).
    */

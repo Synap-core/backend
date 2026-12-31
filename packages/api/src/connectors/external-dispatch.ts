@@ -99,6 +99,7 @@ import { humanizeToken } from "@synap-core/types/vocabulary";
 import {
   parseCredentialRef,
   type CredentialRefScheme,
+  usesToolCredential,
 } from "@synap-core/types/capability-manifest";
 import {
   hasConnectedAccount,
@@ -626,6 +627,7 @@ export async function resolveNangoCall(
 /**
  * Resolve a tool's EFFECTIVE credentialRef per its `authBinding`.
  *   static     → the tool's own credentialRef (unchanged).
+ *   fixed      → the same, always (a company account).
  *   per_user   → the acting user's bound credential.
  *   per_agent  → the acting agent-user's bound credential.
  *   per_entity → the run's subject entity's bound credential (e.g. per client).
@@ -804,7 +806,7 @@ async function resolveBoundCredentialRef(
   }
 
   const binding = tool.authBinding ?? "static";
-  if (binding === "static") {
+  if (usesToolCredential(binding)) {
     if (!tool.credentialRef)
       throw new NoBoundCredential(`Tool "${tool.name}" has no credential.`);
     return { ref: tool.credentialRef };
@@ -3897,7 +3899,7 @@ export async function triggerProviderAction(
   // included).
   if (
     !ways &&
-    ((tool.authBinding ?? "static") !== "static" || hasConnectionSelector)
+    (!usesToolCredential(tool.authBinding) || hasConnectionSelector)
   ) {
     try {
       const resolved = await resolveBoundCredentialRef(tool, {
@@ -4550,7 +4552,7 @@ async function probeWay(
     !!input.connectionSelector &&
     (!!input.connectionSelector.connectionId ||
       !!input.connectionSelector.contextObjectId);
-  if ((row.authBinding ?? "static") !== "static" || selected) {
+  if (!usesToolCredential(row.authBinding) || selected) {
     try {
       const resolved = await resolveBoundCredentialRef(row, {
         userId: input.userId,

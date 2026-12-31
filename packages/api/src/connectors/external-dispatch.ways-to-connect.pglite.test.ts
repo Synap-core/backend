@@ -469,6 +469,33 @@ describe("a plain tool (one credentialRef) dispatches exactly as before", () => 
   });
 });
 
+describe("whose key a plain tool runs with", () => {
+  const KEY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9";
+  async function askWith(binding: string) {
+    await sql(`delete from tools where name = 'company'`);
+    await sql(
+      `insert into tools (name, kind, created_by, executor, approved, credential_ref, auth_binding)
+       values ('company', 'provider', $1, 'is-agent', true, $2, $3)`,
+      [OWNER, `vault://${KEY}`, binding]
+    );
+    h.decision = "propose";
+    return triggerProviderAction({ ...CALL, provider: "company" });
+  }
+
+  it.each(["static", "fixed"])("%s: the tool's own key", async (binding) => {
+    const out = await askWith(binding);
+    expect(out.proposed, JSON.stringify(out)).toBe(true);
+  });
+
+  it("a word this pod does not know is refused by name, never read as the default", async () => {
+    const out = await askWith("team");
+    expect(out.success).toBe(false);
+    expect(out.status).toBe(400);
+    expect(out.error).toContain('unknown auth binding "team"');
+    expect(h.proposals).toEqual([]);
+  });
+});
+
 /**
  * A run-time connection pick (a connection sync pinned to its account; a code
  * skill's `callProvider` carries the run's pick here since finding 2bec0cd5)

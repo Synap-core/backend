@@ -13,6 +13,7 @@ import {
   parseCredentialRef,
   toolAuthMethods,
   type CapabilityAuthSource,
+  usesToolCredential,
 } from "./index.js";
 
 const VAULT = [{ ref: "apiKeySecret" }];
@@ -544,5 +545,53 @@ describe("deriveCapabilityAuth: code-host://github", () => {
         ],
       })
     ).toMatchObject({ kind: "provider", provider: "slack" });
+  });
+});
+
+/** "fixed": the tool's own key, always (founder, 31 Dec 2026). */
+describe("a tool that always uses the company account", () => {
+  const vault = [{ ref: "companyKey" }];
+
+  it("is a valid binding on a tool with one vault key", () => {
+    expect(
+      capabilityAuthProblems({
+        vault,
+        tools: [
+          { name: "bank", credentialRef: "companyKey", authBinding: "fixed" },
+        ],
+      })
+    ).toEqual([]);
+  });
+
+  it("is refused where there is no key of the tool's own to keep", () => {
+    const [problem, ...rest] = capabilityAuthProblems({
+      tools: [
+        { name: "bank", credentialRef: "nango://bank", authBinding: "fixed" },
+      ],
+    });
+    expect(rest).toEqual([]);
+    expect(problem!.path).toBe("tools[0].authBinding");
+    expect(problem!.message).toContain(
+      "keeps every call on the tool's own vault key"
+    );
+  });
+
+  it("is refused on one of several ways to connect", () => {
+    const def = github();
+    Object.assign(def.tools[0]!.methods[1]!, { authBinding: "fixed" });
+    expect(capabilityAuthProblems(def).map((p) => p.path)).toContain(
+      "tools[0].methods[1].authBinding"
+    );
+  });
+
+  it("runs with the tool's own credential, as the default does; a looked-up or unknown one does not", () => {
+    expect(
+      [undefined, null, "static", "fixed"].map((b) => usesToolCredential(b))
+    ).toEqual([true, true, true, true]);
+    expect(
+      ["per_user", "per_agent", "per_entity", "team"].map((b) =>
+        usesToolCredential(b)
+      )
+    ).toEqual([false, false, false, false]);
   });
 });
