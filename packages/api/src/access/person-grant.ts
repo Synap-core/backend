@@ -33,6 +33,7 @@ import {
   getRequestPersonGrant,
   getRequestViewerMask,
   hiddenFieldsAt,
+  namesSubject,
   runWithGrant,
   withPersonGrantOf,
   type KeyGrant,
@@ -99,6 +100,27 @@ export function personReadsWholeStream(
       allowedQualifiers(s, "entity", "read") === "all" &&
       permits(s, { subject: "event", action: "read", workspaceId: spaceId })
   );
+}
+
+/**
+ * May the person read records of `kind` (none: any kind at all) somewhere a
+ * space's list draws from: the space, or a project they hold a role in? For an
+ * answer that must say "not available" rather than look empty.
+ */
+export function personReadsKind(
+  person: PersonGrant | undefined,
+  kind: string | undefined,
+  spaceId: string
+): boolean {
+  if (!person) return true;
+  return person.grant.scopes.some((s) => {
+    if (!s.projectIds && !s.workspaceIds?.includes(spaceId)) return false;
+    // A role that names no record leaves reading them to its base.
+    if (!namesSubject(s.permissions, "entity")) return true;
+    const kinds = allowedQualifiers(s, "entity", "read");
+    if (kinds === "all") return true;
+    return kind ? kinds.includes(kind) : kinds.length > 0;
+  });
 }
 
 /**

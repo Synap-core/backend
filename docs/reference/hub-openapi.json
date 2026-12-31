@@ -11498,7 +11498,10 @@
               "unavailable": {
                 "type": "object",
                 "properties": {
-                  "code": { "type": "string", "enum": ["publisher_left"] },
+                  "code": {
+                    "type": "string",
+                    "enum": ["publisher_left", "publisher_cannot_read"]
+                  },
                   "message": { "type": "string" }
                 },
                 "required": ["code", "message"],
