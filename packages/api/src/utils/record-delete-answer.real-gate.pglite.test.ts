@@ -3,8 +3,7 @@
  * with what the person's TEAM ROLE answers (0597): the role their seat points
  * to, else the default row of their seat's role. On PGlite with every
  * @synap/database table and the real 0597 migration (its five default rows);
- * only the event append and side effects are stubbed. Adapted from the role
- * settings test of PR #2968, whose per-place answers team roles replace.
+ * only the event append and side effects are stubbed.
  *
  * Rows, each ruling out a wrong outcome:
  *  - with no role given and no answer changed, an editor's deletion asks

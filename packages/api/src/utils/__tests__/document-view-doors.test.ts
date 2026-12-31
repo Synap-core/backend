@@ -1,6 +1,6 @@
 /**
  * THE DOORS OF A DOCUMENT AND A VIEW that a person knocks at, and the check
- * each asks for their TEAM ROLE (0597, review #3080 M3). A list to read, held
+ * each asks for their TEAM ROLE (0597). A list to read, held
  * to the source: every mutation of the `documents` and `views` routers is named
  * here with what it asks, so a new door names its check or fails. The record
  * doors have the same list (`record-doors.ts`); this one covers the

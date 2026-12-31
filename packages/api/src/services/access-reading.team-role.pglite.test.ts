@@ -2,7 +2,7 @@
  * The access reading ("who can do what", a person's "may do") names a member
  * by the TEAM ROLE each of their seats holds, the same role enforcement reads
  * (`rolesOfSeats` ← `roleOfSeat`), not by the seat's member role alone
- * (review #3080 M5). Through the REAL `listHolderAccess` on PGlite with every
+ * Through the REAL `listHolderAccess` on PGlite with every
  * @synap/database table and the real 0597 migration (its five default rows).
  *
  * Rows, each ruling out a wrong outcome:

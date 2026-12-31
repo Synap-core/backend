@@ -1,6 +1,6 @@
 /**
  * A person's TEAM ROLE answers at the human document and view doors (0597,
- * design step 4; review #3080 M3), through the REAL `documents` router and the
+ * design step 4), through the REAL `documents` router and the
  * REAL view floor (`assertViewAccess`), on PGlite with every @synap/database
  * table and the real 0597 migration (its five default rows). Stubbed: storage
  * (an in-memory blob map), the audit log, the event delivery, the read-only

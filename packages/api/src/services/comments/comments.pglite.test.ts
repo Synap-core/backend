@@ -206,9 +206,8 @@ beforeAll(async () => {
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner'),($4,$2,$5,'editor'),($6,$2,$7,'viewer')`,
     [randomUUID(), WS, OWNER, randomUUID(), EDITOR, randomUUID(), VIEWER]
   );
-  // A plain space viewer may no longer comment (founder, 29 Dec 2026: "viewer
-  // can only view, member can interact"; `role-interaction.pglite.test.ts`
-  // pins the refusal). This file's VIEWER stands for a read-only person whose
+  // A Viewer chosen now only views, a Member interacts
+  // (`role-interaction.pglite.test.ts` pins the refusal). This file's VIEWER stands for a read-only person whose
   // role says they may comment: a role on the Viewer base with the act
   // `comment.create` going ahead, held on their seat.
   const [{ id: commenterRole }] = (

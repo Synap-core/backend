@@ -5,7 +5,7 @@
  * @synap/database table and the real 0597 migration (its five default rows);
  * the row is edited through `GrantRoleRepository.update`, the real door.
  *
- *  - M1: an Editor row narrowed to jobs narrows a plain editor's READ
+ *  - an Editor row narrowed to jobs narrows a plain editor's READ
  *    (`personGrantOf`) and WRITE (`teamRoleWriteRefusal`); before the edit,
  *    and for an owner whatever is edited, nothing narrows;
  *  - S9: "is the pod owner" is `podRoleOf`'s answer, never `pod_members`

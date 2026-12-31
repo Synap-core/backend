@@ -20,7 +20,7 @@
  * (an agent never approves, nobody decides what they cannot read) stay in the
  * review ladder, which applies them before it asks this rule.
  *
- * TEAM ROLES (PR #3080): approving is an act a team role answers for,
+ * TEAM ROLES: approving is an act a team role answers for,
  * `proposal.approve` (`APPROVE_ACT`, in the role vocabulary of
  * `@synap-core/types/grants`). The seat carries the role's answer
  * (`roleApproves`): the seat rung admits only when the role does not say

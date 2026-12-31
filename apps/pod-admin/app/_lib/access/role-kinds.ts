@@ -65,8 +65,8 @@ export function kindCell(
 /**
  * The role's permissions with one cell turned on or off. `kinds` is every
  * kind slug of the pod: a line that covered many kinds is rewritten as the
- * kinds that remain (a kind made later is not covered by the rewrite:
- * narrowing fails closed).
+ * kinds that remain (a kind made later is not named by the rewrite: a role
+ * that narrows names the kinds it reads).
  */
 export function setKindCell(
   permissions: readonly string[],

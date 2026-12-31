@@ -10,7 +10,7 @@ import {
 /**
  * TRIPWIRE — the acts a team role may answer for (`ANSWERED_ROLE_ACTS`, the
  * only acts `GrantRoleRepository` stores on a role) are exactly the acts a
- * check reads. Brought over from the role settings of PR #2968.
+ * check reads.
  *
  * An act listed with no check would be a setting that changes nothing while
  * the page says it does. An act a check reads but the list does not name would

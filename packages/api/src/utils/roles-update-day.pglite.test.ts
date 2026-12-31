@@ -8,7 +8,7 @@
  *
  *  - a viewer nobody chose does what they did before until an owner answers
  *    (`UNCHOSEN_VIEWERS`, the one line): in a space, a Member who posts, comments, starts a
- *    session, and their change to a record is FILED, as it was;
+ *    session, and their change to a record is filed for review;
  *  - a Viewer chosen now only views: each of those is refused, nothing filed;
  *  - such a seat on a project limits nothing; a chosen one does;
  *  - the line turned over, each of them only views;

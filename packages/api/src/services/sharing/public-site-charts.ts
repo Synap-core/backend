@@ -26,9 +26,9 @@
  *
  * THE PUBLISHER'S ROLE bounds a live read as it bounds their own (team roles,
  * 0597), hidden fields included. A publisher who has LEFT the pod, or whose
- * role no longer reads the chart's kind, reads
- * nothing: the chart answers with an empty list (what a site built before this
- * draws as an empty chart) and says why (`unavailable`), never a failure.
+ * role does not read the chart's kind, reads
+ * nothing: the chart answers with an empty list (an empty chart on the site)
+ * and says why (`unavailable`), never a failure.
  */
 
 import { createHash } from "node:crypto";

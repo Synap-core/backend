@@ -1,5 +1,5 @@
 /**
- * A TEAM ROLE narrows who approves (`proposal.approve`, PR #3080): under the
+ * A TEAM ROLE narrows who approves (`proposal.approve`): under the
  * default policy every space admin approves, except one whose custom role (on
  * the admin base) answers "never". Real: PGlite (every table, then the real
  * 0505 and 0597 migrations), the tRPC proposals router, the review ladder

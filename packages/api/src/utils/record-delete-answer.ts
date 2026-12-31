@@ -16,8 +16,7 @@
  * its person. A failed read throws; the gate then refuses.
  *
  * The door wiring (the gate, `assertRoleMayRemove` and the doors that call it,
- * the tripwire `removing-doors-ask-the-delete-answer.test.ts`) comes from the
- * role settings of PR #2968, whose per-place answers this replaces.
+ * the tripwire `removing-doors-ask-the-delete-answer.test.ts`).
  */
 import {
   and,

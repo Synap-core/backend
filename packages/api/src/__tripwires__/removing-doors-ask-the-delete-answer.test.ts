@@ -8,7 +8,7 @@ import { join, relative } from "path";
  * role answers for deleting it (`utils/record-delete-answer.ts`). A role that
  * says "Delete: never" while a merge or an undo still removes the record would
  * mislead the person (plan "one permission model": one answer covers every
- * door with the same effect). Brought over from the role settings of PR #2968.
+ * door with the same effect).
  *
  * THE SET IS DERIVED: every non-test file of packages/api, jobs and database
  * that removes a row of `entities`, hard (`.delete(entities)`) or soft

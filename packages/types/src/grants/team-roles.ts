@@ -17,8 +17,7 @@
  *    where a role is GIVEN (pod, space or project; the nearest seat wins).
  *  - An OWNER is never limited: the Owner row has no answers to change.
  *
- * The vocabulary of acts and answers comes from the role settings of PR #2968
- * (`place-answers`), which this replaces.
+ * The vocabulary of acts and answers is the one `ANSWERED_ROLE_ACTS` names.
  *
  * INTERACTION acts (post, comment, start a session, answer): the Viewer base
  * never interacts, the Member row (on the Viewer base) goes ahead. A viewer
@@ -233,7 +232,7 @@ export function teamRoleBase(
 
 /**
  * What a base answers for an act when the role says nothing: what the role
- * checks did before team roles (and the defaults of #2968). An owner goes
+ * checks did before team roles. An owner goes
  * ahead. An admin and an editor go ahead, but deleting asks first (only an
  * owner deletes without asking; founder decision c941f5e8 keeps that the last
  * switch), and an editor asks first to manage the space (`space.manage`). A
