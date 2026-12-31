@@ -122,6 +122,7 @@ import type {
   ProposalItemDisposition,
 } from "@synap-core/types/proposals";
 import { createEventBackedProposal } from "../utils/event-backed-proposal.js";
+import { holdPersonalMatches } from "./event-sync/private-landing.js";
 import { findPendingImportsOfSourceRoot } from "../utils/pending-capture-dedup.js";
 import { materializeCompositeGraph } from "../utils/materialize-composite.js";
 import { buildRuleLoopCallers } from "../utils/rule-loop-callers.js";
