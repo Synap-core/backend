@@ -46,6 +46,7 @@ import {
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { teamRoleWriteDenial } from "../utils/team-role-write-check.js";
 import { personGrantReadClause } from "./grant-read.js";
+import { personReadsWholeStream } from "./person-grant.js";
 import {
   PLACE_CASES,
   PLACE_ROLES,
@@ -273,5 +274,42 @@ describe("the same table answers for reading and for changing", () => {
   it.each(CASES)("changes: %s", async (_title, c) => {
     const { person, ...row } = await world(c);
     expect(await changes(c, person, row)).toBe(c.allowed);
+  });
+});
+
+describe("a space's live room carries every record of it", () => {
+  const joins = async (seats: PlaceCase["seats"]) => {
+    const { person } = await world({
+      name: "room",
+      seats,
+      record: { kind: "task", space: "A", filed: [] },
+      allowed: true,
+    });
+    return personReadsWholeStream(
+      (await personGrantOf(db, person)) ?? undefined,
+      SPACES.A
+    );
+  };
+
+  it.each<[string, PlaceCase["seats"], boolean]>([
+    ["a default seat", { A: "default" }, true],
+    [
+      "a role on a project that reads fewer records",
+      { A: "default", P: "tasks" },
+      false,
+    ],
+    [
+      "a role on a project that names no record",
+      { A: "default", P: "documents" },
+      true,
+    ],
+    [
+      "the space's owner, whatever their project role",
+      { A: "owner", P: "tasks" },
+      true,
+    ],
+    ["a limited role in the space", { A: "tasks" }, false],
+  ])("%s: %j → %s", async (_name, seats, whole) => {
+    expect(await joins(seats)).toBe(whole);
   });
 });
