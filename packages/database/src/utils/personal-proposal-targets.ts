@@ -13,7 +13,15 @@
  *    credential the run will use and found it resolves per person (their
  *    broker connection, their own key, their pick of a connection). It is
  *    stamped `data.actsWithAccountOf` by the ONE insert door from a typed
- *    input (`insertPendingProposal`), never from the caller's `data`.
+ *    input (`insertPendingProposal`), never from the caller's `data`: the
+ *    person's id, or `null` when the run uses nobody's account.
+ *  - a capability run still waiting with NO stamp (filed before the stamp
+ *    existed, or one the filing door could not read) is judged as its own
+ *    person's until it is read: the page, the apply door and the expiry sweep
+ *    read it with the same function the filing door uses and write the
+ *    answer (`services/proposals/settle-personal-requests.ts`, @synap/api).
+ *    So the lists (this SQL) and the page (this code) read the same stored
+ *    answer, and agree on an unread one by treating it the same way.
  *
  * A personal request is that person's alone, whatever space it is filed in:
  * nobody else reads its content, nobody else decides it, and so it only ever
@@ -24,8 +32,12 @@
  */
 
 import { sql, type SQL } from "drizzle-orm";
+import { UNDECIDED_PROPOSAL_STATUSES } from "@synap-core/types/proposals/attention";
 import { proposals } from "../schema/proposals.js";
 import { readConnectionSync } from "./connection-governance.js";
+
+/** The request type of a capability run (`CAPABILITY_RUN_PROPOSAL_TYPE`, @synap/api). */
+export const RUN_REQUEST_TYPE = "capability.run";
 
 /** Targets that are one person's own, whatever space the request is in. */
 const PERSONAL_TARGET_TYPES = ["library", "messaging"] as const;
@@ -48,6 +60,7 @@ export type PersonalRequestRow = {
   targetType: string | null;
   proposalType: string | null;
   subjectUserId: string | null;
+  status: string;
   data: unknown;
 };
 
@@ -55,6 +68,23 @@ function stampedAccountOf(data: unknown): string | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const v = (data as Record<string, unknown>)[ACTS_WITH_ACCOUNT_OF_KEY];
   return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+/**
+ * A capability run still waiting whose account was never read (no stamp at
+ * all; a stamp of `null` is a reading: nobody's account).
+ */
+export function isUnreadRunRequest(row: PersonalRequestRow): boolean {
+  return (
+    row.proposalType === RUN_REQUEST_TYPE &&
+    (UNDECIDED_PROPOSAL_STATUSES as readonly string[]).includes(row.status) &&
+    !(
+      !!row.data &&
+      typeof row.data === "object" &&
+      !Array.isArray(row.data) &&
+      Object.hasOwn(row.data, ACTS_WITH_ACCOUNT_OF_KEY)
+    )
+  );
 }
 
 function carriesConnectionImport(row: PersonalRequestRow): boolean {
@@ -76,7 +106,8 @@ export function isPersonalRequest(row: PersonalRequestRow): boolean {
       row.targetType ?? ""
     ) ||
     carriesConnectionImport(row) ||
-    stampedAccountOf(row.data) !== null
+    stampedAccountOf(row.data) !== null ||
+    isUnreadRunRequest(row)
   );
 }
 
@@ -102,14 +133,14 @@ export function isAnothersPersonalRequest(
   return owner !== undefined && owner !== userId;
 }
 
-/**
- * SQL twin of {@link isAnothersPersonalRequest}, negated: the `proposals` rows
- * `userId` may see as far as this rule goes (every row that is not personal,
- * and their own personal ones). Never NULL.
- */
-export function personalRequestVisibleWhere(userId: string): SQL {
-  const stamped = sql`jsonb_typeof(${proposals.data} -> ${KEY}) = 'string' AND length(${proposals.data} ->> ${KEY}) > 0`;
-  const personal = sql`(
+/** SQL: the request carries a stamp naming a person. */
+function stampedSql(): SQL {
+  return sql`(jsonb_typeof(${proposals.data} -> ${KEY}) = 'string' AND length(${proposals.data} ->> ${KEY}) > 0)`;
+}
+
+/** SQL twin of {@link isPersonalRequest}: the `proposals` rows that are one person's own. Never NULL. */
+export function personalRequestSql(): SQL {
+  return sql`coalesce((
     coalesce(${proposals.targetType}, '') IN (${sql.join(
       PERSONAL_TARGET_TYPES.map((t) => sql`${t}`),
       sql`, `
@@ -123,10 +154,32 @@ export function personalRequestVisibleWhere(userId: string): SQL {
       AND jsonb_typeof(${proposals.data} -> 'connectionSync' -> 'connectionId') = 'string'
       AND length(${proposals.data} -> 'connectionSync' ->> 'connectionId') > 0
     )
-    OR (${stamped})
-  )`;
-  const owner = sql`CASE WHEN ${stamped} THEN ${proposals.data} ->> ${KEY} ELSE ${proposals.subjectUserId} END`;
-  return sql`(NOT coalesce(${personal}, false) OR coalesce(${owner} = ${userId}, false))`;
+    OR ${stampedSql()}
+    OR (
+      ${proposals.proposalType} = ${sql.raw(`'${RUN_REQUEST_TYPE}'`)}
+      AND ${proposals.status} IN (${sql.join(
+        UNDECIDED_PROPOSAL_STATUSES.map((st) => sql`${st}`),
+        sql`, `
+      )})
+      AND (${proposals.data} -> ${KEY}) IS NULL
+    )
+  ), false)`;
+}
+
+/** SQL twin of {@link personalRequestOwner}, for a row {@link personalRequestSql} holds. */
+export function personalRequestOwnerSql(): SQL<string | null> {
+  return sql<
+    string | null
+  >`CASE WHEN ${stampedSql()} THEN ${proposals.data} ->> ${KEY} ELSE ${proposals.subjectUserId} END`;
+}
+
+/**
+ * SQL twin of {@link isAnothersPersonalRequest}, negated: the `proposals` rows
+ * `userId` may see as far as this rule goes (every row that is not personal,
+ * and their own personal ones). Never NULL.
+ */
+export function personalRequestVisibleWhere(userId: string): SQL {
+  return sql`(NOT ${personalRequestSql()} OR coalesce(${personalRequestOwnerSql()} = ${userId}, false))`;
 }
 
 /**
@@ -134,7 +187,8 @@ export function personalRequestVisibleWhere(userId: string): SQL {
  * row instead of loading its whole payload: pass it as the row's `data`.
  */
 export function personalRequestDataSql(): SQL<unknown> {
-  return sql<unknown>`jsonb_build_object('connectionSync', ${proposals.data} -> 'connectionSync', ${KEY}, ${proposals.data} -> ${KEY})`.mapWith(
+  // Only the keys present: an absent stamp and a stamp of `null` differ.
+  return sql<unknown>`(SELECT coalesce(jsonb_object_agg(e.key, e.value), '{}'::jsonb) FROM jsonb_each(coalesce(${proposals.data}, '{}'::jsonb)) e WHERE e.key IN ('connectionSync', ${KEY}))`.mapWith(
     proposals.data
   );
 }

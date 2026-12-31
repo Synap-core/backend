@@ -61,7 +61,7 @@ import {
 } from "@synap-core/types/units";
 import type { ActivityActor } from "@synap-core/types/activity";
 import { AccessContext, scopedDb } from "../../access/index.js";
-import { ownLibraryProposalWhere } from "../../routers/proposals/scope-conditions.js";
+import { ownPersonalRequestsWhere } from "../../routers/proposals/scope-conditions.js";
 import { workAndTrackedRunsWhere } from "../focus-sessions/session-list-conditions.js";
 import {
   decisionEvents,
@@ -433,7 +433,7 @@ export async function readTrackHistory(
             : undefined
         ),
         decisionRowsWhere,
-        ownLibraryProposalWhere(actor.userId)
+        ownPersonalRequestsWhere(actor.userId)
       )
     )
     .orderBy(desc(proposals.createdAt))

@@ -252,7 +252,7 @@ describe("PRINCIPAL is a LABEL, never a FILTER", () => {
     /^\s*return stampedAccountOf\(row\.data\) \?\? row\.subjectUserId \?\? null;$/,
     /^\s*subjectUserId: true,$/,
     /^\s*subjectUserId: proposals\.subjectUserId,$/,
-    /^\s*const owner = sql`CASE WHEN \$\{stamped\} THEN \$\{proposals\.data\} ->> \$\{KEY\} ELSE \$\{proposals\.subjectUserId\} END`;$/,
+    /^\s*>`CASE WHEN \$\{stampedSql\(\)\} THEN \$\{proposals\.data\} ->> \$\{KEY\} ELSE \$\{proposals\.subjectUserId\} END`;$/,
   ];
 
   it("the personal exception forms still recognise their own lines", () => {

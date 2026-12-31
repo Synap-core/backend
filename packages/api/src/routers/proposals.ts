@@ -124,7 +124,7 @@ import { assertFreshAuthentication } from "../utils/device-session.js";
 import { scanApprovalPatterns } from "../services/proposals/approval-patterns.js";
 import { pauseRuleOfUndoneReceipt } from "../services/proposals/recommend-tighten.js";
 import {
-  assertNotForeignLibraryProposal,
+  assertNotPersonalRequestOfAnother,
   assertProposalVisibleTo,
 } from "../utils/proposal-visibility.js";
 import {
@@ -779,8 +779,8 @@ export async function withdrawOwnProposal(
       sessionId: true,
     },
   });
-  // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-  if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+  // A personal request is its person's alone: anyone else gets NOT_FOUND.
+  if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
   if (!proposal) {
     throw new TRPCError({
       code: "NOT_FOUND",
@@ -1041,8 +1041,8 @@ async function approveOneOfMany(args: {
     const proposal = await db.query.proposals.findFirst({
       where: eq(proposals.id, proposalId),
     });
-    // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-    if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+    // A personal request is its person's alone: anyone else gets NOT_FOUND.
+    if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
 
     if (!proposal) {
       throw new TRPCError({ code: "NOT_FOUND", message: "Not found" });
@@ -2762,8 +2762,8 @@ export const proposalsRouter = router({
       const proposal = await db.query.proposals.findFirst({
         where: eq(proposals.id, input.proposalId),
       });
-      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // A personal request is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
 
       if (!proposal) {
         throw new TRPCError({
@@ -2996,7 +2996,7 @@ export const proposalsRouter = router({
       const proposal = await db.query.proposals.findFirst({
         where: eq(proposals.id, input.proposalId),
       });
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
       if (!proposal) {
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -3082,7 +3082,7 @@ export const proposalsRouter = router({
       const proposal = await db.query.proposals.findFirst({
         where: eq(proposals.id, input.proposalId),
       });
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
       if (!proposal) {
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -3267,8 +3267,8 @@ export const proposalsRouter = router({
       const proposal = await db.query.proposals.findFirst({
         where: eq(proposals.id, input.proposalId),
       });
-      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // A personal request is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
 
       if (!proposal) {
         throw new TRPCError({
@@ -3385,8 +3385,8 @@ export const proposalsRouter = router({
           revisionHistory: true,
         },
       });
-      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // A personal request is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
       // An id that matches nothing is a refusal, never `{ success: true }`.
       if (!proposal) throw notFoundError();
 
@@ -3523,8 +3523,8 @@ export const proposalsRouter = router({
           revisionHistory: true,
         },
       });
-      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // A personal request is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
       if (!proposal)
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -3650,8 +3650,8 @@ export const proposalsRouter = router({
           proposalType: true,
         },
       });
-      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // A personal request is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
       if (!proposal)
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -3718,8 +3718,8 @@ export const proposalsRouter = router({
       const proposal = await db.query.proposals.findFirst({
         where: eq(proposals.id, input.proposalId),
       });
-      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // A personal request is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
       if (!proposal) {
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -3809,8 +3809,8 @@ export const proposalsRouter = router({
           proposalType: true,
         },
       });
-      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // A personal request is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
       if (!proposal) {
         throw new TRPCError({
           code: "NOT_FOUND",
@@ -4009,8 +4009,8 @@ export const proposalsRouter = router({
       const proposal = await db.query.proposals.findFirst({
         where: eq(proposals.id, input.proposalId),
       });
-      // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-      if (proposal) assertNotForeignLibraryProposal(proposal, userId);
+      // A personal request is its person's alone: anyone else gets NOT_FOUND.
+      if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
 
       if (!proposal) {
         throw new TRPCError({
@@ -5291,8 +5291,8 @@ export const proposalsRouter = router({
           continue;
         }
         try {
-          // A Library proposal is its person's alone: anyone else gets NOT_FOUND.
-          assertNotForeignLibraryProposal(target, userId);
+          // A personal request is its person's alone: anyone else gets NOT_FOUND.
+          assertNotPersonalRequestOfAnother(target, userId);
           await assertCanReviewProposal({
             proposal: {
               id: proposalId,

@@ -93,7 +93,7 @@ export function proposalUserFloor(userId: string): SQL {
       // One its owner cannot decide: a pod admin sees THAT it waits.
       waitsWithNoOwnerForAdminWhere(userId)
     ),
-    ownLibraryProposalWhere(userId)
+    ownPersonalRequestsWhere(userId)
   ) as SQL;
   // W1 — the calling key's grant (`proposal` subject), narrow-only.
   const grant = grantReadPredicate(proposals);
@@ -101,14 +101,14 @@ export function proposalUserFloor(userId: string): SQL {
 }
 
 /**
- * SQL twin of `isForeignLibraryProposal` (`utils/proposal-visibility.ts`): a
+ * SQL twin of `isPersonalRequestOfAnother` (`utils/proposal-visibility.ts`): a
  * personal request (`personalRequestVisibleWhere`, @synap/database: a
  * Library's, a message waiting to go out, a connection's import, a run with
  * one person's account) is visible to its person only — every other proposal
  * passes. In the user floor, so every list door built on it (tRPC
  * list/groups, Hub `listProposals`) carries it.
  */
-export function ownLibraryProposalWhere(userId: string): SQL {
+export function ownPersonalRequestsWhere(userId: string): SQL {
   return personalRequestVisibleWhere(userId);
 }
 
@@ -153,7 +153,7 @@ export function buildProposalScopeConditions(
   // (`library/organize`, pod-wide — no workspace) names their groups and
   // items, so it lists for the person it was filed for only, whatever lens.
   // Folded into the lens condition (one condition per filter stays true).
-  const ownLibrary = ownLibraryProposalWhere(userId);
+  const ownLibrary = ownPersonalRequestsWhere(userId);
   // A space's lens REPLACES the floor (the door's editor+ gate stands in for it), so
   // it keeps the calling key's grant clause itself (`proposal` subject),
   // narrow-only, as the floor does: naming a space a key's grant does not

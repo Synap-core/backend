@@ -21,7 +21,7 @@ import {
   type OrdinaryCaller,
 } from "../../services/proposals/ordinary-approval.js";
 import { assertUserRateLimit } from "../../middleware/ai-rate-limit.js";
-import { assertNotForeignLibraryProposal } from "../../utils/proposal-visibility.js";
+import { assertNotPersonalRequestOfAnother } from "../../utils/proposal-visibility.js";
 import { assertReviewedRevision } from "../../utils/reviewed-revision.js";
 import { openTheSheet } from "./approve-in-app.js";
 import { refuseAgentProposalApprover } from "./review-authority.js";
@@ -53,7 +53,7 @@ export async function readRefusableInApp(args: {
   if (!proposal) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
   }
-  assertNotForeignLibraryProposal(proposal, args.userId);
+  assertNotPersonalRequestOfAnother(proposal, args.userId);
   const verdict = await inAppRefusalVerdict({
     proposal,
     userId: args.userId,

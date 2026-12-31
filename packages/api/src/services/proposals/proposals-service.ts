@@ -1271,9 +1271,9 @@ export async function mergeProposalRevision(
     }
     // A Library proposal is its person's alone (tRPC / Hub / MCP revise).
     if (params.actorId) {
-      const { assertNotForeignLibraryProposal } =
+      const { assertNotPersonalRequestOfAnother } =
         await import("../../utils/proposal-visibility.js");
-      assertNotForeignLibraryProposal(existing, params.actorId);
+      assertNotPersonalRequestOfAnother(existing, params.actorId);
     }
 
     // ── Review authority ────────────────────────────────────────────────────

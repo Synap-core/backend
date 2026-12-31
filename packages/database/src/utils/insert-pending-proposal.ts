@@ -148,6 +148,8 @@ export interface InsertPendingProposalInput {
    * door read it from the credential the run will use. Makes the request
    * theirs alone (`personal-proposal-targets.ts`). Stored as
    * `data.actsWithAccountOf`; a value the caller put in `data` is dropped.
+   * `null`: read, and the run uses nobody's account. Absent: not read (a
+   * run left unread is judged later, `settle-personal-requests.ts`).
    */
   actsWithAccountOf?: string | null;
   agentUserId?: string | null;
@@ -1009,7 +1011,7 @@ async function insertPendingProposalRow(
   // Whose account the request runs with is the filing door's reading, never
   // the caller's: it decides who alone may read and approve the request.
   delete (storedData as Record<string, unknown>)[ACTS_WITH_ACCOUNT_OF_KEY];
-  if (input.actsWithAccountOf) {
+  if (input.actsWithAccountOf !== undefined) {
     (storedData as Record<string, unknown>)[ACTS_WITH_ACCOUNT_OF_KEY] =
       input.actsWithAccountOf;
   }

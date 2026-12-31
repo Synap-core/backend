@@ -4667,21 +4667,27 @@ async function createPendingProposalRow(
   // person it runs as is that person's request alone (`run-account.ts`,
   // `personal-proposal-targets.ts`), read here once for every door that files
   // one.
-  let actsWithAccountOf: string | null = null;
+  // A read that fails leaves the run unread (`undefined`): it files, and is
+  // judged as its person's until it is read again (`settle-personal-requests`).
+  let actsWithAccountOf: string | null | undefined;
   if (input.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE) {
-    const { runUsesAPersonsAccount } =
+    const { personWhoseAccountRunUses } =
       await import("../services/capabilities/run-account.js");
-    if (
-      await runUsesAPersonsAccount(
+    try {
+      actsWithAccountOf = await personWhoseAccountRunUses(
         {
           targetId: input.targetId,
           data: input.data,
           workspaceId: input.workspaceId ?? null,
+          asUserId: input.userId,
         },
         tx ?? db
-      )
-    ) {
-      actsWithAccountOf = input.userId;
+      );
+    } catch (err) {
+      logger.warn(
+        { err, targetId: input.targetId },
+        "whose account a run uses could not be read; filed unread"
+      );
     }
   }
 

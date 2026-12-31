@@ -131,7 +131,7 @@ import {
 } from "../agent-identity-service.js";
 import { activityActorOf } from "./activity-actors.js";
 import { answeredRowWhere, DECISION_STATUSES } from "./decision-events.js";
-import { ownLibraryProposalWhere } from "../../routers/proposals/scope-conditions.js";
+import { ownPersonalRequestsWhere } from "../../routers/proposals/scope-conditions.js";
 import { proposalPayloadTargetName } from "../../routers/proposals/display.js";
 import { nameRedactedProposals } from "../object-graph/graph-service.js";
 import { redactUnreadableSessionTargets } from "../proposals/session-content-redaction.js";
@@ -386,7 +386,7 @@ function proposalFloor(viewer: string, lens: Lens): SQL {
       eq(proposals.subjectUserId, viewer)
     ),
     // A Library's, or a message waiting to go out: its person's alone.
-    ownLibraryProposalWhere(viewer)
+    ownPersonalRequestsWhere(viewer)
   )!;
   // The calling key's grant (`proposal` subject), narrow-only: a key bounded
   // to a space reads that space's acts, never the person's others. No grant

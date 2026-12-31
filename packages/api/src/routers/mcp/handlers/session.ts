@@ -1098,7 +1098,8 @@ export const sessionHandlers = {
       ...(args.proposalIds ?? []),
       ...(args.proposalId !== undefined ? [args.proposalId] : []),
     ].filter((id) => isUuid(id));
-    const { proposals } = await import("@synap/database");
+    const { proposals, personalRequestVisibleWhere } =
+      await import("@synap/database");
     const { ProposalStatus } = await import("@synap/database/schema");
     const { openLink } = await import("../../../utils/deep-links.js");
     const revertable = await db
@@ -1107,6 +1108,8 @@ export const sessionHandlers = {
       .where(
         and(
           eq(proposals.sessionId, sessionId),
+          // Another person's own request filed in this session is not named.
+          personalRequestVisibleWhere(userId),
           inArray(proposals.status, [
             ProposalStatus.APPROVED,
             ProposalStatus.AUTO_APPROVED,

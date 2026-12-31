@@ -30,6 +30,7 @@ import {
   or,
   skills,
   tools,
+  users,
 } from "@synap/database";
 import type { ProviderVerbSpec } from "@synap/database/schema";
 import {
@@ -204,4 +205,32 @@ export async function runUsesAPersonsAccount(
     );
   }
   return toolsArePerPerson(reader, toolIds, authMethod);
+}
+
+/**
+ * The person whose account the run a `capability.run` request asks for will
+ * use, or `null` when it uses nobody's. The ONE reading, for the filing door
+ * and for a run left unread (`settle-personal-requests.ts`). `asUserId` is
+ * whom the run runs as (`subjectUserId`): an agent reads as its person; an
+ * agent with no person stays itself (nobody can decide it, and the expiry
+ * sweep ends it). A failed read throws.
+ */
+export async function personWhoseAccountRunUses(
+  request: {
+    targetId: string;
+    data: Record<string, unknown>;
+    workspaceId: string | null;
+    asUserId: string;
+  },
+  reader: Reader = db
+): Promise<string | null> {
+  if (!(await runUsesAPersonsAccount(request, reader))) return null;
+  const [runner] = await reader
+    .select({ userType: users.userType, person: users.createdByUserId })
+    .from(users)
+    .where(eq(users.id, request.asUserId))
+    .limit(1);
+  return runner?.userType === "agent" && runner.person
+    ? runner.person
+    : request.asUserId;
 }

@@ -41,6 +41,7 @@ import {
 } from "@synap/database/schema";
 import {
   isAnothersPersonalRequest,
+  isUnreadRunRequest,
   type PersonalRequestRow,
 } from "@synap/database";
 import { isPodAdmin } from "./workspace-role.js";
@@ -62,7 +63,7 @@ type Database = typeof defaultDb;
  * (`scope-conditions.ts`, `userVisibleWhere`); every by-id read and decision
  * door checks it, and the apply door refuses to run it as anyone else.
  */
-export function isForeignLibraryProposal(
+export function isPersonalRequestOfAnother(
   // Every key REQUIRED: a row loaded without one would read as "not
   // personal" and pass — a select that forgets one must not compile.
   proposal: PersonalRequestRow,
@@ -71,12 +72,30 @@ export function isForeignLibraryProposal(
   return isAnothersPersonalRequest(proposal, userId);
 }
 
+/**
+ * The row with its waiting run's account read, if nobody had read it
+ * (`settle-personal-requests.ts`). Loaded only for such a row: the settle
+ * module brings what this gate's many light importers do not need.
+ */
+export async function settledRunRequest<
+  R extends PersonalRequestRow & {
+    id: string;
+    targetId: string;
+    workspaceId: string | null;
+  },
+>(row: R): Promise<R> {
+  if (!isUnreadRunRequest(row)) return row;
+  const { settleRunRequest } =
+    await import("../services/proposals/settle-personal-requests.js");
+  return settleRunRequest(row);
+}
+
 /** Throw NOT_FOUND for a personal proposal that is not `userId`'s (see above). */
-export function assertNotForeignLibraryProposal(
+export function assertNotPersonalRequestOfAnother(
   proposal: PersonalRequestRow,
   userId: string
 ): void {
-  if (isForeignLibraryProposal(proposal, userId)) {
+  if (isPersonalRequestOfAnother(proposal, userId)) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
   }
 }
@@ -93,22 +112,28 @@ export async function assertProposalVisibleTo(
 ): Promise<void> {
   const database = opts?.db ?? defaultDb;
 
-  const proposal = await database.query.proposals.findFirst({
+  const loaded = await database.query.proposals.findFirst({
     where: eq(proposals.id, proposalId),
     columns: {
+      id: true,
       workspaceId: true,
       data: true,
       agentUserId: true,
       targetType: true,
+      targetId: true,
       proposalType: true,
       subjectUserId: true,
+      status: true,
       createdBy: true,
     },
   });
 
-  if (!proposal) {
+  if (!loaded) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
   }
+  // A waiting run whose account was never read is read now, with the filing
+  // door's own function, so this page and the lists judge the same answer.
+  const proposal = await settledRunRequest(loaded);
   const proposalData = proposal.data as Record<string, unknown> | null;
   try {
     await assertLoadedProposalVisibleTo(
@@ -164,7 +189,7 @@ export async function admittedBeyondSeat(
  * proposal's `data` holds its source, up to 2 MB).
  */
 export type ProposalVisibilityFields = Parameters<
-  typeof assertNotForeignLibraryProposal
+  typeof assertNotPersonalRequestOfAnother
 >[0] & {
   workspaceId: string | null;
   /** `data.sourceId`, as stored (compared with the caller's id). */
@@ -204,7 +229,7 @@ export async function assertLoadedProposalVisibleTo(
 ): Promise<void> {
   const database = opts?.db ?? defaultDb;
   // Before the pod admin is let through below: a personal request is one person's.
-  assertNotForeignLibraryProposal(proposal, userId);
+  assertNotPersonalRequestOfAnother(proposal, userId);
 
   // Pod admins may view ANY proposal on their pod. The pod-admin surface is
   // pod-scoped authority, and a pod-wide proposal (workspaceId NULL) has no
@@ -299,13 +324,16 @@ export async function visibleProposalIds(
       data: proposals.data,
       agentUserId: proposals.agentUserId,
       targetType: proposals.targetType,
+      targetId: proposals.targetId,
       proposalType: proposals.proposalType,
       subjectUserId: proposals.subjectUserId,
+      status: proposals.status,
       createdBy: proposals.createdBy,
     })
     .from(proposals)
     .where(inArray(proposals.id, ids))
-    .then((all) => all.filter((r) => !isForeignLibraryProposal(r, userId)));
+    .then((all) => Promise.all(all.map(settledRunRequest)))
+    .then((all) => all.filter((r) => !isPersonalRequestOfAnother(r, userId)));
   if (rows.length === 0) return visible;
   if (await isPodAdmin(userId)) {
     for (const r of rows) visible.add(r.id);

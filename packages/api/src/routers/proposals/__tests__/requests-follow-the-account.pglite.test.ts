@@ -43,6 +43,7 @@ import {
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import { proposalUserFloor } from "../scope-conditions.js";
 import { completeProposalApproval } from "../apply-approval.js";
+import { settlePersonalRequests } from "../../../services/proposals/settle-personal-requests.js";
 
 const client = (
   database as unknown as {
@@ -190,23 +191,33 @@ describe("the filing door reads whose account a run uses", () => {
     expect(accountOf(picked)).toBe(ANA);
   });
 
-  it("stamps nobody for a tool with its own key or a builtin verb", async () => {
+  it("records nobody's account for a tool with its own key or a builtin verb", async () => {
     const key = await fileRun(KEY_TOOL, {
       capabilityKind: "tool",
       capabilityId: KEY_TOOL,
     });
     const builtin = await fileRun(BUILTIN_VERB, { skillId: BUILTIN_VERB });
-    expect(accountOf(key)).toBeUndefined();
-    expect(accountOf(builtin)).toBeUndefined();
+    // Read, and nobody's: `null`, never absent (absent is "not read yet").
+    expect(accountOf(key)).toBeNull();
+    expect(accountOf(builtin)).toBeNull();
   });
 
   it("drops a value the caller wrote into the request itself", async () => {
-    const forged = await fileRun(KEY_TOOL, {
-      capabilityKind: "tool",
-      capabilityId: KEY_TOOL,
-      actsWithAccountOf: BEN,
+    let row: { data: unknown } | undefined;
+    await db.transaction(async (tx) => {
+      row = (await createPendingProposal(
+        {
+          userId: ANA,
+          workspaceId: SHARED,
+          targetType: "entity",
+          targetId: randomUUID(),
+          proposalType: "create",
+          data: { title: "a note", actsWithAccountOf: BEN },
+        },
+        tx as Parameters<typeof createPendingProposal>[1]
+      )) as { data: unknown };
     });
-    expect(accountOf(forged)).toBeUndefined();
+    expect(row!.data as object).not.toHaveProperty("actsWithAccountOf");
   });
 });
 
@@ -279,5 +290,109 @@ describe("a request that follows one person's account", () => {
       .from(proposals)
       .where(eq(proposals.id, theirs.id));
     expect(after?.status).toBe("pending");
+  });
+
+  it("waiting with no reading of its account, is judged as its person's until read; the page reads it with the filing door's function, and the list then agrees", async () => {
+    const [theirs, ordinary] = [randomUUID(), randomUUID()];
+    for (const [id, tool] of [
+      [theirs, BROKER_TOOL],
+      [ordinary, KEY_TOOL],
+    ])
+      await q(
+        `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+         values ($1,$2,'pending','capability.run','capability',$3,$4::jsonb,$5,$5)`,
+        [
+          id,
+          SHARED,
+          tool,
+          JSON.stringify({ capabilityKind: "tool", capabilityId: tool }),
+          ANA,
+        ]
+      );
+    const listed = async (id: string, userId: string) =>
+      (
+        await db
+          .select({ id: proposals.id })
+          .from(proposals)
+          .where(and(eq(proposals.id, id), proposalUserFloor(userId)))
+      ).length === 1;
+    // Unread: the list keeps both to Ana.
+    expect(await listed(ordinary, BEN)).toBe(false);
+    // The space's owner opens the page: each is read, and judged on the reading.
+    const opens = (id: string) =>
+      assertProposalVisibleTo(id, BEN).then(
+        () => true,
+        () => false
+      );
+    expect(await opens(ordinary)).toBe(true);
+    expect(await opens(theirs)).toBe(false);
+    // The reading is stored, so the list now gives the same answers.
+    expect(await listed(ordinary, BEN)).toBe(true);
+    expect(await listed(theirs, BEN)).toBe(false);
+    const [stored] = await db
+      .select({ data: proposals.data })
+      .from(proposals)
+      .where(eq(proposals.id, theirs));
+    expect(accountOf(stored!)).toBe(ANA);
+  });
+});
+
+describe("a personal request nobody can decide", () => {
+  it("is ended when its person left the pod or is an agent with no person, and handed to the person of an agent that has one", async () => {
+    const [LEFT, LONE_AGENT, ANAS_AGENT] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$4,'human',null), ($2,$5,'agent',null), ($3,$6,'agent',$7)`,
+      [
+        LEFT,
+        LONE_AGENT,
+        ANAS_AGENT,
+        `${LEFT}@x.test`,
+        `${LONE_AGENT}@x.test`,
+        `${ANAS_AGENT}@x.test`,
+        ANA,
+      ]
+    );
+    await q(
+      `insert into pod_members (id, user_id, pod_role, removed_at) values ($1,$2,'member', now())`,
+      [randomUUID(), LEFT]
+    );
+    const message = async (subject: string) => {
+      const id = randomUUID();
+      await q(
+        `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+         values ($1,null,'pending','messaging.external.send','messaging',$2,'{}'::jsonb,$3,$3)`,
+        [id, randomUUID(), subject]
+      );
+      return id;
+    };
+    const ids = {
+      left: await message(LEFT),
+      loneAgent: await message(LONE_AGENT),
+      agentWithPerson: await message(ANAS_AGENT),
+      ana: await message(ANA),
+    };
+    await settlePersonalRequests();
+    const rows = await db
+      .select({
+        id: proposals.id,
+        status: proposals.status,
+        data: proposals.data,
+      })
+      .from(proposals)
+      .where(inArray(proposals.id, Object.values(ids)));
+    const by = new Map(rows.map((r) => [r.id, r]));
+    expect(by.get(ids.left)?.status).toBe("expired");
+    expect(by.get(ids.loneAgent)?.status).toBe("expired");
+    expect(by.get(ids.agentWithPerson)?.status).toBe("pending");
+    expect(accountOf(by.get(ids.agentWithPerson)!)).toBe(ANA);
+    expect(by.get(ids.ana)?.status).toBe("pending");
+    // Handed to her, Ana now opens it.
+    await expect(
+      assertProposalVisibleTo(ids.agentWithPerson, ANA)
+    ).resolves.toBeUndefined();
   });
 });
