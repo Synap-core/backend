@@ -130,8 +130,8 @@ function hub(
 async function sessionOf(person: string, title: string) {
   const id = randomUUID();
   await q(
-    `insert into focus_sessions (id, user_id, goal, title, status, created_at, updated_at) values ($1, $2, $3, $3, 'forming', now(), now())`,
-    [id, person, title]
+    `insert into focus_sessions (id, user_id, goal, title, status, created_at, updated_at) values ($1, $2, $3, $4, 'forming', now(), now())`,
+    [id, person, title, title]
   );
   return id;
 }
@@ -331,7 +331,10 @@ describe("a notification is sent to who may open what it is about", () => {
     async (_name, key) => {
       const report = async (workspaceId: string | null) => {
         const res = await hub(key, "/agent-runs", {
+          agentUserId: AGENT,
           agentType: "meta",
+          latencyMs: 1,
+          toolCount: 0,
           workspaceId,
           runStatus: "failed",
           errorMessage: "row 42 refused",
@@ -513,7 +516,7 @@ describe("a stored notification follows its reader", () => {
     ["person", READER],
     ["agent", AGENT],
   ])(
-    "a stored error of a %s's run is read by whose it is, the others read that it failed",
+    "a stored error of a run kept under its %s's id is read by whose it is, the others read that it failed",
     async (_name, runner) => {
       const automation = randomUUID();
       await q(
@@ -523,8 +526,8 @@ describe("a stored notification follows its reader", () => {
       const run = randomUUID();
       await q(
         `insert into events (id, timestamp, type, subject_id, subject_type, user_id, data, source)
-       values ($1, now(), 'agentRun.create.completed', $1::text, 'agentRun', $2, '{}'::jsonb, 'api')`,
-        [run, runner]
+       values ($1, now(), 'agentRun.create.completed', $2, 'agentRun', $3, '{}'::jsonb, 'api')`,
+        [run, run, runner]
       );
       const turn = randomUUID();
       await q(

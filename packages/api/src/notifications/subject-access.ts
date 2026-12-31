@@ -27,6 +27,7 @@ import {
   runWithoutGrant,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
+import { DAY_MS } from "@synap-core/types/time";
 import {
   noticeRule,
   type NoticeRef,
@@ -174,8 +175,6 @@ type StoredNotice = NoticeRef & {
   body?: string;
   createdAt: Date;
 };
-
-const DAY_MS = 86_400_000;
 
 /** Of the source ids of `notices`, those that are `userId`'s own. */
 async function ownSources(
