@@ -191,10 +191,19 @@ const OBJECT_ROOM_TABLES = {
   focus_session: focusSessions,
 } satisfies Record<ReadFloorType, unknown>;
 
+/** The registered floor of `type`; none in this process throws. */
+function floorOf(type: ReadFloorType): ObjectRoomFloor {
+  const floor = objectRoomFloors.get(type);
+  if (floor) return floor;
+  throw new Error(
+    `No read floor is registered for ${type} in this process: who reads it cannot be judged.`
+  );
+}
+
 /**
  * Which of `ids` `userId` may read, by the registered floor of `type`: a
  * person's own rule for a reader below the API (an automation run). No floor
- * registered in this process → none (fail closed).
+ * registered in this process THROWS: an unread rule is never "nobody".
  */
 export async function readableObjectIds(
   database: Pick<typeof Db, "select">,
@@ -202,8 +211,8 @@ export async function readableObjectIds(
   userId: string,
   ids: readonly string[]
 ): Promise<Set<string>> {
-  const floor = objectRoomFloors.get(type);
-  if (!floor || ids.length === 0) return new Set();
+  if (ids.length === 0) return new Set();
+  const floor = floorOf(type);
   // Aliased: the floor queries the object's own table, which would otherwise
   // shadow the id it correlates to and admit every row.
   // Every table keys on a uuid `id`, the only column read here.
@@ -273,12 +282,7 @@ export function everybodyReadsClause(
   if (people.length === 0) {
     throw new Error("everybodyReadsClause: nobody to ask is no answer.");
   }
-  const floor = objectRoomFloors.get(type);
-  if (!floor) {
-    throw new Error(
-      `No read floor is registered for ${type} in this process: what everybody reads cannot be judged.`
-    );
-  }
+  const floor = floorOf(type);
   // Aliased, as in `readableObjectIds`: the floor queries the object's own
   // table, which would otherwise shadow the id it is handed. The alias is the
   // only table of its level, so `objectId` reaches the outer row.

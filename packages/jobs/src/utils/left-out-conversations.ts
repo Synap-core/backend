@@ -22,10 +22,12 @@ const logger = createLogger({ module: "left-out-conversations" });
 const TOLD_FOR_MS = windowMs("leftOutConversationTold");
 
 /**
- * It read less; a message did not start it; one naming no conversation; or
- * it read fewer records (`countNotShared`, the record twin of "read").
+ * It read less; a message did not start it; one naming no conversation; it
+ * read fewer records (`countNotShared`, the record twin of "read"); or, set to
+ * read the whole pod, a record of its space did not start it.
  */
-export type LeftOutWhat = "read" | "start" | "unnamed" | "records";
+export type LeftOutWhat =
+  "read" | "start" | "unnamed" | "records" | "record_start";
 
 export interface LeftOut {
   conversations: number;

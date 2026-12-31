@@ -22304,6 +22304,7 @@ declare const OperationalEventTypes: {
 			inSpace: import("zod").ZodBoolean;
 			what: import("zod").ZodEnum<{
 				read: "read";
+				record_start: "record_start";
 				records: "records";
 				start: "start";
 				unnamed: "unnamed";

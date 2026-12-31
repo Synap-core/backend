@@ -139,6 +139,9 @@ export function runEntityVisibilityWhere(
   return entityQueryVisibilityWhere({ workspaceId, ownerId });
 }
 
+/** Who reads each place already asked: a space by its id, or `"pod"`. */
+export type ReadersAsked = Map<string, Promise<string[]>>;
+
 /**
  * WHO a run's records are read by, besides what its owner's own floor already
  * holds: the people every record it reads must be readable by.
@@ -157,17 +160,25 @@ export async function runReaders(args: {
   workspaceId: string | null;
   ownerId?: string;
   readScope?: AutomationReadScope;
+  /** Who reads each place, once for a caller that asks for many runs. */
+  asked?: ReadersAsked;
 }): Promise<string[] | null> {
-  const { workspaceId, ownerId } = args;
+  const { workspaceId, ownerId, asked = new Map() } = args;
+  const readersIn = (where: { space: string } | "pod") => {
+    const key = where === "pod" ? where : where.space;
+    const readers = asked.get(key) ?? readersOf(db, where);
+    asked.set(key, readers);
+    return readers;
+  };
   if (workspaceId === null) return null;
   const person = ownerId
     ? ((await personOfOwner(db, ownerId)) ?? ownerId)
     : null;
-  const space = await readersOf(db, { space: workspaceId });
+  const space = await readersIn({ space: workspaceId });
   if (args.readScope === "pod") {
     return [
       ...new Set([
-        ...(await readersOf(db, "pod")),
+        ...(await readersIn("pod")),
         ...space,
         ...(person ? [person] : []),
       ]),

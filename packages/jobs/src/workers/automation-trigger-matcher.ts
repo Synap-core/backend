@@ -51,7 +51,6 @@ import {
   canUserSeeChannel,
   channelsEverybodyReads,
   everybodyReadsClause,
-  hasObjectRoomFloor,
   readableObjectIds,
   type ReadFloorType,
 } from "@synap/database/channel-visibility";
@@ -109,7 +108,11 @@ import {
 import { syncProcessOnEvent } from "../utils/process-sync.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { STARTER_AUTOMATION_ROLE } from "@synap-core/types/processes";
-import { runEntityVisibilityWhere, runReaders } from "./entity-query-scope.js";
+import {
+  runEntityVisibilityWhere,
+  runReaders,
+  type ReadersAsked,
+} from "./entity-query-scope.js";
 
 const logger = createLogger({ module: "automation-trigger-matcher" });
 
@@ -1629,11 +1632,6 @@ export async function dropNotReadingTheRecord<
   const reads = new Map<string, boolean>();
   for (const person of new Set(persons.values())) {
     if (!person) continue;
-    if (!hasObjectRoomFloor(type)) {
-      throw new Error(
-        `No read floor is registered for ${type} in this process: who reads it cannot be judged.`
-      );
-    }
     const readable = await readableObjectIds(db, type, person, [recordId]);
     reads.set(person, readable.has(recordId));
   }
@@ -1674,7 +1672,13 @@ async function notReadByItsRunsReaders(
   }>,
   type: "entity" | "focus_session" | "track",
   id: string,
-  runSpaceOf: (automationWorkspaceId: string | null) => string | null
+  run: {
+    spaceOf: (automationWorkspaceId: string | null) => string | null;
+    /** One event asks who reads a space once. */
+    asked: ReadersAsked;
+    /** Judged as runs of this scope; absent, each by its own. */
+    readScope?: AutomationReadScope;
+  }
 ): Promise<ReadonlySet<string>> {
   // Every one keys on a uuid `id`, the only column read here.
   const table = {
@@ -1686,14 +1690,15 @@ async function notReadByItsRunsReaders(
   const reads = new Map<string, boolean>();
   const unread = new Set<string>();
   for (const automation of candidates) {
-    const workspaceId = runSpaceOf(automation.workspaceId);
-    const readScope = readScopeOf(automation.triggerConfig);
+    const workspaceId = run.spaceOf(automation.workspaceId);
+    const readScope = run.readScope ?? readScopeOf(automation.triggerConfig);
     const key = `${workspaceId ?? ""}|${automation.createdBy}|${readScope}`;
     if (!reads.has(key)) {
       const people = await runReaders({
         workspaceId,
         ownerId: automation.createdBy,
         readScope,
+        asked: run.asked,
       });
       const found = people
         ? await db
@@ -1756,28 +1761,41 @@ async function playbookStepsOf(
 }
 
 /**
- * Of the automations a message starts, those whose person may not read the
- * record it is filed on: their run is handed the message without it
- * (`messageInputWithoutRecord`). The person whose event it is reads their own.
- * A failed read throws, before any run is made.
+ * Of the automations a message starts, those whose run is handed the message
+ * without the record it is filed on (`messageInputWithoutRecord`): its person
+ * does not read that record (the person whose event it is reads their own), or
+ * somebody who reads the run does not (`notReadByItsRunsReaders`, as for every
+ * record's event). A failed read throws, before any run is made.
  */
 async function notReadingTheMessagesRecord(
-  automationsStarted: ReadonlyArray<{ id: string; createdBy: string }>,
+  automationsStarted: Parameters<typeof notReadByItsRunsReaders>[0],
   eventActorIds: readonly string[],
   event: {
     entityId: string | undefined;
     subjectId: string;
     data: Record<string, unknown> | undefined;
-  }
+  },
+  run: Parameters<typeof notReadByItsRunsReaders>[3]
 ): Promise<ReadonlySet<string>> {
   // Filed on something that is no entity: its subject names that thing.
   const recordId =
     event.entityId ??
     (event.subjectId !== event.data?.channelId ? event.subjectId : undefined);
-  const foreign = automationsStarted.filter(
-    (a) => !eventActorIds.includes(a.createdBy)
+  if (!recordId || automationsStarted.length === 0) return new Set();
+  const withheld = new Set(
+    isUuid(recordId)
+      ? await notReadByItsRunsReaders(
+          automationsStarted,
+          "entity",
+          recordId,
+          run
+        )
+      : []
   );
-  if (!recordId || foreign.length === 0) return new Set();
+  const foreign = automationsStarted.filter(
+    (a) => !withheld.has(a.id) && !eventActorIds.includes(a.createdBy)
+  );
+  if (foreign.length === 0) return withheld;
   const persons = await personsOfOwners(
     db,
     foreign.map((a) => a.createdBy)
@@ -1788,11 +1806,41 @@ async function notReadingTheMessagesRecord(
     const readable = await readableObjectIds(db, "entity", person, [recordId]);
     if (readable.has(recordId)) readers.add(person);
   }
-  return new Set(
-    foreign
-      .filter((a) => !readers.has(persons.get(a.createdBy) ?? ""))
-      .map((a) => a.id)
+  for (const a of foreign) {
+    if (!readers.has(persons.get(a.createdBy) ?? "")) withheld.add(a.id);
+  }
+  return withheld;
+}
+
+/**
+ * An automation set to read the whole pod does not start on a record its own
+ * space reads when somebody on the pod does not: its person is told, and only
+ * they are (`tellLeftOut`). One the space itself does not all read is not said.
+ */
+async function tellStoppedByThePod(
+  stopped: Parameters<typeof notReadByItsRunsReaders>[0],
+  recordId: string,
+  run: Parameters<typeof notReadByItsRunsReaders>[3]
+): Promise<void> {
+  const readsThePod = stopped.filter(
+    (a) => readScopeOf(a.triggerConfig) === "pod"
   );
+  if (readsThePod.length === 0) return;
+  const notInTheSpace = await notReadByItsRunsReaders(
+    readsThePod,
+    "entity",
+    recordId,
+    { ...run, readScope: DEFAULT_AUTOMATION_READ_SCOPE }
+  );
+  for (const automation of readsThePod) {
+    if (notInTheSpace.has(automation.id)) continue;
+    await tellLeftOut({
+      automationId: automation.id,
+      ownerId: automation.createdBy,
+      workspaceId: run.spaceOf(automation.workspaceId),
+      what: "record_start",
+    });
+  }
 }
 
 /**
@@ -2302,11 +2350,6 @@ export async function handleAutomationTriggerMatch(job: {
     );
   }
 
-  // ── A record's event: only automations whose person reads it ──────────
-  // Every space and audience rule above judges WHERE an automation may run;
-  // this judges WHAT the event is about. Webhook deliveries name no record.
-  // A message whose conversation the conversation rules judge below is theirs
-  // to decide (decision eff3f76e): the record it is filed on does not.
   // Pod-wide events (null event workspace) run each matched automation IN ITS
   // OWN workspace; for the non-null path this equals `workspaceId`, unchanged.
   // A pod-wide SUBJECT announced from a space runs each match in its own
@@ -2317,46 +2360,6 @@ export async function handleAutomationTriggerMatch(job: {
     podWideSubject
       ? (automationWorkspaceId ?? workspaceId)
       : (workspaceId ?? automationWorkspaceId);
-  // A session's or a goal's event: its readers decide, as its record's do. In
-  // a space its words are left out of the input below, so it still starts.
-  const work = workJudged(eventType, subjectId, data);
-  if (allAutomations.length > 0) {
-    const about =
-      conversationJudged(eventType, data) === undefined
-        ? deriveEventScopeEntityId({ eventType, subjectId, data })
-        : undefined;
-    // A move of a session or a goal names itself as its subject: no record.
-    const recordId = about === work?.id ? undefined : about;
-    const keptEvent = await dropNotReadingTheRecord(
-      await dropNotReadingTheRecord(
-        [...allAutomations],
-        eventActorIds,
-        recordId
-      ),
-      eventActorIds,
-      work?.id,
-      work?.type
-    );
-    // In a space, a record's event starts only what everybody there reads: the
-    // run is theirs to read, and its input names the record.
-    const unread =
-      recordId && !work
-        ? await notReadByItsRunsReaders(
-            keptEvent,
-            "entity",
-            recordId,
-            runSpaceOf
-          )
-        : new Set<string>();
-    for (const automationId of unread) {
-      logger.info(
-        { automationId, eventType },
-        "Skipping automation — not everybody who would read its run reads this record"
-      );
-    }
-    allAutomations.length = 0;
-    allAutomations.push(...keptEvent.filter((a) => !unread.has(a.id)));
-  }
 
   if (allAutomations.length === 0 && webhookAutomations.length === 0) return;
 
@@ -2523,44 +2526,91 @@ export async function handleAutomationTriggerMatch(job: {
     }
   }
 
+  // Who reads what the event is about: asked of the matched ones only, so an
+  // event costs nothing for the others, and nobody is told of one that would
+  // not have started.
+  let eventRuns = eventDecisions.runs;
+  const keepRuns = (kept: ReadonlyArray<{ id: string }>) => {
+    const ids = new Set(kept.map((a) => a.id));
+    eventRuns = eventRuns.filter((r) => ids.has(r.candidate.id));
+  };
+  const matched = () => eventRuns.map((r) => r.candidate.automation);
+  const itsRuns = { spaceOf: runSpaceOf, asked: new Map() as ReadersAsked };
+
+  // ── A record's event: only automations whose person reads it ──────────
+  // Every space and audience rule above judges WHERE an automation may run;
+  // this judges WHAT the event is about. Webhook deliveries name no record.
+  // A message whose conversation the conversation rules judge below is theirs
+  // to decide (decision eff3f76e): the record it is filed on does not.
+  // A session's or a goal's event: its readers decide, as its record's do. In
+  // a space its words are left out of the input below, so it still starts.
+  const work = workJudged(eventType, subjectId, data);
+  const about =
+    conversationJudged(eventType, data) === undefined
+      ? scopeEntityId
+      : undefined;
+  // A move of a session or a goal names itself as its subject: no record.
+  const recordId = about === work?.id ? undefined : about;
+  keepRuns(await dropNotReadingTheRecord(matched(), eventActorIds, recordId));
+  keepRuns(
+    await dropNotReadingTheRecord(
+      matched(),
+      eventActorIds,
+      work?.id,
+      work?.type
+    )
+  );
+  // In a space, a record's event starts only what everybody there reads: the
+  // run is theirs to read, and its input names the record.
+  if (recordId && !work) {
+    const unread = await notReadByItsRunsReaders(
+      matched(),
+      "entity",
+      recordId,
+      itsRuns
+    );
+    if (unread.size > 0) {
+      logger.info(
+        { automationIds: [...unread], eventType },
+        "Skipping automations — not everybody who would read their run reads this record"
+      );
+      await tellStoppedByThePod(
+        matched().filter((a) => unread.has(a.id)),
+        recordId,
+        itsRuns
+      );
+      keepRuns(matched().filter((a) => !unread.has(a.id)));
+    }
+  }
+
   // A message starts only the automations of who reads the conversation, and
   // in a space only when everybody there reads it: the run carries its text.
-  // Asked of the matched ones only, so nobody is told of one that would not
-  // have started.
-  let eventRuns = eventDecisions.runs;
   if (conversationRulesApply(eventType) && eventRuns.length > 0) {
-    const kept = new Set(
-      (
-        await dropUnsharedConversation(
-          await dropNotReadingTheConversation(
-            eventRuns.map((r) => r.candidate.automation),
-            eventActorIds,
-            data?.channelId
-          ),
-          data?.channelId,
-          (a) => workspaceId ?? a.workspaceId
-        )
-      ).map((a) => a.id)
+    keepRuns(
+      await dropUnsharedConversation(
+        await dropNotReadingTheConversation(
+          matched(),
+          eventActorIds,
+          data?.channelId
+        ),
+        data?.channelId,
+        (a) => workspaceId ?? a.workspaceId
+      )
     );
-    eventRuns = eventRuns.filter((r) => kept.has(r.candidate.id));
   }
   // The conversation started them; the record it is filed on is judged on its
   // own, per run.
   const withoutRecord = conversationRulesApply(eventType)
     ? await notReadingTheMessagesRecord(
-        eventRuns.map((r) => r.candidate.automation),
+        matched(),
         eventActorIds,
-        { entityId: scopeEntityId, subjectId, data }
+        { entityId: scopeEntityId, subjectId, data },
+        itsRuns
       )
     : new Set<string>();
 
   const withoutWords = work
-    ? await notReadByItsRunsReaders(
-        eventRuns.map((r) => r.candidate.automation),
-        work.type,
-        work.id,
-        runSpaceOf
-      )
+    ? await notReadByItsRunsReaders(matched(), work.type, work.id, itsRuns)
     : new Set<string>();
   const stepsIn =
     withoutWords.size > 0 ? await playbookStepsOf(data?.playbookId) : () => [];

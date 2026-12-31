@@ -134,6 +134,9 @@ beforeAll(async () => {
   await h.client!.exec(
     "create unique index automation_claims_uniq on automation_claims (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), namespace, claim_key)"
   );
+  await h.client!.exec(
+    "create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null"
+  );
 }, 120_000);
 
 beforeEach(async () => {
@@ -552,8 +555,27 @@ describe("an event about a record kept for its person", () => {
     );
     await q(`insert into pod_members (user_id) values ($1)`, [MEMBER]);
     try {
-      await announce(CREATE, await record(WS), WS);
+      const told = async () =>
+        (
+          await q<{ to: string; space: string | null; text: string }>(
+            `select user_id as "to", workspace_id as space, payload::text as text from event_outbox
+              where type = 'automation.conversation_left_out.completed' and payload ->> 'subjectId' in ($1, $2)`,
+            [pod, space]
+          )
+        ).rows;
+      // One its own space does not all read: nothing is said.
+      await announce(CREATE, await record(null), WS);
+      expect(await told()).toEqual([]);
+      const ofTheSpace = await record(WS);
+      await announce(CREATE, ofTheSpace, WS);
       expect([fired(pod), fired(space)]).toEqual([0, 1]);
+      // Its person is told, in no space, and no record is named.
+      const [said, ...more] = await told();
+      expect(more).toEqual([]);
+      expect(said).toMatchObject({ to: PERSON, space: null });
+      expect(said!.text).toMatch(/record_start/);
+      expect(said!.text).toContain(pod);
+      expect(said!.text).not.toContain(ofTheSpace);
       // CONTROL: once they sit in the space, they read its records.
       await q(
         `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
@@ -673,23 +695,30 @@ describe("an event about a record kept for its person", () => {
 
   describe("a message: the conversation decides, not the record it is filed on", () => {
     const MESSAGE = "external_message.received.completed";
-    const conversation = async (type: "group" | "thread") => {
+    const conversation = async (
+      type: "group" | "thread",
+      space: string = WS
+    ) => {
       const id = randomUUID();
       await q(
         `insert into channels (id, user_id, workspace_id, title, channel_type, status, metadata)
          values ($1, $2, $3, 'c', $4, 'active', '{}'::jsonb)`,
-        [id, PERSON, WS, type]
+        [id, PERSON, space, type]
       );
       return id;
     };
-    const arrives = (contact: string, channelId: string | undefined) =>
+    const arrives = (
+      contact: string,
+      channelId: string | undefined,
+      space: string = WS
+    ) =>
       handleAutomationTriggerMatch({
         data: {
           eventType: MESSAGE,
           // As the recorder owes it: the record the conversation is filed on.
           subjectId: contact,
           userId: PERSON,
-          workspaceId: WS,
+          workspaceId: space,
           eventId: randomUUID(),
           data: {
             entityId: contact,
@@ -744,7 +773,7 @@ describe("an event about a record kept for its person", () => {
       });
     });
 
-    it("the same message: its person's own automation, and one of a colleague who reads the contact, are handed it whole", async () => {
+    it("on a contact everybody in the space reads, each is handed it whole; on one they do not, nobody's run there names it", async () => {
       const mine = await onMessage(PERSON);
       const theirs = await onMessage(OTHER);
       const shared = await record(WS);
@@ -775,8 +804,33 @@ describe("an event about a record kept for its person", () => {
       );
       await arrives(own, channelId);
       const run = await kept(mine);
-      expect(run).toMatchObject(whole(own));
-      expect(run.input).not.toHaveProperty("recordWithheld");
+      expect(run.text).not.toContain(own);
+      expect(run.subject).toBeNull();
+      expect(run.input).toMatchObject({
+        subjectId: channelId,
+        recordWithheld: true,
+        data: { content: "hello" },
+      });
+
+      // CONTROL: where its person is alone, their run is handed it whole.
+      const ALONE = randomUUID();
+      await q(
+        `insert into workspaces (id, name, owner_id, settings) values ($1, 'Mine', $2, '{}'::jsonb)`,
+        [ALONE, PERSON]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+        [randomUUID(), ALONE, PERSON]
+      );
+      const alone = await automation({
+        workspaceId: ALONE,
+        filters: {},
+        config: { eventPattern: "message.received" },
+      });
+      await arrives(own, await conversation("thread", ALONE), ALONE);
+      const theirOwn = await kept(alone);
+      expect(theirOwn).toMatchObject(whole(own));
+      expect(theirOwn.input).not.toHaveProperty("recordWithheld");
     });
 
     it("a message event no conversation rule judges follows its record: a private one starts nobody's", async () => {
