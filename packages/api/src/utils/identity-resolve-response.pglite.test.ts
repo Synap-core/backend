@@ -25,6 +25,7 @@ await import("./object-room-floors.js");
 const { registerIdentityRoutes } =
   await import("../routers/hub-protocol/rest/identity.js");
 const { entityHandlers } = await import("../routers/mcp/handlers/entity.js");
+const { resolveIdentity } = await import("@synap/database");
 
 const ME = randomUUID();
 const OTHER = randomUUID();
@@ -126,5 +127,34 @@ describe.each([
         entityTitle: "Robin Ashgrove",
       });
     }
+  });
+});
+
+describe("resolveIdentity, an agent", () => {
+  const AGENT = randomUUID();
+  const STRAY = randomUUID();
+
+  beforeAll(async () => {
+    await client.query(
+      `insert into users (id, user_type, created_by_user_id) values ($1,'agent',$2), ($3,'agent',null)`,
+      [AGENT, ME, STRAY]
+    );
+  });
+
+  const match = async (userId: string, type: string, value: string) =>
+    (
+      await resolveIdentity(h.db as never, {
+        userId,
+        signals: [{ type, value }],
+      })
+    ).entity?.id;
+
+  it("matches what its person reads, and nothing of another's", async () => {
+    expect(await match(AGENT, "github_username", "robin")).toBe(mine);
+    expect(await match(AGENT, "email", "held@example.com")).toBeUndefined();
+  });
+
+  it("with no person behind it, matches nothing", async () => {
+    expect(await match(STRAY, "github_username", "robin")).toBeUndefined();
   });
 });
