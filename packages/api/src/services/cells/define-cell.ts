@@ -721,8 +721,13 @@ export function emitCellWritten(
  *     Else the cell starts with none: a review, a draft, an install and an
  *     agent's push all alike.
  *
- * `write` undefined: the column is left alone. `lost`: what the row had and no
- * longer has; the code may still name them, the frame blocks them.
+ * The row stays locked until this write commits (`db` is its transaction), so
+ * the list decided here is about the code it lands on. The column is left alone
+ * (`write` undefined) only for the same code: other code, and a new row,
+ * always write their list, an empty one included.
+ *
+ * `lost`: what the row had and no longer has; the code may still name them, the
+ * frame blocks them.
  */
 async function sitesAsWritten(
   input: DefineCellInput,
@@ -749,17 +754,17 @@ async function sitesAsWritten(
           : isNull(widgetDefinitions.workspaceId)
       )
     )
-    .limit(1);
+    .limit(1)
+    .for("update");
   const had = row?.externalHosts ?? [];
   const stated = input.externalHosts;
-  if (!row || had.length === 0) {
-    return { write: stated === undefined ? undefined : [], lost: [] };
-  }
-  const keeps = keepsItsSites(row, {
-    rendererSource: input.rendererSource,
-    deps: input.deps,
-    reads: await readsAsWritten(input, typeKey, workspaceId, db),
-  });
+  const keeps =
+    !!row &&
+    keepsItsSites(row, {
+      rendererSource: input.rendererSource,
+      deps: input.deps,
+      reads: await readsAsWritten(input, typeKey, workspaceId, db),
+    });
   if (!keeps) {
     // A writer that states a list knows what it leaves out: nothing is lost.
     return { write: [], lost: stated === undefined ? had : [] };

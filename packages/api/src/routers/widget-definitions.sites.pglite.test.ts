@@ -261,11 +261,15 @@ describe("a person saves a cell that reads a website", () => {
 });
 
 describe("a later save", () => {
-  it("that says nothing keeps the list, and says so", async () => {
+  it("that says nothing about the list: the same code keeps it, new code loses it, and the answer says so", async () => {
     await saveWithYes(reads(API));
-    const r = await save({ rendererSource: PLAIN });
-    expect(r.data).toMatchObject({ externalHosts: [API] });
+    const same = await save({ rendererSource: reads(API), name: "Renamed" });
+    expect(same.data).toMatchObject({ externalHosts: [API] });
     expect((await stored()).external_hosts).toEqual([API]);
+
+    const changed = await save({ rendererSource: PLAIN });
+    expect(changed.data).toMatchObject({ externalHosts: null });
+    expect((await stored()).external_hosts).toBeNull();
   });
 
   it("whose source reads one more site asks again, naming the new one; the live cell stays", async () => {

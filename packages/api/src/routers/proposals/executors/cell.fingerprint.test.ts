@@ -154,6 +154,13 @@ describe("cell/define executor — approval per fingerprint", () => {
     await expect(
       runAsBrowserPerson(() => approve(stamped, { ...PERSON, keyType: "pat" }))
     ).rejects.toThrow(/Only a person/);
+    // Another site on the pod's domain shares the person's sign-in.
+    const sibling = new Request("https://pod.acme.example/trpc", {
+      headers: { origin: "https://files.acme.example" },
+    });
+    await expect(
+      runAsBrowserPerson(() => approve(stamped, { ...PERSON, req: sibling }))
+    ).rejects.toThrow(/Only a person/);
     expect(h.defineCalls).toHaveLength(0);
     h.storedReads.length = 0;
 
