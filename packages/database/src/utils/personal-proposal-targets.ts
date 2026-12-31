@@ -409,18 +409,18 @@ export function personalRequestOwnerSql(): SQL<string | null> {
  */
 export function personalRequestHasNoPersonSql(): SQL {
   const named = personalRequestOwnerSql();
-  // Who the row names, an agent read as its person (one users read).
+  // Two sets, each read once: the users who stand for a person, and those
+  // whose person was removed from the pod and not invited back.
   return sql`(
     ${named} IS NULL
-    OR NOT EXISTS (
-      SELECT 1 FROM users u
-      WHERE u.id = ${named}
-        AND (u.user_type <> 'agent' OR u.created_by_user_id IS NOT NULL)
+    OR ${named} NOT IN (
+      SELECT u.id FROM users u
+      WHERE u.user_type <> 'agent' OR u.created_by_user_id IS NOT NULL
     )
-    OR EXISTS (
-      SELECT 1 FROM users u
+    OR ${named} IN (
+      SELECT u.id FROM users u
       JOIN pod_members pm ON pm.user_id = CASE WHEN u.user_type = 'agent' THEN u.created_by_user_id ELSE u.id END
-      WHERE u.id = ${named} AND pm.removed_at IS NOT NULL
+      WHERE pm.removed_at IS NOT NULL
         AND NOT EXISTS (
           SELECT 1 FROM workspace_members wm
           WHERE wm.user_id = pm.user_id AND wm.joined_at > pm.removed_at
