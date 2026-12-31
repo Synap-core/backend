@@ -6,7 +6,10 @@
  *   stuck            — longer in its step than the step's `stuckAfterDays`;
  *   late             — the date its step is bound to (`dateBinding`) passed;
  *   approaching      — that date is at most {@link DATE_APPROACHING_DAYS} ahead;
- *   hold_review_due  — its pause's `reviewBy` passed and it is still paused.
+ *   hold_review_due  — its pause's `reviewBy` passed and it is still paused;
+ *   quiet            — nobody spoke to it for longer than its step's
+ *                      `quietAfterDays` (`lastInteractionAt`), whatever step
+ *                      it stood in meanwhile.
  *
  * And three about DEV WORK (plan 5513a09a P4.1), raised on the session that
  * owns it (`api/services/status/dev-signals.ts`, read from the newest
@@ -33,6 +36,7 @@ export const STATUS_SIGNALS = [
   "late",
   "approaching",
   "hold_review_due",
+  "quiet",
   "pr_green_unmerged",
   "pr_red_idle",
   "main_red_unowned",

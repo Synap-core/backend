@@ -6,7 +6,11 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { catalogProblems, setAmbientCatalogLocale } from "../../i18n/index.js";
-import { changeSentence, type ChangeSentenceRow } from "./change-sentence.js";
+import {
+  changeSentence,
+  sameChange,
+  type ChangeSentenceRow,
+} from "./change-sentence.js";
 import { changeCopy } from "./change-copy.js";
 import {
   fieldLine,
@@ -694,6 +698,26 @@ describe("a group of requests", () => {
     ).toBe(
       "Deletes the list “Old newsletter”: can’t be undone; adds the note “Pricing call”; changes the supplier “Acme”: phone, city"
     );
+  });
+
+  it('leaves out "can’t be undone" when the page says it beside', () => {
+    expect(changeSentence([STORED.delete!], { undoneSaid: true })).toBe(
+      "Deletes the list “Old newsletter”"
+    );
+  });
+
+  it("the names alone, only when every request makes the same change", () => {
+    const again = { ...STORED.transition!, targetId: id(7) };
+    expect(sameChange([STORED.transition!, again])).toEqual([
+      "Login fails",
+      "Login fails",
+    ]);
+    expect(sameChange([STORED.transition!, STORED.update!])).toBeNull();
+    // Many records in one request, or a title of its own: never one name.
+    expect(sameChange([STORED.update_pack!])).toBeNull();
+    expect(
+      sameChange([{ ...STORED.update!, listOmitted: { fields: ["phone"] } }])
+    ).toBeNull();
   });
 
   it("one recording only when every request came from it", () => {

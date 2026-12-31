@@ -634,6 +634,7 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
     expect(navSection("permissions").landing).toBe("permissions");
     expect(row("permissions")?.pages.map((p) => p.id)).toEqual([
       "permRoles",
+      "whoCan",
       "approvals",
     ]);
     expect(navLabel("permRoles")).toBe("Roles");
@@ -643,11 +644,10 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
     expect(navItem("calibration").within).toBe("approvals");
   });
 
-  it("keeps Who can do what one click down: its own address, lit as Permissions, never a row", () => {
+  it("lists Who can do what under Permissions, lit as its own row", () => {
     expect(navHref("whoCan")).toBe("/access");
-    expect(navItem("whoCan").within).toBe("permissions");
-    expect(NAV_SECTIONS.flatMap((s) => s.pages)).not.toContain("whoCan");
-    expect(activeNavId("/access")).toBe("permissions");
+    expect(navItem("whoCan").within).toBeUndefined();
+    expect(activeNavId("/access")).toBe("whoCan");
     expect(activeSectionId("/access")).toBe("permissions");
     // A role's page lights Roles, not the home.
     expect(activeNavId("/permissions/roles/agent-read-propose")).toBe(

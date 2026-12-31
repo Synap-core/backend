@@ -788,7 +788,7 @@ describe("a request a floor routed", () => {
     expect(seen).not.toContain(ALWAYS);
     expect(seen).toContain(NEVER);
     expect(text(html)).toContain(
-      "No rule can skip this: An AI's change set off one of your automations"
+      "No exception can skip this: An AI's change set off one of your automations"
     );
   });
 
