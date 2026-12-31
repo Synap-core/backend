@@ -110,8 +110,11 @@ export const resourceShares = pgTable("resource_shares", {
   tokenHash: text("token_hash"),
   /**
    * The same token, ENCRYPTED (0613, `services/sharing/kept-token.ts`, the
-   * only reader): never select it in a listing. NULL when the pod has no field
-   * key, for a link made before 0613, and once revoked (the trigger clears it).
+   * only reader): never select it in a listing. With SYNAP_FIELD_KEYS the value is
+   * bound to its row; with SYNAP_SERVICE_ENCRYPTION_KEY alone it is in the
+   * older format, which is not, so the reader checks it against `token_hash`.
+   * NULL when the pod has neither key, for a link made before 0613, and once
+   * revoked (the trigger clears it).
    */
   tokenEncrypted: text("token_encrypted"),
   /** @deprecated legacy, never written after 0276 */

@@ -77,6 +77,10 @@ export const en = {
     "The link stops working for everyone who has it. It can’t be brought back.",
   "share.public.link.checking": "Reading the link…",
   "share.public.link.unread": "Couldn’t read the link.",
+  "share.public.failed.unsure":
+    "No confirmation came back: it may have happened or not. Check where it stands here, then try again.",
+  "share.public.failed.unsureOn":
+    "No confirmation came back: public links may be on in this space now, or not. Nothing was published. Check where it stands here, then try again.",
   "share.public.failed.on": "Public links are now on in this space.",
   "share.public.failed.afterOn":
     "Public links are now on in this space, but nothing was published. Try again.",
@@ -478,6 +482,10 @@ export const fr: Catalog<typeof en> = {
     "Le lien ne fonctionnera plus pour personne. Il ne pourra pas être rétabli.",
   "share.public.link.checking": "Lecture du lien…",
   "share.public.link.unread": "Impossible de lire le lien.",
+  "share.public.failed.unsure":
+    "Aucune confirmation n’est arrivée : c’est peut-être fait, ou non. Vérifiez ici où cela en est, puis réessayez.",
+  "share.public.failed.unsureOn":
+    "Aucune confirmation n’est arrivée : les liens publics sont peut-être activés dans cet espace, ou non. Rien n’a été publié. Vérifiez ici où cela en est, puis réessayez.",
   "share.public.failed.on":
     "Les liens publics sont maintenant activés dans cet espace.",
   "share.public.failed.afterOn":

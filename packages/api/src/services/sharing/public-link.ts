@@ -3,20 +3,22 @@
  * (`kept-token.ts`), and this is the one place it is read back.
  *
  *   sealed   when a publish makes the token (`applyPublish`), through the
- *            field-crypto door, bound to its row. A pod with no field key
- *            keeps nothing: the link is then handed out once, as before.
+ *            field-crypto door. A pod with no field key keeps nothing: the
+ *            link is then handed out once, as before.
  *   opened   by {@link publicLink} alone, for one record at a time, to a
- *            signed-in person who may stop that link ({@link loadManagedRecord},
+ *            person signed in here or in a Synap app, who may stop that link ({@link loadManagedRecord},
  *            what `revokePublication` itself asks). Never to a key or an agent.
  *   cleared  when the link is stopped, in the same write (`revokePublication`);
  *            the table's own trigger holds every other revoke to it.
  *
- * A public read still finds a token by its hash alone. No listing, status,
- * audit entry or error carries the token or its sealed form.
+ * A public read still finds a token by its hash alone. No listing, status or
+ * error carries the token or its sealed form. Each time a link is handed back,
+ * one audit line says which share and to whom, never the link.
  */
 
 import { and, desc, eq, getDb, isNull } from "@synap/database";
 import { resourceShares } from "@synap/database/schema";
+import { auditLog } from "../../utils/audit-log.js";
 import { sharePageUrl } from "../../utils/deep-links.js";
 import { openShareToken } from "./kept-token.js";
 import { isPublicationLive } from "./publication-live.js";
@@ -81,5 +83,19 @@ export async function publicLink(
     podAdminDraws: await podAdminDrawsBody(database, record.documentId),
     runsScripts: await versionRunsScripts(database, record.documentId, row.pin),
   });
-  return link ? { link, missing: null } : { link: null, missing: "no_address" };
+  if (!link) return { link: null, missing: "no_address" };
+  auditLog({
+    subjectType: "sharing",
+    action: "copy_link",
+    phase: "completed",
+    subjectId: row.id,
+    userId: actor.userId,
+    workspaceId: record.workspaceId ?? undefined,
+    data: {
+      shareId: row.id,
+      resourceType: record.kind,
+      resourceId: record.id,
+    },
+  });
+  return { link, missing: null };
 }

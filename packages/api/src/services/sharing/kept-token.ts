@@ -1,7 +1,13 @@
 /**
- * A public link's token as its row keeps it (0613): sealed through the
- * field-crypto door and bound to the row, so a pod with no field key keeps
- * nothing. Who may open one is `public-link.ts`, its only reader.
+ * A public link's token as its row keeps it (0613), sealed through the
+ * field-crypto door:
+ *   - with SYNAP_FIELD_KEYS, an envelope bound to its row;
+ *   - with SYNAP_SERVICE_ENCRYPTION_KEY alone, the older format: encrypted, but
+ *     NOT bound to a row;
+ *   - with neither, nothing is kept.
+ * So what refuses another row's value, whatever the format, is the check of the
+ * opened token against this row's own hash. Who may open one is
+ * `public-link.ts`, its only reader.
  */
 
 import { FieldCryptoError, decryptField, encryptField } from "@synap/database";

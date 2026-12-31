@@ -1,10 +1,12 @@
 -- 0613: A PUBLIC LINK CAN BE COPIED AGAIN.
 --
 -- `token_hash` stays the only thing a public read looks a token up by. The
--- token itself is now also kept, ENCRYPTED (the field-crypto door, bound to its
--- row), so whoever may stop a public link can copy it again. NULL when the pod
--- has no field key, and for every link made before this: those were handed out
--- once and are not filled in.
+-- token itself is now also kept, ENCRYPTED (the field-crypto door), so whoever
+-- may stop a public link can copy it again. SYNAP_FIELD_KEYS binds the value to
+-- its row; SYNAP_SERVICE_ENCRYPTION_KEY alone keeps the older format, which does
+-- not, so the reader checks the opened token against `token_hash`. NULL when the
+-- pod has neither key, and for every link made before this: those were handed
+-- out once and are not filled in.
 ALTER TABLE "resource_shares" ADD COLUMN IF NOT EXISTS "token_encrypted" text;
 
 -- REVOKE IS PERMANENT, extended. Same function as 0588 plus: whatever writes a

@@ -92,7 +92,7 @@ export interface PageShareStepsProps {
   /** The paper its PDF is made on; undefined for slides, their own sheet. */
   paper: PageSettings | undefined;
   spaceName: string | null;
-  /** What anybody it is sent to sees otherwise than here. */
+  /** What anybody who opens it, or its PDF, sees otherwise than here. */
   note?: ReactNode;
   /** What a public link shows that its owner should know. */
   publicNote?: ReactNode;
@@ -209,7 +209,6 @@ export function PageShareSteps(props: PageShareStepsProps) {
           people={people}
           listed={listing?.people ?? []}
           sending={sending}
-          note={props.note}
           onInvite={(input) =>
             void people.onInvite(input).then((came) => {
               if (!came) return;
@@ -234,12 +233,7 @@ export function PageShareSteps(props: PageShareStepsProps) {
           sending={sending}
           maySend={offered.send}
           spaceName={props.spaceName}
-          note={
-            <>
-              {props.note}
-              {props.publicNote}
-            </>
-          }
+          note={props.publicNote}
           copyFailed={copyFailed}
           onCopyResult={copied(publicCopy.onCopyResult)}
           onAskStop={() => go({ at: "stopPublic" })}
@@ -339,6 +333,7 @@ function Home({
   linkFailed,
   onLinkCopied,
   seenPdf,
+  note,
   offered,
   invited,
   onStep,
@@ -364,6 +359,7 @@ function Home({
   return (
     <>
       <div className="flex flex-col gap-1 px-2 empty:hidden">
+        {note}
         <NotSendable sending={sending} />
         {checking && (
           <p className={LINE} role="status">
@@ -624,6 +620,16 @@ function PdfRow({
 }) {
   const t = exportT();
   const { state, receipt } = download;
+  // Only when the PDF is not the page as it is on screen: said before it is
+  // made, and still there once it is.
+  const { read } = sending;
+  const release = read.state === "read" ? publicVersion(read.data) : null;
+  const differs =
+    release?.kind === "release" && release.older
+      ? t("share.pdf.release")
+      : read.state === "read" && read.runsScripts
+        ? t("share.pdf.scripts")
+        : undefined;
   if (state.running) {
     return (
       <div
@@ -646,6 +652,7 @@ function PdfRow({
         icon={Check}
         live={ready}
         title={t(ready ? "export.done" : "export.sent")}
+        line={differs}
         beside={
           <Button
             as={Link}
@@ -687,15 +694,6 @@ function PdfRow({
       />
     );
   }
-  // Only when the PDF will not be the page as it is on screen.
-  const { read } = sending;
-  const release = read.state === "read" ? publicVersion(read.data) : null;
-  const differs =
-    release?.kind === "release" && release.older
-      ? t("share.pdf.release")
-      : read.state === "read" && read.runsScripts
-        ? t("share.pdf.scripts")
-        : undefined;
   return (
     <StepRow
       row="pdf"

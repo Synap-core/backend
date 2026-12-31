@@ -1510,19 +1510,14 @@ describe("Share, on the page", () => {
     expect(panel().textContent).toContain("shows the writer’s name");
   });
 
-  it("which titles a reader sees of the page's Synap views: on both steps, only when it has some", async () => {
+  it("which titles a reader sees of the page's Synap views: on the list, only when it has some", async () => {
     await openPageShare(undefined, null, ["Bookings", "Staff"]);
-    for (const step of ["Invite someone", "Public link"]) {
-      await click(named(step, panel()));
-      expect(
-        panel().querySelector("[data-shown-views]")!.textContent
-      ).toContain("each Synap view: Bookings, Staff");
-      await click(named("Back", panel()));
-    }
+    expect(panel().querySelector("[data-shown-views]")!.textContent).toContain(
+      "each Synap view: Bookings, Staff"
+    );
     act(() => root.unmount());
     root = createRoot(host);
     await openPageShare();
-    await click(named("Invite someone", panel()));
     expect(panel().querySelector("[data-shown-views]")).toBeNull();
   });
 });

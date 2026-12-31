@@ -40,6 +40,7 @@ import {
   allowPublicDocumentCopies,
   denyPublicDocumentCopies,
   offersPublicCopy,
+  podRefused,
   publicSectionView,
   type PublicCopyAction,
   type PublicCopyFailure,
@@ -51,7 +52,12 @@ import {
   type PublicSectionView,
 } from "./public-section-model";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
-import { PageChanged, PageNotSaved, type PageSending } from "./page-sending";
+import {
+  PageChanged,
+  PageNotRead,
+  PageNotSaved,
+  type PageSending,
+} from "./page-sending";
 import { isShownChanged, isUnknownDoor } from "./page-sending-model";
 
 /** What the section needs from its page: its state and its acts. */
@@ -79,8 +85,29 @@ export interface PublicCopy {
   onCopyResult: (ok: boolean) => void;
 }
 
-/** The space's rule could not be changed: nothing was published. */
-class NotTurnedOn extends Error {}
+/** Links were not turned on, or that is not known: nothing was published. */
+class NotTurnedOn extends Error {
+  constructor(readonly why: unknown) {
+    super("not turned on");
+  }
+}
+
+/** The pod was asked to change nothing: what comes first could not be read. */
+class NothingAsked extends Error {}
+
+/** What an act that failed is known to have done. */
+function failureOf(
+  error: unknown,
+  action: PublicCopyAction
+): PublicCopyFailure {
+  if (error instanceof PageChanged || isShownChanged(error)) return "changed";
+  if (error instanceof PageNotSaved) return "save";
+  const nothing = (e: unknown) =>
+    e instanceof NothingAsked || e instanceof PageNotRead || podRefused(e);
+  if (error instanceof NotTurnedOn)
+    return nothing(error.why) ? "allow" : "unsureOn";
+  return nothing(error) ? action : "unsure";
+}
 
 /** What a failed act says, as a line and in the live region. */
 export function publicFailedWords(
@@ -102,6 +129,8 @@ const FAILED_WORDS = {
   save: "share.public.failed.save",
   changed: "share.public.failed.changed",
   disallow: "share.public.failed.disallow",
+  unsure: "share.public.failed.unsure",
+  unsureOn: "share.public.failed.unsureOn",
 } as const satisfies Record<PublicCopyFailure, ExportCopyKey>;
 
 /** Why a copy is refused, and its one next step. */
@@ -515,15 +544,8 @@ export function usePublicCopy(
     try {
       await act();
     } catch (error) {
-      const changed = error instanceof PageChanged || isShownChanged(error);
-      if (changed) await sending?.readAgain();
-      failed = changed
-        ? "changed"
-        : error instanceof PageNotSaved
-          ? "save"
-          : error instanceof NotTurnedOn
-            ? "allow"
-            : action;
+      failed = failureOf(error, action);
+      if (failed === "changed") await sending?.readAgain();
     }
     try {
       await Promise.all([
@@ -550,12 +572,13 @@ export function usePublicCopy(
   ) => {
     const workspaceId =
       status.state === "read" ? status.data.workspaceId : null;
-    if (!workspaceId) throw new Error("no space");
+    if (!workspaceId) throw new NothingAsked();
     // Read fresh: the round trip sends back every other cell as it is now.
-    const policy = await utils.shares.getPolicy.fetch(
-      { workspaceId },
-      { staleTime: 0 }
-    );
+    const policy = await utils.shares.getPolicy
+      .fetch({ workspaceId }, { staleTime: 0 })
+      .catch(() => {
+        throw new NothingAsked();
+      });
     await setPolicy.mutateAsync({ workspaceId, policy: change(policy) });
   };
 
@@ -615,8 +638,8 @@ export function usePublicCopy(
         publishNow(async () => {
           try {
             await writeRule(allowPublicDocumentCopies);
-          } catch {
-            throw new NotTurnedOn();
+          } catch (error) {
+            throw new NotTurnedOn(error);
           }
           ruleChanged.current = true;
         })

@@ -50,8 +50,11 @@ interface Pod {
   published: { versionId: string } | null;
   /** The pod keeps the link (`shares.publicLink`); false: it cannot. */
   keepsLink: boolean;
-  /** The next `shares.publish` fails, whatever was turned on before it. */
-  publishFails: boolean;
+  /**
+   * What stops an act, by its path: a code the pod refuses with, or "lost":
+   * it is done, and no answer comes back.
+   */
+  breaks: Record<string, string>;
   /** What `shares.sharedNow` answers; null = it fails. */
   nowFails: boolean;
   people: { shareId: string; email: string; versionId: string }[];
@@ -218,7 +221,6 @@ const acts: Record<string, (input: Fields) => unknown> = {
     person: { status: "joined", emailSent: false },
   }),
   "shares.publish": (input) => {
-    if (pod().publishFails) throw refusal("INTERNAL_SERVER_ERROR");
     const shown = input.shown as
       { versionId: string; pageFingerprint: string } | undefined;
     const pin = pod().versions.find((x) => x.release) ?? newest();
@@ -323,8 +325,11 @@ vi.mock("../../../lib/trpc", async () => {
       mutateAsync: async (input: Fields) => {
         h.calls.push([path, input]);
         await pod().held;
+        const broken = pod().breaks[path];
+        if (broken && broken !== "lost") throw refusal(broken);
         const out = acts[path]?.(input);
         tell();
+        if (broken) throw new Error("Failed to fetch");
         return out;
       },
     }),
@@ -495,7 +500,7 @@ beforeEach(() => {
     askWho: null,
     published: null,
     keepsLink: true,
-    publishFails: false,
+    breaks: {},
     nowFails: false,
     people: [],
     sendingFails: false,
@@ -784,6 +789,8 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
         '[data-share-still="pdf"] button, [data-share-still="pdf"] a'
       )
     ).toBeTruthy();
+    // What it leaves out is still said once it is made.
+    expect(said()).toContain("Made before anything in the page runs");
     // The row pressed is gone: the focus is not lost with it.
     expect(panel().contains(document.activeElement)).toBe(true);
     // Opened again, it can be made again.
@@ -833,17 +840,50 @@ describe("the public link", () => {
   });
 
   it("turned on, but the link not created: exactly that is said, and it can be tried again", async () => {
-    pod().publishFails = true;
+    pod().breaks = { "shares.publish": "FORBIDDEN" };
     await openShare();
     await createLink("Turn on and create link");
     expect(pod().policy).toBe("allowed");
     expect(said()).toContain(
       "Public links are now on in this space, but nothing was published."
     );
-    pod().publishFails = false;
+    pod().breaks = {};
     await press(button("Create link", panel()));
     expect(pod().published).toBeTruthy();
     expect(did("shares.setPolicy")).toHaveLength(1);
+  });
+
+  it("no answer to turning them on: never said not to be on, and the link is not created on a guess", async () => {
+    pod().breaks = { "shares.setPolicy": "lost" };
+    await openShare();
+    await createLink("Turn on and create link");
+    expect(did("shares.publish")).toEqual([]);
+    expect(said()).toContain(
+      "public links may be on in this space now, or not"
+    );
+    expect(said()).toContain("Nothing was published.");
+    // Read again: they are on, so the next press only creates the link.
+    expect(button("Create link", panel())).toBeTruthy();
+  });
+
+  it("they could not be turned on, and the pod said so: nothing was done", async () => {
+    pod().breaks = { "shares.setPolicy": "FORBIDDEN" };
+    await openShare();
+    await createLink("Turn on and create link");
+    expect(said()).toContain("couldn’t be allowed in this space");
+    expect(said()).not.toContain("No confirmation came back");
+    expect(button("Turn on and create link", panel())).toBeTruthy();
+  });
+
+  it("no answer to creating it: said, and what the pod has is what is shown", async () => {
+    pod().breaks = { "shares.publish": "lost" };
+    await openShare();
+    await createLink("Turn on and create link");
+    expect(said()).toContain("Public links are now on in this space.");
+    expect(said()).toContain("it may have happened or not");
+    expect(said()).not.toContain("nothing was published");
+    // It was created: its link is here.
+    expect(field("Public link")!.value).toBe("https://pod.test/d/t");
   });
 
   it("the page changed first: links are not turned on for nothing", async () => {
@@ -1116,6 +1156,9 @@ describe("what is not sent", () => {
     pod().canEdit = false;
     await openShare();
     expect(said()).toContain("Only the page’s owner or an admin");
+    expect(said()).toContain(
+      "This document can’t be shared publicly from here"
+    );
     expect(row("invite")).toBeNull();
     expect(row("public")).toBeNull();
     expect(row("pdf")).toBeTruthy();

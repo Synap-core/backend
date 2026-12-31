@@ -388,11 +388,12 @@ The pod's fact catalog: the 211 event types its doors emit or log. 116 reach rea
 
 ### Sharing
 
-| Event type                 | Name          | Description                              | Subject                                             | Reach | Waitable | Filter keys |
-| -------------------------- | ------------- | ---------------------------------------- | --------------------------------------------------- | ----- | -------- | ----------- |
-| `sharing.create.completed` | Shared        | Something was shared or published.       | `sharing`: the share (or the shared object)         | log   | no       |             |
-| `sharing.update.completed` | Share updated | A share or a published site changed.     | `sharing`: the share, the site or the space         | log   | no       |             |
-| `sharing.delete.completed` | Share removed | A share or a published site was removed. | `sharing`: the share, the site or the shared object | log   | no       |             |
+| Event type                    | Name                    | Description                                                                                     | Subject                                             | Reach | Waitable | Filter keys                             |
+| ----------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------- | ----- | -------- | --------------------------------------- |
+| `sharing.create.completed`    | Shared                  | Something was shared or published.                                                              | `sharing`: the share (or the shared object)         | log   | no       |                                         |
+| `sharing.update.completed`    | Share updated           | A share or a published site changed.                                                            | `sharing`: the share, the site or the space         | log   | no       |                                         |
+| `sharing.copy_link.completed` | Public link shown again | A live public link was handed back to a person who may stop it. The link itself is never in it. | `sharing`: the share                                | log   | no       | `resourceId`, `resourceType`, `shareId` |
+| `sharing.delete.completed`    | Share removed           | A share or a published site was removed.                                                        | `sharing`: the share, the site or the shared object | log   | no       |                                         |
 
 ### Apps
 

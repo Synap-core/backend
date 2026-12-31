@@ -804,6 +804,13 @@ export const StandingSentPayload = z.looseObject({
   ),
 });
 
+/** A public link was handed back to be copied again (`public-link.ts`). */
+export const SharingLinkCopiedPayload = z.looseObject({
+  shareId: id,
+  resourceType: z.string(),
+  resourceId: id,
+});
+
 /** A stored skill's body was loaded (`delivery-record.ts`). */
 export const SkillLoadedPayload = z.looseObject({
   skillId: id,

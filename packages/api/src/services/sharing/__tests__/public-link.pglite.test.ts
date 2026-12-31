@@ -5,13 +5,16 @@
  *
  * Each row rules something out:
  *   - the link comes back to who may stop it, and is the one first handed out;
- *     a viewer, a stranger, the owner's agent and the owner's key are refused;
+ *     a viewer, a stranger, an agent and every key are refused; the person
+ *     signed in to a Synap app is that person;
+ *   - each time it is handed back, one audit line says so, without the link;
  *   - what is stored is not the token, and neither the token nor its stored
  *     form is in any list, status or audit line;
  *   - stopping clears it, whichever write revokes (the trigger, not only the
  *     door), and a new link is another one;
  *   - a pod with no field key stores nothing and says so; so does a link from
- *     before 0613, and a value that is not this row's;
+ *     before 0613, and a value that is not this row's, in both formats;
+ *   - it goes with its record when that is deleted for good;
  *   - the button's two facts go only to who may know each: `null`, not "no".
  *
  * Stood in: the gate (a person is granted), the audit log (recorded), the
@@ -78,6 +81,7 @@ vi.mock("../../surfaces/surface-context.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { sharesRouter } from "../../../routers/shares.js";
+import { purgeEntityForGood } from "../../entities/purge-entity.js";
 import { readPublishedShare } from "../public-read.js";
 
 const A = randomUUID(); // owns the space and the page
@@ -260,7 +264,35 @@ describe("the public link, copied again", () => {
     });
   });
 
-  it("is refused to a viewer, a stranger, an agent and a key", async () => {
+  it("comes back to the person signed in to a Synap app: it is them", async () => {
+    const { pageUrl } = await publish();
+    const inApp = caller(A, { sessionKind: "person_device" });
+    expect((await inApp.publicLink(REF)).link).toBe(pageUrl);
+  });
+
+  it("each time it is handed back, one audit line says so, without the link", async () => {
+    const { token } = await publish();
+    const { id } = (await live())!;
+    h.audits.length = 0;
+    await caller(ED).publicLink(REF);
+    expect(h.audits).toMatchObject([
+      {
+        subjectType: "sharing",
+        action: "copy_link",
+        subjectId: id,
+        userId: ED,
+        workspaceId: W,
+      },
+    ]);
+    expect(JSON.stringify(h.audits)).not.toContain(token);
+    // A read that hands nothing back says nothing.
+    await caller(A).revokePublication(REF);
+    h.audits.length = 0;
+    await caller(A).publicLink(REF);
+    expect(h.audits).toEqual([]);
+  });
+
+  it("is refused to a viewer, a stranger, an agent and every key", async () => {
     await publish();
     expect(await refused(caller(VI).publicLink(REF))).toBe("FORBIDDEN");
     expect(await refused(caller(X).publicLink(REF))).toBe("FORBIDDEN");
@@ -269,9 +301,12 @@ describe("the public link, copied again", () => {
         caller(A, { agentUserId: AG, keyType: "agent" }).publicLink(REF)
       )
     ).toBe("FORBIDDEN");
-    expect(
-      await refused(caller(A, { keyType: "personal" }).publicLink(REF))
-    ).toBe("FORBIDDEN");
+    // The person's own API key, and an outside app they connected.
+    for (const keyType of ["user_pat", "app_person"]) {
+      expect(await refused(caller(A, { keyType }).publicLink(REF))).toBe(
+        "FORBIDDEN"
+      );
+    }
   });
 
   it("is in no list, status or audit line, in clear or as stored", async () => {
@@ -375,6 +410,52 @@ describe("the public link, copied again", () => {
       [token_encrypted]
     );
     expect(await caller(A).publicLink(REF)).toEqual(notKept);
+  });
+});
+
+describe("the older format, on a pod with the service key alone", () => {
+  beforeEach(() => {
+    delete process.env.SYNAP_FIELD_KEYS;
+    process.env.SYNAP_SERVICE_ENCRYPTION_KEY = "a-service-key";
+  });
+
+  it("is kept encrypted, and comes back", async () => {
+    const { token, pageUrl } = await publish();
+    const stored = (await live())!.token_encrypted!;
+    expect(stored).toMatch(/^\{"e":/);
+    expect(stored).not.toContain(token);
+    expect((await caller(A).publicLink(REF)).link).toBe(pageUrl);
+  });
+
+  it("is not bound to its row, so the row's own hash refuses another's", async () => {
+    await publish();
+    const other = (await live())!.token_encrypted!;
+    await caller(A).revokePublication(REF);
+    await publish();
+    await q(
+      `update resource_shares set token_encrypted = $1 where revoked_at is null`,
+      [other]
+    );
+    expect(await caller(A).publicLink(REF)).toEqual({
+      link: null,
+      missing: "not_kept",
+    });
+  });
+});
+
+describe("a record deleted for good", () => {
+  it("takes its kept link with it, and nobody else's", async () => {
+    await publish();
+    await caller(A).publish({ resourceType: "entity", resourceId: DEAL });
+    const kept = () =>
+      q<{ resource_id: string; kept: boolean }>(
+        `select resource_id, token_encrypted is not null as kept from resource_shares`
+      ).then((rows) =>
+        Object.fromEntries(rows.map((r) => [r.resource_id, r.kept]))
+      );
+    expect(await kept()).toEqual({ [PAGE]: true, [DEAL]: true });
+    expect((await purgeEntityForGood(DEAL))?.id).toBe(DEAL);
+    expect(await kept()).toEqual({ [PAGE]: true, [DEAL]: false });
   });
 });
 

@@ -67,7 +67,32 @@ export type PublicCopyAction = "publish" | "stop" | "allow" | "disallow";
 
 /** What failed: an act, or re-reading the copy after one. */
 export type PublicCopyFailure =
-  PublicCopyAction | "refresh" | "save" | "changed";
+  | PublicCopyAction
+  | "refresh"
+  | "save"
+  | "changed"
+  /** No answer, or a fault: it may have been done all the same. */
+  | "unsure"
+  /** The same of turning links on, before anything was published. */
+  | "unsureOn";
+
+/** The codes of an answer that refused: nothing was done. */
+const REFUSED: readonly string[] = [
+  "BAD_REQUEST",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "CONFLICT",
+  "PRECONDITION_FAILED",
+  "TOO_MANY_REQUESTS",
+];
+
+/** Did the pod answer that it did nothing? Without that answer, it may have. */
+export function podRefused(error: unknown): boolean {
+  const code = (error as { data?: { code?: string } | null } | null)?.data
+    ?.code;
+  return code !== undefined && REFUSED.includes(code);
+}
 
 export interface PublicSectionInput {
   document: PublicCopyDocumentRead;
