@@ -391,6 +391,10 @@ describe("converted reactors: one outcome, however often delivered", () => {
       `insert into automations (id, workspace_id, created_by, name, trigger_type, status) values ($1, $2, $3, 'Evening summary', 'cron', 'active')`,
       [automation, space, AGENT]
     );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), space, OWNER]
+    );
     const leave = () =>
       tellLeftOut({
         automationId: automation,
