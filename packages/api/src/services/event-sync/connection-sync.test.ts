@@ -1005,6 +1005,7 @@ describe("first run of a connection → ONE grouped import proposal", () => {
     const input = h.submit.mock.calls[0]![0];
     expect(input.connectionSync).toEqual({
       connectionId: "conn-1",
+      toolId: "tool-1",
       provider: "google",
       kinds: ["event", "email.thread", "contact"],
       keepSyncing: true,
@@ -2180,6 +2181,7 @@ describe("steady run with no auto rule", () => {
     const filed = h.submit.mock.calls[0]![0];
     expect(filed.connectionSync).toEqual({
       connectionId: "conn-1",
+      toolId: "tool-1",
       provider: "google",
       kinds: ["event"],
       keepSyncing: false,

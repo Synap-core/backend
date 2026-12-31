@@ -1108,8 +1108,7 @@ async function findMatch(
     ["adopted", () => findExistingAcross(handlers, e, ctx)],
     [
       "strongId",
-      async () =>
-        strongIdentityMatch(e, await readerOfOwner(ctx), personal !== null),
+      async () => strongIdentityMatch(e, await readerOfOwner(ctx), !!personal),
     ],
   ];
   for (const [way, find] of ways) {
@@ -1138,11 +1137,13 @@ async function strongIdentityMatch(
   /** A personal connection matches by the item's own kind (url-matched kinds count as one). */
   byKind = false
 ): Promise<string | null> {
-  const signals = extractSignalsFromProperties(
-    entity.properties,
-    entity.identity.source,
-    byKind ? entity.profileSlug : undefined
-  );
+  const signals = byKind
+    ? extractSignalsFromProperties(
+        entity.properties,
+        entity.identity.source,
+        entity.profileSlug
+      )
+    : extractSignalsFromProperties(entity.properties, entity.identity.source);
   if (signals.length === 0) return null;
   const resolution = await resolveIdentity(db, {
     userId: owner,
@@ -1390,11 +1391,13 @@ async function landSyncEntity(
         // Which user's connection produced this link (Places opens only the
         // caller's own) — stamped on `nango_connection_id`.
         connectionId: ctx.connectionId,
-        signals: extractSignalsFromProperties(
-          e.properties,
-          e.identity.source,
-          personal ? e.profileSlug : undefined
-        ),
+        signals: personal
+          ? extractSignalsFromProperties(
+              e.properties,
+              e.identity.source,
+              e.profileSlug
+            )
+          : extractSignalsFromProperties(e.properties, e.identity.source),
         // A personal connection writes only on records its owner alone reads:
         // the ONE question, asked here inside this transaction.
         ...(personal
