@@ -115,6 +115,23 @@ async function request(
       correlationId,
     ]
   );
+  for (const [type, subjectId, extra] of [
+    [`${targetType}.update.validated`, randomUUID(), { sourceProposalId: id }],
+    ["linkedin.send.completed", randomUUID(), { proposalId: id }],
+  ] as const)
+    await q(
+      `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
+       values ($1,$2,$3,$4,$5::jsonb,$6,$7,'api',now())`,
+      [
+        randomUUID(),
+        type,
+        subjectId,
+        targetType,
+        JSON.stringify({ ...data, ...extra }),
+        personal ? ANA : BEN,
+        SPACE,
+      ]
+    );
   return id;
 }
 
@@ -284,6 +301,47 @@ describe("a personal request in the event log", () => {
       expect(person).toContain(ids[reader]!.ordinaryPending);
     }
     expect(colleague).not.toContain(RECIPIENT);
+    expect(colleague).not.toContain(BODY);
+    // Stored content stays findable by its person.
+    expect(person).toContain(RECIPIENT);
+  });
+
+  it("counts for a colleague only the lines of ordinary requests", async () => {
+    const count = async (userId: string) =>
+      (
+        await db
+          .select()
+          .from(events)
+          .where(eventVisibleWhere({ userId, roster: false }))
+      ).length;
+    // Four ordinary requests and four personal ones, three lines each.
+    expect([await count(BEN), await count(ANA)]).toEqual([12, 24]);
+  });
+
+  it("looks a request up only for the lines that carry one", async () => {
+    await q(
+      `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, correlation_id, source, timestamp)
+       select gen_random_uuid(), 'entity.update.completed', gen_random_uuid()::text, 'entity', '{}'::jsonb, $1, $2, gen_random_uuid(), 'api', now() - interval '1 day'
+       from generate_series(1, 4000)`,
+      [BEN, SPACE]
+    );
+    await q(`analyze`);
+    const query = db
+      .select({ id: events.id })
+      .from(events)
+      .where(eventVisibleWhere({ userId: BEN, roster: false }))
+      .toSQL();
+    const explained = (await q(
+      `explain (analyze, costs off) ${query.sql}`,
+      query.params
+    )) as { rows: Array<Record<string, string>> };
+    const plan = explained.rows.map((r) => r["QUERY PLAN"]).join("\n");
+    console.log(plan);
+    const probes = [
+      ...plan.matchAll(/on proposals[^\n]*\(actual [^)]*loops=(\d+)\)/g),
+    ].map((m) => Number(m[1]));
+    expect(probes.every((loops) => loops <= 24)).toBe(true);
+    await q(`delete from events where type = 'entity.update.completed'`);
   });
 
   it("the line written for one holds its type and whom it is for", async () => {

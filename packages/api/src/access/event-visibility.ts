@@ -178,33 +178,41 @@ function eventProjectLinkFloor(userId: string): SQL {
 }
 
 /**
- * The PERSONAL REQUEST floor: a line about a request (`*.requested`, or one
- * that names its proposal type) that is one person's alone is that person's
- * alone to read (`personalRequestVisibleWhere`), whoever filed it. Lines
- * written before they held no content keep it to that person too. Every other
- * event passes on its own columns, with no probe.
+ * The PERSONAL REQUEST floor: a line that carries a request (`*.requested`, or
+ * one naming a proposal type or a proposal: the request filed, its validated
+ * payload, what its approval sent) is read by the request's person alone when
+ * the request is one person's (`personalRequestVisibleWhere`), whenever the
+ * line was written. Every other event passes on its own columns, with no probe.
  */
 function eventPersonalRequestFloor(userId: string): SQL {
+  const another = not(personalRequestVisibleWhere(userId));
+  const hidden = (...link: SQL[]) =>
+    exists(
+      qb
+        .select({ one: sql`1` })
+        .from(proposals)
+        .where(and(...link, another))
+    );
+  const named = (key: string) =>
+    eq(
+      proposals.id,
+      uuidFromTextSql(sql`${events.data}->>${sql.raw(`'${key}'`)}`)
+    );
   return or(
-    isNull(events.correlationId),
     and(
       sql`${events.type} NOT LIKE '%.requested'`,
-      sql`NOT jsonb_exists(coalesce(${events.data}, '{}'::jsonb), 'proposalType')`
+      sql`NOT jsonb_exists_any(coalesce(${events.data}, '{}'::jsonb), ARRAY['proposalType', 'sourceProposalId', 'proposalId'])`
     ),
     not(
-      exists(
-        qb
-          .select({ one: sql`1` })
-          .from(proposals)
-          .where(
-            and(
-              eq(proposals.correlationId, events.correlationId),
-              eq(proposals.targetType, events.subjectType),
-              eq(proposals.targetId, events.subjectId),
-              not(personalRequestVisibleWhere(userId))
-            )
-          )
-      )
+      or(
+        hidden(named("sourceProposalId")),
+        hidden(named("proposalId")),
+        hidden(
+          eq(proposals.correlationId, events.correlationId),
+          eq(proposals.targetType, events.subjectType),
+          eq(proposals.targetId, events.subjectId)
+        )
+      )!
     )
   )!;
 }
