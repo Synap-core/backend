@@ -150,7 +150,6 @@
     "users.updateFeedPreferences",
     "views.reorderEntity",
     "whiteboards.deleteVersion",
-    "widgetDefinitions.setSites",
     "workspaces.addMember",
     "workspaces.applyDefinition",
     "workspaces.backfillTeamPersonBridge",
