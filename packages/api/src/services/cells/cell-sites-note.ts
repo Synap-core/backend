@@ -122,8 +122,7 @@ async function kindWords(
     const label = made[0]?.label ?? "";
     if (
       named < NAMES_MAX &&
-      label.length <= NAME_MAX &&
-      PLAIN_NAME.test(label)
+      label.length > 0
     ) {
       named++;
       words.set(slug, `records of a kind called “${label}”`);
