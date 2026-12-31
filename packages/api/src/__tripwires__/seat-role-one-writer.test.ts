@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { expectNoneFound, offBy } from "../__tests__/scan-count.js";
 import { readFileSync, readdirSync, existsSync } from "fs";
 import { join, relative } from "path";
 
@@ -133,6 +134,6 @@ describe("a seat's role is written with its team role, by one writer", () => {
     const found = [...text].flatMap(([file, src]) =>
       violations(src).map((v) => `${file}: ${v}`)
     );
-    expect(found).toEqual([]);
+    expectNoneFound(found, "other write(s) of a seat's role");
   });
 });

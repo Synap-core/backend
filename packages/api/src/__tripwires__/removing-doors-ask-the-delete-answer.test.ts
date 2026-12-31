@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { expectNoneFound, offBy } from "../__tests__/scan-count.js";
 import { readFileSync, readdirSync, existsSync } from "fs";
 import { join, relative } from "path";
 
@@ -120,10 +121,14 @@ describe("every door that removes a record asks the delete answer", () => {
   });
 
   it("every file that removes a record is classified, and none is listed that does not", () => {
-    expect(removing.filter((file) => !(file in DOORS))).toEqual([]);
-    expect(
-      Object.keys(DOORS).filter((file) => !removing.includes(file))
-    ).toEqual([]);
+    expectNoneFound(
+      removing.filter((file) => !(file in DOORS)),
+      "file(s) that remove a record and are not classified"
+    );
+    expectNoneFound(
+      Object.keys(DOORS).filter((file) => !removing.includes(file)),
+      "classified file(s) that no longer remove a record"
+    );
   });
 
   it("each classified door asks as it says", () => {
@@ -149,6 +154,6 @@ describe("every door that removes a record asks the delete answer", () => {
       if (door.kind === "exempt" && door.why.trim().length < 20)
         wrong.push(`${file}: an exemption needs its reason`);
     }
-    expect(wrong).toEqual([]);
+    expectNoneFound(wrong, "classified door(s) that do not ask as they say");
   });
 });

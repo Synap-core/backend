@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { expectNoneFound, offBy } from "../__tests__/scan-count.js";
 import { readFileSync, readdirSync, existsSync } from "fs";
 import { join } from "path";
 import {
@@ -87,14 +88,18 @@ describe("the acts a person may change are the acts a check reads", () => {
   });
 
   it("every act the page lists has a check that reads it", () => {
-    expect(ANSWERED_ROLE_ACTS.filter((act) => !read.has(act))).toEqual([]);
+    expectNoneFound(
+      ANSWERED_ROLE_ACTS.filter((act) => !read.has(act)),
+      "act(s) the page lists that no check reads"
+    );
   });
 
   it("every act a check reads is listed on the page", () => {
-    expect(
+    expectNoneFound(
       [...read.keys()].filter(
         (act) => !(ANSWERED_ROLE_ACTS as readonly string[]).includes(act)
-      )
-    ).toEqual([]);
+      ),
+      "act(s) a check reads that the page does not list"
+    );
   });
 });

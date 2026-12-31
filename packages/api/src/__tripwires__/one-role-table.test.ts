@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { expectNoneFound, offBy } from "../__tests__/scan-count.js";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
@@ -75,13 +76,16 @@ describe("tripwire: one table of what a member role may do", () => {
   });
 
   it("no source names the old table or its door", () => {
-    expect(hits(OLD_NAME), "Ask `teamRoleAllows` (database).").toEqual([]);
+    expectNoneFound(
+      hits(OLD_NAME),
+      "source(s) naming the old table or its door"
+    );
   });
 
   it("no hand-written table of what a member role may do", () => {
-    expect(
+    expectNoneFound(
       hits(HAND_TABLE),
-      "A role's defaults are `defaultRoleAnswer` (@synap-core/types/grants)."
-    ).toEqual([]);
+      "hand-written table(s) of what a member role may do"
+    );
   });
 });

@@ -16,6 +16,7 @@
  * so it never sees the person grant. Each one is a WRITE check (where a key
  * may write) or listed here with its reason.
  */
+import { expectNoneFound, offBy } from "../__tests__/scan-count.js";
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -33,7 +34,6 @@ import {
 import "./index.js"; // populates the registry
 import { registeredTables } from "./visibility.js";
 import { GRANT_READ_SPECS, grantReadPredicate } from "./grant-read.js";
-import { expectNoneFound } from "../__tests__/scan-count.js";
 
 const name = (t: object) => getTableConfig(t as PgTable).name;
 const SPACE = "11111111-1111-4111-8111-111111111111";
@@ -186,7 +186,10 @@ describe("no read skips the person grant through the key's clause", () => {
   });
 
   it("every direct use is a write check listed with its reason", () => {
-    expect(users).toEqual(Object.keys(KEY_CLAUSE_WRITE_CHECKS).sort());
+    expectNoneFound(
+      offBy(users, Object.keys(KEY_CLAUSE_WRITE_CHECKS)),
+      "direct use(s) not listed as a write check, or listed and gone"
+    );
   });
 });
 

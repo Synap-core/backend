@@ -23,6 +23,7 @@
  * it need not. The behaviour of each exit is driven in
  * `hidden-fields.pglite.test.ts` and `hidden-fields-index.pglite.test.ts`.
  */
+import { expectNoneFound, offBy } from "../__tests__/scan-count.js";
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -123,9 +124,7 @@ describe("1. every request door that enters the person grant masks its answer", 
     const unmasked = entries.filter(
       (f) => !MASKS.test(read(join(REPO, f))) && !(f in ENTRY_NOT_AN_EXIT)
     );
-    expect(unmasked, "Enter the mask exit (access/hidden-fields.ts)").toEqual(
-      []
-    );
+    expectNoneFound(unmasked, "entry point(s) that do not enter the mask exit");
   });
 
   it("the tRPC doors mask a SERVED request, the outermost call only", () => {
@@ -158,7 +157,10 @@ describe("2. every stream masks, refuses, or carries no record", () => {
   });
 
   it("each is listed with how it keeps hidden fields out", () => {
-    expect(streams).toEqual(Object.keys(STREAMS).sort());
+    expectNoneFound(
+      offBy(streams, Object.keys(STREAMS)),
+      "stream(s) not listed with how they keep hidden fields out, or listed and gone"
+    );
   });
 
   it("a stream listed as masking or refusing does so", () => {
@@ -186,9 +188,10 @@ describe("3. every MCP handler masks or answers no record", () => {
   });
 
   it("each is masked or listed", () => {
-    expect(
-      handlers.filter((h) => !(h in MCP_MASKED) && !MCP_NO_RECORD.has(h))
-    ).toEqual([]);
+    expectNoneFound(
+      handlers.filter((h) => !(h in MCP_MASKED) && !MCP_NO_RECORD.has(h)),
+      "handler(s) neither masked nor listed"
+    );
   });
 
   it("tools/call and resources/read mask their answer", () => {
@@ -257,9 +260,10 @@ describe("4. search text and AI recall leave out what any role hides", () => {
       .sort();
     expect(callers).toContain("packages/jobs/src/workers/entity-embedding.ts");
     // A listed caller that no longer calls it is a stale reason.
-    expect(
-      Object.keys(EMBED_CALLERS).filter((f) => !callers.includes(f))
-    ).toEqual([]);
+    expectNoneFound(
+      Object.keys(EMBED_CALLERS).filter((f) => !callers.includes(f)),
+      "listed caller(s) that no longer call it"
+    );
     let bags = 0;
     const raw: string[] = [];
     for (const f of callers) {
@@ -276,8 +280,6 @@ describe("4. search text and AI recall leave out what any role hides", () => {
     }
     // The record's own bag and each role's (facets): non-vacuity.
     expect(bags).toBeGreaterThanOrEqual(2);
-    expect(raw, "Pass it through maskFields (fieldsHiddenByAnyRole)").toEqual(
-      []
-    );
+    expectNoneFound(raw, "caller(s) that do not pass it through maskFields");
   });
 });

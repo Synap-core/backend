@@ -4,6 +4,7 @@
  * and each governed act on a record names the act a team role answers.
  * Salvaged from the role settings branch (#2866).
  */
+import { expectNoneFound, offBy } from "../../__tests__/scan-count.js";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -78,23 +79,34 @@ describe("the doors of a record", () => {
   });
 
   it("are all listed, with every write they hold", () => {
-    expect(named).toEqual(
-      counts(
-        (file) =>
-          RECORD_WRITERS[file]!.writes - (RECORD_WRITERS[file]!.unnamed ?? 0),
-        Object.keys(RECORD_WRITERS)
-      )
+    expectNoneFound(
+      offBy(
+        named,
+        counts(
+          (file) =>
+            RECORD_WRITERS[file]!.writes - (RECORD_WRITERS[file]!.unnamed ?? 0),
+          Object.keys(RECORD_WRITERS)
+        )
+      ),
+      "file(s) whose record writes are not listed, or listed with another count"
     );
   });
 
   it("a write that does not say its table is listed, or said not to be a record", () => {
-    expect(unnamed).toEqual(
-      counts(
-        (file) =>
-          (RECORD_WRITERS[file]?.unnamed ?? 0) +
-          (NOT_A_RECORD[file]?.writes ?? 0),
-        new Set([...Object.keys(RECORD_WRITERS), ...Object.keys(NOT_A_RECORD)])
-      )
+    expectNoneFound(
+      offBy(
+        unnamed,
+        counts(
+          (file) =>
+            (RECORD_WRITERS[file]?.unnamed ?? 0) +
+            (NOT_A_RECORD[file]?.writes ?? 0),
+          new Set([
+            ...Object.keys(RECORD_WRITERS),
+            ...Object.keys(NOT_A_RECORD),
+          ])
+        )
+      ),
+      "file(s) with a write that names no table and is not listed"
     );
   });
 
@@ -106,10 +118,14 @@ describe("the doors of a record", () => {
   });
 
   it("the governed acts on a record are the governance policy's own", () => {
-    expect(Object.keys(GATED_RECORD_ACTS).sort()).toEqual(
-      Object.keys(GOVERNED_WRITE_DOORS)
-        .filter((key) => /^(entity|facet)\//.test(key))
-        .sort()
+    expectNoneFound(
+      offBy(
+        Object.keys(GATED_RECORD_ACTS),
+        Object.keys(GOVERNED_WRITE_DOORS).filter((key) =>
+          /^(entity|facet)\//.test(key)
+        )
+      ),
+      "governed act(s) on a record that differ from the policy's"
     );
   });
 
