@@ -364,19 +364,27 @@ const EMPTIED = {
  * and for what an AI is given. The records are read from the stored request
  * by its id, so a row carries only what it shows.
  *
- * `reader` is a person, or a SPACE for a text that is stored and read by
- * everybody in it (a closing report): a record counts there when the space
- * itself reads it, never because one of its people does.
+ * `reader` is a person, or, for a text that is stored and read by several (a
+ * closing report), a SPACE and `everyone` else who reads it. A record counts
+ * for the space when the space itself reads it, never because one of its people
+ * does, and it is named when each of them may read it.
  */
 export async function leaveUnreadableRequestsUnnamed<R extends { id: string }>(
   rows: readonly R[],
-  reader: { userId: string } | { spaceId: string }
+  reader:
+    { userId: string } | { spaceId: string | null; everyone: readonly string[] }
 ): Promise<R[]> {
   const named = await namedIdRows(rows.map((r) => r.id));
   const { withheld, partly } =
     "userId" in reader
       ? await recordGate(named, reader.userId)
-      : await gateBy(named, readBySpaceWhere(reader.spaceId));
+      : await gateBy(
+          named,
+          and(
+            reader.spaceId ? readBySpaceWhere(reader.spaceId) : undefined,
+            ...reader.everyone.map(recordReadableWhere)
+          ) ?? drizzleSql`false`
+        );
   const hidden = new Set([...withheld].map((r) => r.id));
   const partlyHidden = new Map([...partly].map(([r, what]) => [r.id, what]));
   return rows.map((row) => {

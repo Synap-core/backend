@@ -455,10 +455,46 @@ describe("closing report — the pod writes it, never the closing agent (finding
 describe("closing report: what it names, for everybody who reads the session", () => {
   const OTHER = "user-2";
   const [SPACE, ROOM] = [randomUUID(), randomUUID()];
+  const JUDGE = "user-3";
   const [OWN, SHARED] = [randomUUID(), randomUUID()];
+  const [OWN_RECORD, SPACE_RECORD] = [randomUUID(), randomUUID()];
 
-  async function reportOf(seated: boolean): Promise<string> {
+  async function reportOf(
+    seated: boolean,
+    /** In the space, for a goal somebody outside it judges. */
+    judgedFromOutside?: boolean
+  ): Promise<string> {
     const id = await newSession({ criteria: CRITERIA });
+    if (judgedFromOutside !== undefined) {
+      const goal = randomUUID();
+      await q(
+        `insert into project_tracks (id, user_id, name) values ($1, $2, 'The goal')`,
+        [goal, USER]
+      );
+      if (judgedFromOutside)
+        await q(
+          `insert into track_participants (track_id, principal_kind, principal_id, role) values ($1, 'person', $2, 'judge')`,
+          [goal, JUDGE]
+        );
+      await q(
+        `update focus_sessions set workspace_id = $1, track_id = $2 where id = $3`,
+        [SPACE, goal, id]
+      );
+    }
+    for (const [record, title] of [
+      [OWN_RECORD, "The private client"],
+      [SPACE_RECORD, "The shared client"],
+    ])
+      await q(
+        `insert into proposals (id, target_type, target_id, proposal_type, status, data, session_id, reviewed_at)
+         values ($1, 'entity', $2, 'update', 'approved', $3::jsonb, $4, now())`,
+        [
+          randomUUID(),
+          record,
+          JSON.stringify({ targetName: title, data: { id: record, title } }),
+          id,
+        ]
+      );
     for (const [ref, title] of [
       [OWN, "The private plan"],
       [SHARED, "The shared plan"],
@@ -484,11 +520,13 @@ describe("closing report: what it names, for everybody who reads the session", (
       ]);
     }
     await close(id);
+    // Named or not, both decisions are counted.
+    expect((await doc(id)).content).toContain("2 proposals decided.");
     return (await doc(id)).content!;
   }
 
   beforeAll(async () => {
-    for (const person of [USER, OTHER])
+    for (const person of [USER, OTHER, JUDGE])
       await q(
         `insert into users (id, email, name, user_type) values ($1, $1, 'P', 'human')`,
         [person]
@@ -510,12 +548,22 @@ describe("closing report: what it names, for everybody who reads the session", (
         `insert into documents (id, title, type, storage_key, user_id, workspace_id) values ($1, $2, 'markdown', 'k', $3, $4)`,
         [ref, title, USER, space]
       );
+    for (const [record, title, space] of [
+      [OWN_RECORD, "The private client", null],
+      [SPACE_RECORD, "The shared client", SPACE],
+    ])
+      await q(
+        `insert into entities (id, user_id, workspace_id, type, title, properties, system_data) values ($1, $2, $3, 'note', $4, '{}'::jsonb, '{}'::jsonb)`,
+        [record, USER, space, title]
+      );
   });
 
   it("its owner alone: every title", async () => {
     const content = await reportOf(false);
     expect(content).toContain("- Document: The private plan");
     expect(content).toContain("- Document: The shared plan");
+    expect(content).toContain("The private client");
+    expect(content).toContain("The shared client");
   });
 
   it("somebody else on it: what both may open, the rest by its kind", async () => {
@@ -523,5 +571,16 @@ describe("closing report: what it names, for everybody who reads the session", (
     expect(content).toContain("- Document: The shared plan");
     expect(content).toMatch(/^- Document$/m);
     expect(content).not.toContain("private plan");
+    expect(content).toContain("The shared client");
+    expect(content).not.toContain("private client");
+  });
+
+  it("in a space: what the space reads, and whoever reads it from outside may open", async () => {
+    const inside = await reportOf(false, false);
+    expect(inside).toContain("The shared client");
+    expect(inside).not.toContain("private client");
+    const judged = await reportOf(false, true);
+    expect(judged).not.toContain("The shared client");
+    expect(judged).not.toContain("private client");
   });
 });

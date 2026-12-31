@@ -371,10 +371,17 @@ export type ClosingReportResult =
     };
 
 async function loadDecisions(
-  sessionId: string,
-  /** Who reads the report: everybody in the session's space, or its owner. */
-  readers: { userId: string } | { spaceId: string }
+  row: { id: string; userId: string; workspaceId: string | null },
+  /** Who reads the report beside its owner. */
+  others: readonly string[]
 ): Promise<ClosingReportInput["decisions"]> {
+  const sessionId = row.id;
+  const readers =
+    others.length > 0
+      ? { spaceId: row.workspaceId, everyone: [row.userId, ...others] }
+      : row.workspaceId
+        ? { spaceId: row.workspaceId, everyone: [] }
+        : { userId: row.userId };
   const where = and(
     eq(proposals.sessionId, sessionId),
     inArray(proposals.status, DECIDED_STATUSES)
@@ -431,11 +438,12 @@ export async function writeClosingReport(
 
   const summary = await loadSessionEvaluationSummary(row);
   // One stored text for all of them: a thing is named when each may open it.
+  const others = await otherGradeReaders(row);
   const outputsResult = await listSessionOutputs({
     db,
     userId: row.userId,
     sessionId: row.id,
-    readers: [row.userId, ...(await otherGradeReaders(row))],
+    readers: [row.userId, ...others],
   });
   if (!outputsResult) return { status: "skipped", reason: "session not found" };
   const documentId = await findSessionDocumentId(row.id);
@@ -456,10 +464,7 @@ export async function writeClosingReport(
     row,
     summary,
     outputs,
-    await loadDecisions(
-      row.id,
-      row.workspaceId ? { spaceId: row.workspaceId } : { userId: row.userId }
-    )
+    await loadDecisions(row, others)
   );
   const sections = buildClosingReportSections(report);
 

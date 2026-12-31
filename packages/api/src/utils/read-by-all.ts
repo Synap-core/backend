@@ -1,7 +1,8 @@
 /**
  * WHAT EVERYBODY WHO READS A TEXT MAY OPEN. A text the pod writes for several
- * people names a thing only when every one of them may open it, by the read
- * rule of the thing's own door. One statement per kind, however many readers.
+ * people names a thing only when everyone who reads it when it is written may
+ * open it, by the read rule of the thing's own door. One statement per kind,
+ * however many readers.
  */
 import {
   and,
