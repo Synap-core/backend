@@ -51,6 +51,7 @@ import {
 import { notExists, type SQL } from "drizzle-orm";
 import { recordChannelOrigin } from "../channels/channel-origin.js";
 import { createLogger } from "@synap-core/core";
+import { isUuid } from "@synap-core/types/property-render";
 import { resolveTool } from "../tools/resolve-tool.js";
 import { isDiscordEventSyncEnabled } from "./discord-metadata.js";
 
@@ -359,17 +360,12 @@ async function stillUpcoming(
   windowDays: number
 ): Promise<Record<string, string>> {
   const idOf = (key: string) => key.slice(key.indexOf(":") + 1);
-  const ids = Object.keys(synced).map(idOf);
+  const ids = Object.keys(synced).map(idOf).filter(isUuid);
   if (ids.length === 0) return {};
   const rows = await db
     .select({ id: entities.id })
     .from(entities)
-    .where(
-      and(
-        inWindowWhere(windowDays),
-        inArray(drizzleSql`${entities.id}::text`, ids)
-      )
-    );
+    .where(and(inWindowWhere(windowDays), inArray(entities.id, ids)));
   const upcoming = new Set(rows.map((r) => r.id));
   return Object.fromEntries(
     Object.entries(synced).filter(([key]) => upcoming.has(idOf(key)))
