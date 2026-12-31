@@ -57,6 +57,7 @@ import {
   users,
   invites,
   grantRoles,
+  podMembers,
   syncGeneration,
 } from "@synap/database/schema";
 import { workspacesRouter } from "./workspaces.js";
@@ -109,6 +110,8 @@ beforeAll(async () => {
     invites,
     // An invite reads the team role it gives (0608).
     grantRoles,
+    // …and the pod seat of the person who gives it.
+    podMembers,
     syncGeneration,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));

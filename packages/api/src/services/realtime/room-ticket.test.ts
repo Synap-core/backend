@@ -48,6 +48,17 @@ vi.mock("@synap/database", async (importOriginal) => {
     eq: (_col: unknown, value: unknown) => ({ value }),
     getRequestGrant: () => h.grant,
     db: {
+      // The grant's check reads the projects a row is filed in: none here.
+      select: () => {
+        const none: unknown = new Proxy(() => none, {
+          get: (_t, key) =>
+            key === "then"
+              ? (done: (rows: unknown[]) => void) => done([])
+              : none,
+          apply: () => none,
+        });
+        return none;
+      },
       query: {
         documents: {
           findFirst: async ({ where }: { where: { value: string } }) =>

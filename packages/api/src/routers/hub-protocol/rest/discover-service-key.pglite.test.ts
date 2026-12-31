@@ -134,15 +134,23 @@ beforeEach(() => {
   });
 });
 
-function discover(key: KeyName, headers: Record<string, string> = {}) {
+function discover(
+  key: KeyName,
+  headers: Record<string, string> = {},
+  // The person asked for: the key's own, unless it names another.
+  userId: string = KEYS[key].userId
+) {
   const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
   hub.use("/*", hubAuthMiddleware as never);
   registerDiscoverRoutes(hub);
   const root = new Hono();
   root.route("/api/hub", hub);
-  return root.request(`/api/hub/discover?profileSlugs=note`, {
-    headers: { authorization: `Bearer synap_${key}`, ...headers },
-  });
+  return root.request(
+    `/api/hub/discover?profileSlugs=note&userId=${encodeURIComponent(userId)}`,
+    {
+      headers: { authorization: `Bearer synap_${key}`, ...headers },
+    }
+  );
 }
 
 async function kinds(res: Response): Promise<string[]> {
@@ -167,9 +175,11 @@ it("a user's key that only sends the id 'system' is given none", async () => {
 it("the service key acting for an account with no seat is given none", async () => {
   expect(
     await kinds(
-      await discover("serviceForNoSeat", {
-        "x-delegated-operator-id": NO_SEAT,
-      })
+      await discover(
+        "serviceForNoSeat",
+        { "x-delegated-operator-id": NO_SEAT },
+        NO_SEAT
+      )
     )
   ).toEqual([]);
 });

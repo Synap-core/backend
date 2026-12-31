@@ -102,7 +102,10 @@ vi.mock("../review-authority.js", () => ({
   isAgentPrincipal: async (userId: string) => agentPrincipals.has(userId),
 }));
 
-vi.mock("@synap/database/schema", () => ({
+vi.mock("@synap/database/schema", async (importOriginal) => ({
+  // The kinds of conversation are plain values a role's answer reads when it loads.
+  ChannelType: (await importOriginal<typeof import("@synap/database/schema")>())
+    .ChannelType,
   ProposalStatus: { APPROVED: "approved" },
 }));
 

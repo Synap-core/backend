@@ -50,6 +50,8 @@ import {
   channels,
   messages,
   workspaceMembers,
+  workspaces,
+  podMembers,
 } from "@synap/database";
 import { chatStreamApp } from "../chat-stream.js";
 import { persistCaptureQuestion } from "../../services/intake/capture-clarification.js";
@@ -93,7 +95,15 @@ beforeEach(async () => {
     `create unique index on channel_members (channel_id, member_id)`
   );
   holder.db = drizzle(client, {
-    schema: { focusSessions, channels, messages, workspaceMembers },
+    // …and the seats a person's role is read from.
+    schema: {
+      focusSessions,
+      channels,
+      messages,
+      workspaceMembers,
+      workspaces,
+      podMembers,
+    },
   });
   // The person's default workspace: a member row JOINED to a live workspace
   // (findUserDefaultWorkspaceId) — a membership alone answers 404.

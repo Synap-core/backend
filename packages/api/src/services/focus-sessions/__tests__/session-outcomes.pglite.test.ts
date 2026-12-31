@@ -30,7 +30,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   const { drizzle } = await import("drizzle-orm/pglite");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
-  return { ...actual, db: drizzle(client) };
+  // With the schema: the role's reads look up seats by relation.
+  const schema = await import("@synap/database/schema");
+  return { ...actual, db: drizzle(client, { schema }) };
 });
 
 import { getTableName } from "drizzle-orm";
