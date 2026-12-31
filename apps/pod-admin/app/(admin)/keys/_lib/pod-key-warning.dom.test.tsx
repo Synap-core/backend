@@ -40,19 +40,24 @@ vi.mock("../../../../lib/trpc", () => {
     });
   return { trpc: leaf("") };
 });
+// Every sensitive-action hook the panel and its parts import is a stub door.
 vi.mock("../../../_lib/presence/use-sensitive-actions", () => {
   const door = () => ({ isPending: false, mutateAsync: async () => ({}) });
-  return {
-    useCreateKey: door,
-    useCreateSystemKey: door,
-    useCreateServiceKey: door,
-    useSetKeyGrants: door,
-    useRotateKey: door,
-  };
+  return new Proxy(
+    {},
+    {
+      has: () => true,
+      get: (_t, key) => (key === "then" ? undefined : door),
+    }
+  );
 });
-vi.mock("../../../_lib/access/access-summary", () => ({
+// The real hooks stay (the panel reads the access of its key through the
+// stubbed tRPC); only the row's access mark is drawn as nothing.
+vi.mock("../../../_lib/access/access-summary", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../../../_lib/access/access-summary")
+  >()),
   AccessSummary: () => null,
-  AccessMark: () => null,
 }));
 vi.mock("../../../../lib/pod-address", () => ({
   usePodAddress: () => "https://pod.example",
