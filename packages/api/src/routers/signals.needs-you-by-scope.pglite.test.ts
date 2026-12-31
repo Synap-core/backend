@@ -114,6 +114,7 @@ vi.mock("../services/projects/project-needs-you.js", async () => {
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { signalsRouter, countNeedsYouByScope } from "./signals.js";
+import { SIGNAL_KINDS } from "../services/signals/needs-you-union.js";
 
 const USER = "user-1";
 const DEAL = randomUUID();
