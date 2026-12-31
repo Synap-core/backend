@@ -306,6 +306,60 @@ describe("an event about a record kept for its person", () => {
     expect([fired(mine), fired(theirs), fired(everyone)]).toEqual([1, 1, 1]);
   });
 
+  describe("a session that closes", () => {
+    const CLOSED = "focus_session.closed.completed";
+    /** A session of PERSON's in the space; `seated`: who sits in its room. */
+    const session = async (seated: string[]) => {
+      const [id, room] = [randomUUID(), randomUUID()];
+      await q(
+        `insert into channels (id, user_id, workspace_id, channel_type, status, context_object_type, context_object_id, metadata)
+         values ($1, $2, $3, 'thread', 'active', 'focus_session', $4, '{}'::jsonb)`,
+        [room, PERSON, WS, id]
+      );
+      await q(
+        `insert into focus_sessions (id, user_id, workspace_id, channel_id, goal, status) values ($1, $2, $3, $4, 'Plan the offsite', 'completed')`,
+        [id, PERSON, WS, room]
+      );
+      for (const member of seated)
+        await q(
+          `insert into channel_members (id, channel_id, member_id, member_kind, role) values ($1, $2, $3, 'human', 'member')`,
+          [randomUUID(), room, member]
+        );
+      return id;
+    };
+    const closes = (id: string) =>
+      handleAutomationTriggerMatch({
+        data: {
+          eventType: CLOSED,
+          subjectId: id,
+          userId: PERSON,
+          workspaceId: WS,
+          eventId: randomUUID(),
+          data: {
+            sessionId: id,
+            goal: "Plan the offsite",
+            status: "completed",
+          },
+        } as never,
+      });
+    const onClose = (createdBy: string) =>
+      automation({ createdBy, filters: {}, config: { eventPattern: CLOSED } });
+
+    it("starts its person's automation, and a colleague's only when they read the session", async () => {
+      const [mine, theirs] = [await onClose(PERSON), await onClose(OTHER)];
+      await closes(await session([]));
+      expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
+      await closes(await session([OTHER]));
+      expect([fired(mine), fired(theirs)]).toEqual([2, 1]);
+    });
+
+    it("one that is gone starts nobody else's", async () => {
+      const theirs = await onClose(OTHER);
+      await closes(randomUUID());
+      expect(fired(theirs)).toBe(0);
+    });
+  });
+
   it("one that reads the whole pod starts only on a record the pod's members read too", async () => {
     const MEMBER = randomUUID(); // on the pod, with no seat in the space
     const pod = await automation({ filters: {}, config: { readScope: "pod" } });

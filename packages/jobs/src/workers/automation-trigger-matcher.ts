@@ -49,6 +49,7 @@ import {
   channelsEverybodyReads,
   everybodyReadsClause,
   readableObjectIds,
+  type ReadFloorType,
 } from "@synap/database/channel-visibility";
 import { tellLeftOut } from "../utils/left-out-conversations.js";
 import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
@@ -1561,7 +1562,8 @@ export function conversationJudged(
  * subject); another member's automation there must not start on it.
  *
  * The record is `deriveEventScopeEntityId`'s: the entity the event is about,
- * deletes included. No such entity: nothing to judge, all kept. The person
+ * deletes included. A session's event is judged the same way on its session
+ * (`type`), by the session read rule. No such entity: nothing to judge, all kept. The person
  * whose event it is needs no read, as for a conversation
  * (`dropNotReadingTheConversation`). An automation whose person no longer
  * has a seat in its space (`automationOwnerHasSpaceAccess`) is paused here
@@ -1576,7 +1578,8 @@ export async function dropNotReadingTheRecord<
 >(
   candidates: T[],
   eventActorIds: readonly string[],
-  recordId: string | undefined
+  recordId: string | undefined,
+  type: ReadFloorType = "entity"
 ): Promise<T[]> {
   if (!recordId || !isUuid(recordId)) return candidates;
   const actors = new Set(eventActorIds);
@@ -1602,7 +1605,7 @@ export async function dropNotReadingTheRecord<
   const reads = new Map<string, boolean>();
   for (const person of new Set(persons.values())) {
     if (!person) continue;
-    const readable = await readableObjectIds(db, "entity", person, [recordId]);
+    const readable = await readableObjectIds(db, type, person, [recordId]);
     reads.set(person, readable.has(recordId));
   }
   for (const a of foreign) {
@@ -1620,7 +1623,7 @@ export async function dropNotReadingTheRecord<
     if (person && reads.get(person)) return true;
     logger.info(
       { automationId: a.id },
-      "Skipping automation — the person it runs for does not read this record"
+      "Skipping automation — the person it runs for does not read what the event is about"
     );
     return false;
   });
@@ -2259,8 +2262,16 @@ export async function handleAutomationTriggerMatch(job: {
       recordId,
       (a) => runSpaceOf(a.workspaceId)
     );
+    // A session's event tells its goal and how it ended: the session is judged
+    // as the record it is about is, by the session read rule.
+    const keptSession = await dropNotReadingTheRecord(
+      keptEvent,
+      eventActorIds,
+      eventType.startsWith("focus_session.") ? subjectId : undefined,
+      "focus_session"
+    );
     allAutomations.length = 0;
-    allAutomations.push(...keptEvent);
+    allAutomations.push(...keptSession);
   }
 
   if (allAutomations.length === 0 && webhookAutomations.length === 0) return;
