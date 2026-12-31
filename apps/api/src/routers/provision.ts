@@ -51,7 +51,6 @@ import {
   readControlPlaneEntitlementSync,
   readControlPlaneLink,
   readPodOwnerAccess,
-  TrustedIssuerService,
   type ControlPlaneLink,
 } from "@synap/database";
 import { workspaces, intelligenceServices } from "@synap/database/schema";
@@ -885,8 +884,8 @@ async function statusReader(
 }
 
 /**
- * Who may read the pod's DIAGNOSTICS (`/diagnose-intelligence`, `/debug`, the
- * details of `/status/release`): the `/status` details reader (the pod's approved Control
+ * Who may read the pod's DIAGNOSTICS (`/diagnose-intelligence`, the details of
+ * `/status/release`): the `/status` details reader (the pod's approved Control
  * Plane through the trusted-issuer door, or a pod admin's session), plus an
  * in-container caller over loopback (`isDirectLoopbackCall`, decided on the
  * socket, never a header): the update engine reads `/status/release` that way
@@ -904,10 +903,6 @@ export async function podDiagnosticsReader(
   const cp = await readControlPlaneLink();
   return statusReader(c, cp);
 }
-
-/** The answer of a diagnostics route to anyone but `podDiagnosticsReader`'s "details". */
-const DIAGNOSTICS_REFUSAL =
-  "Intelligence diagnostics are for a pod admin or the pod's Control Plane.";
 
 /** `owner` of the details status: the pod's owner, none, or a failed read. */
 async function readOwnerForCp(): Promise<
@@ -1170,106 +1165,6 @@ provisionRouter.get("/status", async (c) => {
   }
 });
 
-// ─── GET /api/provision/debug ────────────────────────────────────────────────
-//
-// Operator debug endpoint: returns pod trust state, Kratos health, and token
-// configuration without exposing secrets.
-// Pod admin, the pod's Control Plane, or an in-container caller only
-// (`podDiagnosticsReader`); anyone else gets a 401 and nothing is probed.
-
-provisionRouter.get("/debug", async (c) => {
-  const reader = await podDiagnosticsReader(c);
-  if (reader !== "details") {
-    return c.json({ error: DIAGNOSTICS_REFUSAL }, 401);
-  }
-
-  const podPublicUrl = podAudience();
-  if (!podPublicUrl) {
-    return c.json({ error: "PUBLIC_URL not configured" }, 500);
-  }
-
-  const kratosAdminUrl =
-    process.env.KRATOS_ADMIN_URL || "http://localhost:4434";
-
-  // Probe Kratos admin health
-  let kratosHealthy = false;
-  let kratosVersion: string | null = null;
-  let kratosError: string | null = null;
-  try {
-    const healthRes = await fetch(`${kratosAdminUrl}/admin/version`, {
-      signal: AbortSignal.timeout(3000),
-    });
-    if (healthRes.ok) {
-      const data = (await healthRes.json()) as { version?: string };
-      kratosHealthy = true;
-      kratosVersion = data.version ?? null;
-    } else {
-      kratosError = `HTTP ${healthRes.status}`;
-    }
-  } catch (err) {
-    kratosError = err instanceof Error ? err.message : String(err);
-  }
-
-  // Read trusted issuers
-  let trustedIssuers: Array<{
-    issuerUrl: string;
-    status: string;
-    isBuiltIn: boolean;
-    createdAt: string;
-  }> = [];
-  let controlPlaneLink: Record<string, unknown> | null = null;
-  try {
-    const svc = new TrustedIssuerService();
-    const issuers = await svc.list();
-    trustedIssuers = issuers.map((i) => ({
-      issuerUrl: i.issuerUrl,
-      status: i.status,
-      isBuiltIn: i.isBuiltIn ?? false,
-      createdAt: i.createdAt?.toISOString() ?? "",
-    }));
-
-    const cp = await readControlPlaneLink();
-    if (cp) {
-      controlPlaneLink = {
-        url: cp.url,
-        podId: cp.podId,
-        connectedAt: cp.since,
-        source: cp.source,
-      };
-    }
-  } catch (err) {
-    logger.warn({ err }, "debug: could not read trusted issuers or workspace");
-  }
-
-  const provToken = process.env.PROVISIONING_TOKEN;
-
-  return c.json({
-    pod: {
-      publicUrl: podPublicUrl,
-      sharedPodMode: process.env.SHARED_POD_MODE === "true",
-      kratosAdminUrl,
-    },
-    trust: {
-      cpTrusted: trustedIssuers.some(
-        (i) => i.status === "approved" && i.isBuiltIn
-      ),
-      issuers: trustedIssuers,
-      controlPlaneLink,
-    },
-    kratos: {
-      healthy: kratosHealthy,
-      version: kratosVersion,
-      error: kratosError,
-    },
-    provisioningToken: {
-      configured: !!provToken,
-      // A fingerprint (`sha256:` + 8 hex), never characters of the token: an
-      // operator compares it with the CP's, nothing of the secret leaves.
-      fingerprint: provToken ? keyFingerprintOf(provToken) : null,
-    },
-  });
-});
-
 /**
  * `sha256:` + the first 8 hex of the key's SHA-256 — enough for an operator to
  * tell two keys apart, nothing of the key itself. `/diagnose-intelligence` is
@@ -1291,7 +1186,13 @@ provisionRouter.get("/diagnose-intelligence", async (c) => {
   // anonymous hit learns nothing and makes the pod call nothing.
   const reader = await podDiagnosticsReader(c);
   if (reader !== "details") {
-    return c.json({ error: DIAGNOSTICS_REFUSAL }, 401);
+    return c.json(
+      {
+        error:
+          "Intelligence diagnostics are for a pod admin or the pod's Control Plane.",
+      },
+      401
+    );
   }
 
   const issues: string[] = [];
