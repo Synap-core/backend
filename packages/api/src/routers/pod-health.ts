@@ -190,13 +190,12 @@ export const podHealthRouter = router({
       readPodSettingsKey(NEEDS_YOU_PROJECTION_SETTING),
       readPodSettingsKey(NEEDS_YOU_SHADOW_SETTING),
     ]);
-    const shadow = (state as NeedsYouShadowState | null)?.shadow;
+    const last = (state as NeedsYouShadowState | null)?.compared;
     return {
       enabled: on === true,
-      // The last comparison with today's read; null = none ran yet.
-      lastRun: shadow
-        ? { at: shadow.at, differences: shadow.onlyLive + shadow.onlyTable }
-        : null,
+      // The last comparison with today's read, made before its repair; null =
+      // none ran yet (the first ticks fill the table).
+      lastRun: last ? { at: last.at, differences: last.differences } : null,
     };
   }),
 

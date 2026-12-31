@@ -174,14 +174,20 @@ export function resumeNodeFields(
 /** The designs of the window nodes, or why they could not be read. */
 export async function readResumeDesigns(
   database: typeof db,
-  nodes: readonly WorkGraphNode[]
+  nodes: readonly WorkGraphNode[],
+  readerId: string
 ): Promise<ResumeDesignsRead> {
   try {
     const byId = await readSessionDesigns(
       database,
       nodes
         .filter((n) => n.inWindow)
-        .map((n) => ({ id: n.id, expectedOutputs: slotsOf(n) }))
+        .map((n) => ({
+          id: n.id,
+          userId: n.userId,
+          expectedOutputs: slotsOf(n),
+        })),
+      readerId
     );
     return { status: "ok", byId };
   } catch (err) {

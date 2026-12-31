@@ -20,6 +20,7 @@ import {
 import type { IntelligenceSection } from "../../../../lib/console-nav";
 import type { StatusMark } from "../../components/status-pill";
 import { unitTonePill } from "../../components/status-tone";
+import { intelligenceT } from "./copy";
 
 type Pill = StatusMark;
 
@@ -34,13 +35,10 @@ export const INTELLIGENCE_TAB_PARAM = "section";
  * refusal links `?section=your-ai` (`intelligenceHref`).
  */
 export const INTELLIGENCE_TABS = [
-  { key: "your-ai", label: "Your AI" },
-  { key: "models", label: "Models" },
-  { key: "service", label: "Service" },
-] as const satisfies ReadonlyArray<{
-  key: IntelligenceSection;
-  label: string;
-}>;
+  { key: "your-ai" },
+  { key: "models" },
+  { key: "service" },
+] as const satisfies ReadonlyArray<{ key: IntelligenceSection }>;
 
 // ── Your AI ─────────────────────────────────────────────────────────────
 
@@ -172,7 +170,7 @@ export function hostOf(baseUrl: string): string {
 }
 
 export function modelCount(n: number): string {
-  return n === 0 ? "No models listed" : `${n} ${n === 1 ? "model" : "models"}`;
+  return intelligenceT()("models.listed", { n });
 }
 
 /**
@@ -273,7 +271,7 @@ export function pickerOptions(
   if (current && !models.some((m) => m.id === current))
     options.push({
       key: current,
-      label: `${current} (no longer offered)`,
+      label: intelligenceT()("pickers.gone", { model: current }),
       missing: true,
     });
   return options;

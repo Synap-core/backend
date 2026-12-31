@@ -502,6 +502,15 @@ export function parseRunnerClientKey(
 }
 
 /**
+ * A subagent's runner row (`<harness>-subagent`, e.g. `claude-code-subagent`,
+ * synap-bridge#2): it runs inside its lead's process under the lead's agent
+ * user, so it never says who holds the session nor where it runs.
+ */
+export function isSubagentHarness(harness: string | null | undefined): boolean {
+  return typeof harness === "string" && harness.endsWith("-subagent");
+}
+
+/**
  * THIS request's runner: the client key it is recorded under, and its parts.
  * A client that named its conversation is that conversation. A worker's run
  * that never got one (it died before its harness printed its id, 0497) is
@@ -837,7 +846,8 @@ function rememberWriteStamp(key: string, at: number): void {
  *   - `ended` is recorded on the process's rows even past the live window: a
  *     run that went quiet for minutes still records its end, with the exit
  *     code and the verdict when it says them; on EVERY row of that process
- *     on the calling key (its claim's row included, 0510);
+ *     on the calling key (its claim's row included, 0510); a subagent's end
+ *     moves its own rows only, its lead's process goes on;
  *   - a worker's poll naming its live runs (`X-Synap-Running`) keeps their
  *     rows live ({@link bumpRunningRunners}).
  */
@@ -945,7 +955,8 @@ export async function reportRunnerState(
             // key (0510): its claim's row (`key:<id>`, written before the run
             // had a conversation) is the same run, and left live it would hold
             // the session (RUN_HELD) for the next claim, a resume right after.
-            ended && processKey
+            // Never a subagent's: it shares its lead's process, which goes on.
+            ended && processKey && !isSubagentHarness(runner.parsed.harness)
               ? or(
                   eq(sessionRunners.clientKey, clientKey),
                   eq(sessionRunners.apiKeyId, runner.parsed.apiKeyId)

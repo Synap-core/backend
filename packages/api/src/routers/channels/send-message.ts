@@ -793,14 +793,19 @@ export const sendMessageProcedure = protectedProcedure
     // stays here, after the writes above, never ahead of them.
     let agentUserId: string | undefined;
     const agentUserIdRead = resolveTurnAgentUserId({ principalUserId: userId });
-    const resolvedServiceRead = resolveIntelligenceService({
-      userId: userId,
-      workspaceId: ctx.workspaceId || undefined,
-      capability: "chat",
-      personalAgentUserId: agentUserIdRead.catch(() => undefined),
-    });
+    // A line sent through `services/send-line` starts no model turn, so it asks
+    // for no AI service: the words are stored already, and a pod with none
+    // would answer an error for words it kept.
+    const resolvedServiceRead = ctx.sendLine
+      ? null
+      : resolveIntelligenceService({
+          userId: userId,
+          workspaceId: ctx.workspaceId || undefined,
+          capability: "chat",
+          personalAgentUserId: agentUserIdRead.catch(() => undefined),
+        });
     // Awaited below in the old order; a failure that lands first is never "unhandled".
-    resolvedServiceRead.catch(() => undefined);
+    resolvedServiceRead?.catch(() => undefined);
     try {
       agentUserId = await agentUserIdRead;
     } catch (err) {
@@ -883,7 +888,10 @@ export const sendMessageProcedure = protectedProcedure
       channel.channelType === ChannelType.GROUP ||
       channel.channelType === ChannelType.AGENT_COLLAB;
 
-    if (isMultiplayerRoom) {
+    // A line sent through `services/send-line` starts no model turn: the
+    // words are stored and delivered, never answered here.
+    const sendLine = ctx.sendLine;
+    if (isMultiplayerRoom && !sendLine) {
       const routed = await routeRoomMessage({
         channelId,
         senderId: userId,
@@ -907,7 +915,11 @@ export const sendMessageProcedure = protectedProcedure
     // For multiplayer rooms, the routing engine determines AI activity (no
     // routing decision ⇒ silence). For single-responder channels, the
     // isAiChannel gate does.
-    const staysSilent = isMultiplayerRoom ? !routingDecision : !isAiChannel;
+    const staysSilent = sendLine
+      ? true
+      : isMultiplayerRoom
+        ? !routingDecision
+        : !isAiChannel;
 
     // THE ANSWER LOOP (`services/focus-sessions/session-answer.ts`): the
     // session OWNER's reply to an agent's open question in its room is recorded
@@ -927,8 +939,10 @@ export const sendMessageProcedure = protectedProcedure
         content,
         userId,
         wake: staysSilent && !anchoredComment?.decision.trigger && !captureTurn,
+        ...(sendLine ? { answering: sendLine.answering } : {}),
       });
     }
+    if (sendLine) sendLine.outcome = { ownerReply };
     // The room's follow-through (`agent-dispatch/room-follow-through.ts`):
     // external members it named are reached their own way, and when several
     // house agents fit with nobody named, the person is asked who answers.
@@ -1017,6 +1031,13 @@ export const sendMessageProcedure = protectedProcedure
         });
       }
       return { messageId: userMessageId, channelId };
+    }
+    // Null only for a line, and a line always stays silent (returned above).
+    if (!resolvedService) {
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "No AI service was chosen for this turn",
+      });
     }
 
     // Stream from Intelligence Service
@@ -1889,6 +1910,8 @@ export const sendMessageProcedure = protectedProcedure
 
     const messageMetadata = {
       aiSteps,
+      // Who the turn ran for: the steps' inputs and results are theirs.
+      turnUserId: userId,
       intelligenceServiceId: resolvedService.serviceId,
       agentId: resolvedAgentId,
       agentType: effectiveAgentType,
