@@ -30,6 +30,7 @@ let activeAutomationsResult: Array<{
   id: string;
   triggerConfig: Record<string, unknown>;
   workspaceId: string;
+  createdBy?: string;
 }> = [];
 
 /** A drizzle-builder-shaped thenable: every chain method returns itself, and
