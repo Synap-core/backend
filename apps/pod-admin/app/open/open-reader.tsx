@@ -15,7 +15,7 @@
  *         who the link reaches and copies it, and for a document holds
  *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
  *         app"), and ⋯. A text document has the Page button in Share's
- *         place, and a page made from one its own filled Share (`shareDoor`),
+ *         place, and a web page its own filled Share (`shareDoor`),
  *         at every width: it is the page's next move. The title is never a door: the mark is.
  *         Beside Share, the page's one mode button: Edit, Done, or the way
  *         back to reading.
@@ -93,8 +93,8 @@ type OpenReaderProps = Pick<
   nounDoor?: ReactNode;
   /** The document a copy is made of (Share's Download section); none: a link only. */
   shareDocumentId?: string | null;
-  /** That document is a page made from another one (`WithShare`). */
-  shareMadePage?: boolean;
+  /** That document is a web page (`WithShare`). */
+  shareWebPage?: boolean;
   /** The view a person can be invited to read (Share with a person). */
   shareSubject?: PersonSubject | null;
   /** The bar's one door to sharing, in Share's place (a document's Page button). */
@@ -109,7 +109,7 @@ export function OpenReader(props: OpenReaderProps) {
     <WithShare
       documentId={props.shareDocumentId ?? null}
       subject={props.shareSubject ?? null}
-      madePage={props.shareMadePage}
+      webPage={props.shareWebPage}
     >
       {(share) => <ReaderFrame {...props} share={share} />}
     </WithShare>

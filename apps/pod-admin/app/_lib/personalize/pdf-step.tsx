@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@heroui/react";
+import { pageRunsScripts } from "@synap-core/types/documents";
 import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
@@ -26,6 +27,7 @@ export function PdfStep({
   pageId,
   type,
   slideSize,
+  written = false,
   workspaceId,
   startsAs,
   onMake,
@@ -35,6 +37,8 @@ export function PdfStep({
   type: PageType;
   /** Slides: the size they were made in. */
   slideSize?: string | boolean;
+  /** A page written as it is: it may draw itself with scripts, a PDF cannot. */
+  written?: boolean;
   workspaceId: string | null;
   /** The paper it was once laid out for; null for the usual one. */
   startsAs: PageSettings | null;
@@ -96,6 +100,11 @@ export function PdfStep({
           {t(type === "slides" ? "pdf.slides" : "pdf.sheet")}
           {release && ` ${t("pdf.release")}`}
         </p>
+        {written && page.data && pageRunsScripts(page.data.content) && (
+          <p className="type-meta text-foreground/65" data-pdf-scripts="">
+            {t("pdf.scripts")}
+          </p>
+        )}
         {onPaper && (
           <Fields
             fields={PAGE_PAPER}
