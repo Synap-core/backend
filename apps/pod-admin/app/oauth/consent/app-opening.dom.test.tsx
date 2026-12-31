@@ -255,7 +255,9 @@ describe("an app that is approved or remembered", () => {
     await wait(SLOW_AFTER_MS);
     expect(text()).toContain(`On ouvre ${NAME}`);
     expect(text()).toContain("Encore un instant.");
-    expect(catalogProblems(openingCopy.en, openingCopy.fr)).toEqual([]);
+    expect(catalogProblems({ en: openingCopy.en, fr: openingCopy.fr })).toEqual(
+      []
+    );
   });
 
   it("no picture, or one that does not load: its initials", async () => {
