@@ -70120,6 +70120,18 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Slug already taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
           }
         }
       }
@@ -70312,6 +70324,18 @@
           },
           "404": {
             "description": "No live personality",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "error": { "type": "string" } },
+                  "required": ["error"]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The edit changes nothing",
             "content": {
               "application/json": {
                 "schema": {
