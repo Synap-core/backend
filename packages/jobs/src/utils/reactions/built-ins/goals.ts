@@ -56,6 +56,21 @@ export const GOALS_REACTIONS: readonly BuiltInReaction<"goals">[] = [
     enabled: true,
   },
   {
+    // A new version of a closed goal is its person's, whoever reopened it. The
+    // words, and whether there is anything to tell, are read from the goal's
+    // rows (api `notifications/goal-recount-notice.ts`): nothing for a goal
+    // that reopens none.
+    id: "builtin:reopened-goal-told",
+    title: "A goal somebody else reopens tells its person",
+    when: { on: "fact", type: [OperationalEventTypes.TRACK_CREATED.type] },
+    via: { link: "subject" },
+    do: { effect: "notify", notification: "track.recounted" },
+    order: 55,
+    source: "built_in",
+    area: "goals",
+    enabled: true,
+  },
+  {
     // The run that asked for the change counted before the person's yes, and
     // may have closed since; the hourly sweep would find it up to an hour
     // later. Paused, that sweep still does.

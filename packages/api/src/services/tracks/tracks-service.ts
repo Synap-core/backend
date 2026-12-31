@@ -66,6 +66,7 @@ import {
   links,
   liveLinkWhere,
   drizzleSql,
+  podReaderWhere,
   classifyLifecycleMove,
   workUnitActorOf,
   firstStageKey,
@@ -183,6 +184,7 @@ import {
   carryGoalParticipants,
   goalParticipantRows,
   loadTrackParticipantViews,
+  resolveGoalOwnerPerson,
   seedGoalOwner,
 } from "./track-participant-store.js";
 import { activityActorOf, loadActorRows } from "../activity/activity-actors.js";
@@ -1245,12 +1247,12 @@ export async function startTrack(
     ? await assertOperationSource(input.spawnedFromTrackId, project.id, actor)
     : null;
 
-  // What the approver already owned stays theirs: their closed goal reopened,
-  // their entity made a goal. Anything else is the actor's.
+  // A reopened goal is its person's again, whoever reopened it: they are told
+  // (`builtin:reopened-goal-told`). A record its owner says yes to turning into
+  // a goal stays theirs. Anything else is the actor's.
   const goalUserId =
-    mayStartId === replaces?.owner || mayStartId === source?.ownerPersonId
-      ? mayStartId
-      : actor.userId;
+    replaces?.track.userId ??
+    (mayStartId === source?.ownerPersonId ? mayStartId : actor.userId);
 
   // Advisory, computed from the method AS IT STANDS (what would be pinned).
   const missingDomains = playbook
@@ -1931,7 +1933,7 @@ async function assertReplaceableTrack(
   trackId: string,
   projectId: string,
   actor: TrackActor
-): Promise<{ track: ProjectTrack; owner: string; replacedBy: string[] }> {
+): Promise<{ track: ProjectTrack; replacedBy: string[] }> {
   const old = await getTrack(trackId, actor);
   if (!old || old.projectId !== projectId) {
     throw new TRPCError({
@@ -1958,7 +1960,24 @@ async function assertReplaceableTrack(
       message: `Only the owner or the judge of "${old.name}" can reopen it.`,
     });
   }
-  return { track: old, owner, replacedBy: await replacingTrackIds(old.id) };
+  // It is theirs again, and its checks run as them: not once they have left.
+  const db = await getDb();
+  const person = await resolveGoalOwnerPerson(old.userId, owner);
+  const [here] = await db
+    .select({
+      person: drizzleSql<boolean>`${podReaderWhere(person)}`,
+      owner: drizzleSql<boolean>`${podReaderWhere(owner)}`,
+    })
+    .from(projectTracks)
+    .where(eq(projectTracks.id, old.id))
+    .limit(1);
+  if (!here?.person || !here.owner) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "Its person has left. Start a new goal.",
+    });
+  }
+  return { track: old, replacedBy: await replacingTrackIds(old.id) };
 }
 
 /**
