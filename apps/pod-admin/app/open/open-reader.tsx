@@ -10,16 +10,18 @@
  *   bar   left: the Synap mark (Home, only for a member or an admin:
  *         `canGoHome`), then the trail back when the page opened from
  *         another object (its parents, each a door: a surface opened on its
- *         object), then the title and its kind noun, then the page's MODES
- *         when it has some (a document's Read · Source switch, founder 4 Dec
- *         2026, design V1 f742f9cc: on the title row, at every width).
+ *         object), then the title and its kind noun.
  *         Right: Share (founder, 11 Dec 2026: ONE button, its popover says
  *         who the link reaches and copies it, and for a document holds
  *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
  *         app"), and ⋯. A text document has the Page button in Share's
  *         place, and a page made from one its own filled Share (`shareDoor`),
  *         at every width: it is the page's next move. The title is never a door: the mark is.
- *   ⋯     what the card showed around the content: its sentence, its facts,
+ *         Beside Share, the page's one mode button: Edit, Done, or the way
+ *         back to reading.
+ *   ⋯     the other looks of the page, one entry each ("View source", then
+ *         "Back to reading": founder, 31 Dec 2026, replacing the Read ·
+ *         Source tabs), then what the card showed around the content: its sentence, its facts,
  *         who is signed in and on which pod, and Advanced. Below `sm` it also
  *         holds Share and the doors, which leave the bar to the title.
  *   body  the rest of the window, owning its scroll: no card, no box inside a
@@ -27,21 +29,16 @@
  *         width; a document the console reads reads at the document frame
  *         (page grammar §2).
  *
- * Keyboard: the bar's order is mark → modes → actions → ⋯ (the title is
- * text); the modes are one radio group (one tab stop, arrows move the
- * choice); the ⋯ popover closes on Esc and gives focus back to its button
+ * Keyboard: the bar's order is mark → actions → mode button → Share → ⋯ (the
+ * title is text); the ⋯ popover closes on Esc and gives focus back to its button
  * (React Aria).
  */
 
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
-import { Check, MoreHorizontal, Pencil } from "lucide-react";
+import { ArrowLeft, Check, Code2, MoreHorizontal, Pencil } from "lucide-react";
 import { StatusPill } from "../(admin)/components/status-pill";
-import {
-  SegmentedChoice,
-  type SegmentedOption,
-} from "../(admin)/components/segmented-choice";
 import { HostName } from "../_lib/host-name";
 import { SynapLockup } from "../_lib/brand/synap-mark";
 import { useReceiverIdentity } from "../_lib/receiver-shell";
@@ -67,18 +64,18 @@ import {
 } from "./reader-model";
 
 /**
- * How the page's body can be looked at (a document: Read · Source): exactly
- * one chosen, drawn on the title row as one radio group. Words come from the
- * page's catalog.
+ * How the page's body can be looked at (a document: read, edit, source):
+ * exactly one chosen, `read` at rest. Words come from the page's catalog.
  *
- * `edit` among them is no way to read: it is a button of its own beside Share,
- * tinted, at every width, which turns into Done (back to `read`) while it is
- * on (founder, 30 Dec 2026: a third small segment went unseen).
+ *   edit      a button beside Share, tinted, at every width; Done while on
+ *             (founder, 30 Dec 2026: a small segment went unseen)
+ *   the rest  an entry of ⋯ each. While one is on, that entry and a quiet
+ *             button in Edit's place both lead back to reading
  */
 export interface ReaderModes {
-  /** The group's accessible name. */
+  /** What the entries in ⋯ are, for assistive technology. */
   label: string;
-  options: readonly SegmentedOption<string>[];
+  options: readonly { key: string; label: string }[];
   active: string;
   onSelect: (key: string) => void;
 }
@@ -91,7 +88,7 @@ type OpenReaderProps = Pick<
   modes?: ReaderModes | null;
   /**
    * Takes the kind noun's place after the title, at every width (a document's
-   * switch to its pages). A phone's bar then keeps the modes in ⋯.
+   * switch to its pages).
    */
   nounDoor?: ReactNode;
   /** The document a copy is made of (Share's Download section); none: a link only. */
@@ -145,17 +142,18 @@ function ReaderFrame({
     ) : null;
   const edit = modes?.options.find((o) => o.key === "edit");
   const editing = modes?.active === "edit";
-  const looks = (className: string) =>
-    modes && !editing ? (
-      <SegmentedChoice
-        radio
-        ariaLabel={modes.label}
-        options={modes.options.filter((o) => o.key !== "edit")}
-        active={modes.active}
-        onSelect={modes.onSelect}
-        className={className}
-      />
-    ) : null;
+  // Neither read nor edited: a look opened from ⋯.
+  const away = modes && !editing && modes.active !== "read";
+  const looks = editing
+    ? []
+    : (modes?.options.filter((o) => o.key !== "edit" && o.key !== "read") ??
+      []);
+  const more = useRef<HTMLButtonElement>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const lookAt = (key: string) => {
+    setMoreOpen(false);
+    modes?.onSelect(key);
+  };
   const statusPill = header.status ? (
     <StatusPill
       kind={header.status.kind}
@@ -239,22 +237,35 @@ function ReaderFrame({
             </span>
           )}
           {/* Below `sm` the state mark folds into ⋯ (with Share and the
-              doors), so a phone's bar keeps the title and the modes. */}
+              doors), so a phone's bar keeps the title. */}
           {statusPill && (
             <span className="hidden shrink-0 sm:inline-flex">{statusPill}</span>
-          )}
-          {looks(
-            nounDoor
-              ? "shrink-0 max-sm:hidden"
-              : // A phone's bar scrolls them, never under Share.
-                "max-sm:min-w-0 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:p-0.5 sm:shrink-0"
           )}
         </div>
         <div className="hidden shrink-0 items-center gap-2 sm:flex">
           {share}
           {doors}
         </div>
-        {modes && edit && (
+        {away && (
+          <Button
+            size="sm"
+            variant="flat"
+            radius="md"
+            className="shrink-0 max-sm:min-w-0"
+            startContent={<ArrowLeft aria-hidden className="h-4 w-4" />}
+            aria-label={t("reader.look.back")}
+            onPress={() => {
+              lookAt("read");
+              // This button goes with the look it leaves.
+              more.current?.focus();
+            }}
+            data-reader-back=""
+          >
+            <span className="sm:hidden">{t("reader.look.back.short")}</span>
+            <span className="max-sm:hidden">{t("reader.look.back")}</span>
+          </Button>
+        )}
+        {modes && edit && !away && (
           <Button
             size="sm"
             variant="flat"
@@ -277,9 +288,14 @@ function ReaderFrame({
           </Button>
         )}
         {shareDoor?.(shareState)}
-        <Popover placement="bottom-end">
+        <Popover
+          placement="bottom-end"
+          isOpen={moreOpen}
+          onOpenChange={setMoreOpen}
+        >
           <PopoverTrigger>
             <Button
+              ref={more}
               isIconOnly
               size="sm"
               variant="light"
@@ -297,7 +313,32 @@ function ReaderFrame({
                 {share}
                 {doors}
               </div>
-              {nounDoor && looks("sm:hidden")}
+              {modes && looks.length > 0 && (
+                <div
+                  role="group"
+                  aria-label={modes.label}
+                  className="-mx-2 flex flex-col"
+                >
+                  {looks.map((look) => {
+                    const on = look.key === modes.active;
+                    const Icon = on ? ArrowLeft : Code2;
+                    return (
+                      <Button
+                        key={look.key}
+                        size="sm"
+                        variant="light"
+                        radius="md"
+                        className="justify-start px-2"
+                        startContent={<Icon aria-hidden className="h-4 w-4" />}
+                        onPress={() => lookAt(on ? "read" : look.key)}
+                        data-reader-look={look.key}
+                      >
+                        {on ? t("reader.look.back") : look.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
               {header.summary && (
                 <p className="type-caption leading-relaxed text-foreground/70">
                   {header.summary}
