@@ -69,9 +69,10 @@ export const SHARD_PLAN_PATH = join(
  *   COMMITTED_SHARDS (4, shard-plan.json): no CI job runs 4 shards since
  *     2026-12-25 (shard 1, the database suite plus an api slice, outgrew its
  *     45 min step). The plan still prices cost-sized plans.
- *   MAIN_SHARDS (8, shard-plan-8.json): every full-mode run (ci-changes.mjs
+ *   MAIN_SHARDS (8, shard-plan-8.json): every full-mode run outside the merge
+ *     queue (a queue entry takes 12, shard-plan-12.json; ci-changes.mjs
  *     shardMatrix): a push to main, develop or a release branch, a
- *     COMMITTED_PLAN change on a PR or a queue entry, and the fail-safe
+ *     COMMITTED_PLAN change on a PR, and the fail-safe
  *     (`changes` failed: ci.yml `|| 8`). Measured 2026-12-17 on 30
  *     green push runs: the 4 shards' Test steps took a median 35.7 / 29.1 /
  *     27.8 / 28.4 min (shard job 41 min, p90 49), the verdict ~51 min after

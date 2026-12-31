@@ -855,7 +855,8 @@ if (!REPORTS_IN) {
     if (planFits(plan, SHARD.n)) {
       const split = shardedDirs(plan, SHARD.n);
       for (const r of runs.filter((x) => split.includes(x.dir))) {
-        const files = await listVitestFiles(r);
+        // Retried once: an unlisted package falls back to a split by count.
+        const files = (await listVitestFiles(r)) ?? (await listVitestFiles(r));
         if (!files) continue;
         listed[r.dir] = files;
         writeFileSync(

@@ -509,6 +509,7 @@ describe("test-ratchet-infra: ci.yml wiring", () => {
     for (const name of [
       /^name: Start the test database \(in the background\)$/,
       /^name: Wait for the test database$/,
+      /^name: Remove the test database$/,
       /^name: Migrate the test database$/,
       /^name: Collect the test selection$/,
       /^name: Test \(shard /,

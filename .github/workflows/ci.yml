@@ -684,8 +684,9 @@ jobs:
   # gets no cost-sized one (shard-plan-12.json, which also splits the database,
   # pod-admin and jobs suites file by file); a push (main, develop, release/**)
   # runs the full mode in 8 shards on the committed plan (MAIN_SHARDS,
-  # scripts/ci/shard-plan-8.json, 2026-12-17), and so does every full suite
-  # without a cost-sized plan (a COMMITTED_PLAN change, `changes` failed:
+  # scripts/ci/shard-plan-8.json, 2026-12-17), and so does every other full
+  # suite without a cost-sized plan outside the queue (a PR's COMMITTED_PLAN
+  # change, `changes` failed:
   # 2026-12-25, shard 1 of 4 outgrew its step limit). Measured
   # 2026-10-27: one job took 65 min, of which packages/api (1,950 files) was
   # ~38 min of critical path; split 4 ways it is ~10 min per shard. Since
@@ -724,14 +725,25 @@ jobs:
       # needs it before the migrate step. So it starts here in the background
       # and the wait sits after the install. Same image (ghcr mirror, pinned by
       # digest), env and port as the Release gate's service.
+      # The pull is tried 3 times. The container's name is this job's own, so a
+      # shared self-hosted host never loses another job's database; the last
+      # step removes it (a `services:` container was removed by the runner).
       - name: Start the test database (in the background)
         env:
           IMAGE: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
+          SHARD: ${{ matrix.shard }}
         run: |
-          docker rm -f test-postgres >/dev/null 2>&1 || true
-          nohup docker run -d --name test-postgres -p 5432:5432 \
-            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=synap_test \
-            "$IMAGE" > "$RUNNER_TEMP/test-postgres.log" 2>&1 &
+          export TEST_PG="synap-ci-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-$SHARD"
+          echo "TEST_PG=$TEST_PG" >> "$GITHUB_ENV"
+          nohup bash -c '
+            for attempt in 1 2 3; do
+              docker pull "$IMAGE" && break
+              echo "pull attempt $attempt failed"
+              sleep 10
+            done
+            docker run -d --name "$TEST_PG" -p 5432:5432 \
+              -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=synap_test "$IMAGE"
+          ' > "$RUNNER_TEMP/test-postgres.log" 2>&1 &
 
       - name: Monorepo layout + dependencies
         id: setup
@@ -747,12 +759,12 @@ jobs:
       - name: Wait for the test database
         run: |
           for _ in $(seq 1 150); do
-            docker exec test-postgres pg_isready -h 127.0.0.1 -U postgres && exit 0
+            docker exec "$TEST_PG" pg_isready -h 127.0.0.1 -U postgres && exit 0
             sleep 2
           done
           echo "::error::the test database was not ready 5 min after the install: the pull or the start failed, below"
           cat "$RUNNER_TEMP/test-postgres.log"
-          docker logs --tail 50 test-postgres
+          docker logs --tail 50 "$TEST_PG"
           exit 1
 
       # The suites below read the migrated schema. Its duration is the one
@@ -846,6 +858,10 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
 
+      - name: Remove the test database
+        if: always()
+        run: docker rm -f -v "${TEST_PG:-}" >/dev/null 2>&1 || true
+
   # INFRA-SUSPECT SHARDS (lane R, 29 Nov 2026; main run 46167404618 stayed red
   # 6.5 h on one sick runner). This job reads each shard's artifact (its
   # migrate time and its reports) and names the shards whose red is the
@@ -912,14 +928,25 @@ jobs:
       # needs it before the migrate step. So it starts here in the background
       # and the wait sits after the install. Same image (ghcr mirror, pinned by
       # digest), env and port as the Release gate's service.
+      # The pull is tried 3 times. The container's name is this job's own, so a
+      # shared self-hosted host never loses another job's database; the last
+      # step removes it (a `services:` container was removed by the runner).
       - name: Start the test database (in the background)
         env:
           IMAGE: ghcr.io/synap-core/timescaledb-ha:pg16@sha256:6666a756bafd075dfdd9e2ca06361891ffdf27a3a83eac0d5b368df75494bb7f
+          SHARD: ${{ matrix.shard }}
         run: |
-          docker rm -f test-postgres >/dev/null 2>&1 || true
-          nohup docker run -d --name test-postgres -p 5432:5432 \
-            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=synap_test \
-            "$IMAGE" > "$RUNNER_TEMP/test-postgres.log" 2>&1 &
+          export TEST_PG="synap-ci-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-$SHARD"
+          echo "TEST_PG=$TEST_PG" >> "$GITHUB_ENV"
+          nohup bash -c '
+            for attempt in 1 2 3; do
+              docker pull "$IMAGE" && break
+              echo "pull attempt $attempt failed"
+              sleep 10
+            done
+            docker run -d --name "$TEST_PG" -p 5432:5432 \
+              -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=synap_test "$IMAGE"
+          ' > "$RUNNER_TEMP/test-postgres.log" 2>&1 &
 
       - name: Monorepo layout + dependencies
         id: setup
@@ -935,12 +962,12 @@ jobs:
       - name: Wait for the test database
         run: |
           for _ in $(seq 1 150); do
-            docker exec test-postgres pg_isready -h 127.0.0.1 -U postgres && exit 0
+            docker exec "$TEST_PG" pg_isready -h 127.0.0.1 -U postgres && exit 0
             sleep 2
           done
           echo "::error::the test database was not ready 5 min after the install: the pull or the start failed, below"
           cat "$RUNNER_TEMP/test-postgres.log"
-          docker logs --tail 50 test-postgres
+          docker logs --tail 50 "$TEST_PG"
           exit 1
 
       - name: Migrate the test database
@@ -976,6 +1003,10 @@ jobs:
           name: ratchet-rerun-shard-${{ matrix.shard }}
           path: coverage/test-ratchet/
           retention-days: 7
+
+      - name: Remove the test database
+        if: always()
+        run: docker rm -f -v "${TEST_PG:-}" >/dev/null 2>&1 || true
 
   # NEVER SKIPPED (2026-10-29, three CI tiers): a run whose tier runs no suite
   # (docs only, a same-tree queue entry) passes through the "Not affected"

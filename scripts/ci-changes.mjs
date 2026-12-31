@@ -1274,8 +1274,8 @@ function tierOfCheckout(baseSha, headSha) {
 /**
  * A merge-queue entry's tier (header, "THE MERGE QUEUE"): the full suite,
  * whatever the change selected. A tier that is already full keeps its own
- * why and `committedPlan` (a COMMITTED_PLAN change runs the committed
- * 8-shard plan). Pure.
+ * why and `committedPlan` (a COMMITTED_PLAN change runs a committed plan,
+ * 12 shards). Pure.
  */
 export function queueFull(t) {
   if (t.scope === "full") return t;
@@ -1303,8 +1303,8 @@ export function withPlan(t, ctx) {
   if (t.scope !== "selected" && t.scope !== "full") return t;
   // A full tier a cost-sized plan cannot vouch for (affected.mjs
   // COMMITTED_PLAN: the runner, the selector, ci.yml, what vitest collects)
-  // gets no plan: the shards run the committed 8-shard plan in the full mode,
-  // with its floors.
+  // gets no plan: the shards run a committed plan in the full mode (8 shards;
+  // 12 for a queue entry), with its floors.
   if (t.scope === "full" && t.committedPlan) return t;
   const full = t.scope === "full";
   return {
