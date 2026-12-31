@@ -214,6 +214,25 @@ describe("a private meeting and the last-contact date", () => {
     expect(await lastContact(TEAM_CLIENT)).toBe(WHEN);
   });
 
+  it("an old link on a record shared since moves nothing, and keeps no date", async () => {
+    const edge = await attended(MY_CLIENT);
+    await noteInteractionsFrom(db(), { relationIds: [edge] }, NOW);
+    expect(await lastContact(MY_CLIENT)).toBe(WHEN);
+    await shareClient();
+    await q(
+      `update entities set last_interaction_at = null, properties = '{}'::jsonb where id = $1`,
+      [MY_CLIENT]
+    );
+    await noteInteractionsFrom(db(), { relationIds: [edge] }, NOW);
+    expect(await lastContact(MY_CLIENT)).toBeNull();
+    await q(
+      `update entities set last_interaction_at = $1, properties = jsonb_build_object('lastInteractionAt', $3::text) where id = $2`,
+      [WHEN, MY_CLIENT, WHEN]
+    );
+    await rebuildLastInteraction(db(), { apply: true, now: NOW });
+    expect(await lastContact(MY_CLIENT)).toBeNull();
+  });
+
   it("the rebuild takes back a date a private meeting set, and keeps a lone one", async () => {
     await attended(TEAM_CLIENT);
     await attended(MY_CLIENT);
