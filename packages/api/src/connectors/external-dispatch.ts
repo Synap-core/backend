@@ -2998,7 +2998,7 @@ async function isKeyOfPlacedTool(
 ): Promise<boolean> {
   if (!isPlacedForRequest(tool.workspaceId)) return false;
   if (
-    (tool.authBinding ?? "static") !== "static" ||
+    !usesToolCredential(tool.authBinding) ||
     tool.credentialRef !== `vault://${vaultId}` ||
     input.connectionSelector?.connectionId ||
     input.connectionSelector?.contextObjectId

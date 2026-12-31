@@ -141,7 +141,11 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   },
 }));
 
-import { runWithActingAgent, runWithGrant } from "@synap/database";
+import {
+  runAsApprovedRequest,
+  runWithActingAgent,
+  runWithGrant,
+} from "@synap/database";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import "../access/grant-read.js";
 import { proposalExecRegistry } from "../routers/proposals/execution-registry.js";
@@ -149,6 +153,7 @@ import { registerCapabilityExecutors } from "../routers/proposals/executors/capa
 import { registerMessagingExecutors } from "../routers/proposals/executors/messaging.js";
 import { executeCapability } from "../services/capabilities/execute-capability.js";
 import { buildSkillBridges } from "../services/skills/run-skill-in-sandbox.js";
+import { approvedRequestOf } from "../services/proposals/approved-request.js";
 import { triggerProviderAction } from "./external-dispatch.js";
 
 registerCapabilityExecutors();
@@ -304,21 +309,26 @@ async function approveAs(
      from proposals where id=$1`,
     [proposalId]
   );
-  return proposalExecRegistry.resolveExact(key)!.execute({
-    proposal: rows[0] as never,
-    payload: rows[0]!.data as never,
-    userId: person,
-    input: { proposalId },
-    ctx: {} as never,
-    deps: {
-      emitProposalReviewed: () => undefined,
-      reportProposalOutcome: () => undefined,
-      resolveMessagingAccountForPlatform: async (userId: string) => ({
-        id: "row",
-        externalId: `mailbox-of-${userId}`,
-      }),
-    } as never,
-  });
+  const run = () =>
+    proposalExecRegistry.resolveExact(key)!.execute({
+      proposal: rows[0] as never,
+      payload: rows[0]!.data as never,
+      userId: person,
+      input: { proposalId },
+      ctx: {} as never,
+      deps: {
+        emitProposalReviewed: () => undefined,
+        reportProposalOutcome: () => undefined,
+        resolveMessagingAccountForPlatform: async (userId: string) => ({
+          id: "row",
+          externalId: `mailbox-of-${userId}`,
+        }),
+      } as never,
+    });
+  return runAsApprovedRequest(
+    await approvedRequestOf(rows[0] as never, person),
+    run
+  );
 }
 
 describe.each([

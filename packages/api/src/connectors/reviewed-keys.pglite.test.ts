@@ -109,7 +109,11 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   },
 }));
 
-import { runWithActingAgent, runWithGrant } from "@synap/database";
+import {
+  runAsApprovedRequest,
+  runWithActingAgent,
+  runWithGrant,
+} from "@synap/database";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import "../access/grant-read.js";
 import { proposalExecRegistry } from "../routers/proposals/execution-registry.js";
@@ -206,17 +210,22 @@ async function approve(proposalId: string): Promise<unknown> {
             agent_user_id as "agentUserId", data from proposals where id=$1`,
     [proposalId]
   );
-  return proposalExecRegistry.resolveExact("capability.run")!.execute({
-    proposal: rows[0] as never,
-    payload: rows[0]!.data as never,
-    userId: OWNER,
-    input: { proposalId },
-    ctx: {} as never,
-    deps: {
-      emitProposalReviewed: () => undefined,
-      reportProposalOutcome: () => undefined,
-    } as never,
-  });
+  const run = () =>
+    proposalExecRegistry.resolveExact("capability.run")!.execute({
+      proposal: rows[0] as never,
+      payload: rows[0]!.data as never,
+      userId: OWNER,
+      input: { proposalId },
+      ctx: {} as never,
+      deps: {
+        emitProposalReviewed: () => undefined,
+        reportProposalOutcome: () => undefined,
+      } as never,
+    });
+  return runAsApprovedRequest(
+    { approvedBy: OWNER, personId: OWNER, workspaceId: SPACE },
+    run
+  );
 }
 
 /** An agent asks through each door that files a run request. */

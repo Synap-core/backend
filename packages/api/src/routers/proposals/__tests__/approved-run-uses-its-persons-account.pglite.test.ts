@@ -302,7 +302,12 @@ beforeEach(() => {
 async function keyOf(
   owner: string,
   podWide = false,
-  placed?: { space: string | null; by: string; tool: string }
+  placed?: {
+    space: string | null;
+    by: string;
+    tool: string;
+    binding?: string;
+  }
 ): Promise<string> {
   const id = randomUUID();
   const blob = encryptServerSide("sk-1", {
@@ -314,7 +319,7 @@ async function keyOf(
     [id, owner, blob.encryptedData, blob.iv, blob.authTag, podWide]
   );
   await q(
-    `insert into tools (id, created_by, name, kind, executor, approved, credential_ref, auth_binding, config, workspace_id) values ($1,$2,$3,'provider','is-agent',true,$4,'static',$5::jsonb,$6)`,
+    `insert into tools (id, created_by, name, kind, executor, approved, credential_ref, auth_binding, config, workspace_id) values ($1,$2,$3,'provider','is-agent',true,$4,$7,$5::jsonb,$6)`,
     [
       placed?.tool ?? randomUUID(),
       placed?.by ?? SOMEBODY,
@@ -322,6 +327,7 @@ async function keyOf(
       `vault://${id}`,
       JSON.stringify({ baseUrl: "https://api.key.test" }),
       placed?.space ?? null,
+      placed?.binding ?? "static",
     ]
   );
   return `vault://${id}`;
@@ -428,6 +434,11 @@ const REFUSED = expect.stringContaining(
   ACCOUNT_OF_ANOTHER_MESSAGE.slice(0, -1)
 );
 
+/** The same refusal, in the words of either rule (`askers-account.ts`). */
+const NOT_THEIRS = expect.stringMatching(
+  /only they can approve it|asked with another person's account/
+);
+
 describe("each account a run can use", () => {
   it.each([
     ["a broker connection", () => call("nango://mail"), `mail-${ANA}`],
@@ -447,10 +458,8 @@ describe("each account a run can use", () => {
   );
 
   it.each([
-    ["broker connection", () => call("nango://mail")],
-    ["code host", () => call("code-host://github")],
     ["saved key", async () => call(await keyOf(BEN))],
-    ["messaging account", () => message()],
+    ["messaging account", () => message(`chat-${BEN}`)],
   ])(
     "the approver's own %s does not serve another's request",
     async (_what, file) => {
@@ -465,6 +474,27 @@ describe("each account a run can use", () => {
     );
     expect(h.sent).toEqual([`mail-${ANA}`]);
   });
+
+  it.each(["nango://mail", "code-host://github"])(
+    "the approver's own %s does not serve a call that does not say who asked",
+    async (provider) => {
+      const out = await runAsApprovedRequest(
+        { approvedBy: BEN, personId: ANA, workspaceId: SPACE },
+        () =>
+          triggerProviderAction({
+            userId: BEN,
+            provider,
+            method: "GET",
+            path: "/repos/acme/site",
+          })
+      );
+      expect(out).toMatchObject({
+        success: false,
+        error: ACCOUNT_OF_ANOTHER_MESSAGE,
+      });
+      expect(h.sent).toEqual([]);
+    }
+  );
 
   it("a message on a conversation goes out for its own person only", async () => {
     // Each of them has a conversation; the request is Ana's.
@@ -491,7 +521,7 @@ describe("each account a run can use", () => {
   });
 
   it("a request that records no person uses nobody's", async () => {
-    expect(await approve(await call("nango://mail", null), ANA)).toEqual(
+    expect(await approve(await call(await keyOf(ANA), null), ANA)).toEqual(
       expect.stringContaining(REQUEST_OF_NOBODY_MESSAGE.slice(0, -1))
     );
     expect(h.sent).toEqual([]);
@@ -516,7 +546,7 @@ describe("each account a run can use", () => {
 
   it("a refusal is not tried again: the request waits for its person", async () => {
     const proposal = await call("nango://mail");
-    expect(await approve(proposal, BEN)).toEqual(REFUSED);
+    expect(await approve(proposal, BEN)).toEqual(NOT_THEIRS);
     const [after] = await db
       .select()
       .from(proposals)
@@ -603,6 +633,13 @@ describe("a key somebody else holds", () => {
     await keyOf(BEN, false, { space: null, by: ANA, tool: notTheirs });
     expect(await approve(await call(notTheirs), BEN)).toEqual(REFUSED);
     expect(h.sent).toEqual([]);
+  });
+
+  it("serves a tool that always uses the company's account the same way", async () => {
+    const tool = randomUUID();
+    await keyOf(BEN, false, { space: SPACE, by: BEN, tool, binding: "fixed" });
+    expect(await approve(await call(tool), BEN)).toBe("applied");
+    expect(h.sent).toEqual(["api.key.test"]);
   });
 
   it("serves the MCP server of a space its owner manages, no other's", async () => {
