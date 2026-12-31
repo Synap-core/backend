@@ -24,7 +24,7 @@ import {
   workspaces,
   type SQL,
 } from "@synap/database";
-import { alias } from "drizzle-orm/pg-core";
+import { alias, type AnyPgColumn, type PgTable } from "drizzle-orm/pg-core";
 import { AccessContext, scopedDb } from "../access/index.js";
 import {
   sessionReadableWhere,
@@ -36,7 +36,7 @@ import { loadReadableDocumentTitles } from "./document-edit-access.js";
 import { documentReadableWhere } from "./object-room-floors.js";
 import { userVisibleWhere } from "./user-visible-where.js";
 
-const TABLES = {
+const TABLES_OF_KIND = {
   entity: entities,
   view: views,
   session: focusSessions,
@@ -46,6 +46,15 @@ const TABLES = {
   project: projects,
   workspace: workspaces,
 } as const;
+
+/**
+ * Each table as one plain shape, read by its id: a read over any kind is typed
+ * once, never over the union of every table.
+ */
+const TABLES = TABLES_OF_KIND as Record<
+  keyof typeof TABLES_OF_KIND,
+  PgTable & { id: AnyPgColumn }
+>;
 
 /** The kinds {@link readByAll} can answer for. */
 export type ReadableKind = keyof typeof TABLES | "document";

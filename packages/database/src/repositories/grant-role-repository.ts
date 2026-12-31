@@ -42,6 +42,7 @@ import {
   or,
   type SQL,
 } from "drizzle-orm";
+import type { AnyPgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { assertPermissions } from "@synap/governance-policy/grants";
 import {
@@ -554,7 +555,13 @@ export class GrantRoleRepository {
   /** How many seats hold a team role (pod, spaces and projects together). */
   async holderCount(id: string): Promise<number> {
     const counted = await Promise.all(
-      [workspaceMembers, projectMembers, podMembers].map(async (table) => {
+      // Each seat store as one plain shape: the read is typed once, not over
+      // the union of the three tables.
+      (
+        [workspaceMembers, projectMembers, podMembers] as Array<
+          PgTable & { teamRoleId: AnyPgColumn }
+        >
+      ).map(async (table) => {
         const [row] = await this.db
           .select({ n: count() })
           .from(table)
