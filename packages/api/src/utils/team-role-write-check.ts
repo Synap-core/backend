@@ -386,10 +386,33 @@ async function readsWhatItChanges(
  */
 export async function assertTeamRoleMayWrite(
   personId: string,
-  write: GrantWriteInput
+  write: GrantWriteInput,
+  door: {
+    /**
+     * The door cannot file a request: where a role on the project asks first,
+     * it refuses with these words.
+     */
+    cannotAsk?: string;
+    /**
+     * The door has not asked this space's role whether it changes things at
+     * all: "never" refuses.
+     */
+    changesIn?: string | null;
+  } = {}
 ): Promise<void> {
-  const denied = await teamRoleWriteDenial(personId, write);
-  if (denied) throw new TRPCError({ code: "FORBIDDEN", message: denied });
+  const refuse = (message: string) => {
+    throw new TRPCError({ code: "FORBIDDEN", message });
+  };
+  const told: RoleWriteTold = {};
+  const denied = await teamRoleWriteDenial(personId, write, undefined, told);
+  if (denied) refuse(denied);
+  if (told.asksFirst && door.cannotAsk) refuse(door.cannotAsk);
+  if (door.changesIn) {
+    const said = await roleAnswerOf(db, "record.change", personId, {
+      workspaceId: door.changesIn,
+    });
+    if (said?.answer === "never") refuse(ROLE_NEVER_DOES);
+  }
 }
 
 /**
