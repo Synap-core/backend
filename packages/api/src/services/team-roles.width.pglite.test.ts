@@ -84,6 +84,7 @@ import { dispatchProposalApproval } from "../routers/proposals/execution-registr
 import { registerApproveExecutors } from "../routers/proposals/approve-executors.js";
 import { auditLog } from "../utils/audit-log.js";
 import { resolveExternalUserMapping } from "./external-user-mapping.js";
+import { fileEntitiesGoverned } from "./projects/file-entities.js";
 import { applyTemplateTeamRoles } from "./template-team-roles.js";
 
 const OLGA = randomUUID(); // the pod's owner
@@ -780,5 +781,35 @@ describe("hidden fields switched off", () => {
     // CONTROL: switched on, the same call goes through.
     await roles(OLGA).setHiddenFields({ id, cannotSee: [PHONE] });
     expect((await stored(id)).cannot_see).toEqual([PHONE]);
+  });
+});
+
+describe("a guest seat beside a seat in the space", () => {
+  it("does not keep a member from taking a record out of the project", async () => {
+    const record = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data)
+       values ($1, $2, $3, 'job', 'A job', '{}'::jsonb, '{}'::jsonb)`,
+      [record, OLGA, JOBS_SPACE]
+    );
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state)
+       values (gen_random_uuid(), $1, $2, $3, 'belongs_to_project', 'active')`,
+      [OLGA, record, SITE]
+    );
+    const member = await person();
+    await seat(JOBS_SPACE, member, "editor");
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), $1, $2, 'guest')`,
+      [SITE, member]
+    );
+    await expect(
+      fileEntitiesGoverned({
+        userId: member,
+        projectId: SITE,
+        entityIds: [record],
+        remove: true,
+      })
+    ).resolves.toMatchObject({ status: "unfiled" });
   });
 });
