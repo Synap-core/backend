@@ -206,7 +206,11 @@ const PICKERS = [
     label: "pickers.embedding",
     hint: "pickers.embedding.hint",
   },
-] as const satisfies ReadonlyArray<{ field: PickerField }>;
+] as const satisfies ReadonlyArray<{
+  field: PickerField;
+  label: string;
+  hint: string;
+}>;
 
 /** The empty choice: nothing stored, the AI service picks its own. */
 const NONE = "__none__";
