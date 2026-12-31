@@ -891,6 +891,39 @@ const GOAL_CALENDAR: Proven = [
   ],
 ];
 
+/** Level 8: a template may give a kind its page, and the page may read a record's members. */
+const KIND_PAGE: Proven = [
+  [
+    "a template's page for its kind is bound by the real apply: set on install, replaced on update, kept once the person picks another",
+    "packages/api/src/services/template-apply/template-kind-pages.apply.pglite.test.ts",
+    [
+      "is set on install, replaced on update, and kept once the person picks another",
+    ],
+  ],
+  [
+    "the page cell keeps its presentation and the relations.members read its source names",
+    "packages/api/src/services/template-apply/template-kind-pages.apply.pglite.test.ts",
+    [
+      "the page cell keeps presentation page and the read relations.members its code names",
+    ],
+  ],
+  [
+    "a package that declares a page for a kind or a cell it does not ship is refused",
+    "packages/api/src/routers/hub-protocol/rest/packages.kind-pages.test.ts",
+    [
+      "a cell the package does not ship: refused",
+      "a kind the package does not declare: refused",
+    ],
+  ],
+  [
+    "relations.members is a read this pod answers",
+    "packages/api/src/services/surfaces/frame-read-ops.relation-members.test.ts",
+    [
+      "reads the record's page in the door's space and answers the procedure's own",
+    ],
+  ],
+];
+
 /** What each level above 1 rests on. A level with no proof cannot be declared. */
 const PROVEN: Record<number, Proven> = {
   2: NO_EDIT_LOST,
@@ -899,6 +932,7 @@ const PROVEN: Record<number, Proven> = {
   5: GOAL_CHECK_GRAMMAR,
   6: STAGE_GO_ANSWER,
   7: GOAL_CALENDAR,
+  8: KIND_PAGE,
 };
 
 const ROOT = resolve(import.meta.dirname, "../../../..");
