@@ -715,6 +715,13 @@ describe("what an approved personal request made, on a session shared later", ()
     expect(colleague).not.toBe("null");
     expect(colleague).not.toContain(made);
     expect(colleague).not.toContain(BODY);
+
+    // As written before a row kept its request's id.
+    await q(`update artifacts set props = '{}'::jsonb where session_id = $1`, [
+      session,
+    ]);
+    expect(await outputs(ANA)).toContain(made);
+    expect(await outputs(BEN)).not.toContain(made);
   });
 });
 

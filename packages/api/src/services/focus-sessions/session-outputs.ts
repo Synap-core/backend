@@ -49,6 +49,7 @@ import {
   exists,
   uuidFromTextSql,
   personalRequestVisibleWhere,
+  or,
 } from "@synap/database";
 import {
   normalizeObjectKind,
@@ -682,7 +683,9 @@ async function joinOne(
 /**
  * What a personal request made (`props.requestId`, `recordSessionArtifact`) is
  * an output only when every reader may read that request: judged here, so
- * that a seat given later opens nothing.
+ * that a seat given later opens nothing. A row that kept no request id is
+ * known by its session and the request's target. A row written before it kept the
+ * request's id is known by its session and the request's target.
  */
 function madeForEveryReader(database: typeof db, readers: readonly string[]) {
   return not(
@@ -692,9 +695,20 @@ function madeForEveryReader(database: typeof db, readers: readonly string[]) {
         .from(proposals)
         .where(
           and(
-            eq(
-              proposals.id,
-              uuidFromTextSql(drizzleSql`${artifactsTable.props}->>'requestId'`)
+            or(
+              eq(
+                proposals.id,
+                uuidFromTextSql(
+                  drizzleSql`${artifactsTable.props}->>'requestId'`
+                )
+              ),
+              and(
+                eq(proposals.sessionId, artifactsTable.sessionId),
+                eq(
+                  proposals.targetId,
+                  drizzleSql`${artifactsTable.refId}::text`
+                )
+              )
             ),
             not(and(...readers.map(personalRequestVisibleWhere))!)
           )
