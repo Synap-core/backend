@@ -40,7 +40,7 @@ import {
 import { accessScopeWhere, projectLensWhere } from "../utils/project-scope.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { AccessContext, scopedDb } from "../access/index.js";
-import { noUnreadablePersonalRecord } from "../access/personal-record-end.js";
+import { noUnreadableRecord } from "../access/personal-record-end.js";
 import {
   getObjectGraph,
   connectionsToNeighbors,
@@ -132,8 +132,8 @@ function graphRelationsFloor(userId: string) {
       ),
       and(isNull(relations.workspaceId), eq(relations.userId, userId))
     ),
-    noUnreadablePersonalRecord(userId, relations.sourceEntityId),
-    noUnreadablePersonalRecord(userId, relations.targetEntityId)
+    noUnreadableRecord(userId, relations.sourceEntityId),
+    noUnreadableRecord(userId, relations.targetEntityId)
   )!;
 }
 

@@ -78,7 +78,7 @@ import {
   sessionRunnerReadableWhere,
 } from "./session-visibility.js";
 import { eventVisibleWhere } from "./event-visibility.js";
-import { noUnreadablePersonalRecord } from "./personal-record-end.js";
+import { noUnreadableRecord } from "./personal-record-end.js";
 import { personalityVisibleWhere } from "./personality-visibility.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { viewReadableWhere } from "../utils/view-visibility.js";
@@ -434,9 +434,9 @@ registerVisibility({
           access.userId,
           { lens: access.workspaceLens }
         ),
-        // An edge stamped in a space never shows a record that is someone's own.
-        noUnreadablePersonalRecord(access.userId, relations.sourceEntityId),
-        noUnreadablePersonalRecord(access.userId, relations.targetEntityId)
+        // An edge stamped in a space never shows a record the reader cannot read.
+        noUnreadableRecord(access.userId, relations.sourceEntityId),
+        noUnreadableRecord(access.userId, relations.targetEntityId)
       ),
     nullWorkspaceMeans: "ownerPrivate",
   },

@@ -1578,8 +1578,8 @@ export async function dropAudienceOutsideOwnerFloor<
 }
 
 /**
- * A RELATION event names two records. When an end is a record in no space,
- * only an automation whose person reads it may start: the run keeps the ids.
+ * A RELATION event names two records. Only an automation whose person reads
+ * both may start: the run keeps the ids.
  * The event's own person needs no read. No floor registered, or an owner that
  * stands for no person, drops the automation. A failed read throws.
  */
@@ -1600,13 +1600,6 @@ export async function dropNotReadingTheLinkedRecords<
     data?.targetEntityId ?? data?.toEntityId,
   ].filter((id): id is string => typeof id === "string" && isUuid(id));
   if (ends.length === 0) return candidates;
-  const spaceless = (
-    await db
-      .select({ id: entities.id })
-      .from(entities)
-      .where(and(inArray(entities.id, ends), isNull(entities.workspaceId)))
-  ).map((r) => r.id);
-  if (spaceless.length === 0) return candidates;
 
   const persons = await personsOfOwners(
     db,
@@ -1615,10 +1608,10 @@ export async function dropNotReadingTheLinkedRecords<
   const reads = new Map<string, boolean>();
   for (const person of new Set(persons.values())) {
     if (!person) continue;
-    const readable = await readableObjectIds(db, "entity", person, spaceless);
+    const readable = await readableObjectIds(db, "entity", person, ends);
     reads.set(
       person,
-      spaceless.every((id) => readable.has(id))
+      ends.every((id) => readable.has(id))
     );
   }
   return candidates.filter((a) => {

@@ -58,7 +58,6 @@ import {
   oweEvent,
   type OwedEvent,
 } from "@synap/events";
-import { isLikelyUUID } from "@synap-core/types/proposals";
 import type {
   LinkTransitionPayload,
   TransitionCause,
@@ -689,12 +688,17 @@ export async function getLinksFor(
   workspaceId?: string | null
 ): Promise<Link[]> {
   const db = await getDb();
+  // Loaded here for the same reason as in `dropHiddenProjectEnds`.
+  const { linkEndsReadable } =
+    await import("../../access/personal-record-end.js");
   const rows = await db
     .select()
     .from(links)
     .where(
       and(
         workspaceLensWhere(links.workspaceId, userId, workspaceId),
+        // An edge to a record the reader cannot read is not on this list.
+        linkEndsReadable(userId, id),
         or(
           and(eq(links.fromType, type), eq(links.fromId, id)),
           and(eq(links.toType, type), eq(links.toId, id))
@@ -706,31 +710,7 @@ export async function getLinksFor(
     );
 
   // A sub-project's edge names its parent: only a reader of both sees it.
-  return dropUnreadableRecordEnds(
-    userId,
-    id,
-    await dropHiddenProjectEnds(userId, rows as Link[])
-  );
-}
-
-/** An edge whose other end is someone's own record is not on this list. */
-async function dropUnreadableRecordEnds(
-  userId: string,
-  focusId: string,
-  rows: Link[]
-): Promise<Link[]> {
-  const otherRecords = (r: Link) =>
-    [
-      r.fromType === "entity" ? r.fromId : null,
-      r.toType === "entity" ? r.toId : null,
-    ].filter((end): end is string => end !== null && end !== focusId);
-  const ids = rows.flatMap(otherRecords).filter((id) => isLikelyUUID(id));
-  if (ids.length === 0) return rows;
-  // Loaded here for the same reason as `dropHiddenProjectEnds`.
-  const { readUnreadablePersonalRecordIds } =
-    await import("../../access/personal-record-end.js");
-  const hidden = await readUnreadablePersonalRecordIds(userId, ids);
-  return rows.filter((r) => !otherRecords(r).some((end) => hidden.has(end)));
+  return dropHiddenProjectEnds(userId, rows as Link[]);
 }
 
 /** Delete a single link edge by id. */

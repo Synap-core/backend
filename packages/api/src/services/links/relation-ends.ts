@@ -10,8 +10,9 @@
  *  - an END is named (title, kind) only when the caller may read that entity
  *    by itself: `entityReadVisibleWhere`, the predicate `GET /entities/{id}`
  *    reads through (`accessScopeWhere`, which ANDs the key's grant). An edge
- *    the caller reads whose other end it may not read keeps that end's id
- *    (already on the edge row) and gains nothing else: no title, no kind.
+ *    whose end the PERSON cannot read is not returned at all (the `relations`
+ *    rule); one whose end only the KEY's grant excludes keeps that end's id
+ *    and gains nothing else: no title, no kind.
  *
  * A failed read throws (the route answers 500), never an empty map that would
  * draw every end as unreadable or every row as unlinked.

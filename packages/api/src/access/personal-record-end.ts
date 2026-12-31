@@ -1,38 +1,39 @@
 /**
- * WHEN A LINK'S END IS SOMEONE'S OWN RECORD. A record in no space that the
- * reader may not read is not there for them: neither the record, nor an edge,
- * count, activity line or live push that names it. A record in a space keeps
- * the edge rules it had (its id on an edge the reader reads, nothing else).
+ * WHEN A LINK'S END IS A RECORD THE READER CANNOT READ. It is not there for
+ * them: neither the record, nor an edge, count, activity line or live push
+ * that names it, whether it is someone's own record or one in a space they are
+ * not in.
  *
- * The test is the entity READ floor itself (`entityReadVisibleWhere`), so a
- * pod-wide record that is shared (a role, filed for a space, a project) stays
- * linked for the people it is shared with.
+ * The test is the entity READ floor of the PERSON (`entityReadVisibleWhere`,
+ * asked outside the request): a key's narrower grant does not hide an edge,
+ * which keeps naming that end by its id alone (`relation-ends.ts`).
  */
 import {
   and,
   eq,
   exists,
   inArray,
-  isNull,
+  ne,
   not,
+  or,
   sql,
   type SQL,
 } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
-import { db } from "@synap/database";
-import { entities } from "@synap/database/schema";
+import { db, runOutsideRequestContext, uuidFromTextSql } from "@synap/database";
+import { entities, links } from "@synap/database/schema";
 import { entityReadVisibleWhere } from "./entity-read-floor.js";
 
 const qb = new QueryBuilder();
 
+const personFloor = (userId: string) =>
+  runOutsideRequestContext(() => entityReadVisibleWhere(userId));
+
 /**
- * `recordId` does not name a record in no space that `userId` may not read.
- * A null or unknown id passes.
+ * `recordId` does not name a record `userId` may not read. A null or unknown
+ * id passes.
  */
-export function noUnreadablePersonalRecord(
-  userId: string,
-  recordId: unknown
-): SQL {
+export function noUnreadableRecord(userId: string, recordId: unknown): SQL {
   return not(
     exists(
       qb
@@ -41,9 +42,8 @@ export function noUnreadablePersonalRecord(
         .where(
           and(
             eq(entities.id, sql`${recordId}`),
-            isNull(entities.workspaceId),
             // `IS NOT TRUE`: a floor that evaluates to NULL is not a yes.
-            sql`(${entityReadVisibleWhere(userId)}) IS NOT TRUE`
+            sql`(${personFloor(userId)}) IS NOT TRUE`
           )
         )
     )
@@ -51,37 +51,34 @@ export function noUnreadablePersonalRecord(
 }
 
 /**
- * The same test for ids already read: those among `recordIds` that are records
- * in no space `userId` may not read. THROWS when the read fails.
+ * The same for both ends of a `links` row read for `focusId`, whose own end
+ * the caller has already decided about.
  */
-export async function readUnreadablePersonalRecordIds(
-  userId: string,
-  recordIds: readonly string[]
-): Promise<Set<string>> {
-  const ids = [...new Set(recordIds)];
-  if (ids.length === 0) return new Set();
-  const rows = await db
-    .select({ id: entities.id })
-    .from(entities)
-    .where(
-      and(
-        inArray(entities.id, ids),
-        isNull(entities.workspaceId),
-        sql`(${entityReadVisibleWhere(userId)}) IS NOT TRUE`
-      )
-    );
-  return new Set(rows.map((r) => r.id));
+export function linkEndsReadable(userId: string, focusId: string): SQL {
+  const end = (type: typeof links.fromType, id: typeof links.fromId) =>
+    or(
+      ne(type, "entity"),
+      eq(id, focusId),
+      noUnreadableRecord(userId, uuidFromTextSql(sql`${id}`))
+    )!;
+  return and(
+    end(links.fromType, links.fromId),
+    end(links.toType as typeof links.fromType, links.toId)
+  )!;
 }
 
-/** Those among `recordIds` that are records in no space. THROWS. */
-export async function readSpacelessRecordIds(
-  recordIds: readonly string[]
-): Promise<string[]> {
-  const ids = [...new Set(recordIds)];
-  if (ids.length === 0) return [];
+/**
+ * Whether any of `recordIds` is a record outside `workspaceId` (in no space,
+ * or in another one), so that the space's members need not all read it. THROWS.
+ */
+export async function anyRecordOutsideSpace(
+  recordIds: readonly string[],
+  workspaceId: string
+): Promise<boolean> {
+  if (recordIds.length === 0) return false;
   const rows = await db
-    .select({ id: entities.id })
+    .select({ workspaceId: entities.workspaceId })
     .from(entities)
-    .where(and(inArray(entities.id, ids), isNull(entities.workspaceId)));
-  return rows.map((r) => r.id);
+    .where(inArray(entities.id, [...recordIds]));
+  return rows.some((r) => r.workspaceId !== workspaceId);
 }

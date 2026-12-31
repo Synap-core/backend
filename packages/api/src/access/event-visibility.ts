@@ -59,7 +59,7 @@ import {
   workspaces,
 } from "@synap/database/schema";
 import { uuidFromTextSql } from "@synap/database";
-import { noUnreadablePersonalRecord } from "./personal-record-end.js";
+import { noUnreadableRecord } from "./personal-record-end.js";
 import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
@@ -179,12 +179,12 @@ function eventProjectLinkFloor(userId: string): SQL {
 
 /**
  * The RECORD LINK floor: an event about a relation, never when an end it names
- * is a record that is someone's own (`personal-record-end.ts`). Both payload
+ * is a record the reader cannot read (`personal-record-end.ts`). Both payload
  * spellings: the edge row's and the lifecycle fact's.
  */
 function eventRecordLinkFloor(userId: string): SQL {
   const end = (row: string, fact: string) =>
-    noUnreadablePersonalRecord(
+    noUnreadableRecord(
       userId,
       uuidFromTextSql(
         sql`coalesce(${events.data}->>${sql.raw(`'${row}'`)}, ${events.data}->>${sql.raw(`'${fact}'`)})`

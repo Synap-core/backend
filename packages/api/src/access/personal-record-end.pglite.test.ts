@@ -4,8 +4,8 @@
  * an activity line. Real routers, access registry and floors on PGlite.
  *
  * Fixture: C is a client in space W. MINE is ME's pod-wide record, unshared.
- * HAT is ME's pod-wide record wearing a role in W (shared, the control). Both
- * point at C with an edge stamped W.
+ * HAT is ME's pod-wide record wearing a role in W (shared, the control). THERE
+ * is a record in a space only ME is in. All point at C with an edge stamped W.
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -87,6 +87,9 @@ const ROLE = randomUUID();
 const C = randomUUID();
 const MINE = randomUUID();
 const HAT = randomUUID();
+/** A space only I am in, and a record in it. */
+const CLOSED = randomUUID();
+const THERE = randomUUID();
 
 const ctx = (userId: string) =>
   ({ authenticated: true, userId, workspaceId: null }) as never;
@@ -94,7 +97,7 @@ const relationsAs = (userId: string) =>
   relationsRouter.createCaller(ctx(userId));
 const sources = (rows: Array<{ sourceEntityId: string | null }>) =>
   rows.map((r) => r.sourceEntityId).sort();
-const both = [MINE, HAT].sort();
+const both = [MINE, HAT, THERE].sort();
 
 beforeAll(async () => {
   await h.init();
@@ -120,6 +123,14 @@ beforeAll(async () => {
     [randomUUID(), W, ME, randomUUID(), MATE]
   );
   await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'Closed',$2,'{}'::jsonb)`,
+    [CLOSED, ME]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), CLOSED, ME]
+  );
+  await q(
     `insert into profiles (id, slug, display_name, profile_kind, entity_scope) values ($1,'guest-role','Role','role','workspace')`,
     [ROLE]
   );
@@ -127,6 +138,7 @@ beforeAll(async () => {
     [C, W, "Client"],
     [MINE, null, "My meeting"],
     [HAT, null, "Shared meeting"],
+    [THERE, CLOSED, "Closed-space meeting"],
   ] as const) {
     await q(
       `insert into entities (id, user_id, workspace_id, title, type, properties) values ($1,$2,$3,$4,'note','{}'::jsonb)`,
@@ -137,7 +149,7 @@ beforeAll(async () => {
     `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id) values ($1,$2,$3,$4,$5)`,
     [randomUUID(), HAT, ROLE, ME, W]
   );
-  for (const from of [MINE, HAT]) {
+  for (const from of [MINE, HAT, THERE]) {
     const edge = randomUUID();
     await q(
       `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, source_kind, target_kind, state, created_at)
@@ -164,7 +176,7 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("a teammate reading the shared record", () => {
-  it("gets no edge from my own record, and I get both", async () => {
+  it("gets no edge from my own or a closed-space record, and I get all", async () => {
     const mate = await relationsAs(MATE).get({ entityId: C });
     expect(sources(mate.relations)).toEqual([HAT]);
     const me = await relationsAs(ME).get({ entityId: C });
@@ -173,7 +185,7 @@ describe("a teammate reading the shared record", () => {
 
   it("counts only what they see", async () => {
     expect((await relationsAs(MATE).getStats({ entityId: C })).total).toBe(1);
-    expect((await relationsAs(ME).getStats({ entityId: C })).total).toBe(2);
+    expect((await relationsAs(ME).getStats({ entityId: C })).total).toBe(3);
   });
 
   it("lists no such edge in the whole list", async () => {

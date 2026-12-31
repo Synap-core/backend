@@ -51,7 +51,7 @@ import { entityToWire } from "../routers/hub-protocol/rest/_codecs/entity.js";
 // Subpath: no boss/db side effects.
 import { validateEmitPayload } from "@synap/events/realtime-schemas";
 import { entityAudience } from "../services/status/status-floor.js";
-import { readSpacelessRecordIds } from "../access/personal-record-end.js";
+import { anyRecordOutsideSpace } from "../access/personal-record-end.js";
 
 const logger = createLogger({ module: "domain-event-bridge" });
 
@@ -292,7 +292,7 @@ export function emitDomainEventToRealtime(event: EventRecord): Promise<void> {
     );
     return Promise.resolve();
   }
-  // A link to a record in no space goes to its readers, not to the space.
+  // A link to a record outside the space goes to its readers, not the space.
   if (workspaceId && event.eventType.startsWith("relation.")) {
     return sendRelationEvent(
       event,
@@ -367,9 +367,9 @@ async function sendToEntityReaders(
 }
 
 /**
- * A relation push. With both ends in a space (or none named), the space room,
- * as before. With an end that is a record in no space, only the people who may
- * read every such end, and the writer. A failed read reaches the writer only.
+ * A relation push. With both ends in the event's space (or none named), the
+ * space room, as before. With an end outside it, only the people who may read
+ * every end, and the writer. A failed read reaches the writer only.
  */
 async function sendRelationEvent(
   event: EventRecord,
@@ -384,9 +384,13 @@ async function sendRelationEvent(
   ].filter((id): id is string => typeof id === "string" && id.length > 0);
   let recipients: string[] | null = null;
   try {
-    for (const end of await readSpacelessRecordIds(ends)) {
-      const readers = new Set([event.userId, ...(await entityAudience(end))]);
-      recipients = (recipients ?? [...readers]).filter((id) => readers.has(id));
+    if (await anyRecordOutsideSpace(ends, workspaceId)) {
+      for (const end of ends) {
+        const readers = new Set([event.userId, ...(await entityAudience(end))]);
+        recipients = (recipients ?? [...readers]).filter((id) =>
+          readers.has(id)
+        );
+      }
     }
   } catch (err) {
     logger.warn(
