@@ -1207,7 +1207,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         // The verified session rides the context: `capture.execute` judges the
         // session it is given again, and a room member's session (accepted
         // here) must not be lost there.
-        sessionId ?? null,
+        null,
         captureActorUserId
       );
       const caller = captureRouter.createCaller(
