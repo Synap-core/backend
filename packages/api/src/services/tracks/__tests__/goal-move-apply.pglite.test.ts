@@ -871,9 +871,7 @@ describe("an agent's move", () => {
       id,
       person,
     ]);
-    const out = await approve(U, id);
-    expect(await projectOf("project_tracks", root)).toBe(TO);
-    return out;
+    return approve(U, id);
   };
 
   it("a rule its playbook was missing is made for the request's person, not the approver", async () => {
@@ -908,6 +906,7 @@ describe("an agent's move", () => {
       playbookId,
     ]);
     await movedFor(root, V);
+    expect(await projectOf("project_tracks", root)).toBe(TO);
     const made = await rules();
     expect(made.map((r) => r.user_id)).toEqual([V]);
     expect(
@@ -918,16 +917,15 @@ describe("an agent's move", () => {
     ).toEqual([{ created_by: V }]);
   });
 
-  it("for a request that records nobody, it moves and its worker waits", async () => {
+  it("with a worker, is refused for a request that records nobody, before it moves", async () => {
     const root = await goal("Nobody's");
     const w = await worker(root);
-    expect(await movedFor(root, null)).toMatchObject({
-      refusals: [
-        expect.stringContaining("this request does not say whose it is"),
-      ],
-    });
+    await expect(movedFor(root, null)).rejects.toThrow(
+      "does not say whose it is"
+    );
+    expect(await projectOf("project_tracks", root)).toBe(FROM);
     expect(h.rebuilds).toEqual([]);
-    expect(await automationStatus(w.automationId)).toBe("paused");
+    expect(await automationStatus(w.automationId)).toBe("active");
   });
 
   it("is a request that says what would move, and moves once approved", async () => {

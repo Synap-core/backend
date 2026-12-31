@@ -83,6 +83,7 @@ import {
   parseWorkerEnablementKey,
   workerEnablementKey,
 } from "../playbooks/playbook-activators.js";
+import { requestOfNobody } from "../proposals/approved-request.js";
 import { listEnabledWorkers } from "../playbooks/workers.js";
 import { mayEditProject } from "../projects/project-parent.js";
 import { readRuleAutomationIds } from "../rules/lineage.js";
@@ -674,6 +675,9 @@ export async function moveGoal(input: {
       `This goal cannot move: ${blockersInWords(preview.blockers, preview.to.name).join("; ")}.`
     );
   }
+  // Its workers would be nobody's: refused before anything moves.
+  if (input.approval?.personId === null && preview.workers.total > 0)
+    throw requestOfNobody();
   const { track, project } = await loadTrackForWrite(trackId, actor);
 
   if (!input.approval) {
