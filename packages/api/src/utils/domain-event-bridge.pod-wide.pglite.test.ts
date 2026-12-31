@@ -283,6 +283,33 @@ describe("a pod-wide entity's push reaches each of its readers", () => {
     expect(recipients("entity:deleted")).toEqual([ME]);
   });
 
+  const relation = (sourceEntityId: string) =>
+    event("relation.create.completed", randomUUID(), {
+      id: randomUUID(),
+      workspaceId: W_SHARED,
+      sourceEntityId,
+      targetEntityId: E_IN_SPACE,
+    });
+  const sentTo = () =>
+    bodies()
+      .map((b) => (b.workspaceId ?? b.userId) as string)
+      .sort();
+
+  it("a link from my own record reaches only me, never the space room", async () => {
+    await emitDomainEventToRealtime(relation(E_PRIVATE));
+    expect(sentTo()).toEqual([ME]);
+  });
+
+  it("a link from a shared pod-wide record reaches its readers", async () => {
+    await emitDomainEventToRealtime(relation(E_ROLED));
+    expect(sentTo()).toEqual([ME, OTHER].sort());
+  });
+
+  it("CONTROL: a link between records in a space goes to the space room", async () => {
+    await emitDomainEventToRealtime(relation(E_IN_SPACE));
+    expect(sentTo()).toEqual([W_SHARED]);
+  });
+
   it("CONTROL: an entity in a space still goes once to that space's room", async () => {
     await emitDomainEventToRealtime(
       event("entity.update.completed", E_IN_SPACE, rowOf(E_IN_SPACE, W_SHARED))
