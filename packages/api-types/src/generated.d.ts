@@ -8134,6 +8134,13 @@ export interface UIPreferences {
 	 * them out.
 	 */
 	declinedSetupOffers?: string[];
+	/**
+	 * When the Control Plane told this pod it recorded the person's Synap Cloud
+	 * access itself, at their invite's acceptance (ISO instant). Written by the
+	 * accept door; the invite's Done screen hides "Link Synap Cloud" when set.
+	 * Absent = unknown: the step is offered.
+	 */
+	cloudLinkRecordedAt?: string;
 }
 /** `uiPreferences.console`: the person's own "Show pod operations" choice. */
 export interface ConsoleViewPreferences {
@@ -39288,6 +39295,12 @@ export type InviteAccepted = {
 } | {
 	/** An ownership invite: the person now owns the pod. */
 	becameOwner?: true;
+	/**
+	 * The Control Plane recorded the person's access itself (they signed in
+	 * through Synap Cloud), so "Link Synap Cloud" is already done. Absent
+	 * when it did not: the person keeps that step.
+	 */
+	cloudLinked?: true;
 	/** The spaces open to the pod, which the person is now in. */
 	spaces?: Array<{
 		id: string;
@@ -39481,6 +39494,10 @@ export interface PublicCopyStatus {
 	 * (its owner, signed in)? False for every other availability.
 	 */
 	canAllowInSpace: boolean;
+	/** `allowed`: may this person turn public copies off again in that space? */
+	canTurnOffInSpace: boolean;
+	/** `policy_denies` for anybody else: the owner's name, who can allow them. */
+	askWho: string | null;
 	/**
 	 * Do this space's public pages answer at all? A live copy in a space whose
 	 * public pages are off reads as "unavailable" to everyone. Null when
@@ -39572,6 +39589,20 @@ export interface PageShareListing {
 	people: PageSharePerson[];
 	truncated: boolean;
 }
+/** One declared read, as the person about to send the page is told of it. */
+export interface PublishedReadPlan {
+	op: string;
+	/** The kind of record it lists, when it names one. */
+	kind: string | null;
+	/** That kind as the page's space calls it. */
+	kindName: string | null;
+	/** The role it keeps to, when it names one. */
+	role: string | null;
+	/** The most it lists, when it says. */
+	limit: string | null;
+	/** A copy made now would hold its answer; false = left out of every copy. */
+	goesOut: boolean;
+}
 /** A column every record has, named by the reader's language. */
 export type CoreColumn = "created" | "title" | "updated";
 /** What a copy would hold, shown before it goes. */
@@ -39657,6 +39688,32 @@ export interface LooseViewCopy {
 	/** Who sent it, by name; null when the account has none. */
 	sentBy: string | null;
 	sharedAt: Date | null;
+}
+export interface PageSendingVersion {
+	id: string;
+	/** Its place in the page's history. */
+	number: number;
+	createdAt: Date;
+	/** It holds the page exactly as it is now. */
+	isCurrent: boolean;
+}
+export interface PageSending {
+	/** What it is a part of, so it is not sent on its own; null = a page to send. */
+	partOf: "look" | null;
+	/** Null: the page never said what it reads, so a copy of it holds no data. */
+	reads: PublishedReadPlan[] | null;
+	/** Null, like the rest, for whoever does not send the page. */
+	versions: {
+		/** What a person is sent. Null: the page has no version yet. */
+		newest: PageSendingVersion | null;
+		/** What the public is sent instead, when the page has a release. */
+		released: (PageSendingVersion & {
+			releaseNumber: number;
+		}) | null;
+		/** The page's text as it is now, counted by its writes. */
+		revision: number;
+	} | null;
+	pageFingerprint: string | null;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -69833,6 +69890,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				description: string | null;
 				harness: string;
+				installPackage: string | null;
 				mark: string | null;
 				name: string;
 				slug: string;
@@ -81324,6 +81382,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: SharedPage;
 		}>;
+		pageSending: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageSending;
+		}>;
 		policyChangeEffect: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -81345,6 +81410,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reasoning?: string | undefined;
 				resourceId: string;
 				resourceType: "document" | "entity" | "project" | "view";
+				shown?: {
+					pageFingerprint: string;
+					versionId: string;
+				} | undefined;
 			};
 			meta: object;
 			output: PublishResult;
@@ -81555,6 +81624,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 				email: string;
 				expiresAt?: unknown;
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				versionId: string;
 			};
@@ -81652,6 +81722,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updatePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				shareId: string;
 				versionId: string;

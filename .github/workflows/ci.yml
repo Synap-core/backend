@@ -1699,6 +1699,24 @@ jobs:
             --head-dts "$T/head.d.ts" --base-dts "$T/base.d.ts" \
             --head-list "$T/head.json" --base-list "$T/base.json"
 
+      # The pod's built-in agent templates are written from app-bases
+      # (scripts/ci/official-agents.mjs, its header says how). app-bases is laid
+      # out here at main, so this is where the two are compared: a difference
+      # fails only a change that touches the copy or the script, and warns on
+      # any other. The copy is read with `git show`, as above.
+      - name: Built-in agent templates (the catalog's own, not a stale copy)
+        if: ${{ !cancelled() && env.RUN_WORK == 'true' && needs.preflight.outputs.hold != 'true' }}
+        run: |
+          set -euo pipefail
+          T="$RUNNER_TEMP/official-agents"
+          mkdir -p "$T"
+          BASE=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
+          [ -n "$BASE" ] || { echo "::error::the tested commit has no parent to compare with"; exit 1; }
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$BASE"
+          git show "HEAD:packages/types/src/agent-template/official-agents.generated.ts" > "$T/copy.ts"
+          git diff --no-renames --name-only "$BASE" HEAD > "$T/changed.txt"
+          node scripts/ci/official-agents.mjs check --copy "$T/copy.ts" --changed "$T/changed.txt"
+
       # CONTROL PLANE PARITY (founder, 1 Dec 2026, option D of proposal
       # 0478d70c; finding 5d17588f). control-plane-api's parity and drift
       # tests read this repo's files from ../synap-backend; 30 Nov backend#1466
