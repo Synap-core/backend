@@ -29,6 +29,7 @@
  * Callers must not surface anything but `visible` from a row that is not.
  */
 
+import { readableOrFiledFor } from "./filer-view.js";
 import {
   db,
   eq,
@@ -124,6 +125,7 @@ function creatingColumns(viewer: string) {
     reviewedAt: proposals.reviewedAt,
     createdAt: proposals.createdAt,
     visible: drizzleSql<boolean>`(${userVisibleWhere(proposals.workspaceId, viewer)})`,
+    readable: drizzleSql<boolean>`${personalRequestVisibleWhere(viewer)}`,
     changeCount: proposalChangeCountSql(),
   };
 }
@@ -156,7 +158,7 @@ export async function findCreatingProposals(
                 proposals.id,
                 stamped.map((o) => o.sourceProposalId!)
               ),
-              personalRequestVisibleWhere(viewer)
+              readableOrFiledFor(viewer)
             )
           )
       : Promise.resolve([]),
@@ -183,7 +185,7 @@ export async function findCreatingProposals(
           .where(
             and(
               inArray(proposals.status, [...APPLYING_STATUSES]),
-              personalRequestVisibleWhere(viewer)
+              readableOrFiledFor(viewer)
             )
           )
           .orderBy(proposals.targetId, proposals.createdAt, proposals.id)
@@ -208,8 +210,24 @@ function normalize(p: {
   reviewedAt: Date | string | null;
   createdAt: Date | string;
   visible: boolean;
+  readable: boolean;
   changeCount: number;
 }): CreatingProposal {
+  // Asked for on another's account: the asker is told its id and where it
+  // stands, so that an accepted one does not read "unknown".
+  if (p.readable !== true && (p.readable as unknown) !== "t") {
+    return {
+      id: p.id,
+      status: p.status,
+      agentUserId: null,
+      proposedByUserId: null,
+      reviewedBy: null,
+      reviewedAt: null,
+      createdAt: new Date(p.createdAt),
+      visible: true,
+      changeCount: 0,
+    };
+  }
   return {
     id: p.id,
     status: p.status,

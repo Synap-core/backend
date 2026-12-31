@@ -44,6 +44,7 @@
  * This supersedes, for agent closes only, the earlier rule "close never
  * blocks on criteria" (complete-session.ts); a person's close keeps it.
  */
+import { readableOrFiledFor } from "../proposals/filer-view.js";
 import {
   checkedOutputKeys,
   deriveSlotKeys,
@@ -61,7 +62,6 @@ import {
   eq,
   ProposalStatus,
   type FocusSession,
-  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   listSessionEvaluations,
@@ -422,7 +422,9 @@ export async function loadOpenRequiredWork(
         .where(
           and(
             eq(proposals.sessionId, session.id),
-            personalRequestVisibleWhere(session.userId),
+            // A request waiting on another's account still holds its slot:
+            // only which slot is read.
+            readableOrFiledFor(session.userId),
             eq(proposals.status, ProposalStatus.PENDING)
           )
         )

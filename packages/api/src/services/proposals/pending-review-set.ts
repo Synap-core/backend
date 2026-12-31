@@ -7,6 +7,7 @@
  * proposals, even its owner's or a teammate's in the same session, are never
  * in the set; nor is a proposal of another session.
  */
+import { readableOrFiledFor } from "./filer-view.js";
 import {
   db,
   proposals,
@@ -77,13 +78,15 @@ export async function pendingReviewSet(input: {
       data: openKeysOf(drizzleSql`${proposals.data}`),
       createdAt: proposals.createdAt,
       pending: drizzleSql<number>`count(*) over ()`.mapWith(Number),
+      readable: drizzleSql<boolean>`${personalRequestVisibleWhere(input.userId)}`,
     })
     .from(proposals)
     .where(
       and(
         eq(proposals.status, ProposalStatus.PENDING),
         eq(proposals.agentUserId, input.agentUserId),
-        personalRequestVisibleWhere(input.userId),
+        // Theirs on another's account: it counts, or it is filed again.
+        readableOrFiledFor(input.userId),
         inArray(proposals.sessionId, sessionIds)
       )
     )
@@ -98,6 +101,9 @@ export async function pendingReviewSet(input: {
   return {
     ids: rows.map((r) => r.id),
     pending: rows[0]?.pending ?? 0,
-    facts: rows.map(({ pending: _pending, ...facts }) => facts),
+    // Of those, an id and nothing else.
+    facts: rows
+      .filter((r) => r.readable)
+      .map(({ pending: _pending, readable: _readable, ...facts }) => facts),
   };
 }
