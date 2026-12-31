@@ -618,7 +618,7 @@ export async function isCommandBarCell(
  * `generated`), its key is `cell:<slug>:<key>`, and that bundle's source is
  * `synap` (`FRAME_ROOM_SOURCE`), or, on a lab pod only, a preview of it
  * (`isLabPreviewSource`). One small read of the bundles table, made only for a
- * Synap-only op.
+ * Synap-only op, or one that also carries words (`FRAME_READS_WITH_WORDS`).
  */
 export async function isSynapBundleCell(
   typeKey: string,
