@@ -2,8 +2,8 @@
  * TEAM ROLES (0597) — the doors BESIDE tRPC, Hub REST and MCP run under the
  * person's roles too: the session routes (`/api/files`), a link that reads as
  * its person (the calendar feed), a live push to each reader, and the
- * background runs that read for a person (a session's recall, the morning
- * brief).
+ * background runs that act for a person (a session's recall, the morning
+ * brief, a large approval applied after its request).
  *
  * THE CONTROL, per door: a colleague with the SAME seat and no role of their
  * own gets the answer, so each refusal is the role at work, not the floor.
@@ -12,7 +12,8 @@
  * read on PGlite, the floors, the role's write check. STUBBED: the sign-in
  * (`x-test-user`), the object store, the body service (an upload stops at
  * "about to store"), the search index, embeddings, the needs-you read of the
- * brief (its own rows are `signals.needsYou`'s tests).
+ * brief (its own rows are `signals.needsYou`'s tests), the apply of the
+ * approval (what it applies is `background-approval.pglite.test.ts`'s).
  */
 import {
   afterAll,
@@ -34,6 +35,7 @@ const h = vi.hoisted(() => ({
   setBody: vi.fn(),
   getMetadata: vi.fn(),
   briefReadUnder: [] as unknown[],
+  approvedUnder: [] as unknown[],
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -112,6 +114,16 @@ vi.mock("../routers/signals.js", async () => {
     },
   };
 });
+vi.mock("../routers/proposals/apply-approval.js", async (importOriginal) => {
+  const { getRequestPersonGrant } = await import("@synap/database");
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    completeProposalApproval: async () => {
+      h.approvedUnder.push(getRequestPersonGrant()?.personId ?? null);
+      return { success: true };
+    },
+  };
+});
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
@@ -127,6 +139,7 @@ import { statusAudience } from "../services/status/status-floor.js";
 import { emitDomainEventToRealtime } from "../utils/domain-event-bridge.js";
 import { runSessionRecall } from "../services/focus-sessions/session-recall.js";
 import { runMorningBriefs } from "../services/morning-brief/morning-brief.js";
+import { runApprovalJob } from "../services/proposals/approval-runs.js";
 
 const OWNER = randomUUID();
 const FW = randomUUID(); // the Field worker: an editor seat with a role
@@ -433,5 +446,25 @@ describe("a background run reads under its person's team role", () => {
     // The Field worker's read has their grant in force; nobody else has one.
     expect(h.briefReadUnder.length).toBeGreaterThan(1);
     expect(h.briefReadUnder.filter((p) => p !== null)).toEqual([FW]);
+  });
+
+  it("a large approval is applied under its approver's role", async () => {
+    const approve = async (user: string) => {
+      const proposal = randomUUID();
+      const run = randomUUID();
+      await q(
+        `insert into proposals (id, workspace_id, status, data) values ($1,$2,'pending','{}'::jsonb)`,
+        [proposal, W]
+      );
+      await q(
+        `insert into proposal_apply_runs (id, proposal_id, user_id, status) values ($1,$2,$3,'queued')`,
+        [run, proposal, user]
+      );
+      return runApprovalJob({ runId: run } as never);
+    };
+    h.approvedUnder.length = 0;
+    expect(await approve(ED)).toEqual({ status: "succeeded" });
+    expect(await approve(FW)).toEqual({ status: "succeeded" });
+    expect(h.approvedUnder).toEqual([null, FW]);
   });
 });
