@@ -12,6 +12,10 @@ import {
   planVaultStructure,
   type VaultStructureInput,
 } from "../vault-structure.js";
+import {
+  planImportIdentities,
+  type PodIdentityCandidate,
+} from "../import-identities.js";
 
 const WS = "11111111-1111-1111-1111-111111111111";
 
@@ -23,19 +27,19 @@ type Note = {
   date?: string;
 };
 
-/** A vault: Projects/ holds WineSafe (folder note with frontmatter) and Empire (no folder note). */
+/** A vault: Projects/ holds TrailMate (folder note with frontmatter) and Harbour (no folder note). */
 const VAULT: Note[] = [
   {
-    path: ["5. Projects", "WineSafe"],
-    title: "WineSafe",
+    path: ["5. Projects", "TrailMate"],
+    title: "TrailMate",
     metadata: { type: "project", goal: "Ship v1" },
   },
-  { path: ["5. Projects", "WineSafe"], title: "Pitch" },
-  { path: ["5. Projects", "WineSafe"], title: "Pricing" },
-  { path: ["5. Projects", "WineSafe", "Research"], title: "Competitors" },
-  { path: ["5. Projects", "Empire"], title: "Plot" },
-  { path: ["5. Projects", "Empire"], title: "Characters" },
-  { path: ["5. Projects", "Empire"], title: "World" },
+  { path: ["5. Projects", "TrailMate"], title: "Pitch" },
+  { path: ["5. Projects", "TrailMate"], title: "Pricing" },
+  { path: ["5. Projects", "TrailMate", "Research"], title: "Competitors" },
+  { path: ["5. Projects", "Harbour"], title: "Plot" },
+  { path: ["5. Projects", "Harbour"], title: "Characters" },
+  { path: ["5. Projects", "Harbour"], title: "World" },
   { path: ["5. Projects", "Tiny"], title: "Only one" },
   { path: ["Z_Ressources"], title: "Books" },
   { path: ["Z_Ressources"], title: "Papers" },
@@ -66,7 +70,7 @@ function build(
       ...(n.date ? { date: n.date } : {}),
     },
   }));
-  // Records drawn out of the first WineSafe note (people), derived from it.
+  // Records drawn out of the first TrailMate note (people), derived from it.
   for (let k = 0; k < people; k++) {
     operations.push({
       op: "create_entity",
@@ -103,21 +107,21 @@ describe("planVaultStructure: projects", () => {
   it("proposes each project folder with 3+ notes; confirmed ones start ticked", () => {
     const plan = planVaultStructure(build(VAULT));
     const byName = new Map(plan.structure.projects.map((p) => [p.name, p]));
-    expect([...byName.keys()].sort()).toEqual(["Empire", "WineSafe"]);
-    // WineSafe: its folder note says `type: project` → ticked, no disposition.
-    const wine = byName.get("WineSafe")!;
+    expect([...byName.keys()].sort()).toEqual(["Harbour", "TrailMate"]);
+    // TrailMate: its folder note says `type: project` → ticked, no disposition.
+    const wine = byName.get("TrailMate")!;
     expect(wine).toMatchObject({
       signal: "frontmatter",
       tickedByDefault: true,
       notes: 4,
-      folder: "5. Projects/WineSafe",
+      folder: "5. Projects/TrailMate",
       existingProjectId: null,
     });
     expect(plan.dispositions[wine.ref]).toBeUndefined();
-    // Empire: only its place → filed unticked (not a reviewer's denial).
-    const empire = byName.get("Empire")!;
-    expect(empire).toMatchObject({ signal: "folder", tickedByDefault: false });
-    expect(plan.dispositions[empire.ref]).toEqual({
+    // Harbour: only its place → filed unticked (not a reviewer's denial).
+    const harbour = byName.get("Harbour")!;
+    expect(harbour).toMatchObject({ signal: "folder", tickedByDefault: false });
+    expect(plan.dispositions[harbour.ref]).toEqual({
       status: "reject",
       reasonCode: "not_confirmed",
     });
@@ -129,7 +133,7 @@ describe("planVaultStructure: projects", () => {
   it("is resilient, takes the folder note as subject and the goal as description", () => {
     const plan = planVaultStructure(build(VAULT));
     const op = plan.operations.find(
-      (o) => o.op === "create_project" && o.name === "WineSafe"
+      (o) => o.op === "create_project" && o.name === "TrailMate"
     );
     expect(op).toMatchObject({
       op: "create_project",
@@ -141,7 +145,7 @@ describe("planVaultStructure: projects", () => {
 
   it("files every note under the folder and the records drawn from them into it", () => {
     const plan = planVaultStructure(build(VAULT, {}, 2));
-    const wine = plan.structure.projects.find((p) => p.name === "WineSafe")!;
+    const wine = plan.structure.projects.find((p) => p.name === "TrailMate")!;
     const filed = plan.operations.flatMap((o) =>
       o.op === "create_entity" && o.projectRef === wine.ref ? [o.ref] : []
     );
@@ -175,17 +179,17 @@ describe("planVaultStructure: projects", () => {
   it("reuses a pod project of the same name, spelled as the pod spells it, and keeps its subject", () => {
     const plan = planVaultStructure(
       build(VAULT, {
-        existingProjects: [{ id: "p-1", name: "winesafe" }],
+        existingProjects: [{ id: "p-1", name: "trailmate" }],
       })
     );
     const wine = plan.structure.projects.find(
       (p) => p.existingProjectId === "p-1"
     )!;
-    expect(wine.name).toBe("winesafe");
+    expect(wine.name).toBe("trailmate");
     const op = plan.operations.find(
       (o) => o.op === "create_project" && o.ref === wine.ref
     );
-    expect(op).toMatchObject({ name: "winesafe" });
+    expect(op).toMatchObject({ name: "trailmate", existingProjectId: "p-1" });
     expect(op && "subjectRef" in op ? op.subjectRef : undefined).toBe(
       undefined
     );
@@ -324,14 +328,14 @@ describe("planVaultStructure: views are saved filters with a stable key", () => 
       vaultViewKey("kind", "note"),
       vaultViewKey("calendar", "note"),
       vaultViewKey("folder", "Z_Ressources"),
-      vaultViewKey("project", "WineSafe"),
+      vaultViewKey("project", "TrailMate"),
     ]);
     const plan = planVaultStructure(build(VAULT, { heldViewKeys: held }));
     const keys = plan.operations.flatMap((o) =>
       o.op === "create_view" ? [o.stableKey] : []
     );
     for (const k of held) expect(keys).not.toContain(k);
-    expect(keys).toContain(vaultViewKey("project", "Empire"));
+    expect(keys).toContain(vaultViewKey("project", "Harbour"));
   });
 
   it("an import with no space makes only project lists, and says why", () => {
@@ -358,55 +362,55 @@ describe("planVaultStructure: the founder's vault (S3, proposal de0ca41c)", () =
     titles.map((title) => ({ path: path.split("/"), title }));
   const IDEAS = "5. Projects/1 - Ideas";
   const WRIT = "5. Projects/- Writings";
-  const RN = `${WRIT}/La République Numérique`;
+  const RN = `${WRIT}/La Ville Marchable`;
   const BRAIN = "3. 2nd Brain";
   const S3: Note[] = [
-    ...n(IDEAS, "Notes data storage"),
+    ...n(IDEAS, "Notes bike storage"),
     ...n(`${IDEAS}/In dev`, "Dev A", "Dev B", "Dev C"),
-    ...n(`${IDEAS}/General Optimisation`, "Optim"),
+    ...n(`${IDEAS}/General Tuning`, "Optim"),
     ...n(
-      `${IDEAS}/Small projects/Smart contract dev`,
-      "Smart contract dev",
-      "Solidity",
-      "Audits",
-      "Gas"
+      `${IDEAS}/Small projects/Trail map dev`,
+      "Trail map dev",
+      "Tiles",
+      "Routes",
+      "Contours"
     ),
     ...n(
-      `${IDEAS}/Smart live revolution`,
-      "Smart live revolution",
-      "Smart city",
-      "Co-living smart home",
-      "Real estate owning",
-      "Home to smart home",
-      "Smart home creation",
-      "Projet service (smart) home"
+      `${IDEAS}/Slow streets movement`,
+      "Slow streets movement",
+      "Slow city",
+      "Co-living slow home",
+      "Shared garden owning",
+      "Home to slow home",
+      "Slow home creation",
+      "Projet service (slow) home"
     ),
     ...n(
       "5. Projects/2 - Process",
-      "Project creation steps",
-      "Build a product",
-      "Create a team",
-      "The 3 product rule"
+      "Ride planning steps",
+      "Bake a loaf",
+      "Form a crew",
+      "The 3 loaf rule"
     ),
     ...n(
-      "5. Projects/Started projects/Hashguard",
-      "Hashguard",
-      "Hashguard Cahier des charges",
-      "Hashguard white"
+      "5. Projects/Started projects/Lantern",
+      "Lantern",
+      "Lantern Brief",
+      "Lantern white"
     ),
     ...n(
-      "5. Projects/Started projects/WineSafe",
+      "5. Projects/Started projects/TrailMate",
       "Pitch",
       "Pricing",
       "Market",
       "Roadmap"
     ),
-    ...n(`${WRIT}/Optimisation d'un monde`, "Intro", "Plan"),
-    ...n(`${WRIT}/Optimisation d'un monde/All`, "A1", "A2", "A3", "A4", "A5"),
-    ...n(RN, "RN 1", "RN 2", "RN 3", "RN 4"),
+    ...n(`${WRIT}/Organisation d'un jardin`, "Intro", "Plan"),
+    ...n(`${WRIT}/Organisation d'un jardin/All`, "A1", "A2", "A3", "A4", "A5"),
+    ...n(RN, "VM 1", "VM 2", "VM 3", "VM 4"),
     ...n(`${RN}/Analyse`, "Analyse 1", "Analyse 2"),
-    ...n(`${RN}/Analyse/1- Clivages`, "Clivage 1", "Clivage 2", "Clivage 3"),
-    ...n(`${RN}/Analyse/Trois dimensions`, "Dim 1", "Dim 2", "Dim 3"),
+    ...n(`${RN}/Analyse/1- Usages`, "Usage 1", "Usage 2", "Usage 3"),
+    ...n(`${RN}/Analyse/Trois saisons`, "Dim 1", "Dim 2", "Dim 3"),
     ...n(BRAIN, "Inbox", "Ideas"),
     ...n(`${BRAIN}/All`, "B1", "B2", "B3", "B4"),
     ...n(`${BRAIN}/Cheat sheet`, "Maths cheat sheet"),
@@ -420,52 +424,52 @@ describe("planVaultStructure: the founder's vault (S3, proposal de0ca41c)", () =
       "Prompt 3",
       "Prompt 4"
     ),
-    ...n(`${BRAIN}/Physic`, "Physic", "Waves", "Optics", "Mechanics"),
+    ...n(`${BRAIN}/Baking`, "Baking", "Doughs", "Ovens", "Shaping"),
   ];
   // As on the pod: three folder notes match records it already held by name.
   const plan = () =>
     planVaultStructure(
-      linking(build(S3), ["Hashguard", "Smart live revolution", "IA prompt"])
+      linking(build(S3), ["Lantern", "Slow streets movement", "IA prompt"])
     );
 
   it("proposes the vault's projects, a folder note the pod holds included", () => {
     const byName = new Map(plan().structure.projects.map((p) => [p.name, p]));
     expect([...byName.keys()].sort()).toEqual([
-      "Hashguard",
-      "La République Numérique",
-      "Optimisation d'un monde",
-      "Smart contract dev",
-      "Smart live revolution",
-      "WineSafe",
+      "La Ville Marchable",
+      "Lantern",
+      "Organisation d'un jardin",
+      "Slow streets movement",
+      "Trail map dev",
+      "TrailMate",
     ]);
     // Confirmed by their folder notes, though the pod held them already.
-    expect(byName.get("Hashguard")).toMatchObject({
+    expect(byName.get("Lantern")).toMatchObject({
       signal: "folder-note",
       tickedByDefault: true,
       notes: 3,
     });
-    expect(byName.get("Smart live revolution")).toMatchObject({
+    expect(byName.get("Slow streets movement")).toMatchObject({
       signal: "folder-note",
       tickedByDefault: true,
       notes: 7,
     });
-    expect(byName.get("Smart contract dev")).toMatchObject({
+    expect(byName.get("Trail map dev")).toMatchObject({
       signal: "folder-note",
       tickedByDefault: true,
     });
     // Chapters fold into their project, numbered or not.
-    expect(byName.get("La République Numérique")).toMatchObject({ notes: 12 });
-    expect(byName.get("Optimisation d'un monde")).toMatchObject({ notes: 7 });
+    expect(byName.get("La Ville Marchable")).toMatchObject({ notes: 12 });
+    expect(byName.get("Organisation d'un jardin")).toMatchObject({ notes: 7 });
   });
 
   it("a project's subject is the record the pod already holds for its folder note", () => {
     const p = plan();
-    const hashguard = p.structure.projects.find((x) => x.name === "Hashguard")!;
+    const lantern = p.structure.projects.find((x) => x.name === "Lantern")!;
     const op = p.operations.find(
-      (o) => o.op === "create_project" && o.ref === hashguard.ref
+      (o) => o.op === "create_project" && o.ref === lantern.ref
     );
     const note = p.operations.find(
-      (o) => o.op === "create_entity" && o.title === "Hashguard"
+      (o) => o.op === "create_entity" && o.title === "Lantern"
     );
     expect(note).toMatchObject({ existingEntityId: expect.any(String) });
     expect(op).toMatchObject({
@@ -476,7 +480,7 @@ describe("planVaultStructure: the founder's vault (S3, proposal de0ca41c)", () =
       undefined
     );
     const filed = p.operations.filter(
-      (o) => o.op === "create_entity" && o.projectRef === hashguard.ref
+      (o) => o.op === "create_entity" && o.projectRef === lantern.ref
     );
     expect(filed).toHaveLength(2);
   });
@@ -555,6 +559,83 @@ describe("planVaultStructure: an import's lists show its own records (finding 27
     }
   });
 
+  it("lists a note matched to a pod record in the import's Notes view", () => {
+    const input = build(VAULT, { sourceKey: SOURCE });
+    const files = input.items as unknown as Array<{ sourceFile: string }>;
+    const identities = (
+      properties: Record<string, unknown>,
+      sourceByRef = new Map(files.map((f, i) => [`src${i}`, f.sourceFile]))
+    ) =>
+      planImportIdentities({
+        operations: [...input.operations],
+        podCandidates: new Map([
+          [
+            "note|pitch",
+            [{ id: "pod-pitch", type: "note", title: "Pitch", properties }],
+          ],
+        ]),
+        signalHits: new Map(),
+        sourceByRef,
+        sourceKey: SOURCE,
+      });
+    const filled = (ops: CompositeProposalOperation[]) =>
+      ops.flatMap((o) =>
+        o.op === "update_entity" && o.entityId === "pod-pitch"
+          ? [o.patch.properties ?? {}]
+          : []
+      )[0] ?? {};
+
+    const plan = planVaultStructure({
+      ...input,
+      operations: identities({}).operations,
+    });
+    const list = plan.operations.find(
+      (o) => o.op === "create_view" && o.name === "Notes"
+    );
+    expect(list).toMatchObject({ filters: [fromSource] });
+    // What the pod record holds once its fill is approved.
+    expect(filled(plan.operations).importSource).toBe(fromSource.value);
+
+    // Another source's record keeps it: its lists still show it.
+    expect(
+      filled(identities({ importSource: "dir:other" }).operations)
+    ).not.toHaveProperty("importSource");
+    // A row read from no file of its own is not the vault's note.
+    expect(filled(identities({}, new Map()).operations)).not.toHaveProperty(
+      "importSource"
+    );
+  });
+
+  it("counts the pod records it stamps in the kind list, ticked by default", () => {
+    // Two vault files the pod already holds: Pitch and Pricing.
+    const input = build(VAULT, { sourceKey: SOURCE });
+    const files = input.items as unknown as Array<{ sourceFile: string }>;
+    const held = (title: string): [string, PodIdentityCandidate[]] => [
+      `note|${title.toLowerCase()}`,
+      [{ id: `pod-${title}`, type: "note", title, properties: {} }],
+    ];
+    const identities = planImportIdentities({
+      operations: [...input.operations],
+      podCandidates: new Map([held("Pitch"), held("Pricing")]),
+      signalHits: new Map(),
+      sourceByRef: new Map(files.map((f, i) => [`src${i}`, f.sourceFile])),
+      sourceKey: SOURCE,
+    });
+    const plan = planVaultStructure({
+      ...input,
+      operations: identities.operations,
+    });
+    const notes = plan.structure.views.find(
+      (v) => v.basis === "kind" && v.kind === "note"
+    )!;
+    // 12 new notes and the 2 the run stamps.
+    expect(notes).toMatchObject({
+      records: VAULT.length,
+      tickedByDefault: true,
+    });
+    expect(plan.dispositions[notes.ref]).toBeUndefined();
+  });
+
   it("scopes the kind, calendar and folder lists to its source, keyed by it", () => {
     const plan = planVaultStructure(build(VAULT, { sourceKey: SOURCE }, 5));
     const ops = plan.operations.flatMap((o) =>
@@ -580,9 +661,9 @@ describe("planVaultStructure: an import's lists show its own records (finding 27
 });
 
 describe("planVaultStructure: a file titled like a project joins it", () => {
-  const OUTSIDE: Note = { path: ["Other"], title: "  WINESAFE " };
+  const OUTSIDE: Note = { path: ["Other"], title: "  TRAILMATE " };
   const projectRef = (plan: ReturnType<typeof planVaultStructure>) =>
-    plan.structure.projects.find((p) => p.name === "WineSafe")!.ref;
+    plan.structure.projects.find((p) => p.name === "TrailMate")!.ref;
 
   it("joins by title, wherever it sits (case, accents and spacing folded)", () => {
     const plan = planVaultStructure(build([...VAULT, OUTSIDE]));
@@ -591,7 +672,7 @@ describe("planVaultStructure: a file titled like a project joins it", () => {
       (o) => o.op === "create_entity" && o.ref === outsideRef
     );
     expect(op).toMatchObject({ projectRef: projectRef(plan) });
-    const wine = plan.structure.projects.find((p) => p.name === "WineSafe")!;
+    const wine = plan.structure.projects.find((p) => p.name === "TrailMate")!;
     expect(wine.notes).toBe(5);
   });
 
@@ -609,12 +690,12 @@ describe("planVaultStructure: a file titled like a project joins it", () => {
     const plan = planVaultStructure(build([...VAULT, OUTSIDE]));
     const outsideRef = `src${VAULT.length}`;
     const creates = plan.operations.filter(
-      (o) => o.op === "create_entity" && /winesafe/i.test(o.title ?? "")
+      (o) => o.op === "create_entity" && /trailmate/i.test(o.title ?? "")
     );
     expect(creates).toHaveLength(2);
     expect(plan.operations).toContainEqual({
       op: "create_relation",
-      type: "references",
+      type: "mentions",
       sourceRef: outsideRef,
       targetRef: "src0",
     });
@@ -622,15 +703,15 @@ describe("planVaultStructure: a file titled like a project joins it", () => {
 
   it("links nothing when the hub note has another title", () => {
     const plan = planVaultStructure(
-      build([...VAULT, { path: ["Other"], title: "Empire" }])
+      build([...VAULT, { path: ["Other"], title: "Harbour" }])
     );
     const outsideRef = `src${VAULT.length}`;
-    const empire = plan.structure.projects.find((p) => p.name === "Empire")!;
+    const harbour = plan.structure.projects.find((p) => p.name === "Harbour")!;
     expect(
       plan.operations.find(
         (o) => o.op === "create_entity" && o.ref === outsideRef
       )
-    ).toMatchObject({ projectRef: empire.ref });
+    ).toMatchObject({ projectRef: harbour.ref });
     expect(
       plan.operations.some(
         (o) => o.op === "create_relation" && o.sourceRef === outsideRef
@@ -640,17 +721,21 @@ describe("planVaultStructure: a file titled like a project joins it", () => {
 });
 
 describe("planVaultStructure: which views start ticked", () => {
-  it("project lists start ticked; kind, folder and calendar lists unticked", () => {
+  it("project and kind lists start ticked; folder and calendar lists unticked", () => {
     const plan = planVaultStructure(build(VAULT, {}, 5));
     const ticked = (basis: string) =>
       plan.structure.views
         .filter((v) => v.basis === basis)
         .map((v) => v.tickedByDefault);
-    expect(ticked("project").sort()).toEqual([false, true]); // Empire is unconfirmed
-    expect(ticked("kind")).toEqual([false, false]);
+    expect(ticked("project").sort()).toEqual([false, true]); // Harbour is unconfirmed
+    expect(ticked("kind")).toEqual([true, true]);
     expect(ticked("folder")).toEqual([false]);
     expect(ticked("calendar")).toEqual([false]);
-    for (const v of plan.structure.views.filter((x) => x.basis !== "project"))
+    for (const v of plan.structure.views.filter((x) => x.basis === "kind"))
+      expect(plan.dispositions[v.ref]).toBeUndefined();
+    for (const v of plan.structure.views.filter(
+      (x) => x.basis === "folder" || x.basis === "calendar"
+    ))
       expect(plan.dispositions[v.ref]).toMatchObject({
         status: "reject",
         reasonCode: "not_confirmed",
@@ -731,10 +816,9 @@ describe("planVaultStructure: a view the space already holds is not twinned", ()
       )
     );
     const kinds = plan.structure.views.filter((v) => v.basis === "kind");
-    // Unticked like every kind list, but for no twin's sake.
+    // Ticked like every kind list with no twin.
     expect(kinds).toHaveLength(2);
-    for (const v of kinds)
-      expect(plan.dispositions[v.ref]?.reason).toBeUndefined();
+    for (const v of kinds) expect(plan.dispositions[v.ref]).toBeUndefined();
     expect(plan.dispositions[folderView(plan).ref]?.reason).toBeUndefined();
   });
 });

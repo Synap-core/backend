@@ -111,7 +111,7 @@ export function storybookAccountHint(
 ): string {
   // The validator holds a bundle to name its repo or its url.
   const named = input.url ?? bundle?.source.repo ?? bundle?.source.url ?? "";
-  return `${STORYBOOK_PROVIDER}:${named.replace(/\/+$/, "")}`;
+  return `${STORYBOOK_PROVIDER}:${named.replace(/(?<!\/)\/+$/, "")}`;
 }
 
 const fail = (
@@ -171,7 +171,7 @@ async function readPublicStorybook(baseUrl: string): Promise<{
   index: unknown;
   manifest: unknown;
 }> {
-  const base = baseUrl.replace(/\/+$/, "");
+  const base = baseUrl.replace(/(?<!\/)\/+$/, "");
   const index = await readAllowedJson(
     { url: `${base}/index.json` },
     { maxBytes: STORYBOOK_FETCH_MAX_BYTES }
@@ -219,7 +219,7 @@ export async function loadStorybookBundle(
   const read = bundleFromStorybook({
     index,
     manifest,
-    source: { url: url.replace(/\/+$/, "") },
+    source: { url: url.replace(/(?<!\/)\/+$/, "") },
     generatedAt: new Date().toISOString(),
   });
   if (!read.ok) throw problemsError(`The Storybook at ${url}`, read.problems);

@@ -106,6 +106,7 @@ describe("reconcile — space brief three-way stamp (seam)", () => {
   it("an EXISTING space with NO brief gets one, stamped", async () => {
     liveSettings = {};
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId: "ws-1",
       userId: "u-1",
       definition: { workspaceSubtype: "brand-library", onboarding: TEMPLATE },
@@ -141,6 +142,7 @@ describe("reconcile — space brief three-way stamp (seam)", () => {
       },
     };
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId: "ws-1",
       userId: "u-1",
       definition: {
@@ -161,6 +163,7 @@ describe("reconcile — space brief three-way stamp (seam)", () => {
   it("a compose overlay (no subtype, no identity) never touches the brief", async () => {
     liveSettings = {};
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId: "ws-1",
       userId: "u-1",
       definition: { onboarding: TEMPLATE },
@@ -173,6 +176,7 @@ describe("reconcile — space brief three-way stamp (seam)", () => {
     liveSettings = {};
     casMatches = false;
     const report = await reconcileWorkspaceFromDefinition({
+      accepted: "install",
       workspaceId: "ws-1",
       userId: "u-1",
       definition: { workspaceSubtype: "brand-library", onboarding: TEMPLATE },

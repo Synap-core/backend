@@ -19,15 +19,16 @@
  * execution graph in and risk an import cycle. This file depends only on
  * NotificationService + pod-owner resolution.
  *
- * IDEMPOTENT: since the `pod-wide-proposal-notify` reactor
- * (`pod-wide-proposal-reactor.ts`) also lands here for EVERY pod-wide
- * `proposal.created` side effect, a proposal filed through a direct caller
+ * IDEMPOTENT: since the `builtin:pod-wide-proposal-told` rule
+ * (`tell-pod-admins-effect.ts`) also lands here for EVERY pod-wide
+ * proposal's `proposal.created` fact, a proposal filed through a direct caller
  * reaches this function TWICE. The guard lives here, once, so it protects all
  * callers — see `alreadyNotifiedUserIds` below for the key and why it is not a
  * timing assumption.
  *
- * NEVER THROWS: notification failure is non-critical to the WRITE (the proposal
- * is already durably committed by the caller) — but it is never SILENT either.
+ * NEVER THROWS for a writer: notification failure is non-critical to the WRITE
+ * (the proposal is already durably committed by the caller) — but it is never
+ * SILENT either. The rule asks for the throw (`rethrowFailure`): its job retries.
  * This is the ONLY attention path a pod-wide proposal has; swallowing a failure
  * leaves zero evidence that a human was never told a decision is waiting.
  */
@@ -48,8 +49,8 @@ const logger = createLogger({ module: "notify-pod-wide-proposal" });
  * ORDER in which the callers run, or how far apart:
  *   - the direct caller (`notifyProposalCreated`'s pod-wide else-branch, and
  *     `recommend-tighten`), and
- *   - the event-driven caller (the `pod-wide-proposal-notify` reactor, which
- *     fires off the SAME proposal's `proposal.created` side-effect)
+ *   - the event-driven caller (the `builtin:pod-wide-proposal-told` rule,
+ *     which fires off the SAME proposal's `proposal.created` fact)
  * cover the same proposal, and whichever lands second is a no-op.
  *
  * It also repairs a PARTIAL fan-out: filtering is per-recipient, so an admin
@@ -76,6 +77,7 @@ async function alreadyNotifiedUserIds(
   return new Set(rows.map((r) => r.userId));
 }
 
+/** How many people were told now. */
 export async function notifyPodWideProposal(opts: {
   proposalId: string;
   /** Already-composed `${targetType}.${proposalType}` label. */
@@ -84,25 +86,38 @@ export async function notifyPodWideProposal(opts: {
   agentUserId?: string;
   /** The session the proposal was filed in: its notice's fact carries it. */
   sessionId?: string | null;
-}): Promise<void> {
+  /**
+   * The one person a personal request is for (`isPersonalTarget`: a message
+   * waiting to go out, a Library's): they are told, and no admin is. Its notice
+   * names who the message is for, and nobody else can open it.
+   */
+  onlyFor?: string | null;
+  /** Throw when someone could not be told, so a retrying caller retries. */
+  rethrowFailure?: boolean;
+}): Promise<number> {
   try {
-    const recipients = await resolvePodAdminUserIds();
-    if (recipients.length === 0) return;
+    const recipients = opts.onlyFor
+      ? [opts.onlyFor]
+      : await resolvePodAdminUserIds();
+    if (recipients.length === 0) return 0;
     const alreadyNotified = await alreadyNotifiedUserIds(opts.proposalId);
     const pending = recipients.filter((id) => !alreadyNotified.has(id));
-    if (pending.length === 0) return;
-    await NotificationService.fromPodWideProposal({
+    if (pending.length === 0) return 0;
+    return await NotificationService.fromPodWideProposal({
       proposalId: opts.proposalId,
       recipientUserIds: pending,
       proposalType: opts.proposalType,
       description: opts.description,
       agentUserId: opts.agentUserId,
       sessionId: opts.sessionId,
+      rethrowFailure: opts.rethrowFailure,
     });
   } catch (err) {
     logger.warn(
       { err, proposalId: opts.proposalId },
-      "Pod-wide proposal notification fan-out failed (non-fatal)"
+      "Pod-wide proposal notification fan-out failed"
     );
+    if (opts.rethrowFailure) throw err;
+    return 0;
   }
 }

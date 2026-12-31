@@ -96,6 +96,10 @@
  * heartbeat moves nothing ({@link bumpRunningRunners}) and the loader reads it
  * `ended` with its `fenced` mark.
  *
+ * A RUN'S END AND A PASS REFUSAL ARE ALSO THE SESSION'S BLOCKS
+ * (`session-blocks.ts`): a held code opens one in the same transaction, a
+ * `done` run or a handed-out pass lifts.
+ *
  * A runner row carries the session's `clientKey` + `cwd` shape, so the ONE
  * resume derivation (`resolveAgentConversation`, @synap-core/types/agents)
  * reads it as it reads a session's metadata — never a second resume rule.
@@ -107,6 +111,9 @@ import {
   focusSessions,
   sessionRunners,
   users,
+  proposals,
+  gt,
+  isNotNull,
   eq,
   desc,
   drizzleSql,
@@ -128,6 +135,7 @@ import {
   runnerLiveSql,
   type RunnerState,
 } from "@synap/database";
+import { alias } from "drizzle-orm/pg-core";
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import {
@@ -145,9 +153,12 @@ import {
   type LiveRunnerState,
 } from "@synap-core/types/units";
 import {
+  CANNOT_RUN_CODES,
+  CANNOT_RUN_REASONS,
   heldCannotRunCodeOfReason,
   type CannotRunCode,
 } from "@synap-core/types/vocabulary";
+import { blockOfCannotRun } from "@synap-core/types/blocked";
 
 import { stampTemplateTriedOnRunEnd } from "../agent-templates/tried.js";
 import { redactSecrets } from "../../utils/redact-secrets.js";
@@ -161,6 +172,11 @@ import {
   readRequestRunFence,
   runnerMachineSql,
 } from "./run-fence.js";
+import {
+  liftSessionBlocks,
+  openSessionBlock,
+  readOpenBlocks,
+} from "./session-blocks.js";
 
 const logger = createLogger({ module: "session-runners" });
 
@@ -227,7 +243,10 @@ async function oweRunEnded(
       agentUserId: p.agentUserId,
       verdict,
       // Why, with the verdict (0537): never without one.
-      reason: verdict && p.run.reason ? redactSecrets(p.run.reason) : null,
+      reason: (() => {
+        const reason = runEndReason(p.run);
+        return reason ? redactSecrets(reason) : null;
+      })(),
       exitCode,
       launchedBy: p.run.launchedBy ?? null,
       personAskOpen: session.personAskOpen === true,
@@ -235,6 +254,37 @@ async function oweRunEnded(
     },
     delivery: "full",
   });
+}
+
+/**
+ * The reason code a FAILED end carries when the runner gave none
+ * (`<CODE>: <message>`, the same shape as {@link runReasonCode} reads). Not a
+ * cannot-run code: `heldCannotRunCodeOfReason` does not know it, so it holds
+ * nothing; it only makes the blank a named, visible state.
+ */
+export const NO_REASON_REPORTED = "no_reason_reported";
+
+/**
+ * The reason a run's end is stored, served and owed with (0537): the
+ * runner's own words; or, for a FAILED verdict that came with none (blank),
+ * a plain "ended with exit code N, the runner gave no reason" under
+ * {@link NO_REASON_REPORTED}, so the room never shows a blank failure. null
+ * = no verdict (never a reason without one), or a verdict that needs none.
+ */
+export function runEndReason(
+  run:
+    | Pick<
+        NonNullable<ReturnType<typeof getRequestRunReport>>,
+        "verdict" | "reason" | "exitCode"
+      >
+    | null
+    | undefined
+): string | null {
+  if (!run?.verdict) return null;
+  if (run.reason && run.reason.trim()) return run.reason;
+  if (run.verdict !== "failed") return null;
+  const exit = run.exitCode ? `exit code ${run.exitCode}` : "no exit code";
+  return `${NO_REASON_REPORTED}: the run ended failed with ${exit} and the runner gave no reason`;
 }
 
 /**
@@ -256,6 +306,48 @@ export function runReasonCode(
 }
 
 /**
+ * What a run's end does to the session's blocks: `done` lifts them all; an end
+ * naming a held code opens its block. In the transaction of the end's write.
+ */
+async function settleRunBlocks(
+  tx: RunnerTx,
+  p: {
+    sessionId: string;
+    agentUserId: string | null;
+    run: NonNullable<ReturnType<typeof getRequestRunReport>>;
+    at: Date;
+  }
+): Promise<OwedEvent[]> {
+  if (p.run.verdict === "done") {
+    return liftSessionBlocks(tx, {
+      sessionId: p.sessionId,
+      match: {},
+      cause: "run_done",
+    });
+  }
+  const code = runReasonCode(p.run);
+  const block = code ? blockOfCannotRun(code, "run_refused") : null;
+  if (!block) return [];
+  const owed = await openSessionBlock(tx, {
+    sessionId: p.sessionId,
+    block,
+    agentUserId: p.agentUserId,
+    at: p.at,
+  });
+  return owed ? [owed] : [];
+}
+
+/**
+ * The codes a handed-out GitHub pass speaks for: the held ones the pod's pass
+ * or its Control Plane can refuse with (never a CLI's own).
+ */
+const PASS_BLOCK_CODES: CannotRunCode[] = CANNOT_RUN_CODES.filter(
+  (code) =>
+    CANNOT_RUN_REASONS[code].source !== "cli" &&
+    CANNOT_RUN_REASONS[code].kind === "held"
+);
+
+/**
  * THE POD'S WORD on why a run cannot run (0557), from its GitHub pass
  * (`mintGithubPass`): `code` = the held code it refused the run with, or
  * null when the pass was handed out or refused for a transient reason (which
@@ -274,43 +366,104 @@ export async function recordRunPassReason(
     apiKeyId: string;
     processKey: string;
     epoch: number;
+    agentUserId?: string | null;
     code: CannotRunCode | null;
   },
   database: typeof db = db
 ): Promise<number> {
   try {
-    const moved = await database
-      .update(sessionRunners)
-      .set({ reasonCode: p.code })
-      .where(
-        and(
-          eq(sessionRunners.sessionId, p.sessionId),
-          eq(sessionRunners.userId, p.ownerId),
-          eq(sessionRunners.apiKeyId, p.apiKeyId.toLowerCase()),
-          eq(sessionRunners.processKey, p.processKey),
-          eq(sessionRunners.runEpoch, p.epoch),
-          isNull(sessionRunners.fencedAt),
-          drizzleSql`${sessionRunners.reasonCode} IS DISTINCT FROM ${p.code}::text`,
-          drizzleSql`EXISTS (
-            SELECT 1 FROM session_runners live_sr
-            WHERE live_sr.session_id = session_runners.session_id
-              AND live_sr.api_key_id = session_runners.api_key_id
-              AND live_sr.process_key = session_runners.process_key
-              AND ${runnerLiveSql("live_sr")})`,
-          drizzleSql`NOT EXISTS (
-            SELECT 1 FROM session_runners newer_sr
-            WHERE newer_sr.session_id = session_runners.session_id
-              AND newer_sr.run_epoch > ${p.epoch})`
+    const liveClaimedRun = [
+      eq(sessionRunners.sessionId, p.sessionId),
+      eq(sessionRunners.userId, p.ownerId),
+      eq(sessionRunners.apiKeyId, p.apiKeyId.toLowerCase()),
+      eq(sessionRunners.processKey, p.processKey),
+      eq(sessionRunners.runEpoch, p.epoch),
+      isNull(sessionRunners.fencedAt),
+      drizzleSql`EXISTS (
+        SELECT 1 FROM session_runners live_sr
+        WHERE live_sr.session_id = session_runners.session_id
+          AND live_sr.api_key_id = session_runners.api_key_id
+          AND live_sr.process_key = session_runners.process_key
+          AND ${runnerLiveSql("live_sr")})`,
+      drizzleSql`NOT EXISTS (
+        SELECT 1 FROM session_runners newer_sr
+        WHERE newer_sr.session_id = session_runners.session_id
+          AND newer_sr.run_epoch > ${p.epoch})`,
+    ];
+    // The reason and the session's block commit together.
+    const { moved, owed } = await database.transaction(async (tx) => {
+      const [live] = await tx
+        .select({ sessionId: sessionRunners.sessionId })
+        .from(sessionRunners)
+        .where(and(...liveClaimedRun))
+        .limit(1);
+      if (!live) return { moved: 0, owed: [] as OwedEvent[] };
+      const rows = await tx
+        .update(sessionRunners)
+        .set({ reasonCode: p.code })
+        .where(
+          and(
+            ...liveClaimedRun,
+            drizzleSql`${sessionRunners.reasonCode} IS DISTINCT FROM ${p.code}::text`
+          )
         )
-      )
-      .returning({ sessionId: sessionRunners.sessionId });
-    return moved.length;
+        .returning({ sessionId: sessionRunners.sessionId });
+      if (!p.code) {
+        const lifted = await liftSessionBlocks(tx, {
+          sessionId: p.sessionId,
+          match: { codes: PASS_BLOCK_CODES },
+          cause: "cleared_by_fact",
+        });
+        return { moved: rows.length, owed: lifted };
+      }
+      const block = blockOfCannotRun(p.code, "run_refused");
+      const opened = block
+        ? await openSessionBlock(tx, {
+            sessionId: p.sessionId,
+            block,
+            agentUserId: p.agentUserId ?? null,
+          })
+        : null;
+      return { moved: rows.length, owed: opened ? [opened] : [] };
+    });
+    if (owed.length > 0) await dispatchOwed(owed);
+    return moved;
   } catch (err) {
     logger.warn(
       { err, sessionId: p.sessionId },
       "run pass reason not recorded (non-fatal)"
     );
     return 0;
+  }
+}
+
+/**
+ * The agent a session waited on has a run on it now: its "never started" block
+ * is lifted at once (the sweep, `session-block-sweep.ts`, is the backstop).
+ * Never throws.
+ */
+async function liftNeverStarted(
+  sessionId: string,
+  agentUserId: string
+): Promise<void> {
+  try {
+    const waited = (await readOpenBlocks([sessionId])).some(
+      (b) => b.what === "never_started" && b.agentUserId === agentUserId
+    );
+    if (!waited) return;
+    const owed = await db.transaction((tx) =>
+      liftSessionBlocks(tx, {
+        sessionId,
+        match: { what: ["never_started"] },
+        cause: "run_started",
+      })
+    );
+    if (owed.length > 0) await dispatchOwed(owed);
+  } catch (err) {
+    logger.warn(
+      { err, sessionId },
+      "session runner: the never-started block was not lifted (the sweep will)"
+    );
   }
 }
 
@@ -469,12 +622,12 @@ export async function stampSessionRunner(p: {
         ...(run?.verdict && ofThisRun
           ? {
               verdict: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.verdict}::text END`,
-              verdictReason: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${run.reason ?? null}::text END`,
+              verdictReason: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${runEndReason(run)}::text END`,
               reasonCode: drizzleSql`CASE WHEN (SELECT max(sr.fenced_at) ${ofThisRun}) IS NULL THEN ${runReasonCode(run)}::text END`,
             }
           : {
               verdict: run?.verdict ?? null,
-              verdictReason: run?.verdict ? (run.reason ?? null) : null,
+              verdictReason: runEndReason(run),
               reasonCode: runReasonCode(run),
             }),
         launchedBy: run?.launchedBy ?? null,
@@ -537,6 +690,7 @@ export async function stampSessionRunner(p: {
     // The row may have moved (a revived `ended`): the next report is news.
     if (written.length > 0) {
       lastReported.delete(`${clientKey}\u0000${proc?.key ?? ""}`);
+      if (agentUserId) await liftNeverStarted(p.sessionId, agentUserId);
     }
     // An agent waiting on the session's answers is working it: its claim on
     // the run handed to it. A replaced run (0510) claims nothing.
@@ -771,7 +925,7 @@ export async function reportRunnerState(
           ...(ended && run?.verdict
             ? {
                 verdict: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.verdict}::text ELSE ${sessionRunners.verdict} END`,
-                verdictReason: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${run.reason ?? null}::text ELSE ${sessionRunners.verdictReason} END`,
+                verdictReason: drizzleSql`CASE WHEN ${sessionRunners.fencedAt} IS NULL THEN ${runEndReason(run)}::text ELSE ${sessionRunners.verdictReason} END`,
               }
             : {}),
           // Why it cannot run (0557): only a held code its end names, never
@@ -802,7 +956,7 @@ export async function reportRunnerState(
             // is still news.
             ended ? undefined : runnerLiveSql(),
             ended && endSaid
-              ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text${run?.verdict ? drizzleSql` OR ${sessionRunners.verdictReason} IS DISTINCT FROM ${run.reason ?? null}::text` : drizzleSql``})`
+              ? drizzleSql`(${sessionRunners.state} IS DISTINCT FROM ${report.state}::text OR ${sessionRunners.exitCode} IS DISTINCT FROM ${run?.exitCode ?? null}::text OR ${sessionRunners.verdict} IS DISTINCT FROM ${run?.verdict ?? null}::text${run?.verdict ? drizzleSql` OR ${sessionRunners.verdictReason} IS DISTINCT FROM ${runEndReason(run)}::text` : drizzleSql``})`
               : drizzleSql`${sessionRunners.state} IS DISTINCT FROM ${report.state}`,
             or(
               isNull(sessionRunners.stateReportedAt),
@@ -816,21 +970,35 @@ export async function reportRunnerState(
     // row, so it owes no fact either.
     const owesEnd =
       runEnd && !(await readRequestRunFence(opts.database)) ? runEnd : null;
-    let owed: OwedEvent | null = null;
+    const owed: OwedEvent[] = [];
     const moved = owesEnd
       ? await database.transaction(async (tx) => {
           const rows = await writeState(tx);
-          owed = await oweRunEnded(tx, {
+          const agentUserId = opts.agentUserId ?? null;
+          const end = await oweRunEnded(tx, {
             ...owesEnd,
-            agentUserId: opts.agentUserId ?? null,
+            agentUserId,
             clientKey,
             processKey,
             at: report.reportedAt,
           });
+          if (!end) return rows;
+          owed.push(end);
+          // A repeated end report says nothing new about the blocks either.
+          if (!end.duplicate) {
+            owed.push(
+              ...(await settleRunBlocks(tx, {
+                sessionId: owesEnd.sessionId,
+                agentUserId,
+                run: owesEnd.run,
+                at: report.reportedAt,
+              }))
+            );
+          }
           return rows;
         })
       : await writeState(database);
-    if (owed) await dispatchOwed(owed);
+    if (owed.length > 0) await dispatchOwed(owed);
     // A run that ended `done` proves its template's wake and run on this pod;
     // the stamp reads the ledger row, so it holds only for an owned session.
     if (ended && run?.verdict === "done") {
@@ -1020,6 +1188,154 @@ export interface SessionRunner {
   fenced?: { at: string; by: string; epoch: number | null };
   /** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
   conversation: AgentConversationRef | null;
+}
+
+/** One conversation a person's agents are running now, with the sessions it works. */
+export interface LiveRunner extends SessionRunner {
+  sessions: Array<{ id: string; title: string | null }>;
+}
+
+/** How long after its last write an agent with no runner is still shown. */
+export const SEEN_WRITING_WINDOW_SECONDS = 300;
+
+/**
+ * An agent SEEN writing to a person's sessions, with no runner: it has a
+ * program and a computer, no conversation, no state and nothing to reopen. It
+ * is not a run, and says nothing about taking work.
+ */
+export interface SeenWriting {
+  agentUserId: string;
+  /** The agent's type, as a harness slug; null = it states none. */
+  harness: string | null;
+  computer: string | null;
+  machineUserId: string;
+  lastSeenAt: string;
+  sessions: Array<{ id: string; title: string | null }>;
+}
+
+/**
+ * The agents on a computer that wrote to the person's sessions in the last
+ * {@link SEEN_WRITING_WINDOW_SECONDS}, DERIVED from the write receipts: the
+ * gate files a `proposals` row (applied or waiting) for an agent's write, with
+ * its session. Nothing is stored for this, so no reader of `session_runners`
+ * has to tell it apart from a run.
+ *
+ * An agent with no computer (a hosted chat app) is left out: it is not running
+ * anywhere. `without` = the agents already listed by a live runner.
+ *
+ * Cost: the newest end of `idx_proposals_created_at_id` (0288), so the pod's
+ * writes of the window, whatever its history or the person's session count.
+ * A failed read THROWS.
+ */
+export async function loadSeenWriting(
+  userId: string,
+  opts: { now?: Date; database?: typeof db; without?: Set<string> } = {}
+): Promise<SeenWriting[]> {
+  const since = new Date(
+    (opts.now ?? new Date()).getTime() - SEEN_WRITING_WINDOW_SECONDS * 1000
+  );
+  const agent = alias(users, "seen_agent");
+  const machine = alias(users, "seen_machine");
+  const lastWrite = drizzleSql<string>`max(${proposals.createdAt})`;
+  const rows = await (opts.database ?? db)
+    .select({
+      agentUserId: agent.id,
+      harness: agent.agentType,
+      machineUserId: agent.hostUserId,
+      computer: machine.name,
+      sessionId: focusSessions.id,
+      title: focusSessions.title,
+      lastWrite,
+    })
+    .from(proposals)
+    .innerJoin(
+      focusSessions,
+      and(
+        eq(focusSessions.id, proposals.sessionId),
+        eq(focusSessions.userId, userId)
+      )
+    )
+    .innerJoin(agent, eq(agent.id, proposals.agentUserId))
+    .leftJoin(machine, eq(machine.id, agent.hostUserId))
+    .where(and(gt(proposals.createdAt, since), isNotNull(agent.hostUserId)))
+    .groupBy(agent.id, machine.name, focusSessions.id)
+    .orderBy(desc(lastWrite));
+  const out = new Map<string, SeenWriting>();
+  // Newest first: an agent's first row is its last write.
+  for (const r of rows) {
+    if (opts.without?.has(r.agentUserId)) continue;
+    const seen = out.get(r.agentUserId) ?? {
+      agentUserId: r.agentUserId,
+      harness: r.harness,
+      computer: r.computer,
+      machineUserId: r.machineUserId!,
+      lastSeenAt: new Date(r.lastWrite).toISOString(),
+      sessions: [],
+    };
+    seen.sessions.push({ id: r.sessionId, title: r.title });
+    out.set(r.agentUserId, seen);
+  }
+  return [...out.values()];
+}
+
+/**
+ * Everything of a person's that is running NOW, across their sessions, most
+ * recently seen first: one row per conversation and process (a conversation
+ * that works two sessions has two rows in the ledger, one here). The same
+ * projection as a session's runners ({@link loadSessionRunnersFor}), over the
+ * sessions the person OWNS.
+ *
+ * NOT every conversation open on a computer: a runner exists only for one that
+ * touched a session, and leaves after `RUNNER_LIVE_WINDOW_SECONDS` of silence.
+ * A failed read THROWS.
+ */
+export async function loadLiveRunners(
+  userId: string,
+  opts: {
+    now?: Date;
+    database?: typeof db;
+    templates?: readonly InstalledAgentTemplate[];
+  } = {}
+): Promise<LiveRunner[]> {
+  const now = opts.now ?? new Date();
+  const database = opts.database ?? db;
+  const held = await database
+    .selectDistinct({ id: focusSessions.id, title: focusSessions.title })
+    .from(sessionRunners)
+    .innerJoin(focusSessions, eq(focusSessions.id, sessionRunners.sessionId))
+    .where(
+      and(
+        eq(sessionRunners.userId, userId),
+        eq(focusSessions.userId, userId),
+        runnerLiveSql("session_runners", { now })
+      )
+    );
+  const bySession = await loadSessionRunnersFor(
+    held.map((s) => s.id),
+    { ...opts, now, limit: 100 }
+  );
+  const out = new Map<string, LiveRunner>();
+  for (const session of held) {
+    for (const r of bySession.get(session.id) ?? []) {
+      if (!r.live) continue;
+      // A run with no conversation id yet is told apart by its agent.
+      const key = JSON.stringify([
+        r.harness,
+        r.conversationId || r.agentUserId,
+        r.processId,
+      ]);
+      const seen = out.get(key);
+      // The row seen last says what it is doing now.
+      const latest = seen && seen.lastSeenAt >= r.lastSeenAt ? seen : r;
+      out.set(key, {
+        ...latest,
+        sessions: [...(seen?.sessions ?? []), session],
+      });
+    }
+  }
+  return [...out.values()].sort((a, b) =>
+    b.lastSeenAt.localeCompare(a.lastSeenAt)
+  );
 }
 
 /**

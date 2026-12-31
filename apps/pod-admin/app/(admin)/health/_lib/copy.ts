@@ -90,6 +90,8 @@ export const en = {
   "reading.eventLoop": "Request delay",
   "reading.backup": "Last backup",
   "reading.vaultKey": "Vault key",
+  "reading.closedFiles": "Closed files in search",
+  "reading.eventLog": "Event history",
   "reading.search": "Search",
   "reading.console": "Console",
 
@@ -123,6 +125,10 @@ export const en = {
   "detail.backup.stale": "Last backup {when}, older than a day",
   "detail.backup.failed": "The last backup, or a check of the data, failed",
   "detail.backup.never": "No backup yet",
+  "detail.closedFiles":
+    "{files, plural, one {People of a space may still find the title of # file that left it. They cannot open it.} other {People of a space may still find the titles of # files that left it. They cannot open them.}} The pod tries again every few minutes",
+  "detail.eventLog":
+    "{rows} events, {pct}% of the size at which to decide how long events are kept. Time to decide how long to keep them",
   "detail.vaultKey": "Missing: webhook signing secrets are kept in plain text",
   "detail.search.ready": "Answering",
   "detail.search.notReady": "Not answering. The host restarts it by itself",
@@ -189,6 +195,39 @@ export const en = {
     "The host is getting ready after an update. Try again in a few minutes.",
   "error.generic": "The request wasn’t sent. Try again.",
 
+  "delivery.title": "Is the pod keeping up?",
+  "delivery.onTime": "Everything that happened was handled on time",
+  "delivery.waiting":
+    "{n, plural, one {# event is waiting, for {age}} other {# events are waiting, the oldest for {age}}}",
+  "delivery.waiting.over":
+    "More than {n} events are waiting, the oldest for {age}",
+  "delivery.gaveUp":
+    "{n, plural, one {# event was given up on and won’t be tried again on its own} other {# events were given up on and won’t be tried again on their own}}",
+  "delivery.unknown":
+    "We couldn’t check whether everything was handled on time",
+  "delivery.failed": "Couldn’t check whether everything was handled on time.",
+  "delivery.older":
+    "{n, plural, one {# older event was given up on} other {# older events were given up on}}",
+  "delivery.retry": "Try again",
+  "delivery.retry.done":
+    "{n, plural, =0 {Nothing left to try again} one {# event is being tried again} other {# events are being tried again}}",
+  "delivery.retry.failed": "Couldn’t try everything again",
+  "delivery.mark.late": "Late",
+  "delivery.mark.stuck": "Stuck",
+  "delivery.mark.unknown": "Unknown",
+  "delivery.details.show": "Show details",
+  "delivery.details.hide": "Hide details",
+  "delivery.lane.events": "Things that happened",
+  "delivery.lane.status_changes": "Status changes",
+  "delivery.lane.incoming": "Messages from other services",
+  "delivery.lane.follow_ups": "Automatic follow-ups",
+  "delivery.lane.clear": "Nothing waiting",
+  "delivery.lane.unread": "Couldn’t check",
+  "delivery.lane.waiting": "{n} waiting, the oldest for {age}",
+  "delivery.lane.retrying":
+    "{n, plural, one {# failed and will be tried again} other {# failed and will be tried again}}",
+  "delivery.lane.gaveUp": "{n} given up on, the last {when}",
+  "delivery.lane.gaveUpType": "{n} given up on, the last {when}: {type}",
   "holdResume.title": "The old check of paused work",
   "holdResume.hint":
     "Before Waits, a check every few minutes resumed paused work. Once no paused thing has lacked a Wait for {days, plural, one {# day} other {# days}}, it can stop.",
@@ -210,6 +249,15 @@ export const en = {
   "holdResume.switchedOff": "Asked to switch the old check off",
   "holdResume.switchedOn": "The old check stays on",
   "holdResume.notChanged": "Couldn’t change this setting",
+  "needsYou.title": "Needs-you projection",
+  "needsYou.hint":
+    "Keeps needs-you in one table and compares it with today’s read; nothing reads the table yet.",
+  "needsYou.failed": "Couldn’t read this setting.",
+  "needsYou.on": "On",
+  "needsYou.off": "Off",
+  "needsYou.lastRun":
+    "Last comparison {time}: {count, plural, =0 {no differences} one {# difference} other {# differences}}.",
+  "needsYou.notChanged": "Couldn’t change this setting",
   "thresholds.show": "Change thresholds",
   "thresholds.hide": "Hide thresholds",
   "thresholds.hint":
@@ -231,6 +279,7 @@ export const en = {
   "service.pod-admin": "Pod admin",
   "service.typesense": "Search",
   "service.browserless": "Web reader",
+  "service.page-render": "Page pictures",
   "service.rsshub": "Feeds",
 } as const;
 
@@ -324,6 +373,8 @@ export const fr: Catalog<typeof en> = {
   "reading.eventLoop": "Délai des requêtes",
   "reading.backup": "Dernière sauvegarde",
   "reading.vaultKey": "Clé du coffre",
+  "reading.closedFiles": "Fichiers fermés dans la recherche",
+  "reading.eventLog": "Historique des événements",
   "reading.search": "Recherche",
   "reading.console": "Console",
 
@@ -359,6 +410,10 @@ export const fr: Catalog<typeof en> = {
   "detail.backup.failed":
     "La dernière sauvegarde, ou une vérification des données, a échoué",
   "detail.backup.never": "Aucune sauvegarde pour l’instant",
+  "detail.closedFiles":
+    "{files, plural, one {Les personnes d’un espace peuvent encore trouver le titre de # fichier qui en est sorti. Elles ne peuvent pas l’ouvrir.} other {Les personnes d’un espace peuvent encore trouver les titres de # fichiers qui en sont sortis. Elles ne peuvent pas les ouvrir.}} Le pod réessaie toutes les quelques minutes",
+  "detail.eventLog":
+    "{rows} événements, {pct} % de la taille à laquelle décider combien de temps les garder. Il est temps de décider",
   "detail.vaultKey":
     "Absente : les secrets de signature des webhooks restent en clair",
   "detail.search.ready": "Répond",
@@ -428,6 +483,38 @@ export const fr: Catalog<typeof en> = {
     "L’hôte se prépare après une mise à jour. Réessayez dans quelques minutes.",
   "error.generic": "La demande n’a pas été envoyée. Réessayez.",
 
+  "delivery.title": "Le pod suit-il le rythme ?",
+  "delivery.onTime": "Tout ce qui s’est passé a été traité à temps",
+  "delivery.waiting":
+    "{n, plural, one {# événement attend depuis {age}} other {# événements attendent, le plus ancien depuis {age}}}",
+  "delivery.waiting.over":
+    "Plus de {n} événements attendent, le plus ancien depuis {age}",
+  "delivery.gaveUp":
+    "{n, plural, one {# événement a été abandonné et ne sera pas réessayé automatiquement} other {# événements ont été abandonnés et ne seront pas réessayés automatiquement}}",
+  "delivery.unknown": "Impossible de vérifier que tout a été traité à temps",
+  "delivery.failed": "Impossible de vérifier que tout a été traité à temps.",
+  "delivery.older":
+    "{n, plural, one {# événement plus ancien a été abandonné} other {# événements plus anciens ont été abandonnés}}",
+  "delivery.retry": "Réessayer",
+  "delivery.retry.done":
+    "{n, plural, =0 {Plus rien à réessayer} one {# événement est en cours de nouvel essai} other {# événements sont en cours de nouvel essai}}",
+  "delivery.retry.failed": "Impossible de tout réessayer",
+  "delivery.mark.late": "En retard",
+  "delivery.mark.stuck": "Bloqué",
+  "delivery.mark.unknown": "Inconnu",
+  "delivery.details.show": "Voir le détail",
+  "delivery.details.hide": "Masquer le détail",
+  "delivery.lane.events": "Ce qui s’est passé",
+  "delivery.lane.status_changes": "Changements d’état",
+  "delivery.lane.incoming": "Messages d’autres services",
+  "delivery.lane.follow_ups": "Suites automatiques",
+  "delivery.lane.clear": "Rien en attente",
+  "delivery.lane.unread": "Vérification impossible",
+  "delivery.lane.waiting": "En attente : {n}, le plus ancien depuis {age}",
+  "delivery.lane.retrying":
+    "{n, plural, one {# a échoué et sera réessayé} other {# ont échoué et seront réessayés}}",
+  "delivery.lane.gaveUp": "Abandonnés : {n}, le dernier {when}",
+  "delivery.lane.gaveUpType": "Abandonnés : {n}, le dernier {when} : {type}",
   "holdResume.title": "L’ancienne vérification du travail en pause",
   "holdResume.hint":
     "Avant les Attentes, une vérification toutes les quelques minutes reprenait le travail en pause. Quand plus rien en pause n’a manqué d’Attente pendant {days, plural, one {# jour} other {# jours}}, elle peut s’arrêter.",
@@ -449,6 +536,15 @@ export const fr: Catalog<typeof en> = {
   "holdResume.switchedOff": "Arrêt de l’ancienne vérification demandé",
   "holdResume.switchedOn": "L’ancienne vérification reste active",
   "holdResume.notChanged": "Impossible de modifier ce réglage",
+  "needsYou.title": "Projection de « Pour vous »",
+  "needsYou.hint":
+    "Garde ce qui vous attend dans une seule table et la compare à la lecture actuelle ; rien ne lit encore la table.",
+  "needsYou.failed": "Impossible de lire ce réglage.",
+  "needsYou.on": "Activée",
+  "needsYou.off": "Arrêtée",
+  "needsYou.lastRun":
+    "Dernière comparaison {time} : {count, plural, =0 {aucune différence} one {# différence} other {# différences}}.",
+  "needsYou.notChanged": "Impossible de modifier ce réglage",
   "thresholds.show": "Modifier les seuils",
   "thresholds.hide": "Masquer les seuils",
   "thresholds.hint":
@@ -471,6 +567,7 @@ export const fr: Catalog<typeof en> = {
   "service.pod-admin": "Administration du pod",
   "service.typesense": "Recherche",
   "service.browserless": "Lecteur web",
+  "service.page-render": "Aperçus des pages",
   "service.rsshub": "Flux",
 };
 

@@ -51,6 +51,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { ReachesNow, reachRail } from "./object-parts";
+import { en as knowhowEn, fr as knowhowFr } from "../../../_lib/knowhow/copy";
+import { connectsLineKey } from "../../../_lib/knowhow/knowhow-model";
+import {
+  en as objectViewsEn,
+  fr as objectViewsFr,
+} from "../../../_lib/object/views/copy";
 
 describe("Know-how draws an agent with the one agent mark", () => {
   it("Reaches now: a person's Synap AI is the AI tile, another agent its own mark", () => {
@@ -124,6 +130,94 @@ describe("Know-how draws an agent with the one agent mark", () => {
   });
 });
 
+describe("a rule sent to agents that connect", () => {
+  const sent = (id: string, over: Record<string, unknown> = {}) => ({
+    agentUserId: id,
+    name: id,
+    delivery: "connects",
+    reaches: "always",
+    sentBy: "session-start",
+    ...over,
+  });
+  const render = (agents: unknown[], kind = "rule") => {
+    h.answers.set("knowhow.reachesNow", {
+      kind,
+      capped: false,
+      unreadAgents: 0,
+      agents,
+    });
+    return renderToStaticMarkup(<ReachesNow skillId="s1" />);
+  };
+
+  it("reaches them: said as sent at start, with the last send when known", () => {
+    const html = render([
+      sent("Claude Code", { lastSentAt: new Date().toISOString() }),
+      sent("Codex"),
+    ]);
+    expect(html).toContain("Reaches now · 2 agents");
+    expect(html).toContain("Sent when it starts work");
+    expect(html.split("Last sent").length - 1).toBe(1);
+    expect(html).not.toContain("Not sent to this agent");
+    expect(html).not.toContain("Every turn");
+  });
+
+  it("says how they are sent: with every prompt, or at each run", () => {
+    const html = render([
+      sent("Claude Code", { sentBy: "prompt" }),
+      sent("Claude Code 2", { sentBy: "prompt" }),
+      sent("Hermes", { sentBy: "run" }),
+    ]);
+    expect(html).toContain("Reaches now · 3 agents");
+    expect(html).toContain("Sent with every prompt");
+    expect(html).toContain("Sent at each run");
+    expect(html).not.toContain("Sent when it starts work");
+  });
+
+  it("has those words in English and French, and on the agent's page", () => {
+    expect(knowhowEn["reaches.sentEveryPrompt"]).toBe("Sent with every prompt");
+    expect(knowhowFr["reaches.sentEveryPrompt"]).toBe(
+      "Envoyée avec chaque message"
+    );
+    expect(knowhowEn["reaches.sentEachRun"]).toBe("Sent at each run");
+    expect(knowhowFr["reaches.sentEachRun"]).toBe("Envoyée à chaque exécution");
+    for (const [sentBy, words] of [
+      ["prompt", "sent with every prompt"],
+      ["run", "sent at each run"],
+      ["session-start", "sent when it starts work"],
+      [undefined, "sent when it starts work"],
+    ] as const) {
+      const key = connectsLineKey(sentBy);
+      expect(objectViewsEn[key]).toContain(words);
+      expect(objectViewsFr[key]).toContain("envoyées");
+    }
+  });
+
+  it("says an edit that was not sent, instead of the last send", () => {
+    const html = render([
+      sent("Claude Code", {
+        lastSentAt: "2026-01-01T00:00:00.000Z",
+        editedSinceSent: true,
+      }),
+    ]);
+    expect(html).toContain("Not sent since your edit");
+    expect(html).not.toContain("Last sent");
+  });
+
+  it("a skill named at start says it is loaded on request", () => {
+    const html = render(
+      [
+        sent("Claude Code", {
+          sentBy: undefined,
+          reaches: "when-it-fits",
+          namedAtStart: true,
+        }),
+      ],
+      "skill"
+    );
+    expect(html).toContain("Named at start, loaded on request");
+  });
+});
+
 describe("reachRail", () => {
   const a = (id: string, over: Record<string, unknown> = {}) => ({
     agentUserId: id,
@@ -132,7 +226,7 @@ describe("reachRail", () => {
     reaches: "always" as const,
     ...over,
   });
-  it("a skill reaches an agent that connects by itself; a rule does not", () => {
+  it("a rule the pod does not send stays apart; a skill loads by name", () => {
     const agents = [a("x", { delivery: "connects" })];
     expect(reachRail("skill", agents).reached).toHaveLength(1);
     expect(reachRail("rule", agents).notReached).toEqual([

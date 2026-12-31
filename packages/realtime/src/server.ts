@@ -155,6 +155,10 @@ presenceNamespace.on("connection", (socket) => {
     return;
   }
 
+  // The desktop app says what it is: it opens what an agent shows, where a
+  // browser tab does not (`GET /bridge/screens`).
+  socket.data.desktop = socket.handshake.auth.client === "desktop";
+
   const { userId } = principal;
   const isServiceAccount = principal.kind === "service";
 

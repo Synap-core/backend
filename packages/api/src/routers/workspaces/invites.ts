@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import {
+  podAdminProcedure,
   protectedProcedure,
   publicProcedure,
   credentialProcedure,
@@ -20,8 +21,10 @@ import {
   inArray,
   or,
   gt,
-  ne,
   isNull,
+  notInArray,
+  READ_ONLY_INVITE_TYPES,
+  isReadOnlyInviteType,
   workspaces,
   workspaceMembers,
   invites,
@@ -33,24 +36,34 @@ import {
   ensureTeamPersonForMember,
   detachTeamMemberFacet,
   backfillTeamPersonBridge as runBackfillTeamPersonBridge,
+  listPodInviteSpaces,
   notAnAppAgent,
   readIdentityKeepers,
   podMembers,
   livePodMemberWhere,
   readPodUserAccess,
   hasActivePodAccess,
+  handOverNamedSpaces,
   apiKeys,
   projects,
   readPodManagedMark,
   getWorkspaceMembership,
 } from "@synap/database";
 import { revokeApiKeys } from "@synap/database/api-key-revocation";
+import {
+  keysOfAgentsOf,
+  removeAgentsOfPerson,
+} from "../../services/agents-of-person.js";
+import { revokeAllPersonDevices } from "@synap/database/person-devices";
 import { TRPCError } from "@trpc/server";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import {
+  assertMayAddPeople,
+  assertMayGiveOwnerSeat,
   assertMayManageMember,
   assertPodOwnerForPodAdminSpace,
   getPodAdminRole,
+  isLastOwner,
   isPodAdmin,
   materializePodAdminsIntoWorkspace,
   mayActOnMember,
@@ -58,15 +71,25 @@ import {
 import { POD_ADMIN_SYSTEM_SLUG } from "@synap-core/types/console";
 import { auditLog } from "../../utils/audit-log.js";
 import { acceptInviteFor, isOwnershipInvite } from "./accept-invite-for.js";
+import { checkHubRateLimit } from "../../utils/hub-protocol-rate-limit.js";
+import { isKnownInviteType } from "./invite-type.js";
 import { assertAnchorAdmin } from "../../services/sharing/anchor-admin.js";
+import {
+  assertMayManagePageInvite,
+  endPageInvite,
+  readPageInviteSubject,
+  revokePageSharesOf,
+} from "../../services/sharing/page-share-rows.js";
 import { readPersonInviteSubject } from "../../services/sharing/share-service.js";
 import {
   findInviteByToken,
   inviteTokenColumns,
+  inviteTokenDigest,
   newInviteToken,
 } from "./invite-token.js";
 import { disconnectAllUserConnections } from "../../services/capabilities/capability-nango-sync.js";
 import { endIdentitySessions } from "../../services/kratos-sessions.js";
+import { revokePersonAppRefreshTokens } from "../oauth/refresh.js";
 import { kratosAdmin } from "@synap/auth";
 import {
   ensureAgentThread,
@@ -75,6 +98,8 @@ import {
   getAgentIdBySlug,
 } from "../../utils/personal-channel.js";
 import {
+  askCpInviteAccountStatus,
+  emailAnswer,
   emailInvite,
   INVITE_TTL_MS,
   logger,
@@ -159,8 +184,8 @@ async function materializePodAdminsIntoPodVisibleSpaces(
 }
 
 /** The live ownership invite ("Change the owner"), or undefined. */
-async function findPendingOwnershipInvite() {
-  return db.query.invites.findFirst({
+async function findPendingOwnershipInvite(conn: Pick<typeof db, "query"> = db) {
+  return conn.query.invites.findFirst({
     where: and(
       eq(invites.type, "pod"),
       eq(invites.role, "owner"),
@@ -187,7 +212,9 @@ async function assertCanManageInvite(
     }
     return;
   }
-  if (invite.type === "project") {
+  if (invite.type === "page") {
+    await assertMayManagePageInvite(invite, userId);
+  } else if (invite.type === "project") {
     // A person invite is the share door's: whoever administers its anchor
     // (the people who may share into it, `assertAnchorAdmin`).
     const [anchor] = invite.projectId
@@ -264,6 +291,10 @@ export const inviteProcedures = {
         };
       }
 
+      await assertMayAddPeople({
+        actorId: ctx.userId,
+        workspaceId: input.workspaceId,
+      });
       // The pod-admin space: only its owner adds anyone there, and never a
       // second owner (ownership moves only with `changeOwner`; 0528 refuses
       // the row anyway).
@@ -272,6 +303,10 @@ export const inviteProcedures = {
         workspaceId: input.workspaceId,
       });
       if (input.role === "owner") {
+        await assertMayGiveOwnerSeat({
+          actorId: ctx.userId,
+          workspaceId: input.workspaceId,
+        });
         const ws = await db.query.workspaces.findFirst({
           where: eq(workspaces.id, input.workspaceId),
           columns: { systemSlug: true },
@@ -393,7 +428,30 @@ export const inviteProcedures = {
           notAnAppAgent(workspaceMembers.userId)
         ),
         orderBy: [desc(workspaceMembers.joinedAt)],
-        with: { user: true },
+        // Named one by one: what a member list shows of a person, so a new
+        // column of `users` never reaches the others by existing.
+        columns: {
+          id: true,
+          workspaceId: true,
+          userId: true,
+          role: true,
+          joinedAt: true,
+          // An id; the shared hooks' member type requires it.
+          invitedBy: true,
+        },
+        with: {
+          user: {
+            columns: {
+              id: true,
+              name: true,
+              email: true,
+              avatarUrl: true,
+              // A list tells people from agents by these two.
+              userType: true,
+              agentType: true,
+            },
+          },
+        },
       });
     }),
 
@@ -462,6 +520,11 @@ export const inviteProcedures = {
         },
         ctx.userId
       );
+
+      // That was their last place on the pod: the pages sent to them end too.
+      if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {
+        await revokePageSharesOf(input.userId, ctx.userId);
+      }
 
       // Team roster → person bridge: soft-detach team-member facet (best-effort)
       void detachTeamMemberFacet(dbConn, {
@@ -645,7 +708,8 @@ export const inviteProcedures = {
   /**
    * Create an invite (workspace or pod-level).
    * - type='workspace': requires workspaceId, adds invitee to that workspace only.
-   * - type='pod': no workspaceId required, adds invitee to ALL workspaces on accept.
+   * - type='pod': no workspaceId required; on accept the invitee joins the pod
+   *   and the spaces open to it (`podInviteSpaces`), never a members-only one.
    */
   createInvite: credentialProcedure
     .input(
@@ -665,18 +729,10 @@ export const inviteProcedures = {
     )
     .mutation(async ({ input, ctx }) => {
       if (input.type === "workspace") {
-        const membership = await db.query.workspaceMembers.findFirst({
-          where: and(
-            eq(workspaceMembers.workspaceId, input.workspaceId),
-            eq(workspaceMembers.userId, ctx.userId)
-          ),
+        await assertMayAddPeople({
+          actorId: ctx.userId,
+          workspaceId: input.workspaceId,
         });
-        if (!membership || !["owner", "admin"].includes(membership.role)) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Only owners/admins can invite",
-          });
-        }
         // An invite into the pod-admin space makes a pod admin once
         // accepted: the owner's call alone, as `addMember` (founder,
         // 15 Dec 2026).
@@ -687,7 +743,7 @@ export const inviteProcedures = {
       } else {
         // Pod invite — a POD owner or admin only. Owning an ordinary space
         // is not enough: any signed-in person can create one, and a pod invite
-        // may carry role admin into every space, so that gate let a member
+        // may carry role admin into every open space, so that gate let a member
         // invite an account they control as an admin.
         if (!(await isPodAdmin(ctx.userId))) {
           throw new TRPCError({
@@ -744,16 +800,20 @@ export const inviteProcedures = {
         id: invite.id,
         token: invite.token,
         expiresAt: invite.expiresAt,
-        emailSent: email.sent,
-        // Why no email went — null when it did. The invite link still works.
-        emailError: email.sent ? null : email.reason,
+        ...emailAnswer(email),
       };
     }),
 
   /**
+   * The spaces a pod invite seats the person in, by name: what the form says
+   * before it sends one. The gate of sending one (a pod owner or admin).
+   */
+  podInviteSpaces: podAdminProcedure.query(() => listPodInviteSpaces(db)),
+
+  /**
    * List invites addressed to the current user email (recipient inbox): the
-   * invites to a space or to the pod. A record shared with this person by
-   * email (type `project`) is not one: the apps would draw it as "Join this
+   * invites to a space or to the pod. A record or a page shared with this
+   * person by email (`READ_ONLY_INVITE_TYPES`) is not one: the apps would draw it as "Join this
    * pod"; it reaches the person by its email and link (the population the
    * needs-you space-invite signal reads, `services/signals/space-invites.ts`).
    */
@@ -766,7 +826,7 @@ export const inviteProcedures = {
     return db.query.invites.findMany({
       where: and(
         eq(invites.email, me.email.toLowerCase()),
-        ne(invites.type, "project")
+        notInArray(invites.type, [...READ_ONLY_INVITE_TYPES])
       ),
       // The recipient's own links (the apps accept by token); never a digest.
       columns: { tokenDigest: false },
@@ -881,9 +941,10 @@ export const inviteProcedures = {
         throw new TRPCError({ code: "NOT_FOUND", message: "Invite not found" });
       await assertCanManageInvite(invite, ctx.userId);
 
-      await db.delete(invites).where(eq(invites.id, input.id));
-      // A person invite (type project) is pod-local: the CP holds no record.
-      if (invite.type !== "project") {
+      if (invite.type === "page") await endPageInvite(invite, ctx.userId);
+      else await db.delete(invites).where(eq(invites.id, input.id));
+      // A person invite (project, page) is pod-local: the CP holds no record.
+      if (!isReadOnlyInviteType(invite.type)) {
         void notifyCpInviteLifecycle({
           inviteToken: invite.token,
           event: "revoked",
@@ -921,8 +982,8 @@ export const inviteProcedures = {
 
       // The Control Plane keys its copy by token: the old one is revoked
       // there, the new one synced (no email: the inviter copies the link).
-      // A person invite (type project) is pod-local: the CP holds no record.
-      if (invite.type !== "project") {
+      // A person invite (project, page) is pod-local: the CP holds no record.
+      if (!isReadOnlyInviteType(invite.type)) {
         void notifyCpInviteLifecycle({
           inviteToken: invite.token,
           event: "revoked",
@@ -988,28 +1049,36 @@ export const inviteProcedures = {
           message: "You already own this pod.",
         });
       }
-      if (await findPendingOwnershipInvite()) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "A change of owner is already waiting. Cancel it before you start another.",
-        });
-      }
-
       const token = newInviteToken();
       const expiresAt = new Date(Date.now() + INVITE_TTL_MS);
-      const [invite] = await db
-        .insert(invites)
-        .values({
-          type: "pod",
-          workspaceId: null,
-          email,
-          role: "owner",
-          ...inviteTokenColumns(token),
-          invitedBy: ctx.userId,
-          expiresAt,
-        })
-        .returning();
+      // The check and the insert are one step under a lock: two taps at once
+      // cannot both find none waiting and file two invites (the table has no
+      // unique key for it: an owner may re-send after one expires).
+      const invite = await db.transaction(async (tx) => {
+        await tx.execute(
+          drizzleSql`SELECT pg_advisory_xact_lock(hashtext('synap:change-owner-invite'))`
+        );
+        if (await findPendingOwnershipInvite(tx)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "A change of owner is already waiting. Cancel it before you start another.",
+          });
+        }
+        const [row] = await tx
+          .insert(invites)
+          .values({
+            type: "pod",
+            workspaceId: null,
+            email,
+            role: "owner",
+            ...inviteTokenColumns(token),
+            invitedBy: ctx.userId,
+            expiresAt,
+          })
+          .returning();
+        return row!;
+      });
 
       const sent = await deliverInvite({
         type: "pod",
@@ -1036,8 +1105,7 @@ export const inviteProcedures = {
         // Shown once (decision B2): the owner copies it when no email went.
         token,
         expiresAt: invite.expiresAt,
-        emailSent: sent.sent,
-        emailError: sent.sent ? null : sent.reason,
+        ...emailAnswer(sent),
       };
     }),
 
@@ -1471,18 +1539,14 @@ export const inviteProcedures = {
 
       // Last-owner guard: if removing the target would leave any
       // workspace with zero owners, refuse the whole operation.
-      // Cheaper to do it once with a single GROUP BY than one query
-      // per workspace.
       for (const wid of toRemove) {
-        if (targetWs.get(wid) !== "owner") continue;
-        const owners = await db.query.workspaceMembers.findMany({
-          where: and(
-            eq(workspaceMembers.workspaceId, wid),
-            eq(workspaceMembers.role, "owner")
-          ),
-          columns: { userId: true },
-        });
-        if (owners.length <= 1) {
+        if (
+          await isLastOwner({
+            workspaceId: wid,
+            userId: input.userId,
+            role: targetWs.get(wid),
+          })
+        ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message:
@@ -1550,22 +1614,57 @@ export const inviteProcedures = {
           // Out of every space = out of the pod: the pod_members row stops
           // counting as access (0357, founder Q-B1). Stamped BEFORE the
           // keepers are read, whose `active_access` counts a live row.
-          await db
-            .update(podMembers)
-            .set({ removedAt: new Date() })
-            .where(livePodMemberWhere(input.userId));
+          // In the same transaction, every space that still names them its
+          // owner without seating them goes to an owner seated there, and
+          // their devices end: a device is judged by access on each use, so
+          // it must not outlive this removal on a name left behind.
+          const { isOut, stampedNew } = await db.transaction(async (tx) => {
+            await tx
+              .update(podMembers)
+              .set({ removedAt: new Date() })
+              .where(livePodMemberWhere(input.userId));
+            // Somebody who never joined through a pod invite holds no row:
+            // the removal is recorded all the same, for what reads it later.
+            const inserted = await tx
+              .insert(podMembers)
+              .values({
+                userId: input.userId,
+                podRole: "member",
+                removedAt: new Date(),
+              })
+              .onConflictDoNothing()
+              .returning({ id: podMembers.id });
+            const stampedNew = inserted.length > 0;
+            await handOverNamedSpaces(tx, { userId: input.userId });
+            // Their last SEAT is gone. A space nobody else owns still names
+            // them (the caller cannot take it): with the removal recorded it
+            // is no access (`readPodUserAccess`), now or at a next sign-in.
+            if (hasActivePodAccess(await readPodUserAccess(input.userId, tx)))
+              return { isOut: false, stampedNew };
+            await revokeAllPersonDevices(tx, {
+              userId: input.userId,
+              reason: "Removed from the pod",
+            });
+            return { isOut: true, stampedNew };
+          });
+          // The pages sent to them by name end with it.
+          await revokePageSharesOf(input.userId, ctx.userId);
           // Nothing else lets them in (a project membership would): their
           // keys and Kratos sessions end too (founder Q-B3). The request-time
           // pod-access floor is the guarantee (`access/pod-access.ts`); this
           // keeps the key list and "signed in on N devices" equal to it. A key
           // acting FOR them (`linked_user_id`) is theirs as much as one they
-          // own.
-          if (!hasActivePodAccess(await readPodUserAccess(input.userId, db))) {
+          // own, and so is a key their agents hold in their own name.
+          if (isOut) {
+            // Before the keys: an app they are signed in to would otherwise
+            // refresh its way to a new one, now or once they are back.
+            await revokePersonAppRefreshTokens(input.userId);
             const revokedKeys = await revokeApiKeys(db, {
               where: and(
                 or(
                   eq(apiKeys.userId, input.userId),
-                  eq(apiKeys.linkedUserId, input.userId)
+                  eq(apiKeys.linkedUserId, input.userId),
+                  keysOfAgentsOf(input.userId)
                 ),
                 eq(apiKeys.isActive, true)
               ),
@@ -1582,7 +1681,11 @@ export const inviteProcedures = {
             }
           }
           identityKeptBy = (await isPodAdmin(ctx.userId))
-            ? await readIdentityKeepers(input.userId, db)
+            ? (await readIdentityKeepers(input.userId, db)).filter(
+                // The row just written records the removal, not how they
+                // joined: it keeps nobody's identity.
+                (keeper) => !(stampedNew && keeper === "pod_member")
+              )
             : ["caller_is_not_a_pod_admin"];
         }
         if (!remainingMembership && identityKeptBy.length === 0) {
@@ -1606,7 +1709,17 @@ export const inviteProcedures = {
               "Failed to delete Kratos identity on pod removal — re-invite may not work"
             );
           }
-          await db.delete(users).where(eq(users.id, input.userId));
+          // Their agents go with them, as when an account is deleted.
+          await db.transaction(async (tx) => {
+            await removeAgentsOfPerson(tx, input.userId, {
+              revokedBy: ctx.userId,
+              reason: "Removed from the pod",
+            });
+            await tx.delete(users).where(eq(users.id, input.userId));
+            await tx
+              .delete(podMembers)
+              .where(eq(podMembers.userId, input.userId));
+          });
           identity = "deleted";
         }
       }
@@ -1637,6 +1750,38 @@ export const inviteProcedures = {
     }),
 
   /**
+   * Whether the invited address has a Synap Cloud account, for the invite
+   * page's "Continue with Synap Cloud" (sign-up for a newcomer, sign-in for a
+   * returning person). Only the token's holder can ask, only for a live
+   * pod/workspace invite (the kinds the Control Plane records); anything else,
+   * and any Control Plane failure, is `{ hasAccount: null }`: no hint, the
+   * person lands on sign-in. The Control Plane answers the calling pod about
+   * its own invite only. Never logged.
+   */
+  inviteAccountStatus: publicProcedure
+    .input(z.object({ token: z.string().min(1).max(512) }))
+    .query(async ({ input }) => {
+      // A small budget per invite, keyed on the token's digest (never the
+      // token); over it the answer is the same as any other: no hint.
+      try {
+        checkHubRateLimit(
+          inviteTokenDigest(input.token),
+          "inviteAccountStatus"
+        );
+      } catch {
+        return { hasAccount: null };
+      }
+      const invite = await findInviteByToken(input.token);
+      const live =
+        invite !== undefined &&
+        (invite.type === "pod" || invite.type === "workspace") &&
+        invite.expiresAt >= new Date();
+      return {
+        hasAccount: live ? await askCpInviteAccountStatus(input.token) : null,
+      };
+    }),
+
+  /**
    * Preview invite details (public — no auth required).
    * Returns type so the landing page can adapt its UI.
    */
@@ -1645,6 +1790,8 @@ export const inviteProcedures = {
     .query(async ({ input }) => {
       const invite = await findInviteByToken(input.token);
       if (!invite) return null;
+      // Never drawn as a pod invite (the last branch below).
+      if (!isKnownInviteType(invite.type)) return null;
       if (invite.expiresAt < new Date()) return { expired: true as const };
       const workspace = invite.workspaceId
         ? await db.query.workspaces.findFirst({
@@ -1657,6 +1804,8 @@ export const inviteProcedures = {
         where: eq(users.id, invite.invitedBy),
         columns: { name: true, email: true },
       });
+      // The one place an address stands in for a name to somebody else: the
+      // person invited must recognise who writes to them.
       const inviterName = inviter?.name ?? inviter?.email ?? "A Synap user";
 
       // The token already grants the holder permission to consume this
@@ -1672,6 +1821,21 @@ export const inviteProcedures = {
           role: invite.role,
           email: invite.email,
           expiresAt: invite.expiresAt,
+        };
+      } else if (invite.type === "page") {
+        // One page shared with this person. A share stopped or past its date
+        // reads as no invite: there is nothing left to accept.
+        const share = await readPageInviteSubject(invite);
+        if (!share) return null;
+        return {
+          expired: false as const,
+          type: "page" as const,
+          inviterName,
+          role: invite.role,
+          email: invite.email,
+          expiresAt: invite.expiresAt,
+          resourceTitle: share.title,
+          shareId: share.shareId,
         };
       } else if (invite.type === "project") {
         // A record shared with this person by email. The token holder may
@@ -1699,6 +1863,11 @@ export const inviteProcedures = {
           role: invite.role,
           email: invite.email,
           expiresAt: invite.expiresAt,
+          // What accepting gives, by name. A change of owner is not a fan-out:
+          // it names none here.
+          spaceNames: isOwnershipInvite(invite)
+            ? null
+            : (await listPodInviteSpaces(db)).map((space) => space.name),
         };
       }
     }),
@@ -1731,8 +1900,9 @@ export const inviteProcedures = {
           message: "Invite is not addressed to current user",
         });
       }
-      await db.delete(invites).where(eq(invites.id, input.id));
-      if (invite.type !== "project") {
+      if (invite.type === "page") await endPageInvite(invite, ctx.userId);
+      else await db.delete(invites).where(eq(invites.id, input.id));
+      if (!isReadOnlyInviteType(invite.type)) {
         void notifyCpInviteLifecycle({
           inviteToken: invite.token,
           event: "rejected",

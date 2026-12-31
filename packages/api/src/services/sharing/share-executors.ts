@@ -1,11 +1,25 @@
 import { TRPCError } from "@trpc/server";
 import { db, eq, getDb, proposals, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
-import { registerProposalExecutor } from "../../routers/proposals/execution-registry.js";
+import {
+  registerProposalExecutor,
+  type ProposalExecutorResult,
+} from "../../routers/proposals/execution-registry.js";
 import { reportApproved } from "../../routers/proposals/executors/shared.js";
-import { applyShare, planShare, SHARE_AUDIENCES } from "./share-service.js";
+import {
+  applyShare,
+  planShare,
+  SHARE_AUDIENCES,
+  type PersonInvite,
+} from "./share-service.js";
 import { SHARE_KINDS } from "./exposure-policy.js";
 import { applyPublish, planPublish } from "./publish-service.js";
+import {
+  applyPageShare,
+  planPageShare,
+  type PagePersonInvite,
+} from "./page-share.js";
+import { applyViewCopy, planViewCopy } from "./view-copy.js";
 import {
   applyConfigureSite,
   applySitePublish,
@@ -13,6 +27,8 @@ import {
   planSitePublish,
   SITE_PUBLISH_MAX_RECORDS,
 } from "./site-service.js";
+import { readHeldRecords } from "./site-records-held.js";
+import { readHeldCharts } from "./site-charts-held.js";
 import {
   applyChartsPublish,
   CHART_MODES,
@@ -41,6 +57,16 @@ import {
  * aggregator can adopt it later with one line and no double registration.
  */
 let registered = false;
+
+/** Whether a NEW invitation's email went, for the approver; else nothing. */
+function invitationOf(
+  on: "page" | "project",
+  person: PagePersonInvite | PersonInvite | undefined
+): Pick<ProposalExecutorResult, "invitation"> {
+  if (person?.status !== "invited") return {};
+  const { emailSent, emailError, emailIssue } = person;
+  return { invitation: { on, emailSent, emailError, emailIssue } };
+}
 
 export function registerShareExecutors(): void {
   if (registered) return;
@@ -124,6 +150,12 @@ export function registerShareExecutors(): void {
         if (!valid) {
           throw refuse("the stored chart publish request is malformed.");
         }
+        const held = readHeldCharts(charts as unknown[]);
+        if (!held) {
+          throw refuse(
+            "it does not say what of each chart was to be published. Reject it and ask to publish them again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose site this is cannot be established."
@@ -139,6 +171,7 @@ export function registerShareExecutors(): void {
           })),
         });
         const applied = await applyChartsPublish(database, plan, {
+          held,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,
@@ -179,6 +212,12 @@ export function registerShareExecutors(): void {
         ) {
           throw refuse("the stored site publish request is malformed.");
         }
+        const held = readHeldRecords(inner.records, entityIds as string[]);
+        if (!held) {
+          throw refuse(
+            "it does not say what of each record was to be published. Reject it and ask to publish them again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose site this is cannot be established."
@@ -190,6 +229,7 @@ export function registerShareExecutors(): void {
           entityIds: entityIds as string[],
         });
         const applied = await applySitePublish(database, plan, {
+          held,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,
@@ -235,6 +275,11 @@ export function registerShareExecutors(): void {
         ) {
           throw refuse("the stored site request is malformed.");
         }
+        if (typeof inner.metadataFingerprint !== "string") {
+          throw refuse(
+            "it does not say what the public would see of the project. Reject it and ask for the site again."
+          );
+        }
         if (!ownerUserId) {
           throw refuse(
             "the proposal records no owner (subject_user_id), so whose site this is cannot be established."
@@ -247,6 +292,7 @@ export function registerShareExecutors(): void {
           config: inner.config,
         });
         const site = await applyConfigureSite(database, plan, {
+          held: inner.metadataFingerprint,
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           sourceProposalId: input.proposalId,
@@ -263,6 +309,124 @@ export function registerShareExecutors(): void {
         };
       }
 
+      // A PAGE FOR ONE PERSON (`page-share.ts`): the same `planPageShare` the
+      // direct door runs, on the proposal's SUBJECT, for the exact version the
+      // reviewer saw. The invite is made and emailed now; its token is never
+      // handed to the approver.
+      if (inner.op === "share_page") {
+        const { resourceId, versionId, inviteEmail, expiresAt, shareId } =
+          inner;
+        const valid =
+          audience === "person" &&
+          resourceType === "document" &&
+          typeof resourceId === "string" &&
+          typeof versionId === "string" &&
+          typeof inviteEmail === "string" &&
+          (shareId === undefined || typeof shareId === "string") &&
+          (expiresAt === undefined ||
+            expiresAt === null ||
+            (typeof expiresAt === "string" &&
+              !Number.isNaN(Date.parse(expiresAt))));
+        if (!valid) throw refuse("the stored page share request is malformed.");
+        const { pageFingerprint } = inner;
+        if (typeof pageFingerprint !== "string") {
+          throw refuse(
+            "it does not say what the page was when it was asked. Reject it and ask to share the page again."
+          );
+        }
+        if (!ownerUserId) {
+          throw refuse(
+            "the proposal records no owner (subject_user_id), so whose page this is cannot be established."
+          );
+        }
+        const database = await getDb();
+        const plan = await planPageShare(database, ownerUserId, {
+          documentId: resourceId,
+          versionId,
+          email: inviteEmail,
+          shareId,
+          expiresAt:
+            typeof expiresAt === "string" ? new Date(expiresAt) : expiresAt,
+        });
+        const shared = await applyPageShare(database, plan, {
+          askedFingerprint: pageFingerprint,
+          userId: ownerUserId,
+          agentUserId: proposal.agentUserId ?? null,
+          agentApiKeyId:
+            (proposal as { apiKeyId?: string | null }).apiKeyId ?? null,
+          sourceProposalId: input.proposalId,
+          mintToken: false,
+        });
+        await markApproved();
+        return {
+          success: true,
+          primaryId: shared.shareId,
+          ...invitationOf("page", shared.person),
+          effect:
+            shared.rowsWritten > 0
+              ? {
+                  applied: "verified" as const,
+                  rows: shared.rowsWritten,
+                  subject: "share",
+                }
+              : {
+                  applied: "none" as const,
+                  reason:
+                    "This version was already shared with this person, so nothing changed.",
+                },
+        };
+      }
+      // A COPY OF A VIEW FOR ONE PERSON (`view-copy.ts`): planned again on the
+      // proposal's SUBJECT and frozen NOW, never with a column the reviewer was
+      // not shown.
+      if (inner.op === "share_view") {
+        const { resourceId, inviteEmail, columns, viewFingerprint } = inner;
+        const valid =
+          audience === "person" &&
+          resourceType === "view" &&
+          typeof resourceId === "string" &&
+          typeof inviteEmail === "string" &&
+          typeof viewFingerprint === "string" &&
+          Array.isArray(columns) &&
+          columns.every((c): c is string => typeof c === "string");
+        if (!valid) throw refuse("the stored view copy request is malformed.");
+        if (!ownerUserId) {
+          throw refuse(
+            "the proposal records no owner (subject_user_id), so whose view this is cannot be established."
+          );
+        }
+        const database = await getDb();
+        const plan = await planViewCopy(database, ownerUserId, {
+          viewId: resourceId,
+          email: inviteEmail,
+          columns,
+        });
+        const asked = { ...plan, fingerprint: viewFingerprint };
+        const shared = await applyViewCopy(database, asked, {
+          userId: ownerUserId,
+          agentUserId: proposal.agentUserId ?? null,
+          agentApiKeyId:
+            (proposal as { apiKeyId?: string | null }).apiKeyId ?? null,
+          sourceProposalId: input.proposalId,
+          mintToken: false,
+        });
+        await markApproved();
+        return {
+          success: true,
+          primaryId: shared.shareId,
+          ...invitationOf("page", shared.person),
+          effect: {
+            applied: "verified" as const,
+            rows: shared.rowsWritten,
+            subject: "share",
+          },
+        };
+      }
+      // Any other `person` payload is not one of the shares below.
+      if (audience === "person") {
+        throw refuse("the stored share request is malformed.");
+      }
+
       // PUBLISH files the same floored door with `audience: "public"`.
       // Replayed through the SAME `planPublish` the direct door runs, on the
       // proposal's SUBJECT, and published WITHOUT a token — the signed-in owner
@@ -273,6 +437,15 @@ export function registerShareExecutors(): void {
           typeof inner.resourceId !== "string"
         ) {
           throw refuse("the stored publish request is malformed.");
+        }
+        const { versionId, publicationFingerprint } = inner;
+        if (
+          typeof publicationFingerprint !== "string" ||
+          (versionId !== null && typeof versionId !== "string")
+        ) {
+          throw refuse(
+            "it does not say what was to be published. Reject it and ask to publish it again."
+          );
         }
         if (!ownerUserId) {
           throw refuse(
@@ -285,6 +458,14 @@ export function registerShareExecutors(): void {
           resourceId: inner.resourceId,
         });
         const published = await applyPublish(database, plan, {
+          held: {
+            versionId,
+            fingerprint: publicationFingerprint,
+            pageFingerprint:
+              typeof inner.pageFingerprint === "string"
+                ? inner.pageFingerprint
+                : null,
+          },
           userId: ownerUserId,
           agentUserId: proposal.agentUserId ?? null,
           // The key the agent filed it with: its grant bounds the page's
@@ -353,6 +534,7 @@ export function registerShareExecutors(): void {
       return {
         success: true,
         primaryId: result.shareId ?? result.resourceId,
+        ...invitationOf("project", result.invite),
         effect:
           result.rowsWritten > 0
             ? {

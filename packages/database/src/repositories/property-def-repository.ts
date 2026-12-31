@@ -4,6 +4,11 @@
  * Handles CRUD operations for property definitions.
  */
 
+import { SYSTEM_CHOICES_GIVEN_KEY } from "../utils/system-def-merge.js";
+import {
+  SYSTEM_STATES_GIVEN_KEY,
+  SYSTEM_STATES_LOGGED_KEY,
+} from "../utils/system-needs.js";
 import { eq, and, isNull, inArray, or } from "drizzle-orm";
 import {
   propertyDefs,
@@ -53,6 +58,11 @@ export interface CreatePropertyDefInput {
    */
   targetProfileId?: string | null;
   /**
+   * A link to SEVERAL kinds: the whole list, first = `targetProfileId`. NULL
+   * (or omitted) = the single `targetProfileId`. Read with `targetsOf`.
+   */
+  targetProfileIds?: string[] | null;
+  /**
    * For `valueType: "entity_id"` defs — the relation_def a value of this
    * property is synced to (`utils/property-relation-sync.ts`). NULL = the
    * property links nothing.
@@ -91,6 +101,7 @@ export class PropertyDefRepository {
         profileId: input.profileId ?? null,
         workspaceId,
         targetProfileId: input.targetProfileId ?? null,
+        targetProfileIds: input.targetProfileIds ?? null,
         relationDefId: input.relationDefId ?? null,
       } as NewPropertyDef)
       .returning();
@@ -255,9 +266,31 @@ export class PropertyDefRepository {
     if (input.valueType !== undefined) updateData.valueType = input.valueType;
     if (input.constraints !== undefined)
       updateData.constraints = input.constraints;
-    if (input.uiHints !== undefined) updateData.uiHints = input.uiHints;
+    if (input.uiHints !== undefined) {
+      // The records a start keeps on a built-in field (what it gave, what it
+      // logged) are the server's: a save that omits them keeps them, or the
+      // next start could no longer tell a person's edit from its own.
+      const [stored] = await this.db
+        .select({ uiHints: propertyDefs.uiHints })
+        .from(propertyDefs)
+        .where(eq(propertyDefs.id, id))
+        .limit(1);
+      let hints = input.uiHints as Record<string, unknown>;
+      for (const key of [
+        SYSTEM_CHOICES_GIVEN_KEY,
+        SYSTEM_STATES_GIVEN_KEY,
+        SYSTEM_STATES_LOGGED_KEY,
+      ]) {
+        const kept = (stored?.uiHints as Record<string, unknown> | null)?.[key];
+        if (kept !== undefined && !(key in hints))
+          hints = { ...hints, [key]: kept };
+      }
+      updateData.uiHints = hints as typeof updateData.uiHints;
+    }
     if (input.targetProfileId !== undefined)
       updateData.targetProfileId = input.targetProfileId;
+    if (input.targetProfileIds !== undefined)
+      updateData.targetProfileIds = input.targetProfileIds;
     if (input.relationDefId !== undefined)
       updateData.relationDefId = input.relationDefId;
 

@@ -484,5 +484,123 @@
  *      also holds an item's fields and the most items a show carries.
  *      (Numbered 58 at first: #2410 took 57 and #2471's launcher reads
  *      took 58 before this landed.)
+ *  60  what a board places draws inside it: the reads `cellInstances.get`
+ *      (`id`: one placed cell on the viewer's floor, `cellInstanceAnswer`)
+ *      and `page.read` (`documentId`, `op`, `params` as JSON: one read of an
+ *      HTML page the frame draws, answered by the frame read door AS that
+ *      page, under the page's own declaration; a page that declares nothing
+ *      reads nothing, and the page's own budget pays). Both are Synap-only
+ *      (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`). `documents.get` hands over a
+ *      whole page (`CELL_FRAME_MAX_BYTES`), and an answer past its cap is
+ *      typed `ANSWER_TOO_LARGE` (`CELL_BRIDGE_ERROR_CODES`). A bundle that reads either needs
+ *      60; an older pod refuses them, so it holds the bundle. (Renumbered
+ *      from 57: 57, 58 and 59 landed first.)
+ *  61  the relation types in a frame: the read `relations.types` (no params:
+ *      `relations.listTypes`' answer), what a board's frame offers when an
+ *      arrow between two records is saved as a relation. A bundle that reads
+ *      it needs 61; a pod on 60 refuses it, so it holds the bundle.
+ *  62  a live source in a frame (`source-reads.ts`): the reads `source.live`
+ *      (`provider`, `kind`, `parentId`, `cursor`: the viewer's own list of a
+ *      service that may only be shown live) and `source.image` (`provider`,
+ *      `kind`, `parentId`, `id`: one listed item's picture, as bytes), both
+ *      answered for a signed-in person only
+ *      (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); and the open target
+ *      `connect-source` (`parseFrameConnectSource`): the host opens its page
+ *      to connect a service and brings the person back. A bundle that reads
+ *      one or asks to connect needs 62; a pod on 61 refuses the reads and
+ *      drops the ask, so it holds the bundle. From 62 the shape also holds
+ *      the person-only reads and that target.
+ *  63  `sessions.openAsks`: a project's (or space's) open questions for the
+ *      viewer, lean rows a list cell draws with `sessions.ask`
+ *      (`session-open-asks.ts`; `limit`: the owed slots of the sessions
+ *      they own that carry an ask, drafts left out, oldest first). Read once
+ *      over a project (`CELL_BRIDGE_PROJECT_MERGED_OPS`), narrowed under a
+ *      project filter, read only by Synap's own cells. A bundle that reads
+ *      it needs 63; a pod on 62 refuses it, so it holds the bundle.
+ *  64  open beside, said both ways: the init context gains `besideKinds`
+ *      (the kinds this host opens beside the page; absent where nothing
+ *      opens beside: no beside panel, or a frame already in it), and an
+ *      open message may carry `placement: "side"` (`parseFrameOpen`), the
+ *      person's own "Open beside". Without it a document or a view opens as
+ *      its page, as before; any other kind opens as it did. A host on 63
+ *      sends no list and drops the placement (a document opens as its
+ *      page), so a bundle works on both and need not require 64.
+ *  65  one number over a kind's records: `entities.aggregate` (`profileSlug`,
+ *      `field`, `fn`, `statuses`, `dateField`, `windowDays`, `trackId`; the
+ *      count door's WHERE, one SQL aggregate of a number field, answered
+ *      `{ value, counted, skipped }`, `EntityAggregateAnswer`), narrowed under
+ *      a project filter and read once over a project
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`). What a goal's check reads to say
+ *      "the paid invoices sum to at least 10 000". A bundle that reads it
+ *      needs 65; a pod on 64 refuses it, so it holds the bundle.
+ *  66  a deck edited by hand: the read `slides.get` (`documentId`: the deck
+ *      and the revision to save against, for who may edit it; Synap-only)
+ *      and the person-gesture write `save_slides` (`documentId`,
+ *      `baseRevision`, `deck`, its own size limit), which the host sends only
+ *      for the document the frame was opened on, answered `{ revision }`, or
+ *      denied with `data.result: "conflict"` when the deck changed since. The
+ *      frame says what the pod does not have yet (`synap:unsaved`,
+ *      `frame-unsaved.ts`), so the host holds a person who leaves. A
+ *      bundle's `defaults.slides` names the cell a deck opens in. A bundle
+ *      that declares `save_slides` needs 66: an older pod refuses the op and
+ *      the default, so it holds the bundle.
+ *  67  the picture of an HTML page: the read `documents.picture`
+ *      (`documentId`, `theme`: the viewer's mode), answered `ready` with the
+ *      picture as a `data:` URL, `pending` while the pod draws it, or `none`
+ *      with why (`page-picture.ts`), on the document's own read floor. A
+ *      bundle that reads it needs 67; a pod on 66 refuses it, so it holds
+ *      the bundle.
+ *  68  `comments.threads`: the comment threads of the document the frame is
+ *      drawn for, lean (`document-threads.ts`; `state`: open or resolved),
+ *      each with its place, author, replies and the question it asks. The
+ *      document is the surface's, never a param: an html page's own id, or
+ *      the document the host draws a cell for (the door's `documentId`,
+ *      stamped by the host as the one whose room it relays). Read only by
+ *      Synap's own cells. A bundle that reads it needs 68; a pod on 67
+ *      refuses it, so it holds the bundle.
+ *  69  the command bar routes and keeps. Where a typed line could be sent: the read `palette.route` (`query`,
+ *      up to `PALETTE_ROUTE_QUERY_MAX_CHARS` characters, a sentence and not
+ *      a search word; `anchorKind` and `anchorId`, what the page shows),
+ *      answered `{ suggestions, truncated? }` (`PaletteRouteAnswer`): at
+ *      most three of the viewer's live work sessions and live goals the line
+ *      fits, each saying what it is (`kind`: `session` with a `sessionId`, or
+ *      `track`, a goal, with a `trackId` and its `projectId`), how it was
+ *      found (`because`: name, page or words) and a reason in plain words;
+ *      at equal evidence a goal comes before the sessions serving it, and a
+ *      goal and a session of it are not both offered for the same evidence
+ *      unless the line names the session; a goal the viewer cannot read or
+ *      that is closed is never named; nothing fits is an empty list. It only
+ *      suggests, it sends nothing. A command bar may stamp it pod-wide
+ *      (`CELL_BRIDGE_POD_LENS_OPS`), a project's page reads it once
+ *      (`CELL_BRIDGE_PROJECT_MERGED_OPS`), and it is refused under a project
+ *      filter.
+ *
+ *      What the command bar keeps: the writes `capture_text` (`text`, up to
+ *      the `text!` limit: the words are saved first as typed, and AI organises
+ *      them for the person's yes) and `keep_link` (`url`, one http(s) link,
+ *      up to the same limit: kept in the Library). Both are governed by the
+ *      view's trust (an untrusted view writes nothing) and are not
+ *      person-gesture ops. `capture_text` answers `approved` with `data`
+ *      `{ result: "structured", sessionId, proposalId, applied }` or
+ *      `{ result: "kept_as_typed", why, sourceDocumentId, sessionId, ai }`
+ *      (kept as typed is a success), or `proposed` when the organised version
+ *      waits; `keep_link` answers `approved` `{ itemId, deduplicated }`. The
+ *      host gives each its own wait (`CELL_BRIDGE_WRITE_WAIT_MS`, the other
+ *      ops keep the usual), and a write whose wait ran out reads
+ *      `CELL_BRIDGE_WRITE_WAIT_OVER`: it is not known whether it was saved.
+ *
+ *      A bundle that reads `palette.route` or declares either write needs 69:
+ *      a pod on 68 refuses the op, so it holds the bundle.
+ *  70  `entities.aggregate` counts: `fn: "count"` (`ENTITY_AGGREGATE_FNS`),
+ *      how many records match its statuses, filters and dates, each once,
+ *      with no `field`. A bundle that asks for a count needs 70; a pod on 69
+ *      refuses the fn, so it holds the bundle. From 70 the shape also holds
+ *      the aggregate's fns.
+ *  71  the ordered members of a record in a frame: the read `relations.members`
+ *      (`id` the record, `limit` up to `RELATIONS_MEMBERS_PAGE_MAX`, `offset`:
+ *      `relations.members`' own answer, a playlist's songs in the order the
+ *      service lists them, one page at a time, any length). Only the members
+ *      the viewer may read are returned and counted. A bundle that reads it
+ *      needs 71; a pod on 70 refuses it, so it holds the bundle.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 59;
+export const CELL_BRIDGE_CONTRACT_VERSION = 71;

@@ -22,8 +22,8 @@
  * proposals router lists rows WHERE status = 'pending' AND agent_user_id IS NOT
  * NULL (see packages/api/src/routers/proposals.ts). We therefore guarantee
  * attribution by writing a PENDING `proposals` row carrying `agentUserId`,
- * exactly like `createPendingProposal` does. The realtime broadcast +
- * emitSideEffects are supplementary nudges, mirrored here for parity.
+ * exactly like `createPendingProposal` does. The realtime broadcast
+ * is a supplementary nudge, mirrored here for parity.
  *
  * Ladder (precedence order, all in `resolveAgentGovernanceDecision` except RBAC):
  *   1. RBAC via verifyPermission (effective user = owning agent's user id) — here
@@ -50,6 +50,7 @@ import {
   proposals,
   entities,
   eq,
+  isNull,
   and,
   inArray,
   drizzleSql,
@@ -59,6 +60,8 @@ import {
   desc,
   or,
   standsDeclinedSql,
+  personOfOwner,
+  type PlaybookRunWorkerSpec,
 } from "@synap/database";
 import { users } from "@synap/database/schema";
 import { resolveAgentGovernanceDecision } from "@synap/database/agent-governance";
@@ -128,7 +131,12 @@ export interface AutomationGovernanceOpts {
    * The write MOVES a lifecycle status (work model W14), classified by the
    * `moveStatus` door — feeds the engine's lifecycle rungs.
    */
-  lifecycleMove?: { intoTerminal: boolean; humanOnly: boolean };
+  lifecycleMove?: {
+    intoTerminal: boolean;
+    humanOnly: boolean;
+    /** It takes a done or lost thing back to an open status (`reopensFinished`). */
+    outOfTerminal?: boolean;
+  };
   /**
    * The automation's owner (`createdBy`), the person it runs for: RBAC and the
    * proposal floor.
@@ -136,7 +144,19 @@ export interface AutomationGovernanceOpts {
   ownerId: string;
   /** The authoring agent (`agent_user_id`): the ladder judges it, else `ownerId`. */
   actorAgentUserId?: string | null;
-  workspaceId: string;
+  /**
+   * The automation is stamped to ask first (`automationAsksFirst`): a person's
+   * own run proposes its writes instead of granting them. Set from the run's
+   * `RunChainContext.asksFirstWrites`, never from a payload.
+   */
+  asksFirstWrites?: boolean;
+  workspaceId: string | null;
+  /**
+   * The write changes the owner's record that is in no space. `workspaceId`
+   * still judges it; a request and its receipt are filed in no space, for the
+   * owner, so the space's members never read the record's new values.
+   */
+  privateRecord?: boolean;
   subjectType: string;
   /** "create" | "update" — the write action being governed. */
   action: string;
@@ -189,6 +209,12 @@ export interface AutomationGovernanceOpts {
   producerAgentUserId?: string | null;
 }
 
+export const AUTOMATION_WRITE_NEEDS_SPACE =
+  "This run is in no space, and saving or changing a record needs one. Choose the space it saves to in the automation, or start it on something that belongs to a space.";
+
+const PRIVATE_REQUEST_NOT_POSSIBLE =
+  "This change to your record that is in no space needs approval, and the request would be shown to another person, so nothing was filed or changed.";
+
 /**
  * The VERDICT half of {@link checkAutomationWriteOrPropose}: RBAC, the agent
  * ladder and the confused-deputy guard, read-only. It files nothing: the
@@ -216,17 +242,63 @@ export type AutomationWriteDecision =
     }
   | { verdict: "granted"; receiptAgentUserId?: string };
 
+type AutomationWriteDecisionOpts = Omit<
+  AutomationGovernanceOpts,
+  | "reasoning"
+  | "automationRunId"
+  | "correlationId"
+  | "sessionId"
+  | "openSession"
+  | "stepRunId"
+  | "nodeId"
+>;
+
 export async function decideAutomationWrite(
-  opts: Omit<
-    AutomationGovernanceOpts,
-    | "reasoning"
-    | "automationRunId"
-    | "correlationId"
-    | "sessionId"
-    | "openSession"
-    | "stepRunId"
-    | "nodeId"
-  >
+  opts: AutomationWriteDecisionOpts
+): Promise<AutomationWriteDecision> {
+  const decision = await judgeAutomationWrite(opts);
+  if (decision.verdict !== "propose" || !opts.privateRecord) return decision;
+  // A request in no space is also read, and decided, by the person behind the
+  // AI that files it (`unplacedRequestVisibleWhere`): only the owner's own.
+  const by = decision.propose.agentUserId;
+  if (by === opts.ownerId || (await personOfOwner(db, by)) === opts.ownerId) {
+    return decision;
+  }
+  return { verdict: "denied", reason: PRIVATE_REQUEST_NOT_POSSIBLE };
+}
+
+async function judgeAutomationWrite(
+  opts: AutomationWriteDecisionOpts
+): Promise<AutomationWriteDecision> {
+  const decision = await decideAutomationWriteByLadder(opts);
+  // ── ASKS FIRST (founder, 27 Dec 2026, session dacc0961): an automation
+  // stamped `metadata.governance.forceProposeWrites` proposes its writes even
+  // for its owner. Applied to EVERY grant the ladder gives, whichever branch
+  // gave it: a person's own run, an agent's run its ladder auto-executes, a
+  // run an agent produced whose ladder lifted the force. A denial and a
+  // proposal stand as they are (RBAC and every floor ran first, never
+  // skipped). Filed for the agent whose ladder granted it, else the owner.
+  // Absent stamp: the ladder's verdict, unchanged.
+  if (opts.asksFirstWrites === true && decision.verdict === "granted") {
+    // The subject is the automation's owner, exactly as the ladder's own two
+    // proposal branches stamp it (the column contract in schema/proposals.ts).
+    const { ownerId } = opts;
+    return {
+      verdict: "propose",
+      propose: {
+        agentUserId: decision.receiptAgentUserId ?? ownerId,
+        subjectUserId: ownerId,
+        policyReason:
+          opts.policyReason ?? "This automation asks you before it writes.",
+      },
+    };
+  }
+  return decision;
+}
+
+/** RBAC, the agent ladder and the confused-deputy guard: the verdict before ASKS FIRST. */
+async function decideAutomationWriteByLadder(
+  opts: AutomationWriteDecisionOpts
 ): Promise<AutomationWriteDecision> {
   const {
     ownerId,
@@ -246,7 +318,7 @@ export async function decideAutomationWrite(
   const rbac = await verifyPermission({
     db,
     userId: ownerId,
-    workspace: { id: workspaceId },
+    workspace: workspaceId ? { id: workspaceId } : undefined,
     requiredPermission,
   });
 
@@ -257,7 +329,10 @@ export async function decideAutomationWrite(
     );
     return {
       verdict: "denied",
-      reason: rbac.reason || "Permission denied",
+      // No space to judge in: say what the person can act on.
+      reason: workspaceId
+        ? rbac.reason || "Permission denied"
+        : AUTOMATION_WRITE_NEEDS_SPACE,
     };
   }
 
@@ -374,6 +449,8 @@ export async function decideAutomationWrite(
       // `"not-agent"` means the producer is not an agent → fall through to grant.
     }
 
+    // (ASKS FIRST is applied by `decideAutomationWrite` to this grant and
+    // to every other one below.)
     return { verdict: "granted" };
   }
 
@@ -447,10 +524,18 @@ export async function checkAutomationWriteOrPropose(
     return { denied: true, reason: decision.reason };
   }
 
+  const { ownerId } = opts;
+  // Where the request and receipt are filed: see `privateRecord`.
+  const filedIn = opts.privateRecord ? null : workspaceId;
+
   if (decision.verdict === "propose") {
     return proposeAutomationWrite({
       ...decision.propose,
-      workspaceId,
+      // `sourceId` is the person it is for: the review ladder's owner rung.
+      ...(opts.privateRecord
+        ? { subjectUserId: ownerId, sourceId: ownerId }
+        : {}),
+      workspaceId: filedIn,
       subjectType,
       action,
       data,
@@ -470,7 +555,8 @@ export async function checkAutomationWriteOrPropose(
   if (decision.receiptAgentUserId) {
     await recordAutomationAutoApproveReceipt({
       agentUserId: decision.receiptAgentUserId,
-      workspaceId,
+      ownerId: opts.ownerId,
+      workspaceId: filedIn,
       subjectType,
       action,
       automationRunId,
@@ -540,7 +626,9 @@ export function __resetAutomationAutoApproveReceipts(): void {
 
 async function recordAutomationAutoApproveReceipt(opts: {
   agentUserId: string;
-  workspaceId: string;
+  /** Whose automation ran: they find the receipt, whichever AI set it off. */
+  ownerId: string;
+  workspaceId: string | null;
   subjectType: string;
   action: string;
   automationRunId?: string;
@@ -549,7 +637,7 @@ async function recordAutomationAutoApproveReceipt(opts: {
   stepRunId?: string;
   nodeId?: string;
 }): Promise<void> {
-  const { automationRunId } = opts;
+  const { automationRunId, ownerId } = opts;
   // No run id → no stable per-run identity to dedup on. Filing an undedupable
   // row per write is the exact volume failure this shape exists to avoid, so
   // skip rather than guess. (Every real automation write carries one.)
@@ -609,6 +697,7 @@ async function recordAutomationAutoApproveReceipt(opts: {
       status: ProposalStatus.AUTO_APPROVED,
       createdBy: opts.agentUserId,
       agentUserId: opts.agentUserId,
+      subjectUserId: ownerId,
       correlationId: opts.correlationId ?? randomUUID(),
       sessionId: opts.sessionId ?? undefined,
       projectId: projectId ?? undefined,
@@ -690,7 +779,7 @@ export async function guardProducerEffect(opts: {
    * `actingUserId` for the facet/relation output verbs.
    */
   principalUserId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   subjectType: string;
   action: string;
   subjectProfileSlug?: string | null;
@@ -776,12 +865,15 @@ export async function guardProducerEffect(opts: {
  * have no interactive review surface).
  *
  * `governedAgentUserId` null (a person's own automation, or an agent's one the
- * owner approved in this exact definition) → `{ proceed }`, unchanged.
+ * owner approved in this exact definition) → `{ proceed }`, unchanged. (Writes
+ * are another matter: an automation stamped `forceProposeWrites` asks first even
+ * for its owner, `decideAutomationWrite`; founder, 27 Dec 2026, session dacc0961.
+ * This outward guard is not widened by it.)
  */
 export async function guardAgentOutwardEffect(opts: {
   /** The run's governed agent: `RunChainContext.actorAgentUserId`. */
   governedAgentUserId?: string | null;
-  workspaceId: string;
+  workspaceId: string | null;
   /** An outward key only: each is on the engine's outward floor. */
   subjectType: "webhook" | "channel_message";
   action: "send";
@@ -807,6 +899,34 @@ export async function guardAgentOutwardEffect(opts: {
     block: true,
     kind: "review",
     reason: gov.decision === "propose" ? gov.reason : undefined,
+  };
+}
+
+/**
+ * ASKS FIRST, for the sends an automation makes outside the governed write
+ * doors: a `webhook`, a `fetch` that writes, a `channel_message` (founder,
+ * 27 Dec 2026, session dacc0961: an automation stamped `forceProposeWrites`
+ * makes no write without its owner's yes). None has a proposal to file: the
+ * outward guard above blocks and files nothing, and no approval replays a
+ * send. So under the stamp the step is BLOCKED (never sent), and says why.
+ * Read by the live steps (`steps/output.ts`, `steps/fetch.ts`) and the dry
+ * run, so all say the same.
+ * Unstamped: `{ proceed }`.
+ */
+export function guardAsksFirstOutboundSend(opts: {
+  /** `RunChainContext.asksFirstWrites`. */
+  asksFirstWrites?: boolean;
+  /** `webhook` also stands for a `fetch` that writes (not GET or HEAD). */
+  subjectType: "webhook" | "channel_message";
+}): ProducerEffectGuardResult {
+  if (opts.asksFirstWrites !== true) return { proceed: true };
+  return {
+    block: true,
+    kind: "review",
+    reason:
+      opts.subjectType === "webhook"
+        ? "this automation asks you before it writes, and a request sent outside the pod cannot be proposed for your yes yet. Nothing was sent."
+        : "this automation asks you before it writes, and a channel post cannot be proposed for your yes yet. Nothing was posted.",
   };
 }
 
@@ -858,7 +978,7 @@ async function announceProposal(p: {
  */
 async function proposeAutomationWrite(opts: {
   agentUserId: string;
-  workspaceId: string;
+  workspaceId: string | null;
   subjectType: string;
   action: string;
   data: Record<string, unknown>;
@@ -888,6 +1008,8 @@ async function proposeAutomationWrite(opts: {
    * column contract in `schema/proposals.ts`.
    */
   subjectUserId?: string | null;
+  /** The person a request about their private record is for. */
+  sourceId?: string;
 }): Promise<{ proposed: true; proposalId: string; deduped?: boolean }> {
   const {
     agentUserId,
@@ -964,6 +1086,7 @@ async function proposeAutomationWrite(opts: {
     ...(policyReason ? { policyReason } : {}),
     correlationId: resolvedCorrelationId,
     ...(automationRunId ? { automationRunId } : {}),
+    ...(opts.sourceId ? { sourceId: opts.sourceId } : {}),
   };
 
   // Only a NEW pending proposal opens the run's session (decision d475fb8c
@@ -1104,14 +1227,14 @@ async function proposeAutomationWrite(opts: {
  *   - the payload: the gate's request-shaped envelope (`data.data` carries
  *     `playbookId`/`params`/`subjectId`) — the executor reads exactly that.
  *
- * DEDUP — ONE pending proposal per (rule, subject). A rule that fires again on
- * the same subject while its proposal still waits returns the pending one with
- * `deduped: true` (the step records `skipped / already_proposed`). Subjectless
- * rules (a schedule) dedupe on the rule alone: one waiting proposal at a time.
- * Read-then-insert: two concurrent fires can still both insert — the event
- * claim already serialises one event per rule, so this only races across two
- * DIFFERENT events about one subject inside the same instant (accepted; a
- * second card is visible and rejectable, never a silent double run).
+ * DEDUP — ONE pending proposal per (playbook, subject), whichever rule files
+ * it. A rule that fires again on the same subject while its proposal still
+ * waits returns the pending one with `deduped: true` (the step records
+ * `skipped / already_proposed`); so does ANOTHER rule that would start the
+ * same thing ({@link joinSameStart} says what "the same" is), and the pending
+ * one keeps that this rule asked too. Fires about one subject take a lock, so
+ * two rules one event fires at once cannot both file. Subjectless rules (a
+ * schedule) dedupe on the rule alone: one waiting proposal at a time.
  *
  * A NO HOLDS UNTIL THE THING CHANGES. A rule on a clock that picked the subject
  * itself (`pickedByRule`) offers whatever it finds each time, so a declined
@@ -1125,7 +1248,7 @@ async function proposeAutomationWrite(opts: {
 export async function proposeRulePlaybookRun(opts: {
   ownerId: string;
   actorAgentUserId?: string | null;
-  workspaceId: string;
+  workspaceId: string | null;
   automationId: string;
   automationRunId?: string;
   playbookId?: string;
@@ -1157,6 +1280,12 @@ export async function proposeRulePlaybookRun(opts: {
   pickedByRule?: boolean;
   /** The agent that asked for this run, when one did. */
   requestedByAgentUserId?: string | null;
+  /**
+   * The playbook's start that fired, kept on the request: the approval reads
+   * it to tell whether the record moved on since (`@synap/api`
+   * `start-moved-on.ts`).
+   */
+  worker?: PlaybookRunWorkerSpec;
 }): Promise<{
   proposalId: string;
   deduped: boolean;
@@ -1187,69 +1316,187 @@ export async function proposeRulePlaybookRun(opts: {
     SELECT 1 FROM ${automationRuns} r JOIN ${automations} a ON a.id = r.automation_id
      WHERE r.id = ${opts.automationRunId ?? null} AND a.trigger_type = 'cron'
        AND (COALESCE(r.triggered_by, 'system') IN ('system', 'automation') OR ${opts.requestedByAgentUserId ?? null}::text IS NOT NULL))`;
-  const [last] = await db
-    .select({
-      id: proposals.id,
-      status: proposals.status,
-      declined: mindsDeclines
-        ? drizzleSql<boolean>`(${standsDeclinedSql()} AND ${notByHand})`
-        : drizzleSql<boolean>`false`,
-    })
-    .from(proposals)
-    .where(
-      and(
-        eq(proposals.workspaceId, workspaceId),
-        eq(proposals.targetType, "playbook"),
-        eq(proposals.proposalType, "run"),
-        mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
-        drizzleSql`${proposals.data}->>'automationId' = ${automationId}`,
-        // A subject already pending alone, or already inside a batch proposal.
-        drizzleSql`(coalesce(${proposals.data}->'data'->>'subjectId', '') = ${subjectId ?? ""}
+  // The rule that filed it, or one that asked for the same start since.
+  const askedByRule = drizzleSql`(${proposals.data}->>'automationId' = ${automationId}
+    OR coalesce(${proposals.data}->'alsoAskedBy', '[]'::jsonb) @> ${JSON.stringify([{ automationId, subjectId }])}::jsonb)`;
+  const file = async (
+    executor: typeof db | BatchTx
+  ): Promise<{
+    proposalId: string;
+    deduped: boolean;
+    coalesced?: boolean;
+    declined?: boolean;
+    announce?: () => Promise<void>;
+  }> => {
+    const [last] = await executor
+      .select({
+        id: proposals.id,
+        status: proposals.status,
+        declined: mindsDeclines
+          ? drizzleSql<boolean>`(${standsDeclinedSql()} AND ${notByHand})`
+          : drizzleSql<boolean>`false`,
+      })
+      .from(proposals)
+      .where(
+        and(
+          workspaceId
+            ? eq(proposals.workspaceId, workspaceId)
+            : isNull(proposals.workspaceId),
+          eq(proposals.targetType, "playbook"),
+          eq(proposals.proposalType, "run"),
+          mindsDeclines ? or(pendingWhere, sameAct) : pendingWhere,
+          askedByRule,
+          // A subject already pending alone, or already inside a batch proposal.
+          drizzleSql`(coalesce(${proposals.data}->'data'->>'subjectId', '') = ${subjectId ?? ""}
           OR coalesce(${proposals.data}->'data'->'subjectIds', '[]'::jsonb) @> jsonb_build_array(${subjectId ?? ""}::text))`
+        )
       )
-    )
-    // A waiting card answers first, else the last one filed.
-    .orderBy(
-      desc(drizzleSql`(${proposals.status} = ${ProposalStatus.PENDING})`),
-      desc(proposals.createdAt)
-    )
-    .limit(1);
-  if (last?.status === ProposalStatus.PENDING) {
-    return { proposalId: last.id, deduped: true };
-  }
-  if (last?.declined) {
-    return { proposalId: last.id, deduped: true, declined: true };
-  }
+      // A waiting card answers first, else the last one filed.
+      .orderBy(
+        desc(drizzleSql`(${proposals.status} = ${ProposalStatus.PENDING})`),
+        desc(proposals.createdAt)
+      )
+      .limit(1);
+    if (last?.status === ProposalStatus.PENDING) {
+      return { proposalId: last.id, deduped: true };
+    }
+    if (last?.declined) {
+      return { proposalId: last.id, deduped: true, declined: true };
+    }
 
-  // ONE batch, ONE proposal: under a lock on (rule, batch), join the batch's
-  // pending proposal if one exists — else file it below, still under the lock,
-  // so two records of one import racing here cannot both file.
-  if (opts.batchId && subjectId) {
-    const out = await db.transaction(async (tx) => {
-      await tx.execute(
+    const same = subjectId
+      ? await joinSameStart(executor as BatchTx, { ...opts, subjectId })
+      : null;
+    if (same) return { proposalId: same, deduped: true };
+
+    // ONE batch, ONE proposal: under a lock on (rule, batch), join the batch's
+    // pending proposal if one exists — else file it below, still under the lock,
+    // so two records of one import racing here cannot both file.
+    if (opts.batchId && subjectId) {
+      await executor.execute(
         drizzleSql`select pg_advisory_xact_lock(hashtext(${`playbook-run-batch:${automationId}:${opts.batchId}`}))`
       );
-      const joined = await coalesceIntoBatchProposal(tx, {
+      const joined = await coalesceIntoBatchProposal(executor as BatchTx, {
         workspaceId,
         automationId,
-        batchId: opts.batchId!,
+        batchId: opts.batchId,
         subjectId,
         playbookName,
         batchSubjectKind: opts.batchSubjectKind,
       });
-      if (joined) return { ...joined, announce: async () => {} };
-      return fileRulePlaybookRunProposal(opts, tx);
-    });
-    await out.announce();
-    return {
-      proposalId: out.proposalId,
-      deduped: out.deduped,
-      ...("coalesced" in out ? { coalesced: true } : {}),
-    };
-  }
-  const filed = await fileRulePlaybookRunProposal(opts, db);
-  await filed.announce();
-  return { proposalId: filed.proposalId, deduped: filed.deduped };
+      if (joined) return joined;
+    }
+    return fileRulePlaybookRunProposal(opts, executor);
+  };
+
+  // Always the subject's lock before the batch's, so two fires cannot deadlock.
+  const { announce, ...filed } = subjectId
+    ? await db.transaction(async (tx) => {
+        await tx.execute(
+          drizzleSql`select pg_advisory_xact_lock(hashtext(${`playbook-run-subject:${subjectId}`}))`
+        );
+        return file(tx);
+      })
+    : await file(db);
+  await announce?.();
+  return filed;
+}
+
+/**
+ * Another rule's PENDING proposal that would start the SAME thing on this
+ * subject, if there is one: this rule is added to it, and its id returned.
+ *
+ * THE SAME START: same owner and space, same playbook, this subject, the same
+ * params (what `workerActivatorKey` tells two starts apart by; the ids that
+ * only name the subject aside), the same instruction, agent and parent session.
+ * WHEN each rule fires is not part of it. Where the run is filed (project,
+ * goal) is not either, unless both name a different one: the waiting proposal
+ * takes what it lacks, except a batch, whose other records it is not about.
+ *
+ * `alsoAskedBy` keeps each rule's own start: the proposal stands until EVERY
+ * rule that asked has had its record move on (`@synap/api`
+ * `start-moved-on.ts`), so joining never loses a start. The row is locked, and
+ * a proposal that ended meanwhile no longer matches: the caller files.
+ */
+async function joinSameStart(
+  tx: BatchTx,
+  opts: Parameters<typeof proposeRulePlaybookRun>[0] & { subjectId: string }
+): Promise<string | null> {
+  const { workspaceId, automationId, playbookId, subjectId } = opts;
+  const inner = drizzleSql`${proposals.data}->'data'`;
+  const { subjectId: _s, entityId: _e, ...params } = opts.params;
+  const isSame = (key: string, value: string | undefined) =>
+    drizzleSql`coalesce(${inner}->>${key}::text, '') = ${value || ""}`;
+  const mayFile = (key: string, value: string | undefined) =>
+    value
+      ? drizzleSql`(${inner}->>${key}::text = ${value}
+          OR (${inner}->>${key}::text IS NULL AND ${inner}->'subjectIds' IS NULL))`
+      : undefined;
+  const byName = drizzleSql`${inner}->>'playbookName' = ${opts.playbookName ?? null}`;
+  const [same] = await tx
+    .select({ id: proposals.id, data: proposals.data })
+    .from(proposals)
+    .where(
+      and(
+        workspaceId
+          ? eq(proposals.workspaceId, workspaceId)
+          : isNull(proposals.workspaceId),
+        eq(proposals.targetType, "playbook"),
+        eq(proposals.proposalType, "run"),
+        eq(proposals.status, ProposalStatus.PENDING),
+        eq(proposals.createdBy, opts.ownerId),
+        drizzleSql`${proposals.data}->>'source' = 'automation'`,
+        // By id; by name only where one of the two names no id.
+        playbookId
+          ? drizzleSql`(${inner}->>'playbookId' = ${playbookId}
+              OR (${inner}->>'playbookId' IS NULL AND ${byName}))`
+          : byName,
+        drizzleSql`(${inner}->>'subjectId' = ${subjectId}
+          OR coalesce(${inner}->'subjectIds', '[]'::jsonb) @> jsonb_build_array(${subjectId}::text))`,
+        drizzleSql`coalesce(${inner}->'params', '{}'::jsonb) - 'subjectId' - 'entityId' = ${JSON.stringify(params)}::jsonb`,
+        isSame("goalOverride", opts.goalOverride),
+        isSame("agentType", opts.agentType),
+        isSame("parentSessionId", opts.parentSessionId),
+        mayFile("projectId", opts.projectId),
+        mayFile("trackId", opts.trackId)
+      )
+    )
+    .orderBy(proposals.createdAt)
+    .limit(1)
+    .for("update");
+  if (!same) return null;
+  const outer = (same.data ?? {}) as Record<string, unknown>;
+  const also = Array.isArray(outer.alsoAskedBy) ? outer.alsoAskedBy : [];
+  await tx
+    .update(proposals)
+    .set({
+      data: {
+        ...outer,
+        data: {
+          ...(outer.data as Record<string, unknown>),
+          ...(opts.projectId ? { projectId: opts.projectId } : {}),
+          ...(opts.trackId ? { trackId: opts.trackId } : {}),
+        },
+        alsoAskedBy: [
+          ...also,
+          {
+            automationId,
+            subjectId,
+            ...(opts.automationRunId
+              ? { automationRunId: opts.automationRunId }
+              : {}),
+            ...(opts.worker ? { worker: opts.worker } : {}),
+          },
+        ],
+      },
+      updatedAt: new Date(),
+    })
+    .where(eq(proposals.id, same.id));
+  logger.info(
+    { proposalId: same.id, automationId, subjectId },
+    "Propose-mode rule: another rule already asked for this start"
+  );
+  return same.id;
 }
 
 /**
@@ -1318,7 +1565,7 @@ type BatchTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 async function coalesceIntoBatchProposal(
   tx: BatchTx,
   input: {
-    workspaceId: string;
+    workspaceId: string | null;
     automationId: string;
     batchId: string;
     subjectId: string;
@@ -1331,7 +1578,9 @@ async function coalesceIntoBatchProposal(
     .from(proposals)
     .where(
       and(
-        eq(proposals.workspaceId, input.workspaceId),
+        input.workspaceId
+          ? eq(proposals.workspaceId, input.workspaceId)
+          : isNull(proposals.workspaceId),
         eq(proposals.targetType, "playbook"),
         eq(proposals.proposalType, "run"),
         eq(proposals.status, ProposalStatus.PENDING),
@@ -1437,6 +1686,7 @@ async function fileRulePlaybookRunProposal(
         // "proposals waiting" read.
         automationId,
         ...(automationRunId ? { automationRunId } : {}),
+        ...(opts.worker ? { worker: opts.worker } : {}),
         ...(agentUserId ? { agentUserId, authorshipMode: "autonomous" } : {}),
         ...(opts.batchId ? { batchId: opts.batchId } : {}),
         ...(opts.batchId && subjectId

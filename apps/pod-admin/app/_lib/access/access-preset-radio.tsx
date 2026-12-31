@@ -3,8 +3,9 @@
 /**
  * The ONE preset row (founder, 19 Dec 2026: "one way for all agents, base
  * defaults, override by exception"), as the two shapes a screen draws it:
- *  - `PresetRadio`: "How much" as a radio, each choice with its line (the
- *    access chooser, an app's consent, an access request's "Allow less");
+ *  - `PresetRadio`: one choice as a radio, each with its line (the access
+ *    chooser's role list, an app's consent, an access request's "Allow
+ *    less");
  *  - `PresetChip`: one chip per row, its choices in a menu (each agent row
  *    of a device approval).
  * The screen passes only the presets it can store (`agent-access-model`);
@@ -75,7 +76,12 @@ export function PresetRadio({
       data-testid={testId}
     >
       {options.map((o) => (
-        <Radio key={o.id} value={o.id} description={o.line}>
+        <Radio
+          key={o.id}
+          value={o.id}
+          description={o.line}
+          classNames={{ base: "min-h-11" }}
+        >
           {o.name}
           {o.recommended ? (
             <span className="ml-1.5 text-tiny text-foreground/65">
@@ -160,7 +166,7 @@ export function AgentPresetsLine() {
   ).map((p) => name(p.id));
   return (
     <span
-      className="text-[11.5px] text-foreground/65"
+      className="type-meta text-foreground/65"
       data-testid="agent-presets-line"
     >
       {t("keyCard.presets", {

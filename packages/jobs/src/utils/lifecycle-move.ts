@@ -20,7 +20,6 @@ import {
   and,
   eq,
   isNull,
-  or,
   entities,
   entityFacets,
   profiles,
@@ -28,6 +27,8 @@ import {
   applyStatusMove,
   canonicalLifecycleOptionKey,
   classifyStatusMove,
+  reopensFinished,
+  reopensSentence,
   resolveStatusMoveTarget,
   type ApplyStatusMoveResult,
   type ResolveTargetResult,
@@ -38,6 +39,7 @@ import {
 } from "@synap/events";
 import { causeOfAutomationChain } from "@synap-core/types/lifecycle";
 import { checkAutomationWriteOrPropose } from "./automation-governance.js";
+import { inRunSpace, noSpaceRecordReach, runWriteSpace } from "./run-space.js";
 import { writeKeepingDeclines } from "./own-write-on-declined.js";
 import { automationMovesSentence } from "@synap-core/types/proposals";
 
@@ -68,7 +70,8 @@ export async function resolveAutomationRoleTarget(input: {
   entityId?: string;
   role?: string;
   viaRelation?: string;
-  workspaceId: string;
+  /** The run's space: a read scope, so null reads no space's links. */
+  workspaceId: string | null;
 }): Promise<ResolveTargetResult> {
   if (input.facetId) {
     const [facet] = await db
@@ -122,10 +125,7 @@ export async function resolveAutomationRoleTarget(input: {
           and(
             eq(relations.sourceEntityId, input.entityId),
             eq(relations.type, input.viaRelation),
-            or(
-              isNull(relations.workspaceId),
-              eq(relations.workspaceId, input.workspaceId)
-            ),
+            inRunSpace(relations.workspaceId, input.workspaceId),
             isNull(entities.deletedAt),
             eq(profiles.slug, input.role),
             isNull(entityFacets.deletedAt)
@@ -169,11 +169,13 @@ export type PlannedAutomationStatusMove =
       status: "move";
       target: Extract<ResolveTargetResult, { ok: true }>["target"];
       to: string;
-      lifecycleMove: NonNullable<ReturnType<typeof classifyStatusMove>>;
+      lifecycleMove: NonNullable<ReturnType<typeof classifyStatusMove>> & {
+        outOfTerminal?: boolean;
+      };
     };
 
 export async function planStatusMoveFromAutomation(input: {
-  workspaceId: string;
+  workspaceId: string | null;
   entityId: string;
   facetId?: string | null;
   to: string;
@@ -217,12 +219,23 @@ export async function planStatusMoveFromAutomation(input: {
   if (target.current === to) {
     return { status: "unchanged", current: to };
   }
-  return { status: "move", target, to, lifecycleMove };
+  return {
+    status: "move",
+    target,
+    to,
+    lifecycleMove: {
+      ...lifecycleMove,
+      ...(reopensFinished(target.lifecycle, target.current, to)
+        ? { outOfTerminal: true }
+        : {}),
+    },
+  };
 }
 
 export async function moveStatusFromAutomation(input: {
   ownerId: string;
-  workspaceId: string;
+  /** The run's space; null: judged in the one its automation saves to. */
+  workspaceId: string | null;
   entityId: string;
   /** A ROLE's status: the facet it names (absent = the kind's status). */
   facetId?: string | null;
@@ -238,6 +251,10 @@ export async function moveStatusFromAutomation(input: {
     focusSessionId?: string | null;
     /** The authoring agent: the ladder judges it. */
     actorAgentUserId?: string | null;
+    /** The automation asks first (`automationAsksFirst`): its writes propose even for its owner. */
+    asksFirstWrites?: boolean;
+    /** Where a run in no space saves (`runWriteSpace`). */
+    saveWorkspaceId?: string | null;
   };
   stepRunId?: string;
   nodeId?: string;
@@ -245,14 +262,34 @@ export async function moveStatusFromAutomation(input: {
   /** Opens the run's session when the move is PROPOSED (decision d475fb8c R9). */
   openSession?: () => Promise<string | undefined>;
 }): Promise<AutomationStatusMoveResult> {
-  const planned = await planStatusMoveFromAutomation(input);
+  const ctx = input.automationContext;
+  const writeSpace = runWriteSpace(input.workspaceId, ctx);
+  // The record's own space: what the moved row and its fact keep.
+  let recordSpace = input.workspaceId;
+  let privateRecord = false;
+  if (input.workspaceId === null && writeSpace) {
+    const reach = await noSpaceRecordReach({
+      entityId: input.entityId,
+      facetId: input.facetId,
+      saveWorkspaceId: writeSpace,
+      ownerId: input.ownerId,
+    });
+    if (!reach.ok) return { status: "denied", reason: reach.reason };
+    recordSpace = reach.workspaceId;
+    privateRecord = reach.privateRecord;
+  }
+  const planned = await planStatusMoveFromAutomation({
+    ...input,
+    workspaceId: writeSpace,
+  });
   if (planned.status !== "move") return planned;
   const { target, to, lifecycleMove } = planned;
-  const ctx = input.automationContext;
   const gate = await checkAutomationWriteOrPropose({
     ownerId: input.ownerId,
     actorAgentUserId: input.automationContext?.actorAgentUserId,
-    workspaceId: input.workspaceId,
+    asksFirstWrites: input.automationContext?.asksFirstWrites,
+    workspaceId: writeSpace,
+    privateRecord,
     subjectType: "entity",
     action: "transition",
     lifecycleMove,
@@ -271,10 +308,9 @@ export async function moveStatusFromAutomation(input: {
     ...(input.reason
       ? { reasoning: input.reason }
       : {
-          policyReason: automationMovesSentence(
-            target.lifecycle.propertySlug,
-            to
-          ),
+          policyReason: lifecycleMove.outOfTerminal
+            ? reopensSentence(target.lifecycle, target.current, to)
+            : automationMovesSentence(target.lifecycle.propertySlug, to),
         }),
     subjectProfileSlug: target.entityType ?? undefined,
     automationRunId: ctx?.automationRunId,
@@ -302,7 +338,7 @@ export async function moveStatusFromAutomation(input: {
       actor: { kind: "system", userId: input.ownerId },
       sessionId: ctx?.focusSessionId ?? null,
       reason: input.reason ?? null,
-      lensWorkspaceId: input.workspaceId,
+      lensWorkspaceId: recordSpace,
       // ONE CHAIN (reactions plan R2): the move carries the run's own link as
       // THE cause record (`by: "automation"`), stored on the transition. The
       // reactions engine continues the chain from it, and the dispatcher hands

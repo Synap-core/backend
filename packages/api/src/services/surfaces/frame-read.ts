@@ -155,6 +155,37 @@
  *      or with no lens (403 `FRAME_SPACE_FORBIDDEN`). Its declared reads,
  *      the budget, the log and every op's own floor are as for any frame.
  *
+ *  17. A PAGE ON A BOARD (`page.read`, frame contract 60): a Synap frame asks
+ *      one read AS an html page it draws. The outer call is judged as any
+ *      frame's (Synap-only, declared) and hands over to {@link readAsPage}:
+ *      the page's own floor, declaration, space and log. Two rules of its
+ *      own. THE PAGE PAYS: the read is counted against that page on that
+ *      frame, never the frame's own budget (a looping page would leave the
+ *      board none), and every page of one frame shares a ceiling
+ *      ({@link FRAME_PAGES_READ_LIMIT}), so naming many pages is no way
+ *      around it. And a page that declares NOTHING reads nothing here (403
+ *      `FRAME_READ_UNDECLARED`): it runs without anyone opening it, unlike on
+ *      its own page (3).
+ *
+ *  18. A LIVE SOURCE (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`: `source.live`,
+ *      `source.image`, frame contract 62): what a service lets the pod show
+ *      and forbids it to keep or give to an AI. Answered for a signed-in
+ *      PERSON's own session only: an agent, any key and every caller of the
+ *      Hub REST door are refused (403 `FRAME_READ_PERSON_ONLY`, logged
+ *      refused, nothing read). And only for a surface that DECLARES it: a
+ *      page or a draft that declares nothing, answered for other reads, is
+ *      refused here (403 `FRAME_READ_UNDECLARED`). The log keeps the params'
+ *      hash, never an answer.
+ *
+ *  19. THE SURFACE'S DOCUMENT (`comments.threads`, frame contract 68): a read
+ *      about the document a frame is drawn for takes that document from the
+ *      SURFACE, never from the frame's params
+ *      (`frameSurfaceDocumentId`): an html page is its own id; a cell or a
+ *      draft takes the host's `documentId` (pod admin's document page: its
+ *      route's document, the one whose room it relays to the frame), as the
+ *      host stamps a project filter. Any other surface has none, and the op
+ *      is refused. The read itself is the viewer's (the document's floor).
+ *
  * PREVIEWS. A person's OWN unsaved draft (the desktop's Cell Studio) is
  * `{kind: "draft", draftId}`: nothing of it is stored, so it declares nothing
  * and reads live with that person's access, logged `surface_kind = "draft"`
@@ -206,6 +237,7 @@ import {
   COMMAND_BAR_SLOT,
   FRAME_READ_UNDECLARED,
   FRAME_ROOM_SOURCE,
+  isCellBridgePersonOnlyReadOp,
   isCellBridgePodLensOp,
   isCellBridgeReadOp,
   isCellBridgeSynapOnlyReadOp,
@@ -219,6 +251,7 @@ import {
 import type { Context } from "../../types/context.js";
 import { canRead, userPrincipal, type Principal } from "../../access/door.js";
 import { isAgentCaller } from "../library/agent-door.js";
+import { isPersonSession } from "../capabilities/market-source-visibility.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
 import { loadReadableDocument } from "../../utils/document-edit-access.js";
 import { assertLoadedProposalVisibleTo } from "../../utils/proposal-visibility.js";
@@ -239,12 +272,16 @@ import {
   readProjectDataSpaces,
   readProjectGraphSkeleton,
   readProjectWorkGraph,
+  readProjectOpenAsks,
+  frameSurfaceDocumentId,
   readProjectEntitiesCount,
+  readProjectEntitiesAggregate,
   readProjectEntitiesWindow,
   readProjectAskAnswer,
   readProjectFindThings,
   readProjectMentionables,
   readProjectPaletteSearch,
+  readProjectPaletteRoute,
   readProjectSearchRecords,
   runEngineAcrossProjectSpaces,
   runFrameReadOp,
@@ -289,7 +326,8 @@ export const FRAME_READ_SYNAP_ONLY = "FRAME_READ_SYNAP_ONLY" as const;
 
 /**
  * `withMyData: true` on a review surface from a caller that is not a person
- * (an agent, or a key handed to another app): refused (12).
+ * (an agent, or a key handed to another app): refused (12). Also a live
+ * source read by anyone but a signed-in person (18).
  */
 export const FRAME_READ_PERSON_ONLY = "FRAME_READ_PERSON_ONLY" as const;
 
@@ -363,6 +401,37 @@ export const FRAME_READ_LIMIT: UserRateLimit = {
   max: 240,
   windowMs: 60_000,
 };
+
+/**
+ * What every page drawn in ONE frame may read together (17): eight pages at
+ * the page's own budget. A page at its limit is refused before this counts,
+ * so one looping page never spends it for the others.
+ */
+export const FRAME_PAGES_READ_LIMIT: UserRateLimit = {
+  name: "frame-pages-read",
+  max: FRAME_READ_LIMIT.max * 8,
+  windowMs: FRAME_READ_LIMIT.windowMs,
+};
+
+/** Count one read, or refuse it (429) before anything is loaded or logged. */
+function chargeFrameRead(key: string, limit: UserRateLimit): void {
+  try {
+    assertUserRateLimit(key, limit);
+  } catch (err) {
+    if (err instanceof TRPCError && err.code === "TOO_MANY_REQUESTS") {
+      throw new FrameReadError(429, FRAME_READ_RATE_LIMITED, err.message);
+    }
+    throw err;
+  }
+}
+
+/** The page a `page.read` names, or null (another op, or not a page's id). */
+function pageReadTarget(op: string, params: unknown): string | null {
+  if (op !== "page.read") return null;
+  const id = (params as { documentId?: unknown } | null | undefined)
+    ?.documentId;
+  return typeof id === "string" && isUuid(id) ? id.toLowerCase() : null;
+}
 
 /** The surface as the budget counts it: the host's own name for it. */
 function surfaceBudgetKey(surface: FrameSurface): string {
@@ -680,6 +749,7 @@ async function loadProposalCandidate(
       workspaceId: proposals.workspaceId,
       agentUserId: proposals.agentUserId,
       subjectUserId: proposals.subjectUserId,
+      createdBy: proposals.createdBy,
       sourceId: drizzleSql<string | null>`${proposals.data} ->> 'sourceId'`,
       reads:
         drizzleSql<unknown>`${proposals.data} -> 'data' -> 'reads'`.mapWith(
@@ -1082,6 +1152,14 @@ export async function frameRead(
      */
     projectFilter?: string | null;
     /**
+     * The host's DOCUMENT (frame contract 68, 19): the document it draws a
+     * cell or a draft for (pod admin's document page: its route's id, whose
+     * room it relays), never the frame's word. Only a read about the
+     * surface's document uses it (`comments.threads`); a page is its own
+     * document, and every other surface ignores it.
+     */
+    documentId?: string | null;
+    /**
      * The host's POD-WIDE lens (frame contract 39): the viewer's whole floor
      * instead of the page's space, stamped by the command bar's host on
      * `find.things` or `search.records` only (`CELL_BRIDGE_POD_LENS_OPS`).
@@ -1102,23 +1180,27 @@ export async function frameRead(
      */
     loadId?: unknown;
     depth?: unknown;
-  }
+  },
+  /** In process only, never from a route: how {@link readAsPage} calls it. */
+  asPage?: { inFrame: true }
 ): Promise<unknown> {
   const userId = ctx.userId;
   if (!userId) {
     throw new FrameReadError(403, "FRAME_SPACE_FORBIDDEN", "Sign in to read.");
   }
-  // The budget first: a refused read of a looping frame costs no row.
-  try {
-    assertUserRateLimit(
-      `${ctx.agentUserId ? `${userId}/${ctx.agentUserId}` : userId}:${surfaceBudgetKey(input.surface)}`,
-      FRAME_READ_LIMIT
-    );
-  } catch (err) {
-    if (err instanceof TRPCError && err.code === "TOO_MANY_REQUESTS") {
-      throw new FrameReadError(429, FRAME_READ_RATE_LIMITED, err.message);
+  // The budget first: a refused read of a looping frame costs no row. A read
+  // made as a page is counted here, on the page (17), and not again when the
+  // door runs it as that page.
+  if (!asPage) {
+    const caller = ctx.agentUserId ? `${userId}/${ctx.agentUserId}` : userId;
+    const asker = `${caller}:${surfaceBudgetKey(input.surface)}`;
+    const page = pageReadTarget(input.op, input.params);
+    if (page) {
+      chargeFrameRead(`${asker}/page:${page}`, FRAME_READ_LIMIT);
+      chargeFrameRead(asker, FRAME_PAGES_READ_LIMIT);
+    } else {
+      chargeFrameRead(asker, FRAME_READ_LIMIT);
     }
-    throw err;
   }
   const { op } = input;
   if (!isCellBridgeReadOp(op)) {
@@ -1129,6 +1211,12 @@ export async function frameRead(
     );
   }
   const params = pickBridgeParams(op, input.params ?? {});
+  // The document the frame is drawn for (19): the surface's, never a param,
+  // and only for the read about it (no other read's log line carries it).
+  const surfaceDocumentId =
+    op === "comments.threads"
+      ? frameSurfaceDocumentId(input.surface, input.documentId)
+      : null;
   // Admitted through the command bar arm (16): a cell only (the REST door
   // decided it is the bar); every lens below is judged against the grant.
   const barArm = ctx.frameBarArm === true;
@@ -1407,8 +1495,16 @@ export async function frameRead(
   });
 
   const declared = surface.logDeclared ?? surface.declared !== null;
+  // A live source: a signed-in person's alone, and only when declared (18).
+  const personOnly = isCellBridgePersonOnlyReadOp(op);
+  const personOnlyRefused =
+    personOnly && !(isPersonSession(ctx) && personMayOptIn(ctx));
+  // A page drawn in a frame that declares nothing reads nothing (17).
+  const undeclaredInFrame = asPage !== undefined && surface.declared === null;
   const inDeclaration =
-    surface.declared === null || isReadDeclared(surface.declared, op, params);
+    !undeclaredInFrame &&
+    ((surface.declared === null && !personOnly) ||
+      isReadDeclared(surface.declared ?? [], op, params));
   // A review frame reads sample data unless the viewer opted in (B1), and
   // only a person may opt in (12).
   const reviewNoun = surface.reviewNoun;
@@ -1445,6 +1541,7 @@ export async function frameRead(
     roomVerdict.ok &&
     !sampleOnly &&
     !notAPerson &&
+    !personOnlyRefused &&
     !synapOnlyRefused;
 
   // Logged before anything is answered: a refused read is a fact too.
@@ -1472,6 +1569,7 @@ export async function frameRead(
       ...params,
       ...(projectFilter ? { "~projectFilter": projectFilter } : {}),
       ...(podWide ? { "~podWide": true } : {}),
+      ...(surfaceDocumentId ? { "~documentId": surfaceDocumentId } : {}),
     }),
     allowed,
     declared,
@@ -1492,6 +1590,13 @@ export async function frameRead(
       roomVerdict.code,
       roomVerdict.message,
       roomVerdict.missing
+    );
+  }
+  if (personOnlyRefused) {
+    throw new FrameReadError(
+      403,
+      FRAME_READ_PERSON_ONLY,
+      `Only a person signed in to this pod reads a live source ("${op}" refused): the service does not let an agent or a key read it.`
     );
   }
   if (notAPerson) {
@@ -1519,9 +1624,11 @@ export async function frameRead(
     throw new FrameReadError(
       403,
       FRAME_READ_UNDECLARED,
-      reviewNoun && !declared
-        ? `This ${reviewNoun} declares no reads, so in review it reads nothing ("${op}" refused).`
-        : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
+      undeclaredInFrame
+        ? "This page does not say what it reads, so it reads nothing on a board. Open the page on its own, or save it again with its reads listed."
+        : reviewNoun && !declared
+          ? `This ${reviewNoun} declares no reads, so in review it reads nothing ("${op}" refused).`
+          : `This ${reviewNoun ?? (input.surface.kind === "document" ? "page" : input.surface.kind)} does not declare the read "${op}" with these params, so the pod refuses it.`
     );
   }
   // A project's maps (`CELL_BRIDGE_PROJECT_MERGED_OPS`): Data and the whole
@@ -1562,6 +1669,16 @@ export async function frameRead(
     }
     if (op === "palette.search") {
       return readProjectPaletteSearch(
+        ctx,
+        input.projectId,
+        projectSpaces.ids,
+        limited,
+        surface.workspaceId ?? projectSpaces.ids[0] ?? null,
+        params
+      );
+    }
+    if (op === "palette.route") {
+      return readProjectPaletteRoute(
         ctx,
         input.projectId,
         projectSpaces.ids,
@@ -1622,8 +1739,21 @@ export async function frameRead(
     if (op === "work.graph") {
       return readProjectWorkGraph(ctx, input.projectId, params);
     }
+    if (op === "sessions.openAsks") {
+      // The questions waiting on the viewer in the project's sessions (frame
+      // contract 63): read once by the sessions' project.
+      return readProjectOpenAsks(ctx, input.projectId, params, inSpaces);
+    }
     if (op === "entities.count") {
       return readProjectEntitiesCount(ctx, input.projectId, params, inSpaces);
+    }
+    if (op === "entities.aggregate") {
+      return readProjectEntitiesAggregate(
+        ctx,
+        input.projectId,
+        params,
+        inSpaces
+      );
     }
     if (op === "entities.window") {
       return readProjectEntitiesWindow(ctx, input.projectId, params, inSpaces);
@@ -1648,8 +1778,17 @@ export async function frameRead(
     projectFilter,
     {
       placedWholeGraph: await placedWholeGraphFor(op, input.surface),
+      ...(surfaceDocumentId ? { documentId: surfaceDocumentId } : {}),
       ...(op === "data.spaces" && !surface.workspaceId
         ? await callerSpacesOf(principal)
+        : {}),
+      // In a space, ⌘K also names the other spaces: the command bar's alone,
+      // so no other block learns them.
+      ...(op === "palette.search" &&
+      input.surface.kind === "cell" &&
+      surface.workspaceId &&
+      (await isCommandBarCell(input.surface.typeKey, surface.cellRow))
+        ? { commandBar: true }
         : {}),
     }
   );
@@ -1764,4 +1903,23 @@ async function placedWholeGraphFor(
 ): Promise<boolean> {
   if (op !== "graph.skeleton" || surface.kind !== "cell") return false;
   return placedWholeGraph(surface, await readActiveRendererBundleSlug());
+}
+
+/**
+ * One read made AS the html page `documentId`, for a Synap frame that draws it
+ * (17, the op `page.read`): the door again on that page, already counted.
+ */
+export function readAsPage(
+  ctx: Parameters<typeof frameRead>[0],
+  input: { documentId: string; op: string; params: Record<string, unknown> }
+): Promise<unknown> {
+  return frameRead(
+    ctx,
+    {
+      surface: { kind: "document", id: input.documentId },
+      op: input.op,
+      params: input.params,
+    },
+    { inFrame: true }
+  );
 }

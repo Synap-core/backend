@@ -43,10 +43,12 @@ export default function MarketplacePage() {
   });
   // The updates waiting are counted from the same read the tab, the Review
   // page and Home use: the number on the tab is the number of rows waiting.
-  // Updates and Sources are a pod admin's views (pod admin reads): a member
-  // gets the Catalog only, where their install is a request (Lane M).
+  // Sources is a pod admin's view: a member gets the Catalog, where their
+  // install is a request (Lane M), and Updates while an item of their own has
+  // one: the pod lists them no other. A failed read is not "none": the tab
+  // says it.
   const isAdmin = useConsoleRole() === "admin";
-  const updates = usePackageUpdateList({ enabled: isAdmin });
+  const updates = usePackageUpdateList();
   const { holds } = useUpdateHolds({ enabled: isAdmin });
   const t = useT(UPDATES_CATALOGS);
   const tCatalogs = useT(CATALOGS_TAB_CATALOGS);
@@ -61,7 +63,9 @@ export default function MarketplacePage() {
       <PageHeader title={TITLE} description={DESCRIPTION} />
       {/* `UrlTabs` and the tabs' `?focus=` receivers read the URL. */}
       <Suspense fallback={<ResourceRowSkeleton count={4} />}>
-        {isAdmin ? (
+        {isAdmin ||
+        updates.isError ||
+        (updates.data?.updates.length ?? 0) > 0 ? (
           <UrlTabs
             param="tab"
             aliases={{ sources: "catalogs" }}
@@ -73,16 +77,24 @@ export default function MarketplacePage() {
                 label: tabLabel(
                   t("tab.updates"),
                   updates.data
-                    ? waitingUpdates(updates.data.updates, holds).length
+                    ? waitingUpdates(updates.data.updates, holds).length +
+                        (updates.data.parts?.length ?? 0)
                     : undefined
                 ),
-                content: <UpdatesTab />,
+                content: <UpdatesTab admin={isAdmin} />,
               },
-              {
-                key: "catalogs",
-                label: tabLabel(tCatalogs("tab.label"), sources.data?.length),
-                content: <SourcesTab />,
-              },
+              ...(isAdmin
+                ? [
+                    {
+                      key: "catalogs",
+                      label: tabLabel(
+                        tCatalogs("tab.label"),
+                        sources.data?.length
+                      ),
+                      content: <SourcesTab />,
+                    },
+                  ]
+                : []),
             ]}
           />
         ) : (

@@ -53,6 +53,7 @@ import {
 import { authoringMisses } from "../utils/template-diagnostics.js";
 import { checkEmbeddingModelChoice } from "../services/retrieval/embedding-model-choice.js";
 import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
+import { requireWriteRole } from "../utils/workspace-role.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { publicServiceRow } from "../utils/intelligence-service-projection.js";
 import {
@@ -284,6 +285,8 @@ export const intelligenceRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
+      // One's own command needs a seat; one for the whole space, a role that writes.
+      if (input.sharedScope !== "user") requireWriteRole(ctx.workspaceRole);
       const { derivedInputs } = parseCommandTemplate(input.promptTemplate);
       const insertResult = await db
         .insert(intelligenceCommands)
@@ -348,6 +351,10 @@ export const intelligenceRouter = router({
         });
       }
       await assertCommandWrite(ctx.userId, cmd);
+      // Whoever wrote it too: what the whole space runs asks for a role that
+      // writes today.
+      if ((input.sharedScope ?? cmd.sharedScope) === "workspace")
+        requireWriteRole(ctx.workspaceRole);
       const updates: Record<string, unknown> = {
         updatedAt: new Date(),
         ...(input.title !== undefined && { title: input.title }),

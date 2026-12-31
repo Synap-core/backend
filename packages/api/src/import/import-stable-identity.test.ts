@@ -25,10 +25,14 @@ import {
   isImportSourceProvider,
   planReimport,
   settleReimportRelations,
+  settleAgainstPod,
+  mentionExisting,
+  matchedNoteIds,
   stampImportSourceDocuments,
   type ImportSourceLinkRow,
   type KeyedImportFile,
 } from "./import-stable-identity.js";
+import { variantTitleKey } from "./import-deep.js";
 
 const PROVIDER = importSourceProvider("user-1", "vault-a");
 
@@ -673,5 +677,291 @@ describe("paths in two Unicode forms (a macOS file name is often NFD)", () => {
       link(nfc, "e-el", "h2", { sourcePath: nfc.normalize("NFD") }),
     ]);
     expect(known.get(nfc)?.entityId).toBe("e-el");
+  });
+});
+
+describe("settling a run against what the pod holds around its notes", () => {
+  const NOTE = "note-a";
+  const HUB = "note-hub";
+  const OLDER = "older-record";
+  const linked = (ref: string, id: string): EntityOp => ({
+    op: "create_entity",
+    ref,
+    profileSlug: "note",
+    title: ref,
+    existingEntityId: id,
+  });
+  const edge = (type: string, sourceRef: string, targetRef: string) => ({
+    op: "create_relation" as const,
+    type,
+    sourceRef,
+    targetRef,
+  });
+  const operations: CompositeProposalOperation[] = [
+    linked("src0", NOTE),
+    linked("src1", HUB),
+    {
+      op: "create_entity",
+      ref: "e0",
+      profileSlug: "knowledge",
+      title: "Hydration has no cold formula",
+    },
+    edge("derived_from", "e0", "src0"),
+    edge("references", "src0", "src1"),
+    edge("parent_of", "src1", "src0"),
+    edge("relates_to", "src0", "src1"),
+  ];
+  const held = [
+    { type: "references", sourceEntityId: NOTE, targetEntityId: OLDER },
+    { type: "references", sourceEntityId: NOTE, targetEntityId: HUB },
+    { type: "parent_of", sourceEntityId: HUB, targetEntityId: NOTE },
+  ];
+  const drawnBefore = new Map([
+    [
+      NOTE,
+      [
+        {
+          id: OLDER,
+          kind: "question",
+          title: "Why hydration has no cold formula",
+          properties: {},
+        },
+      ],
+    ],
+  ]);
+
+  it("links the record drawn before and files no edge the pod has", () => {
+    const out = settleAgainstPod(
+      operations,
+      { drawnBefore, edges: held },
+      variantTitleKey
+    );
+    expect([...out.linkedRefs]).toEqual(["e0"]);
+    expect(out.existingEdgesSkipped).toBe(2);
+    expect(out.operations).toEqual([
+      operations[0],
+      operations[1],
+      {
+        op: "create_entity",
+        ref: "e0",
+        profileSlug: "question",
+        title: "Why hydration has no cold formula",
+        existingEntityId: OLDER,
+      },
+      // Another type between the same two ends is another link.
+      operations[6],
+    ]);
+  });
+
+  it("a first import is left as it is and reads nothing", () => {
+    const first = operations.map((op) =>
+      op.op === "create_entity" ? { ...op, existingEntityId: undefined } : op
+    );
+    expect(
+      settleAgainstPod(
+        first,
+        { drawnBefore: new Map(), edges: [] },
+        variantTitleKey
+      ).operations
+    ).toEqual(first);
+    expect(matchedNoteIds(first, new Set(["src0", "src1"]))).toEqual([]);
+    expect(matchedNoteIds(operations, new Set(["src0", "src1"]))).toEqual([
+      NOTE,
+      HUB,
+    ]);
+  });
+});
+
+describe("an older copy of the note is not the record an idea repeats", () => {
+  const NOTE = "00000000-0000-4000-8000-00000000000a";
+  const COPY = "00000000-0000-4000-8000-00000000000b";
+  const note = [
+    "### Other flours:",
+    "The mill makes 2 other set of Flours, acting like the other 4:",
+    "- Rye < Spelt < Emmer",
+    "- Oat grain < Barley < Maize",
+    "But the other 2 batches of ingredients are unstable, and rapidly transform to the first batch. And we don't know why 2nd and 3rd batch exists.",
+    "## Starters: levain => 4",
+    ">Each dough as is own starter",
+    "- Poolish, responsible of fermentation",
+    "- Biga, responsible of the stiff dough",
+  ].join("\n");
+  // An earlier import's rewording of the whole note.
+  const rewording = [
+    "Other flours: two other batches act like the first four: Rye < Spelt < Emmer; Oat < Barley < Maize grain. The other 2 batches of ingredients are unstable and rapidly transform to the first batch. Why the 2nd and 3rd batches exist is unknown, we don't know.",
+    "Starters: levain => 4. Each dough has its own starter: Poolish (responsible of fermentation); Biga (responsible of the stiff dough). The mill makes 2 other set of Flours.",
+  ].join("\n");
+  const copy = (kind: string, content: string) => ({
+    id: COPY,
+    kind,
+    title: "Country Loaf ingredients: flours and starters overview",
+    properties: {},
+    body: { content },
+  });
+  const run = (
+    profileSlug: string,
+    title = "Heavier batches decay into the first one"
+  ): CompositeProposalOperation[] => [
+    {
+      op: "create_entity",
+      ref: "src0",
+      profileSlug: "note",
+      title: "The country loaf",
+      content: note,
+      existingEntityId: NOTE,
+    },
+    {
+      op: "create_entity",
+      ref: "e0",
+      profileSlug,
+      title,
+      content:
+        "But the other 2 batches of ingredients are unstable, and rapidly transform to the first batch.",
+    },
+    {
+      op: "create_entity",
+      ref: "p0",
+      profileSlug: "person",
+      title: "Paul Calvel",
+    },
+    {
+      op: "create_relation",
+      type: "derived_from",
+      sourceRef: "e0",
+      targetRef: "src0",
+    },
+    {
+      op: "create_relation",
+      type: "references",
+      sourceRef: "e0",
+      targetRef: "p0",
+    },
+  ];
+  const settle = (
+    profileSlug: string,
+    older: ReturnType<typeof copy>,
+    title?: string
+  ) =>
+    settleAgainstPod(
+      run(profileSlug, title),
+      { drawnBefore: new Map([[NOTE, [older]]]), edges: [] },
+      variantTitleKey
+    );
+
+  // Round 31: the copy holds every passage of the note, so a passage found
+  // in it says nothing; an idea of one section is made, not folded.
+  it("an idea matching the copy only by its passage is made", () => {
+    const ops = run("knowledge");
+    const out = settle("knowledge", copy("note", rewording));
+    expect(out.folded.size).toBe(0);
+    expect(out.linkedRefs.size).toBe(0);
+    expect(out.operations).toEqual(ops);
+  });
+
+  it("an idea titled as the note folds into it, its links with it", () => {
+    const ops = run("knowledge", "The Country Loaf");
+    const out = settle(
+      "knowledge",
+      copy("note", rewording),
+      "The Country Loaf"
+    );
+    expect([...out.folded]).toEqual([["e0", "The Country Loaf"]]);
+    expect(out.linkedRefs.size).toBe(0);
+    expect(out.operations).toEqual([
+      ops[0],
+      ops[2],
+      {
+        op: "create_relation",
+        type: "references",
+        sourceRef: "src0",
+        targetRef: "p0",
+      },
+    ]);
+  });
+
+  it("a note the run holds no row for is named by its pod id", () => {
+    const out = settleAgainstPod(
+      run("knowledge")
+        .slice(1)
+        .map((op) =>
+          op.op === "create_relation" && op.targetRef === "src0"
+            ? { ...op, targetRef: NOTE }
+            : op
+        ),
+      {
+        drawnBefore: new Map([[NOTE, [copy("note", rewording)]]]),
+        edges: [],
+      },
+      variantTitleKey
+    );
+    // No note text in the run, so nothing tells a copy: linked as before.
+    expect([...out.linkedRefs]).toEqual(["e0"]);
+    expect(out.folded.size).toBe(0);
+  });
+
+  it("an older record about one part of the note is still linked", () => {
+    const part =
+      "The 2nd and 3rd batches of ingredients are unstable and rapidly transform to the first batch.";
+    const out = settle("knowledge", copy("knowledge", part));
+    expect([...out.linkedRefs]).toEqual(["e0"]);
+    expect(out.folded.size).toBe(0);
+  });
+
+  it("an act keeps its link to the older record", () => {
+    const out = settle("task", copy("note", rewording));
+    expect([...out.linkedRefs]).toEqual(["e0"]);
+    expect(out.folded.size).toBe(0);
+  });
+});
+
+describe("mentionExisting", () => {
+  const RECORD = "bf2676ea-f05e-4349-80db-c0ba344e323d";
+  const NOTE_ID = "c0a02a1b-8bc6-499f-9cd4-abe7154d775f";
+  const link = (sourceRef: string, targetRef: string) => ({
+    op: "create_relation" as const,
+    type: "derived_from",
+    sourceRef,
+    targetRef,
+  });
+  const ops = [
+    { op: "create_entity" as const, ref: "src10", profileSlug: "note" },
+    {
+      op: "create_entity" as const,
+      ref: "e10",
+      profileSlug: "company",
+      existingEntityId: RECORD,
+    },
+    { op: "create_entity" as const, ref: "e11", profileSlug: "company" },
+    link("e10", "src10"),
+    link("e11", "src10"),
+  ];
+
+  it("turns only the older record's link into the note mentioning it", () => {
+    expect(mentionExisting(ops).slice(3)).toEqual([
+      {
+        op: "create_relation",
+        type: "mentions",
+        sourceRef: "src10",
+        targetRef: "e10",
+      },
+      link("e11", "src10"),
+    ]);
+  });
+
+  it("does not file a mention the pod already holds", () => {
+    const held = ops.map((o) =>
+      o.op === "create_entity" && o.ref === "src10"
+        ? { ...o, existingEntityId: NOTE_ID }
+        : o
+    );
+    expect(
+      mentionExisting(held, [
+        {
+          type: "mentions",
+          sourceEntityId: NOTE_ID,
+          targetEntityId: RECORD,
+        },
+      ]).slice(3)
+    ).toEqual([link("e11", "src10")]);
   });
 });

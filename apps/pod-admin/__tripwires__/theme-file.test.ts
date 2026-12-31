@@ -10,6 +10,7 @@ import {
   parseThemeFile,
   declaredSynapTokens,
 } from "../lib/theme-file";
+import { themeFrameDeclarations } from "../lib/theme-frame";
 import { receiverCardClass } from "../app/_lib/receiver-shell";
 import { heroUIColors, readTokens } from "../lib/ochre-theme";
 
@@ -160,5 +161,55 @@ describe("the compiled stylesheet", () => {
         expect(got[i], `${hex}[${i}]`).toBeCloseTo(want, 5)
       );
     }
+  });
+});
+
+describe("a theme's look reaches the frame tokens", () => {
+  const compiled = (css: string) => {
+    const result = compileTheme(css, mirror);
+    if (!result.ok) throw new Error(result.errors.join("; "));
+    return themeFrameDeclarations(result.css);
+  };
+
+  it("radius, font, motion and accent travel as --synap-*", () => {
+    const { vars, light } = compiled(
+      ":root { --pa-radius-medium: 18px; --pa-radius-large: 24px; --pa-font-sans: Nunito, sans-serif; --pa-dur-fast: 90ms; }\n.light { --synap-primary: #1d1c19; }"
+    );
+    expect(vars).toMatchObject({
+      "--synap-radius-container": "18px",
+      "--synap-radius-floating": "24px",
+      "--synap-font-body": "Nunito, sans-serif",
+      "--synap-duration-fast": "90ms",
+    });
+    expect(light["--synap-primary"]).toBe("#1d1c19");
+  });
+
+  it("the corner scale multiplies the token radii; a named radius wins", () => {
+    const { vars } = compiled(
+      ":root { --pa-radius-scale: 1.5; --synap-radius-floating: 10px; }"
+    );
+    expect(vars["--synap-radius-container"]).toBe("12px");
+    expect(vars["--synap-radius-floating"]).toBe("10px");
+    expect(vars["--synap-radius-pill"]).toBeUndefined();
+  });
+
+  it("a material follows the colour a theme sets, unless the theme names it", () => {
+    const { light, dark, vars } = compiled(
+      ":root { --synap-spatial-modal-surface: #ffffff; }\n.light { --synap-paper: #fbfaf6; }"
+    );
+    expect(light["--synap-spatial-surface-strong"]).toBe("var(--synap-paper)");
+    expect(light["--synap-spatial-modal-surface"]).toBeUndefined();
+    expect(vars["--synap-spatial-modal-surface"]).toBe("#ffffff");
+    expect(dark["--synap-spatial-surface-strong"]).toBeUndefined();
+  });
+
+  it("a font set by its token dresses the console too", () => {
+    const result = compileTheme(
+      ":root { --synap-font-body: Nunito, sans-serif; }",
+      mirror
+    );
+    expect(result.ok && result.css).toContain(
+      "--font-sans: Nunito, sans-serif;"
+    );
   });
 });

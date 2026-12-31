@@ -44,6 +44,10 @@ import type { ProposalStatusFilter } from "../../routers/hub-protocol/rest/_code
 import type { GraphRedecision } from "./redecide-graph-revision.js";
 import { ownAgentUserFilter } from "../agent-identity-service.js";
 import {
+  isSharingRequest,
+  SHARING_REQUEST_PINNED,
+} from "./sharing-requests.js";
+import {
   reviewPackageOfRow,
   type ReviewPackage,
 } from "./review-package-of-row.js";
@@ -330,6 +334,13 @@ export function applyTextEdits(
  * the field is pinned here. Nothing a reviser legitimately expresses requires
  * changing it: it is stamped once, by the door that created the proposal.
  */
+/** The requests that decide where a space's AI posts go. */
+const DELIVERY_REQUEST = "workspace.update:delivery";
+const DELIVERY_OPERATIONS: ReadonlySet<unknown> = new Set([
+  "set_delivery_preferences",
+  "allow_delivery_target",
+]);
+
 /**
  * Fields a revise may not change for ONE proposal type (on top of
  * `PROTECTED_ENVELOPE_FIELDS`). A `messaging.external.send` is a message to
@@ -349,6 +360,7 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
     "provider",
     "platform",
     "threadId",
+    "delivery",
   ],
   // `webhook/inbound_source.connect` (decision abaaa696): the card's request
   // (which source, which host project, which variables), the preview the
@@ -376,25 +388,6 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   // move the card after it was written (review of PR #1592). `data` is
   // pinned too: a wholesale replacement of the ask could DROP a key (the
   // `definition` an update is held to) where a per-key check sees nothing.
-  // `capability.install` (finding 15f4851e): WHICH package, from which
-  // source and listing, and where its install reaches (`installReach`,
-  // stamped when it was filed) decide who may approve it (the install rung)
-  // and what approving installs. A revise may change its settings
-  // (`params`, the setup repair), never repoint it at another package or
-  // widen what it reaches. The card's words (`name`, `description`: the
-  // catalog row's, stamped when it was filed, `marketInstallCardWords`) are
-  // pinned too: the card ("Install the Finance space") must keep naming the
-  // package it installs.
-  "capability.install": [
-    "slug",
-    "kind",
-    "source",
-    "version",
-    "listingSha256",
-    "installReach",
-    "name",
-    "description",
-  ],
   "installation.request": [
     "data",
     "settingsAsked",
@@ -416,7 +409,69 @@ export const PROTECTED_FIELDS_BY_TYPE: Readonly<
   "personality.create": ["slug", "scope"],
   "personality.update": ["id", "slug", "scope", "__before"],
   "personality.archive": ["id", "slug", "scope", "__before"],
+  // Which change of a space a request is: a revise never turns one into
+  // another (its card would still describe the first).
+  "workspace.update": ["operation"],
+  "workspaces.update": ["operation"],
+  // Where a space's AI posts go (`services/delivery-settings.ts`): the outside
+  // channel and the sentence that names it ARE what the person approves.
+  [DELIVERY_REQUEST]: [
+    "id",
+    "operation",
+    "target",
+    "deliveryPreferences",
+    "summary",
+    "_summary",
+  ],
 };
+
+/**
+ * The ONLY fields a revise may change, for a type whose request is otherwise
+ * exactly what the person approves. A field not listed is refused, so one
+ * added to the request later is pinned from the start.
+ *
+ * `capability.install` (finding 15f4851e): which package, from which source
+ * and listing, where its install reaches, and every word of its card are read
+ * from the catalog when it is filed. Its settings (`params`, the setup
+ * repair) are the author's to change.
+ *
+ * `delete`, `delete_pack`, `purge`: the records it names are all there is to
+ * approve (with, for many, when it was asked and how many of which kind), so
+ * nothing in it is revisable. Withdraw it and ask again.
+ */
+export const REVISABLE_FIELDS_BY_TYPE: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "capability.install": ["params"],
+  // An agent's ask to add or change a credential: only the key a person hands
+  // over (the approval checks that they did) is written onto it.
+  add_credential: ["newKeySecretId", "newKeyIsNew"],
+  update_credential: ["newKeySecretId", "newKeyIsNew"],
+  delete: [],
+  delete_pack: [],
+  purge: [],
+  // A step's request: the step, and the finished record an answer reopens
+  // (`reopens`, `refusalReopens`), are what the person answers and what their
+  // answer is checked against. Nothing in it is the author's to change.
+  "playbook.stage_gate": [],
+};
+
+/** The first field a patch changes that is not one it may. */
+function patchChangesOther(
+  patch: ProposalRevisionPatch,
+  envelope: Record<string, unknown>,
+  allowed: readonly string[]
+): string | null {
+  for (const [key, value] of Object.entries(patch.fields)) {
+    if (allowed.includes(key) || isDeepStrictEqual(value, envelope[key]))
+      continue;
+    // A patch's own `data` would nest a second request under this one.
+    return key === "data" && value && typeof value === "object"
+      ? (Object.keys(value)[0] ?? key)
+      : key;
+  }
+  return null;
+}
 
 /**
  * The `PROTECTED_FIELDS_BY_TYPE` key of a proposal: its type as stored, else
@@ -429,6 +484,14 @@ export function typeProtectedKey(
 ): string | undefined {
   if (!proposalType) return undefined;
   if (PROTECTED_FIELDS_BY_TYPE[proposalType]) return proposalType;
+  // Filed flat or with its change under `data`: the operation says which.
+  const inner = (envelope.data ?? {}) as Record<string, unknown>;
+  if (
+    DELIVERY_OPERATIONS.has(inner.operation) ||
+    DELIVERY_OPERATIONS.has(envelope.operation)
+  ) {
+    return DELIVERY_REQUEST;
+  }
   const qualified =
     typeof envelope.targetType === "string"
       ? `${envelope.targetType}.${proposalType}`
@@ -444,16 +507,34 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names who the message goes to and through which account; the person approves that. Withdraw it and file a new one to write to someone else.",
   "inbound_source.connect":
     "it is what the person approves: which source gets a new secret and which host project receives it. Withdraw it and file inbound_source.connect again.",
+  add_credential:
+    "it is what the person approves: which credential is added, and where. Withdraw it and file it again.",
+  update_credential:
+    "it is what the person approves: which credential changes, and how. Withdraw it and file the change again.",
   "installation.request":
     "it is what the person approves: which tool goes on which computer, at which version, with which settings. Withdraw it and ask again.",
   "capability.install":
     "it is what the person approves: which package is installed, from which source, and how far its install reaches. Withdraw it and ask to install the other package.",
+  delete_pack:
+    "it is what the person approves: which records are deleted, how many, and since when their own changes are kept. Withdraw it and ask again with the other records.",
+  delete:
+    "it names what the person approves deleting. Withdraw it and ask to delete the other one.",
+  purge:
+    "it names what the person approves deleting for good. Withdraw it and ask to delete the other one.",
+  "playbook.stage_gate":
+    "it is what the person answers: which step, and what their answer changes on the record.",
   "personality.create":
     "it names which personality the person approves making. Withdraw it and propose the other one.",
   "personality.update":
     "it names which personality the edit changes and what it held when proposed. Withdraw it and propose the edit again.",
   "personality.archive":
     "it names which personality is archived and what it held when proposed. Withdraw it and propose the archive again.",
+  "workspace.update":
+    "it says which change of the space the person approves. Withdraw it and ask for the other one.",
+  "workspaces.update":
+    "it says which change of the space the person approves. Withdraw it and ask for the other one.",
+  [DELIVERY_REQUEST]:
+    "it names the outside channel the person approves. Withdraw it and ask for the other one.",
 };
 
 /**
@@ -480,6 +561,9 @@ export const PROTECTED_ENVELOPE_FIELDS = [
   // access. A reviser that could clear it would re-arm that placement on its own
   // pending proposal; one that could plant it would strip a real project.
   "sessionSource",
+  // Why the insert door bound the session: the door's record, never a change.
+  "sessionBoundBy",
+  "sessionBindPending",
   // `asked` — the frozen copy of what an `app/connect` / `agent/connect`
   // request asked for, written at filing. Both executors refuse an approval
   // wider than it, so a revise that could rewrite it could widen the access
@@ -670,6 +754,10 @@ const PROTECTED_FIELD_REASON: Record<
     "it is stamped by the connection-sync door and decides automation fan-out and sync governance, not reviewable content",
   sessionSource:
     "it records that the proposal's session was guessed, and decides whether approval places the write into that session's project, not reviewable content",
+  sessionBoundBy:
+    "it records why the pod bound the proposal to its session (the binder's cause), not reviewable content",
+  sessionBindPending:
+    "it marks a proposal the pod has yet to bind to its session, not reviewable content",
   asked:
     "it is what the access request originally asked for; a revise may narrow the requests, never rewrite what was asked",
   keyId:
@@ -695,6 +783,23 @@ const PROTECTED_FIELD_REASON: Record<
   __editBase:
     "it is the version the edit was proposed on (server-only); its approval writes only if that version still holds, so propose the edit again to base it on the current one",
 };
+
+/** Does this revision change the stored request in any way? */
+function revisesAnything(
+  params: MergeProposalRevisionParams,
+  stored: unknown
+): boolean {
+  const { patch, summary, reasoning, workspaceId, projectId } = params;
+  return (
+    summary !== undefined ||
+    reasoning !== undefined ||
+    workspaceId !== undefined ||
+    projectId !== undefined ||
+    !!patch?.textEdits?.length ||
+    (!!patch &&
+      patchChangesOther(patch, patchedLevel(stored, patch), []) !== null)
+  );
+}
 
 export interface ComputeRevisedEnvelopeParams {
   /**
@@ -824,22 +929,30 @@ export function computeRevisedEnvelope(params: ComputeRevisedEnvelopeParams): {
   // person approves, so a revise may change the words, never the recipient.
   const typeKey = typeProtectedKey(params.proposalType, envelope);
   const typeProtected = typeKey ? PROTECTED_FIELDS_BY_TYPE[typeKey] : undefined;
-  const typeField =
-    patch && typeProtected
-      ? patchAltersProtectedField(patch, envelope, typeProtected)
-      : null;
+  const revisable =
+    params.proposalType &&
+    Object.hasOwn(REVISABLE_FIELDS_BY_TYPE, params.proposalType)
+      ? REVISABLE_FIELDS_BY_TYPE[params.proposalType]
+      : undefined;
+  const typeField = !patch
+    ? null
+    : revisable
+      ? patchChangesOther(patch, envelope, revisable)
+      : typeProtected
+        ? patchAltersProtectedField(patch, envelope, typeProtected)
+        : null;
   // The revise's `summary` argument writes `_summary`, the text the card
   // shows first: a type that pins `_summary` refuses it too.
   const summaryField =
     summary !== undefined &&
-    typeProtected?.includes("_summary") &&
+    (revisable || typeProtected?.includes("_summary")) &&
     summary !== envelope._summary
       ? "_summary"
       : null;
   if (typeField ?? summaryField) {
     throw new TRPCError({
       code: "BAD_REQUEST",
-      message: `A revision cannot change \`${typeField ?? summaryField}\` — ${PROTECTED_TYPE_REASON[typeKey!]}`,
+      message: `A revision cannot change \`${typeField ?? summaryField}\` — ${PROTECTED_TYPE_REASON[typeKey ?? params.proposalType!]}`,
     });
   }
   // A skill's `kind` is what every review labels it (code, instruction), so
@@ -1293,6 +1406,16 @@ export async function mergeProposalRevision(
     }
     if (reopening) assertReopenable(existing.data);
 
+    // What shares something is approved as it was filed, whoever asks. Here,
+    // after authority and the status check, so a refusal is no oracle; the
+    // whole payload sent back unchanged ("Save & Approve") changes nothing.
+    if (isSharingRequest(existing) && revisesAnything(params, existing.data)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: SHARING_REQUEST_PINNED,
+      });
+    }
+
     // Stale-content guard, inside the lock (after authority, so an unauthorized
     // caller still reads NOT_FOUND and learns nothing from the version).
     assertReviewedRevision(params.expectedRevision, existing.revisionHistory);
@@ -1309,9 +1432,11 @@ export async function mergeProposalRevision(
 
     const { merged, revision } = computeRevisedEnvelope({
       proposalType: existing.proposalType,
-      envelope: reopening
-        ? withoutFailureRecord(existing.data)
-        : ((existing.data ?? {}) as Record<string, unknown>),
+      envelope: withoutReceipt(
+        reopening
+          ? withoutFailureRecord(existing.data)
+          : ((existing.data ?? {}) as Record<string, unknown>)
+      ),
       patch,
       summary: params.summary,
       reasoning: params.reasoning,
@@ -1321,6 +1446,10 @@ export async function mergeProposalRevision(
       isSecretName: (await import("../capabilities/capability-catalog.js"))
         .isSecretParamName,
     });
+    if (existing.targetType === "track" && patch) {
+      const { keepGoalRequest } = await import("../tracks/goal-home-input.js");
+      keepGoalRequest(existing.data, merged as Record<string, unknown>);
+    }
     if (existing.targetType === "project" && patch) {
       const { keepHiddenParent } =
         await import("../projects/project-parent.js");
@@ -1516,6 +1645,28 @@ export function assertReopenable(data: unknown): void {
 }
 
 /**
+ * The envelope without the last attempt's receipt: it names the OLD version's
+ * operations by index. What landed (`byOp`) stays: the next approval reads it.
+ */
+function withoutReceipt(
+  data: Record<string, unknown>
+): Record<string, unknown> {
+  const materialized = data.materialized;
+  if (
+    !materialized ||
+    typeof materialized !== "object" ||
+    !("receipt" in materialized)
+  ) {
+    return data;
+  }
+  const { receipt: _receipt, ...record } = materialized;
+  const { materialized: _materialized, ...rest } = data;
+  return Object.keys(record).length > 0
+    ? { ...rest, materialized: record }
+    : rest;
+}
+
+/**
  * The envelope without the last attempt's failure record, nor the person's
  * approval kept for a run without them (`auto-apply-failed.ts`): a new
  * version needs a new approval.
@@ -1641,6 +1792,7 @@ async function validateRevisedOperations(
       workspaceId: proposals.workspaceId,
       subjectUserId: proposals.subjectUserId,
       createdBy: proposals.createdBy,
+      agentUserId: proposals.agentUserId,
       data: proposals.data,
     })
     .from(proposals)
@@ -1661,11 +1813,14 @@ async function validateRevisedOperations(
   }
   const { validateCompositeOperations } =
     await import("../capture-agent/submit-capture-graph.js");
+  const { draftingAgentOf } =
+    await import("./materialize-approved-document.js");
   return validateCompositeOperations(db, {
     operations: (candidate as { operations: never }).operations,
     userId: row.subjectUserId ?? row.createdBy ?? params.actorId ?? "",
     workspaceId:
       params.workspaceId !== undefined ? params.workspaceId : row.workspaceId,
+    agentUserId: draftingAgentOf(row.agentUserId, row.subjectUserId),
   });
 }
 

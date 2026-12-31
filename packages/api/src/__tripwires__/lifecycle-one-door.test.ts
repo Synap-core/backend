@@ -64,6 +64,9 @@ const CLASSIFIED: Record<string, string> = {
   // A library's count after an add (`library.add`, Libraries L2): one statement.
   "api/src/services/libraries/add.ts":
     "sets only itemCount (+1) and indexedAt on the `library` role's facet; the library role declares no lifecycle (ensure-library-role.ts)",
+  // A declared record kind's refresh (a source brings a kind by data alone).
+  "api/src/services/event-sync/declared-record-kinds.ts":
+    "merges only the properties the mapping fills; a mapping that fills the kind's lifecycle (status) property fails the kind at the space check (`checkKind`), for creation and refresh alike, so a status still moves through moveStatus",
   // The Storybook sync's refresh (components as pod entities, plan 48854969).
   "api/src/services/event-sync/storybook-sync.ts":
     "merges only SYNC_OWNED_PROPERTIES (code facts) and review-state; the ui kinds' status moves through moveStatus",

@@ -58,7 +58,7 @@ vi.mock("@synap/storage", async (importOriginal) => ({
     downloadBuffer: async (key: string) => Buffer.from(`bytes-of:${key}`),
   },
 }));
-// The provider seam: `transcribeStoredMedia` → `transcribeViaIs` →
+// The provider seam: `transcribeStoredMedia` → `transcribeSpeech` →
 // `resolveIntelligenceService(...).client.transcribe(...)`.
 vi.mock("../../../utils/intelligence-routing.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -314,6 +314,21 @@ describe("POST /files/{entityId}/transcribe — bounded by the key's grant", () 
     const res = await post("pinned", AUDIO_A);
     expect(res.status).toBe(422);
     expect(((await res.json()) as Body).code).toBe("refused");
+  });
+
+  it("the pod's cloud switch off ⇒ 503 not_configured, the AI service never asked", async () => {
+    await q(`insert into pod_settings (settings) values ($1::jsonb)`, [
+      JSON.stringify({ transcription: { order: [], allowCloud: false } }),
+    ]);
+    try {
+      const res = await post("pinned", AUDIO_A);
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as Body).code).toBe("not_configured");
+      expect(h.resolveCalls).toEqual([]);
+      expect(h.transcribe).not.toHaveBeenCalled();
+    } finally {
+      await q(`delete from pod_settings`);
+    }
   });
 
   it("unknown ⇒ 404, non-uuid ⇒ 400, no read scope ⇒ 403 — never a call", async () => {

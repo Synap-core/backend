@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * Who holds a role, as a card or a table row draws it: an avatar stack and
+ * Who holds a role, as a card or a grid row draws it: an avatar stack and
  * "3 agents · 1 key" (`grantRoles.holders`). Loading and a failed read draw
- * nothing here: the page says a failed read ONCE, above its cards or table,
+ * nothing here: the page says a failed read ONCE, above its cards or grid,
  * with Retry (never "No one", never the same sentence on every card). A role
  * the read names with no holder says "No one yet".
  */

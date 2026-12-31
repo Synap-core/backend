@@ -31,7 +31,7 @@ import type {
   ObjectFramePage,
 } from "../object/views/object-frame";
 import type { LoadFailure } from "../object/load-failure";
-import { FillBottomGapContext } from "../object/content/fill-height";
+import { FillRegionContext } from "../object/content/fill-height";
 import {
   pageCellPlaceKey,
   pageWindowControls,
@@ -110,15 +110,15 @@ export function BesidePage({ title, cell }: ObjectFramePage) {
           ]}
         />
       )}
-      {/* The panel ends at the window's foot: nothing is left under it. */}
-      <FillBottomGapContext.Provider value={0}>
+      {/* The panel's height is the layout's: the cell stretches to it. */}
+      <FillRegionContext.Provider value>
         <div
           key={pageCellPlaceKey(BESIDE_PAGE_PLACE)}
           className="flex min-h-0 flex-1 flex-col"
         >
           {cell(BESIDE_PAGE_PLACE)}
         </div>
-      </FillBottomGapContext.Provider>
+      </FillRegionContext.Provider>
     </div>
   );
 }

@@ -195,6 +195,8 @@ const GATED_WRITE_ROUTES: Readonly<Record<string, Gate>> = {
   "POST /files/uploads/finalize": "canWrite",
   // rest/cells.ts — a person's define needs the write floor, an agent's the gate.
   "POST /cells/define": "canWrite",
+  // rest/users.ts — the person's "last seen" marker: `preference.update`.
+  "PUT /users/me/seen": "grantWriteDenial",
   // rest/capture.ts — drafting a process into a space: its write floor.
   "POST /capture/draft-process": "assertWorkspaceWrite",
   // rest/commands.ts — running a command is a governed write.
@@ -207,8 +209,9 @@ const GATED_WRITE_ROUTES: Readonly<Record<string, Gate>> = {
   // rest/focus-sessions.ts — a run claim needs the key's session update right
   // where the session counts (the PATCH door's check).
   "POST /focus-sessions/:id/run-claim": "grantWriteDenial",
-  // The GitHub pass (design 2763e190 G2b) leads to writes on the session's
+  // The code pass (design 2763e190 G2b), by both its names, leads to writes on the session's
   // work: the claim's check, before the live-run check.
+  "POST /focus-sessions/:id/code-pass": "grantWriteDenial",
   "POST /focus-sessions/:id/github-pass": "grantWriteDenial",
 };
 
@@ -370,6 +373,16 @@ const GATED_ELSEWHERE: Readonly<
     via: "resolveScopedSurface",
     load: () => import("../services/whiteboards/scoped-board.js"),
     why: "the board of a place: the place's read floor (space readable, project visible, the key's binding and grant), then the make bounded by grantWriteDenial (view.create in the place); shared with tRPC views.resolveScopedSurface",
+  },
+  "POST /knowledge": {
+    via: "createKnowledgeKey",
+    load: () => import("../services/knowledge/write-knowledge-key.js"),
+    why: "the one write of a knowledge key: knowledgeKey/create through checkPermissionOrPropose (an agent's create follows its review rules), shared with PUT /knowledge/:key and MCP synap_capture global",
+  },
+  "POST /agent-runs": {
+    via: "mayWriteStoredRow",
+    load: () => import("../utils/stored-row-write.js"),
+    why: "a run stamped with a space needs write access there: the access door's canWrite on that space, judged for the acting person",
   },
   "POST /comments": {
     via: "postComment",
@@ -780,6 +793,10 @@ const GRANT_CHECKED_DEEPER: Readonly<
     chain: [{ name: "approve", file: "routers/proposals.ts" }],
     why: "proposals.approve asks the key's proposal.approve right on the proposal's own space, project and object first (assertMayDecideProposal); applyProposalApproval names the space to the grant again",
   },
+  "POST /proposals/:id/approve-in-app": {
+    chain: [{ name: "approveInApp", file: "routers/proposals.ts" }],
+    why: "proposals.approveInApp asks the key's proposal.approve_ordinary right first (assertMayDecideProposal), then ordinaryApprovalVerdict names the proposal's own space to the grant again",
+  },
   "POST /surfaces/attach": {
     chain: [
       { name: "attachSurface", file: "services/surfaces/attach.ts" },
@@ -804,7 +821,7 @@ const GRANT_CHECKED_DEEPER: Readonly<
   },
   "POST /proposals/:id/reject": {
     chain: [{ name: "reject", file: "routers/proposals.ts" }],
-    why: "proposals.reject asks the key's proposal.reject right first (assertMayDecideProposal), then the proposal's own space through assertCanReviewProposal",
+    why: "proposals.reject asks the key's proposal.reject right first (assertMayDecideProposal), then the proposal's own space through assertCanReviewProposal; an app's person token holding only the in-app right goes to proposals.rejectInApp, which asks proposal.approve_ordinary first, then on the proposal's own space (inAppRefusalVerdict)",
   },
   "POST /proposals/:id/revert": {
     chain: [{ name: "revert", file: "routers/proposals.ts" }],
@@ -1203,6 +1220,7 @@ describe("Hub REST non-GET routes name their gate (closed by default)", () => {
    */
   const T0_APPROVE_TIER = [
     "POST /proposals/:id/approve",
+    "POST /proposals/:id/approve-in-app",
     "POST /proposals/:id/reject",
     "POST /proposals/:id/revert",
     "POST /proposals/dev-approval",

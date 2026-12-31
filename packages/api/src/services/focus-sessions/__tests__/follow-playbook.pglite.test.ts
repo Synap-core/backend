@@ -267,9 +267,13 @@ beforeAll(async () => {
   }
   // A KNOWN principal (Sites W2 S2): an id with no `users` row is an unknown
   // principal and reads no pod-level row (pod-wide globals, pod-visible
-  // workspaces) — `podReaderWhere`. This fixture models provisioned users.
+  // workspaces) — `podReaderWhere`. Nor does a person with no seat, so this
+  // fixture's people are pod members.
   await h.client!.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
+  );
+  await h.client!.exec(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), '${USER}', 'member')`
   );
   await h.client!.exec(
     `create unique index if not exists idx_links_unique_edge on links (from_type, from_id, to_type, to_id, link_type);`
@@ -757,7 +761,6 @@ describe("the PROPOSED path is not a silent no-op", () => {
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);
@@ -810,6 +813,45 @@ describe("params on the follow path (E3, decision a93a7086 Q4)", () => {
     expect(row.playbook_id).toBeNull();
     expect(await paramSlotsOf(sessionId)).toEqual([]);
     expect(await runsOf(playbookId)).toEqual([]);
+  });
+
+  it("an AGENT's follow whose goal still reads {audience} is REFUSED naming it: nothing attached", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    await q(`update focus_sessions set goal = $2 where id = $1`, [
+      sessionId,
+      "Prospects for {audience}",
+    ]);
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      agentUserId: AGENT,
+      followPlaybookId: playbookId,
+      params: { audience: "founders" },
+    });
+    if (res.status !== "updated") throw new Error(res.status);
+    expect(res.follow).toBeUndefined();
+    expect(res.followRefusal).toMatch(/goal still reads \{audience\}/);
+    expect((await readRow(sessionId)).playbook_id).toBeNull();
+    expect(await runsOf(playbookId)).toEqual([]);
+  });
+
+  it("CONTROL — a PERSON's follow with the same goal attaches (the refusal is for an agent)", async () => {
+    const sessionId = await seedSession({ outputs: [] });
+    await q(`update focus_sessions set goal = $2 where id = $1`, [
+      sessionId,
+      "Prospects for {audience}",
+    ]);
+    const playbookId = await seedPlaybook({ params: [AUDIENCE] });
+    const res = await updateFocusSession({
+      sessionId,
+      userId: USER,
+      followPlaybookId: playbookId,
+      params: { audience: "founders" },
+    });
+    if (res.status !== "updated") throw new Error(res.status);
+    expect(res.followRefusal).toBeUndefined();
+    expect((await readRow(sessionId)).playbook_id).toBe(playbookId);
   });
 
   it("an AGENT's follow that passes the param attaches and owes nothing", async () => {
@@ -1030,7 +1072,6 @@ describe("params on the follow path (E3, decision a93a7086 Q4)", () => {
       deps: {
         reportProposalOutcome: () => undefined,
         emitProposalReviewed: () => undefined,
-        emitSideEffects: () => undefined,
         notify: async () => undefined,
       },
     } as never);

@@ -4,6 +4,7 @@
  * Creates a focus session (goal-bound work session) with governance gating.
  * Idempotent by correlationId. Emits realtime events for browser mirroring.
  */
+import { START_STANDING_META_KEY } from "./session-metadata.js";
 import {
   openStageSession,
   resolveTrackFiling,
@@ -12,6 +13,7 @@ import {
   db,
   focusSessions,
   playbooks,
+  channels,
   eq,
   and,
   drizzleSql,
@@ -31,6 +33,7 @@ import {
   insertPlaybookRun,
   runHolder,
   starterHolder,
+  profiles,
 } from "@synap/database";
 import {
   checkPermissionOrPropose,
@@ -44,6 +47,7 @@ import { AccessContext, scopedDb } from "../../access/index.js";
 import { TRPCError } from "@trpc/server";
 import { randomUUID } from "node:crypto";
 import { ensureSessionChannel } from "./ensure-session-channel.js";
+import { findStandingSession } from "./standing-sessions.js";
 import { createLogger } from "@synap-core/core";
 import {
   getAgentFocusProjectId,
@@ -81,8 +85,11 @@ import {
   droppedAskWarnings,
   outputKeyWarnings,
   sanitizeDeclaredOutputs,
+  vetAskNextTimeOutputs,
 } from "./update-session.js";
 import { fileAskList } from "./file-ask-list.js";
+import { barePermissionAskRefusal } from "./bare-permission-ask.js";
+import { readFittingStart } from "./fitting-start.js";
 import {
   withBirthStageSlots,
   writeSessionBirthSubjectMove,
@@ -129,11 +136,31 @@ import {
 } from "./find-open-session-twin.js";
 import {
   missingParamsRefusal,
+  missingRecordRefusal,
+  wrongRecordRefusal,
   PARAM_SLOT_CIRCUMSTANCE,
   paramOwedSlots,
+  unfilledPlaceholderRefusal,
+  unfilledPlaceholders,
 } from "./param-slots.js";
-import { fillRunParams } from "../playbooks/fill-run-params.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import {
+  assertRunSubjectMatchesPlaybook,
+  SubjectKindMismatchError,
+} from "../playbooks/assert-subject-kind.js";
+import { subjectProfileSlug } from "../playbooks/pinned-subject.js";
+import {
+  recordNamedInParams,
+  startAnswers,
+} from "../playbooks/fill-run-params.js";
+import { announceRunInputs } from "../playbooks/announce-run-inputs.js";
+import { visibleProfileWhere } from "../diagnose/schema-contract.js";
+import { dispatchOwed } from "@synap/events";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
+import {
+  askerOnSlot,
+  oweSlotsAsked,
+  stampPlaybookAsks,
+} from "./slot-asked-event.js";
 import { enqueueSessionRecall } from "./session-recall.js";
 import {
   gateAgentHandOff,
@@ -469,6 +496,18 @@ export interface CreateFocusSessionParams {
    */
   oneOpenPerStage?: boolean;
   /**
+   * ONE open session per (user, clientKey): inside the insert transaction, take
+   * an advisory lock, re-read the open session carrying that key and return it
+   * as `deduped` instead of inserting (the Pod care session,
+   * `standing-sessions.ts`). Ignored without `clientKey`.
+   */
+  oneOpenPerClientKey?: boolean;
+  /**
+   * INTERNAL ONLY — `metadata.standing` (server-owned), stamped at birth: the
+   * session stays open and no sweep ends it. No public door declares it.
+   */
+  standing?: "pod-care";
+  /**
    * Binary acceptance criteria — the definition of done (`focus_sessions.
    * criteria`, Lane B's contract). Validated with the shared write schema; at
    * most `MAX_SESSION_CRITERIA`. A template's own criteria are added after.
@@ -698,6 +737,34 @@ export type CreateFocusSessionResult =
       goalCriteria?: string;
     };
 
+/**
+ * Is this slug a role a record wears, and which kinds may wear it? Only from
+ * the roles this person sees: another's private one names nothing here.
+ */
+async function roleFacts(
+  slug: string,
+  userId: string
+): Promise<{ role: boolean; wornBy: string[] | null }> {
+  const roles = await db
+    .select({ kinds: profiles.applicableKinds })
+    .from(profiles)
+    .where(
+      and(
+        eq(profiles.slug, slug),
+        eq(profiles.profileKind, "role"),
+        eq(profiles.isActive, true),
+        visibleProfileWhere(userId)
+      )
+    );
+  return {
+    role: roles.length > 0,
+    // A role named so in several spaces: what any of them allows.
+    wornBy: roles.some((r) => !r.kinds?.length)
+      ? null
+      : [...new Set(roles.flatMap((r) => r.kinds ?? []))],
+  };
+}
+
 export async function createFocusSession(
   params: CreateFocusSessionParams
 ): Promise<CreateFocusSessionResult> {
@@ -716,7 +783,7 @@ export async function createFocusSession(
     channelId = null,
     agentIds: requestedAgentIds = [],
     templateId: requestedTemplateId = null,
-    expectedOutputs = [],
+    expectedOutputs: declaredOutputs = [],
     parentSessionId = null,
     suspendedIntent = null,
     forOutput = null,
@@ -857,6 +924,25 @@ export async function createFocusSession(
     });
   }
 
+  // A goal's conversation is never a session's room: everyone who reads the
+  // goal reads it, and the pod writes a session's private record into its room.
+  if (channelId) {
+    const [goalRoom] = await db
+      .select({ id: channels.id })
+      .from(channels)
+      .where(
+        and(eq(channels.id, channelId), eq(channels.contextObjectType, "track"))
+      )
+      .limit(1);
+    if (goalRoom) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "A goal's conversation is not a session's room: start without channelId, then take charge with synap_update_session holds.",
+      });
+    }
+  }
+
   // A subject named by an identity (`subject-ref.ts`): one way to name it per
   // call, refused in words otherwise.
   if (
@@ -874,7 +960,7 @@ export async function createFocusSession(
     subjectRef && subjectRefKeys(subjectRef).length
       ? await resolveSubjectRef(userId, subjectRef)
       : null;
-  const subjectEntityId =
+  const namedSubjectId =
     subjectRefResolution?.status === "resolved"
       ? subjectRefResolution.entityId
       : explicitSubjectEntityId;
@@ -886,19 +972,18 @@ export async function createFocusSession(
   // start door. The tRPC and Hub doors used to floor it themselves and MCP
   // `start_session` did not, so an agent could anchor a session on any entity
   // id in the pod and read its title back: a read oracle.
-  if (
-    subjectEntityId &&
-    !(await isOutputRefVisible({
-      userId,
-      kind: "entity",
-      refId: subjectEntityId,
-    }))
-  ) {
-    throw new TRPCError({
-      code: "NOT_FOUND",
-      message: `No entity ${subjectEntityId} you can access`,
-    });
-  }
+  const refuseUnseenSubject = async (id: string | null): Promise<void> => {
+    if (
+      id &&
+      !(await isOutputRefVisible({ userId, kind: "entity", refId: id }))
+    ) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: `No entity ${id} you can access`,
+      });
+    }
+  };
+  await refuseUnseenSubject(namedSubjectId);
 
   // THE SAME FLOOR for the TARGETS (`session-targets.ts`): every id an
   // entity the caller can see, refused before anything is read or filed.
@@ -1000,6 +1085,19 @@ export async function createFocusSession(
       { code: "BAD_REQUEST" }
     );
   }
+  // The kind of record the playbook works on. One named only in its params is
+  // the session's subject all the same, under the same floor.
+  const recordKind = subjectProfileSlug(playbook?.subjectProfile);
+  const paramSubjectId =
+    playbook && !namedSubjectId
+      ? recordNamedInParams({
+          declared: readPlaybookParams(playbook.params),
+          supplied: params.params,
+          recordKind,
+        })
+      : null;
+  await refuseUnseenSubject(paramSubjectId);
+  const subjectEntityId = namedSubjectId ?? paramSubjectId;
   // What the caller itself declared as done: a goal's copy never holds the
   // close, so it does not say it (NO_CRITERIA below).
   const declaresCriteria = criteria.some((c) => !c.fromGoal);
@@ -1183,6 +1281,7 @@ export async function createFocusSession(
         title,
         goal,
         excludeGoalTemplates: true,
+        subjectEntityId,
       });
     } catch (err) {
       // Suggestions are a courtesy, never a gate. A failed lookup must not
@@ -1231,10 +1330,10 @@ export async function createFocusSession(
   //
   // Thrown as FORBIDDEN rather than returned: this result type has no refusal
   // member, and the door beside it (`perm.denied`) already refuses this way.
-  if (expectedOutputs.length > 0) {
+  if (declaredOutputs.length > 0) {
     const unreachable = await findUnreachableOutputRefs({
       userId,
-      outputs: expectedOutputs,
+      outputs: declaredOutputs,
     });
     if (unreachable.length > 0) {
       throw Object.assign(new Error(unreachableOutputRefError(unreachable)), {
@@ -1252,6 +1351,15 @@ export async function createFocusSession(
   // 91191f04, 2026-09-14). The dedup hash strips `id`, so retries still dedup.
   // A held start's replay brings back the id it was first given (see above).
   const sessionId = heldSessionId ?? randomUUID();
+
+  // "Automate this next time" opens a proposal: the ONE vet every ask door runs
+  // (`vetAskNextTime`). A new session has no proposal of its own yet, so a
+  // foreign id on a declared slot is dropped and said back in `warnings`.
+  const vettedStart = await vetAskNextTimeOutputs(declaredOutputs, {
+    sessionId,
+    author: agentUserId ?? userId,
+  });
+  const expectedOutputs = vettedStart.outputs;
 
   // TRACK PARAMS (0274) — resolved BEFORE the membrane so a mistyped answer
   // refuses its author rather than landing in a human's queue. Only when no
@@ -1272,16 +1380,62 @@ export async function createFocusSession(
   }
 
   // What the subject answers is never asked, of an agent or of a person.
-  const playbookFill = playbook
-    ? await fillRunParams({
-        declared: readPlaybookParams(playbook.params),
-        supplied: params.params,
+  const answersWith = (
+    subjectId: string | null,
+    supplied: Record<string, unknown> | undefined
+  ) =>
+    startAnswers({
+      recordKind,
+      declared: readPlaybookParams(playbook!.params),
+      supplied,
+      subjectId,
+      userId,
+      workspaceId: workspaceId ?? null,
+      database: db,
+    });
+
+  // THE SUBJECT IS OF THE PLAYBOOK'S KIND, as the run door asks it, where the
+  // playbook REQUIRES its record: on another one it has nothing to work on. One
+  // that can do without starts on any record, and its steps leave that one
+  // alone (`subjectMove` says so). Its roles are read in every space the caller
+  // reads: a goal offers the records of its project, whatever space gave them
+  // the role, and an offer is a start this door takes.
+  if (
+    playbook &&
+    subjectEntityId &&
+    (await answersWith(null, undefined)).ofRecord.length > 0
+  ) {
+    try {
+      await assertRunSubjectMatchesPlaybook({
         subjectId: subjectEntityId,
+        subjectProfile: playbook.subjectProfile,
         userId,
-        workspaceId: workspaceId ?? null,
-        database: db,
-      })
+      });
+    } catch (err) {
+      if (!agentUserId || !(err instanceof SubjectKindMismatchError)) throw err;
+      const { expected, actual, subjectId } = err;
+      throw new SubjectKindMismatchError({
+        expected,
+        actual,
+        subjectId,
+        message: wrongRecordRefusal(
+          {
+            kind: expected,
+            ...(await roleFacts(expected, userId)),
+            projectId,
+            inGoal: !!trackId,
+            label: expected,
+          },
+          actual,
+          playbook.name
+        ),
+      });
+    }
+  }
+  const answers = playbook
+    ? await answersWith(subjectEntityId, params.params)
     : null;
+  const playbookFill = answers?.fill ?? null;
 
   // E3 (founder, 2026-10-27): a required param of the playbook an AGENT
   // started this session from, left unanswered, goes back to that agent before
@@ -1290,16 +1444,56 @@ export async function createFocusSession(
   // not the agent's to supply (they are the person's answers on their own
   // goal, and `startStageSession` takes none), so they still owe.
   if (agentUserId && playbook) {
-    const { missingRequired } = validatePlaybookParams(
-      readPlaybookParams(playbook.params),
-      playbookFill?.values
+    const { missing = [], ofRecord = [] } = answers ?? {};
+    if (missing.length > 0) {
+      const words =
+        recordKind && ofRecord.length > 0
+          ? missingRecordRefusal(
+              {
+                kind: recordKind,
+                ...(await roleFacts(recordKind, userId)),
+                projectId,
+                inGoal: !!trackId,
+                label: ofRecord[0]!.label ?? recordKind,
+              },
+              missing.filter((p) => !ofRecord.includes(p)),
+              playbook.name
+            )
+          : missingParamsRefusal(missing, playbook.name);
+      throw Object.assign(new Error(words), { code: "BAD_REQUEST" });
+    }
+    // A goal or title that still reads `{input}` is a run that starts on a
+    // placeholder: refused too, naming the input (the missing-value rule above
+    // is about the VALUE, this one about the TEXT the run reads).
+    const unfilled = unfilledPlaceholders(
+      [goal, title],
+      readPlaybookParams(playbook.params)
     );
-    if (missingRequired.length > 0) {
+    if (unfilled.length > 0) {
       throw Object.assign(
-        new Error(missingParamsRefusal(missingRequired, playbook.name)),
+        new Error(unfilledPlaceholderRefusal(unfilled, playbook.name)),
         { code: "BAD_REQUEST" }
       );
     }
+  }
+
+  // A PERMISSION QUESTION WITH NO REQUEST is refused to the agent that wrote it
+  // (`bare-permission-ask.ts`). One it names is filed here, and joined below.
+  let permissionRequestId: string | undefined;
+  let keepOwnCard: ReadonlySet<string> | undefined;
+  if (agentUserId && expectedOutputs.length > 0) {
+    const permissionAsk = await barePermissionAskRefusal({
+      sessionId: null,
+      before: [],
+      after: sanitizeDeclaredOutputs(expectedOutputs),
+    });
+    if (permissionAsk.refusal) {
+      throw Object.assign(new Error(permissionAsk.refusal), {
+        code: "BAD_REQUEST",
+      });
+    }
+    permissionRequestId = permissionAsk.requestId;
+    keepOwnCard = permissionAsk.keepOwnCard;
   }
 
   const perm = await checkPermissionOrPropose({
@@ -1468,13 +1662,34 @@ export async function createFocusSession(
   const declaredSlots = fileAskList(
     [],
     sanitizeDeclaredOutputs(expectedOutputs),
-    { door: "session_start", provenance: { askedBy: agentUserId } }
+    {
+      door: "session_start",
+      provenance: { askedBy: agentUserId },
+      ...(permissionRequestId
+        ? {
+            context: {
+              now: new Date(),
+              openAccessRequestId: permissionRequestId,
+              keepOwnCard,
+            },
+          }
+        : {}),
+    }
   );
-  const playbookSlots: ExpectedOutput[] = playbook
+  // A record already further on: the run is born at the step that fits it, and
+  // owes nothing of the steps behind (`fitting-start.ts`).
+  const fitting =
+    playbook && bornStatus === "active"
+      ? await readFittingStart({ playbook, subjectEntityId, workspaceId })
+      : null;
+  const bornCriteria = fitting?.criteria(sessionCriteria) ?? sessionCriteria;
+  const methodDeclares = playbook
     ? sanitizeDeclaredOutputs(
         playbookSlotsMissingFrom(playbook, [...declaredSlots, ...paramSlots])
       )
     : [];
+  const playbookSlots: ExpectedOutput[] =
+    fitting?.outputs(methodDeclares) ?? methodDeclares;
 
   // Session + its playbook_runs ledger row land in ONE transaction: the
   // correlationId idempotency check returns the existing session on retry, so
@@ -1497,6 +1712,17 @@ export async function createFocusSession(
         trackId,
         trackStage,
         userId,
+        tx as unknown as typeof db
+      );
+      if (open) return { deduped: open, session: undefined };
+    }
+    if (params.oneOpenPerClientKey && clientKey) {
+      await tx.execute(
+        drizzleSql`select pg_advisory_xact_lock(hashtext(${`client-key-session|${userId}|${clientKey}`}))`
+      );
+      const open = await findStandingSession(
+        userId,
+        clientKey,
         tx as unknown as typeof db
       );
       if (open) return { deduped: open, session: undefined };
@@ -1535,14 +1761,23 @@ export async function createFocusSession(
     const derivedTitle = title ? null : derivedSessionTitle({ goal, playbook });
     // The playbook's own slots and its missing parameters: filed by the
     // playbook, never stamped with the agent's provenance.
-    const birthSlots = fileAskList(
-      declaredSlots,
-      [
-        // An agent declaring a slot the person owes from birth asked it.
-        ...withBirthStageSlots(playbook, [...declaredSlots, ...playbookSlots]),
-        ...paramSlots,
-      ],
-      { door: "session_start_playbook" }
+    const methodSlots = withBirthStageSlots(
+      playbook,
+      [...declaredSlots, ...playbookSlots],
+      fitting?.stageKey
+    );
+    const birthSlots = stampPlaybookAsks(
+      fileAskList(
+        declaredSlots,
+        [
+          // An agent declaring a slot the person owes from birth asked it.
+          ...methodSlots,
+          ...paramSlots,
+        ],
+        { door: "session_start_playbook" }
+      ),
+      // What follows the caller's own declarations is the playbook's.
+      methodSlots.slice(declaredSlots.length)
     );
 
     const fields = {
@@ -1566,10 +1801,17 @@ export async function createFocusSession(
       // exists to strip exactly the `owner`/`owedSince` a caller must not
       // forge. The first stage's own outputs are owed from birth too
       // (`withBirthStageSlots`), the rule every later advance applies.
-      ...sessionDefinitionColumns(playbook, birthSlots, sessionCriteria),
+      ...sessionDefinitionColumns(
+        playbook,
+        birthSlots,
+        bornCriteria,
+        fitting?.stageKey
+      ),
     };
 
     let session: typeof focusSessions.$inferSelect | undefined;
+    // What the adopted receipt already asked: never announced again.
+    let adopteeOutputs: ExpectedOutput[] = [];
     if (adoptId) {
       // A name a person or agent chose survives adoption; a DERIVED one does
       // not (it describes the writes that opened the row, not this goal).
@@ -1578,10 +1820,12 @@ export async function createFocusSession(
           title: focusSessions.title,
           metadata: focusSessions.metadata,
           workspaceId: focusSessions.workspaceId,
+          expectedOutputs: focusSessions.expectedOutputs,
         })
         .from(focusSessions)
         .where(eq(focusSessions.id, adoptId))
         .limit(1);
+      adopteeOutputs = (adoptee?.expectedOutputs ?? []) as ExpectedOutput[];
       const adoptKeepsTitle = adoptee ? !canAutoRetitle(adoptee) : false;
       // ADOPT the client's auto-opened session. It stops being a write receipt
       // (the `kind` marker goes) and becomes this unit of work, bound to the
@@ -1616,6 +1860,7 @@ export async function createFocusSession(
             {
               clientKey,
               adoptedAt: new Date().toISOString(),
+              ...(fitting ? { [START_STANDING_META_KEY]: fitting.say } : {}),
               ...stepTimeMeta,
               ...(params.governance ? { governance: params.governance } : {}),
               ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
@@ -1686,12 +1931,14 @@ export async function createFocusSession(
         subjectEntityId,
         templateId,
         playbook,
+        startStageKey: fitting?.stageKey,
         expectedOutputs: birthSlots,
-        criteria: sessionCriteria,
+        criteria: bornCriteria,
         // Binds the session to the calling client (write attribution); an
         // explicit title is its author's (agent or person), which automation
         // never renames.
         metadata: {
+          ...(fitting ? { [START_STANDING_META_KEY]: fitting.say } : {}),
           ...(clientKey
             ? { clientKey, ...conversationCwdPatch(clientKey) }
             : {}),
@@ -1700,6 +1947,7 @@ export async function createFocusSession(
           // The role the agents it starts handed to wear (`handedRole`).
           ...handedRolePatch(roleHandedAgentIds, handRole?.slug),
           ...(params.governance ? { governance: params.governance } : {}),
+          ...(params.standing ? { standing: params.standing } : {}),
           ...playbookOptOutPatch(params.templateId, params.bindOnFacts),
           ...workspacePlacementPatch(workspacePlacement),
           ...(title ? titleSourcePatch(agentUserId ? "agent" : "human") : {}),
@@ -1755,7 +2003,30 @@ export async function createFocusSession(
         definitionSnapshot: buildDefinitionSnapshot(playbook),
       });
     }
-    return { session: session!, adopted, deduped: undefined };
+    // A slot born owed by the person, filed by an AGENT, tells them. The
+    // person starting their own session is not news.
+    const needsYou = await oweSessionNeedsYou(tx as unknown as typeof db, {
+      sessionId: session!.id,
+      byAgent: !!agentUserId,
+      agentUserId,
+      reason: { kind: "slots", before: [], after: session!.expectedOutputs },
+    });
+    // Each ask this start CREATES, recorded with the row: all of a new row's,
+    // and on an adopted receipt only those it did not already hold.
+    const asked = await oweSlotsAsked(tx, {
+      userId,
+      sessionId: session!.id,
+      before: adopted ? adopteeOutputs : [],
+      after: (session!.expectedOutputs ?? []) as ExpectedOutput[],
+      askerOf: askerOnSlot,
+    });
+    return {
+      session: session!,
+      adopted,
+      deduped: undefined,
+      needsYou,
+      asked,
+    };
   });
   if (outcome.deduped) {
     return {
@@ -1790,11 +2061,19 @@ export async function createFocusSession(
   // the advance's own rule and writer (ungated writes, gated holds). After the
   // commit, never inside it: a subject write that fails is reported on the
   // reply, and never fails a session that already exists.
-  const subjectMove = await writeSessionBirthSubjectMove({
-    session: sessionOut,
-    userId,
-    agentUserId: agentUserId ?? null,
-  });
+  // Born further on, its record's status already stands: there is none to write.
+  const subjectMove = fitting
+    ? {
+        status: "skipped" as const,
+        reason: "already_set" as const,
+        now: fitting.now,
+        say: fitting.say,
+      }
+    : await writeSessionBirthSubjectMove({
+        session: sessionOut,
+        userId,
+        agentUserId: agentUserId ?? null,
+      });
 
   // The run a person handed to an agent: dispatched to it on the session's
   // room (a dispatch agent's provider task starts it; a pull agent finds it
@@ -1840,7 +2119,13 @@ export async function createFocusSession(
   // failure is logged), and the reply shows the slots it filed.
   if (sessionCriteria.some((c) => c.check.kind === "human" && c.outputKey)) {
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-    const grades = await fileDeclaredGradeSlots(sessionOut.id);
+    const grades = await fileDeclaredGradeSlots(sessionOut.id, {
+      handOff: { byAgent: !!agentUserId, agentUserId },
+      // A grade card is an ask of its own, born after the insert.
+      asked: { userId, agentUserId: null },
+    });
+    await dispatchOwed(grades.askedOwed);
+    await dispatchNeedsYou(grades.needsYou);
     if (grades.outputs) {
       sessionOut = { ...sessionOut, expectedOutputs: grades.outputs };
     }
@@ -1981,14 +2266,8 @@ export async function createFocusSession(
     ),
   });
 
-  // A slot born owed by the person, filed by an AGENT, tells them — once per
-  // session window. The person starting their own session is not news.
-  await notifySessionNeedsYou({
-    sessionId: sessionOut.id,
-    byAgent: !!agentUserId,
-    agentUserId,
-    reason: { kind: "slots", before: [], after: sessionOut.expectedOutputs },
-  });
+  await dispatchOwed(outcome.asked ?? []);
+  await dispatchNeedsYou(outcome.needsYou);
 
   const warnings = droppedAskWarnings(
     (expectedOutputs ?? []) as Parameters<typeof droppedAskWarnings>[0],
@@ -1998,6 +2277,7 @@ export async function createFocusSession(
   );
   // A criterion whose outputKey names no output of the session as born: it
   // checks nothing yet — said back, never refused (the update door's rule).
+  warnings.push(...vettedStart.notes);
   warnings.push(...outputKeyWarnings(criteria, sessionOut.expectedOutputs));
   if (gradeSlotsFailed) {
     warnings.push(
@@ -2011,6 +2291,21 @@ export async function createFocusSession(
   // is the floor if this enqueue drops. An ADOPTED session is a start too: the
   // auto-opened receipt only now becomes a unit of work with a goal.
   void enqueueSessionRecall(sessionOut.id, "start");
+
+  // The inputs a playbook start used that nobody gave (a declared default, a
+  // value its subject holds): one plain line in the room, never a question.
+  if (playbook && playbookFill) {
+    await announceRunInputs({
+      session: {
+        id: sessionOut.id,
+        userId,
+        channelId: sessionOut.channelId ?? null,
+      },
+      declared: readPlaybookParams(playbook.params),
+      supplied: params.params,
+      fill: playbookFill,
+    });
+  }
 
   // BIND ON FACTS (d01–d03): the explicit bind is recorded; otherwise the
   // ladder decides from facts and binds through the follow door. A courtesy

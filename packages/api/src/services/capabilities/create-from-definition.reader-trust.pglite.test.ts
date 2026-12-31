@@ -67,7 +67,6 @@ vi.mock("../../utils/split-brain-service.js", () => ({
 // delivery is not run.
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   dispatchOwed: async () => 0,
 }));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));

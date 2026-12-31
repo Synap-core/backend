@@ -59,13 +59,19 @@ describe("worker skip reasons", () => {
   it("every worker skip reason is an automation skip reason (one run-row vocabulary)", () => {
     const automation = new Set<string>(Object.values(AUTOMATION_SKIP_REASONS));
     const worker = Object.values(WORKER_SKIP_REASONS);
-    expect(worker.length).toBe(7);
+    expect(worker.length).toBe(9);
     for (const r of worker) expect(automation.has(r)).toBe(true);
   });
 
   it("reads as words, never a raw token", () => {
+    expect(humanizeToken(WORKER_SKIP_REASONS.subjectNotUsable)).toBe(
+      "Subject not usable"
+    );
     expect(humanizeToken(WORKER_SKIP_REASONS.approvalsBacklog)).toBe(
       "Approvals backlog"
+    );
+    expect(humanizeToken(WORKER_SKIP_REASONS.noWorkLeft)).toBe(
+      "No work left on it"
     );
     expect(humanizeToken(WORKER_TARGET_REASONS.movedByPerson)).toBe(
       "Moved by person"

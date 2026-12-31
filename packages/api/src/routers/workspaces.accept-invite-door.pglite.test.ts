@@ -12,8 +12,9 @@
  * OBSERVE the lifecycle call), the event log, and `auditLog` (to OBSERVE the
  * audit line: its writer is a raw postgres client this file cannot reach).
  *
- * Also pinned (console-security #72, kept by the door): a pod invite never
- * fans out into a system space (pod-admin).
+ * Also pinned (console-security #72, kept by the door): a pod invite seats the
+ * person in the spaces open to the pod, never in a members-only one, nor in a
+ * system space (pod-admin).
  */
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -54,8 +55,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     // package's own client, which the export swap above does not reach.
     recordInviteAcceptance: (invite: unknown, userId: string) =>
       call(actual.recordInviteAcceptance, invite, userId, h.db),
-    listPodInviteFanOutWorkspaceIds: () =>
-      call(actual.listPodInviteFanOutWorkspaceIds, h.db),
   };
 });
 
@@ -85,14 +84,19 @@ import {
   invites,
   inviteAcceptances,
   podMembers,
+  projectMembers,
+  projects,
   syncGeneration,
+  userPreferences,
 } from "@synap/database/schema";
+import { kratosAdmin } from "@synap/auth";
 import { registerSetupRoutes } from "./hub-protocol/rest/setup.js";
 import { workspacesRouter } from "./workspaces.js";
 
 const OWNER = "owner-1";
 const STUDIO = randomUUID();
 const PLAZA = randomUUID();
+const CLOSED = randomUUID();
 const POD_ADMIN = randomUUID();
 
 const BASIC =
@@ -151,24 +155,29 @@ beforeAll(async () => {
     invites,
     inviteAcceptances,
     podMembers,
+    projects,
+    projectMembers,
     syncGeneration,
+    userPreferences,
   ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   await h.client!.exec(
     `create unique index on invite_acceptances (invite_id);`
   );
   await h.client!.exec(`create unique index on pod_members (user_id);`);
-  for (const [id, name, slug] of [
-    [STUDIO, "Studio", null],
-    [PLAZA, "Plaza", null],
-    [POD_ADMIN, "Pod admin", "pod-admin"],
+  await h.client!.exec(`create unique index on user_preferences (user_id);`);
+  for (const [id, name, slug, visibility] of [
+    [STUDIO, "Studio", null, "pod_visible"],
+    [PLAZA, "Plaza", null, "pod_visible"],
+    [CLOSED, "Closed", null, "members"],
+    [POD_ADMIN, "Pod admin", "pod-admin", "pod_visible"],
   ])
     await h.client!.query(
       `insert into workspaces (id, name, owner_id, settings, system_slug, created_at, updated_at)
-       values ($1, $2, $3, '{}'::jsonb, $4, now(), now())`,
-      [id, name, OWNER, slug]
+       values ($1, $2, $3, jsonb_build_object('workspaceVisibility', $5::text), $4, now(), now())`,
+      [id, name, OWNER, slug, visibility]
     );
-  for (const ws of [STUDIO, PLAZA, POD_ADMIN])
+  for (const ws of [STUDIO, PLAZA, CLOSED, POD_ADMIN])
     await h.client!.query(
       `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
       [randomUUID(), ws, OWNER]
@@ -240,7 +249,7 @@ describe("Create account and join goes through the one accept door", () => {
     ).toEqual([]);
   });
 
-  it("a pod invite: pod member, every ORDINARY space, never pod-admin, CP told", async () => {
+  it("a pod invite: pod member, every OPEN space, never a closed one or pod-admin, CP told", async () => {
     const created = await owner().createInvite({
       type: "pod",
       email: "carol@example.com",
@@ -306,5 +315,152 @@ describe("Create account and join goes through the one accept door", () => {
         }),
       ])
     );
+  });
+
+  it("a pod invite sends the member's access and reports when the CP linked Synap Cloud", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ ok: true, cloudLinked: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+      )
+    );
+    await h.client!.query(
+      `insert into users (id, email, name) values ('gil-1', 'gil@example.com', 'Gil')`
+    );
+    const created = await owner().createInvite({
+      type: "pod",
+      email: "gil@example.com",
+      role: "editor",
+    });
+    const gil = workspacesRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: "gil-1",
+      workspaceId: STUDIO,
+    } as never);
+    await expect(
+      gil.acceptInvite({ token: created.token })
+    ).resolves.toMatchObject({
+      status: "accepted",
+      type: "pod",
+      cloudLinked: true,
+    });
+    expect(lifecycleCalls()).toEqual([
+      expect.objectContaining({
+        inviteToken: created.token,
+        access: expect.objectContaining({ podRole: "member" }),
+      }),
+    ]);
+    // Kept for the page the person comes back to after Synap Cloud.
+    expect(
+      await rowsOf(
+        `select ui_preferences ? 'cloudLinkRecordedAt' as kept from user_preferences where user_id = $1`,
+        ["gil-1"]
+      )
+    ).toEqual([{ kept: true }]);
+  });
+
+  it("a CP that fails or does not link leaves the join whole and no cloudLinked", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("down", { status: 500 }))
+    );
+    await h.client!.query(
+      `insert into users (id, email, name) values ('fay-1', 'fay@example.com', 'Fay')`
+    );
+    const created = await owner().createInvite({
+      type: "pod",
+      email: "fay@example.com",
+      role: "editor",
+    });
+    const fay = workspacesRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: "fay-1",
+      workspaceId: STUDIO,
+    } as never);
+    const result = await fay.acceptInvite({ token: created.token });
+    expect(result).toMatchObject({ status: "accepted", type: "pod" });
+    expect(result).not.toHaveProperty("cloudLinked");
+    expect(
+      await rowsOf(`select pod_role from pod_members where user_id = $1`, [
+        "fay-1",
+      ])
+    ).toEqual([{ pod_role: "member" }]);
+  });
+});
+
+describe("an invite of a type this version does not know gives nothing", () => {
+  /** A row a newer version wrote: made as a pod invite, then retyped. */
+  async function unknownInvite(email: string) {
+    const created = await owner().createInvite({
+      type: "pod",
+      email,
+      role: "viewer",
+    });
+    await h.client!.query(
+      `update invites set type = 'from_a_newer_pod' where id = $1`,
+      [created.id]
+    );
+    h.audits = [];
+    return created;
+  }
+  const accessOf = async (userId: string) => ({
+    spaces: await rowsOf(
+      `select workspace_id from workspace_members where user_id = $1`,
+      [userId]
+    ),
+    pod: await rowsOf(`select pod_role from pod_members where user_id = $1`, [
+      userId,
+    ]),
+  });
+  const typeOf = (id: string) =>
+    rowsOf(`select type from invites where id = $1`, [id]);
+
+  it("a signed-in accept is refused: no seat, no trace, the invite unspent", async () => {
+    await h.client!.query(
+      `insert into users (id, email, name) values ('eve-1', 'eve@example.com', 'Eve')`
+    );
+    const invite = await unknownInvite("eve@example.com");
+    const eve = workspacesRouter.createCaller({
+      db: h.db,
+      authenticated: true,
+      userId: "eve-1",
+      workspaceId: null,
+    } as never);
+
+    await expect(
+      eve.acceptInvite({ token: invite.token })
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    expect(await accessOf("eve-1")).toEqual({ spaces: [], pod: [] });
+    expect(await typeOf(invite.id)).toEqual([{ type: "from_a_newer_pod" }]);
+    expect(h.audits).toEqual([]);
+    expect(lifecycleCalls()).toEqual([]);
+  });
+
+  it("Create account and join is refused before any account is made", async () => {
+    const invite = await unknownInvite("frank@example.com");
+    h.nextIdentity = "frank-1";
+    vi.mocked(kratosAdmin.createIdentity).mockClear();
+
+    const res = await createAccountAndJoin(invite.token, "frank@example.com");
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: "INVITE_TYPE_UNKNOWN" });
+    expect(kratosAdmin.createIdentity).not.toHaveBeenCalled();
+    expect(await accessOf("frank-1")).toEqual({ spaces: [], pod: [] });
+    expect(await typeOf(invite.id)).toEqual([{ type: "from_a_newer_pod" }]);
+  });
+
+  it("its preview is never drawn as a pod invite", async () => {
+    const invite = await unknownInvite("grace@example.com");
+    await expect(
+      owner().previewInvite({ token: invite.token })
+    ).resolves.toBeNull();
   });
 });

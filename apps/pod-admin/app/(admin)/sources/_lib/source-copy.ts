@@ -17,6 +17,16 @@ export const en = {
   "summary.synced": "Up to date. Last brought in {when}.",
   "summary.synced.never": "Up to date.",
   "summary.paused": "It brings nothing in while paused.",
+  // The records inside the records it brings (the songs of each playlist).
+  "members.progress":
+    "Bringing in {members}: {read} so far, {done} of {known} {parents} done.",
+  "members.progressOf":
+    "Bringing in {members}: {read} of {announced} so far, {done} of {known} {parents} done.",
+  "members.notStarted": "Its {members} have not been read yet.",
+  "members.stopped":
+    "Some {members} did not come in: {done} of {known} {parents} done.",
+  "members.failed":
+    "{n, plural, one {# could not be read and is tried again.} other {# could not be read and are tried again.}}",
   // A failure: ONE sentence per remedy, never the raw error (Sources wave
   // 9783abbc, defect 5); the raw text is only behind "Details".
   "failure.reconnect":
@@ -27,6 +37,8 @@ export const en = {
     "{service} refuses until something is turned on in its own settings. Ask your pod admin to turn it on.",
   "failure.permission":
     "It needs a permission you can grant: its request waits for you.",
+  "failure.choose_space":
+    "Several of your spaces can hold what it brings: one must be chosen.",
   "failure.rate_limit":
     "{service} asked to wait. Synap tries again on its own.",
   "failure.rate_limit.until":
@@ -43,6 +55,7 @@ export const en = {
   "remedy.reconnect": "Sign-in no longer works",
   "remedy.provider_setup": "Needs a setting turned on at {service}",
   "remedy.permission": "Needs a permission",
+  "remedy.choose_space": "Needs a space to be chosen",
   "remedy.rate_limit": "{service} asked to wait",
   "remedy.temporary": "A temporary problem",
   "remedy.our_bug": "Failed on our side",
@@ -50,17 +63,12 @@ export const en = {
   "primary.reviewOne": "Review what waits",
   "primary.reviewMany": "Review {n} waiting",
   "primary.syncAgain": "Sync again",
-  "more.label": "More",
-  "more.syncNow": "Sync now",
   "more.openTool": "Open its tool",
   "sync.queued": "A sync is on its way.",
   "sync.debounced": "A sync is already on its way.",
   "sync.failed": "Couldn’t start a sync.",
-  // Not one of yours (or it brings nothing): the doors are the owner's.
-  "notYours.title": "Not one of your sources",
-  "notYours.body":
-    "This page shows a source you connected yourself. This connection is another member’s, or it brings nothing into the pod.",
-  "notYours.back": "Back to Sources",
+  "pause.failed": "Couldn’t pause this source.",
+  "resume.failed": "Couldn’t resume this source.",
   "read.failed": "Couldn’t read this source.",
   // Kind switch.
   "kinds.label": "What it brings",
@@ -79,6 +87,8 @@ export const en = {
   "in.lastImportOpen": "See what you declined",
   "in.truncated":
     "Its first import stopped at {itemLimit} {kinds}: older ones of the last {windowDays} days were not brought in.",
+  "in.continues":
+    "Its first import brought in the first {itemLimit} {kinds}. The rest arrives in the next runs.",
   "in.rateLimited":
     "{service} stopped its last run early: some items may have been passed by.",
   // Bring in again from a date (connectors.rereadKind).
@@ -122,6 +132,8 @@ export const en = {
   // One part of that line: a record its provider could not read is not a rule.
   "feed.skipPart.unreadable": "{n} couldn’t be read",
   "feed.skipPart.rule": "{n} by {rule}",
+  "feed.skipPart.removed":
+    "{n, plural, one {# left out because you removed it from the pod} other {# left out because you removed them from the pod}}",
   "feed.unchanged": "Checked {n}, nothing changed",
   "feed.repeats": "Repeats · next {date}",
   "feed.repeatsNoNext": "Repeats",
@@ -130,6 +142,7 @@ export const en = {
     "{n, plural, one {# item waits} other {# items wait}} for your review",
   "feed.byRule": "by {rule}",
   "feed.unreadable": "couldn’t be read",
+  "feed.removed": "because you removed it from the pod",
   "feed.anItem": "An item",
   "feed.from": "from {sender}",
   "feed.extracted": "taken from an item not kept",
@@ -182,12 +195,13 @@ export const en = {
   "rules.noTemplate":
     "None of these rules tests a value you can change, so a new rule can’t start from one.",
   // Disconnect, from the connection's own page.
-  "disconnect.item": "Disconnect",
   "disconnect.title": "Disconnect {name}",
   "disconnect.consequence":
     "Synap stops reading from this account. What it already brought stays in the pod.",
   "disconnect.confirm": "Disconnect",
   "disconnect.done": "Disconnected.",
+  "disconnect.alreadyGone":
+    "It was already gone on the other side. Removed from your pod.",
   "disconnect.failed": "Couldn’t disconnect it",
   "disconnect.orphanConsequence":
     "Its tool was removed, so this connection brings nothing in. Removing it disconnects the account; what it already brought stays in the pod.",
@@ -202,6 +216,14 @@ export const fr: Catalog<typeof en> = {
   "summary.synced": "À jour. Dernier apport {when}.",
   "summary.synced.never": "À jour.",
   "summary.paused": "Elle n’apporte rien tant qu’elle est en pause.",
+  "members.progress":
+    "Apporte les {members} : {read} pour l’instant. {parents} : {done} sur {known}.",
+  "members.progressOf":
+    "Apporte les {members} : {read} sur {announced} pour l’instant. {parents} : {done} sur {known}.",
+  "members.notStarted": "Pas encore lu : {members}.",
+  "members.stopped": "Il manque des {members}. {parents} : {done} sur {known}.",
+  "members.failed":
+    "{n, plural, one {# n’a pas pu être lu, nouvel essai au prochain passage.} other {# n’ont pas pu être lus, nouvel essai au prochain passage.}}",
   "failure.reconnect":
     "Sa connexion à {service} ne fonctionne plus : connectez-la à nouveau.",
   "failure.provider_setup":
@@ -210,6 +232,8 @@ export const fr: Catalog<typeof en> = {
     "{service} refuse tant qu’un réglage n’est pas activé de son côté. Demandez à l’admin de votre pod de l’activer.",
   "failure.permission":
     "Il lui faut une permission que vous pouvez accorder : sa demande vous attend.",
+  "failure.choose_space":
+    "Plusieurs de vos espaces peuvent recevoir ce qu’elle apporte : il faut en choisir un.",
   "failure.rate_limit":
     "{service} a demandé d’attendre. Synap réessaie de lui-même.",
   "failure.rate_limit.until":
@@ -225,6 +249,7 @@ export const fr: Catalog<typeof en> = {
   "remedy.reconnect": "La connexion ne fonctionne plus",
   "remedy.provider_setup": "Un réglage à activer chez {service}",
   "remedy.permission": "Une permission manque",
+  "remedy.choose_space": "Un espace à choisir",
   "remedy.rate_limit": "{service} a demandé d’attendre",
   "remedy.temporary": "Un problème passager",
   "remedy.our_bug": "Échec de notre côté",
@@ -232,16 +257,12 @@ export const fr: Catalog<typeof en> = {
   "primary.reviewOne": "Revoir ce qui attend",
   "primary.reviewMany": "Revoir les {n} en attente",
   "primary.syncAgain": "Synchroniser à nouveau",
-  "more.label": "Plus",
-  "more.syncNow": "Synchroniser maintenant",
   "more.openTool": "Ouvrir son outil",
   "sync.queued": "Une synchronisation est en route.",
   "sync.debounced": "Une synchronisation est déjà en route.",
   "sync.failed": "Impossible de lancer une synchronisation.",
-  "notYours.title": "Pas une de vos sources",
-  "notYours.body":
-    "Cette page montre une source que vous avez connectée vous-même. Cette connexion est celle d’un autre membre, ou elle n’apporte rien au pod.",
-  "notYours.back": "Retour aux sources",
+  "pause.failed": "Impossible de mettre cette source en pause.",
+  "resume.failed": "Impossible de reprendre cette source.",
   "read.failed": "Impossible de lire cette source.",
   "kinds.label": "Ce qu’elle apporte",
   "in.title": "Ce qui arrive : {kind}",
@@ -259,6 +280,8 @@ export const fr: Catalog<typeof en> = {
   "in.lastImportOpen": "Voir ce que vous avez refusé",
   "in.truncated":
     "Son premier import s’est arrêté à {itemLimit} {kinds} : les plus anciens des {windowDays} derniers jours n’ont pas été apportés.",
+  "in.continues":
+    "Son premier import a apporté les {itemLimit} premiers {kinds}. Le reste arrive aux prochains passages.",
   "in.rateLimited":
     "{service} a arrêté son dernier passage plus tôt : des éléments ont pu être sautés.",
   "reread.open": "Apporter à nouveau depuis…",
@@ -299,6 +322,8 @@ export const fr: Catalog<typeof en> = {
   "feed.skipPart.unreadable":
     "{n, plural, one {# illisible} other {# illisibles}}",
   "feed.skipPart.rule": "{n} par {rule}",
+  "feed.skipPart.removed":
+    "{n, plural, one {# laissé de côté car vous l’avez retiré du pod} other {# laissés de côté car vous les avez retirés du pod}}",
   "feed.unchanged": "{n} relus, rien n’a changé",
   "feed.repeats": "Se répète · prochaine le {date}",
   "feed.repeatsNoNext": "Se répète",
@@ -307,6 +332,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# élément attend} other {# éléments attendent}} votre revue",
   "feed.byRule": "par {rule}",
   "feed.unreadable": "illisible",
+  "feed.removed": "car vous l’avez retiré du pod",
   "feed.anItem": "Un élément",
   "feed.from": "de {sender}",
   "feed.extracted": "tiré d’un élément non gardé",
@@ -358,12 +384,13 @@ export const fr: Catalog<typeof en> = {
   "rules.form.needsValue": "Remplissez chaque valeur.",
   "rules.noTemplate":
     "Aucune de ces règles ne teste une valeur modifiable : une nouvelle règle ne peut partir d’aucune.",
-  "disconnect.item": "Déconnecter",
   "disconnect.title": "Déconnecter {name}",
   "disconnect.consequence":
     "Synap cesse de lire ce compte. Ce qu’il a déjà apporté reste dans le pod.",
   "disconnect.confirm": "Déconnecter",
   "disconnect.done": "Déconnectée.",
+  "disconnect.alreadyGone":
+    "Elle n’existait déjà plus de l’autre côté. Retirée de votre pod.",
   "disconnect.failed": "Impossible de la déconnecter",
   "disconnect.orphanConsequence":
     "Son outil a été retiré : cette connexion n’apporte plus rien. La retirer déconnecte le compte ; ce qu’elle a déjà apporté reste dans le pod.",

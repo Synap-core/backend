@@ -97,9 +97,6 @@ vi.mock("@synap/events", async (importOriginal) => {
       h.effects.push(f);
       h.events.push({ type: f.type, data: f.data });
     }),
-    emitSideEffects: async (p: Record<string, unknown>) => {
-      h.effects.push(p);
-    },
   };
 });
 vi.mock("../../../notifications/expo-push.js", () => ({
@@ -121,7 +118,7 @@ vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async (
+  logRequested: async (
     _userId: string,
     type: string,
     data: Record<string, unknown>
@@ -170,6 +167,7 @@ import {
 import { postChannelMessage } from "../../messaging/post-message.js";
 import { FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE } from "../lifecycle-events.js";
 import { recordOwnerRoomReply } from "../session-answer.js";
+import { answerExpectedOutput } from "../answer-slot.js";
 import {
   RUN_CONTINUE_SLOT_LABEL,
   RUN_TURNS_META_KEY,
@@ -370,6 +368,24 @@ async function hubReply(
   return ((await res.json()) as { messageId: string }).messageId;
 }
 
+/**
+ * A slotless question stored BEFORE every question became an ask (D2): no door
+ * writes one now, and the open ones keep their path until they are answered.
+ */
+async function legacyQuestion(
+  channelId: string,
+  content: string,
+  agent: string
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into messages (id, channel_id, user_id, role, content, author_type, routed_teammate_id, routed_source, hash, metadata, timestamp)
+     values ($1, $2, $3, 'assistant', $4, 'ai_agent', $5, 'direct', 'h', '{"roomPost":{"kind":"question"}}'::jsonb, now())`,
+    [id, channelId, OWNER, content, agent]
+  );
+  return id;
+}
+
 const answeredEvents = () =>
   h.events.filter((e) => e.type === FOCUS_SESSION_SLOT_ANSWERED_EVENT_TYPE);
 /** The reactor hops for THIS event (other doors emit their own side effects). */
@@ -476,7 +492,11 @@ describe("the answer loop", () => {
       slotLabel: `  ${LABEL} `,
     });
     expect(await metaOf(r.messageId)).toEqual({
-      roomPost: { kind: "question", slotLabel: LABEL },
+      roomPost: {
+        kind: "question",
+        slotLabel: LABEL,
+        slotKey: expect.any(String),
+      },
     });
   });
 
@@ -486,6 +506,7 @@ describe("the answer loop", () => {
     expect((await metaOf(qid))!.roomPost).toEqual({
       kind: "question",
       slotLabel: LABEL,
+      slotKey: expect.any(String),
     });
     // A HUMAN key forging an answered question gets no marker at all.
     const res = await send(app(), "POST", `/threads/${channelId}/messages`, {
@@ -502,6 +523,30 @@ describe("the answer loop", () => {
   });
 
   // ── M5 + M3 from the room ─────────────────────────────────────────────────
+
+  it("the Hub and MCP doors write the SAME row for the same agent question", async () => {
+    const hubRoom = await seed();
+    const mcpRoom = await seed();
+    const hubId = await hubQuestion(hubRoom.channelId, IS_AGENT);
+    const mcp = await postChannelMessage({
+      channelId: mcpRoom.channelId,
+      content: WHY,
+      role: "assistant",
+      userId: OWNER,
+      agentUserId: IS_AGENT,
+      kind: "question",
+      slotLabel: LABEL,
+    });
+    const rowOf = async (id: string) =>
+      (
+        await q<Record<string, unknown>>(
+          `select role, content, author_type, user_id, routed_teammate_id, routed_source, previous_hash, message_category, metadata
+             from messages where id = $1`,
+          [id]
+        )
+      ).rows[0]!;
+    expect(await rowOf(hubId)).toEqual(await rowOf(mcp.messageId));
+  });
 
   it("the OWNER's room reply resolves the slot, marks the question, emits ONE event, wakes the asking agent", async () => {
     const { sessionId, channelId } = await seed();
@@ -780,18 +825,7 @@ describe("the answer loop", () => {
 
   it("a slotless question: the reply is marked on the question and wakes the asker, no slot event", async () => {
     const { sessionId, channelId } = await seed();
-    const res = await send(
-      app({ agentUserId: IS_AGENT }),
-      "POST",
-      `/threads/${channelId}/messages`,
-      {
-        role: "assistant",
-        content: "Ship today?",
-        userId: OWNER,
-        kind: "question",
-      }
-    );
-    const qid = ((await res.json()) as { messageId: string }).messageId;
+    const qid = await legacyQuestion(channelId, "Ship today?", IS_AGENT);
     const rid = await hubReply(channelId, "yes");
     expect(
       ((await metaOf(qid))!.roomPost as { answer: unknown }).answer
@@ -819,6 +853,190 @@ describe("the answer loop", () => {
     });
     expect((await slot(sessionId)).answer).toMatchObject({ text: "EU" });
     expect(h.triggers).toHaveLength(0);
+  });
+
+  // ── a revised ask (decision 36d5d901, D6 a) ────────────────────────────
+
+  /** The first slot (LABEL) moved to ask version `n`, under its card. */
+  const reviseSlot = (sessionId: string, n: number) =>
+    q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,askVersion}', to_jsonb($2::int), true) where id = $1`,
+      [sessionId, n]
+    );
+  const changedLines = async (channelId: string) =>
+    (
+      await q<{ content: string }>(
+        `select content from messages where channel_id = $1 and content like 'The question changed%'`,
+        [channelId]
+      )
+    ).rows;
+  const reply = (channelId: string, content = "EU", messageId = randomUUID()) =>
+    recordOwnerRoomReply({
+      channelId,
+      messageId,
+      content,
+      userId: OWNER,
+      wake: false,
+    });
+  const cardOf = async (questionId: string) =>
+    (await metaOf(questionId))!.roomPost as Record<string, unknown>;
+
+  it("a typed answer to a revised ask is refused, at the door and under the lock: slot owed, card open", async () => {
+    const { sessionId, channelId } = await seed({
+      blockedReason: "credential",
+    });
+    const qid = await hubQuestion(channelId, IS_AGENT);
+    await reviseSlot(sessionId, 2);
+
+    const res = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      { expectedLabel: LABEL, text: "EU", askVersion: 1 }
+    );
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "ask_changed: This question was changed after you opened it. Read the new version and answer again."
+    );
+    // The lock's own comparison. CONTROL: without it this answers.
+    expect(
+      await answerExpectedOutput({
+        sessionId,
+        userId: OWNER,
+        expectedLabel: LABEL,
+        text: "EU",
+        messageId: null,
+        askVersion: 1,
+      })
+    ).toEqual({ status: "ask_revised" });
+    expect((await slot(sessionId)).owner).toBe("human");
+    expect((await slot(sessionId)).answer).toBeUndefined();
+    expect((await cardOf(qid)).answer).toBeUndefined();
+    expect(answeredEvents()).toHaveLength(0);
+
+    const seen = await send(
+      app(),
+      "POST",
+      `/focus-sessions/${sessionId}/outputs/answer`,
+      { expectedLabel: LABEL, text: "EU", askVersion: 2 }
+    );
+    expect(seen.status).toBe(200);
+  });
+
+  it("two concurrent owner replies are ONE answer", async () => {
+    const { sessionId, channelId } = await seed();
+    await hubQuestion(channelId, IS_AGENT);
+    // CONTROL: without `requireUnanswered` both answer.
+    const results = await Promise.all([
+      reply(channelId, "EU"),
+      reply(channelId, "US"),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([
+      "answered",
+      "no_open_question",
+    ]);
+    expect(answeredEvents()).toHaveLength(1);
+    expect((await slot(sessionId)).answerHistory).toBeUndefined();
+  });
+
+  /** An agent's card left behind its slot, with no fact left to move it. */
+  const legacyCard = async () => {
+    const { sessionId, channelId } = await seed();
+    const qid = await hubQuestion(channelId, IS_AGENT);
+    await reviseSlot(sessionId, 2);
+    await q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,askedBy}', to_jsonb($2::text), true) where id = $1`,
+      [sessionId, IS_AGENT]
+    );
+    return { sessionId, channelId, qid };
+  };
+
+  it("a reply to a legacy card behind its slot is refused, and the card shows the new version", async () => {
+    const { channelId, qid } = await legacyCard();
+    expect((await cardOf(qid)).askVersion).toBeUndefined();
+    expect(await reply(channelId)).toEqual({
+      status: "ask_revised",
+      questionId: qid,
+    });
+    expect(await changedLines(channelId)).toHaveLength(1);
+    // CONTROL: with no converge the card stays at the old version.
+    expect((await cardOf(qid)).askVersion).toBe(2);
+  });
+
+  it("a redelivered refused reply stays refused once the card converged", async () => {
+    const { sessionId, channelId, qid } = await legacyCard();
+    const messageId = randomUUID();
+    await reply(channelId, "EU", messageId);
+    expect((await cardOf(qid)).askVersion).toBe(2);
+    // CONTROL: with no stale-line check the old words answer the new version.
+    expect(await reply(channelId, "EU", messageId)).toEqual({
+      status: "ask_revised",
+      questionId: qid,
+    });
+    expect((await slot(sessionId)).owner).toBe("human");
+    expect((await slot(sessionId)).answer).toBeUndefined();
+    expect((await cardOf(qid)).answer).toBeUndefined();
+    expect(answeredEvents()).toHaveLength(0);
+  });
+
+  it("a room reply to a revised card records nothing and says so ONCE", async () => {
+    const { sessionId, channelId } = await seed();
+    const qid = await hubQuestion(channelId, IS_AGENT);
+    await reviseSlot(sessionId, 2);
+    const messageId = randomUUID();
+    const refused = { status: "ask_revised", questionId: qid };
+    expect(await reply(channelId, "EU", messageId)).toEqual(refused);
+    // A redelivery says nothing more.
+    expect(await reply(channelId, "EU", messageId)).toEqual(refused);
+    expect(await changedLines(channelId)).toEqual([
+      {
+        content: "The question changed while you replied; here is the new one.",
+      },
+    ]);
+    expect((await slot(sessionId)).owner).toBe("human");
+    expect((await slot(sessionId)).answer).toBeUndefined();
+    expect((await cardOf(qid)).answer).toBeUndefined();
+    expect(answeredEvents()).toHaveLength(0);
+    expect(h.triggers).toHaveLength(0);
+  });
+
+  it("a reply to the version the card shows is answered, and the card stamped from the slot", async () => {
+    const { sessionId, channelId } = await seed();
+    const qid = await hubQuestion(channelId, IS_AGENT);
+    await reviseSlot(sessionId, 2);
+    await q(
+      `update messages set metadata = jsonb_set(metadata, '{roomPost,askVersion}', '2'::jsonb, true) where id = $1`,
+      [qid]
+    );
+    const messageId = randomUUID();
+    expect(await reply(channelId, "EU", messageId)).toMatchObject({
+      status: "answered",
+      slot: "answered",
+    });
+    expect(await cardOf(qid)).toMatchObject({
+      state: "answered",
+      answer: { messageId, text: "EU" },
+    });
+    expect(await changedLines(channelId)).toHaveLength(0);
+  });
+
+  it("the person's own words still settle a relay waiting for their tap", async () => {
+    const { sessionId, channelId } = await seed();
+    await hubQuestion(channelId, IS_AGENT);
+    await q(
+      `update focus_sessions set expected_outputs = jsonb_set(expected_outputs, '{0,pendingRelay}', $2::jsonb, true) where id = $1`,
+      [
+        sessionId,
+        JSON.stringify({
+          text: "US",
+          relayedBy: IS_AGENT,
+          quote: "US",
+          relayedAt: "2026-09-25T10:00:00.000Z",
+        }),
+      ]
+    );
+    expect(await reply(channelId)).toMatchObject({ slot: "answered" });
+    expect((await slot(sessionId)).pendingRelay).toBeUndefined();
   });
 
   // ── the direct door ──────────────────────────────────────────────────────
@@ -1537,18 +1755,7 @@ describe("the answer loop", () => {
     const qid = await hubQuestion(channelId, IS_AGENT);
     const rid = await hubReply(channelId, "EU");
     // A slotless question answered afterwards.
-    const res2 = await send(
-      app({ agentUserId: IS_AGENT }),
-      "POST",
-      `/threads/${channelId}/messages`,
-      {
-        role: "assistant",
-        content: "Ship today?",
-        userId: OWNER,
-        kind: "question",
-      }
-    );
-    const q2 = ((await res2.json()) as { messageId: string }).messageId;
+    const q2 = await legacyQuestion(channelId, "Ship today?", IS_AGENT);
     await new Promise((r) => setTimeout(r, 5));
     const rid2 = await hubReply(channelId, "yes");
 
@@ -1629,18 +1836,7 @@ describe("the answer loop", () => {
     await hubQuestion(channelId, IS_AGENT);
     const rid = await hubReply(channelId, "EU");
     // A slotless room question answered BEFORE the wait: not unread (no cursor).
-    const res2 = await send(
-      app({ agentUserId: IS_AGENT }),
-      "POST",
-      `/threads/${channelId}/messages`,
-      {
-        role: "assistant",
-        content: "Ship today?",
-        userId: OWNER,
-        kind: "question",
-      }
-    );
-    expect(res2.status).toBeLessThan(300);
+    await legacyQuestion(channelId, "Ship today?", IS_AGENT);
     await new Promise((r) => setTimeout(r, 5));
     await hubReply(channelId, "yes");
 

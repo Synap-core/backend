@@ -229,13 +229,17 @@ export function parseOptionWaits(
 /** Most requirements one option may declare. */
 export const REQUIREMENTS_PER_OPTION_MAX = 10;
 
+/** How many properties one `property` requirement may offer as alternatives. */
+export const REQUIREMENT_ANY_OF_MAX = 10;
+
 /** A `blockerKey`: lowercase letters, digits and `_` (`no_contact`). */
 const BLOCKER_KEY = /^[a-z][a-z0-9_]{0,63}$/;
 
 /**
  * What a step may REQUIRE of a thing standing in it (`LifecycleOption.requires`):
  * a closed, typed list — `link` (a relation type, a direction, a minimum
- * count) or `property` (present, or one of `in`), each with its
+ * count) or `property` (present, or one of `in`; a list of properties is met
+ * by any one of them), each with its
  * `blockerKey`, `label?`, `clearedBy?`, `owner?` (`you` | `agent`) and
  * `forKinds?`. No expression language. The one parser, so every door that
  * declares a lifecycle (the def door, the lifecycle door, a catalog install)
@@ -358,8 +362,14 @@ export function parseOptionRequires(
       continue;
     }
     if (r.kind === "property") {
-      if (typeof r.property !== "string" || !DATE_BINDING.test(r.property)) {
-        return `${at(i)}.property must name a property (its slug, e.g. "linkedinUrl")`;
+      // One property, or a list of which any one is enough.
+      const names = Array.isArray(r.property) ? r.property : [r.property];
+      if (
+        names.length === 0 ||
+        names.length > REQUIREMENT_ANY_OF_MAX ||
+        !names.every((n) => typeof n === "string" && DATE_BINDING.test(n))
+      ) {
+        return `${at(i)}.property must name a property (its slug, e.g. "linkedinUrl"), or a list of at most ${REQUIREMENT_ANY_OF_MAX} of which any one is enough (e.g. ["file", "link"])`;
       }
       if (
         r.in !== undefined &&
@@ -377,10 +387,12 @@ export function parseOptionRequires(
       if (unknown.length > 0) {
         return `${at(i)} has unknown field(s): ${unknown.join(", ")}`;
       }
+      const unique = [...new Set(names as string[])];
       out.push({
         ...base,
         kind: "property",
-        property: r.property,
+        // A list keeps its spelling, so a declaration reads back as written.
+        property: Array.isArray(r.property) ? unique : unique[0]!,
         ...(Array.isArray(r.in) ? { in: [...new Set(r.in as string[])] } : {}),
       });
       continue;
@@ -432,6 +444,34 @@ export function canonicalLifecycleOptionKey(
   const folded = foldPropertyKey(key);
   const matches = decl.options.filter((o) => foldPropertyKey(o.key) === folded);
   return matches.length === 1 ? matches[0].key : key;
+}
+
+/**
+ * Does a move from `from` to `to` REOPEN a finished thing: out of a done or
+ * lost option, into one that is neither? An unknown or absent status is not
+ * finished. The one rule for every door that asks governance.
+ */
+export function reopensFinished(
+  decl: Pick<LifecycleDeclaration, "options">,
+  from: string | null | undefined,
+  to: string
+): boolean {
+  const settled = (key: string | null | undefined) => {
+    const category = findLifecycleOption(decl, key)?.category;
+    return !!category && TERMINAL_LIFECYCLE_CATEGORIES.includes(category);
+  };
+  return settled(from) && !settled(to);
+}
+
+/** What a reopening request says when it has no reason: "Reopens it: Paid → Draft." */
+export function reopensSentence(
+  decl: Pick<LifecycleDeclaration, "options">,
+  from: string | null | undefined,
+  to: string
+): string {
+  const name = (key: string | null | undefined) =>
+    findLifecycleOption(decl, key)?.label || key || "none";
+  return `Reopens it: ${name(from)} → ${name(to)}.`;
 }
 
 /**

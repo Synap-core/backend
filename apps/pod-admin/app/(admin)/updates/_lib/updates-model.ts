@@ -8,7 +8,10 @@
  * The engine (`synap update`) writes the outcome; this app only reads it.
  */
 
+import { ambientCatalogLocale, createT } from "@synap-core/types/i18n";
+import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 import type { StatusKind } from "../../components/status-pill";
+import { en, fr } from "./copy";
 
 /**
  * The Pod updates cards other pages link to by `#id` (`page.tsx` sets them):
@@ -102,6 +105,10 @@ export interface PodUpdatesView {
   host: HostView;
   /** The pod has a Control Plane link: its operator is told of host faults by the CP's own poll. */
   cpLinked: boolean;
+  /** A lab pod (`SYNAP_LAB_POD=1`): the page is one card, not three. An older pod does not say: false. */
+  lab: boolean;
+  /** A person chose the channel (not the pod's or the lab's default). */
+  channelChosen: boolean;
 }
 
 function obj(v: unknown): Record<string, unknown> | null {
@@ -217,6 +224,8 @@ export function parsePodUpdates(body: unknown): PodUpdatesView | null {
     lastUpdate,
     host: parseHost(b.host),
     cpLinked: b.cpLinked === true,
+    lab: b.lab === true,
+    channelChosen: b.channelSource === "chosen",
   };
 }
 
@@ -453,63 +462,37 @@ export interface OutcomeView {
   didNotLand: boolean;
 }
 
-const REASON_WORDS: ReadonlyArray<[RegExp, string]> = [
-  [
-    /^manifest fetch failed/,
-    "The new release's details couldn't be downloaded.",
-  ],
-  [/^deploy bundle invalid/, "The new release's files weren't valid."],
-  [/^invalid manifest/, "The new release was refused as invalid."],
-  [
-    /^below minFrom/,
-    "This pod has to update to an earlier release first, then to this one.",
-  ],
-  [/^not enough disk/, "There wasn't enough free disk space."],
-  [
-    /^compose preflight failed/,
-    "The pre-update check of the pod's setup failed.",
-  ],
-  [/^image pull failed/, "The new release's images couldn't be downloaded."],
-  [/^from-source build failed/, "Building the update from source failed."],
-  [/^interrupted/, "The update was interrupted part-way."],
-  [
-    /^installing the release's deploy files failed/,
-    "Installing the new release's files failed.",
-  ],
-  [
-    /^writing the release image pins failed/,
-    "Setting up the new release's images failed.",
-  ],
-  [/^pod-agent misconfigured/, "The pod's agent was misconfigured."],
-  [
-    /^kratos config generation failed/,
-    "Setting up sign-in for the new release failed.",
-  ],
-  [/^Ory database bootstrap failed/, "Preparing the sign-in databases failed."],
-  [/migration failed/, "A database change in the new release failed."],
-  [
-    /failed its canary health check/,
-    "The new version didn't pass its health check.",
-  ],
-  [
-    /unhealthy after the swap/,
-    "The new version became unhealthy once it took over.",
-  ],
-  [
-    /^some services failed to start/,
-    "Some services didn't start on the new release.",
-  ],
-  [
-    /^post-update verification failed/,
-    "The final check after the update failed.",
-  ],
-];
+/** The engine's fixed reason strings, by the catalog key that says them. */
+const REASON_WORDS = [
+  [/^manifest fetch failed/, "reason.manifest"],
+  [/^deploy bundle invalid/, "reason.bundle"],
+  [/^invalid manifest/, "reason.refused"],
+  [/^below minFrom/, "reason.minFrom"],
+  [/^not enough disk/, "reason.disk"],
+  [/^compose preflight failed/, "reason.preflight"],
+  [/^image pull failed/, "reason.images"],
+  [/^from-source build failed/, "reason.source"],
+  [/^interrupted/, "reason.interrupted"],
+  [/^installing the release's deploy files failed/, "reason.deployFiles"],
+  [/^writing the release image pins failed/, "reason.imagePins"],
+  [/^pod-agent misconfigured/, "reason.podAgent"],
+  [/^kratos config generation failed/, "reason.signIn"],
+  [/^Ory database bootstrap failed/, "reason.signInDb"],
+  [/migration failed/, "reason.migration"],
+  [/failed its canary health check/, "reason.canary"],
+  [/unhealthy after the swap/, "reason.unhealthy"],
+  [/^some services failed to start/, "reason.services"],
+  [/^post-update verification failed/, "reason.verification"],
+] as const;
+
+/** The last update's words (`copy.ts`), in the ambient catalog locale. */
+const words = () => createT(ambientCatalogLocale(), { en, fr });
 
 /** The engine's fixed reason string as a sentence; the string itself when unknown. */
 export function reasonInWords(reason: string | null): string | null {
   if (!reason) return null;
-  for (const [pattern, words] of REASON_WORDS) {
-    if (pattern.test(reason)) return words;
+  for (const [pattern, key] of REASON_WORDS) {
+    if (pattern.test(reason)) return words()(key);
   }
   return reason;
 }
@@ -520,13 +503,16 @@ function route(o: UpdateOutcome): string {
 
 export function outcomeView(o: UpdateOutcome): OutcomeView {
   const reason = reasonInWords(o.reason);
+  const t = words();
   switch (o.status) {
     case "succeeded":
       return {
         token: "applied",
         kind: "healthy",
-        label: "Applied",
-        sentence: o.to ? `Updated to ${o.to}.` : "The update was applied.",
+        label: resolveStatusLabel("applied"),
+        sentence: o.to
+          ? t("outcome.applied.to", { to: o.to })
+          : t("outcome.applied"),
         reason: null,
         didNotLand: false,
       };
@@ -535,10 +521,10 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "up_to_date",
         kind: "healthy",
-        label: "Up to date",
+        label: t("outcome.upToDate.label"),
         sentence: o.to
-          ? `Already on ${o.to}; nothing needed to change.`
-          : "Already on the requested release; nothing needed to change.",
+          ? t("outcome.upToDate.on", { to: o.to })
+          : t("outcome.upToDate"),
         reason: null,
         didNotLand: false,
       };
@@ -546,13 +532,12 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "rolled_back",
         kind: "stale",
-        label: "Rolled back",
-        sentence:
-          `The update${route(o)} didn't work, so the pod went back to ` +
-          `${o.from ?? "its previous release"}` +
-          (o.dbRestored
-            ? " and its database was restored from the pre-update copy."
-            : "."),
+        label: t("outcome.rolledBack.label"),
+        sentence: t("outcome.rolledBack", {
+          route: route(o),
+          from: o.from ?? t("outcome.previousRelease"),
+          database: o.dbRestored ? "restored" : "kept",
+        }),
         reason,
         didNotLand: true,
       };
@@ -560,9 +545,8 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "rollback_failed",
         kind: "down",
-        label: "Needs attention",
-        sentence:
-          "The update failed and the pod could not go back by itself: the person who runs its server has to look at it.",
+        label: t("outcome.rollbackFailed.label"),
+        sentence: t("outcome.rollbackFailed"),
         reason,
         didNotLand: true,
       };
@@ -570,8 +554,8 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "failed",
         kind: "down",
-        label: "Failed",
-        sentence: `The update${route(o)} failed.`,
+        label: resolveStatusLabel("failed"),
+        sentence: t("outcome.failed", { route: route(o) }),
         reason,
         didNotLand: true,
       };
@@ -579,9 +563,8 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
       return {
         token: "aborted",
         kind: "stale",
-        label: "Didn't start",
-        sentence:
-          "The update stopped before changing anything. The pod is still on its previous release.",
+        label: t("outcome.aborted.label"),
+        sentence: t("outcome.aborted"),
         reason,
         // Nothing changed and nothing is broken: a note here, not a task for Home.
         didNotLand: false,
@@ -591,8 +574,7 @@ export function outcomeView(o: UpdateOutcome): OutcomeView {
         token: "other",
         kind: "unknown",
         label: o.status,
-        sentence:
-          "The pod recorded an update outcome this console doesn't recognise.",
+        sentence: t("outcome.other"),
         reason,
         didNotLand: false,
       };
@@ -626,12 +608,13 @@ export function updateIssue(last: LastUpdate): UpdateIssue | null {
   if (last.kind !== "recorded") return null;
   const view = outcomeView(last.outcome);
   if (!view.didNotLand) return null;
-  const headline =
+  const headline = words()(
     view.token === "rolled_back"
-      ? "The last update was rolled back"
+      ? "issue.rolledBack"
       : view.token === "rollback_failed"
-        ? "The last update failed and could not roll back"
-        : "The last update failed";
+        ? "issue.rollbackFailed"
+        : "issue.failed"
+  );
   return {
     kind: view.kind === "down" ? "down" : "stale",
     headline,
@@ -723,3 +706,122 @@ export function updateNowState(
   }
   return { kind: "failed", at: r.finishedAt };
 }
+
+// ─── The lab's one card ──────────────────────────────────────────────────────
+
+/**
+ * On a lab pod the page is ONE card (founder, 25 Dec 2026): the pod installs
+ * every new build by itself, so the switch, the radios and the Update now card
+ * collapse into a status line, one quiet button and a "Change how often"
+ * disclosure. No new status vocabulary: the state comes from the same last
+ * update and the same Update now answer the three cards read.
+ */
+export type LabState =
+  /** The last update landed, or nothing is wrong. */
+  | "upToDate"
+  /** Update now was asked or started and its outcome is not recorded yet. */
+  | "updating"
+  /** The last update did not land, or the server could not start Update now. */
+  | "failed"
+  /** The record of the last update could not be read: not "up to date". */
+  | "unreadable";
+
+export type LabChannelLine = "default" | "chosenFast" | "chosenStable";
+
+export interface LabCardView {
+  state: LabState;
+  kind: StatusKind;
+  /** Copy keys (`copy.ts`), so the words stay in the catalog and the tests pin them. */
+  statusKey:
+    | "lab.status.upToDate"
+    | "lab.status.updating"
+    | "lab.status.failed"
+    | "lab.status.unreadable";
+  /** When the running build landed (the last update's time); null when none is recorded. */
+  at: string | null;
+  /** The one sentence on how often this lab updates. */
+  summaryKey: "lab.summary.fast" | "lab.summary.stable" | "lab.summary.autoOff";
+  /** Who set the channel; null when automatic updates are off (the summary says it). */
+  channelLine: LabChannelLine | null;
+  /** The channel really in force, as the choice's radio shows it. */
+  channel: UpdateChannel;
+  /** The next move is Update now: the update failed. */
+  updateNowPrimary: boolean;
+}
+
+const LAB_STATE_KEY: Record<LabState, LabCardView["statusKey"]> = {
+  upToDate: "lab.status.upToDate",
+  updating: "lab.status.updating",
+  failed: "lab.status.failed",
+  unreadable: "lab.status.unreadable",
+};
+
+const LAB_STATE_KIND: Record<LabState, StatusKind> = {
+  upToDate: "healthy",
+  updating: "stale",
+  failed: "down",
+  unreadable: "unknown",
+};
+
+/** The one-card view for a lab pod; null for any other pod (it keeps its three cards). */
+export function labCardView(
+  view: PodUpdatesView,
+  now: UpdateNowState
+): LabCardView | null {
+  if (!view.lab) return null;
+  const { lastUpdate } = view;
+  const recordedAt =
+    lastUpdate.kind === "recorded" ? lastUpdate.outcome.at : null;
+  const landed =
+    lastUpdate.kind === "recorded" &&
+    !outcomeView(lastUpdate.outcome).didNotLand;
+
+  // An Update now answer only counts while no later outcome is recorded.
+  const askedSince =
+    "at" in now &&
+    now.at !== null &&
+    (!recordedAt || Date.parse(now.at) > Date.parse(recordedAt));
+
+  let state: LabState;
+  if (lastUpdate.kind === "recorded" && !landed) state = "failed";
+  else if ((now.kind === "failed" || now.kind === "refused") && askedSince) {
+    state = "failed";
+  } else if (now.kind === "waiting") state = "updating";
+  // Started after the last recorded outcome: its own outcome is not in yet.
+  else if (now.kind === "started" && askedSince) state = "updating";
+  else if (lastUpdate.kind === "unreadable") state = "unreadable";
+  else state = "upToDate";
+
+  const channel = shownChannel(view);
+  const auto = shownAuto(view);
+  const channelLine: LabChannelLine | null = !auto
+    ? null
+    : !view.channelChosen
+      ? "default"
+      : channel === "fast"
+        ? "chosenFast"
+        : "chosenStable";
+  return {
+    state,
+    kind: LAB_STATE_KIND[state],
+    statusKey: LAB_STATE_KEY[state],
+    at: recordedAt,
+    summaryKey: !auto
+      ? "lab.summary.autoOff"
+      : channel === "fast"
+        ? "lab.summary.fast"
+        : "lab.summary.stable",
+    channelLine,
+    channel,
+    updateNowPrimary: state === "failed",
+  };
+}
+
+/** The channel choice a lab offers, in the lab's words (`copy.ts` keys); same ids as the setting. */
+export const LAB_CHANNEL_CHOICES: ReadonlyArray<{
+  id: UpdateChannel;
+  labelKey: "lab.choice.fast" | "lab.choice.stable";
+}> = [
+  { id: "fast", labelKey: "lab.choice.fast" },
+  { id: "stable", labelKey: "lab.choice.stable" },
+];

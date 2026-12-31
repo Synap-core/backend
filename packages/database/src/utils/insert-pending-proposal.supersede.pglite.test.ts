@@ -33,6 +33,8 @@ import { focusSessions } from "../schema/focus-sessions.js";
 import { lifecycleTransitionOutbox } from "../schema/lifecycle-transition-outbox.js";
 import { channels } from "../schema/channels.js";
 import { relations } from "../schema/relations.js";
+import { users } from "../schema/users.js";
+import { registerProposalSessionBinder } from "./proposal-session-binder.js";
 import {
   insertPendingProposal,
   SUPERSEDED_BY_KEY,
@@ -100,6 +102,7 @@ beforeAll(async () => {
     focusSessions,
     channels,
     relations,
+    users,
   ]) {
     await client.exec(ddlFor(t as unknown as PgTable));
   }
@@ -111,6 +114,41 @@ beforeAll(async () => {
 }, 120_000);
 
 describe("supersede — an agent's newer version replaces its older pending one", () => {
+  it("two rows the door BOUND to a session both stand, and claim no room post", async () => {
+    registerProposalSessionBinder(async () => S1);
+    // S1 is this person's open Pod care session, so the insert binds to it.
+    await q(
+      `update focus_sessions set user_id = 'person-bound', status = 'active', metadata = '{"standing":"pod-care"}'::jsonb where id = $1`,
+      [S1]
+    );
+    // A post a NAMED filing in S1 would take as its moment.
+    const post = randomUUID();
+    await q(
+      `insert into messages (id, channel_id, author_type, routed_teammate_id, timestamp) values ($1, $2, 'ai_agent', $3, now())`,
+      [post, ROOM1, AGENT]
+    );
+    try {
+      const over = {
+        targetId: "e-bound",
+        sessionId: null,
+        subjectUserId: "person-bound",
+      };
+      const v1 = await file({ ...over, data: { title: "v1" } });
+      const v2 = await file({ ...over, data: { title: "v2" } });
+      expect(v2.proposal.sessionId).toBe(S1);
+      expect(ids(v2)).toEqual([]);
+      expect(v2.proposal.sourceMessageId).toBeNull();
+      expect((await statusOf(v1.proposal.id)).status).toBe("pending");
+    } finally {
+      registerProposalSessionBinder(null);
+      await q(`delete from messages where id = $1`, [post]);
+      await q(
+        `update focus_sessions set user_id = null, status = null, metadata = null where id = $1`,
+        [S1]
+      );
+    }
+  });
+
   it("same agent, session, target, update: the old row is withdrawn, says what replaced it, leaves the bell", async () => {
     const v1 = await file({ data: { title: "v1" } });
     await q(

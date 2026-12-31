@@ -1,11 +1,11 @@
 /**
- * Which dictation engines a viewer sees (`deriveDictationEngines`), pure:
- * each kind, its state and why, where its audio goes, and which one
- * dictation uses now.
+ * The pod's dictation engines (`deriveDictationEngines`), pure: each kind, its
+ * state and why, where its audio goes, and which ones a clip can take, first
+ * choice first (`route`).
  *
- * Not covered here: the reads (`readDictationSources`: providers, the
- * catalog's `provides`, the viewer's installations, the stored order); the
- * GET's contract over them is `routers/media-transcribe.test.ts`.
+ * Not covered here: the reads (`readDictationSources`); the GET's contract
+ * over them is `routers/media-transcribe.test.ts`, what happens when an
+ * engine fails is `route.test.ts`.
  */
 import { describe, expect, it } from "vitest";
 
@@ -25,10 +25,12 @@ const provider = (over: Partial<ProviderSource> = {}): ProviderSource => ({
   ...over,
 });
 
+const POD = { state: "ready", model: "small" } as const;
+const DOWN = { state: "down" } as const;
+const ids = (engines: readonly { id: string }[]) => engines.map((e) => e.id);
+
 const sources = (over: Partial<DictationSources> = {}): DictationSources => ({
   providers: [],
-  transcribingTools: [],
-  installs: [],
   settings: { order: [], allowCloud: true },
   ...over,
 });
@@ -52,7 +54,8 @@ describe("provider engines", () => {
             transcriptionModel: "whisper-x",
           }),
         ],
-      })
+      }),
+      null
     );
     expect(engines.map((e) => e.id)).toEqual([
       "provider:groq",
@@ -69,13 +72,14 @@ describe("provider engines", () => {
 
   it("no key, then off, each with its page as the door", () => {
     const { engines } = deriveDictationEngines(
-      ON,
+      OFF,
       sources({
         providers: [
           provider({ hasApiKey: false, enabled: false }),
           provider({ providerId: "openai", name: "OpenAI", enabled: false }),
         ],
-      })
+      }),
+      null
     );
     expect(engines[0]).toMatchObject({
       state: "not-ready",
@@ -92,7 +96,8 @@ describe("provider engines", () => {
   it("on with a key while the service transcribes with nothing: not taken up, the service is the door", () => {
     const [groq] = deriveDictationEngines(
       OFF,
-      sources({ providers: [provider()] })
+      sources({ providers: [provider()] }),
+      null
     ).engines;
     expect(groq).toMatchObject({
       state: "not-ready",
@@ -101,8 +106,8 @@ describe("provider engines", () => {
     });
   });
 
-  it("the service's provider is the one in use, never the order's first", () => {
-    const out = deriveDictationEngines(
+  it("of the ready providers only the service's own is on the route, whatever the order says", () => {
+    const { engines, route } = deriveDictationEngines(
       ON,
       sources({
         providers: [
@@ -110,18 +115,26 @@ describe("provider engines", () => {
           provider({ providerId: "openai", name: "OpenAI" }),
         ],
         settings: { order: ["provider:openai"], allowCloud: true },
-      })
+      }),
+      null
     );
-    expect(out.engines.map((e) => e.id)).toEqual([
-      "provider:openai",
-      "provider:groq",
-    ]);
-    expect(out.defaultEngineId).toBe("provider:groq");
-    expect(out.engines.every((e) => e.state === "ready")).toBe(true);
+    expect(ids(engines)).toEqual(["provider:openai", "provider:groq"]);
+    expect(engines.every((e) => e.state === "ready")).toBe(true);
+    expect(ids(route)).toEqual(["provider:groq"]);
+  });
+
+  it("the provider in use is ready even when the pod's row has no key", () => {
+    const { engines, route } = deriveDictationEngines(
+      ON,
+      sources({ providers: [provider({ hasApiKey: false })] }),
+      null
+    );
+    expect(engines[0]).toMatchObject({ id: "provider:groq", state: "ready" });
+    expect(ids(route)).toEqual(["provider:groq"]);
   });
 
   it("the service transcribes with a provider the pod has no row for: listed, ready, in use", () => {
-    const out = deriveDictationEngines(ON, sources());
+    const out = deriveDictationEngines(ON, sources(), null);
     expect(out.engines).toEqual([
       expect.objectContaining({
         id: "provider:groq",
@@ -130,125 +143,80 @@ describe("provider engines", () => {
         setupHref: "/intelligence?section=service",
       }),
     ]);
-    expect(out.defaultEngineId).toBe("provider:groq");
+    expect(ids(out.route)).toEqual(["provider:groq"]);
   });
 
-  it("nothing in use when the service cannot transcribe", () => {
-    expect(deriveDictationEngines(OFF, sources()).defaultEngineId).toBeNull();
-    expect(deriveDictationEngines(OFF, sources()).engines).toEqual([]);
+  it("no engine and no route when the service cannot transcribe", () => {
+    expect(deriveDictationEngines(OFF, sources(), null)).toEqual({
+      engines: [],
+      route: [],
+    });
   });
 });
 
-describe("tool engines", () => {
-  const TOOL = {
-    slug: "media-transcribe",
-    name: "Transcribe on your computer",
-  };
-  const install = (status: string, computerId = "mac-1") => ({
-    computerId,
-    computerName: computerId === "mac-1" ? "MacBook" : computerId,
-    capabilityKey: "media-transcribe",
-    status,
-  });
-
-  it("installed: listed after the providers, not used yet, its computer the door", () => {
-    const { engines } = deriveDictationEngines(
-      OFF,
-      sources({
-        providers: [provider()],
-        transcribingTools: [TOOL],
-        installs: [install("installed")],
-      })
-    );
-    expect(engines.at(-1)).toEqual({
-      id: "tool:media-transcribe",
-      kind: "tool",
-      label: "Transcribe on your computer",
-      where: "computer",
+describe("the pod's own engine", () => {
+  it("off: not listed. On: listed first, its audio stays on the pod", () => {
+    expect(ids(deriveDictationEngines(ON, sources(), null).engines)).toEqual([
+      "provider:groq",
+    ]);
+    const { engines, route } = deriveDictationEngines(ON, sources(), POD);
+    expect(engines[0]).toEqual({
+      id: "service:transcription",
+      kind: "service",
+      label: "Speech engine on this pod",
+      where: "pod",
       privacy: {
-        leavesPod: true,
+        leavesPod: false,
         reachesThirdParty: false,
         allowedByPolicy: true,
       },
-      state: "not-used-yet",
-      reason: "no_dictation_recipe",
-      setupHref: "/my-devices/mac-1",
-      computer: { id: "mac-1", name: "MacBook" },
+      state: "ready",
     });
+    expect(ids(route)).toEqual(["service:transcription", "provider:groq"]);
   });
 
-  it("the founder's pod: failed on one computer, installed on another, reads from the one that has it", () => {
-    const [tool] = deriveDictationEngines(
-      OFF,
-      sources({
-        transcribingTools: [TOOL],
-        installs: [install("failed", "devbox"), install("installed")],
-      })
-    ).engines;
-    expect(tool).toMatchObject({
-      state: "not-used-yet",
-      computer: { id: "mac-1" },
-    });
+  it("a stored order wins; an order that does not name it puts it after the ones it names", () => {
+    const route = (order: string[]) =>
+      ids(
+        deriveDictationEngines(
+          ON,
+          sources({ settings: { order, allowCloud: true } }),
+          POD
+        ).route
+      );
+    expect(route(["service:transcription", "provider:groq"])[0]).toBe(
+      "service:transcription"
+    );
+    expect(route(["provider:groq", "service:transcription"])[0]).toBe(
+      "provider:groq"
+    );
+    expect(route(["provider:groq"])[0]).toBe("provider:groq");
   });
 
-  it("on its way, or failed alone, is not ready and says which", () => {
-    const one = (status: string) =>
-      deriveDictationEngines(
-        OFF,
-        sources({ transcribingTools: [TOOL], installs: [install(status)] })
-      ).engines[0];
-    expect(one("planned")).toMatchObject({ reason: "installing" });
-    expect(one("updating")).toMatchObject({ reason: "installing" });
-    expect(one("failed")).toMatchObject({
+  it("not answering: listed with why, off the route", () => {
+    const { engines, route } = deriveDictationEngines(ON, sources(), DOWN);
+    expect(engines[0]).toMatchObject({
       state: "not-ready",
-      reason: "install_failed",
+      reason: "engine_down",
     });
-  });
-
-  it("not installed, being removed, or another tool's install: no engine", () => {
-    expect(
-      deriveDictationEngines(
-        OFF,
-        sources({
-          transcribingTools: [TOOL],
-          installs: [
-            install("removing"),
-            { ...install("installed"), capabilityKey: "media-ffmpeg" },
-          ],
-        })
-      ).engines
-    ).toEqual([]);
-  });
-
-  it("a tool that does not declare the intent is not an engine, installed or not", () => {
-    expect(
-      deriveDictationEngines(OFF, sources({ installs: [install("installed")] }))
-        .engines
-    ).toEqual([]);
+    expect(ids(route)).toEqual(["provider:groq"]);
   });
 });
 
 describe("the cloud switch", () => {
-  it("off: cloud engines stay listed, marked not allowed; the computer tool is allowed", () => {
-    const { engines } = deriveDictationEngines(
+  it("off: cloud engines stay listed, marked not allowed, and are off the route", () => {
+    const { engines, route } = deriveDictationEngines(
       ON,
       sources({
         providers: [provider()],
-        transcribingTools: [{ slug: "t", name: "T" }],
-        installs: [
-          {
-            computerId: "mac-1",
-            computerName: "MacBook",
-            capabilityKey: "t",
-            status: "installed",
-          },
-        ],
-        settings: { order: [], allowCloud: false },
-      })
+        settings: { order: ["provider:groq"], allowCloud: false },
+      }),
+      POD
     );
     expect(engines.map((e) => [e.id, e.privacy.allowedByPolicy])).toEqual([
       ["provider:groq", false],
-      ["tool:t", true],
+      ["service:transcription", true],
     ]);
+    expect(ids(route)).toEqual(["service:transcription"]);
   });
 });

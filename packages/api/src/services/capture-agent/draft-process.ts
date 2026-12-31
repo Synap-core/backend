@@ -31,7 +31,8 @@
 
 import {
   resolveObjectNoun,
-  resolveObjectNounPlural,
+  resolveRecordKind,
+  resolveRecordKindPlural,
 } from "@synap-core/types/vocabulary";
 import {
   db,
@@ -56,7 +57,7 @@ export function buildDraftProcessOp(input: {
   statusProperty?: string | null;
   name?: string | null;
 }) {
-  const noun = resolveObjectNoun(input.profileSlug);
+  const noun = resolveRecordKind(input.profileSlug);
   const lower = noun.toLowerCase();
   return {
     ref: DRAFT_PROCESS_REF,
@@ -109,7 +110,7 @@ export async function draftProcessForKind(input: {
   statusProperty?: string | null;
   name?: string | null;
 }): Promise<DraftProcessResult> {
-  const draftSummary = `Draft a ${resolveObjectNoun("playbook").toLowerCase()} for ${resolveObjectNounPlural(input.profileSlug).toLowerCase()}`;
+  const draftSummary = `Draft a ${resolveObjectNoun("playbook").toLowerCase()} for ${resolveRecordKindPlural(input.profileSlug).toLowerCase()}`;
 
   const [open] = await db
     .select({

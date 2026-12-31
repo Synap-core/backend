@@ -100,8 +100,36 @@ export interface YjsRoomApplyRequest {
   }>;
   /** Shape ids to delete: their children and bindings go with them. */
   remove?: string[];
+  /**
+   * Changes let through because they touch only pieces `by` placed and nobody
+   * kept yet: judged again on the live board, refused whole
+   * (`not_own_pending`) when that is no longer true. A field of its own, so a
+   * realtime server that does not know the rule never applies them unjudged.
+   */
+  own?: {
+    by: { userId: string; agentUserId?: string };
+    patch?: Array<{
+      shapeId: string;
+      x?: number;
+      y?: number;
+      w?: number;
+      h?: number;
+      props?: Record<string, unknown>;
+    }>;
+    remove?: string[];
+  };
+  /** Undo of an `own` change: records to put back while nothing changed since. */
+  restore?: YjsBoardUndoEntry[];
   /** The Y transaction origin (who wrote it), e.g. `synap-place:<userId>`. */
   origin: string;
+}
+
+/** One record an `own` change wrote (`BoardUndoEntry`). */
+export interface YjsBoardUndoEntry {
+  id: string;
+  before: { id: string; typeName: string } & Record<string, unknown>;
+  /** null: the change removed the record. */
+  after: ({ id: string; typeName: string } & Record<string, unknown>) | null;
 }
 
 export interface YjsRoomApplyReply {
@@ -116,6 +144,11 @@ export interface YjsRoomApplyReply {
   removed: number;
   /** Created record ids left alone: the board holds them, kept. */
   skipped: string[];
+  /** What `own` changed, before and after. Present whenever `own` was applied. */
+  undo?: YjsBoardUndoEntry[];
+  /** Record ids `restore` put back, and those it left alone. */
+  restored?: string[];
+  left?: string[];
 }
 
 /** Why an apply was refused (status → the bridge's HTTP answer). */
@@ -123,6 +156,8 @@ export const YJS_APPLY_FAILURES = {
   bad_request: 400,
   /** A patch or removal names a shape the board does not hold. */
   shape_not_found: 400,
+  /** An `own` change touches a piece that is not the caller's pending one. */
+  not_own_pending: 409,
   /** No such board document. */
   not_found: 404,
   /** The board's saved content failed to load: it takes no write. */
@@ -225,7 +260,26 @@ const statusSignalRaisedSchema = z.strictObject({
 });
 
 const uiFocusSurfaceSchema = z.object({
-  kind: z.enum(["cell", "view", "entity", "document", "channel", "app"]),
+  kind: z.enum([
+    "cell",
+    "view",
+    "entity",
+    "document",
+    "channel",
+    "app",
+    "session",
+    "proposal",
+    "playbook",
+    "project",
+    "marketplace",
+    "place",
+  ]),
+  sessionId: z.string().optional(),
+  proposalId: z.string().optional(),
+  playbookId: z.string().optional(),
+  projectId: z.string().optional(),
+  slug: z.string().optional(),
+  place: z.string().optional(),
   cellKey: z.string().optional(),
   props: z.record(z.string(), z.unknown()).optional(),
   viewId: z.string().optional(),

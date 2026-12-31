@@ -52,9 +52,17 @@ vi.mock("@synap/storage", () => ({
 
 vi.mock("@synap/database", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/database")>()),
-  db: {},
-  eventRepository: {},
+  db: {
+    transaction: async (write: (tx: unknown) => Promise<unknown>) => write({}),
+  },
+  eventRepository: { append: async () => undefined },
   getWorkspaceMembership: h.membership,
+}));
+// The document's fact has its own test; no outbox here.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  oweEvent: async () => ({ id: "owed-1", at: new Date(0) }),
+  dispatchOwed: async () => 0,
 }));
 
 vi.mock("../../routers/hub-protocol/rest/link-endpoint-visibility.js", () => ({
@@ -168,6 +176,7 @@ describe("the approval writer refuses the drafting agent's unfiled definition", 
       content: BODY,
       userId: "person-1",
       workspaceId: null,
+      sessionId: null,
       sourceProposalId: null,
       draftedByAgentUserId,
     });

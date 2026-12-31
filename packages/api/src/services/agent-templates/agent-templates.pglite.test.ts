@@ -68,6 +68,7 @@ import { installOfficialAgentTemplates } from "./official.js";
 import { installAgentTemplate, isOfficialAgentTemplate } from "./install.js";
 import {
   leanAgentTemplate,
+  loadAgentTemplateCards,
   loadInstalledAgentTemplates,
   loadServedAgentTemplates,
 } from "./installed.js";
@@ -243,6 +244,8 @@ describe("D8 — the catalog installs every official agent template on the pod",
       launch: null,
       reopen: null,
       doors: null,
+      mark: null,
+      connect: null,
     });
   });
 
@@ -537,6 +540,126 @@ describe("0526 — whether an installed template is Synap's own (finding e538c0b
     const [served] = await loadServedAgentTemplates("cursor");
     expect(served!.wake).toBeNull();
     expect(served!.official).toBe(false);
+  });
+});
+
+describe("0575 — the logo and the way to connect", () => {
+  const CONNECT = {
+    needsComputer: true,
+    address: "both",
+    method: "command",
+    command: "claude mcp add --transport http {name} {mcpUrl}",
+    checked: "2026-12-20",
+    rank: 1,
+  };
+  const install = (agent: Record<string, unknown>, official = true) =>
+    installAgentTemplate({
+      slug: "claude-code",
+      packageSlug: "claude-code",
+      packageVersion: null,
+      name: "Claude Code",
+      definition: { agent: { ...CLAUDE_CODE.agent, ...agent } },
+      official,
+    });
+
+  it("mark and connect land in their columns and the baseline, and the list and the one template serve them", async () => {
+    expect((await install({ mark: "claude", connect: CONNECT })).status).toBe(
+      "installed"
+    );
+    const row = (
+      await q<Record<string, unknown>>(
+        `select mark, connect, metadata from agent_templates where slug = 'claude-code'`
+      )
+    ).rows[0]!;
+    expect(row).toMatchObject({ mark: "claude", connect: CONNECT });
+    expect(
+      (row.metadata as { marketSource: { baseline: Record<string, unknown> } })
+        .marketSource.baseline
+    ).toMatchObject({ mark: "claude", connect: CONNECT });
+    const [served] = await loadServedAgentTemplates("claude-code");
+    expect(leanAgentTemplate(served!)).toMatchObject({
+      mark: "claude",
+      connect: CONNECT,
+    });
+    expect(served).toMatchObject({ mark: "claude", connect: CONNECT });
+  });
+
+  it("a template that declares neither serves null for both", async () => {
+    await install({});
+    const [served] = await loadServedAgentTemplates("claude-code");
+    expect(leanAgentTemplate(served!)).toMatchObject({
+      mark: null,
+      connect: null,
+    });
+  });
+
+  it("a connect the schema refuses is refused at install, naming it: nothing is written", async () => {
+    const res = await install({
+      connect: { ...CONNECT, method: "deeplink" },
+    });
+    expect(res).toMatchObject({
+      status: "refused",
+      reason: expect.stringMatching(
+        /^connect\.deeplink: method deeplink needs/
+      ),
+    });
+    expect(await rows()).toEqual([]);
+  });
+
+  it("the agent picker serves the listing's description and tags (an added source's by its qualified slug) beside the row's own mark and connect", async () => {
+    await (h.db as any).insert(cpCatalogCache).values({
+      source: officialMarketSource().cacheKey,
+      kind: "agent",
+      slug: "claude-code",
+      name: "Claude Code",
+      description: "Anthropic's coding agent",
+      tags: ["coding", "cli"],
+      vendor: OFFICIAL_VENDOR_SLUG,
+    });
+    // An added source's row: its id is the cache `source`, the slug bare.
+    await (h.db as any).insert(cpCatalogCache).values({
+      source: "acme",
+      kind: "agent",
+      slug: "helper",
+      name: "Helper",
+      description: "Helps",
+      tags: ["x"],
+      vendor: "acme",
+    });
+    await install({ mark: "claude", connect: CONNECT });
+    await installAgentTemplate({
+      slug: "acme/helper",
+      packageSlug: "helper",
+      packageVersion: null,
+      name: "Helper",
+      definition: { agent: { harness: "helper", worker: false, tried: false } },
+      official: false,
+    });
+    const cards = (await loadAgentTemplateCards()).sort((a, b) =>
+      a.slug.localeCompare(b.slug)
+    );
+    expect(cards).toEqual([
+      {
+        slug: "acme/helper",
+        name: "Helper",
+        harness: "helper",
+        description: "Helps",
+        tags: ["x"],
+        worker: false,
+        mark: null,
+        connect: null,
+      },
+      {
+        slug: "claude-code",
+        name: "Claude Code",
+        harness: "claude-code",
+        description: "Anthropic's coding agent",
+        tags: ["coding", "cli"],
+        worker: true,
+        mark: "claude",
+        connect: CONNECT,
+      },
+    ]);
   });
 });
 

@@ -14,7 +14,7 @@
  * Adding the app follows the device-key rule (`factors.ts`): its first code
  * proves the app holds the secret; a person who already holds a factor
  * approves it with that factor (`totp_enroll:<id>`), and a person who holds
- * none rests on a fresh sign-in (the router checks it). Removing it only
+ * none rests on a fresh sign-in (`freshSignIn`). Removing it only
  * takes power away, but never leaves a pod in `enforce` with fewer than two
  * ways in (`assertKeepsTwoWaysIn`).
  */
@@ -57,6 +57,9 @@ export {
   totpCode,
   totpStepAt,
 } from "./totp-code.js";
+
+export const FIRST_APP_NEEDS_SIGN_IN =
+  "Sign in again on this pod with a passkey, your password or an email code, then add your authenticator app within 10 minutes. A Synap Cloud sign-in does not count. With none of these yet, add a passkey first.";
 
 /** How long an unconfirmed 2FA app may wait for its first code. */
 export const TOTP_PENDING_SECONDS = 15 * 60;
@@ -122,6 +125,8 @@ export async function confirmTotpEnrolment(args: {
   id: string;
   code: string;
   proof?: PresenceProof | null;
+  /** The person presented a credential AT the pod in the last minutes. */
+  freshSignIn: boolean;
   now?: Date;
 }): Promise<{ id: string; label: string }> {
   const now = args.now ?? new Date();
@@ -170,8 +175,11 @@ export async function confirmTotpEnrolment(args: {
       drizzleSql`select pg_advisory_xact_lock(hashtextextended(${`presence-factor:${args.userId}`}, 0))`
     );
     const held = await hasProofFactor(args.userId, tx);
-    if (held && !verdict && mode === "enforce") {
-      return { kind: "refused" as const };
+    if (!verdict) {
+      if (held && (mode === "enforce" || !args.freshSignIn)) {
+        return { kind: "refused" as const };
+      }
+      if (!held && !args.freshSignIn) return { kind: "sign_in" as const };
     }
     const [row] = await tx
       .update(presenceTotpFactors)
@@ -192,6 +200,13 @@ export async function confirmTotpEnrolment(args: {
     throw await presenceRequiredError({
       userId: args.userId,
       subject: presenceRequestSubject(subject.kind, subject.id),
+    });
+  }
+  if (outcome.kind === "sign_in") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: FIRST_APP_NEEDS_SIGN_IN,
+      cause: { reasonCode: "STEP_UP_REQUIRED" },
     });
   }
   if (outcome.kind === "gone") {

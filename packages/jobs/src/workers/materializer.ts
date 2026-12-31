@@ -4,8 +4,8 @@
  * Handles proposal-approved materializations where the router is not in
  * the call path. When a proposal is approved, the approval flow emits a
  * ".validated" event → the materialization hook enqueues a pg-boss job →
- * this worker does the actual DB write → emits ".completed" event →
- * triggers side-effects.
+ * this worker does the actual DB write and owes its ".completed" fact in the
+ * same transaction (`materialize-commit.ts`); the delivery fans it out.
  *
  * Inline auto-approved mutations are handled directly by the router and
  * do NOT go through this worker.
@@ -30,7 +30,6 @@ import {
   getDb,
   EntityRepository,
   EntityBodyService,
-  EventRepository,
   ViewRepository,
   ProfileRepository,
   isProfileKindTwinError,
@@ -39,10 +38,11 @@ import {
   RelationDefRepository,
   FacetRepository,
   type ProfileScope,
-  sql,
   db as sharedDb,
-  eventRepository as sharedEventRepository,
+  eventRepository,
   createHtmlPage,
+  drizzleSql,
+  and,
   eq,
   storedVersionValues,
   uploadDocumentVersionSnapshot,
@@ -68,27 +68,28 @@ import {
   relations,
   projectMembers,
 } from "@synap/database/schema";
-import {
-  createUnifiedEvent,
-  type EventAction,
-  type EventPhase,
-} from "../types/unified-events.js";
-import type { SynapEvent } from "@synap-core/core";
 import { config, createLogger } from "@synap-core/core";
 import { redactSecrets } from "@synap/shared-utils";
 import {
   commandPolicyRefusal,
   isPodShellAllowed,
 } from "@synap/governance-policy";
-import { emitSideEffects } from "@synap/events";
 import { isRelationDependencyType } from "@synap-core/types/connections";
+import { isProposalUndecided } from "@synap-core/types/proposals/attention";
+import { commitApprovedOf, type CommitApproved } from "./materialize-commit.js";
 import {
   resolveMaterializedEntityWorkspaceId,
   resolveMaterializedEntityHomeWorkspaceId,
   resolveMaterializedFacetWorkspaceId,
   resolveMaterializedRelationWorkspaceId,
 } from "./materialize-placement.js";
-import { recordAppliedApprovalFailure } from "../utils/applied-approval-failure.js";
+import {
+  APPROVED_REQUEST_INCOMPLETE_SENTENCE,
+  APPROVED_REQUEST_UNKNOWN_SENTENCE,
+  APPROVED_WRITE_FAILED_SENTENCE,
+  NothingWrittenError,
+  recordAppliedApprovalFailure,
+} from "../utils/applied-approval-failure.js";
 
 const logger = createLogger({ module: "materializer" });
 
@@ -113,12 +114,34 @@ export interface MaterializePayload {
   data: Record<string, unknown>;
 }
 
+/** The job, with its try when the worker reads it (`includeMetadata`). */
+type MaterializeJob = PgBoss.Job<MaterializePayload> &
+  Partial<Pick<PgBoss.JobWithMetadata, "retryCount" | "retryLimit">>;
+
+/** This worker has no write for that action. */
+const unknownAction = (subject: string, action: string) =>
+  new NothingWrittenError(
+    `No write for '${subject}/${action}'`,
+    APPROVED_REQUEST_UNKNOWN_SENTENCE,
+    "unknown"
+  );
+
+/** The request lacks what its write needs. */
+const incomplete = (what: string) =>
+  new NothingWrittenError(
+    `The request is missing ${what}`,
+    APPROVED_REQUEST_INCOMPLETE_SENTENCE,
+    "validation"
+  );
+
 /**
  * Handle materialization of a proposal-approved validated event.
+ *
+ * Every way it can end without the write is told on the request
+ * (`recordAppliedApprovalFailure`), once: a skip at once, a failed write after
+ * its last try.
  */
-export async function handleMaterialize(
-  job: PgBoss.Job<MaterializePayload>
-): Promise<void> {
+export async function handleMaterialize(job: MaterializeJob): Promise<void> {
   const {
     eventType,
     subjectType,
@@ -140,6 +163,11 @@ export async function handleMaterialize(
   // The proposal is now the single source of authority. We re-read it here
   // rather than trusting the payload's copies, because the payload travelled
   // through an append-only event whose type was never authenticated.
+  // pg-boss tries again while `retryCount < retryLimit`.
+  const lastTry =
+    job.retryCount === undefined ||
+    job.retryLimit === undefined ||
+    job.retryCount >= job.retryLimit;
   const sourceProposalId = data.sourceProposalId;
   if (typeof sourceProposalId !== "string" || !sourceProposalId) {
     logger.error(
@@ -152,7 +180,14 @@ export async function handleMaterialize(
 
   const proposal = await sharedDb.query.proposals.findFirst({
     where: eq(proposals.id, sourceProposalId),
-    columns: { id: true, status: true, workspaceId: true, agentUserId: true },
+    columns: {
+      id: true,
+      status: true,
+      workspaceId: true,
+      agentUserId: true,
+      sessionId: true,
+      data: true,
+    },
   });
 
   if (!proposal) {
@@ -169,9 +204,27 @@ export async function handleMaterialize(
     proposal.status !== ProposalStatus.APPROVED &&
     proposal.status !== ProposalStatus.AUTO_APPROVED
   ) {
+    // The job is queued just before the yes is noted, so an early worker can
+    // still read the request undecided: it looks again, and never writes.
+    if (!lastTry && isProposalUndecided(proposal.status)) {
+      throw new Error("The request is not approved yet");
+    }
     logger.error(
       { sourceProposalId, status: proposal.status, eventType, subjectId },
       "REFUSED materialization: proposal is not approved."
+    );
+    return;
+  }
+
+  // The yes names the event it handed over (the catch-all executor). A job of
+  // another event belongs to an earlier try of the same yes, and may hold an
+  // older text: the later job makes the change, once.
+  const handedOver = (proposal.data as { validatedEventId?: unknown } | null)
+    ?.validatedEventId;
+  if (typeof handedOver === "string" && handedOver !== job.data.eventId) {
+    logger.info(
+      { sourceProposalId, eventId: job.data.eventId, handedOver },
+      "Materialize job of an earlier approval: left to the later one"
     );
     return;
   }
@@ -193,10 +246,24 @@ export async function handleMaterialize(
     "Materializing proposal-approved event"
   );
 
+  const commit = commitApprovedOf({
+    eventId: job.data.eventId,
+    subjectType,
+    action,
+    subjectId,
+    userId,
+    workspaceId: workspaceId ?? null,
+    // A playbook's automations hear of the record its session produced.
+    sessionId: subjectType === "entity" ? (proposal.sessionId ?? null) : null,
+    correlationId,
+    data,
+  });
+
   try {
     switch (subjectType) {
       case "entity":
         await materializeEntity(
+          commit,
           action,
           subjectId,
           userId,
@@ -212,6 +279,7 @@ export async function handleMaterialize(
       case "facet":
       case "entity_facet":
         await materializeEntityFacet(
+          commit,
           action,
           subjectId,
           userId,
@@ -222,6 +290,7 @@ export async function handleMaterialize(
         break;
       case "profile":
         await materializeProfile(
+          commit,
           action,
           subjectId,
           userId,
@@ -232,6 +301,7 @@ export async function handleMaterialize(
         break;
       case "relation_def":
         await materializeRelationDef(
+          commit,
           action,
           subjectId,
           userId,
@@ -240,29 +310,43 @@ export async function handleMaterialize(
         );
         break;
       case "view":
-        await materializeView(action, subjectId, userId, workspaceId, data);
-        break;
-      case "command":
-        await materializeCommand(
+        await materializeView(
+          commit,
           action,
           subjectId,
           userId,
           workspaceId,
+          data
+        );
+        break;
+      case "command":
+        await materializeCommand(
+          commit,
+          action,
+          subjectId,
+          userId,
           data,
           correlationId
         );
         break;
       case "cell":
-        await materializeCell(action, subjectId, userId, workspaceId, data);
+        await materializeCell(
+          commit,
+          action,
+          subjectId,
+          userId,
+          workspaceId,
+          data
+        );
         break;
       case "link":
-        await materializeLink(action, workspaceId, data);
+        await materializeLink(commit, action, workspaceId, data);
         break;
       case "relation":
-        await materializeRelation(action, userId, workspaceId, data);
+        await materializeRelation(commit, action, userId, workspaceId, data);
         break;
       case "projectMember":
-        await materializeProjectMember(action, data);
+        await materializeProjectMember(commit, action, data);
         break;
       case "whiteboard":
         // A whiteboard write is applied by its approve executor
@@ -278,6 +362,8 @@ export async function handleMaterialize(
         );
         return;
       default:
+        // A yes that is only noted (`ACKNOWLEDGED_NOOP_KEYS`, the api's catch-all
+        // executor) comes by here too: nothing to write, so nothing failed.
         logger.warn(
           { subjectType },
           "Unknown subject type for materialization"
@@ -307,89 +393,44 @@ export async function handleMaterialize(
       });
       return;
     }
+    if (error instanceof NothingWrittenError) {
+      logger.error(
+        { err: error, eventType, subjectId, correlationId },
+        "REFUSED materialization: nothing was written"
+      );
+      await recordAppliedApprovalFailure({
+        proposalId: proposal.id,
+        err: error,
+        sentence: error.sentence,
+        errorClass: error.errorClass,
+      });
+      return;
+    }
     logger.error(
-      { err: error, eventType, subjectId },
+      { err: error, eventType, subjectId, lastTry },
       "Materialization failed"
     );
+    if (lastTry) {
+      await recordAppliedApprovalFailure({
+        proposalId: proposal.id,
+        err: error,
+        sentence: APPROVED_WRITE_FAILED_SENTENCE,
+      });
+    }
     throw error; // Let pg-boss retry the WRITE (idempotency-guarded above)
   }
 
-  // Post-write (the DB write already committed above). Emit the `.completed`
-  // event + side-effects as a BEST-EFFORT block: their failure must NOT replay
-  // the write, because some writes are not safely re-runnable on a pg-boss retry
-  // (notably command execution). The repositories also emit their own
-  // `.completed` during the write, so a miss here is recoverable. Logged, never
-  // rethrown.
-  try {
-    const eventRepo = new EventRepository(sql);
-    const completedEvent = createUnifiedEvent({
-      subjectType,
-      action: action as EventAction,
-      phase: "completed" as EventPhase,
-      subjectId,
-      userId,
-      data: { ...data, workspaceId, materializedBy: "worker" },
-      source: "system",
-      correlationId,
-    });
-    await eventRepo.append({
-      id: completedEvent.id,
-      version: completedEvent.version,
-      type: completedEvent.type,
-      subjectId: completedEvent.subjectId,
-      subjectType: completedEvent.subjectType,
-      data: completedEvent.data as Record<string, unknown>,
-      metadata: completedEvent.metadata as Record<string, unknown>,
-      userId: completedEvent.userId,
-      source: completedEvent.source as SynapEvent["source"],
-      timestamp: completedEvent.timestamp,
-      correlationId: completedEvent.correlationId,
-    });
-
-    // Resolve the session that produced this entity (when applicable) so the
-    // side-effect chain carries `sessionId` → the automation matcher can select
-    // playbook-scoped automations. Best-effort: a miss keeps the bare workspace
-    // event (workspace-wide automations still fire).
-    let resolvedSessionId: string | null = null;
-    if (subjectType === "entity" && data.sourceProposalId) {
-      try {
-        const p = await sharedDb.query.proposals.findFirst({
-          where: eq(proposals.id, data.sourceProposalId as string),
-          columns: { sessionId: true },
-        });
-        resolvedSessionId = p?.sessionId ?? null;
-      } catch {
-        // Non-fatal — side-effects fire without session scope.
-      }
-    }
-
-    // Emit side-effects (search indexing, embedding, webhooks)
-    await emitSideEffects({
-      subjectType,
-      action,
-      subjectId,
-      userId,
-      workspaceId,
-      data,
-      sessionId: resolvedSessionId,
-    });
-
-    logger.info(
-      { eventType, subjectId, correlationId },
-      "Materialization completed"
-    );
-  } catch (postErr) {
-    logger.error(
-      { err: postErr, eventType, subjectId, correlationId },
-      "Post-materialize .completed/side-effects failed (write already applied; NOT retrying the write)"
-    );
-  }
+  logger.info(
+    { eventType, subjectId, correlationId },
+    "Materialization completed"
+  );
 }
 
 /**
  * Materialize an entity operation from a proposal-approved event.
  */
 async function materializeEntity(
+  commit: CommitApproved,
   action: string,
   subjectId: string,
   userId: string,
@@ -400,9 +441,7 @@ async function materializeEntity(
   proposalAgentUserId: string | null
 ): Promise<void> {
   const database = await getDb();
-  const eventRepo = new EventRepository(sql);
-  const entityRepo = new EntityRepository(database, eventRepo);
-  const entityBodyService = new EntityBodyService(database, eventRepo);
+  const entityBodyService = new EntityBodyService(database, eventRepository);
 
   if (action === "create") {
     // Idempotency: check if entity already exists
@@ -478,35 +517,40 @@ async function materializeEntity(
 
     // The entity→document link is one-directional (entity.documentId →
     // documents.id); documents has no entityId column.
-    await entityRepo.create(
-      {
-        // Pin the row id to the event subject so (a) revert can delete it by
-        // proposal.targetId and (b) the idempotency guard above (findFirst by
-        // subjectId) matches on a pg-boss retry. Without this the DB mints a
-        // fresh uuid and both break — orphan-on-revert + duplicate-on-retry.
-        id: subjectId,
-        workspaceId: entityWorkspaceId ?? undefined,
-        homeWorkspaceId: entityHomeWorkspaceId,
-        userId,
-        title: (data.title as string) || undefined,
-        preview:
-          (data.description as string) || (data.preview as string) || undefined,
-        documentId,
-        properties,
-        profileSlug,
-        // Provenance (Wave B3): proposal-materialized write — stamp who/what
-        // authored it from the proposal envelope (carried on the .validated event:
-        // agentUserId/correlationId/sourceProposalId). sourceProposalId is set
-        // here (materialized-from-proposal path) per the C2 decision.
-        ...stampProvenance({
+    await commit(async (tx, echo) => {
+      await new EntityRepository(tx, eventRepository).create(
+        {
+          // Pin the row id to the event subject so (a) revert can delete it by
+          // proposal.targetId and (b) the idempotency guard above (findFirst by
+          // subjectId) matches on a pg-boss retry. Without this the DB mints a
+          // fresh uuid and both break — orphan-on-revert + duplicate-on-retry.
+          id: subjectId,
+          workspaceId: entityWorkspaceId ?? undefined,
+          homeWorkspaceId: entityHomeWorkspaceId,
           userId,
-          agentUserId: proposalAgentUserId ?? undefined,
-          sourceProposalId: (data.sourceProposalId as string) || undefined,
-          correlationId: (data.correlationId as string) || undefined,
-        }),
-      },
-      userId
-    );
+          title: (data.title as string) || undefined,
+          preview:
+            (data.description as string) ||
+            (data.preview as string) ||
+            undefined,
+          documentId,
+          properties,
+          profileSlug,
+          // Provenance (Wave B3): proposal-materialized write — stamp who/what
+          // authored it from the proposal envelope (carried on the .validated event:
+          // agentUserId/correlationId/sourceProposalId). sourceProposalId is set
+          // here (materialized-from-proposal path) per the C2 decision.
+          ...stampProvenance({
+            userId,
+            agentUserId: proposalAgentUserId ?? undefined,
+            sourceProposalId: (data.sourceProposalId as string) || undefined,
+            correlationId: (data.correlationId as string) || undefined,
+          }),
+        },
+        userId,
+        echo
+      );
+    });
 
     // Provenance: if this entity was produced inside a focus session, record
     // `session --produced--> entity`. The proposal carries `session_id` (set by
@@ -543,20 +587,29 @@ async function materializeEntity(
         });
       }
     }
-    await entityRepo.update(
-      entityId,
-      {
-        title: (data.title as string) || undefined,
-        preview:
-          (data.description as string) || (data.preview as string) || undefined,
-        documentId: data.documentId as string | undefined,
-        properties,
-        // Thread the materializing workspace's lens for validation/indexing.
-        // Materialization runs from the workspace that emitted the event.
-        workspaceId: workspaceId ?? null,
-      },
-      userId
-    );
+    // The fact also says the kind, which the request need not name: a rule about
+    // one kind of thing filters on it.
+    const factData = { ...data };
+    await commit(async (tx, echo) => {
+      const written = await new EntityRepository(tx, eventRepository).update(
+        entityId,
+        {
+          title: (data.title as string) || undefined,
+          preview:
+            (data.description as string) ||
+            (data.preview as string) ||
+            undefined,
+          documentId: data.documentId as string | undefined,
+          properties,
+          // Thread the materializing workspace's lens for validation/indexing.
+          // Materialization runs from the workspace that emitted the event.
+          workspaceId: workspaceId ?? null,
+        },
+        userId,
+        echo
+      );
+      if (written?.type) factData.profileSlug = written.type;
+    }, factData);
   } else if (action === "delete") {
     const entityId = (data.id as string) || subjectId;
     // This is a HARD delete (EntityRepository.delete removes the row). Reclaim
@@ -566,7 +619,25 @@ async function materializeEntity(
     // never blocks the delete. (Soft/reversible deletes go through the tRPC
     // door and deliberately KEEP the document for restore.)
     await entityBodyService.deleteBody({ entityId }).catch(() => {});
-    await entityRepo.delete(entityId, userId);
+    const factData = { ...data };
+    await commit(async (tx, echo) => {
+      // The repository deletes the person's own record and says nothing when
+      // there is none.
+      const own = await tx.query.entities.findFirst({
+        where: and(eq(entities.id, entityId), eq(entities.userId, userId)),
+        columns: { id: true, type: true },
+      });
+      if (!own) return false;
+      // As for an update: the request need not name the kind.
+      if (own.type) factData.profileSlug = own.type;
+      await new EntityRepository(tx, eventRepository).delete(
+        entityId,
+        userId,
+        {},
+        echo
+      );
+      return undefined;
+    }, factData);
   }
 }
 
@@ -584,6 +655,7 @@ async function materializeEntity(
  * unlike entity.create, there is no id-pinning concern here).
  */
 async function materializeEntityFacet(
+  commit: CommitApproved,
   action: string,
   subjectId: string,
   userId: string,
@@ -592,11 +664,11 @@ async function materializeEntityFacet(
   /** The APPROVED proposal row's `agent_user_id` (see materializeEntity). */
   proposalAgentUserId: string | null
 ): Promise<void> {
-  const database = await getDb();
-  const eventRepo = new EventRepository(sql);
-  const facetRepo = new FacetRepository(database, eventRepo);
+  const facetRepo = new FacetRepository(await getDb(), eventRepository);
 
   if (action === "attach") {
+    // The repository owes `entity_facet.attach` with each new role, for every
+    // door, so this job owes nothing more.
     await facetRepo.attach(
       {
         entityId: data.entityId as string,
@@ -641,25 +713,35 @@ async function materializeEntityFacet(
         : null;
       if (moved) facetStatus = undefined;
     }
-    await facetRepo.update(
-      facetId,
-      {
-        status: facetStatus,
-        properties: (data.properties as Record<string, unknown>) || undefined,
-        // A facet UPDATE only re-homes when the caller passed an explicit
-        // workspaceId (the inline door does `input.workspaceId ?? undefined`);
-        // absent/null means "leave the lens as-is". Mirror that here — do NOT
-        // fall back to the ambient `workspaceId`, which would silently re-pin the
-        // facet on the proposal-gated path (the four-door bug, update flavour).
-        workspaceId: (data.workspaceId as string) || undefined,
-      },
-      userId
-    );
+    await commit(async (tx, echo) => {
+      await new FacetRepository(tx, eventRepository).update(
+        facetId,
+        {
+          status: facetStatus,
+          properties: (data.properties as Record<string, unknown>) || undefined,
+          // A facet UPDATE only re-homes when the caller passed an explicit
+          // workspaceId (the inline door does `input.workspaceId ?? undefined`);
+          // absent/null means "leave the lens as-is". Mirror that here — do NOT
+          // fall back to the ambient `workspaceId`, which would silently re-pin the
+          // facet on the proposal-gated path (the four-door bug, update flavour).
+          workspaceId: (data.workspaceId as string) || undefined,
+        },
+        userId,
+        userId,
+        echo
+      );
+    });
   } else if (action === "detach") {
     const facetId = (data.id as string) || subjectId;
-    await facetRepo.detach(facetId, userId);
+    await commit(async (tx) => {
+      const repo = new FacetRepository(tx, eventRepository);
+      const facet = await repo.getById(facetId);
+      if (facet?.userId !== userId) return false;
+      await repo.detach(facetId, userId);
+      return undefined;
+    });
   } else {
-    logger.warn({ action }, "Unknown entity_facet action for materialization");
+    throw unknownAction("facet", action);
   }
 }
 
@@ -667,6 +749,7 @@ async function materializeEntityFacet(
  * Materialize a profile operation from a proposal-approved event.
  */
 async function materializeProfile(
+  commit: CommitApproved,
   action: string,
   subjectId: string,
   userId: string,
@@ -676,9 +759,6 @@ async function materializeProfile(
    * The `.validated` event carries the agent on its column, not in `data`. */
   proposalAgentUserId: string | null
 ): Promise<void> {
-  const database = await getDb();
-  const profileRepo = new ProfileRepository(database);
-
   if (action === "create") {
     // Idempotency: check if profile already exists
     const existing = await sharedDb.query.profiles.findFirst({
@@ -708,77 +788,88 @@ async function materializeProfile(
       profileUserId = userId;
     }
 
-    await profileRepo
-      .create({
-        id: subjectId,
-        slug: data.slug as string,
-        // Provenance (0263): a proposal-approved event. Agent-authored iff the
-        // approved PROPOSAL row names an agent — never the event `data`, which
-        // the catch-all emitter does not populate with the agent (R4).
-        origin: proposalAgentUserId ? "agent" : "authored",
-        displayName: (data.displayName as string) || (data.slug as string),
-        parentProfileId: (data.parentProfileId as string) || undefined,
-        uiHints: (data.uiHints as Record<string, unknown>) || undefined,
-        defaultValues:
-          (data.defaultValues as Record<string, unknown>) || undefined,
-        scope: scope as ProfileScope,
-        // Pass through `undefined` when unspecified — do NOT default to
-        // "workspace" here. `ProfileRepository.resolveEntityScope()` is the one
-        // door that resolves the doctrine default from `profileKind` (kind ⇒ pod,
-        // role ⇒ workspace). Forcing "workspace" at this call site silently
-        // bypassed it and made every materialized kind workspace-scoped.
-        entityScope: (data.entityScope as "pod" | "workspace") || undefined,
-        profileKind: (data.profileKind as "kind" | "role") || "kind",
-        applicableKinds: Array.isArray(data.applicableKinds)
-          ? data.applicableKinds.filter(
-              (value): value is string => typeof value === "string"
-            )
-          : undefined,
-        userId: profileUserId,
-        workspaceId: profileWorkspaceId,
-      })
-      .catch((err: unknown) => {
-        // The kind-twin floor refused it: the pod already holds this slug as a
-        // pod-wide kind. Skipped, not thrown — like the sync materializer, it
-        // can never become valid by retrying, so a rethrow would only fill the
-        // pg-boss retry queue.
-        if (!isProfileKindTwinError(err)) throw err;
-        logger.warn(
-          { subjectId, slug: err.slug, holder: err.holder },
-          "Profile create refused as a kind twin; skipping materialization"
-        );
-      });
+    await commit(async (tx) => {
+      await new ProfileRepository(tx)
+        .create({
+          id: subjectId,
+          slug: data.slug as string,
+          // Provenance (0263): a proposal-approved event. Agent-authored iff the
+          // approved PROPOSAL row names an agent — never the event `data`, which
+          // the catch-all emitter does not populate with the agent (R4).
+          origin: proposalAgentUserId ? "agent" : "authored",
+          displayName: (data.displayName as string) || (data.slug as string),
+          parentProfileId: (data.parentProfileId as string) || undefined,
+          uiHints: (data.uiHints as Record<string, unknown>) || undefined,
+          defaultValues:
+            (data.defaultValues as Record<string, unknown>) || undefined,
+          scope: scope as ProfileScope,
+          // Pass through `undefined` when unspecified — do NOT default to
+          // "workspace" here. `ProfileRepository.resolveEntityScope()` is the one
+          // door that resolves the doctrine default from `profileKind` (kind ⇒ pod,
+          // role ⇒ workspace). Forcing "workspace" at this call site silently
+          // bypassed it and made every materialized kind workspace-scoped.
+          entityScope: (data.entityScope as "pod" | "workspace") || undefined,
+          profileKind: (data.profileKind as "kind" | "role") || "kind",
+          applicableKinds: Array.isArray(data.applicableKinds)
+            ? data.applicableKinds.filter(
+                (value): value is string => typeof value === "string"
+              )
+            : undefined,
+          userId: profileUserId,
+          workspaceId: profileWorkspaceId,
+        })
+        .catch((err: unknown) => {
+          // The kind-twin floor refused it: the pod already holds this slug as a
+          // pod-wide kind. It can never become valid by retrying.
+          if (!isProfileKindTwinError(err)) throw err;
+          throw new NothingWrittenError(
+            `The kind '${err.slug}' exists already (${err.holder.id})`,
+            "This was approved, but no kind was made: this pod already has a kind with this name.",
+            "conflict"
+          );
+        });
+    });
   } else if (action === "update") {
-    await profileRepo.update(subjectId, {
-      displayName: (data.displayName as string) || undefined,
-      parentProfileId: data.parentProfileId as string | undefined,
-      uiHints: (data.uiHints as Record<string, unknown>) || undefined,
+    await commit(async (tx) => {
+      await new ProfileRepository(tx).update(subjectId, {
+        displayName: (data.displayName as string) || undefined,
+        parentProfileId: data.parentProfileId as string | undefined,
+        uiHints: (data.uiHints as Record<string, unknown>) || undefined,
+      });
     });
   } else if (action === "delete") {
-    await profileRepo.delete(subjectId);
+    await commit(async (tx) => {
+      await new ProfileRepository(tx).delete(subjectId);
+    });
   }
 }
 
 async function materializeRelationDef(
+  commit: CommitApproved,
   action: string,
   subjectId: string,
   userId: string,
   workspaceId: string | undefined,
   data: Record<string, unknown>
 ): Promise<void> {
-  if (action !== "create" || !workspaceId) return;
-  const database = await getDb();
-  const repo = new RelationDefRepository(database);
-  await repo.create({
-    id: subjectId,
-    slug: data.slug as string,
-    displayName: (data.displayName as string) || (data.slug as string),
-    description: data.description as string | undefined,
-    workspaceId,
-    userId,
-    uiHints: (data.uiHints as Record<string, unknown>) || undefined,
-    isDirectional:
-      typeof data.isDirectional === "boolean" ? data.isDirectional : undefined,
+  if (action !== "create") throw unknownAction("relation_def", action);
+  if (!workspaceId) throw incomplete("its space");
+  await commit(async (tx) => {
+    const def = await new RelationDefRepository(tx).create({
+      id: subjectId,
+      slug: data.slug as string,
+      displayName: (data.displayName as string) || (data.slug as string),
+      description: data.description as string | undefined,
+      workspaceId,
+      userId,
+      uiHints: (data.uiHints as Record<string, unknown>) || undefined,
+      isDirectional:
+        typeof data.isDirectional === "boolean"
+          ? data.isDirectional
+          : undefined,
+    });
+    // A slug the space already defines is updated in place, under its own id.
+    return def.id;
   });
 }
 
@@ -786,16 +877,13 @@ async function materializeRelationDef(
  * Materialize a view operation from a proposal-approved event.
  */
 async function materializeView(
+  commit: CommitApproved,
   action: string,
   subjectId: string,
   userId: string,
   workspaceId: string | undefined,
   data: Record<string, unknown>
 ): Promise<void> {
-  const database = await getDb();
-  const eventRepo = new EventRepository(sql);
-  const viewRepo = new ViewRepository(database, eventRepo);
-
   if (action === "create") {
     // Idempotency: check if view already exists
     const existing = await sharedDb.query.views.findFirst({
@@ -880,41 +968,67 @@ async function materializeView(
       documentId = docId;
     }
 
-    await viewRepo.create(
-      {
-        id: subjectId,
-        type: viewType,
-        name: (data.name as string) || "Untitled",
-        description: (data.description as string) || undefined,
-        documentId,
-        workspaceId: workspaceId || "",
-        userId,
-        scopeProfileIds: (data.scopeProfileIds as string[]) || undefined,
-        scopeMode: (data.scopeMode as "explicit" | "observed") || "explicit",
-        query: (data.query as Record<string, unknown>) || {},
-        config: (data.config as Record<string, unknown>) || {},
-        embeddedViewIds: (data.embeddedViewIds as string[]) || [],
-        metadata: {
-          entityCount: 0,
-          createdBy: userId,
-          ...((data.metadata as Record<string, unknown>) || {}),
+    await commit(async (tx, echo) => {
+      await new ViewRepository(tx, eventRepository).create(
+        {
+          id: subjectId,
+          type: viewType,
+          name: (data.name as string) || "Untitled",
+          description: (data.description as string) || undefined,
+          documentId,
+          workspaceId: workspaceId || "",
+          userId,
+          scopeProfileIds: (data.scopeProfileIds as string[]) || undefined,
+          scopeMode: (data.scopeMode as "explicit" | "observed") || "explicit",
+          query: (data.query as Record<string, unknown>) || {},
+          config: (data.config as Record<string, unknown>) || {},
+          embeddedViewIds: (data.embeddedViewIds as string[]) || [],
+          metadata: {
+            entityCount: 0,
+            createdBy: userId,
+            ...((data.metadata as Record<string, unknown>) || {}),
+          },
         },
-      },
-      userId
-    );
+        userId,
+        echo
+      );
+    });
   } else if (action === "update") {
-    await viewRepo.update(
-      subjectId,
-      {
-        name: (data.name as string) || undefined,
-        description: (data.description as string) || undefined,
-        config: (data.config as Record<string, unknown>) || undefined,
-        query: (data.query as Record<string, unknown>) || undefined,
-      },
-      userId
-    );
+    await commit(async (tx, echo) => {
+      await new ViewRepository(tx, eventRepository).update(
+        subjectId,
+        {
+          name: (data.name as string) || undefined,
+          description: (data.description as string) || undefined,
+          config: (data.config as Record<string, unknown>) || undefined,
+          query: (data.query as Record<string, unknown>) || undefined,
+        },
+        userId,
+        echo
+      );
+    });
   } else if (action === "delete") {
-    await viewRepo.delete(subjectId, userId);
+    // Idempotency, as `create` above: a row already gone is done, not a
+    // failure. A retry after the delete committed, or a view deleted through
+    // its own door since the approval (a project's board, deleted by its
+    // project's admin whoever owns the row: `views.delete`), would otherwise
+    // throw ViewNotFoundError and be retried into the dead-letter queue.
+    const existing = await sharedDb.query.views.findFirst({
+      where: eq(views.id, subjectId),
+      columns: { id: true },
+    });
+    if (!existing) {
+      logger.warn({ subjectId }, "View already deleted, nothing to delete");
+      return;
+    }
+    await commit((tx, echo) =>
+      new ViewRepository(tx, eventRepository).delete(
+        subjectId,
+        userId,
+        userId,
+        echo
+      )
+    );
   }
 }
 
@@ -931,6 +1045,7 @@ async function materializeView(
  * cell_instances row is inserted.
  */
 async function materializeCell(
+  commit: CommitApproved,
   action: string,
   subjectId: string,
   userId: string,
@@ -938,11 +1053,7 @@ async function materializeCell(
   data: Record<string, unknown>
 ): Promise<void> {
   if (action !== "create") {
-    logger.warn(
-      { action },
-      "Cell materialization only supports 'create' action"
-    );
-    return;
+    throw unknownAction("cell", action);
   }
 
   // Idempotency: skip if the cell already exists (pg-boss may retry the job)
@@ -973,39 +1084,39 @@ async function materializeCell(
   let config = (data.config as Record<string, unknown>) ?? {};
 
   if (cellType === "html-embed" && html && !sourceDocumentId) {
-    const { id: documentId } = await createHtmlPage(
-      sharedDb,
-      sharedEventRepository,
-      {
-        ownerUserId: effectiveUserId,
-        workspaceId: effectiveWorkspaceId || null,
-        title: name ?? "HTML Cell",
-        content: html,
-        provenance: agentUserId
-          ? { createdByKind: "ai_agent", agentUserId }
-          : { createdByKind: "human" },
-      }
-    );
+    const { id: documentId } = await createHtmlPage(sharedDb, eventRepository, {
+      ownerUserId: effectiveUserId,
+      workspaceId: effectiveWorkspaceId || null,
+      title: name ?? "HTML Cell",
+      content: html,
+      provenance: agentUserId
+        ? { createdByKind: "ai_agent", agentUserId }
+        : { createdByKind: "human" },
+    });
 
     sourceDocumentId = documentId;
     config = { ...config, sourceDocumentId: documentId };
   }
 
-  await sharedDb
-    .insert(cellInstances)
-    .values({
-      id: subjectId,
-      workspaceId: effectiveWorkspaceId,
-      userId: effectiveUserId,
-      cellType,
-      config,
-      name,
-      isTemplate: (data.isTemplate as boolean) ?? false,
-      sourceDocumentId,
-      createdByKind: agentUserId ? "agent" : "user",
-      trustLevel: agentUserId ? "generated" : "trusted",
-    })
-    .onConflictDoNothing();
+  await commit(async (tx) => {
+    const [made] = await tx
+      .insert(cellInstances)
+      .values({
+        id: subjectId,
+        workspaceId: effectiveWorkspaceId,
+        userId: effectiveUserId,
+        cellType,
+        config,
+        name,
+        isTemplate: (data.isTemplate as boolean) ?? false,
+        sourceDocumentId,
+        createdByKind: agentUserId ? "agent" : "user",
+        trustLevel: agentUserId ? "generated" : "trusted",
+      })
+      .onConflictDoNothing()
+      .returning({ id: cellInstances.id });
+    return made ? undefined : false;
+  });
 
   logger.info(
     { subjectId, cellType, sourceDocumentId },
@@ -1114,13 +1225,13 @@ async function linkSessionProduced(
 }
 
 async function materializeLink(
+  commit: CommitApproved,
   action: string,
   workspaceId: string | undefined,
   data: Record<string, unknown>
 ): Promise<void> {
   if (action !== "create") {
-    logger.warn({ action }, "Link materialization only supports 'create'");
-    return;
+    throw unknownAction("link", action);
   }
   const fromType = data.fromType as LinkEndpointType | undefined;
   const fromId = data.fromId as string | undefined;
@@ -1128,25 +1239,25 @@ async function materializeLink(
   const toId = data.toId as string | undefined;
   const linkType = data.linkType as LinkType | undefined;
   if (!fromType || !fromId || !toType || !toId || !linkType) {
-    logger.error(
-      { fromType, fromId, toType, toId, linkType },
-      "Link materialization missing required fields; skipping"
-    );
-    return;
+    throw incomplete("an end of the link, or its type");
   }
-  const db = await getDb();
-  await db
-    .insert(links)
-    .values({
-      workspaceId: workspaceId ?? null,
-      fromType,
-      fromId,
-      toType,
-      toId,
-      linkType,
-      metadata: (data.metadata as Record<string, unknown>) ?? {},
-    })
-    .onConflictDoNothing();
+  await commit(async (tx) => {
+    const [made] = await tx
+      .insert(links)
+      .values({
+        workspaceId: workspaceId ?? null,
+        fromType,
+        fromId,
+        toType,
+        toId,
+        linkType,
+        metadata: (data.metadata as Record<string, unknown>) ?? {},
+      })
+      .onConflictDoNothing()
+      .returning({ id: links.id });
+    // The edge is there already: nothing was linked.
+    return made ? made.id : false;
+  });
   logger.info(
     { fromType, fromId, toType, toId, linkType },
     "Link materialized"
@@ -1160,14 +1271,14 @@ async function materializeLink(
  * approval; this just writes the approved edge. Idempotent via onConflictDoNothing.
  */
 async function materializeRelation(
+  commit: CommitApproved,
   action: string,
   userId: string | undefined,
   workspaceId: string | undefined,
   data: Record<string, unknown>
 ): Promise<void> {
   if (action !== "create") {
-    logger.warn({ action }, "Relation materialization only supports 'create'");
-    return;
+    throw unknownAction("relation", action);
   }
   const id = data.id as string | undefined;
   const sourceEntityId = data.sourceEntityId as string | undefined;
@@ -1175,35 +1286,30 @@ async function materializeRelation(
   const type = data.type as string | undefined;
   // `relations.user_id` is NOT NULL — fall back to the job's author when the
   // proposal `data` omits it (the generic relations.create path doesn't stamp a
-  // userId). Skip (not throw) if no author can be resolved, so a malformed
-  // proposal can't poison-loop the materialize queue.
+  // userId). A malformed proposal is refused once.
   const author = (data.userId as string | undefined) ?? userId;
   if (!sourceEntityId || !targetEntityId || !type || !author) {
-    logger.error(
-      { id, sourceEntityId, targetEntityId, type, author },
-      "Relation materialization missing required fields; skipping"
-    );
-    return;
+    throw incomplete("an end of the relation, its type or its author");
   }
   // A generic relation proposal never mints the exposure edge (only the share
-  // door does). Skipped, not thrown, so it cannot poison-loop the queue.
+  // door does).
   if (type === EXPOSURE_GRANT_RELATION_TYPE) {
-    logger.error(
-      { id, sourceEntityId, targetEntityId, type },
-      "Relation materialization refused an exposure edge; skipping"
+    throw new NothingWrittenError(
+      "A share is made by the share door, never by a relation request",
+      "This was approved, but nothing was changed: a record is shared from the record itself, not with a relation.",
+      "validation"
     );
-    return;
   }
   // `blocks` / `depends_on` are THE dependency edge (`links` `blocked_by`)
   // since migration 0301; the api applies an approved one through the
   // dependency door (proposals catch-all executor). A raw relation row here
-  // would undo 0301 — refused, skipped (never thrown: no poison loop).
+  // would undo 0301.
   if (isRelationDependencyType(type)) {
-    logger.error(
-      { id, sourceEntityId, targetEntityId, type },
-      "Relation materialization refused a dependency slug (it is a links blocked_by edge); skipping"
+    throw new NothingWrittenError(
+      `'${type}' is a links blocked_by edge, not a relation row`,
+      APPROVED_REQUEST_UNKNOWN_SENTENCE,
+      "validation"
     );
-    return;
   }
   // D4/I3: read back the persisted inherited placement — a present-null
   // `resolvedWorkspaceId` (pod-wide edge, both endpoints pod-wide) beats the
@@ -1213,19 +1319,22 @@ async function materializeRelation(
     data,
     workspaceId
   );
-  const db = await getDb();
-  await db
-    .insert(relations)
-    .values({
-      ...(id ? { id } : {}),
-      sourceEntityId,
-      targetEntityId,
-      type,
-      workspaceId: resolvedRelationWorkspaceId,
-      userId: author,
-      metadata: (data.metadata as Record<string, unknown>) ?? {},
-    })
-    .onConflictDoNothing();
+  await commit(async (tx) => {
+    const [made] = await tx
+      .insert(relations)
+      .values({
+        ...(id ? { id } : {}),
+        sourceEntityId,
+        targetEntityId,
+        type,
+        workspaceId: resolvedRelationWorkspaceId,
+        userId: author,
+        metadata: (data.metadata as Record<string, unknown>) ?? {},
+      })
+      .onConflictDoNothing()
+      .returning({ id: relations.id });
+    return made ? made.id : false;
+  });
   logger.info(
     { id, sourceEntityId, targetEntityId, type },
     "Relation materialized"
@@ -1239,31 +1348,27 @@ async function materializeRelation(
  * (project_id, user_id) unique constraint.
  */
 async function materializeProjectMember(
+  commit: CommitApproved,
   action: string,
   data: Record<string, unknown>
 ): Promise<void> {
   if (action !== "create") {
-    logger.warn(
-      { action },
-      "ProjectMember materialization only supports 'create'"
-    );
-    return;
+    throw unknownAction("projectMember", action);
   }
   const projectId = data.projectId as string | undefined;
   const userId = data.userId as string | undefined;
   if (!projectId || !userId) {
-    logger.error(
-      { projectId, userId },
-      "ProjectMember materialization missing required fields; skipping"
-    );
-    return;
+    throw incomplete("the project or the person");
   }
   const role = (data.role as "owner" | "editor" | "viewer") ?? "viewer";
-  const db = await getDb();
-  await db
-    .insert(projectMembers)
-    .values({ projectId, userId, role })
-    .onConflictDoNothing();
+  await commit(async (tx) => {
+    const [made] = await tx
+      .insert(projectMembers)
+      .values({ projectId, userId, role })
+      .onConflictDoNothing()
+      .returning({ id: projectMembers.id });
+    return made ? made.id : false;
+  });
   logger.info({ projectId, userId, role }, "ProjectMember materialized");
 }
 
@@ -1334,41 +1439,39 @@ function validateWorkingDir(dir: string | undefined): string {
  * Re-applies the same security controls as the original REST endpoint.
  */
 async function materializeCommand(
+  commit: CommitApproved,
   action: string,
   subjectId: string,
   userId: string,
-  workspaceId: string | undefined,
   data: Record<string, unknown>,
   correlationId?: string
 ): Promise<void> {
   if (action !== "execute") {
-    logger.warn({ action }, "Unknown command action for materialization");
-    return;
+    throw unknownAction("command", action);
   }
 
   const command = data.command as string;
   if (!command) {
-    logger.error({ subjectId }, "No command in materialization payload");
-    return;
+    throw incomplete("the command");
   }
   // The operator switch and the one content check, again, right before the
   // shell (audit F1/F8): a pending command can be REVISED after filing, and
   // the switch can be turned off after it was filed. Nothing has run yet, so
   // refusing here is a clean no-op.
   if (!isPodShellAllowed(process.env, config.server.localMode === true)) {
-    logger.error(
-      { subjectId, correlationId },
-      "Approved command refused: running commands on the pod host is off"
+    throw new NothingWrittenError(
+      "Running commands on the pod host is off",
+      "This was approved, but the command was not run: running commands is turned off on this pod.",
+      "permission"
     );
-    return;
   }
   const refusal = commandPolicyRefusal(command);
   if (refusal) {
-    logger.error(
-      { subjectId, correlationId, refusal },
-      "Approved command refused by the command policy"
+    throw new NothingWrittenError(
+      `Refused by the command policy: ${refusal}`,
+      "This was approved, but the command was not run: this pod does not allow it.",
+      "permission"
     );
-    return;
   }
 
   const workingDir = validateWorkingDir(data.workingDir as string | undefined);
@@ -1414,36 +1517,32 @@ async function materializeCommand(
     "Approved command executed"
   );
 
-  // Emit side effects so automations can fire. BEST-EFFORT: the command has
-  // ALREADY executed, so a side-effect failure must NOT throw — that would make
-  // pg-boss retry the whole job and DOUBLE-EXECUTE the shell command. (The exec
-  // error itself is caught above; with this also non-throwing, materializeCommand
-  // does not trigger a retry → effectively once-only. A persisted run-marker for
-  // strict once-only is a future hardening.)
-  if (workspaceId) {
-    try {
-      await emitSideEffects({
-        subjectType: "command",
-        action: "execute",
-        subjectId,
-        userId,
-        workspaceId,
-        data: {
-          command,
-          workingDir,
-          exitCode,
-          reason: data.reason as string | undefined,
-          // Redacted like the direct door's output (audit F8): this event
-          // reaches automations and event readers.
-          stdoutPreview: redactSecrets(stdout).slice(0, 500),
-          approvedExecution: true,
-        },
-      });
-    } catch (sideErr) {
-      logger.error(
-        { err: sideErr, subjectId, correlationId },
-        "Command side-effects failed (command already executed; not retrying)"
-      );
-    }
+  // The outcome is kept on the request the person approved, with the fact that
+  // says so. BEST-EFFORT: the command has ALREADY executed, and a throw would
+  // make pg-boss run it again.
+  const ran = {
+    command,
+    workingDir,
+    exitCode,
+    reason: data.reason as string | undefined,
+    // Redacted like the direct door's output (audit F8): this event reaches
+    // automations and event readers.
+    stdoutPreview: redactSecrets(stdout).slice(0, 500),
+    approvedExecution: true,
+  };
+  try {
+    await commit(async (tx) => {
+      await tx
+        .update(proposals)
+        .set({
+          data: drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ commandOutcome: { exitCode, stdoutPreview: ran.stdoutPreview, ranAt: new Date().toISOString() } })}::jsonb`,
+        })
+        .where(eq(proposals.id, data.sourceProposalId as string));
+    }, ran);
+  } catch (err) {
+    logger.error(
+      { err, subjectId, correlationId },
+      "Command outcome not recorded (command already executed; not retrying)"
+    );
   }
 }

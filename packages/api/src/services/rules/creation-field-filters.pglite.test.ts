@@ -1,0 +1,250 @@
+/**
+ * A CREATION filtered on a field. The `entity.create` fact carries only
+ * `{profileSlug, title}`, so `filters: {priority: "high"}` never matched.
+ * The matcher now reads the record, only when a candidate needs it and only
+ * for an automation whose person may read it.
+ *
+ * Proved through the REAL `handleAutomationTriggerMatch` against PGlite.
+ * Stubbed: the pg-boss transport. Not covered: the executor; the dry-run half
+ * is `dry-run.automation.pglite.test.ts`.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => ({
+  client: null as null | {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  },
+  sent: [] as Array<{ queue: string; automationId: string }>,
+  queries: [] as string[],
+}));
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
+  const client = new PGlite();
+  h.client = client as unknown as typeof h.client;
+  const logger = { logQuery: (sql: string) => void h.queries.push(sql) };
+  return { ...actual, db: drizzle(client, { schema, logger }) };
+});
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({
+    send: async (queue: string, payload: { automationId: string }) => {
+      h.sent.push({ queue, automationId: payload.automationId });
+      return "job-id";
+    },
+  }),
+}));
+
+import { handleAutomationTriggerMatch } from "@synap/jobs/workers/automation-trigger-matcher.js";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+
+const q = <T>(sql: string, params?: unknown[]) =>
+  h.client!.query<T>(sql, params);
+
+const WS = "22222222-2222-4222-8222-222222222222";
+const PERSON = "44444444-4444-4444-8444-444444444444";
+const AGENT = "55555555-5555-4555-8555-555555555555";
+const OTHER = "77777777-7777-4777-8777-777777777777";
+const CREATE = "entity.create.completed";
+const HIGH = { priority: "high", profileSlug: "task" };
+
+async function automation(
+  input: {
+    filters?: Record<string, unknown>;
+    createdBy?: string;
+    workspaceId?: string | null;
+    config?: Record<string, unknown>;
+  } = {}
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into automations (id, workspace_id, created_by, name, trigger_type, trigger_config, flow_definition, status, success_count, failure_count, run_count, version, metadata, state)
+     values ($1::uuid, $2, $3, $1::text, 'event', $4::jsonb, '{"nodes":[],"edges":[]}'::jsonb, 'active', 0, 0, 0, 1, '{}'::jsonb, '{}'::jsonb)`,
+    [
+      id,
+      input.workspaceId === undefined ? WS : input.workspaceId,
+      input.createdBy ?? PERSON,
+      JSON.stringify({
+        eventPattern: CREATE,
+        filters: input.filters ?? HIGH,
+        ...input.config,
+      }),
+    ]
+  );
+  return id;
+}
+
+/** A task of PERSON's, then the fact exactly as the create door emits it. */
+async function createTask(
+  properties: Record<string, unknown>,
+  opts: {
+    recordSpace?: string | null;
+    eventSpace?: string | null;
+    deleted?: boolean;
+  } = {}
+): Promise<void> {
+  const id = randomUUID();
+  const recordSpace = opts.recordSpace === undefined ? WS : opts.recordSpace;
+  await q(
+    `insert into entities (id, user_id, workspace_id, type, title, properties, deleted_at)
+     values ($1, $2, $3, 'task', 't', $4::jsonb, $5)`,
+    [
+      id,
+      PERSON,
+      recordSpace,
+      JSON.stringify(properties),
+      opts.deleted ? new Date().toISOString() : null,
+    ]
+  );
+  h.queries.length = 0;
+  await handleAutomationTriggerMatch({
+    data: {
+      eventType: CREATE,
+      subjectId: id,
+      userId: PERSON,
+      workspaceId:
+        opts.eventSpace === undefined ? recordSpace : opts.eventSpace,
+      data: { profileSlug: "task", title: "t" },
+    } as never,
+  });
+}
+
+const fired = (automationId: string) =>
+  h.sent.filter(
+    (s) => s.queue === "automation-execute" && s.automationId === automationId
+  ).length;
+
+const recordReads = () =>
+  h.queries.filter((s) => s.startsWith('select "id", "properties", coalesce'))
+    .length;
+
+beforeAll(async () => {
+  await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(
+    "create unique index automation_claims_uniq on automation_claims (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), namespace, claim_key)"
+  );
+}, 120_000);
+
+beforeEach(async () => {
+  h.sent.length = 0;
+  await h.client!.exec(
+    "delete from automations; delete from entities; delete from automation_runs; delete from automation_claims; delete from users; delete from workspace_members; delete from workspaces;"
+  );
+  await q(
+    `insert into users (id, email, user_type) values ($1, 'p@x.test', 'human'), ($2, 'o@x.test', 'human')`,
+    [PERSON, OTHER]
+  );
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1, 'a@x.test', 'agent', $2)`,
+    [AGENT, PERSON]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'Shared', $2, '{}'::jsonb)`,
+    [WS, PERSON]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $3, $4, 'owner'), ($2, $3, $5, 'editor')`,
+    [randomUUID(), randomUUID(), WS, PERSON, OTHER]
+  );
+});
+
+describe("a creation filtered on a field its fact does not carry", () => {
+  it("fires on priority high, once, with the fact as emitted", async () => {
+    const auto = await automation();
+    await createTask({ priority: "high", secretNote: "private" });
+    expect(fired(auto)).toBe(1);
+    expect(recordReads()).toBe(1);
+    const { rows } = await q<{ trigger_payload: { data: unknown } }>(
+      "select trigger_payload from automation_runs"
+    );
+    expect(rows[0]!.trigger_payload.data).toEqual({
+      profileSlug: "task",
+      title: "t",
+    });
+  });
+
+  it.each([
+    ["priority low", { priority: "low" }],
+    ["no priority", {}],
+  ])("does not fire on %s", async (_name, properties) => {
+    const auto = await automation();
+    await createTask(properties);
+    expect(fired(auto)).toBe(0);
+    expect(recordReads()).toBe(1);
+  });
+
+  it("does not fire on a deleted record", async () => {
+    const auto = await automation();
+    await createTask({ priority: "high" }, { deleted: true });
+    expect(fired(auto)).toBe(0);
+  });
+
+  it("reads the record once for several automations", async () => {
+    const a = await automation();
+    const b = await automation({ createdBy: OTHER });
+    const c = await automation({ createdBy: AGENT });
+    await createTask({ priority: "high" });
+    expect([fired(a), fired(b), fired(c)]).toEqual([1, 1, 1]);
+    expect(recordReads()).toBe(1);
+  });
+
+  it("reads nothing when no candidate needs it", async () => {
+    const carried = await automation({ filters: { profileSlug: "task" } });
+    // Needs a field, but its kind already rules the event out.
+    await automation({ filters: { priority: "high", profileSlug: "note" } });
+    await createTask({ priority: "high" });
+    expect(fired(carried)).toBe(1);
+    expect(recordReads()).toBe(0);
+  });
+
+  it("judges a no-space record for its own person's automation", async () => {
+    const auto = await automation({ workspaceId: null });
+    await createTask({ priority: "high" }, { recordSpace: null });
+    expect(fired(auto)).toBe(1);
+  });
+
+  it("never matches another person's rule on a private record's field", async () => {
+    // Kept for its owner (no space), announced in the space it was written from.
+    const mine = await automation();
+    const theirs = await automation({ createdBy: OTHER });
+    const everyone = await automation({
+      createdBy: OTHER,
+      workspaceId: null,
+      config: { audience: "everyone" },
+    });
+    await createTask(
+      { priority: "high" },
+      { recordSpace: null, eventSpace: WS }
+    );
+    expect(fired(mine)).toBe(1);
+    expect(fired(theirs)).toBe(0);
+    expect(fired(everyone)).toBe(0);
+  });
+
+  it("throws when the record cannot be read, never a silent no match", async () => {
+    await automation();
+    await h.client!.exec("alter table entities rename column properties to p");
+    try {
+      await expect(
+        handleAutomationTriggerMatch({
+          data: {
+            eventType: CREATE,
+            subjectId: randomUUID(),
+            userId: PERSON,
+            workspaceId: WS,
+            data: { profileSlug: "task" },
+          } as never,
+        })
+      ).rejects.toThrow();
+    } finally {
+      await h.client!.exec(
+        "alter table entities rename column p to properties"
+      );
+    }
+  });
+});

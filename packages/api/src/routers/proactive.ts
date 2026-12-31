@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { router, workspaceProcedure, podAdminProcedure } from "../trpc.js";
 import { db, eq, drizzleSql } from "@synap/database";
+import { requireWriteRole } from "../utils/workspace-role.js";
 import { workspaces, podSettings } from "@synap/database/schema";
 import type { WorkspaceSettings } from "@synap/database/schema";
 import {
@@ -80,6 +81,7 @@ export const proactiveRouter = router({
   updatePrefs: workspaceProcedure
     .input(updateProactivePrefsSchema)
     .mutation(async ({ ctx, input }) => {
+      requireWriteRole(ctx.workspaceRole);
       // Read current prefs
       const ws = await db.query.workspaces.findFirst({
         where: eq(workspaces.id, ctx.workspaceId),

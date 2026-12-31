@@ -29,6 +29,7 @@
  * (`bindingLine`). A later bind does not clear an earlier offer: it is what
  * the server said then, and the later `boundBy.at` supersedes it.
  */
+import { readFittingStart } from "./fitting-start.js";
 import {
   db,
   entities,
@@ -40,6 +41,7 @@ import {
   drizzleSql,
   firstStageKey,
   getParentSessionId,
+  resolveStatusMoveTarget,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
@@ -154,12 +156,19 @@ export async function loadBindingFacts(input: {
       .where(eq(entities.id, input.subjectEntityId))
       .limit(1);
     if (row) {
+      const at = await resolveStatusMoveTarget(db, {
+        entityId: input.subjectEntityId,
+        workspaceId: input.workspaceId,
+      });
       subject = {
         id: input.subjectEntityId.toLowerCase(),
         kind: row.kind ?? null,
         title: row.title ?? null,
         preview: row.preview ?? null,
         properties: (row.properties as Record<string, unknown> | null) ?? {},
+        path: at.ok
+          ? { current: at.target.current, options: at.target.lifecycle.options }
+          : null,
       };
     }
   }
@@ -306,9 +315,19 @@ export async function bindOnFacts(
   // A bind at the START is a birth: the session enters the playbook's first
   // stage, as one born on it does. A late bind joins work mid-flight and
   // names no stage.
+  const bound = pool.find((p) => p.id === decision.playbookId);
+  // Its record may already be further on than the first stage.
+  const fitting =
+    input.phase === "start" && bound
+      ? await readFittingStart({
+          playbook: bound,
+          subjectEntityId: input.subjectEntityId,
+          workspaceId: input.workspaceId,
+        })
+      : null;
   const birthStage =
     input.phase === "start"
-      ? firstStageKey(pool.find((p) => p.id === decision.playbookId)?.stages)
+      ? (fitting?.stageKey ?? firstStageKey(bound?.stages))
       : null;
   const { followPlaybook } = await import("./follow-playbook.js");
   const followed = await followPlaybook({
@@ -317,6 +336,7 @@ export async function bindOnFacts(
     agentUserId: input.agentUserId,
     followPlaybookId: decision.playbookId,
     ...(birthStage ? { followStageKey: birthStage } : {}),
+    ...(fitting ? { fitting } : {}),
     ...(decision.params ? { params: decision.params } : {}),
   });
   if (followed.status !== "ok") {
@@ -342,12 +362,15 @@ export async function bindOnFacts(
   return {
     decision: "bind",
     boundBy,
-    line: bindingLine({
-      kind: "bound",
-      playbookId: decision.playbookId,
-      playbookName: decision.playbookName,
-      reason: decision.reason,
-    }),
+    line: [
+      bindingLine({
+        kind: "bound",
+        playbookId: decision.playbookId,
+        playbookName: decision.playbookName,
+        reason: decision.reason,
+      }),
+      ...(fitting ? [fitting.say] : []),
+    ].join(" "),
   };
 }
 

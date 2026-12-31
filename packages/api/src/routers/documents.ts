@@ -9,9 +9,12 @@
  */
 
 import { z } from "zod";
-import { archiveObjectChannels } from "../services/comments/object-channel.js";
 import {
-  podAdminProcedure,
+  DocumentDeleteRefusedError,
+  requestDocumentDelete,
+} from "../services/document-delete/delete-document.js";
+import { restoreDocument } from "../services/document-delete/restore-document.js";
+import {
   podProcedure,
   protectedProcedure,
   router,
@@ -38,7 +41,6 @@ import {
   normalizeDocumentType,
   readDocumentVersionContent,
   claimDocumentRevision,
-  eventRepository,
   createDocumentWithContent,
   createHtmlPage,
   isHtmlPageBody,
@@ -48,18 +50,33 @@ import {
   drizzleSql,
 } from "@synap/database";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
+import { isAgentCaller } from "../services/library/agent-door.js";
+import {
+  isSourceChanged,
+  makePageFromDocument,
+  PageEditedError,
+  PageNotFoundError,
+  pageVariables,
+  readMadeFrom,
+} from "../services/make-page/make-page.js";
+import { madePagesOf } from "../services/make-page/made-pages.js";
+import { isPdfRecipe, parseRecipe } from "@synap-core/markdown-core/made-page";
 import { takeOverEditedSections } from "../services/document-patch/take-over-edited-sections.js";
 
+import { readPagePicture } from "../services/pages/page-preview-read.js";
 import { requireUserId } from "../utils/user-scoped.js";
 import { documentExportProcedures } from "./document-export.js";
+import { documentSlidesProcedures } from "./document-slides.js";
 import { documentVersionsRouter } from "./document-versions.js";
 import { resolveActorNames } from "../utils/resolve-actor-names.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
   canEditDocument,
+  isReleasedOnlyReader,
   loadEditableDocument,
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
+import { AccessContext, scopedDb } from "../access/index.js";
 import { rosterReadFor } from "../access/session-visibility.js";
 import {
   readDocumentOwner,
@@ -78,6 +95,7 @@ import {
   readsAsMarkdown,
 } from "../services/document-patch/read-document.js";
 import {
+  assertGuestMayReadVersion,
   readCurrentDocumentBody,
   readDocumentAt,
 } from "../services/document-patch/read-document-at.js";
@@ -86,6 +104,7 @@ import {
   servedRevision,
 } from "../services/document-patch/document-at.js";
 import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
+import { createDocumentOwingFact } from "../services/entity-body/create-document-fact.js";
 import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
@@ -335,16 +354,20 @@ export const documentsRouter = router({
         docType === "html"
           ? assertHtmlPage({ content: createInput.content, reads: input.reads })
           : refuseReadsOnNonPage(input.reads);
-      const document = page
-        ? await createHtmlPage(db, eventRepository, {
-            ...createInput,
-            reads: page.reads,
-          })
-        : await createDocumentWithContent(db, eventRepository, {
-            ...createInput,
-            type: docType,
-            mimeType: mimeTypeForDocType(docType),
-          });
+      // The document and its `document.create` fact commit together.
+      const document = await createDocumentOwingFact(
+        db,
+        { userId, workspaceId, sessionId: ctx.sessionId ?? null },
+        (tx, events) =>
+          page
+            ? createHtmlPage(tx, events, { ...createInput, reads: page.reads })
+            : createDocumentWithContent(tx, events, {
+                ...createInput,
+                type: docType,
+                mimeType: mimeTypeForDocType(docType),
+              }),
+        (doc) => doc.id
+      );
 
       // OUTPUT LEDGER — the same writer the Hub twin and `entities.create` use.
       // `ctx.sessionId` is the VERIFIED header handle (`resolveHubSessionHeader`
@@ -407,17 +430,20 @@ export const documentsRouter = router({
       const page = isPage
         ? assertHtmlPage({ content: input.content, reads: input.reads })
         : refuseReadsOnNonPage(input.reads);
-      const document = page
-        ? await createHtmlPage(db, eventRepository, {
-            ...uploadInput,
-            reads: page.reads,
-          })
-        : await createDocumentWithContent(db, eventRepository, {
-            ...uploadInput,
-            type: docType,
-            language: input.language || undefined,
-            mimeType,
-          });
+      const document = await createDocumentOwingFact(
+        db,
+        { userId, workspaceId, sessionId: ctx.sessionId ?? null },
+        (tx, events) =>
+          page
+            ? createHtmlPage(tx, events, { ...uploadInput, reads: page.reads })
+            : createDocumentWithContent(tx, events, {
+                ...uploadInput,
+                type: docType,
+                language: input.language || undefined,
+                mimeType,
+              }),
+        (doc) => doc.id
+      );
 
       return {
         status: "created",
@@ -425,6 +451,209 @@ export const documentsRouter = router({
         documentId: document.id,
       };
     }),
+
+  /**
+   * MAKE A PAGE FROM A DOCUMENT: a plain template fill of the document's text
+   * by a recipe (a type, a template, its settings), written through the ONE
+   * html page door as a page that remembers its source (`metadata.madeFrom`).
+   * Again for the same document, type and template = a NEW VERSION of that
+   * page, the old one kept in its history. A person's write: it applies. An agent is
+   * refused here (`isAgentCaller`): it writes pages through the Hub door,
+   * where a write is a proposal.
+   */
+  makePage: podProcedure
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        type: z.string(),
+        template: z.string(),
+        /** A setting left out takes its default; an unknown one is refused. */
+        settings: z
+          .record(z.string(), z.union([z.string(), z.boolean()]))
+          .optional(),
+        /** The language of the words the template adds. */
+        lang: z.enum(["en", "fr"]).default("en"),
+        /**
+         * Replace changes made to the page by hand since it was made. Without
+         * it they answer CONFLICT and nothing is written.
+         */
+        replaceEdits: z.boolean().default(false),
+        /** Renew this very page, whatever type and template it had. */
+        pageId: z.string().uuid().optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      // A person's door (the library's rule, `agent-door.ts`): an agent's page
+      // is written through `create_document`, where a write is a proposal; it
+      // never makes one here, so nothing it does skips governance.
+      if (
+        isAgentCaller({ agentUserId: ctx.agentUserId, keyType: ctx.keyType })
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "A person makes a page from a document. An agent writes a page with create_document, where the write is a proposal.",
+        });
+      }
+      const userId = requireUserId(ctx.userId);
+      // A tab opened while a PDF was a type means its PDF, and cannot say
+      // which page that is: read as a page, it could renew another one.
+      if (isPdfRecipe(input)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "A PDF is now made from a page, on its Share. Reload to go on.",
+        });
+      }
+      const parsed = parseRecipe(input);
+      if (!parsed.ok) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
+      }
+      // The version its maker may read, as `get` answers it: the release for
+      // who reads releases only (none yet: NO_RELEASE), else the text as it is.
+      const { document: source, ...body } = await readDocumentAt(
+        userId,
+        input.documentId,
+        undefined
+      );
+      // What is written is the PAGE, which is its maker's (`ownerId`) and lands
+      // where its document lives: writing there is checked on that space, never
+      // on a request-supplied id. Who may only read a document in no space
+      // makes a page of their own; nothing here writes to the document.
+      await assertWorkspaceWrite(db, userId, {
+        workspaceId: source.workspaceId,
+        ownerId: userId,
+      });
+      if (body.omitted || !readsAsMarkdown(source, body.content)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `A ${source.type} document cannot be made into a page: only a text document can.`,
+        });
+      }
+      const result = await makePageFromDocument({
+        userId,
+        sessionId: ctx.sessionId ?? null,
+        source: {
+          id: source.id,
+          title: source.title,
+          workspaceId: source.workspaceId,
+          contentRevision: source.contentRevision,
+          variables: await pageVariables(source),
+        },
+        markdown: readableMarkdown(body.content),
+        recipe: parsed.recipe,
+        lang: input.lang,
+        replaceEdits: input.replaceEdits,
+        ...(input.pageId ? { pageId: input.pageId } : {}),
+      }).catch((error: unknown) => {
+        if (error instanceof PageEditedError)
+          throw new TRPCError({ code: "CONFLICT", message: error.message });
+        if (error instanceof PageNotFoundError)
+          throw new TRPCError({ code: "NOT_FOUND", message: error.message });
+        throw error;
+      });
+      return result;
+    }),
+
+  /**
+   * The document's own facts a made page may show (`{{owner}}`, `{{date}}`),
+   * as `makePage` reads them: the panel's preview draws with the same ones.
+   */
+  pageVariables: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) =>
+      pageVariables(
+        await loadReadableDocument(requireUserId(ctx.userId), input.documentId)
+      )
+    ),
+
+  /**
+   * The pages made from this document that the caller may read, and which of
+   * them anyone can open (`services/make-page/made-pages.ts`).
+   */
+  madePages: protectedProcedure
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        /** Which exist, and nothing of who can open them: one query. */
+        names: z.boolean().optional(),
+      })
+    )
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      await loadReadableDocument(userId, input.documentId);
+      return madePagesOf(
+        {
+          userId,
+          agentUserId: ctx.agentUserId ?? null,
+          source: ctx.source ?? null,
+          keyType: ctx.keyType ?? null,
+        },
+        input.documentId,
+        { names: input.names }
+      );
+    }),
+
+  /**
+   * Where a made page came from: its source document (when the caller may
+   * read it) and whether the source moved on since the page was made.
+   * `madeFrom: null` = this page was not made from a document.
+   */
+  pageSource: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .query(async ({ ctx, input }) => {
+      const userId = requireUserId(ctx.userId);
+      const page = await loadReadableDocument(userId, input.documentId);
+      const madeFrom = readMadeFrom(page.metadata);
+      if (!madeFrom) return { madeFrom: null };
+      let source: { id: string; title: string; revision: number } | null = null;
+      try {
+        const row = await loadReadableDocument(userId, madeFrom.documentId);
+        source = {
+          id: row.id,
+          title: row.title,
+          revision: row.contentRevision,
+        };
+      } catch (error) {
+        // Only "you cannot read it / it is gone" reads as no source; any
+        // other failure fails the read.
+        if (!(error instanceof TRPCError && error.code === "NOT_FOUND")) {
+          throw error;
+        }
+      }
+      return {
+        madeFrom: {
+          documentId: madeFrom.documentId,
+          revision: madeFrom.revision,
+          recipe: madeFrom.recipe,
+          lang: madeFrom.lang,
+          /** The paper to offer first for its PDF; null for the usual one. */
+          paper: madeFrom.paper ?? null,
+        },
+        source,
+        /** Only the person whose page it is can make it again. */
+        mine: page.userId === userId,
+        changed: source
+          ? isSourceChanged(madeFrom.revision, source.revision)
+          : false,
+      };
+    }),
+
+  /**
+   * The picture of an html page, for the version the caller reads now
+   * (`readPagePicture`): `ready`, `pending` (the pod is drawing it) or `none`
+   * with why. The read floor is `get`'s.
+   */
+  picture: protectedProcedure
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        theme: z.enum(["light", "dark"]).default("dark"),
+      })
+    )
+    .query(({ ctx, input }) =>
+      readPagePicture({ ...input, userId: requireUserId(ctx.userId) })
+    ),
 
   /**
    * Get document by ID
@@ -460,7 +689,11 @@ export const documentsRouter = router({
       //     never downloaded (`readOmitsStoredBody`): `content` is "" and
       //     `contentOmitted` says so, with the file door that signs them.
       // One reader with the `at` read (`readCurrentDocumentBody`).
-      const current = await readCurrentDocumentBody(document);
+      // A project guest reads the document as RELEASED, never its working
+      // draft (no release: NO_RELEASE, as `getAt`).
+      const current = (await isReleasedOnlyReader(userId, document))
+        ? await readDocumentAt(userId, input.documentId, "released")
+        : await readCurrentDocumentBody(document);
       const omitted = current.omitted;
       let content = current.content;
 
@@ -713,87 +946,44 @@ export const documentsRouter = router({
     }),
 
   /**
-   * Delete document (Synchronous: Direct DB + Storage delete)
+   * Delete a document: the governed SOFT delete (`document/delete`), the same
+   * door as the agents' `synap_delete_document`. It applies at once for a
+   * person who may decide on the document and whom the pod's rule lets, and is
+   * a proposal otherwise. Nothing is removed: `restore` brings it back. A
+   * refusal carries its code as `data.reasonCode`
+   * (`DocumentDeleteRefusalCode`).
    */
   delete: protectedProcedure
-    .input(
-      z.object({
-        documentId: z.string(),
-      })
-    )
+    .input(z.object({ documentId: z.string().uuid() }))
     .mutation(async ({ input, ctx }) => {
-      const userId = requireUserId(ctx.userId);
-
-      const document = await db.query.documents.findFirst({
-        columns: { workingState: false },
-        where: eq(documents.id, input.documentId),
-      });
-
-      if (!document) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Document not found",
-        });
-      }
-
-      if (document.userId !== userId) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized" });
-      }
-
-      const versions = await db.query.documentVersions.findMany({
-        where: eq(documentVersions.documentId, input.documentId),
-      });
-
-      // 1. Delete from DB, the fact owed in the same transaction (durable
-      //    events E-gamma): the row and `document.delete.completed` commit
-      //    together or not at all. Pod-wide, as the older emit was.
-      const owed = await db.transaction(async (tx) => {
-        await tx.delete(documents).where(eq(documents.id, input.documentId));
-        return oweEvent(tx, {
-          subjectType: "document",
-          action: "delete",
-          subjectId: input.documentId,
-          userId,
-          workspaceId: null,
-          // The session the write belongs to (the verified header).
+      try {
+        return await requestDocumentDelete({
+          userId: requireUserId(ctx.userId),
+          documentId: input.documentId,
           sessionId: ctx.sessionId ?? null,
-          data: { id: input.documentId },
-          delivery: "full",
         });
-      });
-
-      // 2. The fact's one `events` row: the audit row under the owed id (the
-      //    delivery adopts it); then the delivery (search de-index, webhooks).
-      //    A throw before it leaves the fact owed: the sweeper delivers it.
-      await auditLog({
-        subjectType: "document",
-        action: "delete",
-        phase: "completed",
-        subjectId: input.documentId,
-        userId,
-        sessionId: ctx.sessionId ?? null,
-        data: { id: input.documentId },
-        id: owed.id,
-        timestamp: owed.at,
-      });
-      await dispatchOwed(owed);
-
-      // 3. Its conversation outlives it, archived (Documents v2).
-      await archiveObjectChannels("document", [input.documentId]);
-
-      // 4. Delete from storage (after the commit: no slow work in the write).
-      if (document.storageKey) {
-        await storage.delete(document.storageKey);
+      } catch (err) {
+        if (err instanceof DocumentDeleteRefusedError) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: err.message,
+            cause: { reasonCode: err.code },
+          });
+        }
+        throw err;
       }
-      await Promise.allSettled(
-        versions
-          .map((version) => version.storageKey)
-          .filter((key): key is string => !!key)
-          .map((key) => storage.delete(key))
-      );
-
-      return { success: true };
     }),
+
+  /** Bring a deleted document back, with its versions and releases. */
+  restore: protectedProcedure
+    .input(z.object({ documentId: z.string().uuid() }))
+    .mutation(({ input, ctx }) =>
+      restoreDocument({
+        userId: requireUserId(ctx.userId),
+        documentId: input.documentId,
+        sessionId: ctx.sessionId ?? null,
+      })
+    ),
 
   // ============================================================================
   // VERSION MANAGEMENT (Same pattern as whiteboards)
@@ -847,8 +1037,23 @@ export const documentsRouter = router({
         input.documentId
       );
 
+      // A project guest lists RELEASES at or before the current one only.
+      const guestCeiling = (await isReleasedOnlyReader(
+        requireUserId(ctx.userId),
+        document
+      ))
+        ? document.releasedVersionId
+          ? drizzleSql`${documentVersions.kind} = 'release' and ${documentVersions.releaseNumber} <= (
+              select r.release_number from document_versions r
+               where r.id = ${document.releasedVersionId}
+                 and r.document_id = ${document.id} and r.kind = 'release')`
+          : drizzleSql`false`
+        : undefined;
       const versions = await db.query.documentVersions.findMany({
-        where: eq(documentVersions.documentId, input.documentId),
+        where: and(
+          eq(documentVersions.documentId, input.documentId),
+          guestCeiling
+        ),
         orderBy: desc(documentVersions.createdAt),
         limit: input.limit,
       });
@@ -960,7 +1165,13 @@ export const documentsRouter = router({
 
       // Verify the caller may read the parent document before returning
       // content (the version row carries no user/workspace of its own).
-      await loadReadableDocument(requireUserId(ctx.userId), version.documentId);
+      const reader = requireUserId(ctx.userId);
+      const document = await loadReadableDocument(reader, version.documentId);
+      // A project guest previews RELEASED versions only (a draft answers as a
+      // missing version).
+      if (await isReleasedOnlyReader(reader, document)) {
+        await assertGuestMayReadVersion(document, version.id);
+      }
 
       const content = await readDocumentVersionContent(version);
 
@@ -1177,29 +1388,43 @@ export const documentsRouter = router({
         ilike(documents.title, "%.markdown")
       );
 
-      const docs = await db
-        .select({
-          id: documents.id,
-          title: documents.title,
-          type: documents.type,
-          mimeType: documents.mimeType,
-          updatedAt: documents.updatedAt,
-          createdAt: documents.createdAt,
-          size: documents.size,
-          userId: documents.userId,
-          scope: documents.scope,
-          refreshAutomationId: documents.refreshAutomationId,
-        })
-        .from(documents)
-        .where(input.markdownOnly ? and(base, markdownish) : base)
-        .orderBy(desc(documents.updatedAt))
-        .limit(input.limit);
+      const docs = await scopedDb(AccessContext.from(ctx)).findMany<
+        Pick<
+          typeof documents.$inferSelect,
+          | "id"
+          | "title"
+          | "type"
+          | "mimeType"
+          | "updatedAt"
+          | "createdAt"
+          | "size"
+          | "userId"
+          | "scope"
+          | "refreshAutomationId"
+        >
+      >(documents, {
+        columns: {
+          id: true,
+          title: true,
+          type: true,
+          mimeType: true,
+          updatedAt: true,
+          createdAt: true,
+          size: true,
+          userId: true,
+          scope: true,
+          refreshAutomationId: true,
+        },
+        where: input.markdownOnly ? and(base, markdownish) : base,
+        orderBy: [desc(documents.updatedAt)],
+        limit: input.limit,
+      });
 
       return { documents: docs, total: docs.length };
     }),
 
   /**
-   * Read document body for admin preview. Workspace members; UTF-8 text / markdown only (no PDF/DOCX).
+   * Read a document of the space, by the document rule; UTF-8 text / markdown only (no PDF/DOCX).
    */
   getInWorkspace: workspaceProcedure
     .input(z.object({ documentId: z.string().uuid() }))
@@ -1212,19 +1437,12 @@ export const documentsRouter = router({
         });
       }
 
-      const [document] = await db
-        .select(documentReadColumns)
-        .from(documents)
-        .where(
-          and(
-            eq(documents.id, input.documentId),
-            eq(documents.workspaceId, workspaceId),
-            isNull(documents.deletedAt)
-          )
-        )
-        .limit(1);
+      const document = await loadReadableDocument(
+        requireUserId(ctx.userId),
+        input.documentId
+      );
 
-      if (!document) {
+      if (document.workspaceId !== workspaceId) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Document not found in this workspace.",
@@ -1278,122 +1496,11 @@ export const documentsRouter = router({
       };
     }),
 
-  /**
-   * Pod-admin document listing across all workspaces.
-   * Markdown-safe mode focuses on markdown/text files.
-   */
-  listGlobal: podAdminProcedure
-    .input(
-      z.object({
-        markdownOnly: z.boolean().default(true),
-        limit: z.number().min(1).max(500).default(200),
-      })
-    )
-    .query(async ({ input }) => {
-      const base = and(
-        isNull(documents.deletedAt),
-        isNotNull(documents.storageKey)
-      );
-
-      const markdownish = or(
-        eq(documents.type, "markdown"),
-        eq(documents.type, "text"),
-        ilike(documents.title, "%.md"),
-        ilike(documents.title, "%.markdown")
-      );
-
-      const docs = await db
-        .select({
-          id: documents.id,
-          title: documents.title,
-          type: documents.type,
-          mimeType: documents.mimeType,
-          updatedAt: documents.updatedAt,
-          createdAt: documents.createdAt,
-          size: documents.size,
-          userId: documents.userId,
-          workspaceId: documents.workspaceId,
-        })
-        .from(documents)
-        .where(input.markdownOnly ? and(base, markdownish) : base)
-        .orderBy(desc(documents.updatedAt))
-        .limit(input.limit);
-
-      return { documents: docs, total: docs.length };
-    }),
-
-  /**
-   * Pod-admin text/markdown preview across all workspaces.
-   */
-  getGlobal: podAdminProcedure
-    .input(z.object({ documentId: z.string().uuid() }))
-    .query(async ({ input }) => {
-      const [document] = await db
-        .select(documentReadColumns)
-        .from(documents)
-        .where(
-          and(eq(documents.id, input.documentId), isNull(documents.deletedAt))
-        )
-        .limit(1);
-
-      if (!document) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Document not found.",
-        });
-      }
-
-      if (!document.storageKey) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "This document has no file storage (e.g. whiteboard). Open it in Synap Browser.",
-        });
-      }
-
-      if (document.type === "pdf" || document.type === "docx") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Admin preview does not support PDF or Word files.",
-        });
-      }
-
-      const title = document.title ?? "";
-      const allowedType =
-        document.type === "markdown" ||
-        document.type === "text" ||
-        document.type === "code" ||
-        /\.md$/i.test(title) ||
-        /\.markdown$/i.test(title);
-
-      if (!allowedType) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "Admin preview supports markdown, plain text, and code files only.",
-        });
-      }
-
-      const contentBuffer = await storage.downloadBuffer(document.storageKey);
-      const content = contentBuffer.toString("utf-8");
-
-      return {
-        document: {
-          id: document.id,
-          title: document.title,
-          type: document.type,
-          language: document.language,
-          mimeType: document.mimeType,
-          updatedAt: document.updatedAt,
-          workspaceId: document.workspaceId,
-          userId: document.userId,
-        },
-        content,
-      };
-    }),
-
   // Export (a page's Export menu): the PDF engine's state and "PDF on the pod".
   ...documentExportProcedures,
+
+  /** A deck edited by hand: read it, save it (`document-slides.ts`). */
+  ...documentSlidesProcedures,
 
   // Versions and releases (versions plan b24e4f1a): list, promote.
   versions: documentVersionsRouter,

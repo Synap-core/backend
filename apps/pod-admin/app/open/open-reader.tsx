@@ -16,7 +16,9 @@
  *         Right: Share (founder, 11 Dec 2026: ONE button, its popover says
  *         who the link reaches and copies it, and for a document holds
  *         Download a copy: `ShareMenuView` over one `WithShare`), the page's own doors ("Open in
- *         app"), and ⋯. The title is never a door: the mark is.
+ *         app"), and ⋯. A text document has the Page button in Share's
+ *         place, and a page made from one its own filled Share (`shareDoor`),
+ *         at every width: it is the page's next move. The title is never a door: the mark is.
  *   ⋯     what the card showed around the content: its sentence, its facts,
  *         who is signed in and on which pod, and Advanced. Below `sm` it also
  *         holds Share and the doors, which leave the bar to the title.
@@ -31,9 +33,10 @@
  * (React Aria).
  */
 
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { Button, Popover, PopoverContent, PopoverTrigger } from "@heroui/react";
-import { MoreHorizontal } from "lucide-react";
+import { Check, MoreHorizontal, Pencil } from "lucide-react";
 import { StatusPill } from "../(admin)/components/status-pill";
 import {
   SegmentedChoice,
@@ -67,6 +70,10 @@ import {
  * How the page's body can be looked at (a document: Read · Source): exactly
  * one chosen, drawn on the title row as one radio group. Words come from the
  * page's catalog.
+ *
+ * `edit` among them is no way to read: it is a button of its own beside Share,
+ * tinted, at every width, which turns into Done (back to `read`) while it is
+ * on (founder, 30 Dec 2026: a third small segment went unseen).
  */
 export interface ReaderModes {
   /** The group's accessible name. */
@@ -82,10 +89,19 @@ type OpenReaderProps = Pick<
 > & {
   layout: ReaderLayout;
   modes?: ReaderModes | null;
+  /**
+   * Takes the kind noun's place after the title, at every width (a document's
+   * switch to its pages). A phone's bar then keeps the modes in ⋯.
+   */
+  nounDoor?: ReactNode;
   /** The document a copy is made of (Share's Download section); none: a link only. */
   shareDocumentId?: string | null;
+  /** That document is a page made from another one (`WithShare`). */
+  shareMadePage?: boolean;
   /** The view a person can be invited to read (Share with a person). */
   shareSubject?: PersonSubject | null;
+  /** The bar's one door to sharing, in Share's place (a document's Page button). */
+  shareDoor?: (share: ShareState) => ReactNode;
 };
 
 export function OpenReader(props: OpenReaderProps) {
@@ -96,6 +112,7 @@ export function OpenReader(props: OpenReaderProps) {
     <WithShare
       documentId={props.shareDocumentId ?? null}
       subject={props.shareSubject ?? null}
+      madePage={props.shareMadePage}
     >
       {(share) => <ReaderFrame {...props} share={share} />}
     </WithShare>
@@ -108,7 +125,9 @@ function ReaderFrame({
   facts,
   advanced,
   modes,
+  nounDoor,
   shareDocumentId,
+  shareDoor,
   share: shareState,
   children,
 }: OpenReaderProps & { share: ShareState }) {
@@ -124,6 +143,19 @@ function ReaderFrame({
         {header.secondaryActions}
       </>
     ) : null;
+  const edit = modes?.options.find((o) => o.key === "edit");
+  const editing = modes?.active === "edit";
+  const looks = (className: string) =>
+    modes && !editing ? (
+      <SegmentedChoice
+        radio
+        ariaLabel={modes.label}
+        options={modes.options.filter((o) => o.key !== "edit")}
+        active={modes.active}
+        onSelect={modes.onSelect}
+        className={className}
+      />
+    ) : null;
   const statusPill = header.status ? (
     <StatusPill
       kind={header.status.kind}
@@ -132,7 +164,7 @@ function ReaderFrame({
       className="shrink-0"
     />
   ) : null;
-  const share = (
+  const share = shareDoor ? null : (
     <ShareMenuView
       link={currentShareLink(null)}
       audience={shareDocumentId ? "document" : "page"}
@@ -141,18 +173,29 @@ function ReaderFrame({
   );
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-foreground/[0.06] px-3 sm:gap-3 sm:px-4">
+      <header
+        className={`flex shrink-0 items-center gap-2 border-b border-foreground/[0.06] px-3 sm:h-12 sm:gap-3 sm:px-4 ${
+          // A phone's bar with a switch is two lines: what is open keeps the
+          // first, the trail and the switch stand under it.
+          nounDoor ? "max-sm:flex-wrap max-sm:gap-y-1 max-sm:py-2" : "h-12"
+        }`}
+      >
         <SynapLockup
           href={canGoHome ? navHref("home") : undefined}
           compactWordmark
         />
         <ShareLiveRegion share={shareState} />
         <span aria-hidden className="h-4 w-px shrink-0 bg-foreground/10" />
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div
+          className={`flex min-w-0 flex-1 items-center gap-2 ${nounDoor ? "max-sm:contents" : ""}`}
+        >
+          {nounDoor && (
+            <span aria-hidden className="order-1 basis-full sm:hidden" />
+          )}
           {parents.length > 0 && (
             <nav
               aria-label={t("reader.trail.aria")}
-              className="flex min-w-0 max-w-[45%] shrink items-center gap-2"
+              className={`flex min-w-0 max-w-[45%] shrink items-center gap-2 ${nounDoor ? "max-sm:order-2" : ""}`}
             >
               {parents.map((crumb, i) => (
                 <span
@@ -162,12 +205,12 @@ function ReaderFrame({
                   {crumb.href ? (
                     <Link
                       href={crumb.href}
-                      className="min-w-0 truncate rounded-sm text-[13px] text-foreground/65 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                      className="min-w-0 truncate rounded-sm type-caption text-foreground/65 hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
                     >
                       {crumb.label}
                     </Link>
                   ) : (
-                    <span className="min-w-0 truncate text-[13px] text-foreground/65">
+                    <span className="min-w-0 truncate type-caption text-foreground/65">
                       {crumb.label}
                     </span>
                   )}
@@ -183,12 +226,15 @@ function ReaderFrame({
               technology (truncation is visual) and on hover. */}
           <h1
             title={header.title}
-            className="min-w-16 truncate text-[14px] font-medium text-foreground"
+            className={`min-w-16 truncate type-row-title font-medium text-foreground ${nounDoor ? "max-sm:flex-1" : ""}`}
           >
             {header.title}
           </h1>
-          {header.title !== noun && (
-            <span className="hidden shrink-0 text-[12.5px] text-foreground/60 sm:inline">
+          {nounDoor && (
+            <div className="max-sm:order-2 sm:contents">{nounDoor}</div>
+          )}
+          {!nounDoor && header.title !== noun && (
+            <span className="hidden shrink-0 type-meta text-foreground/60 sm:inline">
               {noun}
             </span>
           )}
@@ -197,21 +243,40 @@ function ReaderFrame({
           {statusPill && (
             <span className="hidden shrink-0 sm:inline-flex">{statusPill}</span>
           )}
-          {modes && (
-            <SegmentedChoice
-              radio
-              ariaLabel={modes.label}
-              options={modes.options}
-              active={modes.active}
-              onSelect={modes.onSelect}
-              className="shrink-0"
-            />
+          {looks(
+            nounDoor
+              ? "shrink-0 max-sm:hidden"
+              : // A phone's bar scrolls them, never under Share.
+                "max-sm:min-w-0 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:p-0.5 sm:shrink-0"
           )}
         </div>
         <div className="hidden shrink-0 items-center gap-2 sm:flex">
           {share}
           {doors}
         </div>
+        {modes && edit && (
+          <Button
+            size="sm"
+            variant="flat"
+            color="primary"
+            radius="md"
+            // Its words in the text's own colour: the tint's on itself reads at
+            // about 3:1 in the light theme.
+            className="shrink-0 text-foreground max-sm:min-w-0"
+            startContent={
+              editing ? (
+                <Check aria-hidden className="h-4 w-4 text-primary" />
+              ) : (
+                <Pencil aria-hidden className="h-4 w-4 text-primary" />
+              )
+            }
+            onPress={() => modes.onSelect(editing ? "read" : "edit")}
+            data-reader-edit=""
+          >
+            {editing ? t("reader.edit.done") : edit.label}
+          </Button>
+        )}
+        {shareDoor?.(shareState)}
         <Popover placement="bottom-end">
           <PopoverTrigger>
             <Button
@@ -232,8 +297,9 @@ function ReaderFrame({
                 {share}
                 {doors}
               </div>
+              {nounDoor && looks("sm:hidden")}
               {header.summary && (
-                <p className="text-[13px] leading-relaxed text-foreground/70">
+                <p className="type-caption leading-relaxed text-foreground/70">
                   {header.summary}
                 </p>
               )}
@@ -241,7 +307,7 @@ function ReaderFrame({
                 <FactsGrid facts={facts} columns={2} />
               )}
               {(podHost || identity) && (
-                <div className="flex flex-col gap-1 border-t border-foreground/[0.06] pt-3 text-[12px] text-foreground/65">
+                <div className="flex flex-col gap-1 border-t border-foreground/[0.06] pt-3 type-meta text-foreground/65">
                   {podHost && <HostName host={podHost} />}
                   {identity && (
                     <span className="truncate">

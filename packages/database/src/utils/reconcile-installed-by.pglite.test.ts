@@ -68,6 +68,7 @@ describe("the installing package on a created view", () => {
         definition: {
           views: names.map((name) => ({ name, type: "whiteboard" })),
         } as never,
+        accepted: "install",
         ...pkg,
       });
     await run(["Mine"], {});
@@ -79,8 +80,15 @@ describe("the installing package on a created view", () => {
       [WS]
     );
     expect(rows).toEqual([
-      { name: "Board", metadata: { installedByPackage: "grants" } },
-      { name: "Late", metadata: { installedByPackage: "other" } },
+      // Born with the name its package gave it, too.
+      {
+        name: "Board",
+        metadata: { installedByPackage: "grants", nameFromTemplate: "Board" },
+      },
+      {
+        name: "Late",
+        metadata: { installedByPackage: "other", nameFromTemplate: "Late" },
+      },
       { name: "Mine", metadata: {} },
     ]);
   });

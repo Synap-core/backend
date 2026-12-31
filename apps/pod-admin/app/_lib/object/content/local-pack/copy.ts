@@ -33,6 +33,7 @@ export const en = {
     "Off: local document renderers open read-only. On: they edit the live document, in this tab only.",
   "localPack.onlyHere": "Only in this browser",
   "localPack.type.document": "Documents",
+  "localPack.type.slides": "Slides",
   "localPack.type.entityCard": "Record cards",
   "localPack.type.entityDetail": "Record pages",
   "localPack.type.playbook": "Playbook pages",
@@ -57,6 +58,24 @@ export const en = {
   "localPack.banner.writesOff": "{what} · documents read-only",
   "localPack.banner.blocked":
     "If your browser asks, allow this site to reach devices on your local network.",
+  "localPack.comment": "Comment",
+  "localPack.comment.field": "Your comment",
+  "localPack.comment.placeholder":
+    "What do you see on this screen? You can paste a picture.",
+  "localPack.comment.picture": "Picture sent with the comment",
+  "localPack.comment.send": "Send",
+  "localPack.comment.sent": "Sent to the agent.",
+  "localPack.comment.sendFailed": "Your comment was not sent.",
+  "localPack.comment.unsendable":
+    "This screen cannot be described, so the comment was not sent.",
+  "localPack.comment.listFailed": "The comments could not be loaded.",
+  "localPack.comment.empty":
+    "Your comments go to the agent working on this pack.",
+  "localPack.comment.threads": "Comments on this pack",
+  "localPack.comment.showAll": "Show all {n}",
+  "localPack.comment.author.agent": "Agent",
+  "localPack.comment.author.you": "You",
+  "localPack.comment.author.person": "Someone",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -85,6 +104,7 @@ export const fr: Catalog<typeof en> = {
     "Désactivé : les renderers de documents locaux s’ouvrent en lecture seule. Activé : ils modifient le document en direct, dans cet onglet seulement.",
   "localPack.onlyHere": "Seulement dans ce navigateur",
   "localPack.type.document": "Documents",
+  "localPack.type.slides": "Slides",
   "localPack.type.entityCard": "Cartes de fiche",
   "localPack.type.entityDetail": "Pages de fiche",
   "localPack.type.playbook": "Pages de playbook",
@@ -109,6 +129,24 @@ export const fr: Catalog<typeof en> = {
   "localPack.banner.writesOff": "{what} · documents en lecture seule",
   "localPack.banner.blocked":
     "Si votre navigateur le demande, autorisez ce site à accéder aux appareils de votre réseau local.",
+  "localPack.comment": "Commenter",
+  "localPack.comment.field": "Votre commentaire",
+  "localPack.comment.placeholder":
+    "Que voyez-vous sur cet écran ? Vous pouvez coller une image.",
+  "localPack.comment.picture": "Image envoyée avec le commentaire",
+  "localPack.comment.send": "Envoyer",
+  "localPack.comment.sent": "Envoyé à l’agent.",
+  "localPack.comment.sendFailed": "Votre commentaire n’a pas été envoyé.",
+  "localPack.comment.unsendable":
+    "Cet écran ne peut pas être décrit : le commentaire n’a pas été envoyé.",
+  "localPack.comment.listFailed": "Les commentaires n’ont pas pu être chargés.",
+  "localPack.comment.empty":
+    "Vos commentaires vont à l’agent qui travaille sur ce pack.",
+  "localPack.comment.threads": "Commentaires sur ce pack",
+  "localPack.comment.showAll": "Tout afficher ({n})",
+  "localPack.comment.author.agent": "Agent",
+  "localPack.comment.author.you": "Vous",
+  "localPack.comment.author.person": "Quelqu’un",
 };
 
 /**
@@ -130,6 +168,8 @@ export function contentTypeKey(
   switch (type) {
     case "document":
       return { key: "localPack.type.document" };
+    case "slides":
+      return { key: "localPack.type.slides" };
     case "entity-card":
       return { key: "localPack.type.entityCard" };
     case "entity-detail":

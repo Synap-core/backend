@@ -12,6 +12,10 @@ import { intelligenceHubClient } from "../../clients/intelligence-hub.js";
 import { config } from "@synap-core/core";
 import { SEARCH_COLLECTIONS, indexCollection } from "./search-collections.js";
 import { withoutUnlistableEntityHits } from "../../services/retrieval/listable-search-hits.js";
+import {
+  searchPrincipal,
+  withinReadFloor,
+} from "../../services/retrieval/readable-search-hits.js";
 import { withinGrantSearchHits } from "../../services/retrieval/grant-bounded-search-hits.js";
 
 export const searchRouter = router({
@@ -52,7 +56,7 @@ export const searchRouter = router({
       // count, facet or non-entity hit (grant-bounded-search-hits.ts). An
       // unfenced caller is answered unchanged.
       return await withinGrantSearchHits(
-        await withoutUnlistableEntityHits(response),
+        await withoutUnlistableEntityHits(response, searchPrincipal(ctx)),
         ctx.userId as string
       );
     }),
@@ -88,7 +92,7 @@ export const searchRouter = router({
         }
       );
       // THE listing rule over raw hits (no-op for non-entity collections).
-      return await withoutUnlistableEntityHits(response);
+      return await withoutUnlistableEntityHits(response, searchPrincipal(ctx));
     }),
 
   /**
@@ -133,7 +137,8 @@ export const searchRouter = router({
           userId: ctx.userId as string,
           workspaceId: input.workspaceId,
           limit: input.limit,
-        })
+        }),
+        searchPrincipal(ctx)
       );
 
       const slug = input.profileSlug ?? input.type ?? undefined;
@@ -167,16 +172,15 @@ export const searchRouter = router({
     .query(async ({ input, ctx }) => {
       const { searchService } = await import("@synap/search");
 
-      const searchResults = await searchService.searchCollection(
-        "documents",
-        input.query,
-        {
+      const searchResults = await withinReadFloor(
+        await searchService.searchCollection("documents", input.query, {
           // SECURITY: search by the AUTHENTICATED owner, never the request's
           // userId (that let any hub-read key read another user's whole index).
           userId: ctx.userId as string,
           workspaceId: input.workspaceId,
           limit: input.limit,
-        }
+        }),
+        searchPrincipal(ctx)
       );
 
       let docs = searchResults.results

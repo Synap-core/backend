@@ -18,6 +18,7 @@ import {
 } from "@synap/database";
 import {
   listReactions,
+  type ReactionArea,
   type ReactionDeclaration,
   isFactWhen,
 } from "@synap/jobs/utils/reactions.js";
@@ -34,6 +35,11 @@ export interface ReactionRuleView {
   do: string;
   enabled: boolean;
   source: ReactionDeclaration["source"];
+  /**
+   * The part of the pod it belongs to (sessions, proposals, ...): the list
+   * groups and pauses by it. Null only for a declaration that names none.
+   */
+  area: ReactionArea | null;
   /** Its moves fire other rules. */
   chains: boolean;
   /** A move into done or lost: proposed (the default, D3) or applied. */
@@ -58,6 +64,7 @@ export interface ReactionRuleView {
 }
 
 const SUBJECT_WORDS: Record<string, string> = {
+  "*": "Anything",
   entity: "A thing",
   track: "A goal",
   focus_session: "A session",
@@ -75,15 +82,44 @@ function parentEnd(r: ReactionDeclaration) {
   return r.via.parent === "target" ? r.declaredOn.target : r.declaredOn.source;
 }
 
+const plain = (values: readonly string[]) =>
+  values.join(" or ").replace(/[-_]/g, " ");
+
+/**
+ * What each `where` key of a fact rule narrows it to, in words. A built-in
+ * rule's key must be here (`reaction-when-words.test.ts`): left out, the rule
+ * would read as acting on every fact of its type.
+ */
+export const FACT_WHERE_WORDS: Readonly<
+  Record<string, (values: readonly string[]) => string>
+> = {
+  profileSlug: (v) => `to ${article(plain(v)).toLowerCase()}`,
+  toStatus: (v) => `and its status becomes ${plain(v)}`,
+  toStage: (v) => `and the step it moves to is "${plain(v)}"`,
+  relationType: (v) => `and the link says ${plain(v)}`,
+  recounted: () => "and a check that counted as met is found not to be",
+};
+
 /** WHEN, in words. Pure. */
 export function reactionWhenWords(r: ReactionDeclaration): string {
   // A durable fact (R4): its catalog label (THE reader of it,
   // `readableEventType`; never a cast of the catalog to EventDefinition, whose
   // zod payload makes the checker compare every entry's schema).
   if (isFactWhen(r.when)) {
-    return r.when.type
+    const happens = r.when.type
       .map((t) => `"${readableEventType(t)}" happens`)
       .join(" or ");
+    return [
+      happens,
+      ...Object.entries(r.when.where ?? {}).map(
+        ([key, values]) =>
+          FACT_WHERE_WORDS[key]?.(values) ??
+          `and its ${plain([key])} is ${plain(values)}`
+      ),
+      ...(r.when.onlyIf === "named_in_a_room" ? ["and a room names it"] : []),
+      ...(r.when.podActs ? ["and it can change work in this pod"] : []),
+      ...(r.when.skipsSync ? ["(unless a sync did it)"] : []),
+    ].join(" ");
   }
   const w = r.when;
   const child =
@@ -95,7 +131,11 @@ export function reactionWhenWords(r: ReactionDeclaration): string {
   const subject =
     (child
       ? article(child.name.toLowerCase())
-      : (SUBJECT_WORDS[w.subjectType] ?? w.subjectType)) +
+      : w.profileSlug?.length
+        ? article(
+            w.profileSlug.map((s) => s.replace(/[-_]/g, " ")).join(" or ")
+          )
+        : (SUBJECT_WORDS[w.subjectType] ?? w.subjectType)) +
     (w.carries ? ` with a ${w.carries}` : "");
   const to = [...(w.to ?? []), ...(w.category ?? [])].map((s) =>
     s.replace(/_/g, " ")
@@ -165,12 +205,61 @@ export function reactionDoWords(r: ReactionDeclaration): string {
       return "has a playbook started on it, unless one already runs on it";
     case "create_next_occurrence":
       return "gets its next occurrence, if it repeats (at most one)";
+    case "note_interaction":
+      return "updates when you last spoke to the people it names";
+    case "tell_other_rooms":
+      return "is noted in the other rooms that name it";
     case "ask":
       return "is asked about: you decide what happens next";
+    case "ask_decision":
+      return "asks you to choose once, and stops asking when it is decided";
     case "route_answer":
       return "hands your answer to what asked the question, which acts on it";
     case "settle_merged_asks":
       return "passes what you did on to the other sessions that asked for it";
+    case "settle_proposal":
+      return "leaves your bell, and tells the room it came from";
+    case "retire_moot":
+      return "closes the proposals about it that it made unnecessary";
+    case "close_declined_import_run":
+      return "closes its import when none of its proposals is left to decide (or finishes it if one was applied)";
+    case "keep_connection_syncing":
+      return "lets its connection sync without asking, if its owner chose to keep syncing";
+    case "welcome_import":
+      return "is summed up in your chat: what came in, and what was already there";
+    case "push_needs_you":
+      return "notifies the person it was handed to";
+    case "lift_access_block":
+      return "unblocks the sessions that were waiting on it";
+    case "tell_unblocked":
+      return "frees what waited on it, and its owner is told";
+    case "recheck_answer":
+      return "has the work it named checked again";
+    case "grade_ended_run":
+      return "is graded on its criteria, if the pod ran it";
+    case "write_closing_report":
+      return "gets its closing report written into its document";
+    case "recap_session":
+      return "gets a recap in its room, with the follow-ups to decide";
+    case "follow_outside_fact":
+      return "marks the work it is about as done, dropped or to check again; if what reported it is not verified, you are asked first";
+    case "wake_session_news":
+      return "wakes the agents waiting to hear about it";
+    case "run_goal_loop":
+      return isFactWhen(r.when) &&
+        r.when.type.every((t) => t.startsWith("track."))
+        ? "looks for what comes next: a next run or a retry is proposed"
+        : "moves its goal on, if it has one: a next run or a retry is proposed";
+    case "count_goal":
+      return "has its goal's checks counted again, if it has one";
+    case "bind_session":
+      return "is filed in your Pod care session, if it has no session yet";
+    case "tell_pod_admins":
+      return "is sent to the pod's owner and admins, if it belongs to no space";
+    case "tell_automation_broken":
+      return "is announced to its space, or to its owner when it applies to all spaces";
+    case "converge_asks":
+      return "has its questions shown and kept current in its room";
   }
 }
 
@@ -251,6 +340,7 @@ export async function listReactionRules(input: {
       do: reactionDoWords(r),
       enabled: r.enabled,
       source: r.source,
+      area: r.area ?? null,
       chains: r.chains === true,
       terminal: r.terminal ?? "propose",
       terminalWhy: r.terminalWhy ?? null,

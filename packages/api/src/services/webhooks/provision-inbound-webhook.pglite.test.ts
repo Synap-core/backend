@@ -68,10 +68,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
   return mocked;
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getBoss: () => ({ send: async () => null }),
@@ -188,6 +184,10 @@ beforeAll(async () => {
   }
   await pg.exec(
     `insert into users (id, email) values ('${OWNER}', 'o@x.test'), ('${EDITOR}', 'e@x.test'), ('${VIEWER}', 'v@x.test'), ('${STRANGER}', 's@x.test')`
+  );
+  // A pod user in no space: sees a pod-wide tool, does not own it.
+  await pg.exec(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), '${STRANGER}', 'member')`
   );
   db = drizzle(pg, { schema });
   holder.db = db;

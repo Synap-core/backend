@@ -7,6 +7,8 @@
 
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
+  askPromptOf,
+  askCauseKeyOf,
   isDeclinedAnswer,
   normalizeAskSubjectKey,
   type Ask,
@@ -63,8 +65,8 @@ export const FILE_ASK_DOORS = [
   "decision_reactor",
   /** A criterion's grade, declared up front. */
   "criterion_grade",
-  /** A criterion's grade, escalated after its own checks failed. */
-  "criterion_escalation",
+  /** A criterion's grade, brought by the answer to a question that named it. */
+  "criterion_question",
   /** Pod care's card (a disk filling up). */
   "pod_care",
   /** The agent-template self-heal's card. */
@@ -126,6 +128,13 @@ export interface FileAskContext {
    * request, and the question is filed as asked.
    */
   openAccessRequestId?: string;
+  /** Permission questions of this write that keep their own card. */
+  keepOwnCard?: ReadonlySet<string>;
+  /**
+   * The same person's open asks with a cause (`askCauseKeyOf`) in their other
+   * sessions, oldest first, each one a card they see: check 1d joins one.
+   */
+  openAsks?: ReadonlyArray<SubjectQuestion>;
 }
 
 /**
@@ -353,7 +362,58 @@ function checkOne(
   if (!ask) return slot;
   const reused = checkSameSubject(slot, ask, context, at);
   if (reused !== slot) return reused;
+  const joined = joinOpenAsk(slot, context, at);
+  if (joined !== slot) return joined;
   return parkOnMachineFact(slot, context, at);
+}
+
+/**
+ * CHECK 1d, ONE CARD PER CAUSE (plan aad5dabc S4): another session of the same
+ * person already asks for the same thing. This ask is stored retired `merged`,
+ * naming that first ask; what the person does there settles both, and it comes
+ * back as a card if the first ends undone (`./merged-asks.ts`). Never a
+ * commitment. Pure.
+ */
+function joinOpenAsk(
+  slot: ExpectedOutput,
+  context: FileAskContext,
+  at: string
+): ExpectedOutput {
+  const cause = askCauseKeyOf(slot);
+  if (!cause || isCommitment(slot, context)) return slot;
+  const first = context.openAsks?.find(
+    (q) => q.sessionId !== context.sessionId && askCauseKeyOf(q.slot) === cause
+  );
+  return first
+    ? {
+        ...slot,
+        retiredAt: at,
+        retiredReason: "merged",
+        mergedInto: { sessionId: first.sessionId, key: first.key },
+      }
+    : slot;
+}
+
+/** The asks this write merged into another session's (check 1d). Pure. */
+export function mergedIntoOpenAskBeforeFiling(
+  before: readonly ExpectedOutput[],
+  after: readonly ExpectedOutput[]
+): Array<{ label: string; into: { sessionId: string; key: string } }> {
+  const mergedInto = (o: ExpectedOutput) =>
+    o?.retiredReason === "merged" ? o.mergedInto : undefined;
+  const was = new Set(before.filter(mergedInto).map((o) => o.label));
+  return after.flatMap((o) => {
+    const into = mergedInto(o);
+    return into && !was.has(o.label) ? [{ label: o.label, into }] : [];
+  });
+}
+
+/** What the door says for {@link mergedIntoOpenAskBeforeFiling}. */
+export function mergedIntoOpenAskMessage(q: {
+  label: string;
+  into: { sessionId: string; key: string };
+}): string {
+  return `"${q.label}" was not handed to the person a second time: another of their sessions already asks for the same thing (session ${q.into.sessionId}, "${q.into.key}"), and that is their one card for it. When they do it, this question is settled too and this session's agent is woken; if that one ends undone, this one becomes the card. Do not ask again. A pause must wait on that one (hold.until moves "answer:${q.into.sessionId}/${q.into.key}"), never on this question.`;
 }
 
 /** The receipt ref of a question folded into an access request. */
@@ -375,6 +435,7 @@ function foldIntoAccessRequest(
   const id = context.openAccessRequestId;
   if (!id || slot.blockedReason !== "permission" || slot.owner !== "human")
     return slot;
+  if (context.keepOwnCard?.has(slot.label)) return slot;
   return {
     ...slot,
     retiredAt: at,
@@ -417,15 +478,16 @@ export function mergedIntoAccessRequestBeforeFiling(
 }
 
 /**
- * What the door says for {@link mergedIntoAccessRequestBeforeFiling}: true for
- * an unattended run (Allow runs the automation's latest refused run again) and
+ * What the door says for {@link mergedIntoAccessRequestBeforeFiling}: true
+ * whether a refusal or the question itself filed the request, for an
+ * unattended run (Allow runs the automation's latest REFUSED run again) and
  * for an interactive session (nothing wakes it on Allow: it is told to go on).
  */
 export function mergedIntoAccessRequestMessage(q: {
   label: string;
   requestId: string;
 }): string {
-  return `"${q.label}" was not handed to the person: your key already has an open access request (${q.requestId}) for what this session was refused, and that request is their one card for it. Allowing it widens this same key. If this is an automation's run, Allow runs the automation again; an interactive session is not woken, so do not wait on it: go on with other work, and try the refused call again later. Do not ask again.`;
+  return `"${q.label}" was not handed to the person: your key's open access request (${q.requestId}) asks for what it needs, and that request is their one card for it. Allowing it widens this same key. Only an automation whose run was refused one of its permissions runs again on Allow; nothing else is woken, so do not wait on it: go on with other work, and try the call again later. Do not ask again.`;
 }
 
 /** One form field the pod already holds (check 2), as the door reports it. */
@@ -622,14 +684,15 @@ function questionWords(text: unknown): string {
   return norm(text)
     .replace(/^check:\s*/, "")
     .replace(/\s+/g, " ")
-    .replace(/[\s?!.]+$/, "");
+    .replace(/(?<![\s?!.])[\s?!.]+$/, "");
 }
 
-/** What a slot asks, in words: its label and a confirm's prompt. */
+/** What a slot asks, in words: its label and the ask's own prompt. */
 function wordsOf(o: ExpectedOutput): string[] {
-  const ask = o.ask as Ask | undefined;
-  const prompt = ask?.mode === "confirm" ? ask.prompt : undefined;
-  return [questionWords(o.label), questionWords(prompt)].filter(Boolean);
+  return [
+    questionWords(o.label),
+    questionWords(askPromptOf(o.ask as Ask)),
+  ].filter(Boolean);
 }
 
 /**

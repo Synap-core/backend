@@ -6,7 +6,7 @@
  * `/agent-skills/import`) must persist through this ONE governed insert path —
  * never a direct `db.insert(skills)` with a hardcoded `approved: true`.
  *
- * Heavy I/O (DB insert, checkPermissionOrPropose, auditLog, emitSideEffects) is
+ * Heavy I/O (DB insert, checkPermissionOrPropose, auditLog, the owed fact) is
  * mocked so this stays a fast, deterministic unit test — mirrors the mocking
  * style in `utils/permission-check.test.ts`.
  */
@@ -66,7 +66,6 @@ vi.mock("@synap/database/schema", async (importOriginal) => ({
 
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: vi.fn(),
   oweEvent: async () => ({
     id: "owed-1",
     at: new Date(),

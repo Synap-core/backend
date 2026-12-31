@@ -3,7 +3,6 @@ import {
   fieldsHeld,
   homeEmptyState,
   kindShape,
-  nearestProcess,
   nextMove,
   stageBar,
   stageGroups,
@@ -74,6 +73,27 @@ describe("stageRows", () => {
       { key: UNCLASSIFIED_KEY, count: 0, items: [] },
     ]);
     expect(rows.map((r) => r.key)).toEqual(["new", "qualified", "won"]);
+  });
+  it("a windowed (done/lost) column carries the board's window; a whole count carries none", () => {
+    const rows = stageRows(
+      OPTIONS,
+      [
+        { key: "new", count: 4, items: [] },
+        { key: "won", count: 3, items: [], windowed: true },
+      ],
+      30
+    );
+    expect(rows.map((r) => [r.key, r.windowDays])).toEqual([
+      ["new", null],
+      ["qualified", null],
+      ["won", 30],
+    ]);
+    // No window read: never a guessed number of days.
+    expect(
+      stageRows(OPTIONS, [
+        { key: "won", count: 3, items: [], windowed: true },
+      ]).find((r) => r.key === "won")?.windowDays
+    ).toBeNull();
   });
   it("an unread board is unmeasured (null), not 0", () => {
     expect(stageRows(OPTIONS, null).map((r) => r.count)).toEqual([
@@ -188,7 +208,7 @@ const row = (
   category: string,
   count: number | null,
   tone = "neutral"
-) => ({ key, label: key, tone, category, count });
+) => ({ key, label: key, tone, category, count, windowDays: null });
 
 describe("the page's state and its tabs (concept §3, §4)", () => {
   it("a role, an empty kind and a kind at work are told apart by facts", () => {
@@ -272,7 +292,8 @@ describe("the one filled button, per state (concept §5)", () => {
   const ready = { read: "ready" as const, asksYou: 0 };
   it("a kind with records and nothing waiting is made; a role is worn", () => {
     expect(nextMove({ ...ready, shape: "busy" })).toEqual({ kind: "new" });
-    expect(nextMove({ ...ready, shape: "empty" })).toEqual({ kind: "new" });
+    // Its card holds the one filled button, so the header has none.
+    expect(nextMove({ ...ready, shape: "empty" })).toEqual({ kind: "none" });
     expect(nextMove({ ...ready, shape: "role" })).toEqual({ kind: "mark" });
   });
   it("something waiting on you leads, except for a role", () => {
@@ -320,14 +341,5 @@ describe("what a record holds", () => {
   });
   it("a kind with few fields has nothing behind a disclosure", () => {
     expect(fieldsHeld([f("a")], 5).more).toEqual([]);
-  });
-});
-
-describe("the empty kind's nearest process", () => {
-  it("prefers an active process, else the first, else none", () => {
-    const p = (id: string, status: string) => ({ id, name: id, status });
-    expect(nearestProcess([p("a", "draft"), p("b", "active")])?.id).toBe("b");
-    expect(nearestProcess([p("a", "draft")])?.id).toBe("a");
-    expect(nearestProcess([])).toBeNull();
   });
 });

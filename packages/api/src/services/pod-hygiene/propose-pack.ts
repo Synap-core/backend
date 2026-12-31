@@ -18,7 +18,8 @@
  *      facts and snapshot are the inspection's, never the caller's;
  *   4. what survives is capped like the cron's pack (`MAX_ITEMS_PER_ACTION`,
  *      `MAX_ITEMS_PER_PACK`; asks on their own budget, `MAX_ASKS_PER_PACK`),
- *      the rest counted in `truncated`.
+ *      in the order the agent filed them; the rest counted in `truncated`,
+ *      their refs in `cutRefs`.
  *
  * Who may file: the pod owner or an admin, or an agent acting for one (a
  * plain member is refused, founder Q4). An analysis pack the same filer left
@@ -136,6 +137,8 @@ export type ProposePackResult =
       filed: number;
       /** Packable but cut by the caps, per action. */
       truncated: Partial<Record<CleanupPackAction, number>>;
+      /** The refs the cap cut, in filing order (absent when nothing was cut). */
+      cutRefs?: string[];
       /** Older analysis packs of this filer it replaced. */
       superseded: string[];
     })
@@ -314,7 +317,10 @@ export async function proposeCleanupPack(
     };
   }
 
-  const { items, truncated } = buildCleanupPackItems(candidates);
+  const { items, truncated, cutRefs } = buildCleanupPackItems(
+    candidates,
+    "as-filed"
+  );
   const data: CleanupPackData = {
     schema: CLEANUP_PACK_SCHEMA,
     origin: "analysis",
@@ -379,6 +385,8 @@ export async function proposeCleanupPack(
     suppressed,
     ...(session.ignored ? { sessionIgnored: true as const } : {}),
     truncated: cut,
+    // The refs the cap cut, in filing order: queue exactly these next.
+    ...(cutRefs.length > 0 ? { cutRefs } : {}),
     superseded,
   };
 }

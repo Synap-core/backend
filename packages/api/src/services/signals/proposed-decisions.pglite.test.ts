@@ -234,10 +234,43 @@ describe("an agent's proposed decision needs the person: a row derived from its 
             name: "Pricing model",
             action: "decide",
             landedAt: new Date(),
+            holdsLiveWork: true,
           },
         ],
       }).map((s) => s.id)
     ).toEqual([`access:landed:decision:${OPEN}`]);
+  });
+
+  it("says when it is due, and whether an open session waits on it", async () => {
+    await q(
+      `update entities set properties = properties || '{"answerBy":"2026-12-20T09:00:00Z"}'::jsonb where id = $1`,
+      [NO_COLUMN]
+    );
+    // An open session waits on OPEN; only a finished one waited on ANSWERED.
+    for (const [decisionId, status] of [
+      [OPEN, "active"],
+      [ANSWERED, "closed"],
+    ]) {
+      const session = randomUUID();
+      await q(
+        `insert into focus_sessions (id, user_id, goal, status, expected_outputs, created_at, updated_at)
+         values ($1, $2, 'Wait', $3, '[]'::jsonb, now(), now())`,
+        [session, VIEWER, status]
+      );
+      await q(
+        `insert into links (from_type, from_id, to_type, to_id, link_type, state, metadata)
+         values ('session', $1, 'entity', $2, 'blocked_by', 'active', '{}'::jsonb)`,
+        [session, decisionId]
+      );
+    }
+    const { rows } = await listProposedDecisionsPerson({ userId: VIEWER });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get(NO_COLUMN)?.dueAt).toEqual(
+      new Date("2026-12-20T09:00:00Z")
+    );
+    expect(byId.get(OPEN)?.holdsLiveWork).toBe(true);
+    expect(byId.get(ANSWERED)?.holdsLiveWork).toBeUndefined();
+    expect(byId.get(OPEN)?.dueAt).toBeUndefined();
   });
 
   it("once the person accepts it, the row is gone", async () => {

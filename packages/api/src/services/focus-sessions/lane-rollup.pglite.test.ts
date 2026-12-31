@@ -125,9 +125,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       h.emitted.push(f as unknown as Emitted);
     }),
-    emitSideEffects: async (p: Emitted) => {
-      h.emitted.push(p);
-    },
   };
 });
 vi.mock("@synap/jobs", async (importOriginal) => ({
@@ -148,10 +145,11 @@ vi.mock("../../utils/domain-event-bridge.js", () => ({
   emitHubRealtimeEvent: () => undefined,
 }));
 vi.mock("../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
+  logRequested: async () => "evt",
 }));
 
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { registerInertProposalRules } from "../../__tests__/inert-proposal-rules.js";
 import { completeFocusSession } from "./complete-session.js";
 import {
   checkSpawnTarget,
@@ -178,6 +176,8 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   // The rule's effect, as apps/api registers it at boot.
   registerReactionEffect(rollUpReactionEffect);
+  // The proposal rules' effects are stubbed (`inert-proposal-rules.ts`).
+  registerInertProposalRules();
   await q(
     `insert into users (id, email, name, timezone, user_type) values
       ($1, 'a@example.test', 'Owner', 'UTC', 'human'),

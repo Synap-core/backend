@@ -60,6 +60,7 @@ import {
   and,
   eq,
   isNull,
+  getWorkspaceMembership,
   skills,
   drizzleSql,
   workspaces,
@@ -81,13 +82,17 @@ import {
   type ComposeReport,
 } from "./compose-overlay.js";
 import { extensionOffInCause } from "./extension-off.js";
+import { olderCatalogInCause } from "./template-apply/given-version.js";
 import { layerTwoFailedSentence } from "./template-health.js";
 import { isPackDefinition, primaryPackDomain } from "./pack-definition.js";
 import {
   createCapabilityFromDefinition,
   loadCapabilityTemplate,
 } from "./capabilities/create-from-definition.js";
-import { findContainerByAddress } from "./capabilities/container-address.js";
+import {
+  SYNAP_CATALOG,
+  findInstalledFor,
+} from "./capabilities/container-address.js";
 import { createHubProtocolCallerContext } from "../routers/hub-protocol/utils.js";
 import { createLogger } from "@synap-core/core";
 
@@ -172,9 +177,17 @@ async function seedDependencyLayers(
 /**
  * A dependency on an extension that is switched OFF counts as present: it is
  * installed, a person switched it off, and installing something else never
- * switches it back on. Any other error is rethrown.
+ * switches it back on. So does one the catalog may be behind: it is left as it
+ * is, and says why. Any other error is rethrown.
  */
-function presentButOff(err: unknown): ResolveResult {
+function presentAsItIs(err: unknown): ResolveResult {
+  const older = olderCatalogInCause(err);
+  if (older)
+    return {
+      workspaceId: older.workspaceId,
+      action: "found",
+      message: `"${older.slug}" is already on this space and was left as it is. ${older.message}`,
+    };
   const off = extensionOffInCause(err);
   if (!off) throw err;
   return {
@@ -356,6 +369,50 @@ export async function findWorkspaceBySubtype(
 }
 
 /**
+ * The space that already holds this workspace dependency, or null when it is
+ * still to be installed. A `compose` dep needs editor+ on it (it is written to).
+ */
+export async function findDependencySpace(
+  dep: { slug: string; relation?: string },
+  userId: string
+): Promise<{ id: string } | null> {
+  const compose = dep.relation === "compose";
+  const existing = await findWorkspaceBySubtype(dep.slug, userId, compose);
+  // A `require`d OVERLAY (its template declares `compose`) is ensured by its
+  // own package slug, never by subtype: the workspace carrying that subtype is
+  // its BASE, which says nothing about whether the overlay is on it.
+  const isOverlay =
+    !!existing &&
+    !compose &&
+    ((await resolveWorkspaceTemplate(dep.slug))?.dependencies ?? []).some(
+      (d) => (d.relation ?? "require") === "compose"
+    );
+  return isOverlay ? null : existing;
+}
+
+/**
+ * The space where this template is there and FINISHED, by its identity (its own
+ * template, or an extension), or null. What an install only needs it does not
+ * touch: updating it is a person's act. `findDependencySpace` alone missed a
+ * template whose space carries another domain name, and the install then
+ * re-synced it from the catalog. The access floors are that lookup's.
+ */
+async function finishedDependencySpace(
+  slug: string,
+  relation: PackageDependencyRelation,
+  userId: string
+): Promise<{ id: string } | null> {
+  const { spaceHoldingTemplate } =
+    await import("./installed-template-space.js");
+  const holder = await spaceHoldingTemplate(slug);
+  if (!holder || holder.off || !holder.finished) return null;
+  const member = await getWorkspaceMembership(db, holder.id, userId);
+  if (!member || (relation === "compose" && !WRITE_ROLES.has(member.role)))
+    return null;
+  return { id: holder.id };
+}
+
+/**
  * Enforce the compose constraints on ONE template's `dependencies[]` and return
  * its single `compose` dep (or undefined). Applied at EVERY level of the graph —
  * the top-level package AND each dependency template — so an overlay's own
@@ -502,9 +559,10 @@ async function assertSourceRequiresResolvable(
       present = !!row;
     } else if (kind === "capability") {
       present =
-        !!(await findContainerByAddress(db, {
+        !!(await findInstalledFor(db, {
           templateKey: dep.slug,
           workspaceId: null,
+          source: sourceId,
         })) ||
         (await loadCapabilityTemplate(dep.slug).then(
           () => true,
@@ -587,6 +645,31 @@ async function installWorkspaceFromSource(
 }
 
 /**
+ * `require` means PRESENT: a container already installed at this template's
+ * address for the whole pod, or in the space being installed into, is `found`
+ * and left alone. Re-applying it pod-wide would mint a second container beside
+ * a space's own (an add-on in that space would then bind to the new,
+ * unconnected one).
+ */
+const capabilityPresent = async (
+  slug: string,
+  workspaceId: string | null,
+  sourceId: string | undefined
+) =>
+  (await findInstalledFor(db, {
+    templateKey: slug,
+    workspaceId: null,
+    source: sourceId,
+  })) ??
+  (workspaceId
+    ? await findInstalledFor(db, {
+        templateKey: slug,
+        workspaceId,
+        source: sourceId,
+      })
+    : undefined);
+
+/**
  * Ensure a `kind:'capability'` dependency is present on the pod for `userId`.
  *
  * A capability dependency is a SIBLING artifact (not a workspace overlay): a
@@ -616,7 +699,9 @@ async function ensureCapabilityDependencyPresent(
   resolved: Map<string, ResolveResult>,
   installed: ResolvedPackageDependency[],
   agentUserId: string | undefined,
-  workspaceId: string | null
+  workspaceId: string | null,
+  /** The catalog of the package that requires it. */
+  sourceId: string | undefined
 ): Promise<ResolveResult> {
   // Namespaced cache key so a capability slug never collides with a workspace
   // subtype slug in the SHARED `resolved` map (diamond dedup across members).
@@ -636,19 +721,7 @@ async function ensureCapabilityDependencyPresent(
     return res;
   };
 
-  // `require` means PRESENT: a container already installed at this template's
-  // address for the whole pod, or in the space being installed into, is
-  // `found` and left alone. Re-applying it pod-wide would mint a second
-  // container beside a space's own (an add-on in that space would then bind
-  // to the new, unconnected one).
-  const present =
-    (await findContainerByAddress(db, {
-      templateKey: slug,
-      workspaceId: null,
-    })) ??
-    (workspaceId
-      ? await findContainerByAddress(db, { templateKey: slug, workspaceId })
-      : undefined);
+  const present = await capabilityPresent(slug, workspaceId, sourceId);
   if (present) {
     return record({
       action: "found",
@@ -687,7 +760,8 @@ async function ensureCapabilityDependencyPresent(
     const r = await createCapabilityFromDefinition(
       definition as Parameters<typeof createCapabilityFromDefinition>[0],
       {},
-      ctx
+      ctx,
+      { catalogSource: SYNAP_CATALOG }
     );
     return record({
       action: "installed",
@@ -963,29 +1037,23 @@ async function ensureWorkspaceDependencyPresent(
     !(await resolveWorkspaceTemplate(slug)) &&
     (await sourceListsDependency("template", slug, sourceId))
   ) {
+    const there = await finishedDependencySpace(
+      qualifiedPackageId(sourceId, slug),
+      dep.relation,
+      userId
+    );
+    if (there) return record({ workspaceId: there.id, action: "found" });
     return record(
       await installWorkspaceFromSource(slug, userId, sourceId, path).catch(
-        presentButOff
+        presentAsItIs
       )
     );
   }
 
-  const existing = await findWorkspaceBySubtype(
-    slug,
-    userId,
-    dep.relation === "compose"
-  );
-  // A `require`d OVERLAY (its template declares `compose`) is ensured by its
-  // own package slug, never by subtype: the workspace carrying that subtype is
-  // its BASE, which says nothing about whether the overlay is on it.
-  const isOverlay =
-    !!existing &&
-    dep.relation === "require" &&
-    ((await resolveWorkspaceTemplate(slug))?.dependencies ?? []).some(
-      (d) => (d.relation ?? "require") === "compose"
-    );
-  if (existing && !isOverlay)
-    return record({ workspaceId: existing.id, action: "found" });
+  const existing =
+    (await findDependencySpace(dep, userId)) ??
+    (await finishedDependencySpace(slug, dep.relation, userId));
+  if (existing) return record({ workspaceId: existing.id, action: "found" });
 
   // 2. Resolve the template — CACHE-FIRST (the freshest CP catalog entry a
   //    synced pod knows about), frozen-bundle fallback on any cache miss.
@@ -1028,7 +1096,9 @@ async function ensureWorkspaceDependencyPresent(
           resolved,
           installed,
           agentUserId,
-          null
+          null,
+          // A Synap template requires from Synap's catalog only.
+          undefined
         );
         continue;
       }
@@ -1099,9 +1169,10 @@ async function ensureWorkspaceDependencyPresent(
         // Record the transitive overlay (e.g. grants on Operations) in the base's
         // `installedPacks`, so boot re-syncs its layers + playbooks.
         overlay: { slug, version: resolvedTemplate.version },
+        fromCatalog: true,
       });
     } catch (err) {
-      return record(presentButOff(err));
+      return record(presentAsItIs(err));
     }
     // The overlay's own capabilities/automations/playbooks/loops attach to the
     // base workspace it composed onto (e.g. grants' 4 grant capabilities land on
@@ -1145,9 +1216,10 @@ async function ensureWorkspaceDependencyPresent(
         userId,
         definition,
         overlay: { slug, version: resolvedTemplate.version },
+        fromCatalog: true,
       });
     } catch (err) {
-      return record(presentButOff(err));
+      return record(presentAsItIs(err));
     }
     const seedOutcome = await seedDependencyLayers(
       primary.workspaceId,
@@ -1181,16 +1253,22 @@ async function ensureWorkspaceDependencyPresent(
   //     `internal-runbook.yaml` declares `operations-v1`, which `operations`
   //     itself derives, so keying on it would make installing internal-runbook
   //     idempotently return the OPERATIONS workspace.
-  const ws = await applyLayerOne({
-    definition,
-    userId,
-    proposalId: slug,
-    packageSlug: slug,
-    // The catalog body is what layer one builds: its version names it.
-    packageVersion: resolvedTemplate.version,
-    templateId: slug,
-    createdBy: "provisioning",
-  });
+  let ws: Awaited<ReturnType<typeof applyLayerOne>>;
+  try {
+    ws = await applyLayerOne({
+      definition,
+      userId,
+      proposalId: slug,
+      packageSlug: slug,
+      // The catalog body is what layer one builds: its version names it.
+      packageVersion: resolvedTemplate.version,
+      fromCatalog: true,
+      templateId: slug,
+      createdBy: "provisioning",
+    });
+  } catch (err) {
+    return record(presentAsItIs(err));
+  }
   // Layer 2, whenever layer one DID something: a new space (the workspace-
   // shaped definition drops the capabilities/automations/playbooks/loops
   // layers, so seed them via the shared door), or an existing one it
@@ -1243,6 +1321,8 @@ export async function resolveCapabilityDependencies(input: {
   userId: string;
   agentUserId?: string;
   workspaceId?: string | null;
+  /** The added source the capability comes from; none = Synap's catalog. */
+  source?: string;
 }): Promise<ResolvedPackageDependency[]> {
   const installed: ResolvedPackageDependency[] = [];
   const resolved = new Map<string, ResolveResult>();
@@ -1255,7 +1335,8 @@ export async function resolveCapabilityDependencies(input: {
         resolved,
         installed,
         input.agentUserId,
-        input.workspaceId ?? null
+        input.workspaceId ?? null,
+        input.source
       );
       continue;
     }
@@ -1340,6 +1421,12 @@ async function ensureCapabilityFromSource(
     });
     return res;
   };
+  if (await capabilityPresent(slug, workspaceId, fromSource)) {
+    return record({
+      action: "found",
+      message: `Capability "${slug}" is already installed.`,
+    });
+  }
   try {
     const { applyMarketInstall } =
       await import("./capabilities/marketplace-install.js");
@@ -1423,7 +1510,8 @@ export async function resolvePackageDependencies(
           resolved,
           installed,
           input.agentUserId,
-          input.workspaceId ?? null
+          input.workspaceId ?? null,
+          sourceId
         );
       }
       assertRequiredPresent(

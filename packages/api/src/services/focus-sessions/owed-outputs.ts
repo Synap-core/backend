@@ -89,16 +89,19 @@ import {
   deliverableOwedBy,
   isDeliverableOutstanding,
   isOwedByYouIn,
+  deriveSlotKeys,
 } from "@synap-core/types/units";
 import { OPEN_SESSION_STATUSES } from "./session-statuses.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import {
+  askCauseKeyOf,
   askEndsWithSession,
   effectiveSlotAsk,
   effectiveAskCause,
   effectiveSlotUnblocks,
   type AskCause,
   type AskCardSlot,
+  type SlotAnchor,
 } from "@synap-core/types/ask";
 import type {
   ExpectedOutput,
@@ -264,6 +267,15 @@ export interface OwedSlot {
    */
   ref?: OutputRef;
   /**
+   * WHERE on an object the question was asked (`ExpectedOutput.anchor`,
+   * server-stamped). Set ONLY when THIS reader can read the anchored document
+   * or entity (`withReadableAnchors`): an unreadable one is dropped, never
+   * shown unnamed. {@link anchorTitle} is its live title.
+   */
+  anchor?: SlotAnchor;
+  /** The anchored object's live title, read under the reader's floor. */
+  anchorTitle?: string;
+  /**
    * HOW the person can answer (`ExpectedOutput.ask`) — carried so a tray can
    * quick-answer a confirm / choose in place. Its `lookedAt` ("what I looked
    * at") arrives with each ref's `title` resolved through the READER's access
@@ -319,6 +331,19 @@ export interface OwedSlot {
    * surface hands the whole row to the card adapter (`askCardSlotOf`).
    */
   paramName?: string;
+  /**
+   * The slot's stored ask version (`ExpectedOutput.askVersion`): an answer
+   * sends it back so a revised question is refused. Absent when the slot has
+   * none, never defaulted.
+   */
+  askVersion?: number;
+  /** What the ask is caused by (`askCauseKeyOf`, over the whole slot). */
+  causeKey?: string;
+  /**
+   * How many asks this one stands for, itself included, when others were
+   * merged into it. Set by the NEEDS-YOU read only (`needsYouLens`).
+   */
+  askCount?: number;
   /**
    * The blocker as DECLARED (`ExpectedOutput.blocks` / `blockerKey` /
    * `clearedBy`, plan e7f753db §9): which thing and status it holds up, its
@@ -563,6 +588,8 @@ export function projectOwedSlots(
       // (the merge deletes it), and a legacy row that somehow does must read
       // as "no pointer", not leak the wire's CLEAR into a read model.
       ...(slot.ref ? { ref: slot.ref } : {}),
+      // Raw here (the projection is pure); `stampOwedSlots` floors it on the reader.
+      ...(slot.anchor ? { anchor: slot.anchor } : {}),
       ...(ask ? { ask } : {}),
       ...(slot.pendingRelay ? { pendingRelay: slot.pendingRelay } : {}),
       ...(slot.askedBy ? { askedBy: slot.askedBy } : {}),
@@ -573,10 +600,49 @@ export function projectOwedSlots(
       ...(slot.keptOwedAt ? { keptOwedAt: slot.keptOwedAt } : {}),
       ...(slot.laterUntil ? { laterUntil: slot.laterUntil } : {}),
       ...(slot.paramName ? { paramName: slot.paramName } : {}),
+      ...(slot.askVersion !== undefined ? { askVersion: slot.askVersion } : {}),
+      ...causeOfAsk(slot),
       ...blockerOf(slot),
     });
   }
   return owed;
+}
+
+function causeOfAsk(slot: ExpectedOutput): Pick<OwedSlot, "causeKey"> {
+  const causeKey = askCauseKeyOf(slot);
+  return causeKey ? { causeKey } : {};
+}
+
+/**
+ * Each slot with a cause, with how many asks were merged into it: one read for
+ * the page (`countMergedAsks`), none when no slot names a cause.
+ */
+async function withAskCounts(
+  userId: string,
+  rows: ReadonlyArray<{ id: string; expectedOutputs: unknown }>,
+  slots: OwedSlot[]
+): Promise<OwedSlot[]> {
+  const sessionIds = slots.flatMap((s) => (s.causeKey ? [s.sessionId] : []));
+  if (sessionIds.length === 0) return slots;
+  const { countMergedAsks, mergedAskCountKey } =
+    await import("./merged-asks.js");
+  const merged = await countMergedAsks(userId, sessionIds);
+  if (merged.size === 0) return slots;
+  const outputsOf = new Map(
+    rows.map((r) => [r.id, (r.expectedOutputs ?? []) as ExpectedOutput[]])
+  );
+  return slots.map((s) => {
+    if (!s.causeKey) return s;
+    const outputs = outputsOf.get(s.sessionId) ?? [];
+    const i = outputs.findIndex(
+      (o) => o?.label === s.label && isOwedSlot(o, outputs)
+    );
+    const key = deriveSlotKeys(outputs)[i];
+    const n = key
+      ? merged.get(mergedAskCountKey({ sessionId: s.sessionId, key }))
+      : undefined;
+    return n ? { ...s, askCount: n + 1 } : s;
+  });
 }
 
 /** `why`, plus the "+N more" line when folded questions wait behind it (A5). */
@@ -655,12 +721,13 @@ function uuidArrayParam(ids: readonly string[]): SQL {
  * use): the read the page and the count make when the caller shares none.
  * One loader for both, so this generic file names the dev module once.
  */
-function readBlockingOpenPr(
+export function readBlockingOpenPr(
   userId: string,
-  ids: readonly string[]
+  ids: readonly string[],
+  roster?: boolean
 ): Promise<Set<string>> {
   return import("../dev-loop/open-pr-blocking.js").then((m) =>
-    m.sessionIdsBlockingOpenPr({ userId }, ids)
+    m.sessionIdsBlockingOpenPr({ userId, roster }, ids)
   );
 }
 
@@ -839,12 +906,14 @@ export async function listOwedSlots(
           (a.owedSince < b.owedSince ? -1 : a.owedSince > b.owedSince ? 1 : 0)
       )
       .slice(0, limit);
-  const stamp = (slots: OwedSlot[]) =>
-    stampOwedSlots(userId, slots, {
+  const stamp = async (slots: OwedSlot[]) => {
+    const stamped = await stampOwedSlots(userId, slots, {
       // An option flag, absent = off (the truthiness the read always used).
       blockedThings:
         params.needsYouLens === true && !params.withoutBlockedThings,
     });
+    return params.needsYouLens ? withAskCounts(userId, rows, stamped) : stamped;
+  };
 
   // The needs-you rule reads whether the session blocks an open PR: one read
   // for the page, the same helper every other classifier calls (or the
@@ -1033,7 +1102,9 @@ async function stampOwedSlots(
         await import("./blocked-things.js")
       ).withBlockedThings(userId, slots)
     : slots;
-  const named = await withAskerNames(placed);
+  const named = await (
+    await import("./looked-at.js")
+  ).withReadableAnchors(userId, await withAskerNames(placed));
   // The hand-back's `show` is named by the same read (`looked-at.ts`).
   if (!named.some((s) => s.ask?.lookedAt?.length || s.ask?.show?.length)) {
     return named;

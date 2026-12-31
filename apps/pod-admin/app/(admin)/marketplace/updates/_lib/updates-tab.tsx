@@ -3,7 +3,8 @@
 /**
  * Marketplace › Updates — every installed package whose catalog version
  * moved, grouped by what the pod says it needs from the person (Collection
- * template): Needs your OK · Needs your choice · Updates on its own · Yours,
+ * template): Needs your OK · Has choices for you · Waiting for your yes · Updates on its
+ * own · Not yours to accept · Yours,
  * and the packages whose catalog could not be read ("Can't check", with why).
  * Each update is a door to its Review page. The one primary applies the
  * updates that need nothing from anyone.
@@ -14,11 +15,12 @@
  */
 
 import { Button } from "@heroui/react";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { formatRelative } from "@synap-core/types/value-format";
 import { kindIcon } from "../../../../_lib/object/kind-icon";
+import { personError } from "../../../../_lib/person-error";
 import {
   useConsoleLocale,
   useT,
@@ -30,6 +32,8 @@ import {
 import {
   type PackageUpdateSummary,
   type PackageUpdateUnreadable,
+  type SpaceToName,
+  type SpaceToSetUp,
 } from "./contract";
 import { en, fr } from "./copy";
 import { UpdateMark } from "./update-mark";
@@ -42,8 +46,10 @@ import {
   type UpdateGroup,
   type UpdateHold,
 } from "./updates-model";
+import { PodParts } from "./pod-parts";
 import {
   useApplyPackageUpdate,
+  useNameSpaceTemplate,
   usePackageUpdateList,
   useUpdateHolds,
 } from "./use-package-updates";
@@ -58,11 +64,13 @@ export function packageUpdateHref(slug: string): string {
 /** At most this many names in the "already match" line. */
 const CURRENT_NAMES = 3;
 
-export function UpdatesTab() {
+/** `admin`: false for a person who reads the updates of their own items. */
+export function UpdatesTab({ admin = true }: { admin?: boolean }) {
   const t = useT(CATALOGS);
   const locale = useConsoleLocale();
   const list = usePackageUpdateList();
-  const { holds, failed: holdsFailed } = useUpdateHolds();
+  // What holds a space's template is a pod admin's to read.
+  const { holds, failed: holdsFailed } = useUpdateHolds({ enabled: admin });
 
   if (list.isLoading) {
     return (
@@ -82,37 +90,45 @@ export function UpdatesTab() {
 
   const { groups, current } = groupUpdates(list.data.updates, holds);
   const unreadable = list.data.unreadable;
+  const toName = list.data.spacesToName ?? [];
+  // A pod older than its admin site sends none.
+  const parts = list.data.parts ?? [];
   const checked = formatRelative(list.dataUpdatedAt, Date.now(), { locale });
 
   return (
     <div className="flex flex-col gap-6">
       {holdsFailed && (
-        <p role="alert" className="text-[12.5px] text-status-stale">
+        <p role="alert" className="type-meta text-status-stale">
           {t("holds.failed")}
         </p>
       )}
       <BatchApply list={list.data.updates} holds={holds} />
 
-      {groups.length === 0 && unreadable.length === 0 && (
-        <div className="flex items-center gap-2 rounded-lg px-3 py-6 text-[13px] text-foreground/75">
-          <CheckCircle2
-            aria-hidden
-            className="h-4 w-4 shrink-0 text-status-healthy"
-          />
-          {t("list.current", { when: checked })}
-        </div>
-      )}
+      <PodParts parts={parts} />
+
+      {groups.length === 0 &&
+        unreadable.length === 0 &&
+        toName.length === 0 &&
+        parts.length === 0 && (
+          <div className="flex items-center gap-2 rounded-lg px-3 py-6 type-caption text-foreground/75">
+            <CheckCircle2
+              aria-hidden
+              className="h-4 w-4 shrink-0 text-status-healthy"
+            />
+            {t("list.current", { when: checked })}
+          </div>
+        )}
 
       {groups.map(({ group, items }) => (
         <section key={group} aria-labelledby={`updates-${group}`}>
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
             <h2
               id={`updates-${group}`}
-              className="text-[14px] font-medium tracking-tight text-foreground"
+              className="type-row-title font-medium tracking-tight text-foreground"
             >
-              {groupHeading(group)}
+              {groupHeading(t, group)}
             </h2>
-            <span className="text-[12px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               <GroupMeta group={group} />
             </span>
           </div>
@@ -126,16 +142,39 @@ export function UpdatesTab() {
         </section>
       ))}
 
+      {toName.length > 0 && (
+        <section aria-labelledby="updates-to-name">
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <h2
+              id="updates-to-name"
+              className="type-row-title font-medium tracking-tight text-foreground"
+            >
+              {t("toName.title")}
+            </h2>
+            <span className="type-meta text-foreground/65">
+              {t("toName.meta")}
+            </span>
+          </div>
+          <ul className="flex flex-col divide-y divide-foreground/[0.05] rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10">
+            {toName.map((space) => (
+              <li key={space.workspaceId}>
+                <SpaceToNameRow space={space} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {unreadable.length > 0 && (
         <section aria-labelledby="updates-unreadable">
           <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
             <h2
               id="updates-unreadable"
-              className="text-[14px] font-medium tracking-tight text-foreground"
+              className="type-row-title font-medium tracking-tight text-foreground"
             >
               {t("group.unreadable")}
             </h2>
-            <span className="text-[12px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {t("group.unreadable.meta")}
             </span>
           </div>
@@ -149,8 +188,14 @@ export function UpdatesTab() {
         </section>
       )}
 
+      {!!list.data.waitingForOthers && (
+        <p className="type-meta text-foreground/65">
+          {t("list.others", { n: list.data.waitingForOthers })}
+        </p>
+      )}
+
       {(groups.length > 0 || unreadable.length > 0) && current.length > 0 && (
-        <p className="flex items-start gap-2 text-[12.5px] text-foreground/65">
+        <p className="flex items-start gap-2 type-meta text-foreground/65">
           <CheckCircle2
             aria-hidden
             className="mt-0.5 h-3.5 w-3.5 shrink-0 text-status-healthy"
@@ -165,6 +210,8 @@ export function UpdatesTab() {
           })}
         </p>
       )}
+
+      <SpacesToSetUp spaces={list.data.spacesToSetUp ?? []} />
     </div>
   );
 }
@@ -180,6 +227,8 @@ function GroupMeta({ group }: { group: UpdateGroup }) {
       return <>{t("group.approval.meta")}</>;
     case "review":
       return <>{t("group.review.meta")}</>;
+    case "elsewhere":
+      return <>{t("group.elsewhere.meta")}</>;
     case "nothing":
       return <>{t("group.nothing.meta")}</>;
   }
@@ -212,18 +261,21 @@ function UpdateRow({
           strokeWidth={2}
         />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-[13px] font-medium text-foreground">
+          <span className="truncate type-caption font-medium text-foreground">
             {summary.name}
           </span>
-          <span className="truncate text-[11.5px] text-foreground/65">
+          <span className="truncate type-meta text-foreground/65">
             {rowSecondary(t, summary)}
           </span>
         </span>
-        <UpdateMark mark={groupMark(group)} label={groupMarkLabel(t, group)} />
+        <UpdateMark
+          mark={groupMark(group)}
+          label={groupMarkLabel(t, group, summary.waitsFor)}
+        />
       </Link>
       {proposalIds.length > 0 && (
         // Each proposal is its own door: approving them is the next step.
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-2 pl-10 text-[11.5px] text-foreground/65">
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pb-2 pl-10 type-meta text-foreground/65">
           <span>{t("approval.waiting", { n: proposalIds.length })}</span>
           {proposalIds.map((id, i) => (
             <Link
@@ -235,6 +287,107 @@ function UpdateRow({
               {t("approval.proposal", { n: i + 1 })}
             </Link>
           ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The spaces that wait only for the person's key or account, under one closed
+ * line: no update, so in no count. Each opens the page that finishes it.
+ */
+function SpacesToSetUp({ spaces }: { spaces: readonly SpaceToSetUp[] }) {
+  const t = useT(CATALOGS);
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  if (spaces.length === 0) return null;
+  const Chevron = open ? ChevronDown : ChevronRight;
+  const Icon = kindIcon("workspace");
+  return (
+    <div className="flex flex-col gap-1">
+      <Button
+        size="sm"
+        variant="light"
+        radius="md"
+        className="self-start"
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        startContent={<Chevron size={14} aria-hidden />}
+        onPress={() => setOpen((o) => !o)}
+      >
+        {t("setup.fold", { n: spaces.length })}
+      </Button>
+      {open && (
+        <ul
+          id={id}
+          className="flex flex-col divide-y divide-foreground/[0.05] rounded-lg bg-foreground/[0.02] ring-1 ring-inset ring-foreground/10"
+        >
+          {spaces.map((space) => (
+            <li key={`${space.workspaceId}:${space.slug}`}>
+              <Link
+                href={packageUpdateHref(space.slug)}
+                prefetch={false}
+                className="group flex min-h-14 items-center gap-x-3 px-3 py-2 transition-colors hover:bg-content2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40"
+              >
+                <Icon
+                  aria-hidden
+                  className="h-4 w-4 shrink-0 text-foreground/40"
+                  strokeWidth={2}
+                />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate type-caption font-medium text-foreground">
+                    {space.name}
+                  </span>
+                  <span className="type-meta text-foreground/65">
+                    {t("setup.needs", { needs: space.needs.join(", ") })}
+                  </span>
+                </span>
+                <ChevronRight
+                  aria-hidden
+                  className="h-4 w-4 shrink-0 text-foreground/30"
+                />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** One space, and one button per template it may come from. */
+function SpaceToNameRow({ space }: { space: SpaceToName }) {
+  const t = useT(CATALOGS);
+  const name = useNameSpaceTemplate();
+  return (
+    <div className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
+      <span className="min-w-0 flex-1 basis-40 type-caption font-medium text-foreground">
+        {t("toName.ask", { name: space.name })}
+      </span>
+      <span className="flex flex-wrap gap-2">
+        {space.templates.map((template) => (
+          <Button
+            key={template.slug}
+            size="sm"
+            variant="flat"
+            radius="md"
+            isDisabled={name.isPending}
+            isLoading={name.isPending && name.variables?.slug === template.slug}
+            onPress={() =>
+              name.mutate({
+                workspaceId: space.workspaceId,
+                slug: template.slug,
+              })
+            }
+          >
+            {template.name}
+          </Button>
+        ))}
+      </span>
+      {name.isError && (
+        <p role="alert" className="basis-full type-meta text-status-down">
+          {personError(name.error, t("toName.failed"))}
         </p>
       )}
     </div>
@@ -253,10 +406,10 @@ function UnreadableRow({ item }: { item: PackageUpdateUnreadable }) {
         strokeWidth={2}
       />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[13px] font-medium text-foreground">
+        <span className="truncate type-caption font-medium text-foreground">
           {item.name}
         </span>
-        <span className="text-[11.5px] text-foreground/65">{item.reason}</span>
+        <span className="type-meta text-foreground/65">{item.reason}</span>
       </span>
       <UpdateMark mark={UNREADABLE_MARK} label={t("mark.unreadable")} />
     </div>
@@ -322,7 +475,7 @@ function BatchApply({
       <p
         role="status"
         aria-live="polite"
-        className="text-[12.5px] text-foreground/70"
+        className="type-meta text-foreground/70"
       >
         {state.kind === "running" &&
           t("list.applying", { done: state.done, n: state.total })}

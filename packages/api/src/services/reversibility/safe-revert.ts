@@ -57,6 +57,7 @@ import {
   playbookRuns,
   projects,
   links,
+  liveLinkWhere,
   views,
   documents,
   widgetDefinitions,
@@ -65,6 +66,7 @@ import {
   ProfileResolutionService,
   columnsForValue,
   setAutomationStatus,
+  liveRelationWhere,
 } from "@synap/database";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
@@ -115,6 +117,8 @@ export type RevertTarget =
   | {
       kind: "property";
       entityId: string;
+      /** The key is this role's (`entity_facets`), not the record's own. */
+      facetId?: string;
       key: string;
       /** The value the run wrote — restore only while the key still holds it. */
       after: unknown;
@@ -326,6 +330,8 @@ interface InspectContext {
    * close door (`completeFocusSession`) — not a "use" of a project it retires.
    */
   sessionIds: string[];
+  /** Sessions whose row THIS undo puts back. */
+  patchedSessionIds: string[];
   /** Links retired by THIS undo — never a "use" of a project it also retires. */
   linkIds: string[];
   /** Bindings revoked by THIS undo — never a "use" of a cell it also retires. */
@@ -423,7 +429,7 @@ async function inspectEntity(
     const [linked] = await reader
       .select({ n: count() })
       .from(relations)
-      .where(and(...relationConditions));
+      .where(and(...relationConditions, liveRelationWhere()));
     if ((linked?.n ?? 0) > 0) {
       return skip(
         target,
@@ -785,10 +791,59 @@ async function inspectLink(
   return null;
 }
 
+/**
+ * `project --uses--> space` is an index: another session of the project in
+ * that space needs it, and a purpose a person wrote on it is theirs. The
+ * sessions this undo moves back out are not a use.
+ */
+async function usesEdgeStillNeeded(
+  tx: RevertTransaction,
+  linkId: string,
+  ctx: InspectContext
+): Promise<boolean> {
+  const [edge] = await tx
+    .select()
+    .from(links)
+    .where(and(eq(links.id, linkId), liveLinkWhere()));
+  if (
+    edge?.linkType !== "uses" ||
+    edge.fromType !== "project" ||
+    edge.toType !== "workspace"
+  )
+    return false;
+  if ((edge.metadata as { purpose?: unknown } | null)?.purpose) return true;
+  const [others] = await tx
+    .select({ n: count() })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.projectId, edge.fromId),
+        eq(focusSessions.workspaceId, edge.toId),
+        ctx.patchedSessionIds.length > 0
+          ? not(inArray(focusSessions.id, ctx.patchedSessionIds))
+          : undefined
+      )
+    );
+  return (others?.n ?? 0) > 0;
+}
+
 async function inspectProperty(
   reader: Reader,
   target: Extract<RevertTarget, { kind: "property" | "entity_body" }>
 ): Promise<RevertSkip | null> {
+  if (target.kind === "property" && target.facetId) {
+    const [role] = await reader
+      .select({
+        properties: entityFacets.properties,
+        deletedAt: entityFacets.deletedAt,
+      })
+      .from(entityFacets)
+      .where(eq(entityFacets.id, target.facetId))
+      .for("update");
+    if (!role || role.deletedAt)
+      return skip(target, "not_found", "the record no longer wears this role");
+    return inspectKey(target, role.properties);
+  }
   const [row] = await reader
     .select({
       properties: entities.properties,
@@ -849,7 +904,15 @@ async function inspectProperty(
     }
     return null;
   }
-  const props = (row.properties ?? {}) as Record<string, unknown>;
+  return inspectKey(target, row.properties);
+}
+
+/** A key is put back only while it still holds what the run left there. */
+function inspectKey(
+  target: Extract<RevertTarget, { kind: "property" }>,
+  properties: unknown
+): RevertSkip | null {
+  const props = (properties ?? {}) as Record<string, unknown>;
   if (target.absentAfter) {
     return Object.prototype.hasOwnProperty.call(props, target.key)
       ? skip(target, "edited_since", `"${target.key}" was set again since`)
@@ -1001,6 +1064,25 @@ async function apply(
         );
       return;
     case "property": {
+      if (target.facetId) {
+        // A role's status is moved through its own door and never recorded
+        // here (`stampFacetUpdate`): its columns stay.
+        const [role] = await tx
+          .select({ properties: entityFacets.properties })
+          .from(entityFacets)
+          .where(eq(entityFacets.id, target.facetId))
+          .limit(1);
+        const fields = {
+          ...((role?.properties ?? {}) as Record<string, unknown>),
+        };
+        if (target.absentBefore) delete fields[target.key];
+        else fields[target.key] = target.before;
+        await tx
+          .update(entityFacets)
+          .set({ properties: fields, updatedAt: now })
+          .where(eq(entityFacets.id, target.facetId));
+        return;
+      }
       const [row] = await tx
         .select({
           properties: entities.properties,
@@ -1139,6 +1221,9 @@ async function apply(
         .where(eq(projects.id, target.id));
       return;
     case "link": {
+      // An index edge something else needs since is kept: the rest of the undo
+      // stands on its own.
+      if (await usesEdgeStillNeeded(tx, target.id, ctx)) return;
       const write = await deleteLinks(
         tx,
         { ids: [target.id] },
@@ -1192,6 +1277,9 @@ export async function safeRevert(
     ),
     facetIds: opts.targets.flatMap((t) => (t.kind === "facet" ? [t.id] : [])),
     sessionIds: opts.ownSessionIds ?? [],
+    patchedSessionIds: opts.targets.flatMap((t) =>
+      t.kind === "row_patch" && t.table === "focus_session" ? [t.id] : []
+    ),
     linkIds: opts.targets.flatMap((t) => (t.kind === "link" ? [t.id] : [])),
     rendererBindingIds: opts.targets.flatMap((t) =>
       t.kind === "renderer_binding" ? [t.id] : []

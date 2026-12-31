@@ -9,6 +9,18 @@
 import type { needsYouItems } from "@synap/database";
 import { stableStringify } from "../../../utils/stable-stringify.js";
 
+/**
+ * A signal id (or group key) as Postgres stores it. A proposal cluster's
+ * fingerprint joins its parts with U+0000, which neither `text` nor `jsonb`
+ * can hold. `%` is escaped first, so two ids never share a stored form.
+ */
+export const storedId = (id: string) =>
+  id.replaceAll("%", "%25").replaceAll("\u0000", "%00");
+
+/** {@link storedId}, undone: the id the needs-you union gives. */
+export const signalIdOfStored = (stored: string) =>
+  stored.replaceAll("%00", "\u0000").replaceAll("%25", "%");
+
 /** A row as the projector computes it: every column it owns. */
 export type ComputedAttentionRow = Required<
   Omit<

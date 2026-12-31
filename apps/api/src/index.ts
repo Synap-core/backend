@@ -36,6 +36,7 @@ import {
   toSynapError,
   validateConfig,
 } from "@synap-core/core";
+import { TEMPLATE_LEVEL } from "@synap-core/core/template-level";
 import {
   appRouter,
   createContext as createApiContext,
@@ -279,7 +280,6 @@ const app = new Hono();
 // credentialless public doors get their own policy, mounted OUTSIDE it
 // (`public-door-transport.ts`).
 import { hasConfiguredOrigins, isAllowedOrigin } from "./cors-origin.js";
-import { mountAdminEventStream } from "./admin-event-stream.js";
 import {
   httpCacheHeadersMiddleware,
   podEdgeCorsMiddleware,
@@ -310,7 +310,7 @@ app.use("*", publicDoorTransport);
 app.use("*", podEdgeCorsMiddleware);
 
 // Security Middleware
-app.use("*", requestSizeLimit); // Max 10MB requests
+app.use("*", requestSizeLimit); // 10MB a body, by the bytes that arrive
 // Mounted on "*" BEFORE every route, so tRPC and the backend's own
 // /.ory/kratos/public/* proxy (pod-admin's whoami) are keyed alike.
 // Usage telemetry (0364) wraps the limiter so it counts the limiter's own
@@ -402,6 +402,11 @@ app.get("/health", async (c) => {
     // Feature marks a client reads before it uses a newer door (0395:
     // "agent-seats"). Contract: @synap-core/types/device POD_FEATURES.
     features: POD_FEATURES,
+    // The lowest-level rule of the template catalog, said to the marketplace
+    // site (@synap-core/core/template-level). Its presence also says this pod
+    // installs a template by name (`POST /api/hub/packages/apply`, body
+    // `{_meta:{slug}}`): a pod without it makes an empty space of that body.
+    templateLevel: TEMPLATE_LEVEL,
     // Git SHA the running image was built from (see deploy/Dockerfile ARG
     // GIT_SHA -> ENV SYNAP_GIT_SHA, already surfaced on /status/release as
     // `buildStamp`). Repeated here so a single `curl /health` answers "is this
@@ -773,14 +778,19 @@ function applyPackageUpdateOpen(
   const admin = configuredPodAdminBase();
   c.header("Cache-Control", "private, no-store");
   if (!admin.ok) return c.text("This pod has no admin website", 404);
-  const target = packageUpdateOpenTarget(type, id, admin.base.toString());
+  const target = packageUpdateOpenTarget(
+    type,
+    id,
+    admin.base.toString(),
+    c.req.query("space")
+  );
   return target ? c.redirect(target, 302) : c.text("Invalid deep link", 400);
 }
 
 app.get("/open/:type/:id", (c) => {
-  // `project` / `workspace` are lens targets (not rows the app "opens" as a
-  // surface) — the browser deep-link handler switches the active lens and lands
-  // on that lens's home dashboard. Backs clickable statusline links (synap-cli).
+  // `project` / `workspace` are lens targets: a signed-in human lands on that
+  // lens's Home in pod-admin. Backs the statusline links (synap-cli) and a
+  // space picked in an app's command bar (`@synap-core/react`, `podUrl`).
   const type = c.req.param("type").trim().toLowerCase();
   const id = normalizeOpenId(c.req.param("id"));
   if (type === "update") return applyPackageUpdateOpen(c, type, id);
@@ -1104,10 +1114,6 @@ if (config.server.localMode) {
   );
 }
 
-// Raw pod-wide event fanout (admin dashboard) — pod-admin only; see
-// admin-event-stream.ts.
-mountAdminEventStream(app);
-
 // tRPC routes — session auth on every call except the public procedures
 // (health.*, setup.*, invite preview/accept). See trpc-session-gate.ts. The
 // session is a Kratos one or a Synap app's device token, and no other bearer
@@ -1226,14 +1232,11 @@ app.route("/api/code-host", codeHostEventsRouter);
 // Unified inbound webhook surface — all third-party providers under /api/webhooks/*
 // Auth is per-provider (HMAC, Bearer token, or static secret — handled inside each router).
 // /api/webhooks/messaging  → Unipile (messaging events)
-// /api/webhooks/n8n        → N8N inbox ingestion
 // /api/webhooks/kratos     → Ory Kratos identity updates
 // /api/webhooks/intelligence → IS analysis callbacks
-import { n8nWebhookRouter } from "./webhooks/n8n.js";
 import { kratosWebhookRouter } from "./webhooks/kratos.js";
 import { intelligenceWebhookRouter } from "./webhooks/intelligence.js";
 app.route("/api/webhooks", webhooksInboundRouter);
-app.route("/api/webhooks/n8n", n8nWebhookRouter);
 app.route("/api/webhooks/kratos", kratosWebhookRouter);
 app.route("/api/webhooks/intelligence", intelligenceWebhookRouter);
 

@@ -679,6 +679,29 @@ export function agentHref(id: string): string {
 }
 
 /**
+ * Where an AI's access is changed, its one home: the agent's page, May do
+ * (`area` marks that area's row there, `access-panel.tsx`).
+ */
+export function agentAccessHref(id: string, area?: string): string {
+  return `${agentHref(id)}?tab=may${area ? `&area=${area}` : ""}`;
+}
+
+/** One person's page (pod admin), keyed by their user id. */
+export function personHref(id: string): string {
+  return `${navHref("members")}/${encodeURIComponent(id)}`;
+}
+
+/** A person's access: their page, May do (on `area`'s row when named). */
+export function personAccessHref(id: string, area?: string): string {
+  return `${personHref(id)}?tab=may${area ? `&area=${area}` : ""}`;
+}
+
+/** A computer's own access: its page, Settings (`ComputerAccessSection`). */
+export function computerAccessHref(id: string, area?: string): string {
+  return `${computerHref(id)}?tab=settings${area ? `&area=${area}` : ""}`;
+}
+
+/**
  * The AI providers page's tabs (`?section=`; Your AI is the default). The pod
  * links the Your AI tab in its "Synap AI is not connected" refusal
  * (@synap/api `SYNAP_AI_CONSOLE_PATH`): keep them equal.
@@ -1188,7 +1211,7 @@ export const SEARCH_DESTINATION: Readonly<
   person: {
     nav: "members",
     label: "People",
-    href: (id) => navHref("members", { focus: id }),
+    href: personHref,
   },
   // An agent and a computer are objects with their own page, so a result
   // opens it.

@@ -454,6 +454,7 @@ export async function loadSessionNudges(p: {
         title: p.session.title,
         goal: p.session.goal,
         excludeGoalTemplates: true,
+        subjectEntityId: p.session.subjectEntityId,
       });
       // Nothing matched: no stamp, so a later update (new words) may still
       // match. Something matched: offer it only if THIS call won the stamp.

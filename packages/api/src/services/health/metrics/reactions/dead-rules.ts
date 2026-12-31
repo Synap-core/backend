@@ -8,7 +8,10 @@
  * StateSource` → `reactionEnabledStates`, registered in every process role).
  * Not `listReactionRules`: that read is the person's list (a declared rule in
  * a space the reader cannot see is hidden, its log owner-floored), and a
- * pod-wide count must not depend on who reads it. Paused rules are left out.
+ * pod-wide count must not depend on who reads it. Paused rules are left out,
+ * and so are quiet rules (plumbing that hears moves it mostly has nothing to
+ * do for, and logs nothing when it changes nothing: such a rule would always
+ * read as dead).
  * Window: 30 days. Source: one grouped read of the reaction log
  * (`reaction-log-counts.ts`), anti-joined in memory against the rule list.
  * Limit, stated: a rule declared less than 30 days ago counts as soon as it
@@ -30,16 +33,24 @@ export const DEAD_RULES_WINDOW_DAYS = 30;
 
 /** PURE: the reading, from the rules and the grouped log of the window. */
 export function shapeDeadRules(
-  rules: readonly { id: string; title: string; enabled: boolean }[],
+  rules: readonly {
+    id: string;
+    title: string;
+    enabled: boolean;
+    quiet?: boolean;
+  }[],
   counts: readonly Pick<ReactionLogCount, "reactionId" | "n">[]
 ): MetricValue {
-  const enabled = rules.filter((r) => r.enabled);
+  const enabled = rules.filter((r) => r.enabled && !r.quiet);
   if (enabled.length === 0) {
     return {
       value: null,
       mark: "neutral",
       reason: "No rule is switched on.",
-      breakdown: { enabledRules: 0, pausedRules: rules.length },
+      breakdown: {
+        enabledRules: 0,
+        pausedRules: rules.filter((r) => !r.enabled).length,
+      },
     };
   }
   const fired = new Set(counts.filter((c) => c.n > 0).map((c) => c.reactionId));
@@ -53,7 +64,7 @@ export function shapeDeadRules(
         : `${dead.length} of the ${enabled.length} rules switched on did nothing in the last ${DEAD_RULES_WINDOW_DAYS} days.`,
     breakdown: {
       enabledRules: enabled.length,
-      pausedRules: rules.length - enabled.length,
+      pausedRules: rules.filter((r) => !r.enabled).length,
     },
     ...(dead.length > 0
       ? {

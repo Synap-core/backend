@@ -1,12 +1,32 @@
+import { goalStatusMark } from "@synap-core/types/goal";
 import { describe, expect, it } from "vitest";
 import type { GoalMarkView } from "@synap-core/types/goal";
-import { goalPill, goalSessionRows, goalWriteNotice } from "./goal-page-model";
+import { createT } from "@synap-core/types/i18n";
+import {
+  goalPill,
+  goalSessionRows,
+  goalStatusPill,
+  goalSummaryText,
+  goalWriteNotice,
+} from "./goal-page-model";
+import { GOAL_WORK_CATALOGS } from "./views/goal-work-copy";
+
+const t = createT("en", GOAL_WORK_CATALOGS);
+const tFr = createT("fr", GOAL_WORK_CATALOGS);
 
 const mark = (tone: GoalMarkView["tone"]): GoalMarkView => ({
   state: "x",
   tone,
   glyph: "check",
   label: "Label",
+});
+
+describe("goalStatusPill", () => {
+  it("an active goal and an active session wear one colour", () => {
+    const goal = goalStatusPill(goalStatusMark({ status: "active" }));
+    const [session] = goalSessionRows([{ id: "s", status: "active" }]);
+    expect(goal).toEqual(session!.status);
+  });
 });
 
 describe("goalPill — a goal mark as a console pill", () => {
@@ -54,11 +74,11 @@ describe("goalSessionRows", () => {
 describe("goalWriteNotice — how a write answered, said once", () => {
   it("a proposed write is a success held for review, with its proposal", () => {
     expect(
-      goalWriteNotice("Paused.", {
-        outcome: "proposed",
-        proposalId: "p-1",
-        goalId: null,
-      })
+      goalWriteNotice(
+        "Paused.",
+        { outcome: "proposed", proposalId: "p-1", goalId: null },
+        t
+      )
     ).toEqual({
       title: "Proposed for review — it applies once approved.",
       proposalId: "p-1",
@@ -67,21 +87,49 @@ describe("goalWriteNotice — how a write answered, said once", () => {
 
   it("an unchanged write never says it did something", () => {
     expect(
-      goalWriteNotice("Paused.", {
-        outcome: "unchanged",
-        proposalId: null,
-        goalId: null,
-      }).title
+      goalWriteNotice(
+        "Paused.",
+        { outcome: "unchanged", proposalId: null, goalId: null },
+        t
+      ).title
     ).toBe("Nothing to change — it already was.");
   });
 
   it("an applied write says the act", () => {
     expect(
-      goalWriteNotice("Accepted.", {
-        outcome: "updated",
-        proposalId: null,
-        goalId: "g",
-      }).title
+      goalWriteNotice(
+        "Accepted.",
+        { outcome: "updated", proposalId: null, goalId: "g" },
+        t
+      ).title
     ).toBe("Accepted.");
+  });
+
+  it("speaks the page's language: French words, never the English ones", () => {
+    expect(
+      goalWriteNotice(
+        "Mis en pause.",
+        { outcome: "unchanged", proposalId: null, goalId: null },
+        tFr
+      ).title
+    ).toBe("Rien à changer : c’était déjà le cas.");
+  });
+});
+
+describe("goalSummaryText — the pasteable goal", () => {
+  const view = {
+    header: { status: { label: "Actif" }, purpose: null },
+    doneWhen: { endState: "Vingt testeurs" },
+    count: { label: null },
+    criteria: [],
+  } as unknown as Parameters<typeof goalSummaryText>[1];
+
+  it("labels its end state with the page's words, in the page's language", () => {
+    expect(goalSummaryText("Bêta", view, tFr)).toBe(
+      "Bêta — Actif\n\nTerminé quand : Vingt testeurs"
+    );
+    expect(goalSummaryText("Beta", view, t)).toContain(
+      "Done when: Vingt testeurs"
+    );
   });
 });

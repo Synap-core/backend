@@ -28,7 +28,18 @@ import { resolveIntelligenceService } from "../utils/intelligence-routing.js";
 import {
   CellDefinitionError,
   defineCell,
+  readStoredCellContent,
 } from "../services/cells/define-cell.js";
+import { refuseAgentCell } from "../services/cells/refuse-agent-cell.js";
+import {
+  CellSitesError,
+  resolveCellSites,
+  type CellSitesRefusalCode,
+} from "../services/cells/cell-sites.js";
+import { cellOutsideOrigins } from "@synap-core/types/renderables";
+import { isSignedInPerson } from "../utils/signed-in-person.js";
+import { isBrowserPersonSession } from "../utils/device-session.js";
+import { isPodAdminOrigin } from "../utils/pod-admin-origin.js";
 // The typeKey PROVENANCE FLOOR, shared with the Hub REST cell-define door. It
 // used to live here as a private function while `POST /cells/define` had no
 // guard at all; one implementation is the point.
@@ -85,6 +96,17 @@ export const CELL_CODEGEN_LOOK_RULES = `How it looks: the host owns the frame, y
 - Draw only with these tokens (no hex, no rgb, no other --synap- name): --synap-background (page surface), --synap-background-surface (a card or inset), --synap-color (text), --synap-muted (secondary text), --synap-border-color (borders), --synap-primary (the one accent), --synap-primary-button and --synap-primary-button-text (a filled button), --synap-success, --synap-warning, --synap-error, --synap-font-body, --synap-font-heading, --synap-font-mono, --synap-radius-card. Never --synap-bg, --synap-fg, --synap-foreground or --synap-text.
 - Show loading, empty and failed as three different states: a failed read says it failed, never "0 items".`;
 
+/**
+ * How a generated cell reads a public website. The address stands whole inside
+ * the call so the source check sees it (`cellOutsideOrigins`) and the person
+ * is asked about that site when they save; one put together elsewhere is not
+ * seen, and the frame blocks it.
+ */
+export const CELL_CODEGEN_WEB_RULES = `To read a public website, only when the request needs one:
+- Call a public https JSON API that needs no key and lets any page read it (CORS), with \`fetch\` and the whole address inside the call: \`fetch(\`https://api.example.com/items?q=\${encodeURIComponent(q)}\`)\`. Never keep the address, or part of it, in a variable.
+- The person allows each website when they save the cell. Use as few as you can, and show a picture only from a website you also fetch from.
+- Never send what you read from the pod to a website unless the request asks for it.`;
+
 /** Compact system brief telling the IS how to author a frame cell. */
 export function buildCellCodegenPrompt(
   description: string,
@@ -104,6 +126,7 @@ export function buildCellCodegenPrompt(
     "You are a Synap Cell author. Generate ONLY the source code for a sandboxed frame cell.",
     language === "react" ? reactRules : moduleRules,
     CELL_CODEGEN_LOOK_RULES,
+    CELL_CODEGEN_WEB_RULES,
     "Return the code in a single fenced code block, no prose before or after.",
     existingCode
       ? `Modify the following existing cell per the request, returning the FULL updated source:\n\n${existingCode}`
@@ -113,6 +136,12 @@ export function buildCellCodegenPrompt(
     .filter(Boolean)
     .join("\n\n");
 }
+
+const CELL_SITES_TRPC_CODE = {
+  CELL_SITES_NEED_A_YES: "PRECONDITION_FAILED",
+  CELL_SITES_PERSON_ONLY: "FORBIDDEN",
+  CELL_SITE_NOT_ALLOWED: "BAD_REQUEST",
+} as const satisfies Record<CellSitesRefusalCode, string>;
 
 function requireAdminRole(
   role: string | undefined | null,
@@ -227,6 +256,15 @@ const WidgetUpsertSchema = z.object({
    * may bind to this cell. Omitted → the stored value is left untouched.
    */
   viewTypes: z.array(z.string().min(1).max(64)).max(32).optional(),
+  /**
+   * The websites the cell may reach, the WHOLE list (`https://api.vendor.com`).
+   * Only from a person's own browser session, with `approvedContentSha256`:
+   * the fingerprint the refusal of the first save named
+   * (`error.data.cellSites`), sent back once the person said yes to that list.
+   * Omitted → unchanged; `[]` → none. Rules: `services/cells/cell-sites.ts`.
+   */
+  externalHosts: z.array(z.string().max(300)).max(100).optional(),
+  approvedContentSha256: z.string().max(64).optional(),
   configSchema: z.record(z.string(), z.unknown()).default({}),
   defaultConfig: z.record(z.string(), z.unknown()).optional(),
   defaultSize: z
@@ -374,10 +412,13 @@ export const widgetDefinitionsRouter = router({
    * Generate (or modify) frame-cell source from a natural-language description.
    *
    * Proxies to the workspace's active Intelligence Service via a one-shot
-   * orchestrator message, then extracts the fenced code block. This is the
-   * canonical in-studio AI codegen path — Cell Studio writes the returned
-   * `source` straight into its editor. It does NOT persist anything; saving is
-   * still the explicit upsert below (and stays governed there).
+   * orchestrator message, then extracts the fenced code block. It does NOT
+   * persist anything; saving is still the explicit upsert below (and stays
+   * governed there).
+   *
+   * Not for new screens: a flow is a playbook (rules/surfaces). Its one caller
+   * is the desktop browser's card loop (`CardDesignLoop`: Cell Studio and a
+   * kind's look), which is maintenance only.
    */
   generateSource: workspaceProcedure
     .input(
@@ -417,7 +458,13 @@ export const widgetDefinitionsRouter = router({
             message: "AI returned an empty response.",
           });
         }
-        return { source, language: input.language };
+        return {
+          source,
+          language: input.language,
+          // Read from the source, never from what the model says: the websites
+          // the person is asked about when they save it.
+          externalOrigins: cellOutsideOrigins(source),
+        };
       } catch (err) {
         if (err instanceof TRPCError) throw err;
         throw new TRPCError({
@@ -463,6 +510,8 @@ export const widgetDefinitionsRouter = router({
       // space only (founder, 7 Dec 2026, `cell-live-rule.ts`). Anyone else
       // reads who can and the draft route.
       requireAdminRole(ctx.workspaceRole, cellLiveRuleMessage("space"));
+      // This door never asks the permission check: a person's only.
+      refuseAgentCell(input.name);
       // A key bound to one space writes cells in that space only (review H3).
       const workspaceId = resolveConfinedWorkspace(
         ctx.keyType,
@@ -498,7 +547,33 @@ export const widgetDefinitionsRouter = router({
         throw err;
       }
 
+      // Another site on the pod's domain shares the person's sign-in.
+      const fromPodAdmin =
+        !!ctx.req &&
+        isPodAdminOrigin(ctx.req.headers.get("origin"), ctx.req.url);
       try {
+        const stored = await readStoredCellContent({
+          name: input.name,
+          typeKey: input.typeKey,
+          workspaceId,
+        });
+        // Which websites it may reach: a person's yes, or unchanged.
+        const externalHosts = resolveCellSites({
+          sites: input.externalHosts,
+          approvedContentSha256: input.approvedContentSha256,
+          stored: stored?.externalHosts ?? [],
+          source: input.rendererSource,
+          rendererType: input.rendererType,
+          deps: input.deps,
+          // A key, an agent and a hub call fail the first; a Synap app's
+          // device token, a session of its own kind, fails the second. A list
+          // is taken from pod admin only: from elsewhere on the pod's domain
+          // it would be a yes with nothing shown.
+          isPerson:
+            isSignedInPerson(ctx) &&
+            isBrowserPersonSession() &&
+            (input.externalHosts === undefined || fromPodAdmin),
+        });
         await defineCell({
           typeKey: input.typeKey,
           workspaceId,
@@ -514,6 +589,10 @@ export const widgetDefinitionsRouter = router({
           // Validated inside `defineCell` (`validateDeps`) — the whole point of
           // the consolidation.
           deps: input.deps,
+          // Undefined leaves the stored list as it is; the row returned below
+          // says what the cell may reach now.
+          externalHosts,
+          ...(fromPodAdmin ? {} : { listUnseen: true as const }),
           // `undefined` here is SILENCE, not "clear": `defineCell` leaves a
           // stored affinity untouched, and normalises `[]` → null, so the two
           // encodings this router used to maintain its own copy of are now
@@ -526,6 +605,13 @@ export const widgetDefinitionsRouter = router({
           userId,
         });
       } catch (err) {
+        if (err instanceof CellSitesError) {
+          throw new TRPCError({
+            code: CELL_SITES_TRPC_CODE[err.reasonCode],
+            message: err.message,
+            cause: { reasonCode: err.reasonCode, cellSites: err.ask },
+          });
+        }
         // A contradictory definition (`contentKind` vs `viewTypes`) is the
         // caller's payload too — same BAD_REQUEST lane as a rejected dep, and
         // Cell Studio renders the message directly.

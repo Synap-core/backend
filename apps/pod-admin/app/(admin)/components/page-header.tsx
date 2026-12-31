@@ -19,11 +19,11 @@ export function PageHeader({
 }) {
   const titleBlock = (
     <div className="flex min-w-0 flex-col gap-1">
-      <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+      <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
         {title}
       </h1>
       {description && (
-        <p className="max-w-2xl text-[13px] text-foreground/65">
+        <p className="max-w-2xl type-caption text-foreground/65">
           {description}
         </p>
       )}

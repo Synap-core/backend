@@ -69,7 +69,7 @@ function parseCustomProviderEnv(): CustomProviderEnv[] {
     result.push({
       idx: i,
       name: process.env[`CUSTOM_PROVIDER_${i}_NAME`] || `Provider ${i}`,
-      baseUrl: baseUrl.replace(/\/+$/, ""),
+      baseUrl: baseUrl.replace(/(?<!\/)\/+$/, ""),
       apiKey: process.env[`CUSTOM_PROVIDER_${i}_API_KEY`],
       defaultModel: process.env[`CUSTOM_PROVIDER_${i}_DEFAULT_MODEL`],
     });

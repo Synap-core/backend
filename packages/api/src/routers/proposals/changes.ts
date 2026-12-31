@@ -15,6 +15,7 @@ import {
   resolveSpaceBriefFieldLabel,
 } from "@synap-core/types/vocabulary";
 import { stableStringify } from "../../utils/stable-stringify.js";
+import { keptPreview } from "../../services/template-apply/other-space-words.js";
 import { spaceUpdatePreviewRows } from "../../services/package-updates/space-update-preview-rows.js";
 import {
   describeDeclaredRead,
@@ -75,6 +76,8 @@ const PLUMBING_KEYS = new Set([
   "authorshipMode",
   "materialized",
   "sessionSource",
+  "sessionBoundBy",
+  "sessionBindPending",
   "agentUserId",
   "expectedLabel",
   "expectedKey",
@@ -105,8 +108,19 @@ const ENTITY_SHAPE_KEYS = new Set([
   "description",
   "profileSlug",
   "documentId",
+  "homeWorkspaceId",
+  "deleteProperties",
   "properties",
+  "notAdded",
 ]);
+
+/** The person a request is for: approval reads as them, whoever approves. */
+export interface ReadsAs {
+  /** The reader of the card is that person. */
+  you: boolean;
+  /** Their name, when the pod can say it. */
+  name: string | null;
+}
 
 export function buildProposalChanges(
   data: Record<string, unknown>,
@@ -116,6 +130,7 @@ export function buildProposalChanges(
     preview?: string | null;
     type?: string | null;
     documentId?: string | null;
+    homeWorkspaceId?: string | null;
     properties?: unknown;
   },
   /**
@@ -138,6 +153,8 @@ export function buildProposalChanges(
      * row holds the proposed value.
      */
     targetBefore?: Readonly<Record<string, unknown>>;
+    /** Whose access a request that reads at approval reads with. */
+    readsAs?: ReadsAs;
   } = {}
 ): ProposalReviewChange[] {
   // ── Space brief edit (`workspace/update_brief`) ─────────────────────────
@@ -201,7 +218,7 @@ export function buildProposalChanges(
   // (`services/package-updates/space-update-preview.ts`): those rows, not
   // the whole package's definition bag the generic fallback would emit.
   if (data.operation === "template_update" && data.updatePreview) {
-    const rows = spaceUpdatePreviewRows(data.updatePreview);
+    const rows = spaceUpdatePreviewRows(keptPreview(data.updatePreview));
     if (rows) return rows;
   }
 
@@ -290,6 +307,16 @@ export function buildProposalChanges(
       { read: !!liveProps, value: liveProps?.[key] }
     );
 
+  // A template that would leave something out says it before the yes.
+  if (Array.isArray(data.notAdded) && data.notAdded.length > 0)
+    changes.push({
+      path: "notAdded",
+      label: "Not added",
+      operation,
+      after: data.notAdded,
+      valueType: "array",
+    });
+
   for (const key of ["title", "description", "profileSlug", "documentId"]) {
     if (data[key] !== undefined) {
       changes.push({
@@ -302,6 +329,27 @@ export function buildProposalChanges(
         ...(measureDrift ? { drift: topLevelDrift(key) } : {}),
       });
     }
+  }
+
+  // The space a pod-wide record is filed for (`null` clears it). The before is
+  // the snapshot's (`null` = was in none), else, while nothing has applied, the
+  // live home; the client names both and never shows the id.
+  if (data.homeWorkspaceId !== undefined) {
+    changes.push({
+      path: "homeWorkspaceId",
+      label: "Filed in",
+      operation,
+      before:
+        operation !== "update"
+          ? undefined
+          : previousData?.homeWorkspaceId !== undefined
+            ? previousData.homeWorkspaceId
+            : options.measureDrift
+              ? (current?.homeWorkspaceId ?? undefined)
+              : undefined,
+      after: data.homeWorkspaceId,
+      valueType: valueTypeOf(data.homeWorkspaceId),
+    });
   }
 
   // The BODY a create brings is what the reviewer approves first. `content`
@@ -356,6 +404,22 @@ export function buildProposalChanges(
     });
   }
 
+  // A cleared property is a removal of THAT field, with what it held, never a
+  // row listing raw keys. A key the same patch also sets is a set (the write
+  // deletes first, then merges).
+  if (operation === "update" && Array.isArray(data.deleteProperties)) {
+    for (const key of data.deleteProperties) {
+      if (typeof key !== "string" || Object.hasOwn(properties, key)) continue;
+      changes.push({
+        path: `properties.${key}`,
+        label: labelFromPath(key),
+        operation: "delete",
+        before: beforePropFor(key),
+        valueType: valueTypeOf(beforePropFor(key)),
+      });
+    }
+  }
+
   // The ONE nested key this builder promotes (see the block after the fallback).
   // Resolved BEFORE the fallback because the fallback needs to know whether the
   // promotion will fire — not to reorder the pushes, which must stay as they are.
@@ -394,7 +458,7 @@ export function buildProposalChanges(
   // An HTML page's declared reads, its placement as a cell, and what a
   // publish freezes onto the public web (decision D2): promoted as readable
   // rows; the raw copies would be duplicates.
-  const pageRows = htmlPageReviewRows(data);
+  const pageRows = htmlPageReviewRows(data, options.readsAs);
 
   // Generic fallback: one change per non-infra top-level key the entity-shape
   // walk above did not cover (no "properties." prefix). It used to run ONLY
@@ -427,7 +491,12 @@ export function buildProposalChanges(
     if (pageRows.replaces.has(key)) continue;
     changes.push({
       path: key,
-      label: labelFromPath(key),
+      // The sites a cell's new source keeps reaching (`stampCellDefinePayload`):
+      // said as that, a permission, not as one more field.
+      label:
+        key === "keptExternalHosts"
+          ? "Websites this cell can already reach"
+          : labelFromPath(key),
       operation,
       before:
         key === "goal" && operation === "update" && "previousGoal" in data
@@ -703,11 +772,21 @@ function declaredReadsAsWords(raw: unknown): string[] | null {
  *     cell (`placeAs`);
  *   - a page published (`share/create` with `pageReads`): which reads will be
  *     frozen onto the public web, which the publish door will not run, or
- *     that it declares nothing (an empty public snapshot).
+ *     that it declares nothing (an empty public snapshot);
+ *   - records published into a site (`op: "publish_records"`): each record, by
+ *     the id the pod resolves for this reader, with its version and fields;
+ *   - charts published into a site (`op: "publish_charts"`): each chart, and
+ *     whether the public keeps reading it live;
+ *   - a publication (`op: "publish"`): what goes public, in which version, and
+ *     that anyone with the link can read it;
+ *   - a copy of a view for one person (`op: "share_view"`): who, and what goes.
  * Field labels (not domain tokens), like the egress rows: no vocabulary door.
  * `replaces`: the raw payload keys these rows stand for.
  */
-function htmlPageReviewRows(data: Record<string, unknown>): {
+function htmlPageReviewRows(
+  data: Record<string, unknown>,
+  readsAs: ReadsAs = { you: false, name: null }
+): {
   rows: Array<{ path: string; label: string; after: unknown }>;
   replaces: Set<string>;
 } {
@@ -744,6 +823,238 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
     });
     replaces.add("placeAs");
   }
+  // A copy of a view for one person (`share/create`, `op: "share_view"`): who
+  // gets it and exactly what of it goes. `columns` holds the same list as keys.
+  const copy =
+    data.op === "share_view" && data.copy && typeof data.copy === "object"
+      ? (data.copy as Record<string, unknown>)
+      : null;
+  if (copy) {
+    const columns = Array.isArray(copy.columns) ? copy.columns : [];
+    const leftOut = Array.isArray(copy.leftOut) ? copy.leftOut : [];
+    rows.push(
+      { path: "inviteEmail", label: "Sent to", after: data.inviteEmail },
+      { path: "viewName", label: "A copy of", after: data.viewName },
+      {
+        path: "copy.rows",
+        label: "Rows now (read again when you approve)",
+        after:
+          copy.more === true
+            ? `The first ${String(copy.rows)}; the view has more`
+            : copy.rows,
+      },
+      { path: "copy.columns", label: "Columns sent", after: columns }
+    );
+    if (leftOut.length > 0) {
+      rows.push({
+        path: "copy.leftOut",
+        label: "Not sent (private, or points to other records)",
+        after: leftOut,
+      });
+    }
+    for (const key of [
+      "op",
+      "audience",
+      "resourceType",
+      "resourceId",
+      "workspaceId",
+      "viewName",
+      "viewFingerprint",
+      "inviteEmail",
+      "columns",
+      "copy",
+    ]) {
+      replaces.add(key);
+    }
+  }
+  if (data.op === "publish_records" && Array.isArray(data.records)) {
+    rows.push(
+      {
+        path: "total",
+        label: "In all",
+        after:
+          data.records.length === 1
+            ? "1 item goes public"
+            : `${data.records.length} items go public`,
+      },
+      {
+        path: "audience",
+        label: "Who can read them",
+        after: "Anyone who opens the site",
+      }
+    );
+    (data.records as Array<Record<string, unknown>>).forEach((r, i) => {
+      const fields = Array.isArray(r.publicFields) ? r.publicFields : [];
+      const text =
+        typeof r.versionNumber === "number"
+          ? `Version ${r.versionNumber}, ${r.versionReleased === true ? "released" : "not released"}`
+          : "No text";
+      rows.push(
+        {
+          path: `entityIds.${i}`,
+          label: `Record ${i + 1}`,
+          after: r.entityId,
+        },
+        {
+          path: `records.${i}`,
+          label: "Goes public",
+          after: `${text}. ${fields.length > 0 ? `Fields: ${fields.join(", ")}` : "No fields"}`,
+        }
+      );
+    });
+    for (const key of [
+      "op",
+      "audience",
+      "resourceType",
+      "siteId",
+      "entityIds",
+      "records",
+      "workspaceId",
+    ]) {
+      replaces.add(key);
+    }
+  }
+  if (data.op === "configure_site" && Array.isArray(data.metadataFields)) {
+    const said: Record<string, string> = {
+      title: "its name",
+      description: "its description",
+    };
+    const shown = (data.metadataFields as string[])
+      .map((field) => said[field] ?? field)
+      .join(", ");
+    rows.push({
+      path: "metadataFields",
+      label: "Shown of the project",
+      after: shown ? shown[0]!.toUpperCase() + shown.slice(1) : "Nothing",
+    });
+    replaces.add("metadataFields");
+    replaces.add("metadataFingerprint");
+  }
+  if (
+    data.op === "publish_charts" &&
+    Array.isArray(data.charts) &&
+    data.charts.every((c) => typeof c?.fingerprint === "string")
+  ) {
+    rows.push(
+      {
+        path: "total",
+        label: "In all",
+        after:
+          data.charts.length === 1
+            ? "1 chart goes public"
+            : `${data.charts.length} charts go public`,
+      },
+      {
+        path: "audience",
+        label: "Who can see them",
+        after: "Anyone who opens the site",
+      }
+    );
+    const who = readsAs.you
+      ? "you"
+      : (readsAs.name ?? "the person it was asked for");
+    const access = readsAs.you
+      ? "your access"
+      : readsAs.name
+        ? `${readsAs.name}'s access`
+        : `the access of ${who}`;
+    (data.charts as Array<Record<string, unknown>>).forEach((c, i) => {
+      const at = (key: string) => `charts.${i}.${key}`;
+      rows.push(
+        {
+          path: at("title"),
+          label: `Chart ${i + 1}`,
+          after: c.title ?? "A chart with no name",
+        },
+        {
+          path: at("slug"),
+          label: "Its address on the site",
+          after: c.slug ?? "Made when it is published",
+        },
+        {
+          path: at("mode"),
+          label: "Numbers",
+          after:
+            c.mode === "live"
+              ? `Stays live: the public sees the numbers and labels of the moment, read with ${access}, until it is taken off the site`
+              : c.reads === null
+                ? "A fixed copy of the numbers and labels it holds"
+                : `A fixed copy of its numbers and labels, read with ${access} when it is approved`,
+        }
+      );
+      if (c.reads !== null) {
+        rows.push({
+          path: at("reads"),
+          label: "Reads",
+          after:
+            c.reads === "*"
+              ? `Every record ${who} can see in the space`
+              : c.reads,
+        });
+      }
+      if (Array.isArray(c.settings) && c.settings.length > 0) {
+        rows.push({
+          path: at("settings"),
+          label: "Settings",
+          after: c.settings,
+        });
+      }
+    });
+    for (const key of [
+      "op",
+      "audience",
+      "resourceType",
+      "siteId",
+      "charts",
+      "workspaceId",
+    ]) {
+      replaces.add(key);
+    }
+  }
+  if (
+    data.op === "publish" &&
+    typeof data.publicationFingerprint === "string"
+  ) {
+    const fields = Array.isArray(data.publicFields) ? data.publicFields : [];
+    rows.push(
+      { path: "publicTitle", label: "Goes public", after: data.publicTitle },
+      {
+        path: "audience",
+        label: "Who can read it",
+        after: "Anyone with the link",
+      },
+      {
+        path: "versionNumber",
+        label: "Version",
+        after:
+          typeof data.versionNumber === "number"
+            ? `Version ${data.versionNumber}, ${data.versionReleased === true ? "released" : "not released"}`
+            : "None: it has no saved text",
+      },
+      {
+        path: "publicFields",
+        label: "Fields shown",
+        after: fields.length > 0 ? fields : "None",
+      }
+    );
+    for (const key of [
+      "op",
+      "audience",
+      "resourceType",
+      "resourceId",
+      "resolvedResourceType",
+      "resolvedResourceId",
+      "workspaceId",
+      "publicTitle",
+      "versionId",
+      "versionNumber",
+      "versionReleased",
+      "publicFields",
+      "publicationFingerprint",
+    ]) {
+      replaces.add(key);
+    }
+  }
   const pageReads =
     data.pageReads && typeof data.pageReads === "object"
       ? (data.pageReads as {
@@ -754,6 +1065,7 @@ function htmlPageReviewRows(data: Record<string, unknown>): {
       : null;
   if (pageReads) {
     replaces.add("pageReads");
+    replaces.add("pageFingerprint");
     if (pageReads.undeclared === true) {
       rows.push({
         path: "pageReads.public",

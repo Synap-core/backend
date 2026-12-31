@@ -57,7 +57,7 @@ export function registerViewExecutors(): void {
   // approval. Without this executor the `*/*` catch-all threw NOT_IMPLEMENTED.
   // Materializes via the SAME viewsRouter.create the direct path uses — re-run as
   // the APPROVER (no agentUserId ⇒ the re-entrant gate auto-grants for the
-  // operator authority), so the canvas-document / config / ViewEvents side-effects
+  // operator authority), so the canvas-document / config / event side-effects
   // match the direct create exactly. Pod-wide (null workspace) views run at pod
   // scope; workspace-scoped views verify the approver's membership (entity/create).
   //
@@ -249,6 +249,11 @@ export function registerViewExecutors(): void {
         store: innerData.store as Record<string, unknown> | undefined,
         elements: innerData.elements as unknown[] | undefined,
         embeddedEntities: innerData.embeddedEntities as string[] | undefined,
+        // A board changed since the agent read it is refused at approval too:
+        // the replacement would erase what was added meanwhile.
+        ...(typeof innerData.baseContentVersion === "string"
+          ? { baseContentVersion: innerData.baseContentVersion }
+          : {}),
       });
 
       await markViewContentProposalApproved(input.proposalId, userId);

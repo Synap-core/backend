@@ -23,6 +23,7 @@
 
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -54,9 +55,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => {
 });
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn(async () => null) }));
 // The undo engine's post-commit fan-out — not what these tests assert.
-vi.mock("../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => null),
-}));
 vi.mock("../utils/property-relation-sync.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   syncRelationToPropertyOnDelete: vi.fn(async () => undefined),
@@ -86,22 +84,6 @@ const POD_DECISION = randomUUID();
 const FOREIGN = randomUUID();
 const DELETED = randomUUID();
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? type === "uuid"
-        ? " primary key default gen_random_uuid()"
-        : " primary key"
-      : "";
-    return `"${c.name}" ${type}${pk}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -181,7 +163,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Foundation',$2,'{}'::jsonb)`,

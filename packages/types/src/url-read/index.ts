@@ -484,7 +484,7 @@ function parsePatternUncached(pattern: string): ParsedPattern | null {
   host = stripWww(host);
   if (!HOST_RE.test(host)) return null;
 
-  path = path.replace(/\/+$/, "");
+  path = path.replace(/(?<!\/)\/+$/, "");
   if (!path)
     return { any: false, wildcardHost, host, path: null, pathLiteral: 0 };
   if (!PATH_CHAR_RE.test(path) || /\*{3,}/.test(path)) return null;

@@ -662,3 +662,68 @@ describe("synap_change_lifecycle_options — revise a lifecycle, always a propos
     });
   });
 });
+
+describe("synap_change_lifecycle_options — a state Synap's own code needs", () => {
+  const DECISION = randomUUID();
+  const DECISION_STATUS = randomUUID();
+  const options = (accepted: Record<string, unknown>) => [
+    { key: "proposed" },
+    { key: "accepted", ...accepted },
+    { key: "superseded" },
+    { key: "rejected" },
+  ];
+
+  beforeAll(async () => {
+    await q(
+      `insert into profiles (id, slug, display_name, scope, profile_kind, is_active, workspace_id, user_id)
+       values ($1,'decision','Decision','system','kind',true,null,null)`,
+      [DECISION]
+    );
+    await q(
+      `insert into property_defs (id, slug, profile_id, workspace_id, value_type, constraints)
+       values ($1,'decisionStatus',$2,null,'string',$3::jsonb)`,
+      [
+        DECISION_STATUS,
+        DECISION,
+        JSON.stringify({
+          enum: ["proposed", "accepted", "superseded", "rejected"],
+          enumOptions: [
+            { key: "proposed", category: "open" },
+            { key: "accepted", category: "done", humanOnly: true },
+            { key: "superseded", category: "lost" },
+            { key: "rejected", category: "lost", humanOnly: true },
+          ],
+        }),
+      ]
+    );
+    await q(
+      `insert into profile_properties (profile_id, property_def_id, is_lifecycle) values ($1,$2,true)`,
+      [DECISION, DECISION_STATUS]
+    );
+  });
+
+  it("an agent asking to remove `accepted` is refused in plain words, and nothing is filed", async () => {
+    const res = await changeTool(ADMIN, {
+      profileId: DECISION,
+      options: options({}).filter((o) => o.key !== "accepted"),
+      remap: { accepted: "proposed" },
+    });
+    expect(res.status).toBe("refused");
+    expect((res.reasons as string[])[0]).toBe(
+      'Synap needs the state "accepted": you can rename it, but not remove or re-key it.'
+    );
+    expect(
+      (await proposalsFor(DECISION_STATUS)).filter(
+        (p) => p.status === "pending"
+      )
+    ).toEqual([]);
+  });
+
+  it("a label change on `accepted` is accepted as a proposal", async () => {
+    const res = await changeTool(ADMIN, {
+      profileId: DECISION,
+      options: options({ label: "Approved" }),
+    });
+    expect(res.status).toBe("proposed");
+  });
+});

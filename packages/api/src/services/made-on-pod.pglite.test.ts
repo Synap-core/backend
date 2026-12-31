@@ -60,7 +60,6 @@ vi.mock("../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
-  emitSideEffects: async () => {},
 }));
 vi.mock("../middleware/read-only-guard.js", () => ({
   readOnlyGuardMiddleware: async (opts: { next: () => unknown }) => opts.next(),

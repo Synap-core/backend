@@ -65,6 +65,29 @@ export const en = {
   "session.branches.page.noRoot":
     "Open a session and choose “Open all branches” to see what was opened under it.",
   "session.branches.page.rootFailed": "That session couldn’t be read.",
+  "session.goal.in": "Works toward",
+  "session.goal.because":
+    "Filed there because one of its checks names this playbook.",
+  "session.goal.chooseOne":
+    "This goal has a check that names this playbook. File this work there?",
+  "session.goal.choose":
+    "Several goals have a check that names this playbook. File this work into one?",
+  "session.goal.undo": "Undo",
+  "session.goal.undo.title": "Take this work out of its goal?",
+  "session.goal.undo.confirm": "Take it out",
+  "session.goal.undo.cancel": "Cancel",
+  "session.goal.undo.reopens":
+    "These checks open again, because only this work met them: {list}",
+  "session.goal.undo.staysMet":
+    "These checks stay met, because they were accepted, but this work is no longer in the goal: {list}",
+  "session.goal.undo.jobs.one": "1 smaller job leaves the goal with it",
+  "session.goal.undo.jobs.many": "{n} smaller jobs leave the goal with it",
+  "session.goal.ended": "The goal has ended, so this work stays in it.",
+  "session.goal.file": "File here",
+  "session.goal.fileNamed": "File into {goal}",
+  "session.goal.failed": "Its goal couldn’t be read.",
+  "session.goal.notChanged": "Nothing changed. Try again.",
+  "session.goal.moved": "Its goal was changed since, so nothing was undone.",
   "session.deliverables.lanes": "Delivered by",
   "session.made.title": "What it made",
   "session.made.failed": "What it made couldn’t be read.",
@@ -164,31 +187,20 @@ export const en = {
   "agent.pers.unresolved": "{name} (no longer found)",
   "agent.pers.failed": "Couldn’t load its personalities.",
   "agent.pers.writeFailed": "Couldn’t change its personalities",
-  "agent.knows.skills": "Skills",
-  "agent.knows.rules": "Rules",
-  "agent.knows.skillsDoor": "Know-how › Skills",
-  "agent.knows.rulesDoor": "Know-how › Rules",
   "agent.knows.failed": "Couldn’t load what reaches it.",
   "agent.knows.partial":
     "Part of it couldn’t be read, so something may be missing.",
   "agent.knows.connects":
-    "It connects by itself: no rule is pushed to it. It loads a skill when it asks for one.",
+    "It connects by itself. Its rules are sent when it starts work. It loads a skill when it asks for one.",
+  "agent.knows.connectsPrompt":
+    "It connects by itself. Its rules are sent with every prompt. It loads a skill when it asks for one.",
+  "agent.knows.connectsRun":
+    "It connects by itself. Its rules are sent at each run. It loads a skill when it asks for one.",
   "agent.knows.space": "Space",
   "agent.knows.noSpace": "Outside any space",
-  "agent.knows.aSpace": "A space",
-  "agent.knows.everywhere": "Everywhere",
-  "agent.knows.onlyYou": "Only me",
   "agent.knows.onlyItsPerson": "Only its person",
-  "agent.knows.always": "Every turn",
-  "agent.knows.whenFits": "When it fits",
-  "agent.knows.must": "Must",
-  "agent.knows.skillOff": "Its skill is off",
   "agent.knows.notType": "Not for this kind of agent",
   "agent.knows.notRef": "Can’t be loaded from outside",
-  "agent.knows.skippedLong": "Skipped: too long",
-  "agent.knows.skippedRoom": "Skipped: no room left",
-  "agent.knows.draft": "Draft",
-  "agent.knows.showAll": "Show all {n}",
   "agent.knows.hidden":
     "{n, plural, one {And # of its person’s own, which only they see.} other {And # of its person’s own, which only they see.}}",
   "agent.knows.none":
@@ -310,10 +322,32 @@ export const en = {
   "act.reply.readFailed": "Its question couldn’t be read.",
   "act.reply.noRoom":
     "The AI asked you a question, but its conversation couldn’t be found.",
+  "criterion.held.ai": "Could not be graded: AI unavailable",
+  "criterion.held.no_service": "Could not be graded: no AI service",
+  "criterion.held.no_other_judge": "No other AI here to grade it",
+  "criterion.held.stopped": "Not graded: the AI was unavailable",
+  "act.grade.again": "Have it graded again",
+  "act.grade.open": "Grade it yourself",
+  "act.grade.openStopped": "Grade it, or have it graded again",
   "act.grade.ask": "Grade this check yourself:",
   "act.grade.pass": "Pass",
   "act.grade.fail": "Fail",
   "act.grade.note": "Add a note",
+  "act.grade.spent":
+    "The AI’s automatic checks ran out on this check, so it is yours to grade. Your grade moves the work on, and you can change it later.",
+  "act.grade.failSure":
+    "Fail says this check is not met. You can change the grade later.",
+  "act.grade.failConfirm": "Confirm Fail",
+  "act.grade.cancel": "Cancel",
+  "act.grade.receipt.pass": "Graded Pass. You can change it.",
+  "act.grade.receipt.fail": "Graded Fail. You can change it.",
+  "act.grade.change": "Change grade",
+  "grade.readFailed":
+    "Whether this check waits for your grade couldn’t be read.",
+  "needs.title": "Needs you",
+  "needs.waiting": "{n} waiting on you",
+  "needs.showAll": "Show all {n}",
+  "needs.failed": "What this session is waiting on you for couldn’t be read.",
   "act.grade.noteLabel": "Note with your grade",
   "act.grade.notePlaceholder": "Why (optional), sent with Pass or Fail",
   "act.terminal":
@@ -386,6 +420,31 @@ export const fr: Catalog<typeof en> = {
   "session.branches.page.noRoot":
     "Ouvrez une session puis « Voir toutes les branches » pour voir ce qui a été ouvert sous elle.",
   "session.branches.page.rootFailed": "Cette session n’a pas pu être lue.",
+  "session.goal.in": "Travaille pour",
+  "session.goal.because":
+    "Classée là parce qu’un de ses critères nomme ce playbook.",
+  "session.goal.chooseOne":
+    "Cet objectif a un critère qui nomme ce playbook. Classer ce travail là ?",
+  "session.goal.choose":
+    "Plusieurs objectifs ont un critère qui nomme ce playbook. Classer ce travail dans l’un d’eux ?",
+  "session.goal.undo": "Annuler",
+  "session.goal.undo.title": "Retirer ce travail de son objectif ?",
+  "session.goal.undo.confirm": "Retirer",
+  "session.goal.undo.cancel": "Ne rien changer",
+  "session.goal.undo.reopens":
+    "Ces critères se rouvrent, car seul ce travail les remplissait : {list}",
+  "session.goal.undo.staysMet":
+    "Ces critères restent remplis, car ils ont été acceptés, mais ce travail n’est plus dans l’objectif : {list}",
+  "session.goal.undo.jobs.one":
+    "1 plus petit travail quitte l’objectif avec lui",
+  "session.goal.undo.jobs.many":
+    "{n} plus petits travaux quittent l’objectif avec lui",
+  "session.goal.ended": "L’objectif est terminé, donc ce travail y reste.",
+  "session.goal.file": "Classer ici",
+  "session.goal.fileNamed": "Classer dans {goal}",
+  "session.goal.failed": "Son objectif n’a pas pu être lu.",
+  "session.goal.notChanged": "Rien n’a changé. Réessayez.",
+  "session.goal.moved": "Son objectif a changé depuis : rien n’a été annulé.",
   "session.deliverables.lanes": "Livré par",
   "session.made.title": "Ce qu’elle a produit",
   "session.made.failed": "Ce qu’elle a produit n’a pas pu être lu.",
@@ -487,31 +546,20 @@ export const fr: Catalog<typeof en> = {
   "agent.pers.unresolved": "{name} (introuvable)",
   "agent.pers.failed": "Impossible de charger ses personnalités.",
   "agent.pers.writeFailed": "Impossible de changer ses personnalités",
-  "agent.knows.skills": "Compétences",
-  "agent.knows.rules": "Règles",
-  "agent.knows.skillsDoor": "Savoir-faire › Compétences",
-  "agent.knows.rulesDoor": "Savoir-faire › Règles",
   "agent.knows.failed": "Impossible de charger ce qui l’atteint.",
   "agent.knows.partial":
     "Une partie n’a pas pu être lue : il peut manquer quelque chose.",
   "agent.knows.connects":
-    "Il se connecte seul : aucune règle ne lui est poussée. Il charge une compétence quand il la demande.",
+    "Il se connecte seul. Ses règles lui sont envoyées quand il commence à travailler. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsPrompt":
+    "Il se connecte seul. Ses règles lui sont envoyées avec chaque message. Il charge une compétence quand il la demande.",
+  "agent.knows.connectsRun":
+    "Il se connecte seul. Ses règles lui sont envoyées à chaque exécution. Il charge une compétence quand il la demande.",
   "agent.knows.space": "Espace",
   "agent.knows.noSpace": "Hors de tout espace",
-  "agent.knows.aSpace": "Un espace",
-  "agent.knows.everywhere": "Partout",
-  "agent.knows.onlyYou": "Moi seul",
   "agent.knows.onlyItsPerson": "Sa personne seulement",
-  "agent.knows.always": "À chaque tour",
-  "agent.knows.whenFits": "Quand c’est utile",
-  "agent.knows.must": "Obligatoire",
-  "agent.knows.skillOff": "Sa compétence est désactivée",
   "agent.knows.notType": "Pas pour ce type d’agent",
   "agent.knows.notRef": "Ne peut pas être chargée de l’extérieur",
-  "agent.knows.skippedLong": "Ignorée : trop longue",
-  "agent.knows.skippedRoom": "Ignorée : plus de place",
-  "agent.knows.draft": "Brouillon",
-  "agent.knows.showAll": "Tout voir ({n})",
   "agent.knows.hidden":
     "{n, plural, one {Et # des siennes, que seule sa personne voit.} other {Et # des siennes, que seule sa personne voit.}}",
   "agent.knows.none":
@@ -604,7 +652,7 @@ export const fr: Catalog<typeof en> = {
     "Hors de « Tout approuver » : chacune vous demande de choisir, ou de voir ce qu’elle change, avant de s’appliquer. Ouvrez-la pour répondre.",
   "sweep.hold.not_a_proposal": "Ce n’est pas une demande",
   "sweep.hold.cluster": "Regroupe plusieurs demandes",
-  "sweep.hold.undecidable": "Vous ne pouvez pas décider celle-ci",
+  "sweep.hold.undecidable": "Vous ne pouvez pas décider de celle-ci",
   "sweep.hold.needs_input": "Vous demande de choisir",
   "sweep.hold.unnamed": "Ouvrez-la pour voir ce qu’elle change",
   "sweep.hold.not_loaded": "Pas encore chargée",
@@ -632,10 +680,32 @@ export const fr: Catalog<typeof en> = {
   "act.reply.readFailed": "Impossible de lire sa question.",
   "act.reply.noRoom":
     "L’IA vous a posé une question, mais sa conversation est introuvable.",
+  "criterion.held.ai": "Évaluation impossible : IA indisponible",
+  "criterion.held.no_service": "Évaluation impossible : aucun service d’IA",
+  "criterion.held.no_other_judge": "Aucune autre IA ici pour l’évaluer",
+  "criterion.held.stopped": "Non évalué : l’IA était indisponible",
+  "act.grade.again": "Relancer l’évaluation",
+  "act.grade.open": "L’évaluer vous-même",
+  "act.grade.openStopped": "L’évaluer, ou relancer l’évaluation",
   "act.grade.ask": "Évaluez ce contrôle vous-même :",
   "act.grade.pass": "Réussi",
   "act.grade.fail": "Échoué",
   "act.grade.note": "Ajouter une note",
+  "act.grade.spent":
+    "Les contrôles automatiques de l’IA sont épuisés sur ce contrôle : c’est à vous de l’évaluer. Votre évaluation fait avancer le travail, et vous pourrez la modifier.",
+  "act.grade.failSure":
+    "Échoué indique que ce contrôle n’est pas rempli. Vous pourrez modifier l’évaluation.",
+  "act.grade.failConfirm": "Confirmer Échoué",
+  "act.grade.cancel": "Annuler",
+  "act.grade.receipt.pass": "Évalué Réussi. Vous pouvez modifier l’évaluation.",
+  "act.grade.receipt.fail": "Évalué Échoué. Vous pouvez modifier l’évaluation.",
+  "act.grade.change": "Modifier l’évaluation",
+  "grade.readFailed":
+    "Impossible de lire si ce contrôle attend votre évaluation.",
+  "needs.title": "Attend votre réponse",
+  "needs.waiting": "{n} en attente de vous",
+  "needs.showAll": "Tout afficher ({n})",
+  "needs.failed": "Impossible de lire ce que cette session attend de vous.",
   "act.grade.noteLabel": "Note avec votre évaluation",
   "act.grade.notePlaceholder":
     "Pourquoi (facultatif), envoyé avec Réussi ou Échoué",

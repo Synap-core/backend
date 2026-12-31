@@ -89,6 +89,7 @@ import {
   MAX_ASKS_PER_PACK,
   MAX_ITEMS_PER_ACTION,
   MAX_ITEMS_PER_PACK,
+  maxItemsForAction,
   SUPERSEDE_AFTER_DAYS,
   describeCleanupAction,
   readPackItems,
@@ -194,41 +195,54 @@ function idleSince(item: CleanupPackItem): number {
 }
 
 /**
- * PURE: candidates → the pack's items. Oldest first per action, at most
- * MAX_ITEMS_PER_ACTION per action and MAX_ITEMS_PER_PACK in all — except
- * `withdraw_ask`, up to MAX_ASKS_PER_PACK on its own budget (a backlog of moot
- * questions retires in one approval, founder decision a93a7086 Q8; why asks
- * and only asks: `MAX_ASKS_PER_PACK`). Everything cut is counted in
- * `truncated`, never dropped silently.
+ * PURE: candidates → the pack's items. At most `maxItemsForAction` per action
+ * (`MAX_ITEMS_PER_ACTION`, a light one-line action may fill the pack) and
+ * `MAX_ITEMS_PER_PACK` in all — except `withdraw_ask`, up to MAX_ASKS_PER_PACK
+ * on its own budget (a backlog of moot questions retires in one approval,
+ * founder decision a93a7086 Q8; why asks and only asks: `MAX_ASKS_PER_PACK`).
+ * Everything cut is counted in `truncated`, never dropped silently, and its
+ * refs come back in `cutRefs` so a filer can queue exactly those for the next
+ * pack.
+ *
+ * `order`: `oldest-first` (the cron's: the longest-idle thing goes first) or
+ * `as-filed` (an agent's analysis: the filer already put its strongest first,
+ * so a cut takes the tail, not the newest).
  */
 export function buildCleanupPackItems(
-  candidates: readonly CleanupCandidate[]
+  candidates: readonly CleanupCandidate[],
+  order: "oldest-first" | "as-filed" = "oldest-first"
 ): {
   items: CleanupPackItem[];
   truncated: Record<CleanupPackAction, number>;
+  cutRefs: string[];
 } {
   const items: CleanupPackItem[] = [];
+  const cutRefs: string[] = [];
   const truncated = {} as Record<CleanupPackAction, number>;
   // Items the person judges one by one: every action but `withdraw_ask`.
   let judged = 0;
   for (const action of CLEANUP_PACK_ACTIONS) {
-    const mine = candidates
+    const filed = candidates
       .map((c) => c.item)
-      .filter((i) => i.action === action)
-      .sort((a, b) => idleSince(a) - idleSince(b));
+      .filter((i) => i.action === action);
+    const mine =
+      order === "as-filed"
+        ? filed
+        : [...filed].sort((a, b) => idleSince(a) - idleSince(b));
     const asks = action === "withdraw_ask";
     const take = asks
       ? Math.min(mine.length, MAX_ASKS_PER_PACK)
       : Math.min(
           mine.length,
-          MAX_ITEMS_PER_ACTION,
+          maxItemsForAction(action),
           MAX_ITEMS_PER_PACK - judged
         );
     if (!asks) judged += take;
     truncated[action] = mine.length - take;
     items.push(...mine.slice(0, take));
+    cutRefs.push(...mine.slice(take).map((i) => i.ref));
   }
-  return { items, truncated };
+  return { items, truncated, cutRefs };
 }
 
 /** PURE: the pack title, one shared-vocabulary clause per non-empty group. */

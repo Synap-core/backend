@@ -316,6 +316,24 @@ describe("readTemplateState — legacy derivation", () => {
   );
 });
 
+describe("a version is the version of its template", () => {
+  const at = (slug: string | null): TemplateState => ({
+    slug,
+    version: "h-1",
+    state: "active",
+    at: "t0",
+  });
+  it.each([
+    ["another template", "crm", { slug: "sales" }, null],
+    ["its name, missing until now", null, { slug: "sales" }, "h-1"],
+    ["the same one", "crm", { slug: "crm" }, "h-1"],
+    ["no word of it", "crm", { state: "failed" as const }, "h-1"],
+    ["another, with its own", "crm", { slug: "sales", version: "h-9" }, "h-9"],
+  ])("a space that takes %s", (_name, slug, patch, version) => {
+    expect(mergeTemplateState(at(slug), patch, "t1").version).toBe(version);
+  });
+});
+
 describe("mergeTemplateState + legacyMirror", () => {
   const failed: TemplateState = {
     slug: "crm",
@@ -431,12 +449,25 @@ describe("mergeTemplateState + legacyMirror", () => {
   });
 
   it("withPack: undefined keeps the version, a version replaces it, installedAt is the first", () => {
-    let packs = withPack(undefined, { slug: "a" }, "t1");
-    expect(packs).toEqual([{ slug: "a", version: null, installedAt: "t1" }]);
+    let packs = withPack(undefined, { slug: "a", firstInstall: "1.0" }, "t1");
+    expect(packs).toEqual([
+      { slug: "a", version: null, installedAt: "t1", firstInstall: "1.0" },
+    ]);
+    // Recorded again for a NEWER version: the first mark stays (never moves).
+    packs = withPack(packs, { slug: "a", firstInstall: "2.0" }, "t1b");
+    expect(packs[0]).toMatchObject({ firstInstall: "1.0" });
     packs = withPack(packs, { slug: "a", version: "1.0" }, "t2");
     expect(packs).toEqual([{ slug: "a", version: "1.0", installedAt: "t1" }]);
     packs = withPack(packs, { slug: "a" }, "t3");
     expect(packs).toEqual([{ slug: "a", version: "1.0", installedAt: "t1" }]);
+  });
+
+  it("withPack: an old pack recorded without a version is NOT a first install; no version named = no mark", () => {
+    const old = [{ slug: "a", version: null, installedAt: "t0" }];
+    expect(withPack(old, { slug: "a", firstInstall: "9" }, "t1")).toEqual(old);
+    expect(withPack(undefined, { slug: "b" }, "t1")[0]).not.toHaveProperty(
+      "firstInstall"
+    );
   });
 });
 

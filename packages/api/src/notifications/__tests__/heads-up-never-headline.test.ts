@@ -41,7 +41,8 @@ const row = (type: string, n: number): NotificationSignalInput => ({
   type,
   title: `${type} ${n}`,
   category: "system",
-  sourceType: "system",
+  // A readable target: a notification with none is a status, not a card.
+  sourceType: "entity",
   sourceId: `src-${n}`,
   createdAt: new Date("2026-12-08T10:00:00Z"),
 });

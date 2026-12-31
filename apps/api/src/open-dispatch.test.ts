@@ -112,7 +112,13 @@ describe("podAdminBrowserUrl (the bounce page's 'View in browser')", () => {
       `${ADMIN}/open/${ID}`
     );
     expect(podAdminBrowserUrl(undefined, "proposals", ADMIN)).toBeUndefined();
-    expect(podAdminBrowserUrl("workspace", ID, ADMIN)).toBeUndefined();
+    expect(podAdminBrowserUrl("settings", "agents", ADMIN)).toBeUndefined();
+  });
+
+  it("a space → its pod-admin page (its Home)", () => {
+    expect(podAdminBrowserUrl("workspace", ID, ADMIN)).toBe(
+      `${ADMIN}/open/workspace/${ID}`
+    );
   });
 
   it("no pod-admin → no escape link", () => {
@@ -315,7 +321,7 @@ describe("dispatchOpen — a run keeps its ?flowType=", () => {
         adminBase: ADMIN,
         flowType: "playbook",
       })
-    ).toEqual({ action: "bounce", deep: `synap://open/workspace/${ID}` });
+    ).toEqual({ action: "redirect", url: `${ADMIN}/open/workspace/${ID}` });
   });
 
   it("the bounce page's browser link keeps it too", () => {
@@ -468,7 +474,18 @@ describe("dispatchOpen", () => {
     }
   });
 
-  it("workspace + human + admin → bounce (not 302)", () => {
+  it("workspace + unfurler or phone → bounce to synap://open/workspace/<id>", () => {
+    for (const opts of [
+      { userAgent: DISCORDBOT },
+      { userAgent: HUMAN, client: OPEN_CLIENT_MOBILE },
+    ]) {
+      expect(
+        dispatchOpen({ type: "workspace", id: ID, adminBase: ADMIN, ...opts })
+      ).toEqual({ action: "bounce", deep: `synap://open/workspace/${ID}` });
+    }
+  });
+
+  it("workspace + human + admin → 302 to its pod-admin page (its Home)", () => {
     expect(
       dispatchOpen({
         type: "workspace",
@@ -477,8 +494,8 @@ describe("dispatchOpen", () => {
         adminBase: ADMIN,
       })
     ).toEqual({
-      action: "bounce",
-      deep: `synap://open/workspace/${ID}`,
+      action: "redirect",
+      url: `${ADMIN}/open/workspace/${ID}`,
     });
   });
 
@@ -720,6 +737,15 @@ describe("packageUpdateOpenTarget — template updates' links", () => {
   it("sends /open/update/<slug> to the same path on pod-admin", () => {
     expect(packageUpdateOpenTarget("update", "facecam-edit", ADMIN)).toBe(
       `${ADMIN}/open/update/facecam-edit`
+    );
+  });
+
+  it("keeps the space its owner accepts it for, and only a space", () => {
+    expect(packageUpdateOpenTarget("update", "crm", ADMIN, ID)).toBe(
+      `${ADMIN}/open/update/crm?space=${ID}`
+    );
+    expect(packageUpdateOpenTarget("update", "crm", ADMIN, "a&b=c")).toBe(
+      `${ADMIN}/open/update/crm`
     );
   });
 

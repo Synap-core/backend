@@ -22,6 +22,12 @@ import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { ResourceRowError } from "../../components/resource-row";
 import { personError } from "../../../_lib/person-error";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import type { InviteMailIssue } from "../../../_lib/object/share/page-people-model";
+import { en, fr } from "./copy";
+import { podInviteSentence } from "./pod-invite-words";
+
+const CATALOGS = { en, fr };
 
 const ROLE_OPTIONS: Array<{
   key: "admin" | "editor" | "viewer";
@@ -31,7 +37,7 @@ const ROLE_OPTIONS: Array<{
   {
     key: "admin",
     label: "Admin",
-    hint: "Full access, can sign in to the Pod Console",
+    hint: "Full access in the spaces they join",
   },
   { key: "editor", label: "Editor", hint: "Can read and write content" },
   { key: "viewer", label: "Viewer", hint: "Read-only access" },
@@ -40,6 +46,7 @@ const ROLE_OPTIONS: Array<{
 type InviteResultItem = {
   token: string;
   emailSent: boolean;
+  emailIssue?: InviteMailIssue | null;
   workspaceName?: string;
 };
 
@@ -47,16 +54,23 @@ export function AddPeopleModal({
   isOpen,
   onClose,
   spaceId = null,
+  email: initialEmail = "",
+  excludeSpaceIds,
 }: {
   isOpen: boolean;
   onClose: () => void;
   /** Opened from a space's people: that space is already picked. */
   spaceId?: string | null;
+  /** Opened from a person's page: their address, and into spaces. */
+  email?: string;
+  /** Spaces they are already in: not offered. */
+  excludeSpaceIds?: readonly string[];
 }) {
-  const [email, setEmail] = useState("");
+  const t = useT(CATALOGS);
+  const [email, setEmail] = useState(initialEmail);
   const [role, setRole] = useState<"admin" | "editor" | "viewer">("editor");
   const [scope, setScope] = useState<"pod" | "workspaces">(
-    spaceId ? "workspaces" : "pod"
+    spaceId || initialEmail ? "workspaces" : "pod"
   );
   const [selectedWs, setSelectedWs] = useState<Set<string>>(
     () => new Set(spaceId ? [spaceId] : [])
@@ -73,6 +87,10 @@ export function AddPeopleModal({
     staleTime: 60_000,
   });
 
+  const openSpaces = trpc.workspaces.podInviteSpaces.useQuery(undefined, {
+    enabled: isOpen && scope === "pod",
+  });
+
   useEffect(() => {
     if (wsQuery.isError) {
       redirectToLoginIfUnauthorized(wsQuery.error);
@@ -83,9 +101,11 @@ export function AddPeopleModal({
     () =>
       (wsQuery.data ?? []).filter((ws) => {
         const s = (ws.settings ?? {}) as Record<string, unknown>;
-        return s.systemSlug !== "pod-admin";
+        return (
+          s.systemSlug !== "pod-admin" && !excludeSpaceIds?.includes(ws.id)
+        );
       }),
-    [wsQuery.data]
+    [wsQuery.data, excludeSpaceIds]
   );
 
   const createInvite = trpc.workspaces.createInvite.useMutation();
@@ -108,7 +128,13 @@ export function AddPeopleModal({
           email: trimEmail,
           role,
         });
-        setResults([{ token: data.token, emailSent: data.emailSent }]);
+        setResults([
+          {
+            token: data.token,
+            emailSent: data.emailSent,
+            emailIssue: data.emailIssue,
+          },
+        ]);
       } else {
         const items: InviteResultItem[] = [];
         for (const wsId of Array.from(selectedWs)) {
@@ -122,6 +148,7 @@ export function AddPeopleModal({
           items.push({
             token: data.token,
             emailSent: data.emailSent,
+            emailIssue: data.emailIssue,
             workspaceName: ws?.name,
           });
         }
@@ -144,9 +171,9 @@ export function AddPeopleModal({
   }
 
   function handleClose() {
-    setEmail("");
+    setEmail(initialEmail);
     setRole("editor");
-    setScope(spaceId ? "workspaces" : "pod");
+    setScope(spaceId || initialEmail ? "workspaces" : "pod");
     setSelectedWs(new Set(spaceId ? [spaceId] : []));
     setError(null);
     setResults(null);
@@ -154,8 +181,11 @@ export function AddPeopleModal({
     onClose();
   }
 
+  // A pod invite waits until the form could say what it gives.
   const canSubmit =
-    !!email.trim() && !sending && (scope === "pod" || selectedWs.size > 0);
+    !!email.trim() &&
+    !sending &&
+    (scope === "pod" ? Boolean(openSpaces.data) : selectedWs.size > 0);
 
   return (
     <Modal
@@ -167,10 +197,8 @@ export function AddPeopleModal({
     >
       <ModalContent>
         <ModalHeader className="flex flex-col gap-1 border-b border-foreground/[0.06] px-6 py-4">
-          <h2 className="text-[15px] font-medium text-foreground">
-            Add people
-          </h2>
-          <p className="text-[12px] text-foreground/65">
+          <h2 className="type-body font-medium text-foreground">Add people</h2>
+          <p className="type-meta text-foreground/65">
             {results
               ? "Share these invite links with the recipient."
               : "Invite links are valid for 7 days."}
@@ -185,19 +213,19 @@ export function AddPeopleModal({
                 return (
                   <div key={r.token} className="flex flex-col gap-1.5">
                     {r.workspaceName ? (
-                      <span className="text-[11px] font-medium text-foreground/65">
+                      <span className="type-label font-medium text-foreground/65">
                         {r.workspaceName}
                       </span>
                     ) : null}
                     <div
-                      className={`rounded-md px-3 py-1.5 text-[11.5px] ring-1 ring-inset ${r.emailSent ? "bg-status-healthy/10 text-status-healthy ring-status-healthy/20" : "bg-foreground/[0.04] text-foreground/60 ring-foreground/10"}`}
+                      className={`rounded-md px-3 py-1.5 type-meta ring-1 ring-inset ${r.emailSent ? "bg-status-healthy/10 text-status-healthy ring-status-healthy/20" : "bg-foreground/[0.04] text-foreground/60 ring-foreground/10"}`}
                     >
-                      {r.emailSent
-                        ? "Email sent — link is a backup."
-                        : "No email service — share this link directly."}
+                      {t(
+                        `add.mail.${r.emailSent ? "sent" : (r.emailIssue ?? "not_sent")}`
+                      )}
                     </div>
                     <div className="flex items-center gap-2 rounded-md bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10">
-                      <span className="flex-1 truncate font-mono text-[11px] text-foreground/65">
+                      <span className="flex-1 truncate font-mono type-label text-foreground/65">
                         {url}
                       </span>
                       <Button
@@ -236,7 +264,7 @@ export function AddPeopleModal({
               />
 
               <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-medium text-foreground/70">
+                <span className="type-meta font-medium text-foreground/70">
                   Role
                 </span>
                 <div className="flex gap-2">
@@ -248,8 +276,8 @@ export function AddPeopleModal({
                       disabled={sending}
                       className={`flex-1 rounded-md border px-3 py-2 text-left transition-colors ${role === opt.key ? "border-primary/60 bg-primary/10 text-primary" : "border-foreground/10 bg-foreground/[0.03] text-foreground/70 hover:border-foreground/20"}`}
                     >
-                      <div className="text-[12px] font-medium">{opt.label}</div>
-                      <div className="mt-0.5 text-[10.5px] opacity-70">
+                      <div className="type-meta font-medium">{opt.label}</div>
+                      <div className="mt-0.5 type-label opacity-70">
                         {opt.hint}
                       </div>
                     </button>
@@ -258,7 +286,7 @@ export function AddPeopleModal({
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <span className="text-[12px] font-medium text-foreground/70">
+                <span className="type-meta font-medium text-foreground/70">
                   Access scope
                 </span>
                 <div className="flex gap-1 rounded-md bg-foreground/[0.04] p-1">
@@ -268,29 +296,37 @@ export function AddPeopleModal({
                       type="button"
                       onClick={() => setScope(s)}
                       disabled={sending}
-                      className={`flex-1 rounded py-1.5 text-[12px] font-medium transition-colors ${scope === s ? "bg-foreground/[0.08] text-foreground" : "text-foreground/65 hover:text-foreground"}`}
+                      className={`flex-1 rounded py-1.5 type-meta font-medium transition-colors ${scope === s ? "bg-foreground/[0.08] text-foreground" : "text-foreground/65 hover:text-foreground"}`}
                     >
                       {s === "pod" ? "Pod-wide" : "Specific workspaces"}
                     </button>
                   ))}
                 </div>
-                {scope === "pod" && (
-                  <p className="text-[11.5px] text-foreground/65">
-                    Person joins all existing workspaces. Admins can also sign
-                    in to the Pod Console.
-                  </p>
-                )}
+                {scope === "pod" ? (
+                  openSpaces.data ? (
+                    <p className="type-meta text-foreground/65">
+                      {podInviteSentence(openSpaces.data.map((s) => s.name))}
+                    </p>
+                  ) : openSpaces.isError ? (
+                    <ResourceRowError
+                      message="Couldn’t read which spaces are open to the pod."
+                      onRetry={() => void openSpaces.refetch()}
+                    />
+                  ) : (
+                    <div className="h-8 rounded-md bg-foreground/[0.04] shimmer-pulse" />
+                  )
+                ) : null}
               </div>
 
               {scope === "workspaces" && (
                 <div className="flex flex-col gap-1.5">
-                  <span className="text-[12px] font-medium text-foreground/70">
+                  <span className="type-meta font-medium text-foreground/70">
                     Workspaces
                   </span>
                   {wsQuery.isLoading ? (
                     <div className="h-20 rounded-md bg-foreground/[0.04] shimmer-pulse" />
                   ) : userWorkspaces.length === 0 ? (
-                    <p className="text-[12px] text-foreground/65">
+                    <p className="type-meta text-foreground/65">
                       No workspaces found.
                     </p>
                   ) : (
@@ -309,7 +345,7 @@ export function AddPeopleModal({
                             });
                           }}
                           classNames={{
-                            label: "text-[12px] text-foreground/80",
+                            label: "type-meta text-foreground/80",
                           }}
                         >
                           {ws.name}

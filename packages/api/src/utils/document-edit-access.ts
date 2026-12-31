@@ -42,11 +42,16 @@
  * view is readable (the registered `views` VisibilityRule), editable when the
  * view is writable (`assertWorkspaceWrite` on the VIEW row — the same ladder
  * as `assertViewAccess(view, …, "write")`: editor+ of the view's workspace, or
- * the owner of a pod-wide view). The view IS the document's owner there, and
+ * the owner of a pod-wide view) — plus, for a project's own board, the
+ * project's writing members (`project-board.ts`). The view IS the document's
+ * owner there, and
  * canvas documents created before 2026-02-24 (`views.create` inserted them
  * without `workspace_id` until ea3a1d62; no backfill migration exists) carry a
  * NULL workspace while their view carries one. Without this branch those
  * boards were unreachable for every workspace member but their creator.
+ *
+ * A SESSION'S REPORT (`getOrCreateSessionDocument`) also opens for whoever
+ * reads its session (decision 05edbb30), by its own id: a READ, gate 1 only.
  *
  * The realtime (Yjs) room gate consumes THIS file through the
  * `@synap/api/document-access` entry (`resolveDocumentRoomAccess`), so a room
@@ -64,14 +69,18 @@ import {
   documents,
   entities,
   relations,
+  liveRelationWhere,
   projectMembers,
   podMembers,
   livePodMemberWhere,
   views,
   getWorkspaceMembership,
   membershipHolderIds,
+  getActingAgentUserId,
+  getRequestGrant,
 } from "@synap/database";
 import { AccessContext, scopedDb } from "../access/index.js";
+import { sessionReportReadableWhere } from "../access/session-visibility.js";
 // The access index registers the object-room floors
 // (`utils/object-room-floors.ts`). The realtime server reaches channel
 // visibility through THIS entry (`@synap/api/document-access`), so a
@@ -80,11 +89,16 @@ import { assertWorkspaceWrite } from "./workspace-write-access.js";
 import {
   BELONGS_TO_PROJECT,
   EXPOSURE_RELATION_TYPES,
+  GUEST_PROJECT_ROLE,
+  VISIBLE_TO,
   podSharedDocumentWhere,
 } from "./project-scope.js";
+import {
+  isProjectBoard,
+  isProjectBoardEditor,
+  PROJECT_WRITE_ROLES,
+} from "./project-board.js";
 
-/** Project roles that may change a project's documents (same set as workspaces). */
-const PROJECT_WRITE_ROLES = ["owner", "admin", "editor"];
 /**
  * Pod roles that may change a pod-shared document. Pod roles today are
  * `owner | admin | member` — there is no read-only pod tier, so every role
@@ -93,8 +107,11 @@ const PROJECT_WRITE_ROLES = ["owner", "admin", "editor"];
  */
 const POD_WRITE_ROLES = ["owner", "admin", "member"];
 
-/** A documents row as the API reads it: never `workingState` (the live room's Y.Doc; `scopedDb` leaves it out). */
-export type DocumentRow = Omit<typeof documents.$inferSelect, "workingState">;
+/** A documents row as the API reads it: never `workingState` (the live room's Y.Doc) nor `structure` (`scopedDb` leaves them out). */
+export type DocumentRow = Omit<
+  typeof documents.$inferSelect,
+  "workingState" | "structure"
+>;
 type ViewRow = typeof views.$inferSelect;
 
 /**
@@ -146,24 +163,45 @@ export async function loadReadableDocument(
   ).findFirst<ViewRow>(views, { where: eq(views.documentId, documentId) });
   const owned = view
     ? await db.query.documents.findFirst({
-        columns: { workingState: false },
+        columns: { workingState: false, structure: false },
         // A deleted document is no one's: the scoped read above hides it, and
         // so does this widening.
         where: and(eq(documents.id, documentId), isNull(documents.deletedAt)),
       })
     : undefined;
-  if (!owned) {
+  if (owned) return owned;
+  // A session's report opens at its own link for whoever reads the session.
+  const report = await db.query.documents.findFirst({
+    columns: { workingState: false, structure: false },
+    where: and(
+      eq(documents.id, documentId),
+      isNull(documents.deletedAt),
+      sessionReportReadableWhere(documents.id, reportReader(userId))
+    ),
+  });
+  if (!report) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
   }
-  return owned;
+  return report;
 }
+
+/**
+ * Who asks for a session's report: the person themselves reads a session they
+ * take part in; an agent or an app reads only its own person's sessions, as on
+ * the session doors (`rosterReadFor`).
+ */
+const reportReader = (userId: string) => ({
+  userId,
+  roster: !getActingAgentUserId() && !getRequestGrant(),
+});
 
 /**
  * Gate 1 for MANY documents in one go: the title of each of `documentIds` the
  * caller may see, by id (an id it cannot see, or that does not exist, is
  * absent). The same rule as {@link loadReadableDocument}, read in at most
- * three queries whatever the count: the scoped documents read, then the
- * view-owned documents among the rest (readable when their view is).
+ * four queries whatever the count: the scoped documents read, then among the
+ * rest the sessions' reports and the view-owned documents (readable when their
+ * session or their view is).
  */
 export async function loadReadableDocumentTitles(
   userId: string,
@@ -181,7 +219,20 @@ export async function loadReadableDocumentTitles(
     }
   );
   for (const d of direct) out.set(d.id, d.title);
-  const rest = ids.filter((id) => !out.has(id));
+  const notDirect = ids.filter((id) => !out.has(id));
+  if (notDirect.length === 0) return out;
+  const reports = await db
+    .select({ id: documents.id, title: documents.title })
+    .from(documents)
+    .where(
+      and(
+        inArray(documents.id, notDirect),
+        isNull(documents.deletedAt),
+        sessionReportReadableWhere(documents.id, reportReader(userId))
+      )
+    );
+  for (const d of reports) out.set(d.id, d.title);
+  const rest = notDirect.filter((id) => !out.has(id));
   if (rest.length === 0) return out;
   const owning = await access.findMany<{ documentId: string | null }>(views, {
     where: inArray(views.documentId, rest),
@@ -248,6 +299,8 @@ async function assertDocumentEditable(
     if (await isProjectMemberOf(userId, doc.id, PROJECT_WRITE_ROLES)) return;
     const view = await owningView(doc.id);
     if (await isViewWriterOf(userId, view)) return;
+    // A project's own board is drawn on by the project's members.
+    if (view && (await isProjectBoardEditor(userId, view))) return;
     // A part follows its whole: a pod-wide body of an entity stored in a
     // space is saved by that space's writers, as the entity is.
     const bodySpaces =
@@ -320,6 +373,8 @@ async function denialReason(
     return "view_only";
   }
   if (await isProjectMemberOf(userId, doc.id, null)) return "view_only";
+  // A reader of a project's board whose role does not write.
+  if (view && isProjectBoard(view)) return "view_only";
   return workspaceId ? "not_member" : "not_owner";
 }
 
@@ -374,7 +429,70 @@ export async function resolveDocumentRoomAccess(
     if (err instanceof TRPCError && err.code === "NOT_FOUND") return "none";
     throw err;
   }
+  // A released-only reader (project guest) never joins the live room: it
+  // carries the working draft, which a guest does not read.
+  if (await isReleasedOnlyReader(userId, doc)) return "none";
   return (await canEditDocument(userId, doc)).allowed ? "edit" : "read";
+}
+
+/**
+ * Does `userId` read this document ONLY as a project GUEST (a person-share or
+ * share-by-email: `project_members.role = 'guest'` plus a `visible_to` edge)?
+ * Such a reader sees RELEASED versions only, never drafts: a guest is shown
+ * what the owner chose to release. Any other way to the document (owner,
+ * workspace or body-space member, a non-guest project role, a pod-shared
+ * body) keeps today's full read. Fails closed: a failed read throws.
+ */
+export async function isReleasedOnlyReader(
+  userId: string,
+  doc: Pick<DocumentRow, "id" | "userId" | "workspaceId">
+): Promise<boolean> {
+  if (doc.userId === userId) return false;
+  const exposure = await db
+    .select({ role: projectMembers.role, edge: relations.type })
+    .from(entities)
+    .innerJoin(
+      relations,
+      and(
+        eq(relations.sourceEntityId, entities.id),
+        inArray(relations.type, [...EXPOSURE_RELATION_TYPES]),
+        liveRelationWhere()
+      )
+    )
+    .innerJoin(
+      projectMembers,
+      eq(projectMembers.projectId, relations.targetEntityId)
+    )
+    .where(
+      and(
+        eq(entities.documentId, doc.id),
+        isNull(entities.deletedAt),
+        inArray(projectMembers.userId, membershipHolderIds(userId))
+      )
+    );
+  const viaGuestShare = exposure.some(
+    (r: { role: string | null; edge: string }) =>
+      r.role === GUEST_PROJECT_ROLE && r.edge === VISIBLE_TO
+  );
+  if (!viaGuestShare) return false;
+  // Another path in (a NULL role counts as a member, as the floor does).
+  if (
+    exposure.some((r: { role: string | null }) => r.role !== GUEST_PROJECT_ROLE)
+  )
+    return false;
+  const view = await owningView(doc.id);
+  const bodySpaces =
+    doc.workspaceId === null ? await bodyEntitySpaces(doc.id) : [];
+  for (const workspaceId of [
+    doc.workspaceId ?? view?.workspaceId ?? null,
+    ...bodySpaces,
+  ]) {
+    if (workspaceId && (await getWorkspaceMembership(db, workspaceId, userId)))
+      return false;
+  }
+  if (doc.workspaceId === null && (await isPodSharedDocument(userId, doc.id)))
+    return false;
+  return true;
 }
 
 /**
@@ -403,7 +521,8 @@ async function isProjectMemberOf(
         eq(relations.sourceEntityId, entities.id),
         roles
           ? eq(relations.type, BELONGS_TO_PROJECT)
-          : inArray(relations.type, [...EXPOSURE_RELATION_TYPES])
+          : inArray(relations.type, [...EXPOSURE_RELATION_TYPES]),
+        liveRelationWhere()
       )
     )
     .innerJoin(

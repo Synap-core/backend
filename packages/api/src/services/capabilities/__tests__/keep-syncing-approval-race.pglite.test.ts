@@ -5,8 +5,8 @@
  *
  * The sequence: the owner approves the connection's first import, the approve
  * call returns, and the client immediately calls `setKeepSyncing(false)`. The
- * `connection-sync-approval` worker (`applyConnectionSyncApprovalForProposal`)
- * runs later, from a queue. Nothing may let that later mint turn the switch
+ * rule `builtin:approved-import-keeps-syncing`
+ * (`applyConnectionSyncApprovalForProposal`) runs later, from a queue. Nothing may let that later mint turn the switch
  * back ON: after the worker, no auto rule is active and the next sync proposes.
  *
  * Also pinned: the reverse order (the worker already minted, then OFF revokes
@@ -152,7 +152,7 @@ async function approvedFirstImport(): Promise<{
   return { connectionId, proposalId };
 }
 
-/** What the `connection-sync-approval` worker runs for an approved proposal. */
+/** What the rule runs for an approved proposal. */
 const runApprovalWorker = (proposalId: string) =>
   applyConnectionSyncApprovalForProposal({
     db: holder.db as never,

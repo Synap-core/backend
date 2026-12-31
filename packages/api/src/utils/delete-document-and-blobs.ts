@@ -2,7 +2,8 @@
  * deleteDocumentAndBlobs — the ONE door for removing a document row together with
  * every object it owns in storage.
  *
- * WHY THIS EXISTS. `documents.delete` did this correctly; `views.delete` did NOT.
+ * WHY THIS EXISTS. `documents.delete` did this correctly (it is a soft delete
+ * since; the purge of a deleted document is a caller here); `views.delete` did NOT.
  * Deleting a whiteboard ran a bare `db.delete(documents)` with no storage call, so:
  *
  *   · the board's full tldraw snapshot (`whiteboards/{userId}/{documentId}.json`,
@@ -26,32 +27,49 @@
  * deleted bytes (unrecoverable).
  */
 
-import { db, eq, documents, documentVersions } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  documents,
+  documentVersions,
+  pagePreviewKeys,
+} from "@synap/database";
+import type { SQL } from "drizzle-orm";
 import { storage } from "@synap/storage";
 import { archiveObjectChannels } from "../services/comments/object-channel.js";
 
+/** Returns whether a row was removed: false when none matched, and then no file is touched. */
 export async function deleteDocumentAndBlobs(
-  documentId: string
-): Promise<void> {
+  documentId: string,
+  /** `onlyWhere`: remove the row only while it still holds, in the same statement. */
+  opts: { onlyWhere?: SQL } = {}
+): Promise<boolean> {
   // Read the version keys BEFORE the row is deleted — the CASCADE removes them.
   const doc = await db.query.documents.findFirst({
     where: eq(documents.id, documentId),
-    columns: { id: true, storageKey: true },
+    columns: { id: true, storageKey: true, metadata: true },
   });
-  if (!doc) return;
+  if (!doc) return false;
 
   const versions = await db.query.documentVersions.findMany({
     where: eq(documentVersions.documentId, documentId),
     columns: { storageKey: true },
   });
 
-  await db.delete(documents).where(eq(documents.id, documentId));
+  const removed = await db
+    .delete(documents)
+    .where(and(eq(documents.id, documentId), opts.onlyWhere))
+    .returning({ id: documents.id });
+  if (removed.length === 0) return false;
   // The document's conversation outlives it, archived (Documents v2).
   await archiveObjectChannels("document", [documentId]);
 
-  const keys = [doc.storageKey, ...versions.map((v) => v.storageKey)].filter(
-    (k): k is string => !!k
-  );
+  const keys = [
+    doc.storageKey,
+    ...versions.map((v) => v.storageKey),
+    ...pagePreviewKeys(doc.metadata),
+  ].filter((k): k is string => !!k);
 
   const results = await Promise.allSettled(keys.map((k) => storage.delete(k)));
   const failed = results.filter((r) => r.status === "rejected").length;
@@ -62,4 +80,5 @@ export async function deleteDocumentAndBlobs(
       `[deleteDocumentAndBlobs] document=${documentId}: ${failed}/${keys.length} storage objects failed to delete and are now orphaned`
     );
   }
+  return true;
 }

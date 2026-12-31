@@ -513,10 +513,13 @@ export function main(argv = process.argv.slice(2), env = process.env) {
     if (env.GITHUB_STEP_SUMMARY && lines.length)
       appendFileSync(env.GITHUB_STEP_SUMMARY, `${lines.join("\n\n")}\n`);
   };
+  // --baseline=<file>: judge recorded artifacts against the list they ran
+  // under (a fixture); CI passes none and reads the repository's own list.
   const readBaseline = () =>
     baselineSet(
       readFileSync(
-        join(REPO_ROOT, "scripts", "test-ratchet-baseline.txt"),
+        flag("baseline") ??
+          join(REPO_ROOT, "scripts", "test-ratchet-baseline.txt"),
         "utf8"
       )
     );

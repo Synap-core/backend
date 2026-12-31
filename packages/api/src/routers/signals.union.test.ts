@@ -64,8 +64,9 @@ function notif(
     id: "n-1",
     title: "Sync finished",
     category: "system",
-    sourceType: "system",
-    sourceId: null,
+    // A readable target: a notification with none is a status, not a card.
+    sourceType: "entity",
+    sourceId: "e-1",
     createdAt: new Date("2026-09-04T09:00:00Z"),
     ...over,
   };
@@ -110,7 +111,7 @@ describe("needs-you union", () => {
   it("keeps a non-proposal unread notification", () => {
     const clusters = [cluster()];
     const notifications = [
-      notif({ id: "n-c", sourceType: "connector", sourceId: "conn-9" }),
+      notif({ id: "n-c", sourceType: "entity", sourceId: "e-9" }),
     ];
 
     const signals = unionNeedsYou({ clusters, notifications, owedSlots: [] });
@@ -298,6 +299,18 @@ describe("owed slots in the needs-you union", () => {
           title: "Migration plan is unblocked",
         }),
       ],
+      // The session it is about, as the router resolves it: its door.
+      notificationContainers: new Map([
+        [
+          "n-unblock",
+          {
+            sessionId: "sess-1",
+            sessionTitle: null,
+            projectId: null,
+            trackId: null,
+          },
+        ],
+      ]),
       owedSlots: [owed({ sessionId: "sess-1" })],
     });
     // Both survive; their relative order is the recency rule's business.
@@ -351,7 +364,7 @@ describe("owed slots in the needs-you union", () => {
       distinctClusters: 4,
       clustersTruncated: false,
       clusters: [],
-      notifications: [notif({ sourceType: "connector", sourceId: "c-1" })],
+      notifications: [notif({ sourceType: "entity", sourceId: "c-1" })],
       notificationsTruncated: false,
       owedSlots: [owed({ sessionId: "a" }), owed({ sessionId: "b" })],
       owedTruncated: false,
@@ -362,7 +375,7 @@ describe("owed slots in the needs-you union", () => {
 
   it("the count equals the list length — the badge cannot disagree with its rows", () => {
     const clusters = [cluster()];
-    const notifications = [notif({ sourceType: "connector", sourceId: "c-1" })];
+    const notifications = [notif({ sourceType: "entity", sourceId: "c-1" })];
     const owedSlots = [owed({ sessionId: "a" }), owed({ sessionId: "b" })];
     const listed = unionNeedsYou({ clusters, notifications, owedSlots });
     const counted = countNeedsYou({
@@ -425,7 +438,7 @@ describe("owed slots in the needs-you union", () => {
       clustersTruncated: false,
       clusters,
       notifications: [
-        notif({ id: "n-keep", sourceType: "connector", sourceId: "c-1" }),
+        notif({ id: "n-keep", sourceType: "entity", sourceId: "c-1" }),
         // Dropped by the dedupe — must NOT reach `notifications`.
         notif({ id: "n-prop", sourceType: "proposal", sourceId: "prop-1" }),
       ],

@@ -25,7 +25,8 @@
  *      `document.refresher_section_update` for the document's bound refresher
  *      rewriting AI sections it wrote itself — the D4 rule), anything else as
  *      `document.update`. No default auto-approve; a `governance_rules` row may
- *      auto-apply (D-gov). An agent `replace_all` is forced to a proposal.
+ *      auto-apply (D-gov). An agent's whole rewrite (`replace_all`, or ops
+ *      that change most of the body: `isWholeRewrite`) is forced to a proposal.
  *
  * An applied patch writes through `claimDocumentRevision` (the ONE content-write
  * door: compare-and-set, author-switch checkpoints, the upload), tells open
@@ -53,10 +54,12 @@ import {
   emitDocumentContentReplaced,
   DocumentRevisionConflictError,
   htmlPageSizeRefusal,
+  STRUCTURE_WRITES_BODY,
   assertNoUnfiledAskDefinition,
 } from "@synap/database";
 import { storage } from "@synap/storage";
-import { emitSideEffects } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { documentWriteActor } from "./document-write-actor.js";
 import { createLogger } from "@synap-core/core";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import { unchangedAskBlocks } from "@synap-core/markdown-core/embeds";
@@ -88,6 +91,8 @@ import {
   hasPageOnlyOp,
   isSectionOnlyPatch,
   renderDocumentPatch,
+  isWholeRewrite,
+  changesPageCode,
   resolvePatchFields,
   resolvePatchTitle,
   type AiSectionBefore,
@@ -100,7 +105,8 @@ import {
   materializeAskDefinitionsInOps,
   opsHoldAskDefinition,
 } from "./materialize-asks.js";
-import { askNudgeFor, patchOpTexts } from "./ask-nudge.js";
+import { stampDocumentAskAnchors } from "../focus-sessions/slot-anchor.js";
+import { assertNoBuriedAsk, patchOpTexts } from "./ask-nudge.js";
 import {
   DRAFT_BASE_FIELD,
   checkpointDraftBase,
@@ -142,7 +148,26 @@ export type PatchDocumentRow = {
   contentRevision: number;
   /** The automation bound to refresh it (0387, D4), or null. */
   refreshAutomationId: string | null;
+  /** Its body is written from a structure (slides edited by hand, 0600). */
+  structured: boolean;
 };
+
+/**
+ * Slides edited by hand take no words on their own: the claim refuses them
+ * (`claimDocumentRevision`). Said before anything is filed, so nobody is
+ * asked to approve an edit that can only fail.
+ */
+function assertBodyMayChange(
+  doc: Pick<PatchDocumentRow, "structured">,
+  before: string,
+  after: string
+) {
+  if (doc.structured && before !== after)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: STRUCTURE_WRITES_BODY,
+    });
+}
 
 export async function loadPatchDocument(
   documentId: string
@@ -159,6 +184,7 @@ export async function loadPatchDocument(
       currentVersion: documents.currentVersion,
       contentRevision: documents.contentRevision,
       refreshAutomationId: documents.refreshAutomationId,
+      structured: drizzleSql<boolean>`${documents.structure} is not null`,
     })
     .from(documents)
     // A deleted document takes no edit (its undo window keeps the row).
@@ -349,29 +375,53 @@ async function writeFieldsOnly(args: {
   base: PatchBase;
   rename: PatchRename | null;
   fields: DocumentScopeFields;
+  actor: { userId: string; agentUserId: string | null };
+  sessionId: string | null;
+  decision?: { proposalId: string; reviewedBy?: string };
 }): Promise<AppliedPatchWrite> {
-  const { doc, base, rename, fields } = args;
-  const [renamed] = await db
-    .update(documents)
-    .set({
-      ...(rename ? { title: rename.after } : {}),
-      ...fields,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(documents.id, doc.id),
-        ...(rename ? [eq(documents.title, rename.before)] : []),
-        base.revision !== undefined
-          ? eq(documents.contentRevision, base.revision)
-          : eq(documents.currentVersion, base.version)
+  const { doc, base, rename, fields, actor } = args;
+  const { renamed, owed } = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(documents)
+      .set({
+        ...(rename ? { title: rename.after } : {}),
+        ...fields,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(documents.id, doc.id),
+          ...(rename ? [eq(documents.title, rename.before)] : []),
+          base.revision !== undefined
+            ? eq(documents.contentRevision, base.revision)
+            : eq(documents.currentVersion, base.version)
+        )
       )
-    )
-    .returning({
-      contentRevision: documents.contentRevision,
-      currentVersion: documents.currentVersion,
-      workspaceId: documents.workspaceId,
+      .returning({
+        contentRevision: documents.contentRevision,
+        currentVersion: documents.currentVersion,
+        workspaceId: documents.workspaceId,
+      });
+    if (!row) return { renamed: undefined, owed: null };
+    // THE FACT: the fields and their `document.update.completed` commit
+    // together (search re-indexes under the new name).
+    const owedUpdate = await oweEvent(tx, {
+      subjectType: "document",
+      action: "update",
+      subjectId: doc.id,
+      userId: actor.userId,
+      agentUserId: actor.agentUserId,
+      workspaceId: row.workspaceId ?? null,
+      sessionId: args.sessionId,
+      data: {
+        id: doc.id,
+        title: rename?.after ?? doc.title,
+        ...args.decision,
+      },
+      delivery: "full",
     });
+    return { renamed: row, owed: owedUpdate };
+  });
   if (!renamed) {
     const [now] = await db
       .select({ title: documents.title })
@@ -384,15 +434,7 @@ async function writeFieldsOnly(args: {
       "This document changed after the edit was drafted. Nothing was applied — reload the document and draft it again."
     );
   }
-  // Re-index (under the new name, when renamed).
-  void emitSideEffects({
-    subjectType: "document",
-    action: "update",
-    subjectId: doc.id,
-    userId: doc.userId,
-    workspaceId: renamed.workspaceId,
-    data: { id: doc.id, title: rename?.after ?? doc.title },
-  });
+  if (owed) await dispatchOwed(owed);
   return {
     revision: renamed.contentRevision,
     version: renamed.currentVersion,
@@ -412,14 +454,27 @@ export async function writePatch(args: {
   rename: PatchRename | null;
   /** Scope / refresher the patch sets, already read through the floor. */
   fields?: DocumentScopeFields;
+  /** The session the write belongs to. */
+  sessionId?: string | null;
+  /** The request the write went through, and the person who decided it. */
+  decision?: { proposalId: string; reviewedBy?: string };
 }): Promise<AppliedPatchWrite> {
   const { doc, base, baseContent, newContent, author, message, rename } = args;
   const fields = args.fields ?? {};
   const hasFields = Object.keys(fields).length > 0;
+  const actor = await documentWriteActor(db, doc.userId, author);
   if ((rename || hasFields) && newContent === baseContent) {
-    return writeFieldsOnly({ doc, base, rename, fields });
+    return writeFieldsOnly({
+      doc,
+      base,
+      rename,
+      fields,
+      actor,
+      sessionId: args.sessionId ?? null,
+      ...(args.decision ? { decision: args.decision } : {}),
+    });
   }
-  const claimed = await db.transaction(async (tx) => {
+  const { claimed, owed } = await db.transaction(async (tx) => {
     // The name first: compare-and-set on the name renamed from (row-locking
     // it), so a refusal lands BEFORE the claim uploads any content.
     if (rename) {
@@ -435,7 +490,24 @@ export async function writePatch(args: {
     if (hasFields) {
       await tx.update(documents).set(fields).where(eq(documents.id, doc.id));
     }
-    return claimDocumentRevision(
+    // THE FACT: the new version and its `document.update.completed` commit
+    // together. Owed BEFORE the claim, whose body upload is the last step.
+    const owedUpdate = await oweEvent(tx, {
+      subjectType: "document",
+      action: "update",
+      subjectId: doc.id,
+      userId: actor.userId,
+      agentUserId: actor.agentUserId,
+      workspaceId: doc.workspaceId ?? null,
+      sessionId: args.sessionId ?? null,
+      data: {
+        id: doc.id,
+        title: rename?.after ?? doc.title,
+        ...args.decision,
+      },
+      delivery: "full",
+    });
+    const revision = await claimDocumentRevision(
       tx,
       doc.id,
       base.revision,
@@ -448,6 +520,7 @@ export async function writePatch(args: {
         checkpoint: { message },
       }
     );
+    return { claimed: revision, owed: owedUpdate };
   });
   // A checkpointed claim always cuts (or reuses) the pre-image and cuts the
   // new row; their absence would be a broken door, not an empty result.
@@ -468,6 +541,8 @@ export async function writePatch(args: {
       "document:content-replaced emit failed after a document patch — open editors were not told"
     );
   }
+  // Deliver it (the events row, search re-index, webhooks, automations).
+  await dispatchOwed(owed);
   if (args.diagnostics.items) {
     const stamped = await storeDocumentDiagnostics(
       doc.id,
@@ -482,15 +557,6 @@ export async function writePatch(args: {
       );
     }
   }
-  // Re-index the new text (search reads the stored body) and re-diagnose.
-  void emitSideEffects({
-    subjectType: "document",
-    action: "update",
-    subjectId: doc.id,
-    userId: doc.userId,
-    workspaceId: claimed.workspaceId,
-    data: { id: doc.id, title: rename?.after ?? doc.title },
-  });
   return {
     revision: claimed.revision,
     version: claimed.currentVersion,
@@ -714,6 +780,8 @@ export type ApplyDocumentPatchResult =
       reviewPath: string;
       reviewUrl: string;
       deduped?: boolean;
+      /** On a whole rewrite: how to edit without one. */
+      hint?: string;
     });
 
 /** The payload a patch proposal carries (and `applyApprovedDocumentPatch` reads). */
@@ -829,6 +897,10 @@ function checkpointMessage(
   return `Document edited${suffix}`;
 }
 
+/** Said to an agent whose whole rewrite was filed for review. */
+const WHOLE_REWRITE_HINT =
+  "An edit that rewrites more than half of this document waits for review. To keep it current, send only what changed: upsert_section, replace_text on one passage, or replace_block on an HTML page. Those apply at once when the person's rules allow.";
+
 export async function applyDocumentPatch(
   input: ApplyDocumentPatchInput
 ): Promise<ApplyDocumentPatchResult> {
@@ -910,6 +982,7 @@ export async function applyDocumentPatch(
     allowRemovingEmbeds: input.allowRemovingEmbeds === true,
   };
   let rendered = renderDocumentPatch(baseContent, ops, renderOptions);
+  assertBodyMayChange(doc, baseContent, rendered.markdown);
   // An HTML page is at most 2 MB after an edit, as at create (review S4):
   // refused BEFORE governance, so an oversized patch is never filed.
   if (doc.type === "html") {
@@ -986,14 +1059,38 @@ export async function applyDocumentPatch(
       ? { ...data, baseRevision: undefined, baseVersion: base.version }
       : { ...data };
   };
+  // A function: materializing a question below renders the ops again.
+  // An agent's own session document (D10) and a refresher's own sections (D4)
+  // are meant to be rewritten: only `replace_all` is reviewed there.
+  const rewritable =
+    action === SESSION_NARRATIVE_ACTION || action === REFRESHER_SECTION_ACTION;
+  const rewritesWholeBody = (): boolean =>
+    Boolean(agentUserId) &&
+    (hasReplaceAll ||
+      (!rewritable &&
+        isWholeRewrite(baseContent, rendered.markdown, {
+          html: doc.type === "html",
+        })));
+  // An agent's patch that changes a page's scripts or event handlers is always
+  // reviewed (decision 4857f3a2), whichever op made the change and whatever the
+  // rules say. Markdown has no page code.
+  const changesCode = (): boolean =>
+    Boolean(agentUserId) &&
+    doc.type === "html" &&
+    changesPageCode(baseContent, rendered.markdown);
   // Everything the gate reads except the subject, the action and the data:
   // shared by the dry-run check below and the real gate call.
   const gateBase = () => ({
     userId: input.userId,
     ...(agentUserId ? { agentUserId, source: "intelligence" as const } : {}),
     workspaceId: workspaceId ?? undefined,
-    // An agent rewriting the whole body is always reviewed, whatever a rule says.
-    ...(agentUserId && hasReplaceAll ? { forcePropose: true } : {}),
+    // An agent rewriting the whole body is always reviewed, whatever a rule
+    // says: by `replace_all`, or by ops that change most of it.
+    ...(changesCode()
+      ? { forcePropose: true, forcedForMemberReason: "PAGE_CODE_CHANGE" }
+      : rewritesWholeBody()
+        ? { forcePropose: true, forcedForMemberReason: "WHOLE_REWRITE" }
+        : {}),
     // A model's draft the pod files for the person: always reviewed.
     ...(!agentUserId && systemAuthor && input.forReview
       ? {
@@ -1022,6 +1119,16 @@ export async function applyDocumentPatch(
   const askOptions = {
     unchanged: unchangedAskBlocks(baseContent, rendered.markdown),
   };
+  // A question buried in prose, or a pointer elsewhere for the questions, in
+  // an agent's write is REFUSED before anything is filed or written
+  // (`ask-nudge.ts`). A person's write, the pod's own and an HTML page never.
+  if (!systemAuthor && doc.type !== "html") {
+    assertNoBuriedAsk(
+      Boolean(agentUserId),
+      patchOpTexts(ops),
+      rendered.markdown
+    );
+  }
   if (agentUserId && !systemAuthor && opsHoldAskDefinition(ops, askOptions)) {
     await assertQuestionMayBeFiled(
       {
@@ -1053,6 +1160,14 @@ export async function applyDocumentPatch(
         input.userId
       );
     }
+    if (materialized.filed) {
+      // The question's card links back to the passage (`slot.anchor`).
+      await stampDocumentAskAnchors({
+        documentId: doc.id,
+        markdown: rendered.markdown,
+        ...materialized.filed,
+      });
+    }
   }
   // The DOCUMENT after the edit is judged, not only the text the ops carry:
   // an op that removes the comment around a stored block makes it visible
@@ -1070,12 +1185,6 @@ export async function applyDocumentPatch(
       { unchanged: unchangedAskBlocks(baseContent, rendered.markdown) }
     );
   }
-  // A prose question for the person, with no ask block anywhere in the
-  // result: one advisory line on the receipt (`ask-nudge.ts`), agents only.
-  const nudge = agentUserId
-    ? askNudgeFor(patchOpTexts(ops), rendered.markdown)
-    : null;
-  const nudgeField = nudge ? { nudge } : {};
   const perm = await checkPermissionOrPropose({
     ...gateBase(),
     subjectType: "document",
@@ -1099,7 +1208,7 @@ export async function applyDocumentPatch(
       ...(rename ? { rename } : {}),
       preview: rendered.previews,
       ...diagnosticsFields(diagnostics),
-      ...nudgeField,
+      ...(rewritesWholeBody() ? { hint: WHOLE_REWRITE_HINT } : {}),
     };
   }
 
@@ -1131,6 +1240,8 @@ export async function applyDocumentPatch(
     diagnostics,
     rename,
     fields,
+    sessionId: provenanceSessionId ?? null,
+    ...(receiptId ? { decision: { proposalId: receiptId } } : {}),
   });
   // The auto-approved receipt records what this write changed, so its Undo
   // puts back exactly that (decision 6c5e9642). Best-effort: the write is
@@ -1163,7 +1274,6 @@ export async function applyDocumentPatch(
     ...(rename ? { rename } : {}),
     preview: rendered.previews,
     ...diagnosticsFields(diagnostics),
-    ...nudgeField,
     ...("autoApprovedProposalId" in perm && perm.autoApprovedProposalId
       ? { autoApprovedProposalId: perm.autoApprovedProposalId }
       : {}),
@@ -1200,11 +1310,9 @@ export async function suggestDocumentPatch(input: {
     agentUserId: null,
     systemAuthor: null,
   });
-  const rendered = renderDocumentPatch(
-    await readPatchDocumentContent(doc),
-    ops,
-    { writer }
-  );
+  const content = await readPatchDocumentContent(doc);
+  const rendered = renderDocumentPatch(content, ops, { writer });
+  assertBodyMayChange(doc, content, rendered.markdown);
   const diagnostics = await diagnoseForDocument(
     rendered.markdown,
     doc,
@@ -1346,6 +1454,9 @@ export async function applyApprovedDocumentPatch(
     });
   }
 
+  // The approver writes the document: their own edit floor on it, as the
+  // direct save asks, whatever space the request was filed in.
+  await loadEditableDocument(approverUserId, proposal.targetId);
   const doc = await loadPatchDocument(proposal.targetId);
   // The rename as DRAFTED (what the reviewer approved): the write compares
   // its `before` with the name as it is now, so a name changed since is a
@@ -1479,6 +1590,10 @@ export async function applyApprovedDocumentPatch(
     diagnostics,
     rename,
     fields,
+    sessionId: proposal.sessionId ?? null,
+    ...(proposal.id
+      ? { decision: { proposalId: proposal.id, reviewedBy: approverUserId } }
+      : {}),
   });
   return {
     ...applied,

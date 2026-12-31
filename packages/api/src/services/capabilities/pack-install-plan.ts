@@ -52,7 +52,8 @@ import {
 } from "../package-dependency-resolver.js";
 import { resolveWorkspaceTemplate } from "./resolve-workspace-template.js";
 import { officialCatalogCondition } from "./catalog-cache-query.js";
-import { findContainerByAddress } from "./container-address.js";
+import { findInstalledFor } from "./container-address.js";
+import { openPackage, type OpenedPackage } from "./package-element.js";
 import { loadCapabilityTemplate } from "./create-from-definition.js";
 import {
   marketSourceGate,
@@ -62,6 +63,7 @@ import {
 } from "./market-sources.js";
 import { resolveDependencyProfiles } from "../dependency-profiles.js";
 import { resolvePreflightComposeTarget } from "../preflight-compose-target.js";
+import { kindConflictSays } from "../template-apply/kind-conflict-says.js";
 
 export type PlanAction = "found" | "install" | "compose" | "absent";
 
@@ -153,9 +155,9 @@ export async function planPackInstall(
       );
       return null;
     }
-    let listed: Record<string, unknown>;
+    let listed: OpenedPackage;
     try {
-      listed = await resolveListedDefinition(entry);
+      listed = openPackage(kind, await resolveListedDefinition(entry));
     } catch (err) {
       fail(
         slug,
@@ -183,6 +185,8 @@ export async function planPackInstall(
           composeTarget: await resolvePreflightComposeTarget({
             definition: listed as { dependencies?: Dep[] },
             userId: input.userId,
+            packageSlug: provenanceSlug(source, slug),
+            source: sourceId,
           }),
           dependencyProfiles: await resolveDependencyProfiles(listed, {
             source: sourceId,
@@ -191,7 +195,7 @@ export async function planPackInstall(
         if (!report.ok) {
           const why = [
             ...report.validationErrors,
-            ...report.profiles.conflicts.map((c) => `kind conflict: ${c}`),
+            ...report.profiles.conflicts.map(kindConflictSays),
           ];
           fail(
             slug,
@@ -346,14 +350,16 @@ export async function planPackInstall(
       present = !!row;
     } else if (kind === "capability") {
       present =
-        !!(await findContainerByAddress(db, {
+        !!(await findInstalledFor(db, {
           templateKey: slug,
           workspaceId: null,
+          source: sourceId,
         })) ||
         (input.workspaceId
-          ? !!(await findContainerByAddress(db, {
+          ? !!(await findInstalledFor(db, {
               templateKey: slug,
               workspaceId: input.workspaceId,
+              source: sourceId,
             }))
           : false);
     } else {

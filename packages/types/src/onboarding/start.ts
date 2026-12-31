@@ -24,6 +24,10 @@ export const START_STEP_IDS = [
   // The apps that now apply: done only when the person went past it (no pod
   // fact says "seen the apps").
   "start:apps",
+  // The person's AI: done once a value was recorded (Continue or Skip), or
+  // an AI is connected for them (a pod fact: a live key an agent or a
+  // computer holds for them). A failed read (null) never marks it done.
+  "start:ai",
   // Two ways to confirm it's you, LAST (the plan moved security after the
   // work; the top bar keeps saying so until it is done): a pod starts in
   // `enforce`, and an owner with one way in is locked out the day it fails
@@ -53,6 +57,8 @@ export interface StartValues {
   projects?: { at: string };
   /** The person went past the apps step (Continue or Skip). */
   apps?: { at: string };
+  /** The person went past the connect-your-AI step (Continue or Skip). */
+  ai?: { at: string };
   /**
    * The owner went past the secure-access step (Continue, or "Skip for now"
    * with fewer than two ways in). The ways themselves are added through each
@@ -94,6 +100,11 @@ export interface StartFacts {
    * `toolsInstalled`).
    */
   projectsCount: number | null;
+  /**
+   * AIs connected for the person (a live key an agent or a computer holds
+   * for them), or null when the read failed (same rule as `toolsInstalled`).
+   */
+  agentsConnected: number | null;
   journeyStatus:
     "offered" | "active" | "completed" | "dismissed" | string | null;
 }
@@ -111,6 +122,8 @@ const DONE_RULES: Record<StartStepId, (f: StartFacts) => boolean> = {
   "start:projects": (f) =>
     !!f.values?.projects || (f.projectsCount !== null && f.projectsCount > 0),
   "start:apps": (f) => !!f.values?.apps,
+  "start:ai": (f) =>
+    !!f.values?.ai || (f.agentsConnected !== null && f.agentsConnected > 0),
   "start:access": (f) =>
     !!f.values?.access ||
     (f.waysIn !== null && f.waysIn >= PRESENCE_ENFORCE_MIN_WAYS),

@@ -23,6 +23,11 @@
  *    the person made it a proposal, nothing is written until approval.
  *  - CHANGE (`whiteboard/update_shapes`, disruptive) and REMOVE
  *    (`whiteboard/delete_shapes`, destructive): proposals by default.
+ *  - An agent's change to ITS OWN pieces the person has not kept (founder,
+ *    28 Dec 2026) is judged as a placement, so it applies at once by default.
+ *    The board says whose they are (`ownPendingBlockers`), here and again
+ *    under the board's lock; one other piece touched sends the whole change
+ *    to the gates above, as before.
  *
  * WRITE: the realtime bridge `POST /yjs/:roomId/apply` (open room: one Y
  * transaction, saved at once; closed: the stored file, under the room's lock).
@@ -46,23 +51,30 @@ import {
   automations,
   getActingAgentUserId,
   ownerPrivateVisibleWhere,
+  latestPagePreview,
 } from "@synap/database";
 import { readHtmlPage } from "../document-patch/html-page-check.js";
 import {
   AUTOMATION_CELL_BY_MODE,
   BOARD_NAMED_TWICE_MESSAGE,
   BOARD_PLACE_FAILURES,
+  BOARD_IMAGE_CALL_MAX_BYTES,
+  BOARD_IMAGE_ONE_SOURCE_MESSAGE,
   BOARD_PROPS_MAX_CHARS,
   BoardApplyError,
   BoardBuildError,
   EMBED_CELL_GRID_SIZE,
   HTML_CELL_KEY,
   URL_CELL_KEY,
+  assertBoardLinks,
   boardPlacementContext,
   buildPlacementRecords,
   planBoardApply,
+  describeOwnPendingBlockers,
   duplicateShapeIds,
+  ownPendingBlockers,
   placedShapeId,
+  type BoardLayoutReport,
   type BoardPlaceFailure,
   type BoardPlacePartResult,
   type BoardPlace,
@@ -88,17 +100,26 @@ import {
 import { bridgeRequestHeaders } from "../../utils/chat-realtime-broadcast.js";
 import { podPublicOrigin } from "../../utils/deep-links.js";
 import type { PermissionResult } from "../../utils/permission-check.js";
+import type { CompleteMaterializedRecord } from "../proposals/stamp-materialized.js";
 import {
   BoardSceneReadError,
   loadBoardRecords,
   resolveBoardView,
   type ResolvedBoard,
 } from "./read-board-scene.js";
+import { LAYOUT_NOT_WRITTEN, layoutAfterWrite } from "./board-layout.js";
 import { ScopedBoardError, resolveBoardOfPlace } from "./scoped-board.js";
 import {
   createHtmlCellInstance,
   insertCellInstance,
 } from "../cells/create-cell-instance.js";
+import {
+  checkBoardSvg,
+  readBoardImageFile,
+  readableBoardDocuments,
+  readableBoardPagePictures,
+  svgDataUrl,
+} from "./board-pieces.js";
 
 const logger = createLogger({ module: "place-on-board" });
 
@@ -212,6 +233,7 @@ export async function applyToBoard(
     reason === "save_failed" ||
     reason === "bad_request" ||
     reason === "shape_not_found" ||
+    reason === "not_own_pending" ||
     reason === "timeout" ||
     reason === "unavailable"
   ) {
@@ -293,10 +315,14 @@ interface MaterializeContext {
 async function ensureCell(
   id: string,
   ctx: MaterializeContext,
-  create: () => Promise<{ id: string }>
-): Promise<string> {
+  create: () => Promise<{ id: string; sourceDocumentId?: string | null }>
+): Promise<{ id: string; sourceDocumentId?: string | null }> {
   const [existing] = await db
-    .select({ id: cellInstances.id, workspaceId: cellInstances.workspaceId })
+    .select({
+      id: cellInstances.id,
+      workspaceId: cellInstances.workspaceId,
+      sourceDocumentId: cellInstances.sourceDocumentId,
+    })
     .from(cellInstances)
     .where(eq(cellInstances.id, id))
     .limit(1);
@@ -307,9 +333,21 @@ async function ensureCell(
         "A cell this placement would reuse belongs to another space."
       );
     }
-    return existing.id;
+    return existing;
   }
-  return (await create()).id;
+  return create();
+}
+
+/**
+ * The page's document, written on the board's own record: a board drawn where
+ * no cell row can be read (a sandboxed frame) opens the page from it.
+ */
+function sourceOf(cell: { sourceDocumentId?: string | null }): {
+  sourceDocumentId?: string;
+} {
+  return cell.sourceDocumentId
+    ? { sourceDocumentId: cell.sourceDocumentId }
+    : {};
 }
 
 /**
@@ -323,12 +361,22 @@ export async function materializeBoardResources(
   ctx: MaterializeContext
 ): Promise<PlaceableBoardResource[]> {
   const needsCell = resources.some(
-    (r) => r.kind !== "entity" && r.kind !== "view" && r.kind !== "cellInstance"
+    (r) =>
+      r.kind !== "entity" &&
+      r.kind !== "view" &&
+      r.kind !== "cellInstance" &&
+      r.kind !== "image" &&
+      r.kind !== "document" &&
+      r.kind !== "board" &&
+      r.kind !== "note" &&
+      r.kind !== "text" &&
+      r.kind !== "section" &&
+      r.kind !== "arrow"
   );
   if (needsCell && !ctx.workspaceId) {
     throw new BoardPlaceError(
       "bad_request",
-      "This board is in no space, so html, url, automation, cell and deck resources (cells) cannot be created on it. Place entities or views."
+      "This board is in no space, so html, url, automation, cell and deck resources (cells) cannot be created on it. Place entities, views, images or documents."
     );
   }
   const workspaceId = ctx.workspaceId as string;
@@ -343,9 +391,23 @@ export async function materializeBoardResources(
       if (
         r.kind === "entity" ||
         r.kind === "view" ||
-        r.kind === "cellInstance"
+        r.kind === "cellInstance" ||
+        r.kind === "note" ||
+        r.kind === "text" ||
+        r.kind === "section" ||
+        r.kind === "arrow"
       ) {
         out.push(r);
+      } else if (r.kind === "board") {
+        out.push({ kind: "board", viewId: r.viewId, title: r.title ?? null });
+      } else if (r.kind === "document") {
+        out.push({
+          kind: "document",
+          documentId: r.documentId,
+          title: r.title ?? null,
+        });
+      } else if (r.kind === "image") {
+        out.push(materializeSvgImage(r, i));
       } else if (r.kind === "cellDefinition") {
         const id = placedCellId(ctx.placementKey, i, "main", {
           k: r.cellKey,
@@ -374,13 +436,14 @@ export async function materializeBoardResources(
           h: r.html,
           n: r.name,
         });
-        await ensureCell(id, ctx, () =>
+        const cell = await ensureCell(id, ctx, () =>
           createHtmlCellInstance({ ...base, id, html: r.html, name: r.name })
         );
         out.push({
           kind: "cellInstance",
           cellInstanceId: id,
           cellKey: HTML_CELL_KEY,
+          props: sourceOf(cell),
           title: r.name,
           defaultSize: { ...EMBED_CELL_GRID_SIZE },
         });
@@ -429,18 +492,23 @@ export async function materializeBoardResources(
           cellInstanceId: id,
           cellKey: URL_CELL_KEY,
           props,
-          title: r.title ?? r.url,
+          // Untitled: the card names the site itself.
+          title: r.title,
           defaultSize: { ...EMBED_CELL_GRID_SIZE },
         });
       } else {
         // artboard-deck: one html-embed cell per slide.
-        const slides: Array<{ cellInstanceId: string; title?: string }> = [];
+        const slides: Array<{
+          cellInstanceId: string;
+          sourceDocumentId?: string;
+          title?: string;
+        }> = [];
         for (const [j, slide] of r.slides.entries()) {
           const id = placedCellId(ctx.placementKey, i, `slide-${j}`, {
             h: slide.html,
             n: slide.title ?? r.title,
           });
-          await ensureCell(id, ctx, () =>
+          const cell = await ensureCell(id, ctx, () =>
             createHtmlCellInstance({
               ...base,
               id,
@@ -450,6 +518,7 @@ export async function materializeBoardResources(
           );
           slides.push({
             cellInstanceId: id,
+            ...sourceOf(cell),
             ...(slide.title !== undefined ? { title: slide.title } : {}),
           });
         }
@@ -470,6 +539,75 @@ export async function materializeBoardResources(
     );
   }
   return out;
+}
+
+/**
+ * An inline SVG image piece, checked again, as the placeable the builder
+ * writes (tldraw's `image` shape over a `data:` asset). A stored file's image
+ * never reaches here: `resolveBoardReferences` turned it into its file card.
+ */
+function materializeSvgImage(
+  r: Extract<BoardResourceRef, { kind: "image" }>,
+  index: number
+): PlaceableBoardResource {
+  const at = `resources[${index}]`;
+  if (r.svg === undefined)
+    throw new BoardPlaceError(
+      "bad_request",
+      `${at}: ${BOARD_IMAGE_ONE_SOURCE_MESSAGE}`
+    );
+  const checked = checkBoardSvg(r.svg);
+  if (!checked.ok)
+    throw new BoardPlaceError(
+      "image_refused",
+      `${at}: the SVG cannot go on a board: ${checked.error}. Nothing was placed.`
+    );
+  return {
+    kind: "image",
+    src: svgDataUrl(r.svg),
+    mimeType: "image/svg+xml",
+    w: checked.w,
+    h: checked.h,
+    name: r.title ?? "image.svg",
+    fileSize: Buffer.byteLength(r.svg, "utf-8"),
+  };
+}
+
+/**
+ * The image pieces' checks that need no read, refused BEFORE governance or
+ * any write: one source each, every SVG safe for a board, and the call's SVG
+ * under `BOARD_IMAGE_CALL_MAX_BYTES`.
+ */
+export function assertImageResources(
+  resources: readonly BoardResourceRef[]
+): void {
+  let bytes = 0;
+  resources.forEach((r, i) => {
+    if (r.kind !== "image") return;
+    const at = `resources[${i}]`;
+    if ((r.fileId === undefined) === (r.svg === undefined)) {
+      throw new BoardPlaceError(
+        "bad_request",
+        `${at}: ${BOARD_IMAGE_ONE_SOURCE_MESSAGE} Nothing was placed.`
+      );
+    }
+    if (r.svg !== undefined) {
+      const checked = checkBoardSvg(r.svg);
+      if (!checked.ok) {
+        throw new BoardPlaceError(
+          "image_refused",
+          `${at}: the SVG cannot go on a board: ${checked.error}. Send it without scripts, event handlers or outside references (an href or url() names only a #fragment). Nothing was placed.`
+        );
+      }
+      bytes += Buffer.byteLength(r.svg, "utf-8");
+    }
+  });
+  if (bytes > BOARD_IMAGE_CALL_MAX_BYTES) {
+    throw new BoardPlaceError(
+      "image_refused",
+      `A call copies at most ${BOARD_IMAGE_CALL_MAX_BYTES / (1024 * 1024)} MB of SVG onto a board: split the images across calls. Nothing was placed.`
+    );
+  }
 }
 
 /** The url a resource would embed in an iframe, if any. */
@@ -612,7 +750,7 @@ export async function resolveBoardReferences(
   const automationIds = new Set<string>();
   for (const r of resources) {
     if (r.kind === "entity") entityIds.add(r.entityId);
-    else if (r.kind === "view") viewIds.add(r.viewId);
+    else if (r.kind === "view" || r.kind === "board") viewIds.add(r.viewId);
     else if (r.kind === "cellInstance") cellIds.add(r.cellInstanceId);
     else if (r.kind === "automation") automationIds.add(r.automationId);
   }
@@ -679,11 +817,24 @@ export async function resolveBoardReferences(
           cellType: cellInstances.cellType,
           name: cellInstances.name,
           workspaceId: cellInstances.workspaceId,
+          sourceDocumentId: cellInstances.sourceDocumentId,
         })
         .from(cellInstances)
         .where(inArray(cellInstances.id, [...cellIds]))
     : [];
   const cellById = new Map(cellRows.map((r) => [r.id, r]));
+  // The pictures of the html pages those cells draw (a hint on the shape).
+  const pageIds = cellRows.flatMap((r) =>
+    r.cellType === HTML_CELL_KEY && r.sourceDocumentId
+      ? [r.sourceDocumentId]
+      : []
+  );
+  const previewByDocument = new Map(
+    (await readableBoardPagePictures(ctx.userId, pageIds)).map((d) => [
+      d.id,
+      latestPagePreview(d.metadata, d.contentRevision),
+    ])
+  );
   const automationRows = automationIds.size
     ? await db
         .select({ id: automations.id, workspaceId: automations.workspaceId })
@@ -691,8 +842,60 @@ export async function resolveBoardReferences(
         .where(inArray(automations.id, [...automationIds]))
     : [];
   const automationById = new Map(automationRows.map((r) => [r.id, r]));
+  // Documents through their registered read rule (a key's grant ANDed);
+  // stored files through the ONE file read door.
+  const documentIds = [
+    ...new Set(
+      resources.flatMap((r) => (r.kind === "document" ? [r.documentId] : []))
+    ),
+  ];
+  const documentById = new Map(
+    (await readableBoardDocuments(ctx.userId, documentIds)).map((d) => [
+      d.id,
+      d,
+    ])
+  );
+  const fileById = new Map<string, { id: string; title: string | null }>();
+  for (const [i, r] of resources.entries()) {
+    if (r.kind !== "image" || r.fileId === undefined) continue;
+    const file = await readBoardImageFile(
+      ctx.userId,
+      r.fileId,
+      `resources[${i}]`
+    );
+    if (!file.ok) throw new BoardPlaceError(file.reason, file.message);
+    fileById.set(file.id, file);
+  }
 
   return resources.map((r) => {
+    if (r.kind === "image" && r.fileId !== undefined) {
+      // A stored file's image is the FILE ENTITY'S CARD: each viewer reads it
+      // through their own access; the board's media door draws its still.
+      const file = fileById.get(r.fileId)!;
+      return {
+        kind: "entity",
+        entityId: file.id,
+        entityType: "file",
+        title: r.title ?? file.title,
+      };
+    }
+    if (r.kind === "board") {
+      // Another board: a whiteboard the person reads, from this board's reach.
+      const row = viewById.get(r.viewId);
+      if (!row || row.type !== "whiteboard" || !inConfined(row.workspaceId))
+        throw notFound("Board", r.viewId);
+      return {
+        kind: "board",
+        viewId: row.id,
+        title: r.title ?? row.name ?? undefined,
+      };
+    }
+    if (r.kind === "document") {
+      const row = documentById.get(r.documentId);
+      if (!row || !inConfined(row.workspaceId))
+        throw notFound("Document", r.documentId);
+      return { kind: "document", documentId: row.id, title: row.title };
+    }
     if (r.kind === "entity") {
       const row = entityById.get(r.entityId);
       if (!row || !inConfined(row.workspaceId, row.homeWorkspaceId))
@@ -730,8 +933,21 @@ export async function resolveBoardReferences(
       const row = cellById.get(r.cellInstanceId);
       if (!row || row.workspaceId !== ctx.boardWorkspaceId)
         throw notFound("Cell", r.cellInstanceId);
+      // `previewId` is the pod's word, never the caller's.
+      const { previewId: _claimed, ...props } = r.props ?? {};
+      const preview =
+        row.sourceDocumentId && props.sourceDocumentId === row.sourceDocumentId
+          ? previewByDocument.get(row.sourceDocumentId)
+          : null;
       return {
         ...r,
+        ...(r.props
+          ? {
+              props: preview
+                ? { ...props, previewId: preview.previewId }
+                : props,
+            }
+          : {}),
         cellKey: row.cellType,
         title: row.name ?? r.title ?? null,
       };
@@ -770,9 +986,12 @@ export async function buildPlacement(input: {
    * and a section's size when it grew to hold the placement.
    */
   touch: BoardPlacementTouch[];
+  /** The board as it was when the records were built. */
+  before: Record<string, unknown>;
 }> {
   assertEmbeddableResources(input.resources);
   assertHtmlResources(input.resources);
+  assertImageResources(input.resources);
   const workspaceId = input.board.view.workspaceId ?? null;
   const resolved = await resolveBoardReferences(input.resources, {
     userId: input.userId,
@@ -803,6 +1022,7 @@ export async function buildPlacement(input: {
       records: built.records,
       shapeIds: built.shapeIds,
       touch: built.touch,
+      before: current.records,
     };
   } catch (err) {
     if (err instanceof BoardBuildError)
@@ -887,9 +1107,13 @@ export interface PlaceOnBoardInput {
 
 /**
  * What `placeOnBoard` answers: the result, plus the html pages' advisory
- * warnings (`assertHtmlResources`), absent when there are none.
+ * warnings (`assertHtmlResources`), absent when there are none, and `layout`:
+ * the layout faults of what was written and its neighbours.
  */
-export type PlaceOnBoardReceipt = PlaceOnBoardResult & { warnings?: string[] };
+export type PlaceOnBoardReceipt = PlaceOnBoardResult & {
+  warnings?: string[];
+  layout: BoardLayoutReport;
+};
 
 type Gate = PermissionResult;
 
@@ -907,6 +1131,47 @@ function deniedError(perm: Gate): BoardPlaceError | null {
     return new BoardPlaceError("denied", perm.reason);
   }
   return null;
+}
+
+/** The receipt a granted gate filed, when it filed one. */
+const receiptOf = (perm: Gate): string | undefined =>
+  "granted" in perm && perm.granted ? perm.autoApprovedProposalId : undefined;
+
+/**
+ * After a change to the agent's own pending pieces: each receipt keeps what it
+ * changed, before and after, so the person can undo it.
+ */
+async function stampOwnUndo(
+  viewId: string,
+  undo: NonNullable<YjsRoomApplyReply["undo"]>,
+  receipts: { update?: string; remove?: string }
+): Promise<void> {
+  const { stampAutoApprovedCreate } =
+    await import("../proposals/stamp-materialized.js");
+  for (const [receiptId, pieces] of [
+    [receipts.update, undo.filter((e) => e.after !== null)],
+    [receipts.remove, undo.filter((e) => e.after === null)],
+  ] as const) {
+    const record: CompleteMaterializedRecord = {
+      boardPieces: { viewId, pieces },
+    };
+    await stampAutoApprovedCreate({ receiptId, record, door: "whiteboard" });
+  }
+}
+
+/** A write that did not land leaves no receipt reading "applied". */
+async function failOwnReceipts(
+  receipts: { update?: string; remove?: string },
+  err: unknown
+): Promise<void> {
+  const { runMaterializationUnderReceipt } =
+    await import("../proposals/stamp-materialized.js");
+  for (const id of [receipts.update, receipts.remove]) {
+    if (!id) continue;
+    await runMaterializationUnderReceipt({ id }, () =>
+      Promise.reject(err)
+    ).catch(() => undefined);
+  }
 }
 
 /**
@@ -928,6 +1193,7 @@ async function boardViewIdOf(input: PlaceOnBoardInput): Promise<string> {
   const resources = input.request.resources ?? [];
   assertEmbeddableResources(resources);
   assertHtmlResources(resources);
+  assertImageResources(resources);
   let found: Awaited<ReturnType<typeof resolveBoardOfPlace>>;
   try {
     found = await resolveBoardOfPlace({
@@ -1003,6 +1269,7 @@ export async function placeOnBoard(
   // write: a bad frame, reference, embed or unknown shape refuses everything.
   assertEmbeddableResources(resources);
   const pageWarnings = assertHtmlResources(resources);
+  assertImageResources(resources);
   await resolveBoardReferences(resources, {
     userId: input.userId,
     boardWorkspaceId: workspaceId,
@@ -1011,6 +1278,18 @@ export async function placeOnBoard(
   const current = await readBoard(() =>
     loadBoardRecords(board.roomId, board.documentId)
   );
+  if (resources.length > 0) {
+    try {
+      assertBoardLinks(
+        resources,
+        boardPlacementContext(current.records).shapeType
+      );
+    } catch (err) {
+      if (err instanceof BoardBuildError)
+        throw new BoardPlaceError(err.reason, err.message);
+      throw err;
+    }
+  }
   const frameId = request.options?.frameId;
   if (frameId && resources.length > 0) {
     const ctx = boardPlacementContext(current.records);
@@ -1045,7 +1324,7 @@ export async function placeOnBoard(
   }
 
   // (2) Every gate, before any write.
-  const { checkPermissionOrPropose } =
+  const { checkPermissionOrPropose, previewPermissionDecision } =
     await import("../../utils/permission-check.js");
   const gateBase = {
     userId: input.userId,
@@ -1062,6 +1341,7 @@ export async function placeOnBoard(
     viewId: board.view.id,
     documentId: board.documentId,
     workspaceId,
+    layout: LAYOUT_NOT_WRITTEN,
     ...(pageWarnings.length > 0 ? { warnings: pageWarnings } : {}),
   };
 
@@ -1069,6 +1349,32 @@ export async function placeOnBoard(
     { placementKey: string; shapeIds: string[]; pending: boolean } | undefined;
   let patch: BoardShapeUpdate[] | undefined;
   let removal: string[] | undefined;
+  // The agent's own pending pieces: judged on the board just read, over the
+  // WHOLE call (one other piece touched and none of it takes this lane).
+  const own: { patch?: BoardShapeUpdate[]; remove?: string[] } = {};
+  const ownReceipts: { update?: string; remove?: string } = {};
+  const changes = update.length > 0 || remove.length > 0;
+  const blockers =
+    agentUserId && changes
+      ? ownPendingBlockers(current.records, {
+          by: actor,
+          patch: update,
+          remove,
+        })
+      : [];
+  const isOwn = agentUserId !== null && changes && blockers.length === 0;
+  /**
+   * The own-pending option for one gate, only where the gate would then let
+   * the change through; otherwise the change is asked for exactly as any other.
+   */
+  const ownGate = async (
+    opts: Parameters<typeof checkPermissionOrPropose>[0]
+  ): Promise<{ changesOwnPendingPieces?: true }> => {
+    if (!isOwn) return {};
+    const lane = { changesOwnPendingPieces: true } as const;
+    const preview = await previewPermissionDecision({ ...opts, ...lane });
+    return preview.decision === "execute" ? lane : {};
+  };
 
   if (resources.length > 0) {
     const placementKey = placementKeyFor({
@@ -1103,18 +1409,20 @@ export async function placeOnBoard(
 
   if (update.length > 0) {
     // An agent's change beyond its key's grant is a proposal, not a refusal.
-    const perm = await checkPermissionOrPropose({
+    const gate = {
       ...gateBase,
       proposeBeyondGrant: true,
-      subjectType: "whiteboard",
-      action: "update_shapes",
+      subjectType: "whiteboard" as const,
+      action: "update_shapes" as const,
       data: {
         viewId: board.view.id,
         documentId: board.documentId,
         update,
         shapeCount: update.length,
       },
-    });
+    };
+    const lane = await ownGate(gate);
+    const perm = await checkPermissionOrPropose({ ...gate, ...lane });
     const denied = deniedError(perm);
     if (denied) throw denied;
     if ("proposalId" in perm) {
@@ -1122,35 +1430,62 @@ export async function placeOnBoard(
         perm,
         update.map((u) => u.shapeId)
       );
+    } else if (lane.changesOwnPendingPieces) {
+      own.patch = [...update];
+      ownReceipts.update = receiptOf(perm);
     } else {
       patch = [...update];
     }
   }
 
   if (remove.length > 0) {
-    const perm = await checkPermissionOrPropose({
+    const gate = {
       ...gateBase,
       proposeBeyondGrant: true,
-      subjectType: "whiteboard",
-      action: "delete_shapes",
+      subjectType: "whiteboard" as const,
+      action: "delete_shapes" as const,
       data: {
         viewId: board.view.id,
         documentId: board.documentId,
         shapeIds: remove,
         shapeCount: remove.length,
       },
-    });
+    };
+    const lane = await ownGate(gate);
+    const perm = await checkPermissionOrPropose({ ...gate, ...lane });
     const denied = deniedError(perm);
     if (denied) throw denied;
     if ("proposalId" in perm) {
       result.removed = proposedPart(perm, [...remove]);
+    } else if (lane.changesOwnPendingPieces) {
+      own.remove = [...remove];
+      ownReceipts.remove = receiptOf(perm);
     } else {
       removal = [...remove];
     }
   }
 
+  // A change that mixes the agent's own pending pieces with others: say which
+  // others sent it to review.
+  const blocked = new Set(blockers.map((b) => b.shapeId));
+  if (
+    blockers.length > 0 &&
+    [...update.map((u) => u.shapeId), ...remove].some(
+      (id) =>
+        !blocked.has(id) ||
+        blockers.some((b) => b.shapeId === id && b.reason === "repoints")
+    ) &&
+    [result.updated, result.removed].some((p) => p?.status === "proposed")
+  ) {
+    result.warnings = [
+      ...(result.warnings ?? []),
+      `This change goes to review whole, because it touches more than your own pending pieces: ${describeOwnPendingBlockers(blockers)}.`,
+    ];
+  }
+
   // (3) One write for everything granted.
-  if (!create && !patch && !removal) return result;
+  const ownChange = own.patch || own.remove ? own : undefined;
+  if (!create && !patch && !removal && !ownChange) return result;
   const built = create
     ? await buildPlacement({
         board,
@@ -1164,28 +1499,64 @@ export async function placeOnBoard(
         pending: create.pending,
       })
     : undefined;
-  const reply = await applyToBoard(board, {
-    ...(built ? { put: built.records } : {}),
-    ...(patch || built?.touch.length
-      ? { patch: [...(patch ?? []), ...(built?.touch ?? [])] }
-      : {}),
-    ...(removal ? { remove: removal } : {}),
-    origin: placeOrigin(actor),
-  });
+  const patches = [...(patch ?? []), ...(built?.touch ?? [])];
+  let reply: YjsRoomApplyReply;
+  try {
+    reply = await applyToBoard(board, {
+      ...(built ? { put: built.records } : {}),
+      ...(patches.length > 0 ? { patch: patches } : {}),
+      ...(removal ? { remove: removal } : {}),
+      ...(ownChange ? { own: { by: actor, ...ownChange } } : {}),
+      origin: placeOrigin(actor),
+    });
+    if (ownChange && !reply.undo) {
+      // An older realtime server drops the field: it changed none of them.
+      throw new BoardPlaceError(
+        "unavailable",
+        "The realtime server does not know how to change your own pending pieces yet, so they were left as they are. Retry shortly."
+      );
+    }
+  } catch (err) {
+    // `timeout` may have landed: its receipt stands, with no undo record.
+    if (!(err instanceof BoardPlaceError && err.reason === "timeout"))
+      await failOwnReceipts(ownReceipts, err);
+    throw err instanceof BoardPlaceError && err.reason === "not_own_pending"
+      ? new BoardPlaceError(
+          "not_own_pending",
+          `${err.message} Read the board again: a change to a piece the person kept is a proposal.`
+        )
+      : err;
+  }
+  if (reply.undo) await stampOwnUndo(board.view.id, reply.undo, ownReceipts);
+  // The board as it is now, an agent's own corrections included.
+  result.layout = layoutAfterWrite(
+    built?.before ?? current.records,
+    {
+      create: built?.records,
+      patch: [...patches, ...(own.patch ?? [])],
+      remove: removal ?? own.remove,
+    },
+    [
+      ...(built?.shapeIds ?? []),
+      ...(patch ?? own.patch ?? []).map((u) => u.shapeId),
+    ]
+  );
   if (create && built) {
     result.created = createdPart(built.shapeIds, reply, create.pending);
   }
-  if (patch) {
+  const changed = patch ?? own.patch;
+  const taken = removal ?? own.remove;
+  if (changed) {
     result.updated = {
       status: "applied",
-      shapeIds: patch.map((u) => u.shapeId),
+      shapeIds: changed.map((u) => u.shapeId),
       target: reply.target,
     };
   }
-  if (removal) {
+  if (taken) {
     result.removed = {
       status: "applied",
-      shapeIds: removal,
+      shapeIds: taken,
       target: reply.target,
     };
   }

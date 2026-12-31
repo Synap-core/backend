@@ -3,7 +3,7 @@
  *
  * One row per authenticated delivery to the generic inbound door
  * (`POST /api/webhooks/inbound/:subscriptionId`), or to a door with no
- * inbound source (`source`, 0500: the n8n inbox), written BEFORE the door
+ * inbound source (`source`, 0500), written BEFORE the door
  * answers 200. The automation event is fanned out FROM the row
  * (`dispatchInboundDelivery`, @synap/events); a fan-out that does not reach
  * the queue leaves the row owed with a backoff and the sweeper delivers it.
@@ -25,6 +25,28 @@ import {
 import { sql } from "drizzle-orm";
 import { webhookSubscriptions } from "./webhook_subscriptions.js";
 
+/**
+ * What a delivery of a source that belongs to a service BECAME (0577): the
+ * typed arrival a page lists. `fact` = the typed fact recorded (type, subject,
+ * a link to the thing); `not_used` = the service's map does not cover the
+ * event, kept as received ("not used yet"); `failed` = the act could not be
+ * done (`retry`: the row stays owed and the sweeper tries again, e.g. the
+ * package that declares the map is not installed yet). NULL = the source
+ * belongs to no service, or the act has not run.
+ */
+export type InboundArrival =
+  | {
+      kind: "fact";
+      type: string;
+      subjectType: string;
+      subjectRef: string;
+      link: string | null;
+      /** True when the same fact was already recorded (another door, or a retry). */
+      duplicate?: true;
+    }
+  | { kind: "not_used"; reason: string }
+  | { kind: "failed"; reason: string; retry: boolean };
+
 export const inboundDeliveries = pgTable(
   "inbound_deliveries",
   {
@@ -37,7 +59,7 @@ export const inboundDeliveries = pgTable(
       () => webhookSubscriptions.id,
       { onDelete: "cascade" }
     ),
-    /** The door, when there is no inbound source: `n8n` (0500). */
+    /** The door, when there is no inbound source (`INBOUND_DELIVERY_SOURCES`, 0500). */
     source: text("source"),
     /** The subscription's owner: the event's actor, and the read floor. */
     userId: text("user_id").notNull(),
@@ -49,6 +71,8 @@ export const inboundDeliveries = pgTable(
     event: text("event"),
     /** The body: parsed JSON, or the raw text when it is not JSON. */
     payload: jsonb("payload").notNull(),
+    /** What it became, for a source that belongs to a service (0577). */
+    arrival: jsonb("arrival").$type<InboundArrival>(),
     /** Reactors already delivered, so a retry never re-sends one. */
     delivered: text("delivered").array().notNull().default([]),
     attempts: integer("attempts").notNull().default(0),

@@ -69,6 +69,12 @@ async function ensurePodAdminWorkspace(
       .returning({ id: workspaces.id });
     if (!created) throw new Error("Failed to create pod-admin workspace");
     podAdminId = created.id;
+    const { reconcileBaseDefaults } =
+      await import("../services/template-apply/base-defaults.js");
+    await reconcileBaseDefaults({
+      workspaceId: podAdminId,
+      userId: identityId,
+    });
     console.error(
       `[create-admin] Created pod-admin system workspace ${podAdminId}`
     );

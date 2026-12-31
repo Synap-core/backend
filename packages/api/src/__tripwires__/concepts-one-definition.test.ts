@@ -71,6 +71,10 @@ const ALIGNED: Record<string, string> = {
   Cell: "cell",
   View: "view",
   "Connected app": "application",
+  // The label a person's screen shows for a run of work and for a method. AIs
+  // say session and playbook, the tools' words.
+  Job: "session",
+  Process: "playbook",
 };
 /**
  * The word is the vocabulary's backend-only NOUN for a token no registry kind
@@ -121,10 +125,6 @@ const WORK_KIND: Record<string, string> = {
 };
 /** No registry row carries this word, and why. */
 const NO_ROW: Record<string, string> = {
-  // D1 (founder, 2026-11-16): a playbook is a Process ("Template" now names
-  // only a space template).
-  Process: "derived — resolveTemplateNoun(scope), checked below",
-  Work: "no noun by design; the action is 'Start work'",
   Approvals: "governance rules are not an object kind in the registry",
   "To review":
     "list-header COPY over the `proposal` kind (vocabulary.md: copy is not vocabulary)",
@@ -136,11 +136,9 @@ const NO_ROW: Record<string, string> = {
   Flow: "a read (`flow.of`) of a kind's lifecycle with the stages that own it — not an object kind",
   Blocker: "a slot declaration that marks a thing held up — not an object kind",
   Worker: "configuration (a playbook activator) — not an object kind",
-  // Goals / pillars / health (2026-11-12).
-  Pillar:
-    "a project's `uses` link to a space, with a purpose — a link, not an object kind",
+  // Goals / health (2026-11-12; the word pillar dropped 2026-12-28).
   Health:
-    "a derived read of a pillar or project (worst-of its goals) — never stored",
+    "a derived read of a space or project (worst-of its goals) — never stored",
 };
 
 function glossaryHeadings(): string[] {

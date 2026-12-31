@@ -80,7 +80,7 @@ beforeEach(() => {
 });
 
 describe("the WORK registry", () => {
-  it("registers the nine metrics in display order, each keyed work.<name>", () => {
+  it("registers the eleven metrics in display order, each keyed work.<name>", () => {
     expect(WORK_METRICS.map((m) => m.key)).toEqual([
       "work.stuck",
       "work.closed_properly",
@@ -91,6 +91,7 @@ describe("the WORK registry", () => {
       "work.link_use",
       "work.holds_without_wait",
       "work.open_without_wait",
+      "work.reconciler_would_close",
       "work.asks_per_day",
     ]);
     for (const m of WORK_METRICS) expect(m.section).toBe("work");

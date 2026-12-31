@@ -15,7 +15,8 @@
  *   N  — a signed-in person with no membership; becomes a guest by REDEEMING
  *        a link (the real door), then accepts an owner's invite;
  *   PV — a project-only VIEWER of P (the federated project shape): not a guest;
- *   Z  — owns W2, where A has no membership.
+ *   Z  — owns W2, where A has no membership;
+ *   R  — was sent ONE page by name (0588) and holds no seat of any kind.
  *
  * What this CANNOT see: realtime transport, production Postgres, Typesense.
  */
@@ -78,7 +79,10 @@ import {
 import { coreRouter } from "../root.js";
 import { createContext } from "../context.js";
 import { AccessContext } from "./context.js";
-import { GUEST_REFUSED_MESSAGE } from "./guest-containment.js";
+import {
+  GUEST_REFUSED_MESSAGE,
+  NO_SEAT_REFUSED_MESSAGE,
+} from "./guest-containment.js";
 import { VISIBLE_TO } from "../utils/project-scope.js";
 import {
   entityFloorWhere,
@@ -91,6 +95,7 @@ const G = randomUUID();
 const N = randomUUID();
 const PV = randomUUID();
 const Z = randomUUID();
+const R = randomUUID();
 const W = randomUUID();
 const W2 = randomUUID();
 let P = "";
@@ -104,7 +109,7 @@ const D2 = randomUUID(); // unbound document (W)
 const DZ = randomUUID(); // Z's document in W2
 const EDGE_B = randomUUID(); // B -belongs_to_project-> P, owned by A
 const EDGE_R = randomUUID(); // U -related_to-> B, owned by A
-const CH_POD = randomUUID(); // pod-wide shared (external) channel
+const CH_POD = randomUUID(); // pod-wide shared (group) channel
 const CH_G = randomUUID(); // a channel the guest owns
 
 const BASIC =
@@ -176,17 +181,18 @@ beforeAll(async () => {
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
   for (const t of byName.values()) await h.client!.exec(ddlFor(t));
   const here = path.dirname(fileURLToPath(import.meta.url));
-  await h.client!.exec(
-    readFileSync(
-      path.resolve(
-        here,
-        "../../../database/migrations/0276_exposure_substrate.sql"
-      ),
-      "utf8"
-    )
-  );
+  for (const file of [
+    "0276_exposure_substrate.sql",
+    "0588_person_page_shares.sql",
+  ])
+    await h.client!.exec(
+      readFileSync(
+        path.resolve(here, "../../../database/migrations", file),
+        "utf8"
+      )
+    );
 
-  for (const u of [A, M, G, N, PV, Z]) {
+  for (const u of [A, M, G, N, PV, Z, R]) {
     await q(`insert into users (id, email) values ($1, $2)`, [
       u,
       `${u}@x.test`,
@@ -239,7 +245,7 @@ beforeAll(async () => {
     [randomUUID(), P, G, randomUUID(), PV]
   );
   await q(
-    `insert into channels (id, user_id, workspace_id, channel_type, title) values ($1,$2,null,'external','pod bridge'),($3,$4,null,'ai_thread','mine')`,
+    `insert into channels (id, user_id, workspace_id, channel_type, title) values ($1,$2,null,'group','pod room'),($3,$4,null,'ai_thread','mine')`,
     [CH_POD, A, CH_G, G]
   );
 
@@ -261,6 +267,107 @@ beforeAll(async () => {
   );
   expect(edges).toBe(2);
 }, 180_000);
+
+describe("a person who was sent one page (0588) is contained as a guest", () => {
+  const VERSION = randomUUID();
+  beforeAll(async () => {
+    // A person's account (the floors ask: an agent's needs no seat).
+    await q(`update users set user_type = 'human' where id = $1`, [R]);
+    await q(`insert into document_versions (id, document_id) values ($1,$2)`, [
+      VERSION,
+      D2,
+    ]);
+  });
+  const sendPageTo = (userId: string) =>
+    q(
+      `insert into resource_shares (id, resource_type, resource_id, workspace_id, audience, state, published_at, published_properties, published_document_version_id, grantee_email, grantee_user_id, created_by) values ($1,'document',$2,$3,'person','published',now(),'{}'::jsonb,$4,$5,$6,$7)`,
+      [randomUUID(), D2, W, VERSION, `${userId}@x.test`, userId, A]
+    );
+
+  it("changes nothing and reads no pod-wide channel, before and after a revoke", async () => {
+    // Non-vacuity: without a page they are nobody here, not a guest.
+    expect(await audienceOf(R)).toBe("unknown");
+    await sendPageTo(R);
+    for (const step of ["shared", "revoked"]) {
+      expect(await audienceOf(R), step).toBe("guest");
+      const asR = await as(R);
+      expect(await outcome(asR.workspaces.create({ name: "mine" }))).toBe(
+        "GUEST_REFUSED"
+      );
+      expect(
+        await count(
+          `select count(*)::int as n from workspaces where owner_id = $1`,
+          [R]
+        )
+      ).toBe(0);
+      expect(await canUserSeeChannel(h.db as never, CH_POD, R)).toBe(false);
+      expect(
+        await listChannelAudienceUserIds(h.db as never, CH_POD)
+      ).not.toContain(R);
+      expect(await idsWhere(entityFloorWhere(R))).toEqual(new Set());
+      await q(
+        `update resource_shares set revoked_at = now(), state = 'draft' where grantee_user_id = $1 and revoked_at is null`,
+        [R]
+      );
+    }
+    expect(await canUserSeeChannel(h.db as never, CH_POD, M)).toBe(true);
+  });
+
+  it("the space of their page is DELETED: still no write, no pod-visible read, no channel", async () => {
+    const [gone, open, record] = [randomUUID(), randomUUID(), randomUUID()];
+    const person = randomUUID();
+    await q(
+      `insert into users (id, email, user_type) values ($1, $2, 'human')`,
+      [person, `${person}@x.test`]
+    );
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Gone',$3,'{}'::jsonb),($2,'Open',$3,'{"workspaceVisibility":"pod_visible"}'::jsonb)`,
+      [gone, open, A]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, title) values ($1,$2,$3,'e')`,
+      [record, A, open]
+    );
+    await q(
+      `insert into resource_shares (id, resource_type, resource_id, workspace_id, audience, state, published_at, published_properties, published_document_version_id, grantee_email, grantee_user_id, created_by) values ($1,'document',$2,$3,'person','published',now(),'{}'::jsonb,$4,$5,$6,$7)`,
+      [randomUUID(), randomUUID(), gone, VERSION, `${person}@x.test`, person, A]
+    );
+    expect(await audienceOf(person)).toBe("guest");
+    await q(`delete from workspaces where id = $1`, [gone]);
+    // The cascade took the row: nothing says "was sent a page" any more.
+    expect(await audienceOf(person)).toBe("unknown");
+
+    const asPerson = await as(person);
+    for (const act of [
+      asPerson.workspaces.create({ name: "mine" }),
+      asPerson.apiKeys.create({
+        keyName: "k",
+        scope: ["hub-protocol.read"],
+        grant: { permissions: ["*"] },
+      }),
+    ])
+      expect(await outcome(act)).toBe(`FORBIDDEN: ${NO_SEAT_REFUSED_MESSAGE}`);
+    expect(
+      await count(
+        `select count(*)::int as n from workspaces where owner_id = $1`,
+        [person]
+      )
+    ).toBe(0);
+    expect((await idsWhere(entityFloorWhere(person))).has(record)).toBe(false);
+    expect((await idsWhere(entityFloorWhere(M))).has(record)).toBe(true);
+    expect(await canUserSeeChannel(h.db as never, CH_POD, person)).toBe(false);
+    // Later cases count what A may write.
+    await q(`delete from entities where id = $1`, [record]);
+    await q(`delete from workspaces where id = $1`, [open]);
+  });
+
+  it("takes nothing from a member or from a person with a project seat", async () => {
+    for (const u of [M, PV]) {
+      await sendPageTo(u);
+      expect(await audienceOf(u)).toBe("member");
+    }
+  });
+});
 
 describe("B1 — a guest cannot become a participant", () => {
   it("the principals resolve to the expected audiences", async () => {

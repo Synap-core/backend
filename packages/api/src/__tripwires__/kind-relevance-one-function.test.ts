@@ -90,6 +90,8 @@ describe("tripwire: a kind's relevance to a space has ONE rule and ONE read", ()
       // Home's "made" lines and the health check on declared outputs: what
       // the space MAKES, not how a kind matters to it.
       "api/src/services/lifecycle/homes.ts",
+      // Which processes make a kind, for the kind's own page: no space in it.
+      "api/src/services/profiles/admin-kinds-overview.ts",
       THE_READ,
       "api/src/services/space-contract/space-health-sources.ts",
     ]);

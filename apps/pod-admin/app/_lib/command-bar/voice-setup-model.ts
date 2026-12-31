@@ -4,37 +4,27 @@
  * The input draws its microphone only when `GET /api/media/transcribe`
  * answers `available: true` (`voice-model.ts`, `micShown`). When it answers
  * `available: false`, the input draws a setup door instead, and this file
- * decides what that door offers: ONLY the engines this viewer can reach now,
- * each with what happens to the audio, in plain words. Nothing is offered
- * that cannot be pressed (rule ui-composition §3, §12).
+ * decides what that door offers: ONLY what this viewer can press now, each
+ * with what happens to the audio, in plain words (rule ui-composition §3,
+ * §12).
  *
- * Two reads, no more:
- *   1. the pod's dictation engines, from the same `GET` that answers
- *      `available` (`engines`, `@synap-core/types/dictation`): its providers
- *      that write down speech, each with why it is not ready, and the tools
- *      already on the viewer's computers. Provider options are an admin's;
- *      a provider the pod lacks (Groq, OpenAI) is offered to add, through
- *      the existing add flow (`AddProviderModal`, prefilled);
- *   2. the tools that could be installed, found by the `transcribe_media`
- *      intent (`knowledge.find`, its marketplace arm, which matches packages
- *      by their declared `provides`): the catalog, discovery's door.
+ * One read: the pod's dictation engines, from the same `GET`
+ * (`@synap-core/types/dictation`). The cloud providers are a pod admin's to
+ * set up; one the pod lacks (Groq, OpenAI) is offered to add, through the
+ * existing add flow (`AddProviderModal`, prefilled). With cloud engines off
+ * for the pod, no provider would be used: the one option is to allow them.
  *
- * Dictation itself goes ONLY through the AI service (`media-transcribe.ts`
- * calls `client.transcribe`), so a computer tool does not give this input a
- * microphone yet; its option says so rather than promising it.
+ * The pod's own speech engine is SHOWN, never offered: whoever runs the
+ * pod's server switches it on. A tool on a computer is not a dictation
+ * engine: it cannot take a microphone clip.
  */
 
 import {
   providerEngineId,
-  toolEngineId,
   type DictationEngine,
 } from "@synap-core/types/dictation";
 
-import { aiProviderHref, navHref } from "../../../lib/console-nav";
-import {
-  isMarketKind,
-  type MarketEntryRef,
-} from "../../(admin)/marketplace/_lib/market-address";
+import { aiProviderHref, intelligenceHref } from "../../../lib/console-nav";
 import type { VoiceSetupCopyKey } from "./voice-setup-copy";
 import type { VoiceDoorStatus } from "./voice-model";
 
@@ -79,54 +69,6 @@ export const TRANSCRIBING_PRESETS = [
 
 export type TranscribingPreset = (typeof TRANSCRIBING_PRESETS)[number];
 
-// ── Computer tools ──────────────────────────────────────────────────────
-
-/** The intent a transcription engine declares (`0413_media_intents.sql`). */
-export const TRANSCRIBE_INTENT = "transcribe_media";
-
-/**
- * What `knowledge.find` is asked to find the tools: one word, one intent
- * (`limit: 1`), so its marketplace arm answers for that intent alone (the
- * arm follows the first unserved or the best intent of the matches).
- */
-export const TRANSCRIBE_FIND = {
-  query: "transcribe",
-  catalogs: ["intents"],
-  limit: 1,
-} as const;
-
-/** One package of `knowledge.find`'s marketplace arm, the fields this reads. */
-export interface ToolMatchLike {
-  slug: string;
-  name: string;
-  kind: string;
-  runsOn?: ReadonlyArray<string>;
-  computers?: ReadonlyArray<{ canInstall?: boolean }>;
-}
-
-/** `knowledge.find`'s answer, the fields this reads. */
-export interface FindAnswerLike {
-  intents?: { matches: ReadonlyArray<{ intent: string }> };
-  marketplace?: { matches: ReadonlyArray<ToolMatchLike> } | { error: string };
-}
-
-/** Where a computer tool stands on the viewer's computers. */
-export type ToolMark = "connected" | "installing" | "failed";
-
-/** A tool engine's mark, from its state (the pod reads its installations). */
-export function toolMark(engine: DictationEngine): ToolMark {
-  if (engine.reason === "installing") return "installing";
-  if (engine.reason === "install_failed") return "failed";
-  return "connected";
-}
-
-/** What a marked tool's row says next, naming its computer. */
-const MARK_NEXT: Readonly<Record<ToolMark, VoiceSetupCopyKey>> = {
-  connected: "option.tool.connected",
-  installing: "option.tool.installing",
-  failed: "option.tool.failed",
-};
-
 // ── The view ────────────────────────────────────────────────────────────
 
 /**
@@ -155,42 +97,33 @@ export function enginesRead(
 }
 
 export type SetupAction =
-  /**
-   * Open the provider's page (turn it on, or give it a key). `market`: the
-   * package to show in the Marketplace modal where there is one; `href` is
-   * its page, for where there is none.
-   */
-  | { kind: "open"; href: string; market?: MarketEntryRef }
+  /** Open the page where it is set up. */
+  | { kind: "open"; href: string }
   /** Open the add form, prefilled. */
   | { kind: "add"; preset: TranscribingPreset };
 
 export interface SetupOption {
   /** Stable key for the list. */
   id: string;
-  /** Which of the three engines it is. */
-  engine: "your-provider" | "add-provider" | "computer-tool";
+  /** What it is. */
+  engine: "your-provider" | "add-provider" | "allow-cloud";
   title: SetupWords;
   /** What pressing it leads to. */
   next: SetupWords;
-  /** What happens to the audio. */
-  privacy: SetupWords;
-  /** A limit the person must know before choosing it. */
-  caveat?: SetupWords;
-  /** Where a computer tool stands on the viewer's computers, as a mark. */
-  mark?: ToolMark;
+  /** What happens to the audio; absent when the option names no engine. */
+  privacy?: SetupWords;
   action: SetupAction;
 }
 
 export type VoiceSetupView =
   | { state: "loading" }
   | { state: "failed" }
-  /** Nothing this viewer can press: say so, and the one door to add one. */
-  | { state: "none"; installHref: string }
   | {
-      state: "options";
+      /** `none`: nothing this viewer can press; it says so. */
+      state: "none" | "options";
       options: SetupOption[];
-      /** The computer tools are still being read: the options stand meanwhile. */
-      toolsPending: boolean;
+      /** The pod's own engine, to show with its state; null = not switched on. */
+      podEngine: DictationEngine | null;
     };
 
 const cloudPrivacy = (name: string): SetupWords => ({
@@ -233,70 +166,36 @@ function providerOption(engine: DictationEngine): SetupOption {
   };
 }
 
-/** The computer tools serving the intent, from the find answer; [] when none. */
-export function computerTools(answer: FindAnswerLike): ToolMatchLike[] {
-  // The marketplace arm answers for the one intent asked (`TRANSCRIBE_FIND`);
-  // keep it only when that intent is the transcription one.
-  const intended = answer.intents?.matches[0]?.intent === TRANSCRIBE_INTENT;
-  const market = answer.marketplace;
-  if (!intended || !market || !("matches" in market)) return [];
-  return market.matches.filter(
-    (m) => m.kind === "capability" && (m.runsOn ?? []).includes("computer")
-  );
-}
+const ALLOW_CLOUD: SetupOption = {
+  id: "allow-cloud",
+  engine: "allow-cloud",
+  title: { key: "option.allowCloud" },
+  next: { key: "option.allowCloud.next" },
+  action: { kind: "open", href: intelligenceHref("models") },
+};
 
-const TOOL_BASE = {
-  engine: "computer-tool",
-  privacy: { key: "privacy.computer" },
-  // Said even once it is connected: the microphone still goes through the
-  // AI service only (`media-transcribe.ts`).
-  caveat: { key: "option.tool.notDictation" },
-} as const;
-
-/** A tool already on one of the viewer's computers: that computer is its door. */
-function installedToolOption(engine: DictationEngine): SetupOption {
-  const mark = toolMark(engine);
-  return {
-    ...TOOL_BASE,
-    id: engine.id,
-    title: { key: "option.tool", vars: { name: engine.label } },
-    mark,
-    next: {
-      key: MARK_NEXT[mark],
-      vars: { computer: engine.computer?.name ?? engine.label },
-    },
-    action: { kind: "open", href: engine.setupHref ?? navHref("marketplace") },
-  };
-}
-
-/** A tool on none of the viewer's computers: its Marketplace page. */
-function catalogToolOption(tool: ToolMatchLike): SetupOption {
-  // `computers` is listed for a capability that runs on one: none of them
-  // can take it means the package page will say why.
-  const somewhere = (tool.computers ?? []).some((c) => c.canInstall);
-  return {
-    ...TOOL_BASE,
-    id: toolEngineId(tool.slug),
-    title: { key: "option.tool", vars: { name: tool.name } },
-    next: { key: somewhere ? "option.tool.install" : "option.tool.noComputer" },
-    action: {
-      kind: "open",
-      href: `${navHref("marketplace")}/${encodeURIComponent(tool.slug)}`,
-      ...(isMarketKind(tool.kind)
-        ? { market: { kind: tool.kind, slug: tool.slug } }
-        : {}),
-    },
-  };
+/** The cloud providers, for one who manages them: the pod's, then those to add. */
+function providerOptions(engines: readonly DictationEngine[]): SetupOption[] {
+  return [
+    ...engines.filter((e) => e.kind === "provider").map(providerOption),
+    ...TRANSCRIBING_PRESETS.filter(
+      (preset) =>
+        !engines.some((e) => e.id === providerEngineId(preset.providerId))
+    ).map((preset): SetupOption => ({
+      id: `add:${preset.providerId}`,
+      engine: "add-provider",
+      title: { key: "option.add", vars: { name: preset.name } },
+      next: { key: "option.add.next", vars: { name: preset.name } },
+      privacy: cloudPrivacy(preset.name),
+      action: { kind: "add", preset },
+    })),
+  ];
 }
 
 /**
- * What the setup door offers this viewer: the provider options for one who
- * manages providers (an admin), then the computer tools anyone can ask for.
- * A read still in flight waits; a failed read is said, never shown as
- * "nothing" (rule ui-composition §2). The engines come with the door's own
- * status read; the catalog's tools (a find over the whole registry, the slow
- * read) do not hold up the options already known: they are drawn at once,
- * with the tools marked pending until they land.
+ * What the setup door offers this viewer, and the pod's own engine beside
+ * it. A read still in flight waits; a failed read is said, never shown as
+ * "nothing" (rule ui-composition §2).
  */
 export function voiceSetupView(input: {
   /**
@@ -306,47 +205,23 @@ export function voiceSetupView(input: {
   managesProviders: boolean;
   /** The pod's engines (`GET /api/media/transcribe`, `engines`). */
   engines: Read<readonly DictationEngine[]>;
-  /** `knowledge.find` for the transcription intent. */
-  tools: Read<FindAnswerLike>;
+  /** The pod answered that its cloud switch is why there is no engine. */
+  cloudOff?: boolean;
 }): VoiceSetupView {
-  const { managesProviders, engines, tools } = input;
-  if (engines.state === "loading") return { state: "loading" };
-  if (engines.state === "failed") return { state: "failed" };
-
-  const options: SetupOption[] = [];
-  if (managesProviders) {
-    for (const engine of engines.value)
-      if (engine.kind === "provider") options.push(providerOption(engine));
-    for (const preset of TRANSCRIBING_PRESETS) {
-      if (
-        engines.value.some((e) => e.id === providerEngineId(preset.providerId))
-      )
-        continue;
-      options.push({
-        id: `add:${preset.providerId}`,
-        engine: "add-provider",
-        title: { key: "option.add", vars: { name: preset.name } },
-        next: { key: "option.add.next", vars: { name: preset.name } },
-        privacy: cloudPrivacy(preset.name),
-        action: { kind: "add", preset },
-      });
-    }
-  }
-  const installed = engines.value.filter((e) => e.kind === "tool");
-  for (const engine of installed) options.push(installedToolOption(engine));
-  if (tools.state === "read")
-    for (const tool of computerTools(tools.value)) {
-      if (installed.some((e) => e.id === toolEngineId(tool.slug))) continue;
-      options.push(catalogToolOption(tool));
-    }
-
-  const toolsPending = tools.state === "loading";
-  if (options.length === 0) {
-    if (toolsPending) return { state: "loading" };
-    // A viewer without providers has only the tools to read: their
-    // failure is the whole answer.
-    if (tools.state === "failed") return { state: "failed" };
-    return { state: "none", installHref: navHref("marketplace") };
-  }
-  return { state: "options", options, toolsPending };
+  const { managesProviders, engines } = input;
+  if (engines.state !== "read") return { state: engines.state };
+  // With the pod's own engine down, the pod names that as the reason: a
+  // provider it lists as not allowed then says the switch is off.
+  const cloudOff =
+    input.cloudOff || engines.value.some((e) => !e.privacy.allowedByPolicy);
+  const options = !managesProviders
+    ? []
+    : cloudOff
+      ? [ALLOW_CLOUD]
+      : providerOptions(engines.value);
+  return {
+    state: options.length > 0 ? "options" : "none",
+    options,
+    podEngine: engines.value.find((e) => e.kind === "service") ?? null,
+  };
 }

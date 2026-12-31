@@ -74,7 +74,6 @@ vi.mock("@synap/events", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    emitSideEffects: async () => undefined,
     // A run's end is OWED for real (the outbox row is read below); its
     // delivery after commit is the fan-out, not what this file measures.
     dispatchOwed: async () => 0,
@@ -251,12 +250,24 @@ async function message(p: {
   authorType: string;
   content: string;
   at?: string;
+  metadata?: Record<string, unknown>;
+  parentId?: string;
 }): Promise<string> {
   const id = randomUUID();
   await q(
-    `insert into messages (id, channel_id, role, author_type, user_id, content, hash, timestamp)
-     values ($1, $2, $3, $4, $5, $6, 'h', coalesce($7::timestamptz, now()))`,
-    [id, p.channelId, p.role, p.authorType, p.userId, p.content, p.at ?? null]
+    `insert into messages (id, channel_id, role, author_type, user_id, content, hash, timestamp, metadata, parent_id)
+     values ($1, $2, $3, $4, $5, $6, 'h', coalesce($7::timestamptz, now()), $8::jsonb, $9)`,
+    [
+      id,
+      p.channelId,
+      p.role,
+      p.authorType,
+      p.userId,
+      p.content,
+      p.at ?? null,
+      p.metadata ? JSON.stringify(p.metadata) : null,
+      p.parentId ?? null,
+    ]
   );
   return id;
 }
@@ -302,6 +313,7 @@ beforeAll(async () => {
   await h.client!.exec(migration("0537_session_runners_verdict_reason.sql"));
   await h.client!.exec(migration("0538_session_runners_fence_actor.sql"));
   await h.client!.exec(migration("0557_session_runners_reason_code.sql"));
+  await h.client!.exec(migration("0572_session_blocks.sql"));
   // The event outbox as shipped (its dedupe index): a run's end owes its
   // fact there, keyed on the run.
   await h.client!.exec(`DROP TABLE IF EXISTS "event_outbox"`);
@@ -585,6 +597,99 @@ describe("the session change feed", () => {
     expect((ev.message as { text: string }).text).toBe(
       "Switch to the EU account please"
     );
+  });
+
+  it("owner_message: a screen comment and the owner's reply in it carry `comment` (thread, screen, how to reply)", async () => {
+    const { sessionId, channelId } = await seed();
+    const screen = {
+      shown: { kind: "page" },
+      route: "/display/board?pack=local",
+      build: { source: "preview", tag: "slot-3", sha: "abc1234" },
+      viewport: { w: 390, h: 844 },
+      screenshot: randomUUID(),
+    };
+    const owner = {
+      channelId,
+      userId: OWNER,
+      role: "user",
+      authorType: "human",
+    };
+    const root = await message({
+      ...owner,
+      content: "The Keep button is missing",
+      at: "2026-10-18T10:00:01.000Z",
+      metadata: { anchor: { kind: "session", sessionId, screen } },
+    });
+    const reply = await message({
+      ...owner,
+      content: "Still missing after your fix",
+      at: "2026-10-18T10:00:02.000Z",
+      parentId: root,
+    });
+    const plain = await message({
+      ...owner,
+      content: "Unrelated note",
+      at: "2026-10-18T10:00:03.000Z",
+    });
+    // Not a screen comment: another session's anchor, a proposal thread and
+    // a reply in one.
+    const foreign = await message({
+      ...owner,
+      content: "foreign anchor",
+      at: "2026-10-18T10:00:04.000Z",
+      metadata: {
+        anchor: { kind: "session", sessionId: randomUUID(), screen },
+      },
+    });
+    const proposalRoot = await message({
+      ...owner,
+      content: "about the proposal",
+      at: "2026-10-18T10:00:05.000Z",
+      metadata: { anchor: { proposalId: randomUUID(), contentVersion: 1 } },
+    });
+    const proposalReply = await message({
+      ...owner,
+      content: "reply about the proposal",
+      at: "2026-10-18T10:00:06.000Z",
+      parentId: proposalRoot,
+    });
+    const res = await hubWait(
+      sessionId,
+      `events=owner_message&since=${encodeURIComponent(BEFORE)}&timeoutSeconds=1`
+    );
+    const byId = new Map(res.body.events!.map((e) => [e.id, e]));
+    expect([...byId.keys()]).toEqual([
+      root,
+      reply,
+      plain,
+      foreign,
+      proposalRoot,
+      proposalReply,
+    ]);
+    expect(byId.get(root)!.comment).toEqual({
+      threadId: root,
+      reply: false,
+      screen,
+      replyWith: {
+        mcp: {
+          tool: "synap_post_message",
+          arguments: { comment: { replyTo: root } },
+        },
+        hub: {
+          method: "POST",
+          path: "/api/hub/comments",
+          body: { parentId: root },
+        },
+      },
+    });
+    expect(byId.get(reply)!.comment).toMatchObject({
+      threadId: root,
+      reply: true,
+      screen,
+    });
+    for (const id of [plain, foreign, proposalRoot, proposalReply]) {
+      expect(byId.get(id)!.comment, id).toBeUndefined();
+    }
   });
 
   it("the cursor is exclusive at millisecond precision: a microsecond row is never handed out twice", async () => {
@@ -1864,6 +1969,27 @@ describe("a run's end is an owed fact (focus_session.run_ended)", () => {
     "x-synap-run-reason": encodeURIComponent(
       `needs the GitHub token ${TOKEN} to push`
     ),
+  });
+
+  it("a FAILED end with no reason is a named state: stored, served and owed as no_reason_reported with its exit code, holding nothing", async () => {
+    const { sessionId } = await seed();
+    await run(report(OWNER), {
+      state: "ended",
+      headers: {
+        "x-synap-session": sessionId,
+        "x-synap-run-exit": "1",
+        "x-synap-run-verdict": "failed",
+      },
+    });
+    const [served] = await loadSessionRunners(sessionId);
+    expect(served!.verdictReason).toMatch(/^no_reason_reported: .*exit code 1/);
+    expect(served!.reasonCode).toBeNull();
+    const owed = await facts(sessionId);
+    expect(owed).toHaveLength(1);
+    expect(owed[0]!.payload.data.reason).toMatch(
+      /^no_reason_reported: .*exit code 1/
+    );
+    expect(owed[0]!.payload.data.verdict).toBe("failed");
   });
 
   it("an end that says how it ended owes ONE fact: its verdict, exit, launcher and a redacted reason, never a key or a process", async () => {

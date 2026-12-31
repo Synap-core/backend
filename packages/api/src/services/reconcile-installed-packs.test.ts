@@ -29,6 +29,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     ),
   };
 });
+// Its own suite: installed-template.pglite.test.ts.
+vi.mock("./template-apply/installed-template.js", () => ({
+  installedForStart: async () => ({}),
+}));
 vi.mock(
   "./playbooks/reconcile-installed-playbooks.js",
   async (importOriginal) => ({
@@ -39,6 +43,11 @@ vi.mock(
     reconcileWorkspacePlaybooksToTemplate: playbooksMock,
   })
 );
+
+// The label pass reads the pod's own tables (its own test, with a database).
+vi.mock("./extensions/label-unlabelled.js", () => ({
+  labelUnlabelledRows: vi.fn(async () => ({ labelled: [], doubtful: 0 })),
+}));
 
 import { reconcileInstalledPacks } from "./reconcile-installed-packs.js";
 import type { TemplateCatalogView } from "./template-health.js";

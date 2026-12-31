@@ -12,7 +12,9 @@
  * on the parent `OpenAPIHono` (see hub-protocol-rest.ts).
  */
 
+import { sessionOfWrite } from "../_middleware/session.js";
 import { TIME_READ_CAPS } from "@synap-core/types/cell-bridge";
+import { DELETE_PACK_MAX_ITEMS } from "@synap-core/types/proposals/item-pack";
 import { createRoute, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import {
@@ -145,6 +147,7 @@ import {
 import { canWrite, userPrincipal } from "../../../access/door.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import { partialSearchNotice } from "../../../services/knowledge/synthesize.js";
 import {
   limitEnhanceOfError,
   recordLimit,
@@ -153,6 +156,20 @@ import {
   moveHoldArgs,
   moveHoldInputShape,
 } from "../../../services/lifecycle/hold-input.js";
+
+/** What a recall says when its vector half did not answer; else nothing. */
+const partialSearch = async (
+  vectorDown: boolean,
+  asked: Parameters<typeof partialSearchNotice>[1]
+): Promise<{ notice?: string; degraded?: string[] }> => {
+  const degraded = vectorDown ? ["semantic:vector-down"] : [];
+  const notice = await partialSearchNotice(degraded, asked, "hub");
+  return notice ? { notice, degraded } : {};
+};
+const partialSearchSchema = {
+  notice: z.string().optional(),
+  degraded: z.array(z.string()).optional(),
+};
 
 /** The shallow `impact` block attached to an update response (additive). */
 interface UpdateImpactBlock {
@@ -2037,6 +2054,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         content: {
           "application/json": {
             schema: z.object({
+              ...partialSearchSchema,
               entities: z.array(z.record(z.string(), z.unknown())),
               source: z.enum(["hybrid", "typesense"]),
             }),
@@ -2074,7 +2092,11 @@ export function registerEntitiesRoutes(app: HubHono): void {
     // Hybrid recall (pgvector + Typesense + RRF), optionally type-scoped — the
     // ONE canonical implementation, shared with the retrieval engine so the two
     // paths can't drift. (POST /entities/retrieve adds type inference on top.)
-    const { ids: rankedIds, usedVector } = await hybridRecall({
+    const {
+      ids: rankedIds,
+      usedVector,
+      vectorDown,
+    } = await hybridRecall({
       query,
       userId,
       workspaceId,
@@ -2082,9 +2104,18 @@ export function registerEntitiesRoutes(app: HubHono): void {
       limit,
     });
     const source: "hybrid" | "typesense" = usedVector ? "hybrid" : "typesense";
+    const partly = await partialSearch(vectorDown, {
+      userId,
+      query,
+      workspaceId,
+      kind: profileSlug,
+    });
 
     if (rankedIds.length === 0) {
-      return c.json({ entities: [] as Record<string, unknown>[], source }, 200);
+      return c.json(
+        { ...partly, entities: [] as Record<string, unknown>[], source },
+        200
+      );
     }
 
     // ── Fetch full entity rows for top ids ─────────────────────────────────
@@ -2120,7 +2151,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         .filter((r): r is NonNullable<typeof r> => r !== undefined);
 
       return c.json(
-        { entities: ordered as Record<string, unknown>[], source },
+        { ...partly, entities: ordered as Record<string, unknown>[], source },
         200
       );
     } catch (err) {
@@ -2171,6 +2202,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         content: {
           "application/json": {
             schema: z.object({
+              ...partialSearchSchema,
               entities: z.array(z.record(z.string(), z.unknown())),
               understanding: z.record(z.string(), z.unknown()),
               source: z.enum(["hybrid", "typesense"]),
@@ -2229,7 +2261,17 @@ export function registerEntitiesRoutes(app: HubHono): void {
         limit: body.limit,
         catalog,
       });
-      return c.json(result, 200);
+      return c.json(
+        {
+          ...(await partialSearch(result.vectorDown, {
+            userId,
+            query: body.query,
+            workspaceId,
+          })),
+          ...result,
+        },
+        200
+      );
     } catch (err) {
       logger.error({ err, userId }, "POST /entities/retrieve failed");
       return c.json(
@@ -2393,7 +2435,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       // resolveActorId is kept for its validation side-effect above; the entity
       // is attributed via resolvedAgentUserId below, so its return is unused.
 
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         workspaceId: effectiveWorkspaceId,
         userId,
@@ -3570,7 +3612,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
       const caller = await getCaller(c, {
         workspaceId: getConfinedWorkspace(c, body.workspaceId ?? null) ?? null,
         userId,
-        sessionId: body.sessionId ?? c.get("sessionId") ?? null,
+        sessionId: (await sessionOfWrite(c, body.sessionId)) ?? null,
       });
       // body.agentUserId wins; fall back to the auto-injected context value so
       // agents using their own API key get proposal attribution without passing it.
@@ -3589,6 +3631,88 @@ export function registerEntitiesRoutes(app: HubHono): void {
       return c.json(result, 200);
     } catch (err) {
       logger.error({ err }, "POST /entities/batch-update failed");
+      return c.json(
+        { error: err instanceof Error ? err.message : "Unknown error" },
+        httpStatusForTrpcError(err)
+      );
+    }
+  });
+
+  // ── POST /entities/batch-delete ─────────────────────────────────────────
+  // Many records, ONE approval: a THIN door over Hub `deleteEntities`. Static
+  // path, registered before any `/entities/{entityId}` route.
+  const batchDeleteEntitiesRoute = createRoute({
+    method: "post",
+    path: "/entities/batch-delete",
+    tags: ["Entities"],
+    summary: "Ask to delete many entities with one approval",
+    description:
+      `Files ONE proposal to delete up to ${DELETE_PACK_MAX_ITEMS} entities. Always a ` +
+      "proposal, whatever the key: nothing is deleted until a person approves it. " +
+      "Entities already gone, not visible, or not the person's to delete are left out " +
+      "and counted by reason (`leftOut`). Approving soft-deletes the rest, keeps any a " +
+      "person changed meanwhile, and one Undo puts them all back. Supports " +
+      "`Idempotency-Key`.",
+    request: {
+      body: {
+        content: {
+          "application/json": {
+            schema: z.object({
+              userId: z.string().optional(),
+              agentUserId: z.string().uuid().optional(),
+              workspaceId: z.string().uuid().optional(),
+              sessionId: z.string().uuid().optional(),
+              entityIds: z
+                .array(z.string().uuid())
+                .min(1)
+                .max(DELETE_PACK_MAX_ITEMS),
+              reasoning: z.string().optional(),
+            }),
+          },
+        },
+      },
+    },
+    responses: {
+      ...trpcErrorResponses,
+      200: {
+        description:
+          "`proposed` (with `proposalId`, `count`, `kinds`, `leftOut`), or `nothing_to_remove`",
+        content: { "application/json": { schema: z.object({}).passthrough() } },
+      },
+    },
+  });
+
+  app.openapi(batchDeleteEntitiesRoute, async (c): Promise<any> => {
+    if (!hasScope(c.get("scopes"), "hub-protocol.write")) {
+      return c.json({ error: "Missing scope: hub-protocol.write" }, 403);
+    }
+    const body = c.req.valid("json");
+    const authUserId = c.get("userId") as string | undefined;
+    if (!authUserId) return c.json({ error: "Unauthenticated" }, 403);
+    const userId = actingUserIdFor(c, body.userId);
+    if (!userId) {
+      return c.json(
+        { error: "userId does not match the authenticated session" },
+        403
+      );
+    }
+    try {
+      const caller = await getCaller(c, {
+        workspaceId: getConfinedWorkspace(c, body.workspaceId ?? null) ?? null,
+        userId,
+        sessionId: (await sessionOfWrite(c, body.sessionId)) ?? null,
+      });
+      const resolvedAgentUserId =
+        body.agentUserId ?? (c.get("agentUserId") as string | undefined);
+      const result = await caller.entities.deleteEntities({
+        userId,
+        ...(resolvedAgentUserId ? { agentUserId: resolvedAgentUserId } : {}),
+        entityIds: body.entityIds,
+        ...(body.reasoning ? { reasoning: body.reasoning } : {}),
+      });
+      return c.json(result, 200);
+    } catch (err) {
+      logger.error({ err }, "POST /entities/batch-delete failed");
       return c.json(
         { error: err instanceof Error ? err.message : "Unknown error" },
         httpStatusForTrpcError(err)
@@ -3725,7 +3849,7 @@ export function registerEntitiesRoutes(app: HubHono): void {
         return c.json({ error: actorResolution.error }, 400);
       // resolveActorId is kept for its validation side-effect above; the entity
       // is attributed via resolvedAgentUserId below, so its return is unused.
-      const sessionId = body.sessionId ?? c.get("sessionId") ?? null;
+      const sessionId = (await sessionOfWrite(c, body.sessionId)) ?? null;
       const caller = await getCaller(c, {
         workspaceId: effectiveWorkspaceId,
         userId,

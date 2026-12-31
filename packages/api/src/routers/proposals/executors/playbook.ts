@@ -11,7 +11,19 @@ import {
   setRunStatus,
   transitionProposal,
   ownerOfProposal,
+  automations,
+  pinAutomationPlaybooks,
+  ownedByPerson,
+  and,
+  isNull,
+  endedByNoPersonSet,
+  UNDECIDED_PROPOSAL_STATUSES,
 } from "@synap/database";
+import {
+  movedOnSentence,
+  subjectsMovedOn,
+} from "../../../services/playbooks/start-moved-on.js";
+import { discardProposalSourceBlob } from "../../../utils/store-entity-source-blob.js";
 import { LIVE_RUN_STATUSES } from "@synap-core/types/units";
 // `createLinks` is the ONE link door and it lives in @synap/api, not
 // @synap/database — the database package's `ensure-external-channel.ts` says so
@@ -51,12 +63,16 @@ import { findInFlightRunSession } from "@synap/jobs/utils/run-in-flight.js";
  */
 export function missingRunArgs(input: {
   declaredParamCount: number;
-  hasSubjectProfile: boolean;
+  /** The stored column: it also holds a schedule, which names no subject. */
+  subjectProfile: unknown;
   carriedParams: Record<string, unknown> | undefined;
   carriedSubjectId: string | undefined;
 }): { needsParams: boolean; needsSubject: boolean; refuse: boolean } {
   const needsParams = input.declaredParamCount > 0 && !input.carriedParams;
-  const needsSubject = input.hasSubjectProfile && !input.carriedSubjectId;
+  const needsSubject =
+    typeof (
+      input.subjectProfile as { profileSlug?: unknown } | null | undefined
+    )?.profileSlug === "string" && !input.carriedSubjectId;
   return { needsParams, needsSubject, refuse: needsParams || needsSubject };
 }
 
@@ -64,20 +80,24 @@ export function missingRunArgs(input: {
  * Why an approved run did not start — ONE sentence per non-running outcome of
  * `playbooks.run`, shown after "Couldn't apply — ". Each one says what to do.
  */
-export function notStartedReason(result: {
-  status: "proposed" | "blocked" | "skipped" | "draft" | "already_running";
-  message: string;
-  session?: { id?: unknown } | null;
-}): string {
+export function notStartedReason(
+  result: {
+    status: "proposed" | "blocked" | "skipped" | "draft" | "already_running";
+    message: string;
+    session?: { id?: unknown } | null;
+  },
+  /** What a live run is the one run of: its subject, else the goal's check. */
+  on: "record" | "check" = "record"
+): string {
   if (result.status === "already_running") {
     // One live run per object: the person already has a live run of this
-    // playbook on this record, so approving would start a second one. The
+    // playbook on this record (or on this goal's check), so approving would start a second one. The
     // claim is released: approve again once that run has ended.
     const id =
       typeof result.session?.id === "string"
         ? ` (session ${result.session.id})`
         : "";
-    return `this playbook is already running on this record${id}, so approving did not start a second run — open that run, or approve again once it has ended`;
+    return `this playbook is already running on this ${on}${id}, so approving did not start a second run — open that run, or approve again once it has ended`;
   }
   if (result.status === "proposed") {
     // The approver's OWN check refused (the agent's policy is not consulted on
@@ -653,7 +673,7 @@ export function registerPlaybookExecutors(): void {
   // is "propose" re-proposed on approval and could never be applied.)
   registerProposalExecutor({
     key: "playbook/run",
-    async execute({ proposal, userId, input, deps }) {
+    async execute({ proposal, userId, input, deps, thisRunOnly }) {
       const raw = (proposal.data ?? {}) as Record<string, unknown>;
       const inner = (raw.data ?? {}) as Record<string, unknown>;
       // `playbookId`, not `id` — and NOT `proposal.targetId`, which for this
@@ -687,7 +707,11 @@ export function registerPlaybookExecutors(): void {
 
       // Cheap short-circuit only — the at-most-once floor is the CAS claim below.
       const [alreadyDone] = await db
-        .select({ status: proposals.status })
+        .select({
+          status: proposals.status,
+          createdBy: proposals.createdBy,
+          claimedAt: proposals.externalDispatchedAt,
+        })
         .from(proposals)
         .where(eq(proposals.id, input.proposalId));
       if (alreadyDone?.status === ProposalStatus.APPROVED) {
@@ -764,7 +788,7 @@ export function registerPlaybookExecutors(): void {
         typeof inner.subjectId === "string" ? inner.subjectId : undefined;
       const { needsParams, needsSubject, refuse } = missingRunArgs({
         declaredParamCount: declaredParams.length,
-        hasSubjectProfile: playbook.subjectProfile != null,
+        subjectProfile: playbook.subjectProfile,
         carriedParams,
         carriedSubjectId,
       });
@@ -783,6 +807,48 @@ export function registerPlaybookExecutors(): void {
         });
       }
 
+      // A RULE's request is read again against its records as they are NOW: one
+      // that moved on since is not started. When none is left the request ends
+      // as no longer needed (never as failed) and says why. Not while an
+      // earlier approval holds the claim: that one may have started its runs.
+      const asked = readBatchSubjectIds(inner);
+      const movedOn = alreadyDone?.claimedAt
+        ? []
+        : await subjectsMovedOn({
+            workspaceId,
+            createdBy: alreadyDone?.createdBy ?? null,
+            data: raw,
+          });
+      if (movedOn.length > 0 && movedOn.length === asked.length) {
+        // The bell is cleared by the move itself (`settle_proposal`).
+        const [ended] = await transitionProposal(db, {
+          to: ProposalStatus.EXPIRED,
+          from: UNDECIDED_PROPOSAL_STATUSES,
+          ended: { reason: "lifecycle_move" },
+          set: { ...endedByNoPersonSet(), updatedAt: new Date() },
+          where: and(
+            eq(proposals.id, input.proposalId),
+            isNull(proposals.externalDispatchedAt)
+          ),
+        }).returning({ id: proposals.id });
+        // The move is committed (`db`, no transaction). A rule's run request
+        // stages no file today; every door that ends a request discards.
+        if (ended) {
+          await discardProposalSourceBlob({
+            database: db,
+            userId: alreadyDone?.createdBy ?? null,
+            proposalData: raw,
+          });
+        }
+        return {
+          success: false,
+          effect: {
+            applied: "none" as const,
+            reason: await movedOnSentence(movedOn, asked.length, userId),
+          },
+        };
+      }
+
       const { playbooksRouter } = await import("../../playbooks.js");
       const playbookCaller = playbooksRouter.createCaller({
         db,
@@ -799,7 +865,9 @@ export function registerPlaybookExecutors(): void {
       // ONE run per subject. A BATCH proposal (one import's leads, coalesced
       // by `proposeRulePlaybookRun`) lists `subjectIds`; a single one carries
       // `subjectId`. Same door, same arguments, for each.
-      const subjects = readBatchSubjectIds(inner);
+      const subjects = asked.filter(
+        (id) => !movedOn.some((m) => m.subjectId === id)
+      );
       // The role the run's agent wears (`handedRole`), THE approval rule
       // (`roleAtApproval`): one archived since is dropped and said back, the
       // run still handed and started.
@@ -917,7 +985,7 @@ export function registerPlaybookExecutors(): void {
             : {}),
           // A run asked as "start another" stays one once approved; without
           // it the door answers `already_running` while a run is live on the
-          // subject (one live run per object).
+          // subject, or on the goal's check when it has none.
           ...(inner.startAnother === true ? { startAnother: true } : {}),
         });
       // ONE RUN PER SUBJECT for a RULE's run (an activator's proposal): the
@@ -1000,8 +1068,55 @@ export function registerPlaybookExecutors(): void {
         // again once the reason is fixed. A batch whose first subject was
         // already running and whose rest started nothing says the first
         // subject's reason (approve again once that run has ended).
-        return { delivered: false as const, reason: notStartedReason(result) };
+        return {
+          delivered: false as const,
+          reason: notStartedReason(
+            result,
+            !firstSubject && inner.goalCriterionKeys ? "check" : "record"
+          ),
+        };
       });
+
+      const leftOut =
+        movedOn.length > 0
+          ? [await movedOnSentence(movedOn, asked.length, userId)]
+          : [];
+      if (receipt && movedOn.length > 0) {
+        receipt.skipped = [
+          ...(receipt.skipped ?? []),
+          ...movedOn.map(({ subjectId }) => ({
+            subjectId,
+            reason: "moved_on" as const,
+          })),
+        ];
+      }
+
+      // A rule's run its OWNER approves re-approves the playbook as it is now:
+      // the rule starts it on its own again, until someone else edits or
+      // moves it (`automation-playbook-pin.ts`). Not a tap inside an app: that
+      // allows this run only, and the rule asks again until the person approves
+      // one on the pod's own sheet.
+      if (
+        !thisRunOnly &&
+        typeof raw.automationId === "string" &&
+        isLikelyUUID(raw.automationId)
+      ) {
+        const [rule] = await db
+          .select({
+            createdBy: automations.createdBy,
+            workspaceId: automations.workspaceId,
+          })
+          .from(automations)
+          .where(eq(automations.id, raw.automationId));
+        if (rule && (await ownedByPerson(db, rule.createdBy, userId))) {
+          await pinAutomationPlaybooks(
+            db,
+            raw.automationId,
+            [{ playbookId }],
+            rule.workspaceId
+          );
+        }
+      }
 
       // A run that starts now supersedes an earlier failed attempt: the
       // approval's own failure record (`rejectionReason`, `data.failure`,
@@ -1037,7 +1152,9 @@ export function registerPlaybookExecutors(): void {
       const firstSessionId = receipt?.started[0]?.sessionId;
       return {
         success: true,
-        ...(roleRefusals.length > 0 ? { refusals: roleRefusals } : {}),
+        ...(roleRefusals.length + leftOut.length > 0
+          ? { refusals: [...roleRefusals, ...leftOut] }
+          : {}),
         // The approve response's "what this created" (REST/CLI callers).
         ...(firstSessionId
           ? { primaryId: firstSessionId, primaryKind: "session" }
@@ -1312,22 +1429,23 @@ export interface StartedRun {
 }
 
 /**
- * A subject of a batch approval that started nothing because the person
- * already has a live run of the playbook on it (the run door's
- * `already_running`, one live run per object): skipped, never failed. The
- * live session is the run to open.
+ * A subject of a batch approval that started nothing: the person already has
+ * a live run of the playbook on it (the run door's `already_running`, one live
+ * run per object; the live session is the run to open), or the record moved
+ * on since the rule asked (`moved_on`, `start-moved-on.ts`). Skipped, never
+ * failed.
  */
 export interface SkippedRun {
   subjectId: string;
   sessionId?: string;
-  reason: "already_running";
+  reason: "already_running" | "moved_on";
 }
 
 /** What a run approval started — stamped on the proposal as `data.runResult`. */
 export interface BatchRunReceipt {
   started: StartedRun[];
   failed: string[];
-  /** Present only when a subject was skipped (its run was already live). */
+  /** Present only when a subject was skipped. */
   skipped?: SkippedRun[];
 }
 

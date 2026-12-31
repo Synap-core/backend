@@ -104,6 +104,13 @@ export const en = {
   "download.pdf.keepUnchecked":
     "Couldn’t check whether a PDF can be kept with this document, so this opens a print view, where your browser can save it as a PDF.",
   "download.pdf.running": "Making the PDF. It can take up to 3 minutes.",
+  "download.page.pod":
+    "Makes a PDF and keeps it with this page, for anyone who can read it.",
+  "download.page.off": "PDFs aren’t made here, so this page has no PDF.",
+  "download.page.down":
+    "A PDF of this page can’t be made right now. Try again in a few minutes.",
+  "download.page.readOnly":
+    "You can read this page but can’t add to the space it’s kept in, so no PDF can be made.",
   "download.markdown": "Markdown (.md)",
   "download.markdown.desc": "The document’s text, as a file on this computer.",
   "download.markdown.failed": "The Markdown copy couldn’t be made.",
@@ -142,45 +149,152 @@ export const en = {
   "print.failed": "This document couldn’t be read for printing.",
   "print.retry": "Try again",
   "print.untitled": "Untitled document",
+  "share.page.explain":
+    "They open the page’s newest version and nothing else: not the document it was made from. Make it again and they keep that one until you send the new one.",
+  "share.page.checking": "Checking who this page is shared with…",
+  "share.page.unread": "Couldn’t check who this page is shared with.",
+  "share.page.notAllowed":
+    "Only the page’s owner or an admin of its space can share it with a person, or see who has it.",
+  "share.page.noSpace":
+    "This page isn’t in a space, so it can’t be shared with a person. Move it into a space first.",
+  "share.page.emailed": "Invitation sent to {email}.",
+  "share.page.copyLink":
+    "Invitation made for {email}. {mail} Once you leave this page it can’t be shown again.",
+  "share.page.copyLink.until": "It works until {date}.",
+  // Why the link is here to copy: what is known of the email, never more.
+  "share.page.mail.no_mailer":
+    "Email can’t be sent from here: copy this link and send it yourself.",
+  "share.page.mail.no_answer":
+    "The email may still arrive, but nothing confirmed it: copy this link and send it yourself to be sure.",
+  "share.page.mail.not_sent":
+    "No email was sent: copy this link and send it yourself.",
+  "share.page.alreadyInvited":
+    "{email} already has an open invitation, now to the newest version. No new email was sent; for a new link, stop sharing and invite them again.",
+  "share.page.joined": "{email} can open the newest version now.",
+  "share.page.sentVersion": "{email} can open the new version now.",
+  "share.page.sentVersion.invited":
+    "{email} hasn’t joined yet. The invitation link they have now opens the new version.",
+  "share.page.sentVersion.copyLink":
+    "{email} never joined, and their invitation had expired. This new link opens the new version. {mail} Once you leave this page it can’t be shown again.",
+  "share.page.until": "Ends after (optional)",
+  "share.page.until.none": "With no date, they keep it until you stop.",
+  "share.page.until.held": "They keep the end date they have, {date}.",
+  "share.page.until.noEnd": "No end date",
+  "share.page.until.past": "Choose today or a later day.",
+  "share.page.until.unfinished": "Finish the date, or clear it.",
+  "share.page.status.until": "until {date}",
+  "share.page.status.joined": "Can open it",
+  "share.page.status.inviteExpired": "Invitation expired",
+  "share.page.status.expired": "Access ended",
+  "share.page.status.behind": "Has an older version",
+  "share.page.status.blocked": "Can’t open it: sharing is off in this space",
+  "share.page.status.linkNotCopied": "Link not copied yet",
+  "share.page.link.copyTheirs": "Copy their invite link",
+  "share.page.link.again": "The invite link for {email}:",
+  "share.page.link.copyFailed":
+    "Couldn’t copy the invite link. Select it below and copy it yourself.",
+  "share.page.link.field": "Invite link for {email}",
+  "share.page.more": "Sharing with {name}",
+  "share.page.sendVersion": "Send the new version",
+  "share.page.showAll": "Show all {n}",
+  "share.page.truncated": "Only the latest {n} are listed.",
+  "share.page.stop.question": "Stop sharing with {name}?",
+  "share.page.stop.consequence":
+    "They can’t open the page any more, and an unused invitation stops working. A copy already open in their browser can’t be taken back.",
+  "share.page.stopped":
+    "Stopped sharing. A copy already open in their browser can’t be taken back.",
+  "share.page.failed.changed":
+    "This just changed, so nothing was done. The list is up to date now: try again.",
+  "share.page.failed.noVersion":
+    "The page has no saved version to send. Make it again, then invite them.",
+  "share.page.failed.notRead":
+    "Couldn’t check the page’s newest version, so nothing was sent. Try again.",
+  "share.page.failed.version":
+    "This version of the page can’t be opened, so nothing was sent. Make the page again, then send it.",
+  "share.page.failed.ended":
+    "Their access has ended, so nothing was sent. Invite them again.",
+  "share.page.failed.unsure":
+    "No confirmation came back: it may have happened or not. Check the list below, then try again.",
   "share.person.title": "Share with a person",
-  "share.person.explain":
-    "They get read-only access to what is shared in this project, this view included. They can’t change anything.",
   "share.person.email": "Email address",
   "share.person.invite": "Invite",
-  "share.person.checking": "Checking who this view can be shared with…",
-  "share.person.unread": "Couldn’t check who this view can be shared with.",
-  "share.person.retry": "Try again",
-  "share.person.noProject":
-    "This view isn’t part of a project, so it can’t be shared with a person yet. Add it to a project first.",
   "share.person.invalid": "Enter an email address like name@example.com.",
-  "share.person.sending": "Sending the invitation…",
-  "share.person.sent": "Invitation sent to {email}. They can view this.",
-  "share.person.copyLink":
-    "Invitation made for {email}, but the email didn’t go.",
-  "share.person.copyLink.why": "Reason: {why}",
   "share.person.copyLink.copy": "Copy invite link",
   "share.person.copyLink.copied": "Invite link copied",
-  "share.person.copyLink.once": "Copy it now: the link is shown only once.",
-  "share.person.alreadyInvited":
-    "{email} already has an open invitation. Nothing new was sent.",
-  "share.person.alreadyMember": "{email} can already view this.",
   "share.person.proposed": "The invitation to {email} is waiting for approval.",
-  "share.person.refused.pinned":
-    "This view belongs to another project, so it can’t be shared here.",
-  "share.person.refused.notAllowed":
-    "Only people who can edit this view and manage its project can invite someone.",
   "share.person.refused.policy":
     "This space doesn’t allow sharing with people outside it.",
-  "share.person.refused.email": "That doesn’t look like an email address.",
-  "share.person.refused.other": "The invitation wasn’t sent. Try again.",
-  "share.person.failed": "The invitation wasn’t sent. Try again.",
-  "share.person.list.title": "Can view",
-  "share.person.list.joined": "Can view",
   "share.person.list.invited": "Invited",
-  "share.person.list.more": "and {count} more",
-  "share.person.list.failed": "Couldn’t read who can view this.",
-  "share.person.list.retry": "Try again",
   "share.person.list.none": "No one yet.",
+  "share.view.explain":
+    "Someone on your team here sees the live view. Anyone else gets a copy as it is now.",
+  "share.view.notAllowed":
+    "Only the view’s owner, or an owner or admin of its space, can share it with a person.",
+  "share.view.listUnread": "Couldn’t check who has a copy of this view.",
+  "share.view.loading": "Checking who has a copy of this view…",
+  "share.view.checking": "Checking what {email} would see…",
+  "share.view.unread": "Couldn’t check what {email} would see.",
+  "share.view.self": "That’s your own address.",
+  "share.view.copy":
+    "{email} is not on your team here: they get a copy as it is now.",
+  "share.view.copy.here":
+    "{email} is on your team here, but this view is in no space, so only you can open it live. They get a copy as it is now.",
+  "share.view.copy.again": "It replaces the copy they have.",
+  "share.view.copy.rows": "Rows: {rows}.",
+  "share.view.copy.rows.more": "Rows: the first {rows}. The view has more.",
+  "share.view.copy.columns": "Columns: {columns}.",
+  "share.view.copy.leftOut":
+    "Not copied, because they point to other records or are private: {columns}.",
+  "share.view.copy.send": "Send a copy",
+  "share.view.none.type":
+    "{email} is not on your team here, and only a table or a list can be sent as a copy for now.",
+  "share.view.none.type.here":
+    "{email} is on your team here, but this view is in no space, so only you can open it. Only a table or a list can be sent as a copy for now.",
+  "share.view.none.policy":
+    "This space doesn’t allow sharing its views with people outside it.",
+  "share.view.none.filter":
+    "One of this view’s filters can’t be read, so a copy could show more than you mean. Fix the filter first.",
+  "share.view.none.nothing": "Nothing this view shows can be copied.",
+  "share.view.live": "{email} is on your team here: they see the live view.",
+  "share.view.live.all": "They see all the rows you see ({of}).",
+  "share.view.live.some": "They see {seen} of the {of} rows you see.",
+  "share.view.live.some.more":
+    "They see {seen} of the first {of} rows you see.",
+  "share.view.live.zero":
+    "They can open it, but they see none of the rows you see.",
+  "share.view.live.send":
+    "They aren’t notified: copy the link above and send it to them.",
+  "share.view.blocked":
+    "{email} is on your team here but can’t open this view: it is in {space}, and they aren’t.",
+  "share.view.blocked.add": "Add to {space} as Viewer",
+  "share.view.blocked.reach":
+    "Adding them gives them the Viewer role in {space}: they can read everything in it, not only this view.",
+  "share.view.blocked.ask": "Ask {admins} to add them to {space}.",
+  "share.view.blocked.askAny": "Ask an owner or admin of {space} to add them.",
+  "share.view.blocked.orCopy": "Or send only a copy of this view as it is now.",
+  "share.view.added": "{email} is now in {space}, as Viewer.",
+  "share.view.added.proposed":
+    "Adding {email} to {space} is waiting for approval.",
+  "share.view.sent.rows":
+    "The copy holds {rows, plural, one {# row} other {# rows}}.",
+  "share.view.sent.rows.more": "The copy holds the first {rows} rows.",
+  "share.view.joined": "{email} sees the new copy now. They aren’t notified.",
+  "share.view.alreadyInvited":
+    "{email} hasn’t joined yet. The invitation they already have opens the new copy. No new email was sent.",
+  "share.view.failed.changed":
+    "This view just changed, so nothing was sent. Check what will be sent, then try again.",
+  "share.view.failed.unsure":
+    "No confirmation came back: it may have happened or not. Check the list below, then try again.",
+  "share.view.failed.often":
+    "You have checked many addresses in a short time, so nothing was done. Wait ten minutes, then try again.",
+  "share.view.list": "Have a copy",
+  "share.view.list.on": "Copy of {date}",
+  "share.view.again": "Send it as it is now",
+  "share.view.stop.consequence":
+    "They can’t open their copy any more, and an unused invitation stops working. A copy already open in their browser can’t be taken back.",
+  "share.view.col.title": "Title",
+  "share.view.col.created": "Created",
+  "share.view.col.updated": "Updated",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -269,6 +383,14 @@ export const fr: Catalog<typeof en> = {
     "Impossible de vérifier si un PDF peut être gardé avec ce document : une vue d’impression s’ouvre, où votre navigateur peut l’enregistrer en PDF.",
   "download.pdf.running":
     "Création du PDF en cours. Cela peut prendre jusqu’à 3 minutes.",
+  "download.page.pod":
+    "Crée un PDF et le conserve avec cette page, pour toute personne qui peut la lire.",
+  "download.page.off":
+    "Les PDF ne sont pas créés ici : cette page n’a donc pas de PDF.",
+  "download.page.down":
+    "Impossible de créer un PDF de cette page pour le moment. Réessayez dans quelques minutes.",
+  "download.page.readOnly":
+    "Vous pouvez lire cette page mais pas ajouter à l’espace où elle est conservée : aucun PDF ne peut être créé.",
   "download.markdown": "Markdown (.md)",
   "download.markdown.desc":
     "Le texte du document, en fichier sur cet ordinateur.",
@@ -311,50 +433,166 @@ export const fr: Catalog<typeof en> = {
   "print.failed": "Ce document n’a pas pu être lu pour l’impression.",
   "print.retry": "Réessayer",
   "print.untitled": "Document sans titre",
+  "share.page.explain":
+    "Elle ouvre la dernière version de la page et rien d’autre : pas le document dont elle est tirée. Si vous créez la page à nouveau, elle garde cette version jusqu’à ce que vous lui envoyiez la nouvelle.",
+  "share.page.checking":
+    "Vérification des personnes avec qui cette page est partagée…",
+  "share.page.unread":
+    "Impossible de vérifier avec qui cette page est partagée.",
+  "share.page.notAllowed":
+    "Seul le propriétaire de la page ou un administrateur de son espace peut la partager avec une personne, ou voir qui y a accès.",
+  "share.page.noSpace":
+    "Cette page n’est dans aucun espace : elle ne peut pas être partagée avec une personne. Placez-la d’abord dans un espace.",
+  "share.page.emailed": "Invitation envoyée à {email}.",
+  "share.page.copyLink":
+    "Invitation créée pour {email}. {mail} Une fois cette page quittée, il ne pourra plus être affiché.",
+  "share.page.copyLink.until": "Il fonctionne jusqu’au {date}.",
+  "share.page.mail.no_mailer":
+    "L’envoi d’e-mails n’est pas possible ici : copiez ce lien et envoyez-le vous-même.",
+  "share.page.mail.no_answer":
+    "L’e-mail peut encore arriver, mais rien ne le confirme : pour être sûr, copiez ce lien et envoyez-le vous-même.",
+  "share.page.mail.not_sent":
+    "Aucun e-mail n’a été envoyé : copiez ce lien et envoyez-le vous-même.",
+  "share.page.alreadyInvited":
+    "{email} a déjà une invitation ouverte, désormais pour la dernière version. Aucun nouvel e-mail n’a été envoyé ; pour un nouveau lien, arrêtez le partage puis invitez à nouveau.",
+  "share.page.joined": "{email} peut maintenant ouvrir la dernière version.",
+  "share.page.sentVersion":
+    "{email} peut maintenant ouvrir la nouvelle version.",
+  "share.page.sentVersion.invited":
+    "{email} n’a pas encore accepté. Le lien d’invitation déjà reçu ouvre désormais la nouvelle version.",
+  "share.page.sentVersion.copyLink":
+    "{email} n’a jamais accepté, et son invitation avait expiré. Ce nouveau lien ouvre la nouvelle version. {mail} Une fois cette page quittée, il ne pourra plus être affiché.",
+  "share.page.until": "Prend fin après le (facultatif)",
+  "share.page.until.none":
+    "Sans date, l’accès dure jusqu’à ce que vous l’arrêtiez.",
+  "share.page.until.held": "La date de fin actuelle est conservée : {date}.",
+  "share.page.until.noEnd": "Sans date de fin",
+  "share.page.until.past": "Choisissez aujourd’hui ou un jour suivant.",
+  "share.page.until.unfinished": "Complétez la date, ou effacez-la.",
+  "share.page.status.until": "jusqu’au {date}",
+  "share.page.status.joined": "Peut l’ouvrir",
+  "share.page.status.inviteExpired": "Invitation expirée",
+  "share.page.status.expired": "Accès terminé",
+  "share.page.status.behind": "A une version plus ancienne",
+  "share.page.status.blocked":
+    "Ne peut pas l’ouvrir : le partage est désactivé dans cet espace",
+  "share.page.status.linkNotCopied": "Lien pas encore copié",
+  "share.page.link.copyTheirs": "Copier son lien d’invitation",
+  "share.page.link.again": "Le lien d’invitation de {email} :",
+  "share.page.link.copyFailed":
+    "Impossible de copier le lien d’invitation. Sélectionnez-le ci-dessous et copiez-le vous-même.",
+  "share.page.link.field": "Lien d’invitation de {email}",
+  "share.page.more": "Partage avec {name}",
+  "share.page.sendVersion": "Envoyer la nouvelle version",
+  "share.page.showAll": "Tout afficher ({n})",
+  "share.page.truncated": "Seules les {n} dernières sont affichées.",
+  "share.page.stop.question": "Arrêter le partage avec {name} ?",
+  "share.page.stop.consequence":
+    "Cette personne ne pourra plus ouvrir la page, et une invitation non utilisée ne fonctionnera plus. Une copie déjà ouverte dans son navigateur ne peut pas être reprise.",
+  "share.page.stopped":
+    "Partage arrêté. Une copie déjà ouverte dans son navigateur ne peut pas être reprise.",
+  "share.page.failed.changed":
+    "Cela vient de changer : rien n’a été fait. La liste est à jour, réessayez.",
+  "share.page.failed.noVersion":
+    "La page n’a aucune version enregistrée à envoyer. Créez-la à nouveau, puis invitez.",
+  "share.page.failed.notRead":
+    "Impossible de vérifier la dernière version de la page : rien n’a été envoyé. Réessayez.",
+  "share.page.failed.version":
+    "Cette version de la page ne peut pas être ouverte : rien n’a été envoyé. Créez la page à nouveau, puis envoyez-la.",
+  "share.page.failed.ended":
+    "Son accès est terminé : rien n’a été envoyé. Invitez à nouveau cette personne.",
+  "share.page.failed.unsure":
+    "Aucune confirmation reçue : cela a peut-être eu lieu, ou non. Regardez la liste ci-dessous, puis réessayez.",
   "share.person.title": "Partager avec une personne",
-  "share.person.explain":
-    "Elle obtient un accès en lecture seule à ce qui est partagé dans ce projet, cette vue comprise. Elle ne peut rien modifier.",
   "share.person.email": "Adresse e-mail",
   "share.person.invite": "Inviter",
-  "share.person.checking":
-    "Vérification des personnes avec qui cette vue peut être partagée…",
-  "share.person.unread":
-    "Impossible de vérifier avec qui cette vue peut être partagée.",
-  "share.person.retry": "Réessayer",
-  "share.person.noProject":
-    "Cette vue ne fait partie d’aucun projet : elle ne peut pas encore être partagée avec une personne. Ajoutez-la d’abord à un projet.",
   "share.person.invalid": "Saisissez une adresse e-mail comme nom@exemple.fr.",
-  "share.person.sending": "Envoi de l’invitation…",
-  "share.person.sent":
-    "Invitation envoyée à {email}. Cette personne peut la consulter.",
-  "share.person.copyLink":
-    "Invitation créée pour {email}, mais l’e-mail n’est pas parti.",
-  "share.person.copyLink.why": "Raison : {why}",
   "share.person.copyLink.copy": "Copier le lien d’invitation",
   "share.person.copyLink.copied": "Lien d’invitation copié",
-  "share.person.copyLink.once":
-    "Copiez-le maintenant : le lien n’est affiché qu’une seule fois.",
-  "share.person.alreadyInvited":
-    "{email} a déjà une invitation ouverte. Rien de nouveau n’a été envoyé.",
-  "share.person.alreadyMember": "{email} peut déjà consulter cette vue.",
   "share.person.proposed": "L’invitation à {email} attend d’être approuvée.",
-  "share.person.refused.pinned":
-    "Cette vue appartient à un autre projet : elle ne peut pas être partagée ici.",
-  "share.person.refused.notAllowed":
-    "Seules les personnes qui peuvent modifier cette vue et gérer son projet peuvent inviter quelqu’un.",
   "share.person.refused.policy":
     "Cet espace n’autorise pas le partage avec des personnes extérieures.",
-  "share.person.refused.email": "Cela ne ressemble pas à une adresse e-mail.",
-  "share.person.refused.other": "L’invitation n’a pas été envoyée. Réessayez.",
-  "share.person.failed": "L’invitation n’a pas été envoyée. Réessayez.",
-  "share.person.list.title": "Peuvent consulter",
-  "share.person.list.joined": "Peut consulter",
   "share.person.list.invited": "Invitée",
-  "share.person.list.more": "et {count} autres",
-  "share.person.list.failed":
-    "Impossible de lire qui peut consulter cette vue.",
-  "share.person.list.retry": "Réessayer",
   "share.person.list.none": "Personne pour l’instant.",
+  "share.view.explain":
+    "Une personne de votre équipe ici voit la vue en direct. Toute autre personne reçoit une copie dans son état actuel.",
+  "share.view.notAllowed":
+    "Seul le propriétaire de la vue, ou un propriétaire ou administrateur de son espace, peut la partager avec une personne.",
+  "share.view.listUnread":
+    "Impossible de vérifier qui a une copie de cette vue.",
+  "share.view.loading":
+    "Vérification des personnes qui ont une copie de cette vue…",
+  "share.view.checking": "Vérification de ce que {email} verrait…",
+  "share.view.unread": "Impossible de vérifier ce que {email} verrait.",
+  "share.view.self": "C’est votre propre adresse.",
+  "share.view.copy":
+    "{email} ne fait pas partie de votre équipe ici : cette personne reçoit une copie de la vue dans son état actuel.",
+  "share.view.copy.here":
+    "{email} fait partie de votre équipe ici, mais cette vue n’est dans aucun espace : vous seul pouvez l’ouvrir en direct. Cette personne reçoit une copie dans son état actuel.",
+  "share.view.copy.again": "Elle remplace la copie déjà reçue.",
+  "share.view.copy.rows": "Lignes : {rows}.",
+  "share.view.copy.rows.more":
+    "Lignes : les {rows} premières. La vue en contient d’autres.",
+  "share.view.copy.columns": "Colonnes : {columns}.",
+  "share.view.copy.leftOut":
+    "Non copiées, car elles renvoient à d’autres fiches ou sont privées : {columns}.",
+  "share.view.copy.send": "Envoyer une copie",
+  "share.view.none.type":
+    "{email} ne fait pas partie de votre équipe ici, et seul un tableau ou une liste peut être envoyé en copie pour l’instant.",
+  "share.view.none.type.here":
+    "{email} fait partie de votre équipe ici, mais cette vue n’est dans aucun espace : vous seul pouvez l’ouvrir. Seul un tableau ou une liste peut être envoyé en copie pour l’instant.",
+  "share.view.none.policy":
+    "Cet espace n’autorise pas le partage de ses vues avec des personnes extérieures.",
+  "share.view.none.filter":
+    "Un des filtres de cette vue est illisible : une copie pourrait montrer plus que prévu. Corrigez d’abord le filtre.",
+  "share.view.none.nothing":
+    "Rien de ce que montre cette vue ne peut être copié.",
+  "share.view.live":
+    "{email} fait partie de votre équipe ici : cette personne voit la vue en direct.",
+  "share.view.live.all": "Elle voit toutes les lignes que vous voyez ({of}).",
+  "share.view.live.some":
+    "Lignes visibles pour cette personne : {seen} sur les {of} que vous voyez.",
+  "share.view.live.some.more":
+    "Lignes visibles pour cette personne : {seen} sur les {of} premières que vous voyez.",
+  "share.view.live.zero":
+    "Cette personne peut l’ouvrir, mais ne voit aucune des lignes que vous voyez.",
+  "share.view.live.send":
+    "Aucune notification n’est envoyée : copiez le lien ci-dessus et envoyez-le-lui.",
+  "share.view.blocked":
+    "{email} fait partie de votre équipe ici mais ne peut pas ouvrir cette vue : elle est dans {space}, dont cette personne n’est pas membre.",
+  "share.view.blocked.add": "Ajouter à {space} comme Lecteur",
+  "share.view.blocked.reach":
+    "L’ajouter lui donne le rôle Lecteur dans {space} : cette personne peut lire tout ce qui s’y trouve, pas seulement cette vue.",
+  "share.view.blocked.ask": "Demandez à {admins} de l’ajouter à {space}.",
+  "share.view.blocked.askAny":
+    "Demandez à un propriétaire ou administrateur de {space} de l’ajouter.",
+  "share.view.blocked.orCopy":
+    "Ou envoyez seulement une copie de cette vue dans son état actuel.",
+  "share.view.added":
+    "{email} fait maintenant partie de {space}, comme Lecteur.",
+  "share.view.added.proposed":
+    "L’ajout de {email} à {space} attend d’être approuvé.",
+  "share.view.sent.rows":
+    "La copie contient {rows, plural, one {# ligne} other {# lignes}}.",
+  "share.view.sent.rows.more": "La copie contient les {rows} premières lignes.",
+  "share.view.joined":
+    "{email} voit maintenant la nouvelle copie. Aucune notification n’est envoyée.",
+  "share.view.alreadyInvited":
+    "{email} n’a pas encore accepté. L’invitation déjà reçue ouvre la nouvelle copie. Aucun nouvel e-mail n’a été envoyé.",
+  "share.view.failed.changed":
+    "Cette vue vient de changer : rien n’a été envoyé. Vérifiez ce qui sera envoyé, puis réessayez.",
+  "share.view.failed.unsure":
+    "Aucune confirmation reçue : cela a peut-être eu lieu, ou non. Regardez la liste ci-dessous, puis réessayez.",
+  "share.view.failed.often":
+    "Vous avez vérifié beaucoup d’adresses en peu de temps : rien n’a été fait. Attendez dix minutes, puis réessayez.",
+  "share.view.list": "Ont une copie",
+  "share.view.list.on": "Copie du {date}",
+  "share.view.again": "Envoyer l’état actuel",
+  "share.view.stop.consequence":
+    "Cette personne ne pourra plus ouvrir sa copie, et une invitation non utilisée ne fonctionnera plus. Une copie déjà ouverte dans son navigateur ne peut pas être reprise.",
+  "share.view.col.title": "Titre",
+  "share.view.col.created": "Création",
+  "share.view.col.updated": "Modification",
 };
 
 /** The Share popover's and print view's translator, in the ambient catalog locale. */

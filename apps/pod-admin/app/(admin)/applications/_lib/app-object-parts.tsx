@@ -12,7 +12,7 @@ import Link from "next/link";
 import { Button } from "@heroui/react";
 import { KeyRound, User } from "lucide-react";
 import type { ReactNode } from "react";
-import { navHref } from "../../../../lib/console-nav";
+import { navHref, personHref } from "../../../../lib/console-nav";
 import { formatRelative } from "../../../../lib/format";
 import { CopyButton } from "../../../_lib/copy-button";
 import type { ObjectFrame } from "../../../_lib/object/views/object-frame";
@@ -38,11 +38,11 @@ export function CopyableId({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+      <p className="type-label font-medium uppercase tracking-[0.04em] text-foreground/65">
         {label}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="break-all font-mono text-[12px] leading-5 text-foreground/85">
+        <span className="break-all font-mono type-meta leading-5 text-foreground/85">
           {value}
         </span>
         <CopyButton
@@ -52,7 +52,7 @@ export function CopyableId({
           ariaLabel={`Copy ${label}`}
         />
       </div>
-      {note && <p className="text-[11.5px] text-foreground/65">{note}</p>}
+      {note && <p className="type-meta text-foreground/65">{note}</p>}
     </div>
   );
 }
@@ -69,17 +69,17 @@ export function ExactValues({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-foreground/65">
+      <p className="type-label font-medium uppercase tracking-[0.04em] text-foreground/65">
         {label}
       </p>
       {values.length === 0 ? (
-        <p className="text-[12.5px] text-foreground/65">{empty}</p>
+        <p className="type-meta text-foreground/65">{empty}</p>
       ) : (
         <ul className="flex flex-col gap-1">
           {values.map((v) => (
             <li
               key={v}
-              className="break-all font-mono text-[12px] leading-5 text-foreground/80"
+              className="break-all font-mono type-meta leading-5 text-foreground/80"
             >
               {v}
             </li>
@@ -99,7 +99,7 @@ export interface AppPerson {
 }
 
 /**
- * Who uses the app — each person opens on Members. With `onUnlink`, each row
+ * Who uses the app — each person opens on their page. With `onUnlink`, each row
  * also offers "Unlink {email}" (the caller confirms before anything happens).
  */
 export function PeopleList({
@@ -125,9 +125,9 @@ export function PeopleList({
             actions={
               <div className="flex items-center gap-1">
                 <Link
-                  href={navHref("members", { focus: p.id })}
-                  aria-label={`Open ${personName(p) ?? "this person"} on Members`}
-                  className="rounded-sm px-2 text-[12px] text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  href={personHref(p.id)}
+                  aria-label={`Open ${personName(p) ?? "this person"}’s page`}
+                  className="rounded-sm px-2 type-meta text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   Members
                 </Link>
@@ -195,7 +195,7 @@ export function KeyList({
             <Link
               href={navHref("keys", { focus: k.id })}
               aria-label={`Open ${k.keyName} on Keys`}
-              className="rounded-sm px-2 text-[12px] text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="rounded-sm px-2 type-meta text-foreground/65 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               Keys
             </Link>

@@ -133,6 +133,7 @@ describe.skipIf(!SCHEMA_LOADS)(
       expect(propsBefore.map((p) => p.slug)).not.toContain("clientTier");
 
       const report = await reconcileWorkspaceFromDefinition({
+        accepted: "install",
         workspaceId,
         userId,
         definition: augmentedDefinition,
@@ -193,6 +194,7 @@ describe.skipIf(!SCHEMA_LOADS)(
 
     it("re-applying the SAME augmented definition is a no-op (0 added)", async () => {
       const report = await reconcileWorkspaceFromDefinition({
+        accepted: "install",
         workspaceId,
         userId,
         definition: augmentedDefinition,
@@ -230,6 +232,7 @@ describe.skipIf(!SCHEMA_LOADS)(
     it("a definition role-profile's roleCategory lands in the role_category column", async () => {
       const providerSlug = `tprovider-${suf}`;
       await reconcileWorkspaceFromDefinition({
+        accepted: "install",
         workspaceId,
         userId,
         definition: {
@@ -356,6 +359,7 @@ describe.skipIf(!SCHEMA_LOADS)(
       expect(baseWidgetTypes).not.toContain("stat-card");
 
       const report = await reconcileWorkspaceFromDefinition({
+        accepted: "install",
         workspaceId: bWorkspaceId,
         userId: bUserId,
         definition: bentoOverlay,
@@ -400,6 +404,7 @@ describe.skipIf(!SCHEMA_LOADS)(
 
     it("re-applying the same overlay is a no-op (idempotent, no duplicate blocks)", async () => {
       const report = await reconcileWorkspaceFromDefinition({
+        accepted: "install",
         workspaceId: bWorkspaceId,
         userId: bUserId,
         definition: bentoOverlay,
@@ -434,6 +439,7 @@ describe.skipIf(!SCHEMA_LOADS)(
       ];
       for (const primarySurface of directives) {
         const report = await reconcileWorkspaceFromDefinition({
+          accepted: "install",
           workspaceId: bWorkspaceId,
           userId: bUserId,
           definition: {
@@ -462,6 +468,7 @@ describe.skipIf(!SCHEMA_LOADS)(
       // key beside it is not a version anyone recorded.
       await writeTemplateState(await getDb(), bWorkspaceId, { version: "2" });
       await reconcileWorkspaceFromDefinition({
+        accepted: "install",
         workspaceId: bWorkspaceId,
         userId: bUserId,
         definition: { workspaceName: `Bento Base ${bSuf}` },

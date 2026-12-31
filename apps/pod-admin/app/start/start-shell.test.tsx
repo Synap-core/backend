@@ -83,6 +83,12 @@ vi.mock("./projects/ProjectsStepForm", async () => {
       ),
   };
 });
+vi.mock("./ai/AiStepForm", async () => {
+  const { createElement: h } = await import("react");
+  return {
+    AiStepForm: () => h("section", { "data-ai": "" }, "Connect your AI"),
+  };
+});
 vi.mock("./apps/AppsStepForm", async () => {
   const { createElement: h } = await import("react");
   return {
@@ -93,6 +99,7 @@ vi.mock("./apps/AppsStepForm", async () => {
 
 import RootPage from "../page";
 import StartAccessPage from "./access/page";
+import StartAiPage from "./ai/page";
 import StartAppsPage from "./apps/page";
 import StartDefaultsPage from "./defaults/page";
 import StartPage from "./page";
@@ -234,6 +241,7 @@ describe("every start step resolves to a page that exists", () => {
     expect(pageExists("/start/tools")).toBe(true);
     expect(pageExists("/start/projects")).toBe(true);
     expect(pageExists("/start/apps")).toBe(true);
+    expect(pageExists("/start/ai")).toBe(true);
     expect(pageExists("/home")).toBe(true);
     expect(pageExists("/start/views")).toBe(false);
   });
@@ -266,6 +274,7 @@ describe("/start reopens the step the person is at", () => {
     ["start:tools", "/start/tools"],
     ["start:projects", "/start/projects"],
     ["start:apps", "/start/apps"],
+    ["start:ai", "/start/ai"],
     ["start:access", "/start/access"],
     // An open journey whose next step is `done` is finished for the person:
     // Home, never a band saying setup is not in the console.
@@ -506,15 +515,16 @@ describe("the defaults page left the trail but still resolves", () => {
 // ── /start/tools, /start/projects, /start/apps ──────────────────────────────
 
 const ONE_FLOW_PAGES = [
-  ["tools", "start:tools", StartToolsPage, "Step 2 of 5", "data-tools"],
+  ["tools", "start:tools", StartToolsPage, "Step 2 of 6", "data-tools"],
   [
     "projects",
     "start:projects",
     StartProjectsPage,
-    "Step 3 of 5",
+    "Step 3 of 6",
     "data-projects",
   ],
-  ["apps", "start:apps", StartAppsPage, "Step 4 of 5", "data-apps"],
+  ["apps", "start:apps", StartAppsPage, "Step 4 of 6", "data-apps"],
+  ["ai", "start:ai", StartAiPage, "Step 5 of 6", "data-ai"],
 ] as const;
 
 describe.each(ONE_FLOW_PAGES)(

@@ -53,6 +53,8 @@
  * the attach rather than performing it and filing a note about it.
  */
 
+import type { FittingStart } from "./fitting-start.js";
+import { START_STANDING_META_KEY } from "./session-metadata.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -104,6 +106,8 @@ import {
   PARAM_SLOT_CIRCUMSTANCE,
   retireSuppliedParamSlots,
   suppliedParamNames,
+  unfilledPlaceholderRefusal,
+  unfilledPlaceholders,
 } from "./param-slots.js";
 import { fileAskList } from "./file-ask-list.js";
 import { RUN_PARAMS_METADATA_KEY } from "../playbooks/playbook-lifecycle.js";
@@ -123,7 +127,13 @@ import {
   newlyBlockedSlots,
   type BlockGuidance,
 } from "./block-guidelines.js";
-import { notifySessionNeedsYou } from "./notify-needs-you.js";
+import { dispatchOwed } from "@synap/events";
+import { dispatchNeedsYou, oweSessionNeedsYou } from "./needs-you-raised.js";
+import {
+  askerOnSlot,
+  oweSlotsAsked,
+  stampPlaybookAsks,
+} from "./slot-asked-event.js";
 import {
   mergeExpectedOutputs,
   sanitizeDeclaredOutputs,
@@ -217,6 +227,12 @@ export interface FollowPlaybookParams {
    * valid keys listed — never silently ignored, never mapped to stage 1.
    */
   followStageKey?: string | null;
+  /**
+   * SERVER ONLY (a bind on facts at the start): `followStageKey` is the step
+   * the record has reached, and nothing of the steps behind is owed
+   * (`fitting-start.ts`). No request input reaches it.
+   */
+  fitting?: FittingStart | null;
   /**
    * Answers to the playbook's declared params. Until this existed the door
    * could not accept them AT ALL — a live session could be made a run of a
@@ -489,6 +505,20 @@ export async function followPlaybook(
       reason: missingParamsRefusal(stillMissing, playbook.name, "follow"),
     };
   }
+  // A goal or title still reading `{input}` of this playbook: refused to an
+  // agent, naming the input, like the missing value above.
+  if (agentUserId || params.requestedByAgentUserId) {
+    const unfilled = unfilledPlaceholders(
+      [session.goal, session.title],
+      declaredParams
+    );
+    if (unfilled.length > 0) {
+      return {
+        status: "refused",
+        reason: unfilledPlaceholderRefusal(unfilled, playbook.name, "follow"),
+      };
+    }
+  }
 
   // GRANT WIDENING — governed, never silent. The playbook's capabilities are
   // read at run time from its `grants` links, so binding this session to it
@@ -539,9 +569,6 @@ export async function followPlaybook(
   // Diffed against the LOCKED base inside the transaction, so only slots THIS
   // attach blocked count — a slot already owed stays the block that filed it.
   let blockedByThisAttach: ReturnType<typeof newlyBlockedSlots> = [];
-  // The same locked base + merge, for the needs-you notification below.
-  let outputsBefore: ExpectedOutput[] = [];
-  let outputsAfter: ExpectedOutput[] = [];
   const followTx = db.transaction(async (tx) => {
     const [locked] = await tx
       .select({
@@ -563,9 +590,10 @@ export async function followPlaybook(
       collectPlaybookCriteria(playbook)
     );
     if (overflowLocked) throw new CriteriaOverflowError(overflowLocked);
+    const methodCriteria = collectPlaybookCriteria(playbook);
     const nextCriteria: SessionCriterion[] = mergeCriteria(
       currentCriteria,
-      collectPlaybookCriteria(playbook)
+      params.fitting?.criteria(methodCriteria) ?? methodCriteria
     );
 
     const currentOutputs: ExpectedOutput[] = Array.isArray(
@@ -590,8 +618,12 @@ export async function followPlaybook(
           PARAM_SLOT_CIRCUMSTANCE.followed,
           fill.inferred
         );
-    const playbookAdded = sanitizeDeclaredOutputs(
-      playbookSlotsMissingFrom(playbook, currentOutputs)
+    const owed = (list: ExpectedOutput[]) =>
+      params.fitting?.outputs(list) ?? list;
+    const playbookAdded = owed(
+      sanitizeDeclaredOutputs(
+        playbookSlotsMissingFrom(playbook, currentOutputs)
+      )
     );
     // STAGE SLOTS (db6a5e17): the work is IN a stage (named now, or one of
     // this playbook's it already held), so it owes what every stage up to it
@@ -604,10 +636,12 @@ export async function followPlaybook(
       (locked?.currentStage && validKeys.includes(locked.currentStage)
         ? locked.currentStage
         : null);
-    const stageAdded = stageSlotsThrough(playbook.stages, inStage, [
-      ...currentOutputs,
-      ...playbookAdded,
-    ]);
+    const stageAdded = owed(
+      stageSlotsThrough(playbook.stages, inStage, [
+        ...currentOutputs,
+        ...playbookAdded,
+      ])
+    );
     // Deduped by label like the playbook's own slots, so following twice does
     // not file the same question again.
     const newParamSlots = paramSlots.filter(
@@ -641,21 +675,22 @@ export async function followPlaybook(
     // A value this follow gives (or the row already holds) retires the owed
     // slot still asking for it: a re-follow with the answer leaves no card
     // open (decision a93a7086 Q4, finding 08c8dd19).
-    const nextOutputs = fileAskList(
-      currentOutputs,
-      retireSuppliedParamSlots(
-        merged,
-        suppliedParamNames({
-          ...storedRunParams(locked?.metadata),
-          ...paramResolution.declaredValues,
-        }),
-        new Date(followedAt)
-      ) ?? merged,
-      { door: "follow_playbook" }
+    const nextOutputs = stampPlaybookAsks(
+      fileAskList(
+        currentOutputs,
+        retireSuppliedParamSlots(
+          merged,
+          suppliedParamNames({
+            ...storedRunParams(locked?.metadata),
+            ...paramResolution.declaredValues,
+          }),
+          new Date(followedAt)
+        ) ?? merged,
+        { door: "follow_playbook" }
+      ),
+      [...playbookAdded, ...stageAdded]
     );
     blockedByThisAttach = newlyBlockedSlots(currentOutputs, nextOutputs);
-    outputsBefore = currentOutputs;
-    outputsAfter = nextOutputs;
     // A slot whose derived status moved (a param slot retired above) owes its
     // transition in this same transaction; slots that only appear owe none.
     await oweSlotTransitions(tx, {
@@ -681,6 +716,9 @@ export async function followPlaybook(
           {
             [FOLLOWED_AT_METADATA_KEY]: followedAt,
             [FOLLOWED_VIA_METADATA_KEY]: FOLLOWED_VIA_ATTACH,
+            ...(params.fitting
+              ? { [START_STANDING_META_KEY]: params.fitting.say }
+              : {}),
             // MERGED over what the row already carried, never replacing it:
             // a session that was started with some answers and later follows
             // the playbook keeps them. Read out of the LOCKED row inside the
@@ -714,7 +752,26 @@ export async function followPlaybook(
       definitionSnapshot: buildDefinitionSnapshot(playbook),
     });
 
+    // An AGENT's follow that landed person-owned slots (a playbook step
+    // declared `owner: "human"`, an unanswered required param) tells the
+    // person. The person following a playbook themselves is not news.
+    const needsYou = await oweSessionNeedsYou(tx, {
+      sessionId,
+      byAgent: !!agentUserId,
+      agentUserId,
+      reason: { kind: "slots", before: currentOutputs, after: nextOutputs },
+    });
+    const asked = await oweSlotsAsked(tx, {
+      userId,
+      sessionId,
+      before: currentOutputs,
+      after: nextOutputs,
+      askerOf: askerOnSlot,
+    });
+
     return {
+      asked,
+      needsYou,
       updated: row,
       addedCriteria: nextCriteria.length - currentCriteria.length,
       addedOutputs: added.length,
@@ -741,15 +798,8 @@ export async function followPlaybook(
     slots: blockedByThisAttach,
   });
 
-  // An AGENT's follow that landed person-owned slots (a playbook step declared
-  // `owner: "human"`, an unanswered required param) tells the person — once
-  // per session window. The person following a playbook themselves is not news.
-  await notifySessionNeedsYou({
-    sessionId,
-    byAgent: !!agentUserId,
-    agentUserId,
-    reason: { kind: "slots", before: outputsBefore, after: outputsAfter },
-  });
+  await dispatchOwed(txResult.asked);
+  await dispatchNeedsYou(txResult.needsYou);
 
   // GRADES DECLARED UP FRONT (W5): the playbook's criteria merged above may
   // declare grades the person gives on an output; their slots are filed now,
@@ -757,7 +807,10 @@ export async function followPlaybook(
   // door's own lock; idempotent; never throws.
   if (addedCriteria > 0) {
     const { fileDeclaredGradeSlots } = await import("./evaluations/record.js");
-    await fileDeclaredGradeSlots(sessionId);
+    const grades = await fileDeclaredGradeSlots(sessionId, {
+      asked: { userId, agentUserId: null },
+    });
+    await dispatchOwed(grades.askedOwed);
   }
 
   // The stage the work is ALREADY in starts its run row's first step: the

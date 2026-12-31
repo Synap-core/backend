@@ -55,16 +55,13 @@ export const en = {
   "roles.group.builtIn": "Built-in, for agents",
   "roles.group.custom": "Custom",
   "roles.group.people": "For people",
-  "roles.col.role": "Role",
-  "roles.col.heldBy": "Held by",
-  "roles.aria": "Roles and what each allows in every area",
+  "roles.group.space": "In a space",
   "roles.noMatch": "No role matches.",
   "roles.customEmpty.title": "No custom role yet",
   "roles.customEmpty.body":
     "Start from a built-in role and change what it allows.",
   "roles.customEmpty.action": "Duplicate Normal",
-  "roles.peopleReadOnly":
-    "People’s roles come from their spaces. Change them in People.",
+  "roles.peopleReadOnly": "Change a person’s role in People.",
 
   // A role's page.
   "role.allows": "What it allows",
@@ -88,6 +85,14 @@ export const en = {
   "role.description.placeholder": "One line, shown with the role",
   "role.saved": "Saved",
   "role.saveFailed": "Couldn’t save the role",
+  "role.reapply":
+    "{n, plural, one {Also update the agent that holds it} other {Also update the # agents that hold it}}",
+  "role.reapplied":
+    "{n, plural, one {Updated # agent} other {Updated # agents}}",
+  "role.reapply.proposed":
+    "{n, plural, one {# change sent for approval} other {# changes sent for approval}}",
+  "role.reapply.notUpdated": "Not updated: {names}",
+  "role.reapply.failed": "The role is saved, but its agents weren’t updated.",
   "role.atLeastOne": "A role allows at least one thing.",
   "role.levelAria": "{area} for {role}",
   "role.exceptions": "Writes",
@@ -140,16 +145,13 @@ export const fr: Catalog<typeof en> = {
   "roles.group.builtIn": "Intégrés, pour les agents",
   "roles.group.custom": "Personnalisés",
   "roles.group.people": "Pour les personnes",
-  "roles.col.role": "Rôle",
-  "roles.col.heldBy": "Détenu par",
-  "roles.aria": "Les rôles et ce que chacun permet dans chaque domaine",
+  "roles.group.space": "Dans un espace",
   "roles.noMatch": "Aucun rôle ne correspond.",
   "roles.customEmpty.title": "Aucun rôle personnalisé",
   "roles.customEmpty.body":
     "Partez d’un rôle intégré et changez ce qu’il permet.",
   "roles.customEmpty.action": "Dupliquer Normal",
-  "roles.peopleReadOnly":
-    "Les rôles des personnes viennent de leurs espaces. Modifiez-les dans Personnes.",
+  "roles.peopleReadOnly": "Modifiez le rôle d’une personne dans Personnes.",
 
   "role.allows": "Ce qu’il permet",
   "role.never": "Jamais",
@@ -173,6 +175,15 @@ export const fr: Catalog<typeof en> = {
   "role.description.placeholder": "Une ligne, affichée avec le rôle",
   "role.saved": "Enregistré",
   "role.saveFailed": "Impossible d’enregistrer le rôle",
+  "role.reapply":
+    "{n, plural, one {Mettre aussi à jour l’agent qui le détient} other {Mettre aussi à jour les # agents qui le détiennent}}",
+  "role.reapplied":
+    "{n, plural, one {# agent mis à jour} other {# agents mis à jour}}",
+  "role.reapply.proposed":
+    "{n, plural, one {# changement envoyé pour approbation} other {# changements envoyés pour approbation}}",
+  "role.reapply.notUpdated": "Non mis à jour : {names}",
+  "role.reapply.failed":
+    "Le rôle est enregistré, mais ses agents n’ont pas été mis à jour.",
   "role.atLeastOne": "Un rôle permet au moins une chose.",
   "role.levelAria": "{area} pour {role}",
   "role.exceptions": "Écritures",

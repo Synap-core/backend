@@ -1,7 +1,8 @@
 /**
  * The closing report, driven END TO END on PGlite from the close event.
  *
- * Real: `closingReportReactor.handler` → `writeClosingReport` → the session
+ * Real: the rule's effect (`closingReportReactionEffect`, plan then apply)
+ * → `writeClosingReport` → the session
  * row, `loadSessionEvaluationSummary` (real `session_evaluations` rows, human
  * wins), `listSessionOutputs` (real artifacts + produced links), the decided-
  * proposal read, and the ONE section door `upsertSessionDocumentSection`
@@ -36,6 +37,11 @@ const h = vi.hoisted(() => ({
   failUploads: false,
 }));
 
+// A written section owes its `document.update` fact; delivery is not under test.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");
@@ -136,26 +142,10 @@ vi.mock("../../utils/permission-check.js", async () => {
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { runWithActingAgent } from "@synap/database";
-import {
-  documents,
-  documentVersions,
-  focusSessions,
-  artifacts,
-  proposals,
-  sessionEvaluations,
-  links,
-  entities,
-  views,
-  automations,
-  playbooks,
-} from "@synap/database/schema";
-import {
-  FOCUS_SESSION_SUBJECT_TYPE,
-  FOCUS_SESSION_CLOSE_ACTION,
-} from "../focus-sessions/close-event.js";
-import { closingReportReactor } from "./closing-report-reactor.js";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { runSessionRule } from "../../__tests__/session-rule.js";
+import { closingReportReactionEffect } from "../reactions/closing-report-effect.js";
 import {
   upsertSessionDocumentSection,
   readSessionDocument,
@@ -168,41 +158,6 @@ import {
 
 const USER = "user-1";
 const AGENT = "agent-7";
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-type ColumnLike = {
-  name: string;
-  primary: boolean;
-  hasDefault: boolean;
-  default: unknown;
-  getSQLType(): string;
-};
-
-function defaultFor(c: ColumnLike, type: string): string {
-  if (!c.hasDefault) return "";
-  const d = c.default;
-  if (typeof d === "number" || typeof d === "boolean") return ` default ${d}`;
-  if (typeof d === "string") return ` default '${d.replace(/'/g, "''")}'`;
-  if (Array.isArray(d) && type.endsWith("[]")) return " default '{}'";
-  if (d && typeof d === "object" && !("queryChunks" in d)) {
-    return ` default '${JSON.stringify(d).replace(/'/g, "''")}'::jsonb`;
-  }
-  if (type === "uuid") return " default gen_random_uuid()";
-  if (type.startsWith("timestamp")) return " default now()";
-  return "";
-}
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = (cfg.columns as unknown as ColumnLike[]).map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${defaultFor(c, type)}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -275,16 +230,7 @@ async function decide(sessionId: string, status: string, name: string) {
 }
 
 const close = (sessionId: string) =>
-  closingReportReactor.handler(
-    {
-      subjectType: FOCUS_SESSION_SUBJECT_TYPE,
-      action: FOCUS_SESSION_CLOSE_ACTION,
-      subjectId: sessionId,
-      userId: USER,
-      data: { sessionId },
-    } as never,
-    {} as never
-  );
+  runSessionRule(closingReportReactionEffect, sessionId, USER);
 
 async function doc(sessionId: string) {
   return readSessionDocument({ sessionId, userId: USER });
@@ -299,21 +245,7 @@ async function metadata(sessionId: string): Promise<Record<string, any>> {
 }
 
 beforeAll(async () => {
-  for (const table of [
-    documents,
-    documentVersions,
-    focusSessions,
-    artifacts,
-    proposals,
-    sessionEvaluations,
-    links,
-    entities,
-    views,
-    automations,
-    playbooks,
-  ]) {
-    await h.client!.exec(ddlFor(table as PgTable));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
 });
 
 beforeEach(() => {
@@ -354,6 +286,9 @@ describe("closing report — close event → session document", () => {
     expect(d.content).toContain(`:::synap-entity{id="${entityId}"}`);
     expect(d.content).toContain("2 proposals decided."); // pending is not a decision
     expect(d.content).toContain("— Rejected");
+    // Each decision keeps its name: nothing it names is hidden from the owner.
+    expect(d.content).toContain("Ship toggle");
+    expect(d.content).toContain("Old note");
     // The session document is not listed as something the session produced.
     expect(d.content).not.toMatch(/- Document:/);
     // Governance ran on the owner's principal — never an invented agent id.
@@ -459,7 +394,8 @@ describe("closing report — close event → session document", () => {
   it("a FAILED write is recorded on the session, never reported as written", async () => {
     const id = await newSession({ criteria: CRITERIA });
     h.failUploads = true;
-    await expect(close(id)).resolves.toBeUndefined();
+    // Thrown, so the rule logs `failed` and is retried (never swallowed).
+    await expect(close(id)).rejects.toThrow(/storage is down/);
     const m = await metadata(id);
     expect(m.closingReport.status).toBe("failed");
     expect(m.closingReport.reason).toMatch(/storage is down/);

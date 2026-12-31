@@ -32,12 +32,14 @@
  * `__tripwires__/builtin-verb-intent-reachability.tripwire.test.ts`, so the
  * omission is a recorded decision rather than an oversight.
  *
- * WIRING: call once at pod startup (after the pod-admin/user invariants), passing
- * nothing — it resolves the pod-owner identity itself. It is intentionally
- * NON-FATAL: a fresh, pre-bootstrap pod (no owner yet) is skipped with a log line,
- * exactly like the other startup seeders.
+ * WIRING: called through `seedForOwner` (`services/seed-for-owner.ts`), at pod
+ * startup, as soon as a pod that had no owner has one, and by an install that
+ * comes before either. It resolves the pod-owner identity itself. It is
+ * intentionally NON-FATAL: with no owner yet it is skipped with a log line.
  */
 
+import { PAGE_PAPER } from "@synap-core/markdown-core/made-page";
+import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import {
   db,
@@ -46,8 +48,17 @@ import {
   isNull,
   inArray,
   capabilities,
+  runOutsideRequestContext,
   skills,
+  withAdvisoryLock,
 } from "@synap/database";
+import { runOwnerSeed } from "../owner-seed.js";
+import {
+  changeSeededTools,
+  noteBuiltInRemoved,
+  readSeededTools,
+  SYNAP_CORE_NAME,
+} from "./built-in-tools-seeded.js";
 import { resolvePodOwnerUserId } from "./pod-owner.js";
 import type { CapabilityDefinition } from "@synap/playbooks";
 
@@ -61,6 +72,7 @@ import { SITE_ADAPTERS } from "./web-read/registry.js";
  */
 const BUILTIN_SITE_NAMES = SITE_ADAPTERS.map((a) => a.name).join(", ");
 import { capabilityDefinitionDrift } from "./capability-drift.js";
+import { tellBuiltInTools } from "./built-in-tools-notice.js";
 import type { Context } from "../../context.js";
 
 const logger = createLogger({ module: "ensure-synap-core" });
@@ -68,7 +80,7 @@ const logger = createLogger({ module: "ensure-synap-core" });
 /** The inline definition applied through the governed creation door. */
 export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
   key: "synap-core",
-  name: "Synap Core",
+  name: SYNAP_CORE_NAME,
   description:
     "First-party in-process Synap operations (Tier-0 builtin verbs), governed and run on the pod. Most need no Intelligence-Service hop; AI-backed verbs (e.g. ai.triage) call the IS internally but still execute in-process, not as an IS-routed skill.",
   tools: [],
@@ -649,7 +661,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       kind: "builtin",
       scope: "pod",
       description:
-        "File what your analysis of the pod found as ONE cleanup pack for the person to review item by item (a pending pod_hygiene/cleanup_pack, origin 'analysis'). It never applies anything and files under every verdict. Each item names an `action` (close_session, withdraw_ask, archive_automation, retire_profile, merge_entities, merge_playbooks, add_link, retire_agent, move_agent, widen_auto_approve, propose_reaction), its `subjectId` (the thing that changes: the session, the automation, the kind, the record that goes away in a merge, the link's source record, the agent), its `params` (merge_entities {winnerId, winnerName}; merge_playbooks {keepPlaybookId, keepName}; add_link {relationType, targetId, targetName}; widen_auto_approve {rule}; propose_reaction {profileRelationId, reaction}; none for the others), `qualifier` only for withdraw_ask (the ask's key), and your `analysis` {verdict: 'evidence' | 'inconclusive', claim: one sentence}. The pod measures every item again: one it cannot measure, or an action this pod cannot apply yet, comes back in `refused` with its reason; one already open in a pack, kept, accepted or recently refused comes back in `suppressed`. Answer: { status: 'proposed', proposalId, filed, refused, suppressed, truncated } or { status: 'nothing_to_file', refused, suppressed }. Only the pod owner or an admin, or an agent acting for one.",
+        "File what your analysis of the pod found as ONE cleanup pack for the person to review item by item (a pending pod_hygiene/cleanup_pack, origin 'analysis'). It never applies anything and files under every verdict. Each item names an `action` (close_session, withdraw_ask, archive_automation, retire_profile, merge_entities, merge_playbooks, add_link, retire_agent, move_agent, widen_auto_approve, propose_reaction), its `subjectId` (the thing that changes: the session, the automation, the kind, the record that goes away in a merge, the link's source record, the agent), its `params` (merge_entities {winnerId, winnerName}; merge_playbooks {keepPlaybookId, keepName}; add_link {relationType, targetId, targetName}; widen_auto_approve {rule}; propose_reaction {profileRelationId, reaction}; none for the others), `qualifier` only for withdraw_ask (the ask's key), and your `analysis` {verdict: 'evidence' | 'inconclusive', claim: one sentence}. The pod measures every item again: one it cannot measure, or an action this pod cannot apply yet, comes back in `refused` with its reason; one already open in a pack, kept, accepted or recently refused comes back in `suppressed`. A pack holds at most 30 items to judge (15 for a merge or another heavy action, 30 for add_link); the rest come back in `truncated` with their refs in `cutRefs`, in the order you sent them, so send the strongest first and file the rest in the next pack. Answer: { status: 'proposed', proposalId, filed, refused, suppressed, truncated, cutRefs } or { status: 'nothing_to_file', refused, suppressed }. Only the pod owner or an admin, or an agent acting for one.",
       parameters: {
         type: "object",
         required: ["items"],
@@ -853,7 +865,7 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // capability criterion (INTENTIONALLY_UNROUTABLE in the
       // intent-reachability tripwire).
       description:
-        "Measure a KPI: run one read op as the caller in the run's space and compare its count with a bar. op: entities.list (things of a kind: total) | lifecycle.board (a kind's status column: its count, else live) | lifecycle.throughput (things that reached done over the period) | attention.count (what needs the person). params: the op's own (profileSlug, column, windowDays, bucket, count, trackId...). Put it on a capability criterion: check { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }. Returns { passed, detail: { value, threshold, comparator, op } }. Read-only.",
+        "Measure a KPI: run one read op as the caller in the run's space (with trackId: across every space of the goal's project) and compare its count with a bar. op: entities.list (things of a kind: total) | lifecycle.board (a kind's status column: its count, else live) | lifecycle.throughput (things that reached done over the period) | attention.count (what needs the person) | entities.aggregate (one number of a kind's number field: params.field and params.fn sum, avg, min, max or latest; a record with no number makes it unmeasured; or params.fn count, no field needed: how many records match its statuses, filters and dates, each once). params: the op's own (profileSlug, column, windowDays, bucket, count, field, fn, statuses, dateField, trackId...). filters (entities.list, lifecycle.board, lifecycle.throughput, entities.aggregate): only the records that match, the entity list's filters ([{ field: 'properties.client', operator: 'equals', value }]); a secret field is refused. period (lifecycle.board, entities.aggregate): week | month | quarter | year, counted from the period's start in the goal owner's time zone (never with windowDays). reduce (lifecycle.throughput): sum (default) or min, the lowest bucket, so gte N means every bucket reached N; with a reduce the running bucket is left out unless countCurrent is true. Put it on a capability criterion: check { kind: 'capability', capability: 'measure.check', params: { op, params, threshold, comparator } }. Returns { passed, detail: { value, threshold, comparator, op } }. Read-only.",
       parameters: {
         type: "object",
         required: ["op", "threshold"],
@@ -865,12 +877,37 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
               "lifecycle.board",
               "lifecycle.throughput",
               "attention.count",
+              "entities.aggregate",
             ],
           },
           params: {
             type: "object",
             description:
               "The op's own params (never the space), e.g. { profileSlug: 'deal', column: 'won' }.",
+          },
+          filters: {
+            type: "array",
+            maxItems: 10,
+            items: { type: "object" },
+            description:
+              "entities.list, lifecycle.board, lifecycle.throughput and entities.aggregate: count only the records that match, the entity list's filters, e.g. [{ field: 'properties.practice', operator: 'equals', value: 'Run' }]. ANDed under the reader's floor; a secret field is refused; a board takes no status filter (use params.column).",
+          },
+          period: {
+            type: "string",
+            enum: ["week", "month", "quarter", "year"],
+            description:
+              "lifecycle.board and entities.aggregate: count only from the start of this calendar period (this week from Monday, this month, quarter, calendar year), in the goal owner's time zone. A new period starts at 0. Never with params.windowDays.",
+          },
+          reduce: {
+            type: "string",
+            enum: ["sum", "min"],
+            description:
+              "lifecycle.throughput: what its buckets make. sum (default) adds them; min is the lowest, so gte N means every bucket reached N (N times a week, so many weeks in a row). The running bucket is left out unless countCurrent is true.",
+          },
+          countCurrent: {
+            type: "boolean",
+            description:
+              "With a reduce: count the bucket still running too. Default false.",
           },
           threshold: { type: "number" },
           comparator: {
@@ -1231,6 +1268,47 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
           },
         },
         additionalProperties: false,
+      },
+    },
+    // ── Hand out the next number of a shared series, once ────────────────────
+    {
+      name: "number.claim",
+      kind: "builtin",
+      scope: "pod",
+      // No member of the intent vocabulary means "reserve a number".
+      intent: null,
+      description:
+        "Claim the next number of a shared series, handed out once: two workers asking at the same moment get two different numbers. " +
+        "Use when: work running in parallel takes numbers from one sequence (a database migration number, a contract number, a package version). Claim BEFORE writing the number anywhere. Don't use when: nobody else can take the number. " +
+        "Asking again with the same `for` gives the same number back (alreadyClaimed: true) until `floor` has reached it, then a new one. A number is never given back: an unused claim leaves a gap. " +
+        "The series is pod-wide and created by its first claim: firstInSeries: true on a series you expected to exist means its name is misspelled. " +
+        "Returns { status: claimed, series, for, value, alreadyClaimed, firstInSeries }. " +
+        "Args: series (required), for (required), floor (required), bump (versions only, required for them).",
+      parameters: {
+        type: "object",
+        required: ["series", "for", "floor"],
+        properties: {
+          series: {
+            type: "string",
+            description:
+              "What is numbered, as <where>:<what>, spelled the same by everyone, e.g. acme/api:migration or npm:@acme/ui.",
+          },
+          for: {
+            type: "string",
+            description:
+              "The one piece of work that will use the number, unique to it: its branch name, with the file when it takes several numbers. Two works that send the same text get the same number.",
+          },
+          floor: {
+            type: "string",
+            description:
+              "The highest number in use where the numbers land, read just now: 0574 (the answer is padded the same way) or 1.10.0.",
+          },
+          bump: {
+            type: "string",
+            enum: ["major", "minor", "patch"],
+            description: "Versions only: which part goes up.",
+          },
+        },
       },
     },
     {
@@ -1641,10 +1719,11 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       scope: "pod",
       // No intent fits a pod-internal load read: reached by name, from a
       // playbook stage's tools, an automation or synap_run_capability
-      // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire). Not
-      // admitted for a limited key (FENCED_RAW_VERB_PERMISSIONS omits it).
+      // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire). A
+      // limited key names it at /capabilities/execute, gated on `perf.read`
+      // (FENCED_RAW_VERB_PERMISSIONS, access/grant-door-fence.ts).
       description:
-        "Read what the pod measured of its own load over a window (default: the last hour): Postgres statement time of the pod's database from pg_stat_statements, snapshotted every 10 minutes (execution and planning time and calls over every statement, and the top statements with calls, time, mean, share of the total and, for a plain query, its normalized SQL text; a utility statement's text is never shown), whether an interval swallowed a stopped job (covered.longIntervals), and MCP tool timings (calls, failures, total, mean and max ms per tool), each with the same-length window just before for deltas. Use when: the pod is slow or its database is busy and you need which statements or tools cost. statements.status is 'measured', 'unavailable' (pg_stat_statements could not be read: reason says why; totals are null, never zero) or 'not_measured_yet'. Only the pod owner or an admin, or an agent or the pod's AI acting for one, with a full-access key; anyone else is refused. Args: since, until (ISO times). Read-only.",
+        "Read what the pod measured of its own load over a window (default: the last hour): Postgres statement time of the pod's database from pg_stat_statements, snapshotted every 10 minutes (execution and planning time and calls over every statement, and the top statements with calls, time, mean, share of the total and, for a plain query, its normalized SQL text; a utility statement's text is never shown), whether an interval swallowed a stopped job (covered.longIntervals), and MCP tool timings (calls, failures, total, mean and max ms per tool), each with the same-length window just before for deltas. Use when: the pod is slow or its database is busy and you need which statements or tools cost. statements.status is 'measured', 'unavailable' (pg_stat_statements could not be read: reason says why; totals are null, never zero) or 'not_measured_yet'. Only the pod owner or an admin, or an agent or the pod's AI acting for one, whose key holds the permission 'perf.read' and is not limited to some spaces, projects or objects; without it the refusal names the permission and the access request already filed (give the person its url); anyone else is refused. Args: since, until (ISO times). Read-only.",
       parameters: {
         type: "object",
         properties: {
@@ -1815,12 +1894,21 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
       // No intent fits a pod-internal file transform: reached by name
       // (INTENTIONALLY_UNROUTABLE in the intent-reachability tripwire).
       description:
-        "Print a pod document (Markdown or plain text) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. Runs on the pod's own PDF engine; the text never leaves the pod. A document that has a release prints that RELEASE, not a newer draft (one never released prints its live text). The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent (reasonCode DOCUMENT_NOT_READABLE); one that is not text is refused (reasonCode NOT_A_TEXT_DOCUMENT); one whose space you read but cannot add to is refused before anything is sent (reasonCode PDF_RESULT_NOT_KEPT). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, sourceVersionId?, releaseNumber? (set only when a release was printed), link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document).",
+        "Print a pod document (Markdown, plain text or an HTML page) as a NEW PDF file. Use when: a document must be sent, attached or archived as a PDF. Don't use when: the source is a stored file (Word, image, HTML file): use pdf.to_pdf with its file id. Every embed is written as its readable text, never as a directive. An HTML page is printed with its own design, in light colours on white paper, by the pod's own browser: its scripts are off, so what it draws with scripts or live reads is missing from the PDF. Runs on the pod; the text never leaves it. A document that has a release prints that RELEASE, not a newer draft (one never released prints its live text). The document is never changed: the result is a NEW file, linked to the document's entity by a derived_from relation, and readable by exactly the document's readers (a private document gives a private PDF). If the engine is off on this pod or not answering, nothing runs and the error says so (reasonCode PDF_ENGINE_OFF / PDF_ENGINE_DOWN): tell the user, never retry blindly; a person can still print the document from its page. A document you cannot read is refused before anything is sent (reasonCode DOCUMENT_NOT_READABLE); one that is neither text nor an HTML page is refused (reasonCode NOT_A_TEXT_DOCUMENT); one whose space you read but cannot add to is refused before anything is sent (reasonCode PDF_RESULT_NOT_KEPT). Returns { status: created|proposed, fileEntityId?, proposalId?, reviewUrl?, documentId, title, mimeType, size, sourceFileIds, sourceDocumentId, sourceVersionId?, releaseNumber? (set only when a release was printed), link: linked|proposed|failed|pending|none, links[] }; link is none when the document has no entity to link to. Args: documentId (a pod document); paper? (an HTML page only: { paper: a4|a4-landscape|letter|letter-landscape, margins: narrow|normal|wide, header: none|title|numbers|both }; left out, A4).",
       parameters: {
         type: "object",
         required: ["documentId"],
         properties: {
           documentId: { type: "string", format: "uuid" },
+          paper: {
+            type: "object",
+            properties: Object.fromEntries(
+              PAGE_PAPER.map((f) => [
+                f.key,
+                { type: "string", enum: [...f.options] },
+              ])
+            ),
+          },
         },
       },
     },
@@ -1846,6 +1934,105 @@ export const SYNAP_CORE_DEFINITION: CapabilityDefinition = {
 /** The builtin verb NAMES this seeder registers — used by the convergence guard. */
 const SYNAP_CORE_SKILL_NAMES = SYNAP_CORE_DEFINITION.skills.map((s) => s.name);
 
+/** A row last written this soon after it was made was only ever seeded. */
+const MADE_WITHIN_MS = 60_000;
+
+/** Which of `names` are built-in verbs that are not on this pod (yet). */
+async function absentBuiltInVerbs(names: string[]): Promise<string[]> {
+  const builtIn = SYNAP_CORE_SKILL_NAMES.filter((n) => names.includes(n));
+  if (builtIn.length === 0) return [];
+  const rows = await db
+    .select({ name: skills.name })
+    .from(skills)
+    .where(and(isNull(skills.workspaceId), inArray(skills.name, builtIn)));
+  const here = new Set(rows.map((r) => r.name));
+  return builtIn.filter((n) => !here.has(n));
+}
+
+/** Was this pod ever seeded: has it a built-in verb, or had it one? */
+export async function anyBuiltInVerb(): Promise<boolean> {
+  return (
+    !!(await readSeededTools()) ||
+    (await absentBuiltInVerbs(SYNAP_CORE_SKILL_NAMES)).length <
+      SYNAP_CORE_SKILL_NAMES.length
+  );
+}
+
+/**
+ * The built-in verbs among `names` this pod does not have. A pod that never
+ * was seeded is, first; on any other a missing one stays missing (it may have
+ * been removed). Empty at once on a pod that has them.
+ */
+export async function missingBuiltInVerbs(names: string[]): Promise<string[]> {
+  if ((await absentBuiltInVerbs(names)).length === 0) return [];
+  // The pod's own act, whoever installs: not under the caller's key or agent.
+  await runOutsideRequestContext(runOwnerSeed);
+  return absentBuiltInVerbs(names);
+}
+
+/** Is every built-in verb on this pod, but for those somebody removed? */
+export async function builtInVerbsReady(): Promise<boolean> {
+  const [absent, kept] = await Promise.all([
+    absentBuiltInVerbs(SYNAP_CORE_SKILL_NAMES),
+    readSeededTools(),
+  ]);
+  return absent.every((n) => kept?.removed.includes(n));
+}
+
+/** The built-in tools somebody removed here that this version still brings. */
+export async function removedBuiltInTools(): Promise<string[]> {
+  const removed = (await readSeededTools())?.removed ?? [];
+  return removed.filter((n) => SYNAP_CORE_SKILL_NAMES.includes(n));
+}
+
+/**
+ * Put ONE removed built-in tool back, switched on. `false` = it was not
+ * removed. Under the seed's lock (`seed-for-owner.ts`), so no start runs
+ * beside it. A seed that fails leaves the tool removed, and throws; one that
+ * is back but could not be switched on throws too, and says that.
+ */
+export async function putBackBuiltInTool(name: string): Promise<boolean> {
+  return withAdvisoryLock("synap:seed", "for-owner", async () => {
+    if (!(await removedBuiltInTools()).includes(name)) return false;
+    const drop = (list: string[] = []) => list.filter((n) => n !== name);
+    await db.transaction((tx) =>
+      changeSeededTools(tx, (kept) => ({
+        ever: drop(kept?.ever),
+        removed: drop(kept?.removed),
+        own: drop(kept?.own),
+      }))
+    );
+    await ensureSynapCoreCapability();
+    if ((await absentBuiltInVerbs([name])).length === 0) {
+      // The seed reports nothing: it may have stopped before it switched it on.
+      await db
+        .update(skills)
+        .set({ approved: true })
+        .where(
+          and(
+            isNull(skills.workspaceId),
+            eq(skills.name, name),
+            eq(skills.approved, false)
+          )
+        )
+        .catch((err: unknown) => {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `The built-in tool "${name}" is back, but not switched on. Switch it on from its page.`,
+            cause: err,
+          });
+        });
+      return true;
+    }
+    await db.transaction((tx) => noteBuiltInRemoved(tx, name));
+    // Not a server fault's code: a person would read a masked sentence.
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: `The built-in tool "${name}" could not be put back. It is still removed.`,
+    });
+  });
+}
+
 /**
  * Ensure the `synap-core` built-in capability exists. Safe to call on every boot.
  * Non-fatal: any failure (or a pre-bootstrap pod) is logged and swallowed.
@@ -1868,43 +2055,94 @@ export async function ensureSynapCoreCapability(): Promise<void> {
         )
       )
       .limit(1);
-    if (existing) {
-      const seededSkills = await db
-        // Every column `PROJECTED_SKILL_FIELDS` compares — an omitted column
-        // reads `undefined` on every row, which is drift the comparator would
-        // report on every boot (or, the other way round, a diff that can never
-        // fire). Kept in lock-step with the same select in the general
-        // capability reconcile.
-        .select({
-          name: skills.name,
-          parameters: skills.parameters,
-          providerSpec: skills.providerSpec,
-          code: skills.code,
-          description: skills.description,
-          kind: skills.kind,
-          scope: skills.scope,
-          category: skills.category,
-          agentTypes: skills.agentTypes,
-          executionMode: skills.executionMode,
-          timeoutSeconds: skills.timeoutSeconds,
-          // PROJECTED_SKILL_FIELDS.intent reads the ROUTING INTENT off the
-          // column (migration 0292). Kept in lock-step with the same select in
-          // reconcile-capabilities-to-templates.ts — this file converges Synap
-          // Core's own 47 builtins, which are exactly the ones a `tools: []`
-          // definition left unroutable by intent.
-          intent: skills.intent,
-          // PROJECTED_SKILL_FIELDS.urlPatterns (0330). Lock-step with the
-          // general reconcile's select; omitted, it reads `undefined` and a
-          // builtin reader's declared URLs would drift every boot.
-          urlPatterns: skills.urlPatterns,
-          // PROJECTED_SKILL_FIELDS.inputMap (0368) — omitted, a template's
-          // new intent input map would diff clean and never land.
-          inputMap: skills.inputMap,
-          // PROJECTED_SKILL_FIELDS.metadata reads `allowedHosts` out of this
-          // bag. Omit the column and it is `undefined` on every row — a
-          // declared egress allowlist would then never be seen as drift.
-          metadata: skills.metadata,
-        })
+    // What the pod has of them now: what the drift is read on, whose switch is
+    // left as it is, and which are gone.
+    const seededSkills = existing
+      ? await db
+          // Every column `PROJECTED_SKILL_FIELDS` compares — an omitted column
+          // reads `undefined` on every row, which is drift the comparator would
+          // report on every boot (or, the other way round, a diff that can never
+          // fire). Kept in lock-step with the same select in the general
+          // capability reconcile.
+          .select({
+            id: skills.id,
+            approved: skills.approved,
+            createdAt: skills.createdAt,
+            updatedAt: skills.updatedAt,
+            name: skills.name,
+            parameters: skills.parameters,
+            providerSpec: skills.providerSpec,
+            code: skills.code,
+            description: skills.description,
+            kind: skills.kind,
+            scope: skills.scope,
+            category: skills.category,
+            agentTypes: skills.agentTypes,
+            executionMode: skills.executionMode,
+            timeoutSeconds: skills.timeoutSeconds,
+            // PROJECTED_SKILL_FIELDS.intent reads the ROUTING INTENT off the
+            // column (migration 0292). Kept in lock-step with the same select in
+            // reconcile-capabilities-to-templates.ts — this file converges Synap
+            // Core's own 47 builtins, which are exactly the ones a `tools: []`
+            // definition left unroutable by intent.
+            intent: skills.intent,
+            // PROJECTED_SKILL_FIELDS.urlPatterns (0330). Lock-step with the
+            // general reconcile's select; omitted, it reads `undefined` and a
+            // builtin reader's declared URLs would drift every boot.
+            urlPatterns: skills.urlPatterns,
+            // PROJECTED_SKILL_FIELDS.inputMap (0368) — omitted, a template's
+            // new intent input map would diff clean and never land.
+            inputMap: skills.inputMap,
+            // PROJECTED_SKILL_FIELDS.metadata reads `allowedHosts` out of this
+            // bag. Omit the column and it is `undefined` on every row — a
+            // declared egress allowlist would then never be seen as drift.
+            metadata: skills.metadata,
+          })
+          .from(skills)
+          .where(
+            and(
+              isNull(skills.workspaceId),
+              inArray(skills.name, SYNAP_CORE_SKILL_NAMES)
+            )
+          )
+      : [];
+    const had = new Map(seededSkills.map((s) => [s.name, s]));
+    const kept = existing ? await readSeededTools() : null;
+    // A removed name that has a row: an older version of the software made it
+    // again (a rollback). Never deleted: somebody may want it by now.
+    const returned = seededSkills.filter((s) => kept?.removed.includes(s.name));
+    const isUntouched = (s: (typeof returned)[number]) =>
+      s.updatedAt.getTime() - s.createdAt.getTime() < MADE_WITHIN_MS;
+    const switchedOff = returned.filter((s) => s.approved && isUntouched(s));
+    if (switchedOff.length > 0)
+      await db
+        .update(skills)
+        .set({ approved: false, updatedAt: new Date() })
+        .where(
+          inArray(
+            skills.id,
+            switchedOff.map((s) => s.id)
+          )
+        );
+    for (const s of switchedOff) had.set(s.name, { ...s, approved: false });
+    const leftAsIs = returned.filter((s) => !isUntouched(s)).map((s) => s.name);
+    const own = new Set(
+      [...(kept?.own ?? []), ...leftAsIs].filter((n) => had.has(n))
+    );
+    const removed = new Set(
+      [...(kept?.removed ?? []), ...(kept?.ever ?? [])].filter(
+        (n) => !had.has(n)
+      )
+    );
+    const definition: CapabilityDefinition = {
+      ...SYNAP_CORE_DEFINITION,
+      skills: SYNAP_CORE_DEFINITION.skills.filter(
+        (s) => !removed.has(s.name) && !own.has(s.name)
+      ),
+    };
+    const keepList = async () => {
+      const present = await db
+        .select({ name: skills.name })
         .from(skills)
         .where(
           and(
@@ -1912,6 +2150,27 @@ export async function ensureSynapCoreCapability(): Promise<void> {
             inArray(skills.name, SYNAP_CORE_SKILL_NAMES)
           )
         );
+      await db.transaction((tx) =>
+        changeSeededTools(tx, (now) => ({
+          ever: [
+            ...(now?.ever ?? []),
+            ...removed,
+            ...present.map((s) => s.name),
+          ],
+          // What was removed while this ran is kept; what is here is not removed.
+          removed: [...(now?.removed ?? []), ...removed].filter(
+            (n) => !present.some((s) => s.name === n)
+          ),
+          own: [...own],
+        }))
+      );
+      if (switchedOff.length > 0 || leftAsIs.length > 0)
+        await tellBuiltInTools({
+          switchedOff: switchedOff.map((s) => s.name),
+          leftAsIs,
+        });
+    };
+    if (existing) {
       // Definition-drift detection: a seeded verb whose stored projection (the
       // `PROJECTED_SKILL_FIELDS` set) differs from the code definition
       // (the catalog "lying" — e.g. a param was added in code but the name-only
@@ -1920,13 +2179,19 @@ export async function ensureSynapCoreCapability(): Promise<void> {
       // backfill migration needed. Shared with the general capability reconcile
       // (`capability-drift.ts`) so both guards stay in lock-step.
       const { missing, drifted } = capabilityDefinitionDrift(
-        seededSkills,
-        SYNAP_CORE_DEFINITION
+        seededSkills.filter((s) => !own.has(s.name)),
+        definition
       );
       if (missing.length === 0 && drifted.length === 0) {
         logger.debug(
           "synap-core capability + all builtin verbs present and in sync — skipping seed"
         );
+        if (
+          !kept ||
+          returned.length > 0 ||
+          [...removed].some((n) => !kept.removed.includes(n))
+        )
+          await keepList();
         return;
       }
       logger.info(
@@ -1953,25 +2218,33 @@ export async function ensureSynapCoreCapability(): Promise<void> {
       workspaceRole: "owner",
     } as unknown as Context;
 
-    const result = await createCapabilityFromDefinition(
-      SYNAP_CORE_DEFINITION,
-      {},
-      ctx,
-      { officialSource: true }
-    );
+    const result = await createCapabilityFromDefinition(definition, {}, ctx, {
+      officialSource: true,
+    });
 
     // First-party system verbs are trusted by construction (pod-owner seeded) —
     // born approved so the built-in capability is usable without a manual approve
-    // step. (Non-instruction skills otherwise default to approved=false.)
-    const seededSkillIds = result.created.skills
+    // step. (Non-instruction skills otherwise default to approved=false.) One
+    // that was here keeps its switch: a person's "off" stays off, and one that
+    // was on is not turned off by its own new version.
+    const onIds = result.created.skills
+      .filter((s) => had.get(s.name)?.approved ?? true)
       .map((s) => s.skillId)
       .filter((id): id is string => Boolean(id));
-    if (seededSkillIds.length > 0) {
+    if (onIds.length > 0) {
       await db
         .update(skills)
         .set({ approved: true })
-        .where(inArray(skills.id, seededSkillIds));
+        .where(inArray(skills.id, onIds));
     }
+    await keepList();
+    // A pod from before the list: what was missing came back, and nothing says
+    // whether somebody had removed it. Its admins are told, once.
+    const added = definition.skills
+      .map((s) => s.name)
+      .filter((n) => !had.has(n));
+    if (!kept && had.size > 0 && added.length > 0)
+      await tellBuiltInTools({ added });
 
     logger.info(
       {

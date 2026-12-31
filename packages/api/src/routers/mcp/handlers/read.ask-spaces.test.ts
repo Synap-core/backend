@@ -156,6 +156,18 @@ beforeEach(() => {
   ];
 });
 
+/**
+ * The stubbed database fails some of `ask`'s other lanes, so its reply also
+ * says that part of the search did not run and counts what is there
+ * (`what-is-there.ts`): the same person, their member spaces that are not
+ * archived (CRM has no row here), and their own records in no space.
+ */
+const NOTICE_COUNT = {
+  userId: "user-1",
+  workspaceIds: [BRAND, CONTENT],
+  includePodScoped: true,
+};
+
 describe("synap_ask — the spaces hint", () => {
   it("names the spaces HOLDING the understood kinds, busiest first, with their own counts", async () => {
     const out = await askMcp("what are our brand colors and fonts");
@@ -180,7 +192,9 @@ describe("synap_ask — the spaces hint", () => {
     // Read through THE usage aggregate, floored to the caller's member spaces.
     expect(h.usageCalls).toEqual([
       { userId: "user-1", workspaceIds: [BRAND, CRM, CONTENT] },
+      NOTICE_COUNT,
     ]);
+    expect(out.notice).toContain("Part of this search did not run.");
   });
 
   it("a failed read arrives as `unavailable` — never dropped, never 'no space'", async () => {
@@ -201,6 +215,7 @@ describe("synap_ask — the spaces hint", () => {
     h.profileTypes = [];
     const out = await askMcp("what happened yesterday");
     expect("spaces" in out).toBe(false);
-    expect(h.usageCalls).toEqual([]);
+    // Not asked for the hint; the notice counts once.
+    expect(h.usageCalls).toEqual([NOTICE_COUNT]);
   });
 });

@@ -8,7 +8,8 @@
  * nothing those reads' own rules already answer:
  *   - state      → a `UnitStateInput` for `resolveUnitState` (never a tone);
  *   - grouping   → `needsYouRows` (a session owing several things is ONE row);
- *   - repeat     → `repeatLabel` ("and N more like it");
+ *   - repeat     → `repeatLabel` ("and N more like it"), or the asks merged
+ *     into one owed card ("3 asks");
  *   - words      → the vocabulary door (verbs, counts, blocked reasons);
  *   - days       → `calendarDayIn` (the heat's day rule).
  */
@@ -26,6 +27,7 @@ import {
   type NeedsYouRow,
 } from "../needs-you/index.js";
 import type { NeedsYouBlocks } from "../needs-you/context.js";
+import type { NeedsYouAction, NeedsYouDoor } from "../needs-you/action.js";
 import {
   resolveUnitState,
   unitStateInputOfWaitKind,
@@ -152,6 +154,43 @@ export interface LensRowAnswer {
   tone: "positive" | "neutral";
 }
 
+/**
+ * The words of each door as a SECONDARY button (the primary wears the label the
+ * pod sent, `NeedsYouAction.label`). A new door is a build error here.
+ */
+export const NEEDS_YOU_DOOR_LABELS: Readonly<Record<NeedsYouDoor, string>> = {
+  "pod-admin:settings/review#github-push": "Open the setting",
+  "pod-admin:code-host/connect": "Connect your code host",
+  "pod-admin:settings/control-plane": "Open the setting",
+  "pod-admin:settings/updates": "Update the pod",
+  "cp:mint-enabled": "Open the setting",
+  "session:hand-off": "Hand to another agent",
+  "session:cancel": resolveActionLabel("cancel", "imperative"),
+  "session:open": resolveActionLabel("open", "imperative"),
+  "session:review": resolveActionLabel("review", "imperative"),
+  "proposal:review": resolveActionLabel("review", "imperative"),
+  "access-request:allow": resolveActionLabel("allow", "imperative"),
+  "invite:accept": resolveActionLabel("accept", "imperative"),
+  "goals:convert": resolveActionLabel("review", "imperative"),
+  "target:open": resolveActionLabel("open", "imperative"),
+  "link:open": resolveActionLabel("open", "imperative"),
+  "decision:accept": resolveActionLabel("accept", "imperative"),
+  "pod-admin:health": "Open Pod health",
+  "connections:open": "Open connections",
+  "capabilities:updates": "See updates",
+};
+
+/** A row whose action is a door (`NeedsYouAction`): its buttons, keys not URLs. */
+export interface LensRowDoorAct {
+  door: NeedsYouDoor;
+  /** The primary button's words, as the pod sent them. */
+  label: string;
+  /** The smaller buttons beside it; empty = none. */
+  secondary: { door: NeedsYouDoor; label: string }[];
+  /** What the primary door opens when the row's target is not it (`NeedsYouAction.ref`). */
+  ref?: string;
+}
+
 export interface LensRow {
   /** Stable React key. */
   key: string;
@@ -177,6 +216,12 @@ export interface LensRow {
    */
   answers?: LensRowAnswer[];
   /**
+   * The row's action when it is a door (`Signal.action`): the primary button
+   * and its smaller siblings. Each host maps a door to its own route. Not
+   * `door` (where the row itself opens). Absent = an answer, or an older pod.
+   */
+  act?: LensRowDoorAct;
+  /**
    * WHAT MOVES when the person answers — an owed slot's "Unblocks …" line
    * (decision E; the pod's `Signal.unblocks`, `effectiveSlotUnblocks`).
    * Absent = nothing says; draw nothing.
@@ -201,7 +246,7 @@ export interface LensRow {
    * own icon. Absent = the pod does not say (an older pod, or not a proposal).
    */
   subjectKind?: string;
-  /** "and N more like it" when the row stands for N+1 identical things ("ran N times" for a rule), else null — `repeatLabel`. */
+  /** "and N more like it" when the row stands for N+1 identical things ("ran N times" for a rule, `repeatLabel`), or "N asks" for an owed card that answers N asks of one cause; else null. */
   repeat: string | null;
   /** Provenance. Pass through `visibleSource(row, scope)` before drawing it. */
   source: LensSource | null;
@@ -341,8 +386,17 @@ export interface LensNeedsYouSignal extends GroupableSignal {
   /** Notification registry type — `placeSignal` reads it for the banner rule. */
   notificationType?: string | null;
   target?: LensDoor | null;
-  /** `owed-slot`: the one line naming WHICH thing is missing — the exact ask. */
+  /** A page of the pod it opens when it is about no object (the pod's `Signal.link`). */
+  link?: string | null;
+  /**
+   * The row's one line of reason: an `owed-slot`'s description of what is
+   * missing, or why nobody runs a `session-permission` row.
+   */
   why?: string | null;
+  /** WHAT the person can do (`Signal.action`); absent on an older pod. */
+  action?: NeedsYouAction | null;
+  /** `session-permission` (`agent_not_running`): the agent nobody runs. */
+  notRunningAgent?: { agentUserId: string; name: string | null } | null;
   /** `owed-slot`: the slot's own kind; a criterion slot takes the review verb. */
   slotKind?: string | null;
   /** Ephemeral lifetime the SERVER carries with the class; null = never expires. */
@@ -552,6 +606,17 @@ function itemCount(s: LensNeedsYouSignal): number {
 }
 
 /**
+ * "3 asks": the asks of one cause merged into this owed card (`Signal.count`),
+ * this one included. Not `repeatLabel`: an owed slot is never a repeat, and the
+ * request counts read `repeatOf`.
+ */
+function mergedAsksLabel(s: LensNeedsYouSignal): string | null {
+  return s.kind === "owed-slot" && (s.count ?? 1) > 1
+    ? `${s.count} asks`
+    : null;
+}
+
+/**
  * An item row's state. A known `waitKind` wears THE wait-kind map's mark
  * (`unitStateInputOfWaitKind`), so an owed slot waiting on their reply reads
  * `with_them`, not your turn. The map says ONE of a thing; a row standing for
@@ -575,10 +640,55 @@ function itemState(
   };
 }
 
-function itemShape(
-  s: LensNeedsYouSignal
-): Pick<LensRow, "state" | "objectKind" | "reason" | "verb"> {
-  switch (s.kind) {
+/**
+ * Every kind the pod's `signals.list` names (`SignalKind`). The pod holds the
+ * two equal at compile time (`signals/signal-kind-lens.ts`), so a new kind
+ * fails that build until it is listed here, and {@link itemShape} then fails
+ * this one until it has a case.
+ */
+export type LensSignalKind =
+  | "proposal-cluster"
+  | "notification"
+  | "event"
+  | "activity"
+  | "live-session"
+  | "rule-run"
+  | "output"
+  | "owed-slot"
+  | "draft-asks"
+  | "session-review"
+  | "session-permission"
+  | "capture"
+  | "access-request"
+  | "space-invite"
+  | "convertible-goals";
+
+type ItemShape = Pick<LensRow, "state" | "objectKind" | "reason" | "verb">;
+
+/** A notification, or a row of a kind this build does not know. */
+function noticeShape(s: LensNeedsYouSignal): ItemShape {
+  if (isFailureSignal(s)) {
+    // Work broke: the failed mark, and the verb that opens the run.
+    return {
+      state: { failed: true },
+      objectKind: s.target?.kind ?? "run",
+      reason: null,
+      verb: verb("open"),
+    };
+  }
+  // The row is the door; its verb comes from its action, never invented.
+  return {
+    state: { owedFromYou: 1 },
+    objectKind: s.target?.kind ?? "notification",
+    reason: null,
+    verb: null,
+  };
+}
+
+function itemShape(s: LensNeedsYouSignal): ItemShape {
+  // A newer pod may name a kind this build lacks: it lands in `default`.
+  const kind = s.kind as LensSignalKind;
+  switch (kind) {
     case "owed-slot":
       return {
         state: { owedFromYou: 1 },
@@ -690,24 +800,69 @@ function itemShape(
         reason: null,
         verb: verb("accept"),
       };
-    default:
-      if (isFailureSignal(s)) {
-        // Work broke: the failed mark, and the verb that opens the run.
-        return {
-          state: { failed: true },
-          objectKind: s.target?.kind ?? "run",
-          reason: null,
-          verb: verb("open"),
-        };
-      }
-      // A notification: the row is the door; no invented verb.
+    case "session-permission":
+      // A session waiting on the person: its line is the row's `why`, its
+      // button the row's action.
       return {
         state: { owedFromYou: 1 },
-        objectKind: s.target?.kind ?? "notification",
+        objectKind: "session",
         reason: null,
         verb: null,
       };
+    case "notification":
+    case "event":
+    case "activity":
+    case "live-session":
+    case "rule-run":
+    case "output":
+      return noticeShape(s);
+    default: {
+      // Compile-time: every known kind has a case above.
+      const unknown: never = kind;
+      void unknown;
+      return noticeShape(s);
+    }
   }
+}
+
+/** The row's door action as its buttons; null for an answer, or none. */
+function doorActOf(s: LensNeedsYouSignal): LensRowDoorAct | null {
+  const action = s.action;
+  if (action?.kind !== "door") return null;
+  return {
+    door: action.door,
+    label: action.label,
+    secondary: (action.secondary ?? []).map((door) => ({
+      door,
+      label: NEEDS_YOU_DOOR_LABELS[door] ?? resolveActionLabel("open"),
+    })),
+    ...(action.ref ? { ref: action.ref } : {}),
+  };
+}
+
+/**
+ * The two buttons of a yes / no: the row's own action when it answers, else
+ * (an older pod) the ask card's. A choose answers where the ask opens.
+ */
+function confirmAnswersOf(
+  s: LensNeedsYouSignal,
+  card: { answers: readonly LensRowAnswer[] } | null
+): LensRowAnswer[] | null {
+  const answers: LensRowAnswer[] =
+    s.action?.kind === "answer"
+      ? s.action.answers.map((a) => ({
+          key: a.key,
+          label: a.label,
+          recommended: a.recommended,
+          tone: a.tone === "success" ? "positive" : "neutral",
+        }))
+      : (card?.answers ?? []).map((a) => ({
+          key: a.key,
+          label: a.label,
+          recommended: a.recommended,
+          tone: a.tone,
+        }));
+  return isConfirmAnswers(answers) ? answers : null;
 }
 
 /** A row's goal, when the pod named one with an id and a name. */
@@ -735,6 +890,14 @@ function rowAsker(
   s: LensNeedsYouSignal,
   asker: AskCardAsker | null
 ): LensRowBy | null {
+  if (s.kind === "session-permission" && s.notRunningAgent?.name?.trim()) {
+    // Who it was handed to and is not running it.
+    return {
+      kind: "agent",
+      id: s.notRunningAgent.agentUserId,
+      label: s.notRunningAgent.name.trim(),
+    };
+  }
   if (s.kind !== "owed-slot") {
     return s.by?.label
       ? { kind: "agent", id: s.by.id, label: s.by.label }
@@ -791,10 +954,18 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
             door: causeRef ? { kind: causeRef.kind, id: causeRef.id } : null,
           }
         : null;
+    const act = doorActOf(s);
+    const answers = confirmAnswersOf(s, card);
+    // An owed slot's `why` is a description: it stays the row's `detail`
+    // (dogfood 2026-10-05: no long prose in the reason slot).
+    const why = s.kind === "owed-slot" ? null : s.why?.trim() || null;
     return {
       key: row.key,
       cls,
       ...shape,
+      reason: why ?? shape.reason,
+      verb: shape.verb ?? (act ? { action: "open", label: act.label } : null),
+      ...(act ? { act } : {}),
       // A draft's pod title is a sentence ("X started <goal>") whose
       // "started" contradicts its `not_started` mark: the row names the WORK
       // and the mark says where it stands. Its asks are their own Needs-you
@@ -810,23 +981,14 @@ export function lensRowOfNeedsYou<T extends LensNeedsYouSignal>(
       // An owed slot's title and detail are the ask card's (`askCardView`):
       // the question once, and its `why` only when it adds.
       ...(card?.context ? { detail: card.context } : {}),
-      ...(card && isConfirmAnswers(card.answers)
-        ? {
-            answers: card.answers.map((a) => ({
-              key: a.key,
-              label: a.label,
-              recommended: a.recommended,
-              tone: a.tone,
-            })),
-          }
-        : {}),
+      ...(answers ? { answers } : {}),
       ...(s.kind === "owed-slot" && s.unblocks?.trim()
         ? { unblocks: s.unblocks.trim() }
         : {}),
       ...(s.kind === "owed-slot" && s.blocks ? { blocks: s.blocks } : {}),
       reasonKind: needsYouReasonOf(s),
       ...(s.subjectKind?.trim() ? { subjectKind: s.subjectKind.trim() } : {}),
-      repeat: repeatLabel(s),
+      repeat: mergedAsksLabel(s) ?? repeatLabel(s),
       source: row.session
         ? {
             kind: "session",

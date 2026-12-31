@@ -367,6 +367,10 @@ describe("turn resolution: pick › channel › space › the agent's default �
     expect((await resolveFor(A, { pick: "retired" })).ok).toBe(false);
     expect(
       await resolveTurnPersonality({ userId: A, inheritedSlug: "retired" })
+    ).toEqual({ ok: true, personality: null, missing: "retired" });
+    // One word nobody ever stored is free text, not a missing personality.
+    expect(
+      await resolveTurnPersonality({ userId: A, inheritedSlug: "friendly" })
     ).toEqual({ ok: true, personality: null });
     expect((await as(A).list()).personalities.map((p) => p.slug)).not.toContain(
       "retired"

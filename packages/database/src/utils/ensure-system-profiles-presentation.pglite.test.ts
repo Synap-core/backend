@@ -132,7 +132,7 @@ describe("ensureSystemProfiles — presentation backfill", () => {
     expect(rows).toContainEqual({ slug: "url", required: false });
   }, 120_000);
 
-  it("an existing pod: backfills a missing one, never flips a refined one", async () => {
+  it("an existing pod: a presentation a person cleared stays cleared, a refined one is never flipped", async () => {
     const bookmark = await hintsOf("bookmark");
     const { presentation: _drop, ...withoutPresentation } = bookmark;
     await setHints("bookmark", { ...withoutPresentation, mine: 1 });
@@ -149,7 +149,8 @@ describe("ensureSystemProfiles — presentation backfill", () => {
     expect(r.error, r.error).toBeUndefined();
 
     const after = await hintsOf("bookmark");
-    expect(after.presentation).toEqual(SYSTEM_PROFILE_PRESENTATIONS.bookmark);
+    // Absent is never proof of an older version: not written back.
+    expect(after.presentation).toBeUndefined();
     expect(after.mine).toBe(1);
     expect(after.icon).toBe(bookmark.icon);
     expect((await hintsOf("person")).presentation).toEqual(refined);

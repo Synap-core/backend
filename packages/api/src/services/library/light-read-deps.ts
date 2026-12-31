@@ -41,7 +41,7 @@ export interface LightReadDeps {
     filename?: string;
     title: string;
   }): Promise<{ text?: string; degraded?: boolean; summary?: string } | null>;
-  /** IS transcript. `null` = the IS failed (retry); `{ok:false}` = cannot be transcribed. */
+  /** Transcript, by the pod's engines. `null` = they failed (retry); `{ok:false}` = cannot be transcribed. */
   transcribe(input: {
     content: string;
     mimeType: string;
@@ -91,14 +91,15 @@ export function defaultLightReadDeps(args: {
   userId: string;
   workspaceId: string | null;
 }): LightReadDeps {
+  const serviceContext = {
+    userId: args.userId,
+    workspaceId: args.workspaceId ?? undefined,
+    capability: "default" as const,
+  };
   const client = async () => {
     const { resolveIntelligenceService } =
       await import("../../utils/intelligence-routing.js");
-    const { client: c } = await resolveIntelligenceService({
-      userId: args.userId,
-      workspaceId: args.workspaceId ?? undefined,
-      capability: "default",
-    });
+    const { client: c } = await resolveIntelligenceService(serviceContext);
     return c;
   };
   return {
@@ -179,10 +180,14 @@ export function defaultLightReadDeps(args: {
       };
     },
     async transcribe(input) {
-      const c = await client();
-      const got = await c.transcribe(input);
+      const { transcribeSpeech } = await import("../dictation/route.js");
+      // A Library read is background work, like the spend lane above: it goes in
+      // the pack lane of the pod's speech engine so it never delays a dictation.
+      const got = await transcribeSpeech(serviceContext, input, {
+        lane: "pack",
+      });
       if (got.ok) return { ok: true, text: got.text };
-      // The IS answered: a route/provider that cannot do it is final; a
+      // An engine answered: a route/provider that cannot do it is final; a
       // transport-ish answer is retried by the sweep.
       return got.status >= 500 || got.status === 429 ? null : { ok: false };
     },

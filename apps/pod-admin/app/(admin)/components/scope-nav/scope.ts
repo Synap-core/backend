@@ -29,6 +29,7 @@ import {
   type NavItem,
   type NavSectionView,
 } from "../../../../lib/console-nav";
+import { isOwnSpaceUpdatePath } from "../../../../lib/route-policy";
 import { blocksLandingHref } from "../../display/_lib/display-tabs";
 import { projectGoalHref, projectSpaceHref } from "../../../_lib/lens/hrefs";
 import { spaceTabShown } from "../../workspaces/[id]/_lib/space-tabs";
@@ -38,6 +39,8 @@ export const SCOPE_PARAM = "scope";
 const UUIDISH = /^[0-9a-f-]{8,64}$/i;
 
 function segmentScope(pathname: string): SpaceNavScope | null {
+  // Its reader is the space's owner, who may not read the admin's space app.
+  if (isOwnSpaceUpdatePath(pathname)) return null;
   const match = /^\/(workspaces|projects)\/([^/?#]+)/.exec(pathname);
   if (!match) return null;
   const id = decodeURIComponent(match[2]);

@@ -101,31 +101,59 @@ export function podAdminUrl(path: string): string | null {
   }
 }
 
-/** An owed provide-a-connection ask the landing answers when it connects. */
-export interface AccountsConnectAsk {
+/**
+ * ONE link to the pod-admin Review page narrowed to a session
+ * (`/review?session=<id>`): where the person answers the questions that session
+ * holds. Every door that files a question for the person returns it as
+ * `reviewUrl`. Null when the pod has no public URL or the id is empty.
+ */
+export function sessionReviewUrl(
+  sessionId: string | null | undefined
+): string | null {
+  if (!sessionId) return null;
+  return podAdminUrl(`/review?session=${encodeURIComponent(sessionId)}`);
+}
+
+/** `{ reviewUrl }` for a spread into a reply, or nothing when there is no link. */
+export function sessionReviewUrlField(
+  sessionId: string | null | undefined
+): { reviewUrl: string } | Record<string, never> {
+  const url = sessionReviewUrl(sessionId);
+  return url ? { reviewUrl: url } : {};
+}
+
+/** An owed provide-a-connection ask the connect page may answer when it connects. */
+export interface SourcesConnectAsk {
   readonly sessionId: string;
   readonly expectedLabel: string;
   readonly askFingerprint: string;
 }
 
 /**
- * ONE link to the pod-admin Accounts landing for one service
- * (`/accounts/connect?service=<id>`): where the person connects an account
- * themselves, the page every "connect your <service>" ends on. NOT `/connect`
- * (that page mints integration keys) and not `/sources`. The query names are
- * the landing's own (`accountsConnectPath`, pod-admin
- * `app/accounts/connect/_lib/landing-model.ts`): `service`; `session`,
- * `label`, `fp` for an owed ask; `proposal` for an install still to approve;
- * `return` for Back, a same-site path only (anything else is dropped, as the
- * landing would drop it). Null when the pod has no public URL.
+ * ONE link to the pod-admin place where the person connects an account
+ * themselves: the service step of "Add a source"
+ * (`/sources/add?step=service&service=<id>`), the page every "connect your
+ * <service>" ends on (founder, 23 Dec 2026: one Sources page, no second
+ * connect page). NOT `/connect` (that page mints integration keys). The old
+ * `/accounts/connect` still answers, as a redirect to this address. `session`,
+ * `label`, `fp` name an owed ask, `proposal` an install still to approve and
+ * `return` where Back goes (a same-site path only; anything else is dropped).
+ * Null when the pod has no public URL.
  */
-export function accountsConnectUrl(p: {
+export function sourcesConnectUrl(p: {
   service: string;
-  ask?: AccountsConnectAsk | null;
+  ask?: SourcesConnectAsk | null;
   proposalId?: string | null;
   returnTo?: string | null;
+  /**
+   * An https address of the APP that asked, already checked against that
+   * app's registered redirect URIs (`connectors/app-return.ts`), and the
+   * app's public id. Pod admin checks it again before following it
+   * (`connectors.appReturn`): the link alone is never trusted.
+   */
+  appReturn?: { appId: string; url: string } | null;
 }): string | null {
-  const q = new URLSearchParams({ service: p.service });
+  const q = new URLSearchParams({ step: "service", service: p.service });
   if (p.ask) {
     q.set("session", p.ask.sessionId);
     q.set("label", p.ask.expectedLabel);
@@ -141,7 +169,11 @@ export function accountsConnectUrl(p: {
     ![...back].some((ch) => ch.charCodeAt(0) < 0x20)
   )
     q.set("return", back);
-  return podAdminUrl(`/accounts/connect?${q.toString()}`);
+  else if (p.appReturn) {
+    q.set("return", p.appReturn.url);
+    q.set("app", p.appReturn.appId);
+  }
+  return podAdminUrl(`/sources/add?${q.toString()}`);
 }
 
 /**

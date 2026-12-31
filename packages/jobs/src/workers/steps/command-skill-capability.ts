@@ -21,6 +21,7 @@ import {
   resolveInputMapping,
 } from "../template-resolve.js";
 import {
+  askedFirstOutput,
   dispatchViaCapabilityRouter,
   resolveNeedVerbViaPod,
 } from "../capability-dispatch.js";
@@ -50,7 +51,7 @@ const COMMAND_RECEIVER_VERB = "ai.generate";
 export async function executeCommandStep(
   rawData: CommandNodeDef["data"] & LegacyCommandNodeData,
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   ownerId: string,
   // CONFUSED-DEPUTY GUARD: the causal-chain producer. A `command` node spawns an
   // IS agent AS the owner (`userId: ownerId`), so an agent-produced trigger firing
@@ -128,7 +129,7 @@ export async function executeSkillNode(
   },
   context: StepContext,
   opts: {
-    workspaceId: string;
+    workspaceId: string | null;
     ownerId: string;
     stepRun?: { id: string };
     // CONFUSED-DEPUTY GUARD (see executeCommandStep) — the causal-chain producer.
@@ -139,6 +140,12 @@ export async function executeSkillNode(
       agentUserId: string | null;
       authorAgentUserId?: string | null;
     } | null;
+    /**
+     * The automation asks first (`RunChainContext.asksFirstWrites`): a write is
+     * filed for the owner's yes and the node reports it proposed. Its own
+     * field so it holds whether or not the run has a session.
+     */
+    asksFirstWrites?: boolean;
   }
 ): Promise<unknown> {
   const skillId = data.skillId;
@@ -196,11 +203,17 @@ export async function executeSkillNode(
     workspaceId: opts.workspaceId,
     userId: opts.ownerId,
     ...(opts.automationRun ? { automationRun: opts.automationRun } : {}),
+    ...(opts.asksFirstWrites ? { asksFirstWrites: true } : {}),
   });
   if (skillDispatch.kind === "deny") {
     throw new Error(
       `Skill ${skillId} refused by capability gate: ${skillDispatch.reason}`
     );
+  }
+  // An automation that asks first: its write waits for the owner's yes, a
+  // success like an output step's proposed write, never a failed node.
+  if (skillDispatch.kind === "proposed" && opts.asksFirstWrites) {
+    return askedFirstOutput(skillDispatch.proposalId, { skillId });
   }
   if (skillDispatch.kind === "proposed") {
     throw new Error(
@@ -311,7 +324,7 @@ export async function executeCapabilityNode(
   },
   context: StepContext,
   opts: {
-    workspaceId: string;
+    workspaceId: string | null;
     ownerId: string;
     stepRun?: { id: string };
     // CONFUSED-DEPUTY GUARD (see executeCommandStep) — the causal-chain producer.
@@ -326,6 +339,12 @@ export async function executeCapabilityNode(
       agentUserId: string | null;
       authorAgentUserId?: string | null;
     } | null;
+    /**
+     * The automation asks first (`RunChainContext.asksFirstWrites`): a write is
+     * filed for the owner's yes and the node reports it proposed. Its own
+     * field so it holds whether or not the run has a session.
+     */
+    asksFirstWrites?: boolean;
   }
 ): Promise<unknown> {
   let verbId = data.verbId;
@@ -406,6 +425,7 @@ export async function executeCapabilityNode(
     ownerId: opts.ownerId,
     connectionSelector,
     automationRun: opts.automationRun ?? null,
+    ...(opts.asksFirstWrites ? { asksFirstWrites: true } : {}),
   });
 }
 
@@ -418,7 +438,7 @@ async function runVerbOnRouter(
   verbId: string,
   parameters: Record<string, unknown>,
   opts: {
-    workspaceId: string;
+    workspaceId: string | null;
     ownerId: string;
     connectionSelector?: ReturnType<typeof resolveCapabilityConnectionSelector>;
     automationRun?: {
@@ -426,6 +446,12 @@ async function runVerbOnRouter(
       agentUserId: string | null;
       authorAgentUserId?: string | null;
     } | null;
+    /**
+     * The automation asks first (`RunChainContext.asksFirstWrites`): a write is
+     * filed for the owner's yes and the node reports it proposed. Its own
+     * field so it holds whether or not the run has a session.
+     */
+    asksFirstWrites?: boolean;
   }
 ): Promise<unknown> {
   // ── Canonical dispatch (SAME door as `case "skill"`) ──────────────
@@ -442,11 +468,17 @@ async function runVerbOnRouter(
     userId: opts.ownerId,
     connectionSelector: opts.connectionSelector,
     ...(opts.automationRun ? { automationRun: opts.automationRun } : {}),
+    ...(opts.asksFirstWrites ? { asksFirstWrites: true } : {}),
   });
   if (capDispatch.kind === "deny") {
     throw new Error(
       `Capability ${verbId} refused by capability gate: ${capDispatch.reason}`
     );
+  }
+  // An automation that asks first: its write waits for the owner's yes, a
+  // success like an output step's proposed write, never a failed node.
+  if (capDispatch.kind === "proposed" && opts.asksFirstWrites) {
+    return askedFirstOutput(capDispatch.proposalId, { verbId });
   }
   if (capDispatch.kind === "proposed") {
     throw new Error(

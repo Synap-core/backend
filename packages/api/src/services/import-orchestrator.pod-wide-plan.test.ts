@@ -99,7 +99,8 @@ vi.mock("../utils/intelligence-routing.js", () => ({
     client: { analyzeBulkMapping: h.bulk },
   })),
 }));
-vi.mock("../import/import-deep.js", () => ({
+vi.mock("../import/import-deep.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   deepStructureImportItems: vi.fn(),
   makeGraphResolver: () => async () => null,
 }));

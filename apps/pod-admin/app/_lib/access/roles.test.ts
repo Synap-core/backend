@@ -18,9 +18,10 @@ import {
   exceptionCounts,
   isBuiltInRole,
   levelsSummary,
-  memberRoleViews,
   nextRoleName,
   orderedRoles,
+  podRoleViews,
+  spaceRoleViews,
   roleHref,
   roleLevels,
   roleLine,
@@ -291,20 +292,37 @@ describe("who holds a role", () => {
     expect(by.get("r1")).toBeUndefined();
   });
 
-  it("people's roles come from their primary role, every role listed even when no one holds it", () => {
-    const views = memberRoleViews([
-      { id: "p1", name: "Ines", email: "i@x", primaryRole: "admin" },
-      { id: "p2", name: "Lea", email: "l@x", primaryRole: "editor" },
-      { id: "p3", name: "Marc", email: "m@x", primaryRole: "editor" },
+  it("lists people under their pod role, never a space's role", () => {
+    const person = (
+      id: string,
+      role: { source: string; role: string } | null
+    ) => ({ id, name: id, role });
+    const views = podRoleViews([
+      person("ines", { source: "pod", role: "admin" }),
+      person("lea", { source: "pod", role: "member" }),
+      // A role in one space is not a pod role.
+      person("marc", { source: "space", role: "owner" }),
+      person("nobody", null),
     ]);
     expect(views.map((v) => [v.role, v.holders.map((h) => h.id)])).toEqual([
       ["owner", []],
-      ["admin", ["p1"]],
-      ["editor", ["p2", "p3"]],
-      ["viewer", []],
+      ["admin", ["ines"]],
+      ["member", ["lea"]],
+    ]);
+    expect(views[1]!.levels?.secrets).toBe("full");
+    // A member's access comes from their spaces: no one set of levels.
+    expect(views[2]!.levels).toBeNull();
+  });
+
+  it("says what each role in a space allows", () => {
+    const views = spaceRoleViews();
+    expect(views.map((v) => v.role)).toEqual([
+      "owner",
+      "admin",
+      "editor",
+      "viewer",
     ]);
     expect(views[2]!.levels.secrets).toBe("none");
-    expect(views[1]!.levels.secrets).toBe("full");
   });
 });
 

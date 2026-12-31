@@ -114,17 +114,21 @@ vi.mock("../../../notifications/NotificationService.js", () => ({
 vi.mock("../../links/links-service.js", () => ({
   createLinks: async () => [],
 }));
-vi.mock("@synap/events", () => ({
-  // The goal's facts are OWED and delivered (durable-events E2, FULL):
-  // `oweAndDispatch` is the door they reach, recorded as the emit was.
-  oweAndDispatch: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-    return null;
-  },
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap/events")>();
+  return {
+    ...actual,
+    // The asks a write owed (none here) are delivered after its commit.
+    dispatchOwed: async () => 0,
+    // The goal's facts are owed for real, and recorded as the emit was.
+    oweEvent: async (...args: Parameters<typeof actual.oweEvent>) => {
+      if (args[1].subjectType === "track") {
+        h.emits.push(args[1] as unknown as Record<string, unknown>);
+      }
+      return actual.oweEvent(...args);
+    },
+  };
+});
 vi.mock("../../focus-sessions/ensure-session-channel.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   ensureSessionChannel: async () => null,
@@ -147,7 +151,10 @@ vi.mock("../../focus-sessions/block-guidelines.js", async (orig) => ({
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
-import { pgliteSchemaDdl } from "../../../__tests__/pglite-ddl.js";
+import {
+  pgliteRecordRuleDdl,
+  pgliteSchemaDdl,
+} from "../../../__tests__/pglite-ddl.js";
 import {
   events,
   focusSessions,
@@ -237,11 +244,18 @@ beforeAll(async () => {
       trackParticipants,
     ] as unknown as PgTable[])
   );
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   await q(
     `insert into users (id, email, name, user_type, agent_metadata) values
       ($1, 'ana@example.test', 'Ana', 'human', null),
       ($2, 'agent@example.test', null, 'agent', '{"agentType":"Claude Code"}'::jsonb)`,
     [USER, AGENT]
+  );
+  // A pod-wide row is read by a person with a seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+    [USER]
   );
   await h.client!.exec(`
     create table project_tracks (
@@ -392,7 +406,38 @@ describe("tracks.history (U5 item 1)", () => {
         JSON.stringify({ summary: "Create the brief" }),
       ]
     );
+    // A colleague's message waiting to go out, filed in the same session: its
+    // line is theirs, so `decision_asked` below holds one ask, not two.
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, session_id, created_by, subject_user_id, data, created_at, updated_at)
+       values ($1, 'pending', 'messaging.external.send', 'messaging', $2, $3, 'a-colleague', 'a-colleague', '{"summary":"Send a LinkedIn message to Dana"}'::jsonb, now(), now())`,
+      [randomUUID(), randomUUID(), sessionId]
+    );
+    // 7. It changed project, then back: the fact each owes (`goal-move-apply`).
+    for (const moved of ["here", "back"]) {
+      await tick();
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id) values ($1, now(), 'track.update.completed', $2, 'track', $3::jsonb, $4)`,
+        [
+          randomUUID(),
+          trackId,
+          JSON.stringify({ trackId, projectId: PROJECT, moved }),
+          USER,
+        ]
+      );
+    }
     history = (await readTrackHistory(trackId, human))!.events;
+  });
+
+  it("a move to another project and its undo, each by its person, naming no project", () => {
+    expect(of("moved")).toEqual([
+      expect.objectContaining({
+        undone: true,
+        actor: { kind: "human", id: USER, name: "Ana", isViewer: true },
+      }),
+      expect.objectContaining({ undone: false }),
+    ]);
+    expect(JSON.stringify(of("moved"))).not.toContain(PROJECT);
   });
 
   it("returns newest first", () => {

@@ -93,10 +93,10 @@ export function KindsPage() {
   const profiles = trpc.profiles.list.useQuery(undefined, {
     staleTime: 60_000,
   });
-  const counts = trpc.entities.adminListProfiles.useQuery(
-    {},
-    { staleTime: 60_000 }
-  );
+  // The ONE count door ("how many X"), as the kind page and its Home read it.
+  const counts = trpc.entities.countByProfileAll.useQuery(undefined, {
+    staleTime: 60_000,
+  });
   const diagnose = trpc.diagnose.global.useQuery(
     undefined,
     DIAGNOSE_QUERY_OPTIONS
@@ -136,7 +136,12 @@ export function KindsPage() {
     () =>
       kindRows(
         profiles.data?.profiles ?? [],
-        counts.isSuccess ? counts.data : null,
+        counts.isSuccess
+          ? Object.entries(counts.data.counts).map(([profileSlug, count]) => ({
+              profileSlug,
+              count,
+            }))
+          : null,
         findings,
         new Map((workspaces.data ?? []).map((w) => [w.id, w.name] as const))
       ),
@@ -196,7 +201,7 @@ export function KindsPage() {
       setConfirming(null);
       if (redirectToLoginIfUnauthorized(err)) return;
       addToast({
-        title: "That kind wasn’t sent to Review",
+        title: t("retire.failed"),
         description: personError(err),
         color: "danger",
       });
@@ -204,18 +209,24 @@ export function KindsPage() {
   });
 
   // Needs tidying sits BESIDE the kinds, never over them (founder, 22 Dec
-  // 2026: it took too much room above the list). The side panel is OMITTED
-  // when nothing needs tidying; loading and a failed read keep it, so a
-  // failure is never shown as "nothing to tidy".
-  const tidyShown = diagnose.isLoading || diagnose.isError || items.length > 0;
+  // 2026: it took too much room above the list), and after them when the
+  // layout stacks. It is drawn only once its read says there is something to
+  // tidy (or that it failed, so a failure is never shown as "nothing to
+  // tidy"): none while it loads, so the page does not jump. Its list is the
+  // whole pod's and Retire hides a kind everywhere, so a space's page leaves
+  // it out.
+  const tidyShown = spaceId === null && (diagnose.isError || items.length > 0);
 
   return (
     <PageShell width={tidyShown ? "wide" : undefined}>
-      <PageHeader title={KINDS_TITLE} description={KINDS_DESCRIPTION} />
+      <PageHeader
+        title={KINDS_TITLE}
+        description={spaceId ? t("header.inSpace") : KINDS_DESCRIPTION}
+      />
 
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
         <div className="flex min-w-0 flex-1 flex-col gap-4">
-          <section aria-label="Every kind" className="flex flex-col gap-3">
+          <section aria-label={t("grid.aria")} className="flex flex-col gap-3">
             <FilterRow
               className="mb-0"
               // The map draws every kind: search and Where narrow the cards only.
@@ -317,10 +328,9 @@ export function KindsPage() {
         {tidyShown && (
           <aside
             aria-label={t("tidy.title")}
-            className="order-first flex w-full min-w-0 flex-col gap-4 lg:order-none lg:w-[320px] lg:shrink-0"
+            className="flex w-full min-w-0 flex-col gap-4 lg:w-[320px] lg:shrink-0"
           >
             <TidySection
-              loading={diagnose.isLoading}
               failed={diagnose.isError}
               onRetry={() => void diagnose.refetch()}
               items={items}
@@ -341,15 +351,9 @@ export function KindsPage() {
             workspaceId: confirming.action.workspaceId,
           })
         }
-        title={`Retire ${confirming?.title ?? "this kind"}?`}
-        consequence={
-          <>
-            This sends a proposal to Review. Once approved, the kind is hidden
-            in every space and from agents. Nothing is deleted, and it can be
-            brought back.
-          </>
-        }
-        confirmLabel="Send to Review"
+        title={t("retire.title", { name: confirming?.title ?? "" })}
+        consequence={<>{t("retire.consequence")}</>}
+        confirmLabel={t("retire.confirm")}
         confirmColor="warning"
         isPending={retire.isPending}
       />
@@ -391,8 +395,9 @@ function KindCardView({
       pill={
         role
           ? t("card.role")
-          : row.records === null
-            ? undefined
+          : row.records === null || row.pill?.reason === "noRecords"
+            ? // The status pill says "No records": one, not "0 records" too.
+              undefined
             : t("card.records", { n: row.records })
       }
       description={
@@ -406,7 +411,7 @@ function KindCardView({
                     className="h-3 w-3 text-foreground/40"
                   />
                 )}
-                <span className="rounded bg-foreground/[0.06] px-1.5 py-px text-[11px] text-foreground/75">
+                <span className="rounded bg-foreground/[0.06] px-1.5 py-px type-label text-foreground/75">
                   {lifecycleStepLabel(step)}
                 </span>
               </span>
@@ -431,7 +436,7 @@ function KindCardView({
               <StatusPill
                 key="pill"
                 kind={row.pill.kind}
-                label={row.pill.label}
+                label={t(`pill.${row.pill.reason}`)}
               />,
             ]
           : []),
@@ -450,14 +455,12 @@ function KindCardView({
 }
 
 function TidySection({
-  loading,
   failed,
   onRetry,
   items,
   outcomes,
   onRetire,
 }: {
-  loading: boolean;
   failed: boolean;
   onRetry: () => void;
   items: TidyItem[];
@@ -466,12 +469,6 @@ function TidySection({
 }) {
   const t = kindsT();
   const [showAll, setShowAll] = useState(false);
-  if (loading)
-    return (
-      <SectionCard title={t("tidy.title")}>
-        <ResourceRowSkeleton count={2} />
-      </SectionCard>
-    );
   if (failed)
     return (
       <SectionCard title={t("tidy.title")}>
@@ -494,7 +491,7 @@ function TidySection({
               className="flex flex-col gap-2 border-b border-foreground/[0.05] px-2 py-3 last:border-b-0"
             >
               <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-[13px] font-medium text-foreground">
+                <span className="type-caption font-medium text-foreground">
                   {item.focusId ? (
                     <Link
                       href={navHref("kinds", { focus: item.focusId })}
@@ -506,11 +503,11 @@ function TidySection({
                     item.title
                   )}
                 </span>
-                <span className="text-[12.5px] leading-relaxed text-foreground/65">
+                <span className="type-meta leading-relaxed text-foreground/65">
                   {item.sentence}
                 </span>
                 {outcome && (
-                  <span className="text-[12.5px] text-foreground" role="status">
+                  <span className="type-meta text-foreground" role="status">
                     {outcome.message}{" "}
                     {outcome.proposalId && (
                       <Link

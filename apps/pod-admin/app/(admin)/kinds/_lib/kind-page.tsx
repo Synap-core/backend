@@ -6,8 +6,8 @@
  * that kind of work lives. The Sources frame: `ObjectPage` with a side
  * panel, its header and its 24px rhythm, ONE filled button per state (the
  * next move), three tabs in `?tab=` (Home, Records, Work; a brand-new empty
- * kind has none) and NO Settings tab: what it held is a line of the side
- * panel (`kind-rail.tsx`) or an item of the ⋯ menu.
+ * kind has none) and NO Settings tab: what it held is an item of the ⋯ menu.
+ * Opened inside a space (`?scope=workspace:<id>`), a record is made in it.
  *
  * The kind's chosen Home is a renderer binding (`entity-profile`) picked with
  * the existing Home picker and written through the one look write; until
@@ -28,12 +28,15 @@ import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { withArticle } from "@synap-core/types/automations";
+import { profilePlural } from "@synap-core/types/lens";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { navHref } from "../../../../lib/console-nav";
 import { openPath } from "../../../open/open-shell";
 import { useReplaceParams } from "../../../../lib/use-replace-params";
+import { BESIDE_PARAM } from "../../../_lib/beside/beside-model";
 import { objectMark } from "../../../_lib/object/kind-icon";
 import { ObjectPage } from "../../../_lib/object/object-page";
 import {
@@ -48,19 +51,21 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../components/resource-row";
+import { scopeOf } from "../../components/scope-nav/scope";
 import { SectionCard } from "../../components/section-card";
 import { SegmentedChoice } from "../../components/segmented-choice";
+import { spaceSourcesHref } from "../../workspaces/[id]/_lib/space-tabs";
 import { kindsT } from "./copy";
 import type { KindCtx } from "./kind-context";
-import { KindHomeTab } from "./kind-home";
+import { EmptyKind, KindHomeTab } from "./kind-home";
 import {
   kindFields,
   slugFromParam,
   type KindOverviewLike,
   type WireFieldLike,
 } from "./kind-cards-model";
-import { KindRail, RecordInspector } from "./kind-rail";
-import { KindRecordsTab, type KindRecord } from "./kind-records";
+import { HowItLooks, KindRail } from "./kind-rail";
+import { KindRecordsTab } from "./kind-records";
 import { useKindReads } from "./kind-reads";
 import { MarkSheet, NewRecordSheet } from "./kind-sheets";
 import { KindWorkTab, StageInspector } from "./kind-work";
@@ -73,10 +78,7 @@ import {
 } from "../../../_lib/kind-home/model";
 
 /** What the side panel shows: the facts, or ONE inspector in their place. */
-type Side =
-  | { type: "facts" }
-  | { type: "record"; record: KindRecord }
-  | { type: "stage"; key: string };
+type Side = { type: "facts" } | { type: "stage"; key: string };
 
 export function KindPage() {
   const t = kindsT();
@@ -90,10 +92,11 @@ export function KindPage() {
     { identifier: slug },
     { enabled: slug.length > 0, retry: false, staleTime: 60_000 }
   );
-  const counts = trpc.entities.adminListProfiles.useQuery(
-    {},
-    { staleTime: 60_000 }
-  );
+  // The ONE count door ("how many X"): the listing rule and the read floor,
+  // as the Home total and the Records frame apply them.
+  const counts = trpc.entities.countByProfileAll.useQuery(undefined, {
+    staleTime: 60_000,
+  });
   const overview = trpc.profiles.adminKindsOverview.useQuery(undefined, {
     staleTime: 60_000,
   });
@@ -105,7 +108,7 @@ export function KindPage() {
         id: string;
         slug: string;
         displayName: string;
-        description?: string | null;
+        plural?: string | null;
         workspaceId?: string | null;
         profileKind?: string | null;
         uiHints?: unknown;
@@ -115,7 +118,7 @@ export function KindPage() {
 
   const [side, setSide] = useState<Side>({ type: "facts" });
   const [adding, setAdding] = useState(false);
-  const [sheet, setSheet] = useState<"new" | "mark" | null>(null);
+  const [sheet, setSheet] = useState<"new" | "mark" | "look" | null>(null);
 
   useEffect(() => {
     if (profileRead.error) redirectToLoginIfUnauthorized(profileRead.error);
@@ -142,12 +145,18 @@ export function KindPage() {
     // The space its views are listed in: the kind's own, else the first that
     // uses it (a pod-wide kind has no home space of its own).
     workspaceId: profile?.workspaceId ?? mine?.spaceIds[0] ?? null,
+    // Drawn, it counts the kind across the whole pod, as Records does
+    // (founder, 27 Dec 2026): never the one space its views are listed in.
+    readsIn: null,
   };
   const homeControl = useKindHomeControl(homeScope);
 
+  const plural = profile
+    ? profilePlural({ ...profile, name: profile.displayName })
+    : humanizeToken(slug);
   const crumbs = [
     { label: t("kinds.crumb"), href: navHref("kinds") },
-    { label: profile?.displayName || humanizeToken(slug) },
+    { label: plural },
   ];
 
   if (profileRead.isLoading) {
@@ -183,12 +192,12 @@ export function KindPage() {
         >
           {missing ? (
             <SectionCard title={t("page.notFound")}>
-              <p className="text-[13px] text-foreground/70">
+              <p className="type-caption text-foreground/70">
                 {t("page.notFoundHint")}
               </p>
               <Link
                 href={navHref("kinds")}
-                className="self-start text-[12.5px] font-medium text-primary hover:underline"
+                className="self-start type-meta font-medium text-primary hover:underline"
               >
                 {t("page.back")}
               </Link>
@@ -197,7 +206,7 @@ export function KindPage() {
             <ResourceRowError
               message={t("failed.title")}
               hint={
-                <p className="text-[12.5px] text-foreground/70">
+                <p className="type-meta text-foreground/70">
                   {t("failed.body")}
                 </p>
               }
@@ -212,16 +221,21 @@ export function KindPage() {
 
   const name = profile.displayName || profile.slug;
   const role = profile.profileKind === "role";
+  const hints = profile.uiHints as {
+    icon?: string | null;
+    color?: string | null;
+    description?: string | null;
+  } | null;
   const mark = objectMark(profile.slug, {
     profile: {
       slug: profile.slug,
       label: name,
-      uiHints: profile.uiHints as { icon?: string | null } | null,
+      uiHints: hints,
       profileKind: profile.profileKind ?? null,
     },
   });
   const recordCount = counts.isSuccess
-    ? (counts.data.find((c) => c.profileSlug === profile.slug)?.count ?? 0)
+    ? (counts.data.counts[profile.slug] ?? 0)
     : null;
   const shapeUnknown = !role && recordCount === null && counts.isLoading;
   const shape = kindShape(role, recordCount);
@@ -231,7 +245,9 @@ export function KindPage() {
   const fields = kindFields(
     (profileRead.data?.effectiveProperties ?? []) as readonly WireFieldLike[]
   );
-  const setupRequest = t("empty.ai.request", { name, slug: profile.slug });
+  // A record made here counts in the space the page was opened in.
+  const inside = scopeOf("/kinds", search);
+  const spaceId = inside?.kind === "workspace" ? inside.id : undefined;
 
   const ctx: KindCtx = {
     slug: profile.slug,
@@ -259,7 +275,6 @@ export function KindPage() {
     },
     // A record opens on its own page, never the pod-wide entities list.
     openRecord: (id) => router.push(openPath("entity", id)),
-    setupRequest,
   };
 
   const waiting =
@@ -297,10 +312,10 @@ export function KindPage() {
       </Button>
     );
 
-  const copyAi = async () => {
+  const copyAi = async (request: "empty.ai.request" | "menu.ai.request") => {
     try {
       await navigator.clipboard.writeText(
-        t("menu.ai.request", { name, slug: profile.slug })
+        t(request, { name, slug: profile.slug })
       );
       addToast({ title: t("menu.ai.copied"), color: "default" });
     } catch {
@@ -326,11 +341,21 @@ export function KindPage() {
           ...(role
             ? []
             : [
-                <DropdownItem key="home" onPress={homeControl.open}>
-                  {t("menu.home")}
+                <DropdownItem key="look" onPress={() => setSheet("look")}>
+                  {t("menu.look")}
                 </DropdownItem>,
               ]),
-          <DropdownItem key="ai" onPress={() => void copyAi()}>
+          ...(shape === "empty"
+            ? [
+                <DropdownItem
+                  key="setup"
+                  onPress={() => void copyAi("empty.ai.request")}
+                >
+                  {t("empty.ai")}
+                </DropdownItem>,
+              ]
+            : []),
+          <DropdownItem key="ai" onPress={() => void copyAi("menu.ai.request")}>
             {t("menu.ai")}
           </DropdownItem>,
         ]}
@@ -361,7 +386,7 @@ export function KindPage() {
     });
   };
 
-  const summary = profile.description?.trim() || undefined;
+  const description = hints?.description?.trim() || null;
   const tabStrip =
     tabs.length > 0 ? (
       <SegmentedChoice<KindTab>
@@ -388,7 +413,19 @@ export function KindPage() {
       ctx={ctx}
       onSelectStage={(key) => setSide({ type: "stage", key })}
     />
-  ) : role || shape === "empty" ? (
+  ) : shape === "empty" ? (
+    <EmptyKind
+      noun={{
+        one: name,
+        other: plural,
+        gender: "n",
+        elides: withArticle(name).startsWith("an "),
+      }}
+      description={description}
+      sourcesHref={spaceId ? spaceSourcesHref(spaceId) : navHref("sources")}
+      onCreate={() => setSheet("new")}
+    />
+  ) : role ? (
     <KindHomeTab ctx={ctx} />
   ) : (
     <ScopeHome
@@ -398,14 +435,18 @@ export function KindPage() {
     />
   );
 
+  const looksOf = {
+    id: profile.id,
+    slug: profile.slug,
+    displayName: profile.displayName,
+    workspaceId: profile.workspaceId ?? null,
+    profileKind: profile.profileKind ?? null,
+  };
+  // One side at a time: a record open beside the page (`?beside=`, the admin
+  // shell's panel, whose state is the address) takes the kind panel's place.
+  const recordBeside = Boolean(search.get(BESIDE_PARAM));
   const rail: ReactNode =
-    side.type === "record" && shownTab === "records" ? (
-      <RecordInspector
-        ctx={ctx}
-        record={side.record}
-        onClose={() => setSide({ type: "facts" })}
-      />
-    ) : side.type === "stage" && shownTab === "work" ? (
+    side.type === "stage" && shownTab === "work" ? (
       <StageInspector
         ctx={ctx}
         stageKey={side.key}
@@ -415,17 +456,9 @@ export function KindPage() {
     ) : (
       <KindRail
         ctx={ctx}
-        profile={{
-          id: profile.id,
-          slug: profile.slug,
-          displayName: profile.displayName,
-          workspaceId: profile.workspaceId ?? null,
-          profileKind: profile.profileKind ?? null,
-        }}
+        profile={looksOf}
         mine={mine}
         spaceNames={spaceNames}
-        homeScope={homeScope}
-        homeControl={homeControl}
       />
     );
 
@@ -437,7 +470,7 @@ export function KindPage() {
           profile: {
             slug: profile.slug,
             label: name,
-            uiHints: profile.uiHints as { icon?: string | null } | null,
+            uiHints: hints,
             profileKind: profile.profileKind ?? null,
           },
           noun: "",
@@ -450,8 +483,9 @@ export function KindPage() {
               <mark.Icon size={22} />
             </span>
           ),
-          title: name,
-          summary,
+          title: plural,
+          // With no records, its one card says it.
+          summary: shape === "empty" ? undefined : (description ?? undefined),
           status: role
             ? { kind: "unknown", label: t("card.role") }
             : shape === "empty"
@@ -461,23 +495,36 @@ export function KindPage() {
           overflow,
           breadcrumb: crumbs,
         }}
-        rail={rail}
+        strip={
+          <>
+            {overview.isError && (
+              <ResourceRowError
+                message={t("section.failed")}
+                onRetry={() => void overview.refetch()}
+              />
+            )}
+            {tabStrip}
+          </>
+        }
+        rail={recordBeside ? undefined : rail}
         railLabel={t("rail.label", { name })}
       >
-        {overview.isError && (
-          <ResourceRowError
-            message={t("section.failed")}
-            onRetry={() => void overview.refetch()}
-          />
-        )}
-        {tabStrip}
         {body}
       </ObjectPage>
       <HomePicker scope={homeScope} control={homeControl} />
+      {sheet === "look" && (
+        <HowItLooks
+          profile={looksOf}
+          homeScope={homeScope}
+          homeControl={homeControl}
+          onClose={() => setSheet(null)}
+        />
+      )}
       {sheet === "new" && (
         <NewRecordSheet
           slug={profile.slug}
           name={name}
+          workspaceId={spaceId}
           onClose={() => setSheet(null)}
         />
       )}
@@ -485,6 +532,7 @@ export function KindPage() {
         <MarkSheet
           slug={profile.slug}
           name={name}
+          workspaceId={spaceId}
           onClose={() => setSheet(null)}
         />
       )}

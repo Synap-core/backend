@@ -47,6 +47,8 @@ export async function applyTemplatePropertyRoles(
     /** The profile's `lifecycle.property`, when the template declares one. */
     lifecycleProperty?: string | null;
     keepExisting: boolean;
+    /** Report what would be declared, and declare nothing. */
+    dryRun?: boolean;
   },
   report: TemplatePropertyRolesReport
 ): Promise<void> {
@@ -76,6 +78,7 @@ export async function applyTemplatePropertyRoles(
       propertySlug: prop.slug,
       role: prop.role,
       keepExisting: input.keepExisting,
+      ...(input.dryRun ? { dryRun: true } : {}),
     });
     if (result.status === "declared") report.declared.push(entry);
     else if (result.status === "kept")

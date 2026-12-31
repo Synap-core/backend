@@ -10,7 +10,7 @@
  *     PROPOSES for an agent and GRANTS for a human (the ladder itself is
  *     covered by its own suites); the call's payload is what is asserted.
  *   · `createEventBackedProposal` — the stage-gate proposal insert (captured).
- *   · `createLinks`, `emitSideEffects`, the EventRepository append — captured.
+ *   · `createLinks`, the fan-out, the EventRepository append — captured.
  *
  * NOT covered here: a workspace-scoped project's MEMBERSHIP floor (the
  * registry predicate is the projects predicate, shared by construction — see
@@ -175,24 +175,24 @@ vi.mock("../../links/links-service.js", async (importOriginal) => ({
   },
 }));
 
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  // The link door's owed delivery: not run (owed-events.test.ts is its suite).
-  dispatchOwed: async () => 0,
-  // The goal's facts are OWED and delivered (durable-events E2, FULL):
-  // `oweAndDispatch` is the door they reach, recorded as the emit was.
-  oweAndDispatch: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-    return null;
-  },
-  emitSideEffects: async (p: Record<string, unknown>) => {
-    h.emits.push(p);
-  },
-}));
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@synap/events")>();
+  return {
+    ...actual,
+    // The owed delivery: not run (owed-events.test.ts is its suite).
+    dispatchOwed: async () => 0,
+    // The goal's facts are owed for real, and recorded as the emit was.
+    oweEvent: async (...args: Parameters<typeof actual.oweEvent>) => {
+      if (args[1].subjectType === "track") {
+        h.emits.push(args[1] as unknown as Record<string, unknown>);
+      }
+      return actual.oweEvent(...args);
+    },
+  };
+});
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import {
-  db,
   focusSessions,
   playbooks,
   projects,
@@ -242,6 +242,7 @@ import { registerTrackExecutors } from "../../../routers/proposals/executors/tra
 import type { ProposalExecutorArgs } from "../../../routers/proposals/execution-registry.js";
 import { lifecycleConflictOf } from "../../lifecycle/conflict.js";
 import { installEventProjections } from "@synap/database/testing/event-projections";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 const USER = "user-1";
 const STRANGER = "user-2";
@@ -344,6 +345,8 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // The needs-you clock reads the agent clock's projection (0550): its
   // table and triggers, from the migrations, as on a pod.
   await installEventProjections((s) => h.client!.exec(s));
@@ -1593,6 +1596,81 @@ describe("a GOAL TEMPLATE (project scope, no stages) is copied, never run", () =
     ]);
     await setTemplate({});
   });
+
+  describe("a check's window comes from the goal's own setting", () => {
+    const withWindow = (days: Record<string, unknown>) =>
+      setTemplate({
+        params: [...OFFER, { name: "days", type: "number", ...days }],
+        criteria: [
+          CHECKS[0],
+          {
+            ...CHECKS[1],
+            check: {
+              ...CHECKS[1]!.check,
+              params: {
+                op: "lifecycle.board",
+                params: {
+                  profileSlug: "post",
+                  column: "published",
+                  windowDays: { param: "days" },
+                },
+                threshold: 1,
+              },
+            },
+          },
+        ],
+      });
+    const windowOf = (res: Awaited<ReturnType<typeof start>>) => {
+      if (res.status === "proposed") throw new Error("unreachable");
+      return (res.track.criteria as Array<Record<string, any>>)[1]!.check.params
+        .params.windowDays;
+    };
+
+    it("copies the answer as the check's window, and the default when none is given", async () => {
+      await withWindow({ default: 90 });
+      expect(
+        windowOf(
+          await start({ name: "Win 30", params: { offer: "Synap", days: 30 } })
+        )
+      ).toBe(30);
+      expect(windowOf(await start({ name: "Win default" }))).toBe(90);
+      await setTemplate({});
+    });
+
+    it("refuses a window out of range or not whole, and a required one left out, and starts nothing", async () => {
+      await withWindow({ default: 90 });
+      const before = (await trackRows(HOME)).length;
+      for (const days of [0, 3651, 1.5, "soon"])
+        await expect(
+          start({ name: `Bad ${days}`, params: { offer: "Synap", days } })
+        ).rejects.toThrow(/days.*whole number of days from 1 to 3650|"days"/);
+      await withWindow({ required: true });
+      await expect(start({ name: "Left out" })).rejects.toThrow(/days/);
+      expect((await trackRows(HOME)).length).toBe(before);
+      await setTemplate({});
+    });
+
+    it("a literal number keeps working", async () => {
+      await setTemplate({
+        criteria: [
+          CHECKS[0],
+          {
+            ...CHECKS[1],
+            check: {
+              ...CHECKS[1]!.check,
+              params: {
+                op: "lifecycle.board",
+                params: { profileSlug: "post", windowDays: 45 },
+                threshold: 1,
+              },
+            },
+          },
+        ],
+      });
+      expect(windowOf(await start({ name: "Literal" }))).toBe(45);
+      await setTemplate({});
+    });
+  });
 });
 
 describe("a live track's identity is its NAME (0317) — a method can run twice", () => {
@@ -2723,6 +2801,119 @@ describe("what a goal holds (W2) — content, derived marks, acceptance, the clo
     });
   });
 
+  it("a person's own check: the goal's judge answers it with no run, it stands, and the goal closes", async () => {
+    const id = await goal("Their own word", {
+      criteria: [
+        crit("ours"),
+        crit("client-confirmed", "human"),
+        crit("on-time", "human"),
+      ],
+    });
+    const say = (over: object = {}) =>
+      acceptGoalCriterion({
+        trackId: id,
+        criterionKey: "client-confirmed",
+        decision: "accepted",
+        actor: { ...human, signedIn: true },
+        ...over,
+      });
+    // Nobody else: not an agent, not a member who does not judge the goal.
+    await expect(say({ actor: agent })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await q(
+      `insert into track_participants (track_id, principal_kind, principal_id, role, decided_by) values ($1, 'person', $2, 'judge', $3)`,
+      [id, STRANGER, USER]
+    );
+    await expect(say()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await q(
+      `delete from track_participants where track_id = $1 and role = 'judge'`,
+      [id]
+    );
+    // Nor for a check something else decides.
+    await expect(say({ criterionKey: "ours" })).rejects.toMatchObject({
+      message: expect.stringMatching(/Nothing claims/),
+    });
+
+    // Nor by a key of theirs: the person answers it themselves, signed in.
+    await expect(say({ actor: human })).rejects.toMatchObject({
+      message: expect.stringMatching(/signed in, on the goal's page/),
+    });
+
+    await expect(say({ note: "Her mail of 3 Dec" })).resolves.toMatchObject({
+      status: "updated",
+    });
+    await say({ criterionKey: "on-time" });
+    const of = async (key: string) =>
+      (await view(id)).criteria.find((c) => c.key === key)!;
+    expect(await of("client-confirmed")).toMatchObject({
+      mark: "met",
+      acceptance: { decision: "accepted", by: USER, note: "Her mail of 3 Dec" },
+    });
+    expect(await of("on-time")).toMatchObject({ mark: "met" });
+
+    // A run that carries it later and is not graded by a person changes nothing.
+    const run = await fileSession(id, {
+      status: "closed",
+      keys: [crit("ours"), crit("client-confirmed", "human")],
+    });
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await grade(
+      run,
+      "client-confirmed",
+      "unmeasured",
+      "judge",
+      "model-x",
+      later
+    );
+    expect((await of("client-confirmed")).mark).toBe("met");
+
+    // Taken back, with why: open again, and answered again.
+    await expect(say({ decision: "changes_asked" })).rejects.toMatchObject({
+      message: expect.stringMatching(/needs a note/),
+    });
+    await say({ decision: "changes_asked", note: "She meant the first draft" });
+    expect(await of("client-confirmed")).toMatchObject({
+      acceptanceState: "changes_asked",
+      acceptance: { note: "She meant the first draft" },
+    });
+    expect((await of("client-confirmed")).mark).not.toBe("met");
+
+    // Every other check met, and this answer last: the goal waits for its
+    // verdict, it does not close by itself.
+    await grade(run, "ours", "pass", "judge", "model-x", later);
+    await say({ criterionKey: "ours" });
+    await say();
+    const all = await view(id);
+    expect(all.criteria.map((c) => c.mark)).toEqual(["met", "met", "met"]);
+    expect(all).toMatchObject({ status: "active", verdict: null });
+    await expect(
+      setTrackStatus({
+        trackId: id,
+        status: "completed",
+        verdict: "met",
+        actor: human,
+      })
+    ).resolves.toMatchObject({ status: "updated" });
+  });
+
+  it("a person's own check of a weekly goal still waits for a run", async () => {
+    const id = await goal("Every week", {
+      workKind: "operation",
+      criteria: [crit("ours"), crit("felt-right", "human")],
+    });
+    await expect(
+      acceptGoalCriterion({
+        trackId: id,
+        criterionKey: "felt-right",
+        decision: "accepted",
+        actor: { ...human, signedIn: true },
+      })
+    ).rejects.toMatchObject({
+      message: expect.stringMatching(/Nothing claims/),
+    });
+  });
+
   it("F2 — a person's pass accepts only when it is the judge's; anyone else's is a claim", async () => {
     const id = await goal("Delegate grades", {
       criteria: [crit("copy", "human"), crit("legal", "human")],
@@ -3064,17 +3255,21 @@ describe("a goal's owed fact adopts its repository echo: one events row (W-a)", 
     if (started.status === "proposed") throw new Error("unreachable");
     const trackId = started.track.id;
 
+    // The start's own fact, delivered: the subject's next one has its turn.
+    await q(
+      `update event_outbox set emitted_at = now() where subject_key = $1`,
+      [`track:${trackId}`]
+    );
     h.persistEvents = true;
     h.emits.length = 0;
     await setTrackStatus({ trackId, status: "paused", actor: human });
-    // The owed fact, as the service handed it to `oweAndDispatch`: owe and
-    // deliver it for real (what `oweAndDispatch` does).
+    // The fact the service owed with the move, delivered for real.
     const fact = h.emits.find(
       (e) => e.subjectType === "track" && e.action === "update"
-    ) as Parameters<typeof actualEvents.oweEvent>[1] | undefined;
+    );
     expect(fact?.id).toBeTruthy();
-    const owed = await actualEvents.oweEvent(db, fact!);
-    await actualEvents.dispatchOwed(owed);
+    const owed = { id: fact!.id as string };
+    await actualEvents.dispatchOwed(owed.id);
 
     const rows = await q<{ id: string }>(
       `select id from events where type = 'track.update.completed' and subject_id = $1`,

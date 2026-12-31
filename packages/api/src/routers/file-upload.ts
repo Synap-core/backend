@@ -26,12 +26,19 @@ import {
   resolveImportEntityPlacement,
   eventRepository,
   EntityBodyService,
+  entityFactWorkspaceId,
   getRequestGrant,
   runWithoutGrant,
 } from "@synap/database";
 import { channelContextItems } from "@synap/database/schema";
 import { appSessionMiddleware } from "../middleware/app-session.js";
 import { refuseGuestSession } from "../access/guest-containment.js";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import {
+  commitEntityWrite,
+  entityFactReceipt,
+  owedOfReceipt,
+} from "../services/entities/entity-fact.js";
 import { MEDIA_COPY_UPLOAD_KIND } from "../services/media-copy/media-copy-documents.js";
 import { canWrite, userPrincipal } from "../access/door.js";
 import {
@@ -39,6 +46,10 @@ import {
   loadSignableFileEntity,
   type SignableFileEntity,
 } from "../utils/stored-file-access.js";
+import {
+  DOCUMENT_AT_MISS,
+  isNoReleaseMiss,
+} from "../services/document-patch/document-at.js";
 import {
   requestPresignedUpload,
   storeDocumentFromPresignedUpload,
@@ -460,46 +471,70 @@ export async function createFileEntityForStoredDocument(
     profileSlug,
     sourceWorkspaceId: workspaceId,
   });
+  // The file and its `entity.create` fact commit together: an automation, a
+  // webhook or search hears an upload like any other new thing.
+  const factWorkspaceId = entityFactWorkspaceId(placement);
+  const fact = entityFactReceipt({
+    workspaceId: factWorkspaceId,
+    agentUserId: params.actorAgentUserId ?? null,
+    data: { profileSlug, title: displayTitle },
+  });
   let createdEntity;
+  let committed;
   try {
-    const materialized = await materializeEntity(
-      {
-        profileSlug,
-        title: displayTitle,
-        workspaceId: placement.workspaceId,
-        homeWorkspaceId: placement.homeWorkspaceId,
-        userId,
-        documentId: document.id,
-        properties: uploadEntityProperties({
+    committed = await commitEntityWrite(db, async (tx, events) => {
+      const { entity } = await materializeEntity(
+        {
           profileSlug,
-          storageKeyProperty: params.storageKeyProperty,
-          properties: params.properties,
-          mimeType,
-          size: stored.size,
-          filename,
+          title: displayTitle,
+          workspaceId: placement.workspaceId,
+          homeWorkspaceId: placement.homeWorkspaceId,
+          userId,
           documentId: document.id,
-          storageKey: stored.storageKey,
-        }),
-      },
-      {
-        db,
-        eventRepo: eventRepository,
-        // The materializer's project-link invariant — the same door
-        // (`linkEntityToProject`, visibility-checked) every create files
-        // `belongs_to_project` through.
-        projectId: params.projectId ?? null,
-        // Attribute honestly: an agent-key upload is `ai_agent` (attributed to
-        // the agent), a Kratos-session upload is `human`. Never falsify agent
-        // writes as human in the audit trail.
-        provenance: params.actorAgentUserId
-          ? {
-              createdByKind: "ai_agent",
-              createdByUserId: params.actorAgentUserId,
-            }
-          : { createdByKind: "human", createdByUserId: userId },
-      }
-    );
-    createdEntity = materialized.entity;
+          properties: uploadEntityProperties({
+            profileSlug,
+            storageKeyProperty: params.storageKeyProperty,
+            properties: params.properties,
+            mimeType,
+            size: stored.size,
+            filename,
+            documentId: document.id,
+            storageKey: stored.storageKey,
+          }),
+        },
+        {
+          db: tx as unknown as typeof db,
+          eventRepo: events,
+          echo: fact,
+          // The materializer's project-link invariant — the same door
+          // (`linkEntityToProject`, visibility-checked) every create files
+          // `belongs_to_project` through.
+          projectId: params.projectId ?? null,
+          // Attribute honestly: an agent-key upload is `ai_agent` (attributed to
+          // the agent), a Kratos-session upload is `human`. Never falsify agent
+          // writes as human in the audit trail.
+          provenance: params.actorAgentUserId
+            ? {
+                createdByKind: "ai_agent",
+                createdByUserId: params.actorAgentUserId,
+              }
+            : { createdByKind: "human", createdByUserId: userId },
+        }
+      );
+      const owed = await oweEvent(tx, {
+        ...owedOfReceipt(fact),
+        subjectType: "entity",
+        action: "create",
+        subjectId: entity.id,
+        userId,
+        workspaceId: factWorkspaceId,
+        routeWorkspaceId: factWorkspaceId ?? workspaceId,
+        data: { profileSlug, title: displayTitle },
+        delivery: "full",
+      });
+      return { entity, owed };
+    });
+    createdEntity = committed.result.entity;
   } catch (createError) {
     if (params.keepDocumentOnFailure) throw createError;
     try {
@@ -515,6 +550,18 @@ export async function createFileEntityForStoredDocument(
       );
     }
     throw createError;
+  }
+
+  // Committed: a failure here never undoes the upload, and the sweeper
+  // delivers a fact left owed.
+  try {
+    await committed.afterCommit();
+    await dispatchOwed(committed.result.owed);
+  } catch (deliverError) {
+    logger.warn(
+      { err: deliverError, entityId: createdEntity.id },
+      "An uploaded file's fact is left to the outbox sweeper"
+    );
   }
 
   return {
@@ -879,6 +926,14 @@ fileUploadApp.get("/documents/:documentId/url", async (c) => {
     // says what it signed. Dimensions are not stored for uploads.
     return c.json({ url, expiresAt, mimeType: document.mimeType });
   } catch (error) {
+    // The version read's typed miss (NO_RELEASE), said as the document read
+    // says it.
+    if (isNoReleaseMiss(error)) {
+      return c.json(
+        { error: (error as Error).message, code: DOCUMENT_AT_MISS.noRelease },
+        404
+      );
+    }
     logger.error(
       { err: error, documentId },
       "Failed to generate document presigned URL"

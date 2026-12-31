@@ -50,6 +50,26 @@
  *   - revokePublication  kill a record's public url for good: revoked
  *                  + frozen by the 0276 trigger; publishing again mints a NEW
  *                  url. Direct for everyone, agents included.
+ *   - sharePage    share ONE VERSION of a made page with ONE PERSON by email
+ *                  (`services/sharing/page-share.ts`): a frozen copy only
+ *                  they open, once signed in. Owner of the page or an admin
+ *                  of its space: direct (the invite link's token ONCE).
+ *                  Agent: always a proposal.
+ *   - updatePage   send them another version (same gate as sharePage).
+ *   - unsharePage  stop, permanently (a page, or a copy of a view). Direct for
+ *                  everyone.
+ *   - openPage     the read, for the person it was shared with and nobody
+ *                  else; every miss is one NOT_FOUND. Never an id.
+ *   - viewPerson   what sharing a VIEW with an address does, read before it is
+ *                  done (`services/sharing/view-copy.ts`): live for somebody
+ *                  on this pod, else a copy, and what the copy would hold.
+ *   - shareViewCopy  send the view's rows as they are now to somebody who is
+ *                  not on this pod (same gate as sharePage); again = replace.
+ *   - listViewCopies  who holds a copy of a view. Signed-in owner/admin only.
+ *   - listLooseViewCopies  the copies people sent of views in no space, for
+ *                  the pod's owner to stop (`unsharePage`).
+ *   - listPageShares  who a page is shared with by name, and its newest
+ *                  version (the one to send). Signed-in owner/admin only.
  *   - configureSite / publishSite / rotateSiteToken / unpublishSite /
  *     revokeSite / siteStatus   a published PROJECT is a site
  *                  (`services/sharing/site-service.ts`): configure = owner
@@ -106,6 +126,20 @@ import {
   unpublishChartsFromSite,
 } from "../services/sharing/site-charts.js";
 import {
+  listPageShares,
+  openSharedPage,
+  sharePageWithPerson,
+  unsharePage,
+  updatePageShare,
+} from "../services/sharing/page-share.js";
+import {
+  listLooseViewCopies,
+  listViewCopies,
+  openViewCopy,
+  shareViewWithPerson,
+  viewPersonStanding,
+} from "../services/sharing/view-copy.js";
+import {
   publishResource,
   revokePublication,
   unpublishResource,
@@ -116,6 +150,7 @@ import {
 registerShareExecutors();
 
 const Uuid = z.string().uuid();
+const CopyColumns = z.array(z.string().min(1).max(200)).min(1).max(200);
 const Kind = z.enum(SHARE_KINDS);
 const SiteRecordIds = z.array(Uuid).min(1).max(SITE_PUBLISH_MAX_RECORDS);
 // One page of a status read's `members` (the service clamps `limit`).
@@ -253,6 +288,102 @@ export const sharesRouter = router({
     .mutation(({ input, ctx }) =>
       revokePublication(shareActorFromCtx(ctx), input)
     ),
+
+  sharePage: credentialProcedure
+    .input(
+      z.object({
+        documentId: Uuid,
+        // The version previewed (`listPageShares.latestVersion.id`).
+        versionId: Uuid,
+        email: z.string().trim().email().max(320),
+        // Absent = no expiry (it clears one set before).
+        expiresAt: z.coerce.date().nullable().optional(),
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(({ input, ctx }) =>
+      sharePageWithPerson(
+        { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
+        {
+          documentId: input.documentId,
+          versionId: input.versionId,
+          email: input.email,
+          expiresAt: input.expiresAt ?? null,
+        }
+      )
+    ),
+
+  updatePage: credentialProcedure
+    .input(
+      z.object({
+        shareId: Uuid,
+        versionId: Uuid,
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(({ input, ctx }) =>
+      updatePageShare(
+        { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
+        { shareId: input.shareId, versionId: input.versionId }
+      )
+    ),
+
+  unsharePage: protectedProcedure
+    .input(z.object({ shareId: Uuid }))
+    .mutation(({ input, ctx }) =>
+      unsharePage(shareActorFromCtx(ctx), input.shareId)
+    ),
+
+  openPage: protectedProcedure
+    .input(z.object({ shareId: Uuid, locale: z.enum(["en", "fr"]).optional() }))
+    .query(async ({ input, ctx }) => {
+      const actor = shareActorFromCtx(ctx);
+      return (
+        (await openViewCopy(actor, input.shareId, input.locale ?? "en")) ??
+        (await openSharedPage(actor, input.shareId))
+      );
+    }),
+
+  viewPerson: protectedProcedure
+    .input(
+      z.object({ viewId: Uuid, email: z.string().trim().email().max(320) })
+    )
+    .query(({ input, ctx }) =>
+      viewPersonStanding(shareActorFromCtx(ctx), input)
+    ),
+
+  shareViewCopy: credentialProcedure
+    .input(
+      z.object({
+        viewId: Uuid,
+        email: z.string().trim().email().max(320),
+        // The columns shown to the sharer (`viewPerson.copy.columns[].key`).
+        columns: CopyColumns,
+        reasoning: z.string().max(2000).optional(),
+      })
+    )
+    .mutation(({ input, ctx }) =>
+      shareViewWithPerson(
+        { ...shareActorFromCtx(ctx), reasoning: input.reasoning },
+        { viewId: input.viewId, email: input.email, columns: input.columns }
+      )
+    ),
+
+  listViewCopies: protectedProcedure
+    .input(z.object({ viewId: Uuid }))
+    .query(({ input, ctx }) =>
+      listViewCopies(shareActorFromCtx(ctx), input.viewId)
+    ),
+
+  listPageShares: protectedProcedure
+    .input(z.object({ documentId: Uuid }))
+    .query(({ input, ctx }) =>
+      listPageShares(shareActorFromCtx(ctx), input.documentId)
+    ),
+
+  listLooseViewCopies: protectedProcedure.query(({ ctx }) =>
+    listLooseViewCopies(shareActorFromCtx(ctx))
+  ),
 
   // The config is validated (strictly) by the service, which owns its schema.
   configureSite: credentialProcedure

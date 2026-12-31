@@ -37,6 +37,7 @@
 import { z } from "zod";
 import type { PropertyValueType } from "../profiles/index.js";
 import { LIFECYCLE_CATEGORIES } from "../lifecycle/option.js";
+import type { EntityFilter } from "./query.js";
 
 /** The canonical operator set, in menu order. */
 export const VIEW_FILTER_OPERATORS = [
@@ -253,11 +254,54 @@ export const VIEW_FILTER_CORE_FIELDS = [
 
 const PROPERTY_FIELD = /^properties\.[^.]+$/;
 
-/** A field the compiler can evaluate: a core column or `properties.<slug>`. */
+/**
+ * THE RELATION CLAUSE (L-across, plan df4792f8): "the thing has (or has no)
+ * link of this type to a record of this kind, in these statuses". Spelled
+ * `{ field: "relation", operator, relation }`: `is_not_empty` = at least one
+ * such link (EXISTS), `is_empty` = none (NOT EXISTS). The pod compiles it as
+ * `[NOT] EXISTS` over `relations`, counting only other ends the reader may
+ * read and that are listed (never a demo or probe row), so lists, saved
+ * views, goal checks and pages get it through the one compiler.
+ */
+export const VIEW_FILTER_RELATION_FIELD = "relation" as const;
+
+/** The operators of a relation clause: has one (`is_not_empty`) or has none. */
+export const VIEW_FILTER_RELATION_OPERATORS = [
+  "is_not_empty",
+  "is_empty",
+] as const satisfies readonly FilterOperator[];
+
+const RELATION_SLUG = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+/** What a relation clause asks for: the link, and what the other end must be. */
+export const ViewFilterRelationSchema = z
+  .object({
+    /** The relation type slug (`works_at`, `ships`). */
+    type: z.string().regex(RELATION_SLUG, "relation.type must be a slug"),
+    /** `out`: the thing is the link's source; `in`: its target. */
+    direction: z.enum(["out", "in"]),
+    /** The other end is a record of this kind (its slug); absent = any kind. */
+    kind: z
+      .string()
+      .regex(RELATION_SLUG, "relation.kind must be a kind's slug")
+      .optional(),
+    /** The other end stands in one of these statuses; absent = any status. */
+    statuses: z.array(z.string().min(1)).min(1).max(20).optional(),
+  })
+  .strict() satisfies z.ZodType<ViewFilterRelation>;
+
+/** What a relation clause asks for (declared on `EntityFilter.relation`). */
+export type ViewFilterRelation = NonNullable<EntityFilter["relation"]>;
+
+/**
+ * A field the compiler can evaluate: a core column, `properties.<slug>`, or
+ * the relation clause.
+ */
 export function isViewFilterField(field: string): boolean {
   return (
     (VIEW_FILTER_CORE_FIELDS as readonly string[]).includes(field) ||
-    PROPERTY_FIELD.test(field)
+    PROPERTY_FIELD.test(field) ||
+    field === VIEW_FILTER_RELATION_FIELD
   );
 }
 
@@ -275,12 +319,37 @@ export const ViewFilterSchema = z.preprocess(
   z
     .object({
       field: z.string().refine(isViewFilterField, {
-        message: `Filter field must be one of ${VIEW_FILTER_CORE_FIELDS.join(", ")} or "properties.<slug>"`,
+        message: `Filter field must be one of ${VIEW_FILTER_CORE_FIELDS.join(", ")}, "properties.<slug>" or "${VIEW_FILTER_RELATION_FIELD}"`,
       }),
       operator: z.enum(VIEW_FILTER_OPERATORS),
       value: z.unknown().optional(),
+      relation: ViewFilterRelationSchema.optional(),
     })
     .superRefine((filter, ctx) => {
+      const isRelation = filter.field === VIEW_FILTER_RELATION_FIELD;
+      if (isRelation !== (filter.relation !== undefined)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["relation"],
+          message: isRelation
+            ? `A "${VIEW_FILTER_RELATION_FIELD}" filter names its link: { type, direction, kind?, statuses? }`
+            : `Only a "${VIEW_FILTER_RELATION_FIELD}" filter takes a relation`,
+        });
+        return;
+      }
+      if (
+        isRelation &&
+        !(VIEW_FILTER_RELATION_OPERATORS as readonly string[]).includes(
+          filter.operator
+        )
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["operator"],
+          message: `A "${VIEW_FILTER_RELATION_FIELD}" filter is is_not_empty (has such a link) or is_empty (has none)`,
+        });
+        return;
+      }
       const shape = VIEW_FILTER_VALUE_SHAPE[filter.operator];
       const ok =
         shape === "none"

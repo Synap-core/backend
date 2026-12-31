@@ -8,8 +8,8 @@
  * The matcher already matches a null-workspace event across the user's spaces
  * and runs it in the automation's own space; the reactor must hand it over.
  *
- * Not widened, pinned below: any other pod-wide event (an entity create, a
- * facet update or detach) still does not reach the matcher.
+ * Since 2026-12-28 every no-space event reaches the matcher; what it may
+ * start is decided there.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -30,7 +30,7 @@ vi.mock("@synap-core/core", () => ({
   config: { server: { vectorSearchEnabled: true } },
 }));
 
-const { emitSideEffects } = await import("../side-effects.js");
+const { fanOutSideEffects } = await import("../side-effects.js");
 
 const matcherJobs = () =>
   send.mock.calls
@@ -41,7 +41,7 @@ beforeEach(() => send.mockClear());
 
 describe("automation matcher reactor — pod-wide role attach", () => {
   it("hands a pod-wide lead attach to the matcher, profileSlug in data", async () => {
-    await emitSideEffects({
+    await fanOutSideEffects({
       subjectType: "entity_facet",
       action: "attach",
       subjectId: "facet-1",
@@ -63,7 +63,7 @@ describe("automation matcher reactor — pod-wide role attach", () => {
   // matcher also reaches the other spaces' rules. A space-bound facet's
   // event carries no flag.
   it("forwards podWideSubject for a shared role attached from a space, and only then", async () => {
-    await emitSideEffects({
+    await fanOutSideEffects({
       subjectType: "entity_facet",
       action: "attach",
       subjectId: "facet-1",
@@ -72,7 +72,7 @@ describe("automation matcher reactor — pod-wide role attach", () => {
       podWideSubject: true,
       data: { entityId: "entity-1", facetId: "facet-1", profileSlug: "client" },
     });
-    await emitSideEffects({
+    await fanOutSideEffects({
       subjectType: "entity_facet",
       action: "attach",
       subjectId: "facet-2",
@@ -91,21 +91,28 @@ describe("automation matcher reactor — pod-wide role attach", () => {
     expect(spaceBound).not.toHaveProperty("podWideSubject");
   });
 
-  it("still keeps other pod-wide events away from the matcher", async () => {
+  // Which automations such an event may start is the matcher's rule
+  // (`noSpaceEventReachesEverySpace`), so the reactor hands every one over.
+  it("hands every other no-space event to the matcher too, origin kept", async () => {
     for (const [subjectType, action] of [
       ["entity", "create"],
       ["entity_facet", "update"],
       ["entity_facet", "detach"],
     ] as const) {
-      await emitSideEffects({
+      await fanOutSideEffects({
         subjectType,
         action,
         subjectId: "x",
         userId: "user-1",
         workspaceId: null,
+        origin: "sync",
         data: {},
       });
     }
-    expect(matcherJobs()).toHaveLength(0);
+    const jobs = matcherJobs();
+    expect(jobs).toHaveLength(3);
+    for (const job of jobs) {
+      expect(job).toMatchObject({ workspaceId: null, origin: "sync" });
+    }
   });
 });

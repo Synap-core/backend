@@ -127,13 +127,9 @@ vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   auditLog: vi.fn(async () => undefined),
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async () => null),
-}));
 vi.mock("../../../lib/event-helpers.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  logEvent: vi.fn(async () => undefined),
+  logRequested: vi.fn(async () => undefined),
 }));
 vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -158,7 +154,6 @@ vi.mock("../../../utils/property-relation-sync.js", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 
@@ -355,7 +350,7 @@ describe("an AUTO-APPROVED relation create is undoable", () => {
 });
 
 describe("an AUTO-APPROVED document create is undoable", () => {
-  it("stamps the created document; revert deletes it", async () => {
+  it("stamps the created document; revert soft-deletes it", async () => {
     const { documentsRouter } = await import("../../hub-protocol/documents.js");
     const created = (await documentsRouter
       .createCaller({
@@ -378,10 +373,14 @@ describe("an AUTO-APPROVED document create is undoable", () => {
     expect(listRevertable(row)).toBe(true);
 
     expect(await revert(row.id)).toMatchObject({ success: true });
-    const { rows } = await q(`select id from documents where id = $1`, [
-      created.id,
-    ]);
-    expect(rows).toEqual([]);
+    // The governed soft delete: the row stays, restorable for 30 days.
+    const { rows } = await q<{ deleted_at: unknown }>(
+      `select deleted_at from documents where id = $1`,
+      [created.id]
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.deleted_at).not.toBeNull();
+    expect((await receipt(row.id)).status).toBe("reverted");
   });
 });
 

@@ -14,7 +14,9 @@
  *     approver can read).
  *
  * An owner-only file is never linked to a channel (its members could not read
- * it): the link is refused, the file kept. A link that cannot be made is a
+ * it): the link is refused, the file kept. Except to the conversation it
+ * arrived in, when that keeps to whoever has it: the file is the owner's as the
+ * conversation is. A link that cannot be made is a
  * `failed` link with its reason, never dropped.
  */
 
@@ -26,6 +28,7 @@ import {
   channelContextItems,
   ChannelContextObjectType,
   ChannelContextRelationshipType,
+  keepsToWhoHasIt,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import type { HeldMediaLink } from "@synap-core/types/capability-media";
@@ -222,7 +225,7 @@ export interface ApprovalLinkDeps {
  * APPROVER: every edge through the governed relations door (the approver's
  * own permission check, the same relation def resolution, never widened); the
  * channel row only for a channel the approver can read, and never for a file
- * that landed owner-only (no space, no home). Never throws; every link that
+ * that landed owner-only (no space, no home), but for its own conversation. Never throws; every link that
  * could not be made is logged (module `media-intake`, with the proposal and
  * the file) and returned `failed`.
  */
@@ -250,7 +253,13 @@ export async function applyHeldMediaLinksOnApproval(
       .from(entities)
       .where(eq(entities.id, args.fileEntityId))
       .limit(1);
-    const ownerOnly = !file?.workspaceId && !file?.homeWorkspaceId;
+    const ownerOnly =
+      !file?.workspaceId &&
+      !file?.homeWorkspaceId &&
+      !(
+        record.channel &&
+        (await keepsToWhoHasIt(database, record.channel.channelId))
+      );
     const approver = {
       userId: args.approverUserId,
       workspaceId: record.workspaceId,

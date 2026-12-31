@@ -12,10 +12,9 @@ const { heroui } = require("@heroui/react");
 /**
  * Pod Admin theme — denser, calmer sibling of the Synap apps.
  *
- * Dashboard density:
- *   • Pane radius     24
- *   • Card radius     16  (`lg`)
- *   • Inner pill      8   (`sm`)
+ * Corners are the token SSOT's: HeroUI's three radii are
+ * `--synap-radius-container`, the radius a renderer frame draws a card with,
+ * so a theme moves the console and its frames together.
  *
  * COLOURS come from the ochre token SSOT (decision 53e110df): the mirrored
  * `app/synap-tokens.css` is read here and turned into HeroUI's palette by
@@ -71,10 +70,17 @@ const config: Config = {
           xl: 0.75,
           "2xl": 1,
           "3xl": 1.5,
-        }).map(([key, rem]) => [
-          key,
-          `calc(${rem}rem * var(--pa-radius-scale, 1))`,
-        ])
+        })
+          .map(([key, rem]) => [
+            key,
+            `calc(${rem}rem * var(--pa-radius-scale, 1))`,
+          ])
+          .concat([
+            // A space's arch (`identity-mark.tsx`): a shape, not a corner. Parts
+            // of its own box, so a half circle on top at every size; the dial
+            // above would bend it.
+            ["arch", "50% 50% 22.222% 22.222% / 40% 40% 17.778% 17.778%"],
+          ])
       ),
       letterSpacing: {
         tightest: "-0.025em",
@@ -109,10 +115,11 @@ const config: Config = {
       defaultExtendTheme: "dark",
       layout: {
         radius: {
-          // Concentric: pane 24 → card 16 → inner 8.
-          small: "8px",
-          medium: "12px",
-          large: "16px",
+          // Controls share `medium` with in-flow boxes, so the token scale's
+          // pill cannot ride it: all three are the container radius.
+          small: "var(--synap-radius-container)",
+          medium: "var(--synap-radius-container)",
+          large: "var(--synap-radius-container)",
         },
         borderWidth: {
           small: "1px",

@@ -25,6 +25,7 @@ import {
 } from "./index.js";
 import { ENTRY_REFLEX_PROSE } from "./entry-instructions.js";
 import { formatGrounding } from "./http-handler.js";
+import { ONE_SPACE_PER_DOMAIN_REFLEX } from "../../services/one-space-per-domain.js";
 import { tools } from "./tools/index.js";
 import { definedToolNames, entryToolNames } from "./define-tool.js";
 import {
@@ -103,7 +104,9 @@ describe("entry-key MCP instructions", () => {
       (n) => !entry.has(n)
     );
     expect(outside).toContain("synap_file_into_project");
-    expect(liveInstructions("entry")).not.toContain("**One space per domain**");
+    expect(liveInstructions("entry")).not.toContain(
+      ONE_SPACE_PER_DOMAIN_REFLEX
+    );
   });
 
   it("teach the way to the rest: every live group as a tools: ref", () => {
@@ -125,6 +128,22 @@ describe("entry-key MCP instructions", () => {
     expect(text).not.toContain("`relay_answer`");
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(900);
   });
+
+  // A client that reads only this text never sees START_RULE
+  // (services/playbooks/start-rule.ts): its short line must say the same.
+  it.each(["entry", "full"] as const)(
+    "%s: a wish names the matcher, asked work starts, a question waits, a goal needs a yes",
+    (profile) => {
+      const line = liveInstructions(profile)
+        .split("\n")
+        .find((l) => l.includes("`match_playbooks`"))!;
+      expect(line).toMatch(/[Aa]sked for: start/);
+      expect(line).toMatch(/question[^.]*: name it, wait\./);
+      expect(line).toMatch(
+        /A goal \(TRACK\), project, (or )?what runs by itself: (one|a) yes first/
+      );
+    }
+  );
 
   it("legacy / builder keys keep today's reflexes; entry keys get the entry text", () => {
     expect(liveInstructions("full")).toBe(SYNAP_INSTRUCTIONS);

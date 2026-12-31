@@ -16,7 +16,10 @@ import {
   readOnlyWidened,
   skillExecFieldsChanged,
 } from "../capabilities/skill-exec-fields.js";
-import { canonicalJson } from "../capabilities/capability-drift.js";
+import {
+  agentTypesWidened,
+  canonicalJson,
+} from "../capabilities/capability-drift.js";
 import { readExpiresAt } from "../rules/expiry.js";
 
 type Bag = Record<string, unknown>;
@@ -231,18 +234,6 @@ function ruleBlockParts(metadata: Bag | null): {
     expiresAt: readExpiresAt(expiresAt),
     content: canonicalJson(content),
   };
-}
-
-/**
- * Does this patch give the skill to an agent type it did not reach? Null or an
- * empty list reaches every agent; dropping a type only narrows it.
- */
-function agentTypesWidened(
-  patch: readonly string[] | null | undefined,
-  existing: readonly string[] | null
-): boolean {
-  if (patch === undefined || !existing?.length) return false;
-  return !patch?.length || patch.some((type) => !existing.includes(type));
 }
 
 /**

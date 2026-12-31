@@ -82,14 +82,18 @@ import {
   type CompositeCreateTrackOp,
   type CompositeRemoveLinkOp,
   type CompositeUpdateSessionOp,
+  type PlaceDouble,
   type PlanProjectEvidence,
 } from "@synap-core/types/proposals";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
+import { onceApproved } from "../document-home/document-home.js";
 import { preflightPlanOperations } from "./capture-plan-preflight.js";
+import { doublesInPlan, placeDoubleReply } from "../projects/place-double.js";
 import { completeKnowledgeProposalProperties } from "../proposals/complete-knowledge-proposal.js";
 import {
   CAPTURE_PLAN_KEYS,
   hasComposedSteps,
+  planOperationKeyProblems,
   planStepSummaries,
   type CapturePlanProblem,
   type PlanStepSummary,
@@ -139,6 +143,7 @@ import {
   fencedCaptureDefaultSpace,
   grantMayLinkRecord,
 } from "./fenced-capture-graph.js";
+import { fillPlanGoalTemplates } from "./plan-goal-templates.js";
 import { buildRuleLoopCallers } from "../../utils/rule-loop-callers.js";
 import {
   buildMaterializedRecord,
@@ -276,7 +281,7 @@ export class CaptureGraphValidationError extends Error {
 export interface CapturePlanInput {
   sessions?: Array<Omit<CompositeCreateSessionOp, "op">>;
   documents?: Array<Omit<CompositeCreateDocumentOp, "op">>;
-  /** `evidence` is server-stamped; a caller-supplied one is ignored. */
+  /** `evidence` is server-stamped; the capture doors refuse a caller's. */
   projects?: Array<Omit<CompositeCreateProjectOp, "op" | "evidence">>;
   links?: Array<Omit<CompositeCreateLinkOp, "op">>;
   /** Goals (`create_track`), started before the sessions that join them. */
@@ -349,6 +354,8 @@ export interface CapturePlanStepReceipt extends PlanStepSummary {
   id: string | null;
   /** `create_project` only: the pod's evidence verdict. */
   evidence?: PlanProjectEvidence;
+  /** The space (or project) this step is the twin of, and the sentence. */
+  doubles?: PlaceDouble & { say: string };
   /** An applied skill step with a slug: the call that loads it. */
   loadWith?: string;
 }
@@ -633,6 +640,8 @@ export interface SubmitCaptureGraphResult {
    * refused (D3.2). Omitted when nothing is missing (`clear`).
    */
   requiredLinks?: RequiredLinkCheck;
+  /** Where each document of a named session goes, by its `ref`. */
+  documentHomes?: Array<{ ref: string; said: string }>;
   /**
    * One sentence per item refused onto an open near-twin (`nearTwinWarnings`,
    * founder decision a74280cf), one per record an item may be the same as
@@ -710,6 +719,16 @@ export interface SubmitCaptureGraphResult {
  */
 
 type CaptureGraphDb = typeof db;
+
+/** Who names a goal template in a plan: it must be one they may use. */
+const planGoalActor = (input: {
+  userId: string;
+  agentUserId?: string | null;
+}) => ({
+  userId: input.userId,
+  agentUserId: input.agentUserId ?? null,
+  isHubProtocol: true,
+});
 
 /**
  * THE composite ops a capture graph files, with scope-aware homes stamped.
@@ -910,16 +929,20 @@ export async function preflightCaptureGraphOperations(
   database: CaptureGraphDb,
   operations: CompositeProposalOperation[],
   userId: string,
-  workspaceId: string | null
+  workspaceId: string | null,
+  /** The agent that wrote it: places its documents (`documentHomeFor`). */
+  agentUserId?: string | null
 ): Promise<{
   invalidEntities: CaptureGraphInvalidEntity[];
   unmodeledProperties: CaptureGraphUnmodeledEntity[];
   modeledFields: CaptureGraphModeledFields;
   unresolvedProfiles: Array<{ label: string; profileSlug: string }>;
-  /** Connected plan: every structure / ownership problem (empty otherwise). */
+  /** Every key nothing applies, and a plan's structure / ownership problems. */
   planProblems: CapturePlanProblem[];
   /** The ops to file — plan `create_project` steps carry the stamped evidence. */
   operations: CompositeProposalOperation[];
+  /** Where each placed document of a plan goes, said to its author. */
+  documentHomes?: Array<{ ref: string; said: string }>;
 }> {
   const unresolvedProfiles: Array<{ label: string; profileSlug: string }> = [];
   const profileResolution = new ProfileResolutionService(database);
@@ -1039,6 +1062,7 @@ export async function preflightCaptureGraphOperations(
   if (hasComposedSteps(operations)) {
     const plan = await preflightPlanOperations(database, operations, userId, {
       workspaceId,
+      agentUserId,
     });
     return {
       invalidEntities,
@@ -1047,6 +1071,7 @@ export async function preflightCaptureGraphOperations(
       unresolvedProfiles,
       planProblems: plan.problems,
       operations: plan.operations,
+      documentHomes: plan.documentHomes,
     };
   }
   return {
@@ -1054,7 +1079,9 @@ export async function preflightCaptureGraphOperations(
     unmodeledProperties,
     modeledFields,
     unresolvedProfiles,
-    planProblems: [],
+    // Entities and relations only: a revised graph still names every key its
+    // approval would drop.
+    planProblems: planOperationKeyProblems(operations),
     operations,
   };
 }
@@ -1155,6 +1182,7 @@ export async function validateCompositeOperations(
     operations: CompositeProposalOperation[];
     userId: string;
     workspaceId: string | null;
+    agentUserId?: string | null;
   }
 ): Promise<{ problems: string[]; operations: CompositeProposalOperation[] }> {
   const { invalidEntities, planProblems, operations } =
@@ -1162,7 +1190,8 @@ export async function validateCompositeOperations(
       database,
       input.operations,
       input.userId,
-      input.workspaceId
+      input.workspaceId,
+      input.agentUserId
     );
   const problems = [
     ...invalidEntities.map(
@@ -1207,6 +1236,8 @@ export async function dryRunCaptureGraph(
     entities: CaptureGraphEntity[];
     relations: CaptureGraphRelation[];
     plan?: CapturePlanInput;
+    /** Channel bindings the send carries (Hub REST only): the fence reads it. */
+    bindingCount?: number;
   }
 ): Promise<{
   invalidEntities: CaptureGraphInvalidEntity[];
@@ -1236,6 +1267,7 @@ export async function dryRunCaptureGraph(
     workspaceId: input.workspaceId,
     plan: rewritePlanEntityRefs(input.plan, collapsed.refRewrites),
   });
+  await fillPlanGoalTemplates(builtOperations, planGoalActor(input));
   // The fence filing runs, in the space filing would land in (a pod-wide
   // graph from a key not limited to spaces goes to the default space).
   const fenceProblems: CapturePlanProblem[] = [];
@@ -1244,7 +1276,7 @@ export async function dryRunCaptureGraph(
     await fenceCaptureGraphOperations(builtOperations, {
       workspaceId:
         input.workspaceId ?? (await fencedCaptureDefaultSpace(input.userId)),
-      bindingCount: 0,
+      bindingCount: input.bindingCount ?? 0,
     });
   } catch (err) {
     if (err instanceof FencedPlanStepError) {
@@ -1708,12 +1740,14 @@ export async function submitCaptureGraph(
     workspaceId,
     ...(planInput ? { plan: planInput } : {}),
   });
+  await fillPlanGoalTemplates(builtOperations, planGoalActor(input));
   // A refused near-twin's evidence, appended to the record it was linked onto.
   builtOperations.push(...nearTwinEvidenceOps(nearTwinRefusals));
   // A key limited to spaces captures only inside its grant, on BOTH terminals
   // (auto-apply and pending): each record and plan step pinned to the graph's
   // space and checked by the gate's rung 0; a skill, automation or playbook,
-  // a new space, project or goal, and any arm not decided yet are refused.
+  // a project or goal, a new space and any arm not decided yet are refused. A
+  // key with no space limit files those its grant holds, but no new space.
   await fenceCaptureGraphOperations(builtOperations, {
     workspaceId,
     bindingCount: bindings.length,
@@ -1733,11 +1767,13 @@ export async function submitCaptureGraph(
     modeledFields,
     planProblems,
     operations,
+    documentHomes = [],
   } = await preflightCaptureGraphOperations(
     db,
     builtOperations,
     userId,
-    workspaceId
+    workspaceId,
+    input.agentUserId
   );
   // Relation slugs go through the SAME validator the `validate` door runs, and
   // land in the SAME rejection: an edge naming a non-existent relation def is
@@ -1799,11 +1835,20 @@ export async function submitCaptureGraph(
   // its marker — it can never be auto-applied past that human.
   // A domain's space, kinds and lifecycles are a person's: their own doors
   // always propose for an agent (a lifecycle for a person too).
-  const planNeedsReview = operations.some(
-    (op) =>
-      (op.op === "create_project" && op.evidence?.belowAgentFloor === true) ||
-      isDomainOperation(op)
-  );
+  // So is a project that is the twin of a space: said to the caller here, and
+  // to whoever looks at the request, never stored on it.
+  const doubles = await doublesInPlan(db, {
+    userId,
+    workspaceId: workspaceId ?? null,
+    operations,
+  });
+  const planNeedsReview =
+    doubles.size > 0 ||
+    operations.some(
+      (op) =>
+        (op.op === "create_project" && op.evidence?.belowAgentFloor === true) ||
+        isDomainOperation(op)
+    );
 
   // NOTE: `summary`, `source`, `bindingNote` are computed ABOVE (before the
   // re-submit idempotency lookup, which needs them); not re-declared here.
@@ -2029,7 +2074,7 @@ export async function submitCaptureGraph(
           workspaceRole: membershipRole,
           sessionId: input.sessionId ?? null,
           // Internal composite-caller channel read by `entities.create` — never
-          // set from HTTP. See the note at its recordDomainMutation call.
+          // set from HTTP. See the note at its `entity.create` fact.
           // Only set when the receipt row EXISTS (FK, see above).
           ...(captureReceipt?.id
             ? { governanceProposalId: captureProposalId }
@@ -2197,6 +2242,7 @@ export async function submitCaptureGraph(
             ? { duplicateCheck }
             : {}),
           ...requiredLinkReply,
+          ...(documentHomes.length > 0 ? { documentHomes } : {}),
           ...(projectOutcome ? { project: projectOutcome } : {}),
           // Relation ops submitted but never created (bad ref / DB failure) —
           // named, not just a shortfall between relationCount and the
@@ -2328,7 +2374,16 @@ export async function submitCaptureGraph(
     reviewUrl,
     summary,
     applied: false,
-    ...(isPlan ? { plan: { steps: planStepReceipts(operations) } } : {}),
+    ...(isPlan
+      ? {
+          plan: {
+            steps: planStepReceipts(operations).map((step) => ({
+              ...step,
+              ...placeDoubleReply(doubles.get(step.opIndex)),
+            })),
+          },
+        }
+      : {}),
     sessionId: pendingScope.sessionId,
     scope: pendingScope,
     ...(unmodeledProperties.length > 0
@@ -2341,6 +2396,14 @@ export async function submitCaptureGraph(
       ? { duplicateCheck }
       : {}),
     ...requiredLinkReply,
+    ...(documentHomes.length > 0
+      ? {
+          documentHomes: documentHomes.map((d) => ({
+            ...d,
+            said: onceApproved(d.said),
+          })),
+        }
+      : {}),
     ...(projectOutcome ? { project: projectOutcome } : {}),
     ...placementReceipt,
     writeReceipt: {

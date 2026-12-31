@@ -62,18 +62,30 @@ function isErrorItem(value: unknown): value is AppliedItem {
   );
 }
 
-/** `<bagKey>[:<item name>]: <message>` — enough for an operator to act on. */
-export function describeLayerItem(bagKey: string, item: AppliedItem): string {
+/** An errored item's name (when it has one) and why it did not apply. */
+export function layerItemParts(item: AppliedItem): {
+  name: string;
+  why: string;
+} {
   const identifier =
     typeof item.name === "string" && item.name
       ? item.name
       : typeof item.key === "string" && item.key
         ? item.key
         : "";
-  const name = identifier ? `:${identifier}` : "";
-  const message =
-    typeof item.message === "string" && item.message ? item.message : "failed";
-  return `${bagKey}${name}: ${message}`;
+  return {
+    name: identifier,
+    why:
+      typeof item.message === "string" && item.message
+        ? item.message
+        : "failed",
+  };
+}
+
+/** `<bagKey>[:<item name>]: <message>` — enough for an operator to act on. */
+export function describeLayerItem(bagKey: string, item: AppliedItem): string {
+  const { name, why } = layerItemParts(item);
+  return `${bagKey}${name ? `:${name}` : ""}: ${why}`;
 }
 
 /**
@@ -90,9 +102,23 @@ export function describeLayerItem(bagKey: string, item: AppliedItem): string {
 export function summarizePostWorkspaceLayers(
   bag: Record<string, unknown> | null | undefined
 ): InstallLayerReport[] {
-  if (!bag) return [];
+  const failures = failedItemLines(bag);
+  if (failures.length === 0) return [];
+  return [
+    {
+      layer: "post-workspace",
+      status: "failed",
+      message: `${failures.length} item(s) failed to apply — ${failures.join("; ")}`,
+    },
+  ];
+}
+
+/** One line per item of the bag that errored, with its name and why. */
+export function failedItemLines(
+  bag: Record<string, unknown> | null | undefined
+): string[] {
   const failures: string[] = [];
-  for (const [key, value] of Object.entries(bag)) {
+  for (const [key, value] of Object.entries(bag ?? {})) {
     if (Array.isArray(value)) {
       for (const item of value) {
         if (isErrorItem(item)) failures.push(describeLayerItem(key, item));
@@ -101,13 +127,53 @@ export function summarizePostWorkspaceLayers(
       failures.push(describeLayerItem(key, value));
     }
   }
-  if (failures.length === 0) return [];
+  return failures;
+}
+
+/**
+ * One line per automation of a capability made in a space where nobody can
+ * tell whether a person had deleted it: the capability is the pod's, and this
+ * space is not on its record yet (`automations-given`). From now on it is.
+ */
+export function madeAgainLines(
+  bag: Record<string, unknown> | null | undefined
+): string[] {
+  const caps = Array.isArray(bag?.capabilities) ? bag.capabilities : [];
+  return (
+    caps as Array<{
+      created?: { automations?: Array<{ name: string; untold?: true }> };
+    }>
+  ).flatMap((c) =>
+    (c.created?.automations ?? [])
+      .filter((a) => a.untold)
+      .map(
+        (a) =>
+          `Automation "${a.name}" was made in this space. If you had deleted it, delete it again: it then stays away.`
+      )
+  );
+}
+
+/**
+ * One line per button the update left out because the person took away what it
+ * calls, and per installed capability it left alone that makes something this
+ * space does not have.
+ */
+export function leftOutLines(
+  bag: Record<string, unknown> | null | undefined
+): string[] {
+  const buttons = Array.isArray(bag?.buttons) ? bag.buttons : [];
+  const caps = Array.isArray(bag?.capabilities) ? bag.capabilities : [];
   return [
-    {
-      layer: "post-workspace",
-      status: "failed",
-      message: `${failures.length} item(s) failed to apply — ${failures.join("; ")}`,
-    },
+    ...(buttons as AppliedItem[]).flatMap((b) =>
+      b.status === "kept" ? [`Button "${b.name}" left out: ${b.message}`] : []
+    ),
+    ...(caps as AppliedItem[]).flatMap((c) =>
+      c.status === "kept" && c.message
+        ? [
+            `"${c.name}" was already installed and stays as it is: ${c.message}.`,
+          ]
+        : []
+    ),
   ];
 }
 

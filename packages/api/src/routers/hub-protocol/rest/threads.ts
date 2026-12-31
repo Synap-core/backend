@@ -42,11 +42,7 @@ import {
   grantWriteDenial,
   type GrantWriteInput,
 } from "../../../utils/grant-write-check.js";
-import {
-  checkRoomQuestionSlot,
-  fileRoomQuestionOnSlot,
-} from "../../../services/focus-sessions/room-question-slot.js";
-import { roomQuestionSlotRefusal } from "../../../services/focus-sessions/room-question-slot-refusal.js";
+import { postChannelMessage } from "../../../services/messaging/post-message.js";
 import type { SlotAsk } from "@synap/playbooks";
 import { createRoute, z } from "@hono/zod-openapi";
 import {
@@ -104,6 +100,7 @@ import {
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
+import { mayWriteStoredRow } from "../../../utils/stored-row-write.js";
 import { channelVisibilityWhere } from "../../../utils/channel-visibility.js";
 import { queryChannelMessages } from "../../../utils/query-channel-messages.js";
 import { triggerAutoRespond } from "../../../utils/trigger-auto-respond.js";
@@ -144,10 +141,18 @@ import {
 async function callerMayWriteToChannel(
   channelId: string,
   userId: string
-): Promise<{ id: string; workspaceId: string | null } | null> {
+): Promise<{
+  id: string;
+  workspaceId: string | null;
+  ownerId: string;
+} | null> {
   if (!isUuid(channelId)) return null;
   const row = await db
-    .select({ id: channels.id, workspaceId: channels.workspaceId })
+    .select({
+      id: channels.id,
+      workspaceId: channels.workspaceId,
+      ownerId: channels.userId,
+    })
     .from(channels)
     .where(and(eq(channels.id, channelId), channelVisibilityWhere(userId)))
     .limit(1);
@@ -354,7 +359,17 @@ export function registerThreadsRoutes(app: HubHono): void {
     path: "/threads/{threadId}/context",
     tags: ["Threads"],
     summary: "Get a thread's context summary + linked items",
-    request: { params: z.object({ threadId: z.string() }) },
+    request: {
+      params: z.object({ threadId: z.string() }),
+      query: z.object({
+        recentEntities: z
+          .enum(["true", "false"])
+          .optional()
+          .describe(
+            "`false`: the caller's 10 recent entities are not read and `recentEntities` is empty. Default: read."
+          ),
+      }),
+    },
     responses: {
       200: {
         description: "Context envelope",
@@ -386,7 +401,12 @@ export function registerThreadsRoutes(app: HubHono): void {
     const { threadId } = c.req.valid("param");
     try {
       const caller = await getCaller(c);
-      const result = await caller.context.getThreadContext({ threadId });
+      const result = await caller.context.getThreadContext({
+        threadId,
+        ...(c.req.valid("query").recentEntities === "false"
+          ? { includeRecentEntities: false }
+          : {}),
+      });
       return c.json(result as Record<string, unknown>, 200);
     } catch (err) {
       logger.error({ err, threadId }, "getThreadContext failed");
@@ -439,8 +459,21 @@ export function registerThreadsRoutes(app: HubHono): void {
     // channel's next AI turn). Same floor + answer as the message-append
     // doors in this file — see `callerMayWriteToChannel`.
     const authUserId = c.get("userId") as string | undefined;
-    if (!authUserId || !(await callerMayWriteToChannel(threadId, authUserId))) {
+    const thread = authUserId
+      ? await callerMayWriteToChannel(threadId, authUserId)
+      : null;
+    if (!authUserId || !thread) {
       return c.json({ error: "Thread not found or not accessible" }, 403);
+    }
+    // Seeing a thread is not changing it: its owner, or a writer in its space.
+    if (!(await mayWriteStoredRow(authUserId, thread))) {
+      return c.json(
+        {
+          error:
+            "Changing a conversation's context needs to own it, or write access in its space. Nothing was changed.",
+        },
+        403
+      );
     }
     try {
       if (body.contextSummary !== undefined) {
@@ -1300,13 +1333,10 @@ export function registerThreadsRoutes(app: HubHono): void {
     }
     const { threadId } = c.req.valid("param");
     const body = c.req.valid("json");
-    // A typed ask only rides a question ABOUT A SLOT — it becomes that slot's
-    // ask (`fileRoomQuestionOnSlot`). Refused before anything is written.
-    if (body.ask && (body.kind !== "question" || !body.slotLabel?.trim())) {
-      return c.json(
-        { error: "ask goes with kind 'question' and a slotLabel" },
-        400
-      );
+    // A typed ask only rides a QUESTION — the named slot's, or the one the
+    // question becomes. Refused before anything is written.
+    if (body.ask && body.kind !== "question") {
+      return c.json({ error: "ask goes with kind 'question'" }, 400);
     }
     try {
       // SECURITY — acting identity MUST come from the verified auth context,
@@ -1339,28 +1369,64 @@ export function registerThreadsRoutes(app: HubHono): void {
         return c.json({ error: anchorGate.error }, anchorGate.status);
       }
 
-      // An AGENT's question about a slot is refused BEFORE the insert when the
-      // slot cannot take it — undeclared or a room of no session: the same
-      // check and wording as the MCP post door (`postChannelMessage`). What
-      // the answer unblocks is advised by the filing, never refused. EVERY
-      // agent question, slotless too, meets the escalation stop (P11).
+      // AN AGENT'S QUESTION is posted by THE post service the MCP door calls
+      // (`postChannelMessage`): the slot check and the escalation stop before
+      // the insert, the push, and the ask filed on its slot. No question logic
+      // lives in this door. (With `intent` / `cause` it is refused below.)
+      const questionAgentId = c.get("agentUserId") as string | undefined;
       if (
-        c.get("agentUserId") &&
+        questionAgentId &&
+        body.kind === "question" &&
         body.intent === undefined &&
-        body.cause === undefined &&
-        body.kind === "question"
+        body.cause === undefined
       ) {
-        const refusal = roomQuestionSlotRefusal(
-          await checkRoomQuestionSlot({
-            channelId: threadId,
-            slotLabel: body.slotLabel,
-            userId,
-            agentUserId: c.get("agentUserId") as string | undefined,
-            ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
-          }),
-          body.slotLabel
+        const clientMetadata = withoutServerOwnedMessageMeta(
+          anchorGate.metadata
         );
-        if (refusal) return c.json({ error: refusal }, 400);
+        const posted = await postChannelMessage({
+          channelId: threadId,
+          content: body.content,
+          role: body.role,
+          userId,
+          floorUserId: authUserId,
+          agentUserId: questionAgentId,
+          kind: "question",
+          slotLabel: body.slotLabel,
+          ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
+          ...(clientMetadata ? { clientMetadata } : {}),
+          separateCards: true,
+        });
+        if (body.autoRespond === true && body.role === "user") {
+          const meta = body.metadata as Record<string, unknown> | undefined;
+          await triggerAutoRespond({
+            channelId: threadId,
+            userMessageId: posted.messageId,
+            content: body.content,
+            sourceUserId: userId,
+            agentType:
+              typeof meta?.agentType === "string" ? meta.agentType : undefined,
+          });
+        }
+        const { slot } = posted;
+        return c.json(
+          {
+            success: true as const,
+            messageId: posted.messageId,
+            ...(slot
+              ? {
+                  slot: {
+                    status: slot.status,
+                    ...(slot.sessionId ? { sessionId: slot.sessionId } : {}),
+                    ...(slot.key ? { key: slot.key } : {}),
+                    ...(slot.proposalId ? { proposalId: slot.proposalId } : {}),
+                    ...(slot.deduped ? { deduped: slot.deduped } : {}),
+                    ...(slot.warnings ? { warnings: slot.warnings } : {}),
+                  },
+                }
+              : {}),
+          },
+          200
+        );
       }
 
       const { randomUUID } = await import("crypto");
@@ -1443,7 +1509,7 @@ export function registerThreadsRoutes(app: HubHono): void {
       // post gets its kind (+ the slot a question is about) persisted, so the
       // owner's reply can answer it — and, for a coordination post, the stamp
       // the codec built.
-      const owed = await db.transaction(async (tx) => {
+      const { owed } = await db.transaction(async (tx) => {
         // The wake is decided HERE, in the insert's transaction, under the
         // pair lock (`ResolvedSessionPost.settle`).
         if (sessionPost) await sessionPost.settle(tx, msgId);
@@ -1453,7 +1519,8 @@ export function registerThreadsRoutes(app: HubHono): void {
         const postMetadata = ctxAgentUserId
           ? {
               ...(clientMetadata ?? {}),
-              [ROOM_POST_META_KEY]: roomPostMeta(body.kind, body.slotLabel),
+              // Never a question here (posted above), so no slot.
+              [ROOM_POST_META_KEY]: roomPostMeta(body.kind),
               ...(sessionPost
                 ? { [SESSION_POST_META_KEY]: sessionPost.meta }
                 : {}),
@@ -1484,13 +1551,14 @@ export function registerThreadsRoutes(app: HubHono): void {
         // posted into the channel, so it is always `message.sent` regardless
         // of the chat-render `role`. No workspaceId/entityId lookup here —
         // honest absence over a per-post query (mirrors post-message.ts).
-        return oweMessageEvent(tx, {
+        const owed = await oweMessageEvent(tx, {
           type: "message.sent",
           userId,
           channelId: threadId,
           messageId: msgId,
           data: { role: body.role },
         });
+        return { owed };
       });
       await dispatchMessageEvent(owed);
 
@@ -1505,10 +1573,8 @@ export function registerThreadsRoutes(app: HubHono): void {
         messageId: msgId,
         userId,
         agentUserId: ctxAgentUserId,
-        kind: body.kind,
         sessionPost: Boolean(sessionPost),
       });
-
       // THE ANSWER LOOP: a HUMAN key's post (never an agent's) may be the
       // session owner answering an agent's open question in its room — the
       // same one service the tRPC send door calls. No wake when this post
@@ -1521,50 +1587,6 @@ export function registerThreadsRoutes(app: HubHono): void {
           userId,
           wake: body.autoRespond !== true,
         });
-      }
-
-      // An AGENT's question about a slot is filed ON the slot as its ask —
-      // the same service the MCP post door reaches (`post-message.ts`). The
-      // slot was checked before the insert; a filing that still lands nothing
-      // (already delivered, a race) leaves the question standing, and says so.
-      let slot:
-        | {
-            status: string;
-            warnings?: string[];
-            deduped?: { key: string | null; label: string; asked: string };
-          }
-        | undefined;
-      if (
-        ctxAgentUserId &&
-        body.kind === "question" &&
-        body.slotLabel?.trim()
-      ) {
-        try {
-          const filed = await fileRoomQuestionOnSlot({
-            channelId: threadId,
-            slotLabel: body.slotLabel,
-            question: body.content,
-            ...(body.ask ? { ask: body.ask as SlotAsk } : {}),
-            agentUserId: ctxAgentUserId,
-            userId,
-            messageId: msgId,
-          });
-          slot = {
-            status: filed.status,
-            ...("deduped" in filed && filed.deduped
-              ? { deduped: filed.deduped }
-              : {}),
-            ...("warnings" in filed && filed.warnings?.length
-              ? { warnings: filed.warnings }
-              : {}),
-          };
-        } catch (err) {
-          logger.warn(
-            { err, threadId, messageId: msgId },
-            "question post: filing the question on its slot failed — the post stands"
-          );
-          slot = { status: "failed" };
-        }
       }
 
       if (body.autoRespond === true && body.role === "user") {
@@ -1589,7 +1611,6 @@ export function registerThreadsRoutes(app: HubHono): void {
         {
           success: true as const,
           messageId: msgId,
-          ...(slot ? { slot } : {}),
           ...(sessionPost
             ? {
                 sessionPost: {

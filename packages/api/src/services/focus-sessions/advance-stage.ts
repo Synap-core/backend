@@ -64,7 +64,7 @@
  * Still writing `current_stage` directly, stated so nobody mistakes it for
  * done: the `"caller"` doors (their multi-field UPDATE, above), a GATED stage
  * (the gate pauses AFTER the stage stands; its pass writes the status), a
- * subject that already holds the value (no event would follow), a failed
+ * subject that already holds the value (no event would follow), a refused
  * subject write, and a kind with NO declared lifecycle (its legacy
  * `entities.update` fallback writes the status property; the column is then
  * written here as before). The caller doors and the gated path are pinned by
@@ -100,8 +100,10 @@ import { mergeEnteredStageSlots } from "./stage-slots.js";
 import {
   writeGatePassStatuses,
   writeStageSubjectStatus,
+  type PersonsWord,
   type StageSubjectStatusOutcome,
 } from "./stage-subject-status.js";
+import { keepHeldMove } from "./session-birth.js";
 
 import type { PlaybookRunner } from "@synap/playbooks";
 import type { EnterStageResult } from "../playbooks/stage-runner.js";
@@ -143,6 +145,13 @@ export interface AdvanceSessionStageInput {
    * own check also fails holds there, it does not ping-pong).
    */
   viaOnFail?: boolean;
+  /**
+   * A PERSON refused the gate whose stage declares this way back (process-sync,
+   * `applyRejectedGateOnFail`): the one advance that may take a finished
+   * subject out of its status (`subjectMoveHold`), when it still stands where
+   * their request said. Never a failed check.
+   */
+  personRefused?: PersonsWord;
   /**
    * The advance FOLLOWS the subject (process-sync: the subject entered the
    * stage's status), so the subject already holds it — never write it back.
@@ -369,6 +378,13 @@ export async function advanceSessionStage(
     userId,
     agentUserId: input.agentUserId ?? null,
     via: "advance" as const,
+    ...(input.bySystem
+      ? {
+          bySystem: {
+            transitionId: input.bySystem.cause?.transitionId ?? null,
+          },
+        }
+      : {}),
   };
   const stageChangedData = {
     sessionId: session.id,
@@ -476,6 +492,7 @@ export async function advanceSessionStage(
   // `resumeCheckGateIfMet`, a human gate on approval) — never while it holds.
   // A gate's pass ALSO reaches the stage left's `onApproved`, first (D2,
   // `writeGatePassStatuses`); an ungated entry approves nothing.
+  const rethrowFault = input.bySystem ? { rethrowFault: true } : {};
   const writeSubject = (): Promise<StageSubjectStatusOutcome> | undefined =>
     input.skipSubjectWrite
       ? undefined
@@ -487,13 +504,30 @@ export async function advanceSessionStage(
             toStage,
             userId,
             agentUserId: input.agentUserId ?? null,
+            ...(input.personRefused
+              ? { personsWord: input.personRefused }
+              : {}),
             ...subjectMover(input),
+            ...rethrowFault,
           });
 
+  // A step that advanced by itself has its job to try again: its stage starts,
+  // then a fault of the subject's write is thrown, and the retry writes it
+  // (`planSubjectLeftBehind`). Any other mover is told in the reply.
+  const orStartThenThrow = async <T>(write: () => T | Promise<T>) => {
+    try {
+      return await write();
+    } catch (err) {
+      await enterStandingStage(input);
+      throw err;
+    }
+  };
   const slots = stageSlots ? { stageSlots } : {};
 
   if (!gate) {
-    const subjectStatus = await writeSubject();
+    const subjectStatus = await orStartThenThrow(writeSubject);
+    // A refusal the record no longer stands for moved nothing: the step says so.
+    if (input.personRefused) await keepHeldMove(session.id, subjectStatus);
     const stageRun = await enterStandingStage(input);
     return {
       changed: true,
@@ -522,18 +556,26 @@ export async function advanceSessionStage(
       // The check judged the stage LEFT and it passed: that stage's
       // `onApproved` is reached first, then the entered status (D2).
       if (!input.skipSubjectWrite && !subjectFirst) {
-        const pass = await writeGatePassStatuses({
-          session,
-          gatedStage: toStage,
-          fromStage,
-          userId,
-          agentUserId: input.agentUserId ?? null,
-          ...subjectMover(input),
-        });
+        const pass = await orStartThenThrow(() =>
+          writeGatePassStatuses({
+            session,
+            gatedStage: toStage,
+            fromStage,
+            userId,
+            agentUserId: input.agentUserId ?? null,
+            // The way back may be a checked step: the refusal still counts there.
+            ...(input.personRefused
+              ? { personsWord: input.personRefused }
+              : {}),
+            ...subjectMover(input),
+            ...rethrowFault,
+          })
+        );
         if (pass.reached) result.subjectReached = pass.reached;
         result.subjectStatus = pass.entered;
+        if (input.personRefused) await keepHeldMove(session.id, pass.entered);
       } else {
-        const subjectStatus = await writeSubject();
+        const subjectStatus = await orStartThenThrow(writeSubject);
         if (subjectStatus) result.subjectStatus = subjectStatus;
       }
       result.stageRun = await enterStandingStage(input);
@@ -616,51 +658,44 @@ const SUBJECT_LEADS_STATUS = "active";
 /**
  * STEP = STATUS: when the entered stage is one the subject's status leads,
  * write the subject FIRST and return its outcome; `undefined` when this
- * advance is not one (it then writes the column as before). Never throws.
+ * advance is not one (it then writes the column as before). A fault throws,
+ * before anything moved: the stage never goes on without its subject.
  */
 async function moveSubjectFirst(
   input: AdvanceSessionStageInput
 ): Promise<StageSubjectStatusOutcome | undefined> {
   const { session, toStage } = input;
   if (!session.subjectEntityId) return undefined;
-  try {
-    const proc = await loadSessionProcess({
-      sessionId: session.id,
-      playbookId: session.playbookId,
-    });
-    if (!proc?.statusProperty) return undefined;
-    const stage = proc.stages.find((s) => s?.key === toStage);
-    const value =
-      typeof stage?.subjectStatus === "string"
-        ? stage.subjectStatus.trim()
-        : "";
-    if (!stage || !value) return undefined;
-    // A gated stage keeps "the stage stands, the gate pauses" (stage-gate.ts).
-    if (resolveStageGate(stage)) return undefined;
-    // The follow lands on the FIRST stage declaring the value; only when that
-    // is this stage does the subject lead to exactly here.
-    if (stageForSubjectStatus(proc.stages, value) !== toStage) return undefined;
-    // The follow only moves an in-flight run.
-    const [row] = await db
-      .select({ status: focusSessions.status })
-      .from(focusSessions)
-      .where(eq(focusSessions.id, session.id))
-      .limit(1);
-    if (!row || row.status !== SUBJECT_LEADS_STATUS) return undefined;
-    return await writeStageSubjectStatus({
-      session,
-      toStage,
-      userId: input.userId,
-      agentUserId: input.agentUserId ?? null,
-      ...subjectMover(input),
-    });
-  } catch (err) {
-    logger.warn(
-      { err, sessionId: session.id, toStage },
-      "subject-first advance not taken (the stage is written directly)"
-    );
-    return undefined;
-  }
+  const proc = await loadSessionProcess({
+    sessionId: session.id,
+    playbookId: session.playbookId,
+  });
+  if (!proc?.statusProperty) return undefined;
+  const stage = proc.stages.find((s) => s?.key === toStage);
+  const value =
+    typeof stage?.subjectStatus === "string" ? stage.subjectStatus.trim() : "";
+  if (!stage || !value) return undefined;
+  // A gated stage keeps "the stage stands, the gate pauses" (stage-gate.ts).
+  if (resolveStageGate(stage)) return undefined;
+  // The follow lands on the FIRST stage declaring the value; only when that
+  // is this stage does the subject lead to exactly here.
+  if (stageForSubjectStatus(proc.stages, value) !== toStage) return undefined;
+  // The follow only moves an in-flight run.
+  const [row] = await db
+    .select({ status: focusSessions.status })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, session.id))
+    .limit(1);
+  if (!row || row.status !== SUBJECT_LEADS_STATUS) return undefined;
+  return await writeStageSubjectStatus({
+    session,
+    toStage,
+    userId: input.userId,
+    agentUserId: input.agentUserId ?? null,
+    ...(input.personRefused ? { personsWord: input.personRefused } : {}),
+    ...subjectMover(input),
+    rethrowFault: true,
+  });
 }
 
 /** {@link mergeEnteredStageSlots} over the run's own stages; never throws. */

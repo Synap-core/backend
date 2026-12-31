@@ -37,8 +37,17 @@
  * IDEMPOTENT. Reconcile runs at EVERY POD BOOT. This pass only ever writes a def
  * whose `target_profile_id` is currently NULL, so a re-run is a pure read; and it
  * never overwrites a value an operator (or the legacy seeder) already set.
+ *
+ * SEVERAL KINDS. A field may point at several kinds (`targetProfileSlugs`, an
+ * invoice billed to a company or a person): `target_profile_id` gets the first,
+ * `target_profile_ids` the whole list. A field that already points somewhere is
+ * never MOVED; when its first target is still one the template names, the
+ * template's other kinds may be ADDED to its list (`widened`: the picker only
+ * grows), as `widen` allows: the reconcile asks the template record, so kinds
+ * a person took off stay off. A kind is never removed from the list.
  */
 
+import { targetsOf } from "@synap-core/types/property-render";
 import type { PropertyDef } from "../schema/property-defs.js";
 import type { ProfileRepository } from "../repositories/profile-repository.js";
 import type { PropertyDefRepository } from "../repositories/property-def-repository.js";
@@ -62,7 +71,43 @@ export type PropertyTargetUnresolvedReason =
 export interface PropertyTargetEntry {
   profile: string;
   slug: string;
+  /** The first (or only) kind the field points to. */
   targetProfileSlug: string;
+  /** A field that points at several kinds: all of them, first included. */
+  targetProfileSlugs?: string[];
+}
+
+/** What a template field may name as its targets. */
+export interface DeclaredTargets {
+  targetProfileSlug?: string;
+  targetProfileSlugs?: readonly string[];
+}
+
+/**
+ * The kinds a template field points to, first one first:
+ * `targetProfileSlug`, then `targetProfileSlugs`, repeats left out.
+ */
+export function declaredTargetSlugs(prop: DeclaredTargets): string[] {
+  const list = [
+    ...(prop.targetProfileSlug ? [prop.targetProfileSlug] : []),
+    ...(Array.isArray(prop.targetProfileSlugs) ? prop.targetProfileSlugs : []),
+  ].filter((s): s is string => typeof s === "string" && s.length > 0);
+  return [...new Set(list)];
+}
+
+/**
+ * The target keys a field's stored `constraints` carry (the Hub discover route
+ * and the export read them): the first kind, and the list when it names more.
+ */
+export function declaredTargetConstraints(
+  prop: DeclaredTargets
+): Record<string, unknown> | undefined {
+  const slugs = declaredTargetSlugs(prop);
+  if (slugs.length === 0) return undefined;
+  return {
+    targetProfileSlug: slugs[0],
+    ...(slugs.length > 1 ? { targetProfileSlugs: slugs } : {}),
+  };
 }
 
 export interface PropertyTargetResolutionReport {
@@ -72,6 +117,16 @@ export interface PropertyTargetResolutionReport {
   unresolved: Array<
     PropertyTargetEntry & { reason: PropertyTargetUnresolvedReason }
   >;
+  /**
+   * Fields that already pointed somewhere and got the template's other kinds
+   * added to their list (`added`); never a move, never a removal.
+   */
+  widened?: Array<PropertyTargetEntry & { added: string[] }>;
+  /**
+   * Fields of several kinds some of which resolve to no kind in this space:
+   * the field points to the rest; `missing` names the ones left out.
+   */
+  partial?: Array<PropertyTargetEntry & { missing: string[] }>;
 }
 
 export interface ResolvePropertyTargetsOptions {
@@ -81,8 +136,53 @@ export interface ResolvePropertyTargetsOptions {
   profileMap: Record<string, string>;
   profileRepo: ProfileRepository;
   propDefRepo: PropertyDefRepository;
+  /**
+   * May this pass write the target? Asked for each field that is here, with the
+   * type it points to now: none, the template's (`"same"`) or `"other"`, and
+   * whether the field is on the type itself (not this space's own).
+   */
+  decide?: (
+    entry: PropertyTargetEntry,
+    now: "none" | "same" | "other",
+    onType: boolean
+  ) => boolean;
+  /**
+   * May this pass add the field's other kinds (beside its first)? `here`: the
+   * template's other kinds the field points to now; `says`: the template's
+   * other kinds; both in the template's order. Asked whenever the field's
+   * first target is one the template names. Omitted: yes.
+   */
+  widen?: (
+    entry: PropertyTargetEntry,
+    here: string[],
+    says: string[],
+    onType: boolean
+  ) => boolean;
   /** Compute the diff without writing (reconcile's `dryRun`). */
   dryRun?: boolean;
+}
+
+/**
+ * A type's own field: this space's overlay first, then the base, the order both
+ * doors use when they decide whether a field already exists.
+ *
+ * `getBySlug` falls back to a GLOBAL def (`profile_id IS NULL`) when its
+ * profile-scoped lookup misses. Writing onto a global def would change that slug
+ * for EVERY type on the pod, and a spurious global hit on the overlay lookup
+ * would mask the type's real base def: refused on BOTH lookups.
+ */
+export async function ownPropertyDef(
+  propDefRepo: Pick<PropertyDefRepository, "getBySlug">,
+  slug: string,
+  profileId: string,
+  workspaceId: string
+): Promise<PropertyDef | null> {
+  const own = (def: PropertyDef | null) =>
+    def && def.profileId === profileId ? def : null;
+  return (
+    own(await propDefRepo.getBySlug(slug, profileId, workspaceId)) ??
+    own(await propDefRepo.getBySlug(slug, profileId, null))
+  );
 }
 
 export async function resolvePropertyTargetProfiles(
@@ -95,11 +195,13 @@ export async function resolvePropertyTargetProfiles(
   const declared: PropertyTargetEntry[] = [];
   for (const profile of definition.profiles ?? []) {
     for (const prop of profile.properties ?? []) {
-      if (!prop.targetProfileSlug) continue;
+      const slugs = declaredTargetSlugs(prop);
+      if (slugs.length === 0) continue;
       declared.push({
         profile: profile.slug,
         slug: prop.slug,
-        targetProfileSlug: prop.targetProfileSlug,
+        targetProfileSlug: slugs[0]!,
+        ...(slugs.length > 1 ? { targetProfileSlugs: slugs } : {}),
       });
     }
   }
@@ -140,16 +242,6 @@ export async function resolvePropertyTargetProfiles(
       continue;
     }
 
-    // Overlay first, then base — the same lens order both doors use when they
-    // decide whether a property already exists.
-    //
-    // `getBySlug` falls back to a GLOBAL def (`profile_id IS NULL`) when its
-    // profile-scoped lookup misses. Writing a target onto a global def would
-    // constrain that slug for EVERY profile on the pod, and letting a spurious
-    // global hit satisfy the overlay lookup would also mask the profile's real
-    // base def. Reject the fallback on BOTH lookups, not just the winner.
-    const ownDef = (def: PropertyDef | null): PropertyDef | null =>
-      def && def.profileId === ownerProfileId ? def : null;
     // Guarded like the write below, and for the same reason: this pass ENRICHES
     // defs that already exist and already work. An unguarded read let a
     // transient pool timeout reject out of the caller — and in the create door
@@ -158,11 +250,12 @@ export async function resolvePropertyTargetProfiles(
     // step, at the one step documented as unable to fail a provision.
     let live: PropertyDef | null;
     try {
-      live =
-        ownDef(
-          await propDefRepo.getBySlug(entry.slug, ownerProfileId, workspaceId)
-        ) ??
-        ownDef(await propDefRepo.getBySlug(entry.slug, ownerProfileId, null));
+      live = await ownPropertyDef(
+        propDefRepo,
+        entry.slug,
+        ownerProfileId,
+        workspaceId
+      );
     } catch {
       report.unresolved.push({ ...entry, reason: "read-failed" });
       continue;
@@ -175,16 +268,83 @@ export async function resolvePropertyTargetProfiles(
       report.unresolved.push({ ...entry, reason: "property-not-entity-id" });
       continue;
     }
+    // The field's other kinds, in the template's order; one that resolves to
+    // no kind here is left out of the list and named in `partial`.
+    const pairs = [{ slug: entry.targetProfileSlug, id: targetProfileId }];
+    const missing: string[] = [];
+    for (const slug of (entry.targetProfileSlugs ?? []).slice(1)) {
+      const id = await resolveTargetId(slug);
+      if (!id) missing.push(slug);
+      else if (!pairs.some((p) => p.id === id)) pairs.push({ slug, id });
+    }
+    const ids = pairs.map((p) => p.id);
+    if (missing.length > 0) (report.partial ??= []).push({ ...entry, missing });
+
+    const liveIds = targetsOf(live);
+    const may =
+      opts.decide?.(
+        entry,
+        liveIds.length === 0
+          ? "none"
+          : live.targetProfileId === targetProfileId
+            ? "same"
+            : "other",
+        live.workspaceId == null
+      ) ?? true;
     // Already pointed somewhere (this pass on an earlier boot, the legacy
-    // seeder, or an operator edit) — never overwrite, never thrash.
-    if (live.targetProfileId) continue;
+    // seeder, or an operator edit) — never moved, never thrashed. While its
+    // first target is still one this field names, the field's other kinds
+    // may be ADDED (the picker only widens); a kind is never removed.
+    const extras = pairs.slice(1);
+    const onType = live.workspaceId == null;
+    if (liveIds.length > 0) {
+      if (extras.length === 0 || !ids.includes(liveIds[0]!)) continue;
+      const here = extras.filter((p) => liveIds.includes(p.id));
+      const added = extras.filter((p) => !liveIds.includes(p.id));
+      const mayWiden =
+        opts.widen?.(
+          entry,
+          here.map((p) => p.slug),
+          extras.map((p) => p.slug),
+          onType
+        ) ?? true;
+      if (added.length === 0 || !mayWiden) continue;
+      if (!opts.dryRun) {
+        try {
+          await propDefRepo.update(live.id, {
+            targetProfileIds: [...liveIds, ...added.map((p) => p.id)],
+          });
+        } catch {
+          report.unresolved.push({ ...entry, reason: "write-failed" });
+          continue;
+        }
+      }
+      (report.widened ??= []).push({
+        ...entry,
+        added: added.map((p) => p.slug),
+      });
+      continue;
+    }
+    if (!may) continue;
+    const withList =
+      extras.length > 0 &&
+      (opts.widen?.(
+        entry,
+        [],
+        extras.map((p) => p.slug),
+        onType
+      ) ??
+        true);
 
     if (opts.dryRun) {
       report.set.push(entry);
       continue;
     }
     try {
-      await propDefRepo.update(live.id, { targetProfileId });
+      await propDefRepo.update(live.id, {
+        targetProfileId,
+        ...(withList ? { targetProfileIds: ids } : {}),
+      });
       report.set.push(entry);
     } catch {
       // This pass ENRICHES a def that already exists and already works; it must

@@ -98,7 +98,7 @@ export function NeedsYouRowView({ row }: { row: NeedsYouRow }) {
           {row.items.map((item) => (
             <li
               key={item.id}
-              className="flex flex-wrap items-baseline justify-between gap-x-3 text-[12.5px]"
+              className="flex flex-wrap items-baseline justify-between gap-x-3 type-meta"
             >
               {item.exit ? (
                 <ItemLink exit={item.exit} label={item.label} />

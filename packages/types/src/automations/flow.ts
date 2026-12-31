@@ -8,6 +8,7 @@
  * code, nothing from the database package.
  */
 
+import type { RecordClause } from "./record-clause.js";
 import type {
   WorkerOnly,
   WorkerSize,
@@ -69,12 +70,26 @@ export interface AutomationTriggerConfig {
   filters?: Record<string, unknown>;
 
   /**
+   * "...and the RECORD matches": view filters read against the record the
+   * event is about, when the event is checked, under the owner's visibility.
+   * `filters` above says what just happened; this says what the record is.
+   * Grammar and reader: `readTriggerRecordClause` (./record-clause.ts).
+   */
+  record?: RecordClause;
+
+  /**
    * Whose events a POD-WIDE automation answers to: `me` (default — its person's
    * own events, its person's agents' included) or `everyone` (any pod member's,
    * in a space its person can see). A space automation ignores it. Grammar and
    * reader: `readAutomationAudience` (./rule-run-policy.ts), decision 782c862e.
    */
   audience?: "me" | "everyone";
+
+  /**
+   * The space a POD-WIDE automation saves to when its run is in no space.
+   * Grammar and reader: `readAutomationSaveSpace` (./rule-run-policy.ts).
+   */
+  saveWorkspaceId?: string;
 
   // ── cron trigger ───────────────────────────────────────────────────────
   /** Cron expression (e.g. "0 9 * * MON") */

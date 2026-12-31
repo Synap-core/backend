@@ -8,9 +8,8 @@
  * a `package.update_undone` event naming the receipt: a receipt is undone iff
  * such an event exists. No new table: the log already keeps who did what when.
  *
- * Every apply writes one: an apply through the update doors (`source:
- * 'person'`) and the start-up reconcile applying fields nobody edited
- * (`source: 'automatic'`).
+ * Every apply writes one, and it says who said yes (the event's own author,
+ * `source: 'person'`). Only a renderer updates by itself (`'automatic'`).
  */
 
 import {
@@ -21,6 +20,7 @@ import {
   desc,
   inArray,
   drizzleSql,
+  users,
 } from "@synap/database";
 import {
   PACKAGE_UPDATE_UNDO_WINDOW_DAYS,
@@ -30,7 +30,7 @@ import {
   type PackageUpdateReceipt,
 } from "@synap-core/types/package-updates";
 
-import { logEvent } from "../../lib/event-helpers.js";
+import { recordLogOnly } from "@synap/events";
 
 const UNDO_WINDOW_MS = PACKAGE_UPDATE_UNDO_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
@@ -44,6 +44,8 @@ export interface PendingReceipt {
   /** Whose log the receipt is filed under: the person, or the row's creator. */
   userId: string;
   changes: PackageUpdateChange[];
+  /** Applied as one: it names no field, and cannot be undone. */
+  whole?: true;
 }
 
 type ReceiptData = {
@@ -54,10 +56,26 @@ type ReceiptData = {
   toVersion: string | null;
   source: "person" | "automatic";
   changes: PackageUpdateChange[];
+  whole?: true;
 };
 
+const RECEIPT = {
+  id: events.id,
+  timestamp: events.timestamp,
+  data: events.data,
+  userId: events.userId,
+  userName: users.name,
+};
+interface ReceiptRow {
+  id: string;
+  timestamp: Date;
+  data: unknown;
+  userId: string;
+  userName: string | null;
+}
+
 function toReceipt(
-  row: { id: string; timestamp: Date; data: unknown },
+  row: ReceiptRow,
   undoneAt: Date | null
 ): PackageUpdateReceipt {
   const d = row.data as ReceiptData;
@@ -70,8 +88,13 @@ function toReceipt(
     toVersion: d.toVersion ?? null,
     appliedAt: row.timestamp.toISOString(),
     source: d.source === "automatic" ? "automatic" : "person",
+    appliedBy:
+      d.source === "automatic" ? null : { id: row.userId, name: row.userName },
+    ...(d.whole ? { whole: true as const } : {}),
     changes: Array.isArray(d.changes) ? d.changes : [],
-    undoUntil: new Date(row.timestamp.getTime() + UNDO_WINDOW_MS).toISOString(),
+    undoUntil: new Date(
+      row.timestamp.getTime() + (d.whole ? 0 : UNDO_WINDOW_MS)
+    ).toISOString(),
     undoneAt: undoneAt ? undoneAt.toISOString() : null,
   };
 }
@@ -80,7 +103,7 @@ function toReceipt(
 export async function recordPackageUpdateReceipt(
   pending: PendingReceipt & { source: "person" | "automatic" }
 ): Promise<PackageUpdateReceipt | null> {
-  if (pending.changes.length === 0) return null;
+  if (pending.changes.length === 0 && !pending.whole) return null;
   const data: ReceiptData = {
     slug: pending.slug,
     kind: pending.kind,
@@ -89,14 +112,57 @@ export async function recordPackageUpdateReceipt(
     toVersion: pending.toVersion,
     source: pending.source,
     changes: pending.changes,
+    ...(pending.whole ? { whole: true as const } : {}),
   };
-  const at = new Date();
-  const id = await logEvent(pending.userId, PACKAGE_UPDATED_EVENT_TYPE, data, {
+  const { id, at } = await recordLogOnly(db, {
+    type: PACKAGE_UPDATED_EVENT_TYPE,
     subjectType: "package",
     subjectId: pending.slug,
+    userId: pending.userId,
+    data,
     source: pending.source === "automatic" ? "system" : "api",
   });
-  return toReceipt({ id, timestamp: at, data }, null);
+  const [by] = await db
+    .select({ name: users.name })
+    .from(users)
+    .where(eq(users.id, pending.userId))
+    .limit(1);
+  return toReceipt(
+    {
+      id,
+      timestamp: at,
+      data,
+      userId: pending.userId,
+      userName: by?.name ?? null,
+    },
+    null
+  );
+}
+
+/**
+ * Who said yes to these capability updates: one receipt per capability, with
+ * no field to undo. Nothing else on the pod keeps it.
+ */
+export async function recordCapabilitiesApplied(
+  userId: string,
+  applied: ReadonlyArray<{ name: string; templateKey?: string }>,
+  versions: Pick<PendingReceipt, "fromVersion" | "toVersion"> = {
+    fromVersion: null,
+    toVersion: null,
+  }
+): Promise<void> {
+  const bySlug = new Map(applied.map((a) => [a.templateKey ?? a.name, a]));
+  for (const [slug, { name }] of bySlug)
+    await recordPackageUpdateReceipt({
+      ...versions,
+      slug,
+      kind: "capability",
+      name,
+      userId,
+      changes: [],
+      whole: true,
+      source: "person",
+    });
 }
 
 /** When each receipt was undone (absent = not undone). */
@@ -122,8 +188,9 @@ export async function listPackageUpdateReceipts(
   opts: { slug?: string; limit?: number } = {}
 ): Promise<PackageUpdateReceipt[]> {
   const rows = await db
-    .select({ id: events.id, timestamp: events.timestamp, data: events.data })
+    .select(RECEIPT)
     .from(events)
+    .leftJoin(users, eq(users.id, events.userId))
     .where(
       and(
         eq(events.type, PACKAGE_UPDATED_EVENT_TYPE),
@@ -140,8 +207,9 @@ export async function getPackageUpdateReceipt(
   id: string
 ): Promise<PackageUpdateReceipt | null> {
   const [row] = await db
-    .select({ id: events.id, timestamp: events.timestamp, data: events.data })
+    .select(RECEIPT)
     .from(events)
+    .leftJoin(users, eq(users.id, events.userId))
     .where(and(eq(events.id, id), eq(events.type, PACKAGE_UPDATED_EVENT_TYPE)))
     .limit(1);
   if (!row) return null;
@@ -155,14 +223,15 @@ export async function recordPackageUpdateUndone(args: {
   userId: string;
   changes: PackageUpdateChange[];
 }): Promise<void> {
-  await logEvent(
-    args.userId,
-    PACKAGE_UPDATE_UNDONE_EVENT_TYPE,
-    {
+  await recordLogOnly(db, {
+    type: PACKAGE_UPDATE_UNDONE_EVENT_TYPE,
+    subjectType: "package",
+    subjectId: args.receipt.slug,
+    userId: args.userId,
+    data: {
       receiptId: args.receipt.id,
       slug: args.receipt.slug,
       changes: args.changes,
     },
-    { subjectType: "package", subjectId: args.receipt.slug }
-  );
+  });
 }

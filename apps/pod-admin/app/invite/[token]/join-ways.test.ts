@@ -3,7 +3,7 @@ import type { KratosFlow, KratosUiNode } from "../../../lib/kratos-flow";
 import { cloudNotice } from "../../../lib/cloud-sign-in";
 import { PasskeyCancelled } from "../../../lib/passkey";
 import {
-  JOIN_FAILED,
+  joinFailed,
   joinWithPasskey,
   joinWithSynapCloud,
   orderJoinWays,
@@ -131,7 +131,10 @@ describe("joinWithPasskey", () => {
         throw new PasskeyCancelled();
       }),
     });
-    expect(await joinWithPasskey(PASSKEY, d)).toEqual({ kind: "cancelled" });
+    expect(await joinWithPasskey(PASSKEY, d)).toEqual({
+      kind: "cancelled",
+      detail: null,
+    });
     expect(vi.mocked(d.submit).mock.calls.map((c) => c[1].method)).toEqual([
       "profile",
     ]);
@@ -174,6 +177,62 @@ describe("joinWithSynapCloud", () => {
     });
   });
 
+  it("passes the invited email as the provider's login_hint, only when clean", async () => {
+    const d = withCloud();
+    await joinWithSynapCloud(
+      { token: "t", returnTo: PASSKEY.returnTo, email: " ada@example.com " },
+      d
+    );
+    expect(vi.mocked(d.submit).mock.calls[0]![1]).toMatchObject({
+      upstream_parameters: { login_hint: "ada@example.com" },
+    });
+    const d2 = withCloud();
+    await joinWithSynapCloud(
+      { token: "t", returnTo: PASSKEY.returnTo, email: "a@b.c\nx" },
+      d2
+    );
+    expect(vi.mocked(d2.submit).mock.calls[0]![1]).not.toHaveProperty(
+      "upstream_parameters"
+    );
+  });
+
+  it("adds prompt=create only with a clean hint and exactly that value", async () => {
+    const d = withCloud();
+    await joinWithSynapCloud(
+      {
+        token: "t",
+        returnTo: PASSKEY.returnTo,
+        email: "ada@example.com",
+        prompt: "create",
+      },
+      d
+    );
+    expect(vi.mocked(d.submit).mock.calls[0]![1]).toMatchObject({
+      upstream_parameters: { login_hint: "ada@example.com", prompt: "create" },
+    });
+    const d2 = withCloud();
+    await joinWithSynapCloud(
+      { token: "t", returnTo: PASSKEY.returnTo, email: "ada@example.com" },
+      d2
+    );
+    expect(vi.mocked(d2.submit).mock.calls[0]![1].upstream_parameters).toEqual({
+      login_hint: "ada@example.com",
+    });
+    const d3 = withCloud();
+    await joinWithSynapCloud(
+      {
+        token: "t",
+        returnTo: PASSKEY.returnTo,
+        email: "ada\n@example.com",
+        prompt: "create",
+      },
+      d3
+    );
+    expect(vi.mocked(d3.submit).mock.calls[0]![1]).not.toHaveProperty(
+      "upstream_parameters"
+    );
+  });
+
   it("a failed submit is a refusal with a way out", async () => {
     const d = withCloud({
       submit: vi.fn(async () => ({
@@ -183,7 +242,7 @@ describe("joinWithSynapCloud", () => {
     });
     expect(
       await joinWithSynapCloud({ token: "t", returnTo: PASSKEY.returnTo }, d)
-    ).toEqual({ kind: "refused", message: JOIN_FAILED });
+    ).toEqual({ kind: "refused", message: joinFailed() });
   });
 
   it("a flow with no Cloud provider is cloud-off, and nothing is submitted", async () => {

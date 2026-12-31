@@ -270,7 +270,7 @@ beforeAll(async () => {
   // Distinct titles: the same news in two spaces would fold into one row.
   for (const ws of [W1, W2])
     await q(
-      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at) values (gen_random_uuid(),$1,$2,'custom.note','inbox',$3,'unread',now())`,
+      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at, source_type, source_id) values (gen_random_uuid(),$1,$2,'custom.note','inbox',$3,'unread',now(),'entity',gen_random_uuid()::text)`,
       [USER, ws, `Heads up ${ws.slice(0, 4)}`]
     );
 });
@@ -356,7 +356,7 @@ describe("countNeedsYouByScope", () => {
       ]
     );
     await q(
-      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at) values (gen_random_uuid(),$1,NULL,'custom.note','inbox','Pod heads up','unread',now())`,
+      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at, source_type, source_id) values (gen_random_uuid(),$1,NULL,'custom.note','inbox','Pod heads up','unread',now(),'entity',gen_random_uuid()::text)`,
       [USER]
     );
     const grouped = await countNeedsYouByScope(ctx, SCOPES);
@@ -382,8 +382,8 @@ describe("countNeedsYouByScope", () => {
     // Fill the notification scan cap (100) in W1 — distinct titles, so the
     // fold cannot shrink them below it.
     await q(
-      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at)
-       select gen_random_uuid(),$1,$2,'custom.note','inbox','Capped '||g,'unread',now()
+      `insert into notifications (id, user_id, workspace_id, type, category, title, status, created_at, source_type, source_id)
+       select gen_random_uuid(),$1,$2,'custom.note','inbox','Capped '||g,'unread',now(),'entity',gen_random_uuid()::text
        from generate_series(1,100) g`,
       [USER, W1]
     );

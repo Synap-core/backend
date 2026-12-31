@@ -42,7 +42,10 @@ const EN_UNIT: Record<RelativeUnit, string> = {
  */
 export function formatRelative(
   date: Date | string | null | undefined,
-  { empty = "—" }: { empty?: string } = {}
+  {
+    empty = "—",
+    style = "short",
+  }: { empty?: string; style?: "short" | "long" } = {}
 ): string {
   if (!date) return empty;
   const d = date instanceof Date ? date : new Date(date);
@@ -63,19 +66,21 @@ export function formatRelative(
   if (locale !== "en") {
     return new Intl.RelativeTimeFormat(locale, {
       numeric: "auto",
-      style: "short",
+      style,
     }).format(diff < 0 ? n : -n, unit);
   }
   return diff < 0 ? `in ${n}${EN_UNIT[unit]}` : `${n}${EN_UNIT[unit]} ago`;
 }
 
 export function formatTimestamp(
-  date: Date | string | null | undefined
+  date: Date | string | null | undefined,
+  /** A BCP 47 tag; none reads the browser's own. */
+  locale?: string
 ): string {
   if (!date) return "—";
   const d = date instanceof Date ? date : new Date(date);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString(locale, {
     month: "short",
     day: "numeric",
     hour: "2-digit",

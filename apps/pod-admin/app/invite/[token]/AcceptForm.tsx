@@ -42,7 +42,6 @@ import {
 import { trpc } from "../../../lib/trpc";
 import { podUrl, podUrlOrNull } from "../../../lib/pod-address";
 import { finishSetupHref } from "./finish-setup-door";
-import { formatRelative, formatTimestamp } from "../../../lib/format";
 import {
   joinedDoors,
   MOBILE_FALLBACK,
@@ -50,13 +49,16 @@ import {
 } from "../../../lib/open-in";
 import { ExitLink, useIsPhone } from "../../../lib/exit-link";
 import { inviteT } from "./copy";
+import { openableApps, TeamApps, useTeamApps } from "./team-apps";
 import {
   acceptInviteRefusal,
   acceptLabel,
   createAccountRefusal,
-  sharedRecordHref,
+  readerLanding,
   type SharedRecord,
   inviteLine,
+  inviteExpiryParts,
+  inviteSpacesLine,
   inviteTitle,
   isOwnershipSubject,
   joinedHeadline,
@@ -69,7 +71,7 @@ import { personError } from "../../_lib/person-error";
 type InvitePreview =
   | {
       expired: false;
-      type: "workspace" | "pod" | "project";
+      type: "workspace" | "pod" | "project" | "page";
       inviterName: string;
       role: string;
       email: string;
@@ -78,6 +80,8 @@ type InvitePreview =
       /** A record shared by email (`project`). */
       resourceTitle?: string | null;
       resource?: SharedRecord | null;
+      /** One page shared by name (`page`). */
+      shareId?: string;
     }
   | { expired: true };
 
@@ -136,6 +140,7 @@ function rememberCloudJoin(token: string, subject: OpenInvite): void {
         workspaceName: subject.workspaceName,
         resourceTitle: subject.resourceTitle,
         resource: subject.resource,
+        shareId: subject.shareId,
         email: subject.email,
       })
     );
@@ -199,8 +204,9 @@ export function AcceptForm({
   const done = useCallback(
     (preview: OpenInvite, signedIn: boolean, way?: SignInWay) => {
       // A record shared by email: a signed-in guest lands on it, read-only.
-      if (preview.type === "project" && signedIn && preview.resource) {
-        window.location.assign(sharedRecordHref(preview.resource));
+      const landing = readerLanding(preview);
+      if (signedIn && landing) {
+        window.location.assign(landing);
         return;
       }
       setState({
@@ -278,8 +284,9 @@ export function AcceptForm({
         const session = joined ? await whoami() : null;
         const email = session?.identity.traits?.email;
         if (joined && email?.toLowerCase() === joined.email.toLowerCase()) {
-          if (joined.type === "project" && joined.resource) {
-            window.location.assign(sharedRecordHref(joined.resource));
+          const landing = readerLanding(joined);
+          if (landing) {
+            window.location.assign(landing);
             return;
           }
           setState({
@@ -411,17 +418,15 @@ export function AcceptForm({
           {accountExists ? (
             <p
               role="status"
-              className="text-[13px] leading-relaxed text-foreground/70"
+              className="type-caption leading-relaxed text-foreground/70"
             >
-              This pod already has an account for this email. Sign in with it to
-              join. Forgot the password?{" "}
+              {inviteT()("form.accountExists")}{" "}
               <a
                 href={`/recovery?return=${encodeURIComponent(returnHere)}`}
                 className="text-foreground/85 underline underline-offset-2"
               >
-                Reset it
+                {inviteT()("form.resetIt")}
               </a>
-              .
             </p>
           ) : null}
           <LoginPanel
@@ -437,8 +442,8 @@ export function AcceptForm({
       <QuietSwitch
         label={
           mode === "join"
-            ? "Already have an account on this pod? Sign in"
-            : "No account here yet? Join instead"
+            ? inviteT()("form.switchToSignIn")
+            : inviteT()("form.switchToJoin")
         }
         onPress={() => setMode(mode === "join" ? "sign-in" : "join")}
       />
@@ -457,7 +462,7 @@ function QuietSwitch({
     <button
       type="button"
       onClick={onPress}
-      className="inline-flex min-h-10 items-center self-start text-[13px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+      className="inline-flex min-h-10 items-center self-start type-caption text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
     >
       {label}
     </button>
@@ -548,7 +553,7 @@ function JoinWays({
       ) : null}
       {ways.length > 1 ? (
         <Tabs
-          aria-label="How to join"
+          aria-label={inviteT()("form.howToJoin")}
           variant="solid"
           radius="full"
           size="sm"
@@ -588,6 +593,8 @@ async function settle(
     error: (message: string) => void;
     /** Only a Cloud try can find Kratos has the method off. */
     cloudOff?: () => void;
+    /** The passkey prompt ended with no passkey (never left silent). */
+    cancelled?: (detail: string | null) => void;
   }
 ): Promise<void> {
   switch (outcome.kind) {
@@ -607,12 +614,13 @@ async function settle(
       on.error(outcome.message);
       return;
     case "cancelled":
+      on.cancelled?.(outcome.detail);
       return;
   }
 }
 
-const JOIN_UNREACHABLE =
-  "We could not reach this pod's sign-in. Check your connection and try again.";
+/** The pod's sign-in did not answer (join and sign-in alike). */
+const signInUnreachable = (): string => inviteT()("refusal.signInUnreachable");
 
 function PasskeyPanel({
   token,
@@ -627,19 +635,21 @@ function PasskeyPanel({
 }) {
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [cancelled, setCancelled] = useState<{ detail: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   // The passkey is made from the menu's answer ("Where should this passkey
   // live?"), never by pressing Enter: the answer is the press WebAuthn needs.
   const join = async (placement: PasskeyPlacement) => {
     setError(null);
+    setCancelled(null);
     setSubmitting(true);
     try {
       const outcome = await joinWithPasskey(
         {
           token,
           email: inviteEmail,
-          ...(name.trim() ? { name: name.trim() } : {}),
+          name: name.trim(),
           returnTo: joinReturnTo(token, "passkey"),
           placement,
         },
@@ -649,9 +659,17 @@ function PasskeyPanel({
         joined: onJoined,
         signedIn: onSignedIn,
         error: setError,
+        cancelled: (detail) =>
+          setCancelled({
+            detail:
+              detail ??
+              inviteT()("form.passkeyNoReason", {
+                browser: navigator.userAgent,
+              }),
+          }),
       });
     } catch {
-      setError(JOIN_UNREACHABLE);
+      setError(signInUnreachable());
     } finally {
       setSubmitting(false);
     }
@@ -660,8 +678,20 @@ function PasskeyPanel({
   return (
     <form className="flex flex-col gap-4" onSubmit={(e) => e.preventDefault()}>
       {error ? <ResourceRowError message={error} /> : null}
+      {cancelled ? (
+        <ResourceRowError
+          message={inviteT()("join.passkeyCancelled")}
+          hint={
+            <CopyButton
+              text={cancelled.detail}
+              label={inviteT()("form.copyDetails")}
+              variant="light"
+            />
+          }
+        />
+      ) : null}
       <Input
-        label="Email"
+        label={inviteT()("form.email")}
         type="email"
         value={inviteEmail}
         isReadOnly
@@ -671,12 +701,14 @@ function PasskeyPanel({
         classNames={{ input: "text-foreground/65" }}
       />
       <Input
-        label="Display name (optional)"
+        label={inviteT()("form.name")}
         type="text"
-        placeholder="Jane Smith"
+        placeholder={inviteT()("form.namePlaceholder")}
         value={name}
         onValueChange={setName}
         autoComplete="name"
+        description={inviteT()("form.nameWhy")}
+        isRequired
         size="sm"
         radius="md"
         variant="flat"
@@ -684,6 +716,7 @@ function PasskeyPanel({
       <PasskeyPlacementMenu
         button={{ color: "primary", radius: "md", size: "md" }}
         isLoading={submitting}
+        isDisabled={!name.trim()}
         onChoose={(placement) => void join(placement)}
       >
         {resolveSignInWayLabel("passkey", "action")}
@@ -706,6 +739,18 @@ function CloudPanel({
 }) {
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  // The email is drawn in bold, wherever the language puts it.
+  const [cloudUseBefore = "", cloudUseAfter = ""] = inviteT()("form.cloudUse", {
+    email: preview.email,
+  }).split(preview.email);
+
+  // Asked from the pod's server while the person reads: no wait at the press.
+  // Only an answer already in hand is used; a slow, failed or unknown one is
+  // no prompt (the person lands on sign-in). Never shown on the page.
+  const accountStatus = trpc.workspaces.inviteAccountStatus.useQuery(
+    { token },
+    { retry: false, staleTime: Infinity }
+  );
 
   const go = async () => {
     setError(null);
@@ -713,7 +758,14 @@ function CloudPanel({
     rememberCloudJoin(token, preview);
     try {
       const outcome = await joinWithSynapCloud(
-        { token, returnTo: joinReturnTo(token, "synap_cloud") },
+        {
+          token,
+          returnTo: joinReturnTo(token, "synap_cloud"),
+          email: preview.email,
+          ...(accountStatus.data?.hasAccount === false
+            ? { prompt: "create" as const }
+            : {}),
+        },
         JOIN_DEPS
       );
       await settle(outcome, {
@@ -725,7 +777,7 @@ function CloudPanel({
       // The browser is leaving for Synap Cloud: keep the button busy.
       if (outcome.kind !== "redirect") setLeaving(false);
     } catch {
-      setError(JOIN_UNREACHABLE);
+      setError(signInUnreachable());
       setLeaving(false);
     }
   };
@@ -733,9 +785,10 @@ function CloudPanel({
   return (
     <div className="flex flex-col gap-4">
       {error ? <ResourceRowError message={error} /> : null}
-      <p className="text-[13px] leading-relaxed text-foreground/70">
-        Use the Synap Cloud account for{" "}
-        <span className="font-medium text-foreground/85">{preview.email}</span>.
+      <p className="type-caption leading-relaxed text-foreground/70">
+        {cloudUseBefore}
+        <span className="font-medium text-foreground/85">{preview.email}</span>
+        {cloudUseAfter}
       </p>
       <Button
         color="primary"
@@ -815,7 +868,7 @@ function RegisterPanel({
           body: JSON.stringify({
             email: inviteEmail,
             password,
-            name: name.trim() || undefined,
+            name: name.trim(),
             inviteToken: token,
           }),
         });
@@ -848,7 +901,7 @@ function RegisterPanel({
     <form className="flex flex-col gap-4" onSubmit={onSubmit}>
       {error ? <ResourceRowError message={error} /> : null}
       <Input
-        label="Email"
+        label={inviteT()("form.email")}
         type="email"
         value={inviteEmail}
         isReadOnly
@@ -858,23 +911,25 @@ function RegisterPanel({
         classNames={{ input: "text-foreground/65" }}
       />
       <Input
-        label="Display name (optional)"
+        label={inviteT()("form.name")}
         type="text"
-        placeholder="Jane Smith"
+        placeholder={inviteT()("form.namePlaceholder")}
         value={name}
         onValueChange={setName}
         autoComplete="name"
+        description={inviteT()("form.nameWhy")}
+        isRequired
         size="sm"
         radius="md"
         variant="flat"
       />
       <Input
-        label="Password"
+        label={inviteT()("form.password")}
         type="password"
         value={password}
         onValueChange={setPassword}
         autoComplete="new-password"
-        description={`At least ${MIN_PASSWORD} characters.`}
+        description={inviteT()("form.passwordMin", { n: MIN_PASSWORD })}
         isRequired
         size="sm"
         radius="md"
@@ -886,10 +941,10 @@ function RegisterPanel({
         radius="md"
         size="md"
         isLoading={submitting}
-        isDisabled={password.length < MIN_PASSWORD}
+        isDisabled={!name.trim() || password.length < MIN_PASSWORD}
       >
         {submitting
-          ? "Creating account…"
+          ? inviteT()("form.creating")
           : resolveSignInWayLabel("password", "action")}
       </Button>
     </form>
@@ -897,9 +952,6 @@ function RegisterPanel({
 }
 
 // ─── Login panel ─────────────────────────────────────────────────────────────
-
-const SIGN_IN_UNREACHABLE =
-  "We could not reach this pod's sign-in. Check your connection and try again.";
 
 function LoginPanel({
   inviteEmail,
@@ -943,7 +995,7 @@ function LoginPanel({
         setFlow(r.flow);
         setValues(initial);
       } catch {
-        if (!cancelled) setError(SIGN_IN_UNREACHABLE);
+        if (!cancelled) setError(signInUnreachable());
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -988,19 +1040,16 @@ function LoginPanel({
             if (fresh.flow) {
               setFlow(fresh.flow);
               setValues((prev) => mergeHiddenValues(prev, fresh.flow!));
-              setError("Please sign in again.");
+              setError(inviteT()("refusal.signInAgain"));
             }
             return;
           }
           setError(
-            personError(
-              r.structuralError,
-              "Signing in did not work. Check your password and try again."
-            )
+            personError(r.structuralError, inviteT()("refusal.signInFailed"))
           );
         }
       } catch {
-        setError(SIGN_IN_UNREACHABLE);
+        setError(signInUnreachable());
       } finally {
         setSubmitting(false);
       }
@@ -1020,7 +1069,7 @@ function LoginPanel({
         <ResourceRowError message={error ?? acceptError!} />
       ) : null}
       <Input
-        label="Email"
+        label={inviteT()("form.email")}
         type="email"
         value={inviteEmail}
         isReadOnly
@@ -1030,7 +1079,7 @@ function LoginPanel({
         classNames={{ input: "text-foreground/65" }}
       />
       <Input
-        label="Password"
+        label={inviteT()("form.password")}
         type="password"
         value={values["password"] ?? ""}
         onValueChange={(v) => setValues((p) => ({ ...p, password: v }))}
@@ -1050,10 +1099,10 @@ function LoginPanel({
         isDisabled={!values["password"]}
       >
         {submitting
-          ? "Signing in…"
+          ? inviteT()("form.signingIn")
           : isAccepting
-            ? "Joining…"
-            : "Sign in and join"}
+            ? inviteT()("form.joining")
+            : inviteT()("form.signInAndJoin")}
       </Button>
     </form>
   );
@@ -1082,6 +1131,7 @@ function Shell({
 function InviteHeader({ preview }: { preview: OpenInvite }) {
   const t = inviteT();
   const owning = isOwnershipSubject(preview);
+  const spaces = owning ? null : inviteSpacesLine(preview);
   return (
     <>
       <span
@@ -1091,10 +1141,10 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
         <UserPlus className="h-5 w-5 text-foreground/85" strokeWidth={2} />
       </span>
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium tracking-tight text-foreground">
+        <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
           {owning ? t("owner.title") : inviteTitle(preview)}
         </h1>
-        <p className="text-[13.5px] leading-relaxed text-foreground/65">
+        <p className="type-caption leading-relaxed text-foreground/65">
           {owning
             ? t("owner.line", {
                 inviter: preview.inviterName,
@@ -1102,6 +1152,11 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
               })
             : inviteLine(preview)}
         </p>
+        {spaces ? (
+          <p className="type-caption leading-relaxed text-foreground/65">
+            {spaces}
+          </p>
+        ) : null}
         <InviteExpiry expiresAt={preview.expiresAt} />
       </div>
     </>
@@ -1115,21 +1170,15 @@ function InviteHeader({ preview }: { preview: OpenInvite }) {
  * can cross it, so the past tense is rendered too rather than "in 0m".
  */
 function InviteExpiry({ expiresAt }: { expiresAt: Date | string }) {
-  const at = new Date(expiresAt);
-  if (Number.isNaN(at.getTime())) return null;
-  const msLeft = at.getTime() - Date.now();
-  const expired = msLeft <= 0;
+  const parts = inviteExpiryParts(expiresAt);
+  if (!parts) return null;
   return (
     <p
-      className={`text-[12.5px] ${expired ? "text-danger" : "text-foreground/65"}`}
+      className={`type-meta ${parts.expired ? "text-danger" : "text-foreground/65"}`}
     >
-      {expired ? "Expired" : "Expires"}{" "}
-      <time dateTime={at.toISOString()}>
-        {msLeft > 0 && msLeft < 60_000
-          ? "in under a minute"
-          : formatRelative(at)}
-      </time>{" "}
-      · {formatTimestamp(at)}
+      {parts.before}
+      <time dateTime={parts.iso}>{parts.when}</time>
+      {parts.after}
     </p>
   );
 }
@@ -1150,10 +1199,10 @@ function ErrorBody({ onRetry }: { onRetry: () => void }) {
   return (
     <>
       <ResourceRowError
-        message="We could not load this invitation"
+        message={inviteT()("state.loadFailed")}
         hint={
-          <p className="text-[12.5px] text-foreground/65">
-            This pod did not answer. Check your connection and try again.
+          <p className="type-meta text-foreground/65">
+            {inviteT()("state.loadFailedHint")}
           </p>
         }
         onRetry={onRetry}
@@ -1167,12 +1216,11 @@ function NotFoundBody() {
     <>
       <AlertCircle className="h-10 w-10 text-foreground/30" />
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
-          This invitation is no longer valid
+        <h1 className="font-heading type-title font-medium text-foreground">
+          {inviteT()("state.notFound.title")}
         </h1>
-        <p className="text-[13.5px] text-foreground/65">
-          It was already used or withdrawn. Ask the person who invited you to
-          send a new one.
+        <p className="type-caption text-foreground/65">
+          {inviteT()("state.notFound.body")}
         </p>
       </div>
     </>
@@ -1184,11 +1232,11 @@ function ExpiredBody() {
     <>
       <AlertCircle className="h-10 w-10 text-foreground/30" />
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
-          This invitation has expired
+        <h1 className="font-heading type-title font-medium text-foreground">
+          {inviteT()("state.expired.title")}
         </h1>
-        <p className="text-[13.5px] text-foreground/65">
-          Ask the person who invited you to send a new one.
+        <p className="type-caption text-foreground/65">
+          {inviteT()("state.expired.body")}
         </p>
       </div>
     </>
@@ -1244,6 +1292,16 @@ function DoneBody({
   useEffect(() => {
     heading.current?.focus();
   }, []);
+  // The team's apps: a pod or space join, signed in on the pod (not a read).
+  const apps = openableApps(
+    useTeamApps(
+      signedIn &&
+        !isOwnershipSubject(subject) &&
+        (subject.type === "pod" || subject.type === "workspace")
+    )
+  );
+  const podDoor = consoleDoor && !consoleDoor.signIn ? consoleDoor.href : null;
+  const podFirst = apps.length === 0 && !finishHref;
   // How the person signs in next time; the email is drawn in bold.
   const [signInBefore, signInAfter = ""] = t("done.signInAs", {
     where: host ?? t("done.yourSynap"),
@@ -1257,13 +1315,16 @@ function DoneBody({
         <h1
           ref={heading}
           tabIndex={-1}
-          className="font-heading text-[20px] font-medium text-foreground outline-none"
+          className="font-heading type-title font-medium text-foreground outline-none"
         >
           {isOwnershipSubject(subject)
             ? t("owner.joined", { where: host ?? t("owner.thisPod") })
-            : joinedHeadline(subject, host)}
+            : subject.type === "pod"
+              ? t("done.in", { name: host ?? t("owner.thisPod") })
+              : joinedHeadline(subject, host)}
         </h1>
-        <p className="text-[13.5px] leading-relaxed text-foreground/65">
+        <GivenLine subject={subject} />
+        <p className="type-caption leading-relaxed text-foreground/65">
           {signInBefore}
           <span className="font-medium text-foreground/85">{email}</span>
           {signInAfter}
@@ -1282,13 +1343,27 @@ function DoneBody({
           {t("done.finish")}
         </Button>
       ) : null}
+      <TeamApps apps={apps} />
+      {podDoor ? (
+        <Button
+          as="a"
+          href={podDoor}
+          color={podFirst ? "primary" : "default"}
+          variant={podFirst ? "solid" : "flat"}
+          radius="md"
+          size="lg"
+          className="min-h-11 w-full sm:w-auto sm:self-start"
+        >
+          {t("done.openPod", { name: host ?? t("owner.thisPod") })}
+        </Button>
+      ) : null}
       {relay ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <Button
             as="a"
             href={relay.href}
-            color={finishHref ? "default" : "primary"}
-            variant={finishHref ? "flat" : "solid"}
+            color="default"
+            variant="flat"
             radius="md"
             size="md"
           >
@@ -1302,22 +1377,34 @@ function DoneBody({
       ) : null}
       {phone ? (
         <div className="flex flex-col gap-1">
-          <p className="text-[12.5px] text-foreground/65">
-            {t("done.phoneHint")}
-          </p>
+          <p className="type-meta text-foreground/65">{t("done.phoneHint")}</p>
           <ExitLink exit={phone.exit} label={t("done.phoneGet")} />
         </div>
       ) : null}
       {podUrlOrNull() ? <PodAddress origin={new URL(podUrl()).origin} /> : null}
-      {consoleDoor ? (
+      {consoleDoor?.signIn ? (
         <a
           href={consoleDoor.href}
-          className="inline-flex min-h-10 items-center self-start text-[13px] text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
+          className="inline-flex min-h-10 items-center self-start type-caption text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
         >
-          {consoleDoor.signIn ? t("done.signIn") : t("done.home")}
+          {t("done.signIn")}
         </a>
       ) : null}
     </>
+  );
+}
+
+/** What the person was given, in plain words; a pod join with no space says so. */
+function GivenLine({ subject }: { subject: InviteSubject }) {
+  const t = inviteT();
+  if (subject.type !== "pod" || isOwnershipSubject(subject)) return null;
+  if (!subject.spaceNames) return null;
+  return (
+    <p className="type-caption leading-relaxed text-foreground/85">
+      {subject.spaceNames.length > 0
+        ? t("done.gave", { names: subject.spaceNames.join(", ") })
+        : t("done.gaveNone", { inviter: subject.inviterName })}
+    </p>
   );
 }
 
@@ -1329,11 +1416,19 @@ function DoneBody({
  */
 function LinkCloudStep() {
   const cloud = resolveSignInWayLabel("synap_cloud");
+  // The pod keeps it when the CP linked the person at the accept
+  // (`uiPreferences.cloudLinkRecordedAt`). Unknown (no answer, an error) keeps
+  // the button; while it loads the place stays quiet, never shown then removed.
+  const prefs = trpc.preferences.get.useQuery(undefined, { retry: false });
+  if (prefs.isLoading) return <div aria-hidden className="min-h-24" />;
+  const ui = prefs.data?.uiPreferences as
+    { cloudLinkRecordedAt?: string } | undefined;
+  if (ui?.cloudLinkRecordedAt) return null;
   return (
     <div className="flex flex-col items-start gap-2 rounded-medium p-3 ring-1 ring-inset ring-primary/30">
-      <p className="flex items-start gap-2 text-[13px] leading-relaxed text-foreground/75">
+      <p className="flex items-start gap-2 type-caption leading-relaxed text-foreground/75">
         <Cloud aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-        Last step: link your {cloud} account, so this pod shows in it.
+        {inviteT()("form.cloudLast", { cloud })}
       </p>
       <Button
         as="a"
@@ -1343,7 +1438,7 @@ function LinkCloudStep() {
         color="primary"
         variant="flat"
       >
-        Link {cloud}
+        {inviteT()("form.cloudLink", { cloud })}
       </Button>
     </div>
   );
@@ -1356,22 +1451,25 @@ function LinkCloudStep() {
  */
 function PodAddress({ origin }: { origin: string }) {
   return (
-    <div className="flex flex-col gap-1">
-      <p className="text-[12.5px] text-foreground/65">
-        If the mobile app asks for this pod&apos;s address:
+    <details className="flex flex-col gap-1">
+      <summary className="flex min-h-11 cursor-pointer items-center type-meta text-foreground/65">
+        {inviteT()("done.address")}
+      </summary>
+      <p className="type-meta text-foreground/65">
+        {inviteT()("form.podAddressAsk")}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="break-all font-mono text-[12px] leading-5 text-foreground/85">
+        <span className="break-all font-mono type-meta leading-5 text-foreground/85">
           {origin}
         </span>
         <CopyButton
           text={origin}
-          label="Copy"
+          label={inviteT()("form.copy")}
           variant="light"
-          ariaLabel="Copy this pod's address"
+          ariaLabel={inviteT()("form.copyAddress")}
         />
       </div>
-    </div>
+    </details>
   );
 }
 
@@ -1393,29 +1491,33 @@ function WrongAccountBody({
       await signOutInPlace();
       onSignedOut();
     } catch {
-      setError("We could not sign you out. Try again.");
+      setError(inviteT()("wrong.signOutFailed"));
     } finally {
       setBusy(false);
     }
   };
+  // The signed-in address is drawn in bold, wherever the language puts it.
+  const [signedInBefore = "", signedInAfter = ""] = signedInAs
+    ? inviteT()("wrong.signedInAs", { email: signedInAs }).split(signedInAs)
+    : [];
   return (
     <>
       <AlertCircle className="h-10 w-10 text-warning" />
       <div className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[20px] font-medium text-foreground">
-          This invitation is for {inviteEmail}
+        <h1 className="font-heading type-title font-medium text-foreground">
+          {inviteT()("wrong.title", { email: inviteEmail })}
         </h1>
-        <p className="text-[13.5px] text-foreground/65">
+        <p className="type-caption text-foreground/65">
           {signedInAs ? (
             <>
-              You are signed in as{" "}
+              {signedInBefore}
               <span className="font-medium text-foreground/85">
                 {signedInAs}
               </span>
-              .{" "}
+              {signedInAfter}{" "}
             </>
           ) : null}
-          Sign out to join as {inviteEmail}.
+          {inviteT()("wrong.signOutTo", { email: inviteEmail })}
         </p>
       </div>
       {error ? <ResourceRowError message={error} /> : null}
@@ -1426,7 +1528,7 @@ function WrongAccountBody({
         isLoading={busy}
         onPress={() => void signOut()}
       >
-        Sign out and continue
+        {inviteT()("wrong.signOut")}
       </Button>
     </>
   );

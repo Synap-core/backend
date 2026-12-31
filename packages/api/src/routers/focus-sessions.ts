@@ -99,7 +99,7 @@ import { IMPORT_RUN_ITEM_STATUSES } from "../services/focus-sessions/import-run-
 import { type BlockExpectedOutputResult } from "../services/focus-sessions/block-output.js";
 import { fileAsk } from "../services/focus-sessions/file-ask.js";
 import { fileAskList } from "../services/focus-sessions/file-ask-list.js";
-import { BLOCKED_REASONS } from "@synap/playbooks";
+import { BLOCKED_REASONS, readCriteria } from "@synap/playbooks";
 import {
   answerDoorInputIssue,
   answerGrantWrite,
@@ -135,6 +135,10 @@ import {
 } from "../services/focus-sessions/list-session-answers.js";
 import { listOwedSlots } from "../services/focus-sessions/owed-outputs.js";
 import { readSessionDocument } from "../services/session-document/upsert-section.js";
+import {
+  isReservedOutputLabel,
+  RESERVED_OUTPUT_LABEL_REFUSAL,
+} from "../services/session-document/label.js";
 
 import {
   expectedOutputWireSchema,
@@ -298,8 +302,13 @@ function slotOwnershipResult(
       // exactly the "guard works, report lies" shape. Every refusal gets a case.
       throw new TRPCError({
         code: "BAD_REQUEST",
-        message: `"${input.expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired} when its session was cancelled — there is nothing left to attest`,
+        message: `"${input.expectedLabel}" ${SLOT_MOVED_ON_PHRASES.retired}: there is nothing left to attest`,
       });
+    case "ask_revised":
+      // "I did this" and "Not mine": the answer doors' own words.
+      throw new TRPCError(
+        describeAnswerRefusal(result, input.expectedLabel, input.sessionId)
+      );
     case "ask_changed":
       // Attestation only, when the caller bound it to a fingerprint (the
       // lock-screen "I did it"): the agent re-asked in between.
@@ -339,6 +348,8 @@ const AnswerOutputInputSchema = z
     text: z.string().max(SLOT_ANSWER_TEXT_MAX).optional(),
     value: AskAnswerValueSchema.optional(),
     askFingerprint: z.string().min(1).max(64).optional(),
+    /** The `askVersion` of the card answered (absent there = 1). */
+    askVersion: z.number().int().positive().optional(),
     /**
      * A secret answer: `provideOptions`' `secret.grant.agentUserId`, the
      * agent the person was told will read it. No read for anyone else.
@@ -1752,6 +1763,32 @@ export const focusSessionsRouter = router({
     }),
 
   /**
+   * WHAT IS RUNNING: every live conversation of the person's agents, across
+   * their sessions, with its computer, state, last seen and, where its program
+   * can, how to reopen it (`loadLiveRunners`, which says what it cannot see);
+   * and `seen`, the agents with no runner that wrote lately
+   * (`loadSeenWriting`): nothing to reopen.
+   * The PERSON's read: an agent key is refused (it reads as its person, and
+   * another agent's folders and conversations are not its to list).
+   */
+  liveRunners: protectedProcedure.query(async ({ ctx }) => {
+    if (ctx.agentUserId) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Only the person can list what is running.",
+      });
+    }
+    const { loadLiveRunners, loadSeenWriting } =
+      await import("../services/focus-sessions/session-runners.js");
+    const userId = requireUserId(ctx.userId);
+    const runners = await loadLiveRunners(userId);
+    const seen = await loadSeenWriting(userId, {
+      without: new Set(runners.flatMap((r) => r.agentUserId ?? [])),
+    });
+    return { runners, seen };
+  }),
+
+  /**
    * EVERY pull request and branch a session recorded, each PR with its state:
    * the session page's "Show all" (its packet carries the first few). The same
    * rule and state read as the packet's `workUnits` (`readAllWorkUnits`),
@@ -2125,10 +2162,16 @@ export const focusSessionsRouter = router({
       // The session row is the authorization (read above); its evaluations
       // carry the OWNER's user id — same contract as
       // `loadSessionEvaluationSummary`.
-      const history = await listSessionEvaluations({
-        sessionId: row.id,
-        userId: row.userId,
-      });
+      const { gradesForReader } =
+        await import("../services/tracks/goal-count-reader.js");
+      const history = await gradesForReader(
+        await listSessionEvaluations({
+          sessionId: row.id,
+          userId: row.userId,
+        }),
+        readCriteria(row.criteria),
+        userId
+      );
       return { ...summarizeEvaluations(row.criteria, history), history };
     }),
 
@@ -2151,9 +2194,6 @@ export const focusSessionsRouter = router({
         sessionId: input.sessionId,
         userId: requireUserId(ctx.userId),
         evidence: input.evidence,
-        // The person evaluating their own session: a criterion the agent
-        // could not pass is theirs to grade now (E3).
-        escalate: true,
       });
       if (result.status === "not_found") {
         throw new TRPCError({
@@ -2166,8 +2206,8 @@ export const focusSessionsRouter = router({
 
   /**
    * The OWNER's verdict on one criterion — final, and it overrides every
-   * evidence / capability / judge row. Discharges the criterion's escalation
-   * slot when one was filed, and resumes a check-gated pause it clears.
+   * evidence / capability / judge row. Discharges the criterion's grade slot
+   * when it has one, and resumes a check-gated pause it clears.
    */
   grade: protectedProcedure
     .input(
@@ -3533,6 +3573,12 @@ export const focusSessionsRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
+      if (isReservedOutputLabel(input.expectedLabel)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: RESERVED_OUTPUT_LABEL_REFUSAL,
+        });
+      }
       // Owner floor — the same predicate `get`/`update`/`outputs` use.
       const session = await db.query.focusSessions.findFirst({
         where: and(
@@ -3753,6 +3799,8 @@ export const focusSessionsRouter = router({
       z.object({
         sessionId: z.string().uuid(),
         expectedLabel: z.string().min(1).max(500),
+        /** The `askVersion` of the card handed back (absent there = 1). */
+        askVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3775,6 +3823,7 @@ export const focusSessionsRouter = router({
         sessionId: input.sessionId,
         userId: ctx.userId,
         expectedLabel: input.expectedLabel,
+        askVersion: input.askVersion,
       });
       return slotOwnershipResult(result, input);
     }),
@@ -3813,6 +3862,8 @@ export const focusSessionsRouter = router({
          * refused `ask_changed:` instead of attesting a different question.
          */
         askFingerprint: z.string().min(1).max(64).optional(),
+        /** The `askVersion` of the card marked done (absent there = 1). */
+        askVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -3834,6 +3885,7 @@ export const focusSessionsRouter = router({
         userId: requireUserId(ctx.userId),
         expectedLabel: input.expectedLabel,
         askFingerprint: input.askFingerprint,
+        askVersion: input.askVersion,
       });
       return slotOwnershipResult(result, input);
     }),
@@ -3940,6 +3992,7 @@ export const focusSessionsRouter = router({
         text: input.text,
         value: input.value,
         askFingerprint: input.askFingerprint,
+        askVersion: input.askVersion,
         expectedGranteeId: input.expectedGranteeId,
         secretUses: input.secretUses,
         confirmRelayed: input.confirmRelayed,
@@ -4045,6 +4098,8 @@ export const focusSessionsRouter = router({
         note: z.string().max(ASK_ABOUT_SLOT_NOTE_MAX).optional(),
         /** `askFingerprint(ask)` of the ask the person was looking at. */
         askFingerprint: z.string().min(1).max(64).optional(),
+        /** The `askVersion` of that ask (absent there = 1). */
+        askVersion: z.number().int().positive().optional(),
       })
     )
     .mutation(async ({ ctx, input }) => {
@@ -4065,6 +4120,7 @@ export const focusSessionsRouter = router({
         expectedLabel: input.expectedLabel,
         note: input.note,
         askFingerprint: input.askFingerprint,
+        askVersion: input.askVersion,
       });
       if (result.status !== "asked") {
         throw new TRPCError(

@@ -29,11 +29,14 @@ import {
   desc,
   drizzleSql,
   eq,
+  getBoundingKey,
   getNamedSessionId,
   getRequestApiKeyId,
   gt,
   GrantRepository,
   inArray,
+  isNull,
+  or,
   runOutsideRequestContext,
 } from "@synap/database";
 import {
@@ -51,6 +54,7 @@ import {
   requestLines,
   requestPermissionsKey,
 } from "@synap-core/types/grants";
+import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { isUuid } from "@synap-core/types/property-render";
 import {
   readAgentLimit,
@@ -58,6 +62,12 @@ import {
   type AgentLimitFoldMark,
   type AgentLimitSource,
 } from "@synap/database/agent-governance";
+import {
+  heldAt,
+  placeUnits,
+  type GrantPlace,
+  type HostNeed,
+} from "./host-needs.js";
 // No logger import: the write gate (`grant-write-check.ts`) imports this
 // module, and realtime bundles that gate without `@synap-core/core`.
 
@@ -85,9 +95,47 @@ export function resetRefusalWindow(): void {
   windowByKeySet.clear();
 }
 
+/** A refusal made in a session, with the request that would fix it. */
+export interface SessionRefusal {
+  readonly sessionId: string;
+  readonly requestId: string;
+  readonly permissions: readonly string[];
+  /** The refused agent; null = a person's own key. */
+  readonly agentUserId: string | null;
+}
+
+/**
+ * Who opens the session's block (`access-block.ts`), registered at boot: this
+ * module takes no import of it, realtime bundles the write gate.
+ */
+let onSessionRefusal: ((r: SessionRefusal) => Promise<void>) | null = null;
+export function registerSessionRefusalBlocker(
+  fn: ((r: SessionRefusal) => Promise<void>) | null
+): void {
+  onSessionRefusal = fn;
+}
+
+/** Never throws: the refusal stands whatever the block does. */
+async function blockSession(r: SessionRefusal): Promise<void> {
+  try {
+    await onSessionRefusal?.(r);
+  } catch (err) {
+    console.warn(
+      `[access-refusal] the session was not marked blocked: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+  }
+}
+
 export interface AccessRefusalInput {
-  /** The refused key; absent = the calling key (`getRequestApiKeyId`); none = nothing recorded. */
+  /**
+   * The refused key; absent = the calling key (`getRequestApiKeyId`), else the
+   * key bounding a delegated turn (`getBoundingKey`); none = nothing recorded.
+   */
   readonly keyId: string | null | undefined;
+  /** The session it was made in, when the door knows it before the context does. */
+  readonly sessionId?: string | null;
   /** The missing grant-grammar permissions (`agent.read`). */
   readonly permissions: readonly string[];
   /** The door or tool that refused (`synap_list_agents`, `write`). */
@@ -108,14 +156,20 @@ export function noteAccessRefusal(
   input: AccessRefusalInput
 ): Promise<string | null> {
   try {
-    const keyId = input.keyId ?? getRequestApiKeyId();
-    const permissions = normalizeRequestPermissions(input.permissions);
+    const own = input.keyId ?? getRequestApiKeyId();
+    const bounding = own ? undefined : getBoundingKey();
+    const keyId = own ?? bounding?.keyId;
+    const asked = normalizeRequestPermissions(input.permissions);
+    // On the bounding key, only what ITS OWN grant lacks.
+    const permissions = bounding
+      ? missingPermissions(asked, bounding.permissions)
+      : asked;
     if (!keyId || permissions.length === 0) return Promise.resolve(null);
     const now = input.now ?? Date.now();
     const slot = `${keyId}|${requestPermissionsKey(permissions)}`;
     // The session it was made in, read HERE, inside the request: a run's
     // turn end reads the refusals of its own session (0484).
-    const named = getNamedSessionId();
+    const named = input.sessionId ?? getNamedSessionId();
     const sessionId = named && isUuid(named) ? named : null;
     const seen = windowByKeySet.get(slot);
     if (seen && now - seen.at < REFUSAL_WINDOW_MS) {
@@ -135,7 +189,8 @@ export function noteAccessRefusal(
           runOutsideRequestContext(() =>
             markRefusalSession({
               keyId,
-              permissionsKey: requestPermissionsKey(permissions),
+              permissions,
+              requestId: seen.requestId,
               sessionId,
               now,
             })
@@ -164,7 +219,9 @@ export function noteAccessRefusal(
         permissions,
         door: input.door.slice(0, 120) || "unknown",
         count,
-        fileRequest: !input.app,
+        // The bounding key is the person's Synap AI: never an app's, though
+        // its grant names a client.
+        fileRequest: !!bounding || !input.app,
         now,
         sessionId,
       })
@@ -251,7 +308,25 @@ async function recordRefusal(args: {
     filedBy: "refusal",
     now: args.now,
   });
+  if (filed.id && sessionId) {
+    await blockSession({
+      sessionId,
+      requestId: filed.id,
+      permissions: args.permissions,
+      agentUserId: agentOfKey(key),
+    });
+  }
   return filed.id;
+}
+
+/** The agent a key belongs to; a key a person holds for themself has none. */
+function agentOfKey(key: {
+  userId: string;
+  linkedUserId: string | null;
+}): string | null {
+  return key.linkedUserId && key.linkedUserId !== key.userId
+    ? key.userId
+    : null;
 }
 
 /**
@@ -276,7 +351,8 @@ async function sessionOfKey(
 /** Mark a refusal row with the session a deduped refusal was made in. */
 async function markRefusalSession(args: {
   keyId: string;
-  permissionsKey: string;
+  permissions: string[];
+  requestId: string | null;
   sessionId: string;
   now: number;
 }): Promise<void> {
@@ -292,9 +368,20 @@ async function markRefusalSession(args: {
     .where(
       and(
         eq(accessRefusals.apiKeyId, args.keyId),
-        eq(accessRefusals.permissionsKey, args.permissionsKey)
+        eq(
+          accessRefusals.permissionsKey,
+          requestPermissionsKey(args.permissions)
+        )
       )
     );
+  if (args.requestId) {
+    await blockSession({
+      sessionId: args.sessionId,
+      requestId: args.requestId,
+      permissions: args.permissions,
+      agentUserId: agentOfKey(key),
+    });
+  }
 }
 
 /**
@@ -339,6 +426,15 @@ export interface KeyAccessGap {
     readonly source: AgentLimitSource;
     readonly missing: string[];
   } | null;
+  /**
+   * What the KEYS of the computer it runs on do not hold where this key
+   * works, reads included: a hosted agent's key is written within them
+   * (`clipHostedAgentGrants`, place by place), so widening the key needs them
+   * raised first (`raiseComputer`). Every asked permission counts, one the
+   * key holds too: the write re-clips them all. Empty = no computer, or the
+   * key lacks nothing (no write to clip).
+   */
+  readonly hostNeeds: readonly HostNeed[];
   /** Every permission one of the gates still refuses (key, then limits). */
   readonly all: string[];
 }
@@ -391,6 +487,41 @@ export interface KeyGates {
     readonly source: AgentLimitSource;
     readonly capabilities: readonly string[] | null;
   } | null;
+  /** The key's own grants, with their places. */
+  readonly grants: readonly KeyGateGrant[];
+  /**
+   * The grants of the computer's working keys, the bound a hosted agent's
+   * key is written within; null = no computer bounds this key.
+   */
+  readonly hostGrants: readonly KeyGateGrant[] | null;
+}
+
+type KeyGateGrant = GrantPlace & { readonly permissions: readonly string[] };
+
+/** The grants of each computer's working keys, read once for all. */
+async function grantsOfComputers(
+  hostIds: readonly string[]
+): Promise<Map<string, KeyGateGrant[]>> {
+  const out = new Map<string, KeyGateGrant[]>(hostIds.map((id) => [id, []]));
+  if (hostIds.length === 0) return out;
+  const keys = await db
+    .select({ id: apiKeys.id, userId: apiKeys.userId })
+    .from(apiKeys)
+    .where(
+      and(
+        inArray(apiKeys.userId, [...hostIds]),
+        eq(apiKeys.isActive, true),
+        isNull(apiKeys.revokedAt),
+        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, new Date()))
+      )
+    );
+  if (keys.length === 0) return out;
+  const reach = await new GrantRepository(db).reachForKeys(
+    keys.map((k) => k.id)
+  );
+  for (const k of keys)
+    out.get(k.userId)!.push(...(reach.get(k.id)?.grants ?? []));
+  return out;
 }
 
 export async function loadKeyGates(keyId: string): Promise<KeyGates | null> {
@@ -399,7 +530,8 @@ export async function loadKeyGates(keyId: string): Promise<KeyGates | null> {
 
 /**
  * {@link loadKeyGates} for many keys, read together: one grant read, one
- * read of the keys' holders, one of their computers (never one per key).
+ * read of the keys' holders, one of their computers and one of those
+ * computers' keys (never one per key).
  */
 export async function loadKeyGatesMany(
   keyIds: readonly string[]
@@ -413,6 +545,7 @@ export async function loadKeyGatesMany(
       .select({
         keyId: apiKeys.id,
         userType: users.userType,
+        agentType: users.agentType,
         agentMetadata: users.agentMetadata,
         hostUserId: users.hostUserId,
         userId: users.id,
@@ -443,6 +576,7 @@ export async function loadKeyGatesMany(
           .from(users)
           .where(inArray(users.id, hostIds));
   const hostById = new Map(hosts.map((h) => [h.id, h]));
+  const hostGrants = await grantsOfComputers(hostIds);
   const holderByKey = new Map(holders.map((k) => [k.keyId, k]));
   // Rung 1's limit, read once per principal (the fold's stamp once).
   const mark = await readAgentLimitFold(db);
@@ -482,9 +616,38 @@ export async function loadKeyGatesMany(
         host?.userType === "agent"
           ? await limitOf(host.id, host.agentMetadata)
           : null,
+      grants: r?.grants ?? [],
+      // The clip's own rule: a computer is never bounded by another one.
+      hostGrants:
+        agent?.hostUserId && agent.agentType !== MACHINE_AGENT_TYPE
+          ? (hostGrants.get(agent.hostUserId) ?? null)
+          : null,
     });
   }
   return out;
+}
+
+/** Where the key works, one place per space; a key with no grant: anywhere. */
+export function keyPlaces(gates: Pick<KeyGates, "grants">): GrantPlace[] {
+  return gates.grants.length > 0 ? gates.grants.flatMap(placeUnits) : [{}];
+}
+
+/** {@link KeyAccessGap.hostNeeds}. Pure. */
+function hostNeedsOf(
+  gates: KeyGates,
+  asked: readonly string[],
+  keyMissing: readonly string[]
+): HostNeed[] {
+  const host = gates.hostGrants;
+  if (!host || keyMissing.length === 0) return [];
+  const held = missingPermissions(asked, keyMissing);
+  return keyPlaces(gates).flatMap((place) => {
+    const permissions = [
+      ...keyMissing,
+      ...held.filter((p) => heldAt(p, place, gates.grants)),
+    ].filter((p) => !heldAt(p, place, host));
+    return permissions.length > 0 ? [{ ...place, permissions }] : [];
+  });
 }
 
 /** What each gate still refuses of these permissions. Pure. */
@@ -512,7 +675,13 @@ export function accessGapOf(
     ...(limit?.missing ?? []),
     ...(hostLimit?.missing ?? []),
   ]);
-  return { key: keyMissing, limit, hostLimit, all };
+  return {
+    key: keyMissing,
+    limit,
+    hostLimit,
+    hostNeeds: hostNeedsOf(gates, asked, keyMissing),
+    all,
+  };
 }
 
 /**

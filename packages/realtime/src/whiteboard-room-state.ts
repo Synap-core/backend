@@ -69,6 +69,38 @@ export function whiteboardLoadFailure(
   return failedRooms.get(doc);
 }
 
+/** A room's records as text, whatever order they came in: to tell a change. */
+export function boardText(records: Y.Map<unknown>): string {
+  return JSON.stringify(
+    [...records.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  );
+}
+
+/** What the stored file holds, per room: as loaded, then as last saved. */
+const onDisk = new WeakMap<Y.Doc, { text: string | null; saved: boolean }>();
+
+/** Record what the file holds now; `saved`: this room wrote it. */
+export function noteBoardOnDisk(
+  doc: Y.Doc,
+  text: string,
+  saved: boolean
+): void {
+  onDisk.set(doc, { text, saved });
+}
+
+/** A write is on its way: until it is known to be done, the file is unknown. */
+export function forgetBoardOnDisk(doc: Y.Doc): void {
+  onDisk.set(doc, { text: null, saved: hasSavedBoard(doc) });
+}
+
+/** Is `text` what the file already holds? Then there is nothing to save. */
+export const isBoardOnDisk = (doc: Y.Doc, text: string): boolean =>
+  onDisk.get(doc)?.text === text;
+
+/** Did this room write its file at least once? */
+export const hasSavedBoard = (doc: Y.Doc): boolean =>
+  onDisk.get(doc)?.saved === true;
+
 /** Is this Y.Doc a whiteboard room (`whiteboard-<documentId>`)? */
 export function isWhiteboardRoom(doc: Y.Doc): boolean {
   const name = (doc as Y.Doc & { name?: unknown }).name;

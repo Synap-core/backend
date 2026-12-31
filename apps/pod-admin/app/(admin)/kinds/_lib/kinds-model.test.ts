@@ -155,10 +155,10 @@ describe("kindRows", () => {
   it("one pill, the most pressing first", () => {
     expect(kindPill("p-task", "task", f)).toEqual({
       kind: "down",
-      label: "Reserved",
+      reason: "reserved",
     });
-    expect(kindPill("p-proj-a", "project", f)?.label).toBe("Duplicate slug");
-    expect(kindPill("p-empty", "gizmo", f)?.label).toBe("No records");
+    expect(kindPill("p-proj-a", "project", f)?.reason).toBe("duplicate");
+    expect(kindPill("p-empty", "gizmo", f)?.reason).toBe("noRecords");
     expect(kindPill("p-client", "client", f)).toBeNull();
   });
 
@@ -187,6 +187,14 @@ describe("tidyItems", () => {
     expect(items.find((i) => i.key === "zero:p-shared-empty")!.action).toEqual({
       kind: "none",
     });
+  });
+
+  it("says an empty kind without an article, and why a shared one has no Retire", () => {
+    const gizmo = items.find((i) => i.key === "zero:p-empty")!;
+    expect(gizmo.sentence).toMatch(/^Gizmo has no records in the pod\./);
+    expect(gizmo.sentence).not.toMatch(/\b(a|an) Gizmo/);
+    const shared = items.find((i) => i.key === "zero:p-shared-empty")!;
+    expect(shared.sentence).toContain("can’t be retired from this page");
   });
 
   it("explains twins and undeclared links, each with one way on", () => {

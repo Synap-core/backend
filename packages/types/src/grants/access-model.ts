@@ -268,7 +268,15 @@ export function accessModelOfParts(
         };
       else merged.push(e);
     }
-    const width = { unbounded: 0, pod: 1, spaces: 2, projects: 3 } as const;
+    // The pod place (rows in no space) reads before the spaces, as the
+    // consent lists it first among the places that change things.
+    const width = {
+      unbounded: 0,
+      pod: 1,
+      podPlace: 2,
+      spaces: 3,
+      projects: 4,
+    } as const;
     return merged.sort((a, b) => width[a.place.kind] - width[b.place.kind]);
   };
 

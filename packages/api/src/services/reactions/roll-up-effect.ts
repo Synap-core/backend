@@ -40,6 +40,7 @@ import {
   isNull,
   relations,
   resolveStatusMoveTarget,
+  liveRelationWhere,
 } from "@synap/database";
 import {
   findLifecycleOption,
@@ -62,9 +63,7 @@ import {
   planLaneRollup,
   type LaneRollupWrite,
 } from "../focus-sessions/lane-rollup.js";
-
-/** The pod's mark on a proposal a reaction filed (`proposals.created_by`). */
-export const REACTION_PROPOSAL_AUTHOR = "system:reactions" as const;
+import { REACTION_PROPOSAL_AUTHOR } from "./proposal-author.js";
 
 type RelationVia = Extract<ReactionDeclaration["via"], { link: "relation" }>;
 
@@ -72,8 +71,16 @@ function relationOf(r: ReactionDeclaration): RelationVia | null {
   return r.via.link === "relation" ? r.via : null;
 }
 
-/** The parents the moved thing is a part of, through the declared pair. */
-async function parentsOf(childId: string, via: RelationVia) {
+/**
+ * The parents the moved thing is a part of, through the declared pair, and
+ * only in the space the rule belongs to (`reactionRuleScope`: its relation's
+ * space, else the pod). A roll-up rule acts within its own space.
+ */
+async function parentsOf(
+  childId: string,
+  via: RelationVia,
+  ruleWorkspaceId: string | null
+) {
   const childCol =
     via.parent === "target"
       ? relations.sourceEntityId
@@ -96,9 +103,11 @@ async function parentsOf(childId: string, via: RelationVia) {
     .where(
       and(
         eq(relations.type, via.relation),
+        liveRelationWhere(),
         eq(childCol, childId),
         eq(entities.profileId, parentProfile),
-        isNull(entities.deletedAt)
+        isNull(entities.deletedAt),
+        ruleWorkspaceId ? eq(entities.workspaceId, ruleWorkspaceId) : undefined
       )
     );
 }
@@ -180,7 +189,11 @@ export const rollUpReactionEffect: ReactionEffect = {
     const via = relationOf(reaction);
     if (t.subjectType !== "entity" || !via) return [];
     const declaredTo = reaction.do.to;
-    const parents = await parentsOf(t.subjectId, via);
+    const parents = await parentsOf(
+      t.subjectId,
+      via,
+      reaction.declaredOn?.workspaceId ?? null
+    );
     if (parents.length === 0) return [];
     // The roll-up decides on EVERY part (server code: no reader floor).
     const parts = await readPartsRollups({

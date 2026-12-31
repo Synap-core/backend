@@ -37,7 +37,12 @@ import {
   proposalOnThingsWhere,
   type ThingsLens,
 } from "../../services/focus-sessions/session-subject-where.js";
+import {
+  recordOwnerDecidesWhere,
+  waitsWithNoOwnerForAdminWhere,
+} from "../../services/proposals/record-gate.js";
 import { authoredByUser } from "../../services/agent-identity-service.js";
+import { PERSONAL_TARGET_TYPES } from "@synap/database";
 
 /**
  * The DEFAULT population of the proposal review queue: **LENS ∪ OWNERSHIP**.
@@ -79,7 +84,15 @@ import { authoredByUser } from "../../services/agent-identity-service.js";
  */
 export function proposalUserFloor(userId: string): SQL {
   const floor = and(
-    or(userVisibleWhere(proposals.workspaceId, userId), authoredByUser(userId)),
+    or(
+      userVisibleWhere(proposals.workspaceId, userId),
+      authoredByUser(userId),
+      // A request about THEIR record, filed in a space that does not hold it:
+      // theirs to decide, so theirs to see (`record-gate.ts`).
+      recordOwnerDecidesWhere(userId),
+      // One its owner cannot decide: a pod admin sees THAT it waits.
+      waitsWithNoOwnerForAdminWhere(userId)
+    ),
     ownLibraryProposalWhere(userId)
   ) as SQL;
   // W1 — the calling key's grant (`proposal` subject), narrow-only.
@@ -89,12 +102,16 @@ export function proposalUserFloor(userId: string): SQL {
 
 /**
  * SQL twin of `isForeignLibraryProposal` (`utils/proposal-visibility.ts`): a
- * Library proposal (`library/organize`) is visible to its subject only —
- * every other proposal passes. In the user floor, so every list door built on
+ * Library proposal (`library/organize`), or a message waiting to go out
+ * (`messaging`), is visible to its subject only — every other proposal passes.
+ * In the user floor, so every list door built on
  * it (tRPC list/groups, Hub `listProposals`) carries it.
  */
 export function ownLibraryProposalWhere(userId: string): SQL {
-  return drizzleSql`(${proposals.targetType} IS DISTINCT FROM 'library' OR ${proposals.subjectUserId} = ${userId})`;
+  return drizzleSql`(coalesce(${proposals.targetType}, '') NOT IN (${drizzleSql.join(
+    PERSONAL_TARGET_TYPES.map((t) => drizzleSql`${t}`),
+    drizzleSql`, `
+  )}) OR ${proposals.subjectUserId} = ${userId})`;
 }
 
 /** The subset of `list`/`groups` input both procedures scope identically on. */
@@ -139,15 +156,16 @@ export function buildProposalScopeConditions(
   // items, so it lists for the person it was filed for only, whatever lens.
   // Folded into the lens condition (one condition per filter stays true).
   const ownLibrary = ownLibraryProposalWhere(userId);
-  // A lens REPLACES the floor (the door's editor+ gate stands in for it), so
+  // A space's lens REPLACES the floor (the door's editor+ gate stands in for it), so
   // it keeps the calling key's grant clause itself (`proposal` subject),
   // narrow-only, as the floor does: naming a space a key's grant does not
   // read proposals in must not hand it that space's queue (a pod app's
   // needs-you read, backend `GET /needs-you`). No grant: undefined, ignored.
   const grant = grantReadPredicate(proposals);
   if (input.workspaceId === null) {
+    // No space to be an editor of: the user floor itself decides.
     conditions.push(
-      and(isNull(proposals.workspaceId), ownLibrary, grant) as SQL
+      and(isNull(proposals.workspaceId), proposalUserFloor(userId)) as SQL
     );
   } else if (typeof input.workspaceId === "string") {
     conditions.push(

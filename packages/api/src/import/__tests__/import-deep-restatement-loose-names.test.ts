@@ -2,17 +2,17 @@
  * Round 20 of the import dogfood (lead's live run b1b4bafd, proposal
  * 2e69f461, pod bb7e74ca, a copy of the founder's vault):
  *
- *  - finding e05f534c: "Hashguard white" gave a second note, "Hashguard white
- *    paper: why and technical approach", that restates it, with the note's
- *    four facts hanging off it ("references"); "The standard model" gave
- *    "Standard Model particles overview" the same way (three facts "part_of"
+ *  - finding e05f534c: "Lantern white" gave a second note, "Lantern white
+ *    paper: why and practical approach", that restates it, with the note's
+ *    four facts hanging off it ("references"); "The country loaf" gave
+ *    "Country Loaf ingredients overview" the same way (three facts "part_of"
  *    it). 18 notes for 13 files. The stand-in is not made: its links and its
- *    description go to the note. An idea nothing hangs off ("Quantum
- *    computing risk to Hashguard encryption") stays.
- *  - finding 4007fd28: "Contacts from vivaTech" lists companies under
- *    headings; "Spark cleantee" (its own text: "Company associated with
- *    hydrogen, met at VivaTech.") landed as a Note: rule 1 read the lowercase
- *    "cleantee" as "not named like an organisation" before rule 4's evidence
+ *    description go to the note. An idea nothing hangs off ("Winter
+ *    damp risk to Lantern storage") stays.
+ *  - finding 4007fd28: "Contacts from veloExpo" lists companies under
+ *    headings; "Spoke cyclery" (its own text: "Company associated with
+ *    tandem, met at VeloExpo.") landed as a Note: rule 1 read the lowercase
+ *    "cyclery" as "not named like an organisation" before rule 4's evidence
  *    was asked. A loose name with evidence stays an organisation; a loose
  *    name without, or a title naming a class of thing, is a note as before.
  *
@@ -107,21 +107,21 @@ const made = (ops: unknown[]) =>
 const MORE = `\n${"Autre ligne de la note. ".repeat(30)}`;
 
 describe("rule 6: an atomic note is the record, it is not split", () => {
-  const body =
-    "Electricity and magnetism are one force.\nMaxwell's equations say how.";
+  const body = "Rye and wheat make one dough.\nPasteur's notes say how.";
   const knowledge = [
-    "Electromagnetism unifies two forces",
-    "Maxwell described the field",
+    "Fermentation joins two doughs",
+    "Pasteur described the yeast",
   ].map((title, n) => ({
     tempId: `k${n}`,
     profileSlug: "knowledge",
     title,
     description: "A rewording of the note.",
+    properties: { topic: "dough" },
     confidence: 0.9,
   }));
   const run = (entities: unknown[], text = body) =>
     deepStructureImportItems(
-      [item("Electromagnetism", text)],
+      [item("Fermentation", text)],
       clientAnswering({ entities, relations: [] } as never),
       { validSlugs: new Set([...SLUGS, "person"]), kindShapes: KINDS },
       deps
@@ -143,15 +143,17 @@ describe("rule 6: an atomic note is the record, it is not split", () => {
       {
         tempId: "p",
         profileSlug: "person",
-        title: "James Maxwell",
+        title: "Louis Pasteur",
         confidence: 0.9,
       },
     ]);
-    expect(made(out.operations).map((o) => o.title)).toEqual(["James Maxwell"]);
+    expect(made(out.operations).map((o) => o.title)).toEqual(["Louis Pasteur"]);
   });
 
   it("a long note keeps its records", async () => {
-    const out = await run(knowledge, body + MORE);
+    // Two sections: with no passage quoted, no record is placed in either
+    // (one record per section).
+    const out = await run(knowledge, `${body}\n## Suite${MORE}`);
     expect(made(out.operations)).toHaveLength(2);
     expect(out.stats.extractedDropped["restates-note"]).toBe(0);
   });
@@ -160,44 +162,47 @@ describe("rule 6: an atomic note is the record, it is not split", () => {
 describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)", () => {
   const body = [
     "# I - Pourquoi",
-    "For safer data storage, we built the platform around privacy and resilience.",
+    "For fairer tool lending, we built the club around trust and upkeep.",
     "# II - Approche technique",
-    "Each user holds a wallet; a storage contract is deployed per address.",
-    "Keys are split in two halves before encryption, one kept by the owner.",
-    "Account abstraction lets a paymaster cover fees for bundled transactions.",
-    "Quantum machines may break today's ciphers within ten or fifteen years.",
+    "Each member holds a card; a lending agreement is signed per address.",
+    "Deposits are split in two halves before booking, one kept by the owner.",
+    "A group membership lets a treasurer cover fees for bundled bookings.",
+    "Damp winters may spoil today's shelves within ten or fifteen years.",
   ].join("\n");
   const HUB_DESCRIPTION =
-    "Hashguard white paper covering the vision for safer data storage, the mission, the technical approach and the user-facing key design.";
+    "Lantern white paper covering the vision for fairer tool lending, the mission, the practical approach and the member-facing card design.";
   const answer: Answer = {
     entities: [
       {
         tempId: "hub",
         profileSlug: "note",
-        title: "Hashguard white paper: why and technical approach",
+        title: "Lantern white paper: why and practical approach",
         description: HUB_DESCRIPTION,
+        properties: { topic: "storage" },
         confidence: 0.9,
       },
       {
         tempId: "keys",
         profileSlug: "knowledge",
-        title: "Hashguard keys split into two parts for encryption",
-        description: "The owner keeps one half of every key.",
+        title: "Lantern deposits split into two parts for booking",
+        description: "The owner keeps one half of every deposit.",
+        properties: { topic: "deposits" },
         confidence: 0.9,
       },
       {
         tempId: "contract",
         profileSlug: "decision",
-        title: "Hashguard uses a storage smart contract per address",
-        description: "One contract per wallet holds its files.",
+        title: "Lantern uses a signed lending agreement per address",
+        description: "One agreement per card holds its loans.",
         confidence: 0.9,
       },
       {
-        tempId: "quantum",
+        tempId: "cold",
         profileSlug: "note",
-        title: "Quantum computing risk to Hashguard encryption",
+        title: "Winter damp risk to Lantern storage",
         description:
-          "Concern that quantum computers could break current encryption in 10-15 years, requiring new algorithms.",
+          "Concern that damp winters could spoil current shelves in 10-15 years, requiring new racks.",
+        properties: { topic: "Damp" },
         confidence: 0.9,
       },
     ],
@@ -213,23 +218,23 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
 
   it("is not made; its description becomes the note's and its links go to the note; an idea stays", async () => {
     const out = await deepStructureImportItems(
-      [item("Hashguard white", body + MORE)],
+      [item("Lantern white", body + MORE)],
       clientAnswering(answer),
       { validSlugs: SLUGS, kindShapes: KINDS },
       deps
     );
     const ops = out.operations as unknown as Op[];
     expect(made(ops).map((o) => [o.title, o.profileSlug])).toEqual([
-      ["Hashguard keys split into two parts for encryption", "knowledge"],
-      ["Hashguard uses a storage smart contract per address", "decision"],
-      ["Quantum computing risk to Hashguard encryption", "note"],
+      ["Lantern deposits split into two parts for booking", "knowledge"],
+      ["Lantern uses a signed lending agreement per address", "decision"],
+      ["Winter damp risk to Lantern storage", "note"],
     ]);
     const note = ops.find((o) => o.op === "create_entity" && o.ref === "src0");
-    expect(note?.title).toBe("Hashguard white");
+    expect(note?.title).toBe("Lantern white");
     expect(note?.description).toBe(HUB_DESCRIPTION);
     // The facts that hung off the stand-in now point at the note.
     const keysRef = made(ops).find((o) =>
-      o.title?.startsWith("Hashguard keys")
+      o.title?.startsWith("Lantern deposits")
     )?.ref;
     expect(
       ops.some(
@@ -245,13 +250,13 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
 
   it("a note's stand-in whose facts do not hang off it is kept (nothing to fold)", async () => {
     const out = await deepStructureImportItems(
-      [item("Hashguard white", body + MORE)],
+      [item("Lantern white", body + MORE)],
       clientAnswering({ ...answer, relations: [] } as Answer),
       { validSlugs: SLUGS, kindShapes: KINDS },
       deps
     );
     expect(made(out.operations).map((o) => o.title)).toContain(
-      "Hashguard white paper: why and technical approach"
+      "Lantern white paper: why and practical approach"
     );
     expect(out.stats.extractedDropped["restates-note"]).toBe(0);
   });
@@ -260,10 +265,10 @@ describe("rule 6: a note's stand-in is folded into the note (finding e05f534c)",
 describe("rule 6, pure", () => {
   const base = {
     slug: "note",
-    title: "Standard Model particles overview",
+    title: "Country Loaf ingredients overview",
     hasOwnBody: false,
     linkedFromRecords: 3,
-    sourceTitle: "The standard model",
+    sourceTitle: "The country loaf",
   };
   it("a bodiless note the note's facts hang off, named by the note, restates it", () => {
     expect(restatesSourceNote(base)).toBe(true);
@@ -272,7 +277,7 @@ describe("rule 6, pure", () => {
     ["another kind", { slug: "research" }],
     ["a body of its own", { hasOwnBody: true }],
     ["one link in", { linkedFromRecords: 1 }],
-    ["no word of the note's title", { title: "Fermions and bosons" }],
+    ["no word of the note's title", { title: "Flours and starters" }],
     ["no note to restate", { sourceTitle: "" }],
   ])("not with %s", (_why, over) => {
     expect(restatesSourceNote({ ...base, ...over })).toBe(false);
@@ -282,7 +287,7 @@ describe("rule 6, pure", () => {
       restatesSourceNote({
         ...base,
         title: "The basics",
-        sourceTitle: "The standard model",
+        sourceTitle: "The country loaf",
       })
     ).toBe(false);
   });
@@ -290,13 +295,13 @@ describe("rule 6, pure", () => {
     const v = reviewExtractedRecord(
       {
         slug: "note",
-        title: "Standard Model particles overview",
+        title: "Country Loaf ingredients overview",
         description:
-          "Personal study note summarising the particles of the Standard Model.",
+          "Personal study note summarising the ingredients of the Country Loaf.",
       },
-      sourceText("# Basis of everything: particules\n## Fermions"),
+      sourceText("# Basis of everything: ingrédients\n## Flours"),
       new Set(["note"]),
-      { linkedFromRecords: 3, sourceTitle: "The standard model" }
+      { linkedFromRecords: 3, sourceTitle: "The country loaf" }
     );
     expect(v).toMatchObject({ keep: false, dropReason: "restates-note" });
     expect(v.description).toMatch(/^Personal study note/);
@@ -315,43 +320,45 @@ describe("rule 6, pure", () => {
 
 describe("rule 6: two stand-ins of one note both keep their text (lead's review)", () => {
   const body = [
-    "# Basis of everything: particules",
-    "## Fermions: matter, twelve of them",
-    "Electrons and up and down quarks make what we are made of.",
-    "## Bosons: forces",
-    "Photons, gluons, W and Z carry the forces; the Higgs gives mass.",
+    "# Basis of everything: ingrédients",
+    "## Flours: bread, twelve of them",
+    "Rye and oat and maize grains make what we are made of.",
+    "## Starters: doughs",
+    "Poolish, bigas, W and Z carry the doughs; the rye gives flavour.",
   ].join("\n");
   it("the second stand-in's description is added after the first's", async () => {
     const out = await deepStructureImportItems(
-      [item("The standard model", body + MORE)],
+      [item("The country loaf", body + MORE)],
       clientAnswering({
         entities: [
           {
             tempId: "overview",
             profileSlug: "note",
-            title: "Standard Model particles overview",
-            description: "Study note on fermions, generations and bosons.",
+            title: "Country Loaf ingredients overview",
+            description: "Study note on flours, batches and starters.",
             confidence: 0.9,
           },
           {
             tempId: "summary",
             profileSlug: "note",
-            title: "Standard model in one page",
-            description: "One-page recap linking each force to its carrier.",
+            title: "Country loaf in one page",
+            description: "One-page recap linking each dough to its carrier.",
             confidence: 0.9,
           },
           {
             tempId: "f1",
             profileSlug: "knowledge",
-            title: "Matter is built from twelve fermions",
-            description: "Six quarks and six leptons.",
+            title: "Bread is built from twelve flours",
+            description: "Six grains and six leptons.",
+            properties: { topic: "flours" },
             confidence: 0.9,
           },
           {
             tempId: "f2",
             profileSlug: "knowledge",
-            title: "Second and third generation particles are unstable",
-            description: "They decay into the first generation.",
+            title: "Second and third batch ingredients are unstable",
+            description: "They decay into the first batch.",
+            properties: { topic: "bread" },
             confidence: 0.9,
           },
         ],
@@ -383,12 +390,12 @@ describe("rule 6: two stand-ins of one note both keep their text (lead's review)
     );
     const ops = out.operations as unknown as Op[];
     expect(made(ops).map((o) => o.title)).toEqual([
-      "Matter is built from twelve fermions",
-      "Second and third generation particles are unstable",
+      "Bread is built from twelve flours",
+      "Second and third batch ingredients are unstable",
     ]);
     const note = ops.find((o) => o.op === "create_entity" && o.ref === "src0");
     expect(note?.description).toBe(
-      "Study note on fermions, generations and bosons.\n\nOne-page recap linking each force to its carrier."
+      "Study note on flours, batches and starters.\n\nOne-page recap linking each dough to its carrier."
     );
     expect(out.stats.extractedDropped["restates-note"]).toBe(2);
   });
@@ -396,34 +403,34 @@ describe("rule 6: two stand-ins of one note both keep their text (lead's review)
 
 describe("rule 1: a loosely written name with evidence stays an organisation (finding 4007fd28)", () => {
   const body = [
-    "Partenariat pour une surcouche blockchain sécurisée => Iexec",
-    "## Good 4 environment",
-    "### Cilkoa:",
-    "Cellulose packaging => the barrier solution for paper packaging",
-    "### Recyc'Elit",
-    "Plastic and textile recycling",
-    "### Spark cleantee",
-    "hydrogen",
+    "Partenariat pour une assurance vélo solidaire => Veloce",
+    "## Good 4 the road",
+    "### Brimo:",
+    "Rattan basketry => the carrier solution for bike baskets",
+    "### Pedal'Art",
+    "Saddle and pannier repair",
+    "### Spoke cyclery",
+    "tandem",
   ].join("\n");
 
-  it("Spark cleantee, its own text calling it a company, is a company", async () => {
+  it("Spoke cyclery, its own text calling it a company, is a company", async () => {
     const out = await deepStructureImportItems(
-      [item("Contacts from vivaTech", body)],
+      [item("Contacts from veloExpo", body)],
       clientAnswering({
         entities: [
           {
-            tempId: "cilkoa",
+            tempId: "brimo",
             profileSlug: "company",
-            title: "Cilkoa",
+            title: "Brimo",
             description:
-              "Cellulose packaging company; a barrier solution for paper packaging.",
+              "Rattan basketry company; a carrier solution for bike baskets.",
             confidence: 0.9,
           },
           {
             tempId: "spark",
             profileSlug: "company",
-            title: "Spark cleantee",
-            description: "Company associated with hydrogen, met at VivaTech.",
+            title: "Spoke cyclery",
+            description: "Company associated with tandem, met at VeloExpo.",
             confidence: 0.9,
           },
         ],
@@ -433,8 +440,8 @@ describe("rule 1: a loosely written name with evidence stays an organisation (fi
       deps
     );
     expect(made(out.operations).map((o) => [o.title, o.profileSlug])).toEqual([
-      ["Cilkoa", "company"],
-      ["Spark cleantee", "company"],
+      ["Brimo", "company"],
+      ["Spoke cyclery", "company"],
     ]);
     expect(out.stats.kindCorrected).toEqual({});
   });
@@ -448,20 +455,18 @@ describe("rule 1: a loosely written name with evidence stays an organisation (fi
     ).slug;
 
   it("a loose name with no evidence of an organisation is still a note", () => {
-    expect(review("Spark cleantee", "Hydrogen, met at VivaTech.")).toBe("note");
+    expect(review("Spoke cyclery", "Hydrogen, met at VeloExpo.")).toBe("note");
   });
   it("a title naming a class of thing is a concept, whatever its text says", () => {
-    expect(review("Incubateur de startup", "A startup incubator.")).toBe(
-      "note"
-    );
-    expect(isLooseName("Incubateur de startup")).toBe(false);
+    expect(review("Incubateur de quartier", "A local incubator.")).toBe("note");
+    expect(isLooseName("Incubateur de quartier")).toBe(false);
   });
   it("a long or lowercase title is not a loose name", () => {
-    expect(
-      isLooseName("Responsible of the chemical properties of elements")
-    ).toBe(false);
-    expect(isLooseName("spark cleantee")).toBe(false);
-    expect(isLooseName("Spark cleantee")).toBe(true);
+    expect(isLooseName("Responsible of the baking properties of flours")).toBe(
+      false
+    );
+    expect(isLooseName("spoke cyclery")).toBe(false);
+    expect(isLooseName("Spoke cyclery")).toBe(true);
   });
   it("a homepage alone is still not evidence for a product's loose name (#2147)", () => {
     expect(

@@ -27,7 +27,8 @@ import {
 import {
   pluralizeNoun,
   resolveObjectNoun,
-  resolveObjectNounPlural,
+  resolveRecordKind,
+  resolveRecordKindPlural,
   resolveStatusLabel,
   sentenceCaseLabel,
 } from "../vocabulary/index.js";
@@ -259,7 +260,7 @@ function headlineOf(space: SpaceIntentInput): SpaceHeadlineModel | null {
   const text = [
     // A row stored before the write doors decoded (`&amp;`) reads as `&`.
     decodeHtmlEntities(h.title ?? "").trim() ||
-      resolveObjectNoun(kind.profileSlug),
+      resolveRecordKind(kind.profileSlug),
     statusLabel,
     // A recent move says nothing the status does not; the others name why.
     h.reason === "recent" ? null : resolveStatusLabel(h.reason),
@@ -549,7 +550,7 @@ export function movingNowRowModel(
     .sort()[0];
   const kindWord =
     opts.kindLabel?.trim() ||
-    (item.profileSlug ? resolveObjectNoun(item.profileSlug) : null);
+    (item.profileSlug ? resolveRecordKind(item.profileSlug) : null);
   const statusWord = item.status ? resolveStatusLabel(item.status) : null;
   const state: UnitStateInput = asksYou
     ? { owedFromYou: work.filter((w) => w.asksYou).length }
@@ -704,7 +705,7 @@ export function kindLabelOf(
       ?.label.trim();
     if (label) return label;
   }
-  return resolveObjectNoun(profileSlug);
+  return resolveRecordKind(profileSlug);
 }
 
 /**
@@ -829,6 +830,22 @@ export interface AlsoHereProfileInput {
   profileKind: "kind" | "role";
 }
 
+/**
+ * A profile's PLURAL as a title. Its own words keep their deliberate casing
+ * ("UI designs"), sentence-cased like every title ("decisions" → "Decisions");
+ * only a nameless profile falls back to the slug's vocabulary noun.
+ */
+export function profilePlural(p: {
+  slug: string;
+  name: string;
+  plural?: string | null;
+}): string {
+  return sentenceCaseLabel(
+    p.plural?.trim() ||
+      (p.name.trim() ? pluralizeNoun(p.name) : resolveRecordKindPlural(p.slug))
+  );
+}
+
 /** One "Also here" chip — a door to that kind's list NARROWED to the space. */
 export interface AlsoHereChip {
   profileSlug: string;
@@ -870,15 +887,7 @@ export function alsoInKinds(
     seen.add(p.slug);
     out.push({
       profileSlug: p.slug,
-      // The profile's own words keep their deliberate casing ("UI designs"),
-      // sentence-cased like every title ("decisions" → "Decisions"); only a
-      // nameless profile falls back to the slug's vocabulary noun.
-      title: sentenceCaseLabel(
-        p.plural?.trim() ||
-          (p.name.trim()
-            ? pluralizeNoun(p.name)
-            : resolveObjectNounPlural(p.slug))
-      ),
+      title: profilePlural(p),
       count,
       workspaceId: space.workspaceId,
     });

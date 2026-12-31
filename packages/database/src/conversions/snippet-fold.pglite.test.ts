@@ -27,6 +27,8 @@ import { describe, it, expect } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import type { Sql } from "postgres";
 import { runConversions } from "./engine.js";
+import { entities } from "../schema/entities.js";
+import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { CONVERSION_MANIFEST, type ConversionManifest } from "./manifest.js";
 
 // ─── postgres.js-shaped `Sql` shim over PGlite ───────────────────────────────
@@ -109,16 +111,7 @@ CREATE TABLE profiles (
   created_at timestamptz DEFAULT now(),
   updated_at timestamptz DEFAULT now()
 );
-CREATE TABLE entities (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  profile_id uuid,
-  user_id uuid,
-  workspace_id uuid,
-  type text,
-  properties jsonb DEFAULT '{}',
-  deleted_at timestamptz,
-  updated_at timestamptz DEFAULT now()
-);
+${pgliteTableDdl(entities)}
 CREATE TABLE entity_facets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   entity_id uuid,
@@ -148,6 +141,7 @@ CREATE TABLE profile_properties (
 -- manifest runs here).
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS parent_profile_id uuid;
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS status text;
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS home_workspace_id uuid;
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS status_category text;
 ALTER TABLE entity_facets ADD COLUMN IF NOT EXISTS status_category text;
 ALTER TABLE property_defs ADD COLUMN IF NOT EXISTS constraints jsonb DEFAULT '{}';

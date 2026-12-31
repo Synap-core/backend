@@ -117,6 +117,18 @@ vi.mock("../focus-sessions/room-question-slot.js", () => ({
   checkRoomQuestionSlot,
 }));
 
+// Filing a slotless question as its own ask is DB-bound
+// (`room-ask-card.pglite.test.ts` drives it); here it files nothing.
+vi.mock("../focus-sessions/slotless-room-question.js", () => ({
+  planSlotlessRoomQuestion: async () => null,
+  fileSlotlessRoomQuestion: async () => undefined,
+}));
+
+// The question's hand-off to the person reads the session: not this file's.
+vi.mock("./room-question-needs-you.js", () => ({
+  planRoomQuestion: async () => null,
+  owePlannedRoomQuestion: async () => null,
+}));
 vi.mock("./notify-room-post.js", () => ({
   notifyRoomPost: state.notifyRoomPost,
 }));
@@ -147,7 +159,7 @@ describe("postChannelMessage — ack integrity", () => {
     // A NEW row tells the room's people — once, with the landed message id.
     expect(state.notifyRoomPost).toHaveBeenCalledTimes(1);
     expect(state.notifyRoomPost).toHaveBeenCalledWith(
-      expect.objectContaining({ messageId: r.messageId, kind: undefined })
+      expect.objectContaining({ messageId: r.messageId })
     );
   });
 

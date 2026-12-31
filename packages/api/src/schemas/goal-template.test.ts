@@ -139,4 +139,183 @@ describe("a goal template in a package", () => {
     ]);
     expect(problems({ goalTemplate: "x".repeat(2000) })).toEqual([]);
   });
+
+  describe("a filter's value as a param", () => {
+    const filtered = (value: unknown) => ({
+      criteria: [
+        human("aim"),
+        {
+          ...counted,
+          check: {
+            ...counted.check,
+            params: {
+              ...counted.check.params,
+              filters: [{ field: "title", operator: "equals", value }],
+            },
+          },
+        },
+      ],
+    });
+    const at = "criteria.1.check.params.filters.0.value";
+
+    it("is accepted when it names a declared param, and a literal still is", () => {
+      expect(problems(filtered({ param: "pieces" }))).toEqual([]);
+      expect(problems(filtered("Run"))).toEqual([]);
+    });
+
+    it("is refused when the param is not declared", () => {
+      expect(problems(filtered({ param: "practice" }))).toContain(at);
+    });
+  });
+
+  describe("windowDays as a param", () => {
+    const windowed = (
+      windowDays: unknown,
+      params: Array<Record<string, unknown>> = base.params
+    ) => ({
+      params,
+      criteria: [
+        human("aim"),
+        {
+          ...counted,
+          check: {
+            ...counted.check,
+            params: {
+              ...counted.check.params,
+              params: { profileSlug: "post", windowDays },
+            },
+          },
+        },
+      ],
+    });
+    const days: Record<string, unknown> = {
+      name: "days",
+      type: "number",
+      default: 30,
+    };
+
+    it("is accepted when it names a declared number param, and a literal still is", () => {
+      expect(
+        problems(windowed({ param: "days" }, [...base.params, days]))
+      ).toEqual([]);
+      expect(problems(windowed(30))).toEqual([]);
+    });
+
+    it("is the only value of a check's params that may name a param", () => {
+      const r = problems({
+        criteria: [
+          human("aim"),
+          {
+            ...counted,
+            check: {
+              ...counted.check,
+              params: {
+                ...counted.check.params,
+                params: { profileSlug: { param: "days" } },
+              },
+            },
+          },
+        ],
+      });
+      expect(r).toContain("criteria.1.check.params.params.profileSlug");
+    });
+
+    it("is refused when the param is not declared, is not a number, or has a default out of range", () => {
+      const at = "criteria.1.check.params.params.windowDays";
+      expect(problems(windowed({ param: "days" }))).toContain(at);
+      expect(
+        problems(
+          windowed({ param: "days" }, [
+            ...base.params,
+            { name: "days", type: "text" },
+          ])
+        )
+      ).toContain(at);
+      expect(
+        problems(
+          windowed({ param: "days" }, [
+            ...base.params,
+            { ...days, default: 5000 },
+          ])
+        )
+      ).toContain(at);
+    });
+  });
+  describe("a period or a reduce as a param", () => {
+    const per = {
+      name: "per",
+      type: "choice",
+      options: ["week", "month", "year"],
+      default: "month",
+    };
+    const choosing = (
+      measure: Record<string, unknown>,
+      params: Array<Record<string, unknown>> = [...base.params, per]
+    ) => ({
+      params,
+      criteria: [
+        human("aim"),
+        {
+          ...counted,
+          check: {
+            ...counted.check,
+            params: { ...counted.check.params, ...measure },
+          },
+        },
+      ],
+    });
+
+    it("is accepted when it names a declared choice param whose options the check takes, and a literal still is", () => {
+      expect(problems(choosing({ period: { param: "per" } }))).toEqual([]);
+      expect(problems(choosing({ period: "quarter" }))).toEqual([]);
+      expect(
+        problems({
+          ...choosing({
+            op: "lifecycle.throughput",
+            params: { profileSlug: "post", bucket: "week", count: 4 },
+            reduce: { param: "how" },
+          }),
+          params: [
+            ...base.params,
+            { name: "how", type: "choice", options: ["sum", "min"] },
+          ],
+        })
+      ).toEqual([]);
+    });
+
+    it("is refused when the param is not declared, not a choice, or offers a value the check does not take", () => {
+      const at = "criteria.1.check.params.period";
+      expect(
+        problems(choosing({ period: { param: "per" } }, base.params))
+      ).toContain(at);
+      expect(
+        problems(
+          choosing({ period: { param: "per" } }, [
+            ...base.params,
+            { name: "per", type: "text" },
+          ])
+        )
+      ).toContain(at);
+      expect(
+        problems(
+          choosing({ period: { param: "per" } }, [
+            ...base.params,
+            { ...per, options: ["month", "fortnight"] },
+          ])
+        )
+      ).toContain(at);
+    });
+
+    it("is refused in a playbook that is no goal template: nothing would fill it", () => {
+      const r = packagePlaybookDefinitionSchema.safeParse({
+        ...base,
+        ...choosing({ period: { param: "per" } }),
+        metadata: {},
+        scope: undefined,
+      });
+      expect(
+        r.success ? [] : r.error.issues.map((i) => i.path.join("."))
+      ).toContain("criteria.1.check.params.period");
+    });
+  });
 });

@@ -106,7 +106,10 @@ beforeAll(async () => {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
   }
   for (const u of [MEMBER, POD_INVITED, REMOVED, GUEST, MIXED]) {
-    await q(`insert into users (id, email) values ($1, $1 || '@x.test')`, [u]);
+    await q(
+      `insert into users (id, email, user_type) values ($1, $1 || '@x.test', 'human')`,
+      [u]
+    );
   }
   await q(
     `insert into workspaces (id, name, owner_id, settings) values ($1, 'W', $2, '{}'::jsonb)`,
@@ -200,15 +203,22 @@ describe("refuseGuestSession — the session side doors", () => {
         await next();
       })
       .use("*", refuseGuestSession)
-      .get("/door", (c) => c.text("served"));
+      .get("/door", (c) => c.text("served"))
+      .post("/door", (c) => c.text("served"));
 
-  it("lets a principal with no access through (report mode) and reports it", async () => {
+  it("lets a principal with no access READ (report mode) and reports it", async () => {
     h.warns.length = 0;
     const res = await app(REMOVED).request("/door");
     expect(res.status).toBe(200);
     expect(reportsFor(REMOVED)).toEqual([
       expect.objectContaining({ door: "session:/door" }),
     ]);
+  });
+
+  it("refuses that principal's WRITE, and still serves a member's", async () => {
+    const post = { method: "POST" };
+    expect((await app(REMOVED).request("/door", post)).status).toBe(403);
+    expect((await app(MEMBER).request("/door", post)).status).toBe(200);
   });
 
   it("still refuses a guest, and reports nothing for one", async () => {

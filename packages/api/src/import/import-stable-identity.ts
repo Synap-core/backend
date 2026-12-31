@@ -56,6 +56,13 @@ import {
   IMPORT_SOURCE_DOCUMENT_PROPERTY,
   IMPORT_SOURCE_PROPERTY,
 } from "@synap-core/types/imports";
+import {
+  DRAWN_FROM_NOTE_RELATION,
+  drawnBeforeMatch,
+  isNamedOrActKind,
+  isNoteStandIn,
+  type DrawnBeforeRecord,
+} from "./extracted-records.js";
 
 /** Every stable-key provider starts with this (the op-keyed one is `import`). */
 export const IMPORT_SOURCE_PROVIDER_PREFIX = "import:";
@@ -367,6 +374,11 @@ export interface ReimportChangedRow extends ReimportRow {
   reason?: string;
 }
 
+export interface ReimportMovedRow extends ReimportRow {
+  /** The path the file was imported from before. */
+  from: string;
+}
+
 /** What the reviewer is shown about a re-run (proposal `data.reimport`). */
 export interface ReimportSummary {
   provider: string;
@@ -384,11 +396,18 @@ export interface ReimportSummary {
   deletedInPod: number;
   /** Imported before under this root, absent from this run: never deleted. */
   missing: number;
+  /**
+   * Records an earlier run drew out of a file this run read again, neither
+   * linked nor drawn again: never deleted.
+   */
+  noLongerDrawn: number;
   rows: {
     changed: ReimportChangedRow[];
-    moved: Array<ReimportRow & { from: string }>;
+    moved: ReimportMovedRow[];
     deletedInPod: ReimportRow[];
     missing: ReimportRow[];
+    /** `path`: the file the record was drawn from. */
+    noLongerDrawn: ReimportRow[];
   };
 }
 
@@ -423,6 +442,8 @@ export interface ImportedEntityNow {
   body?: { documentId: string; revision: number; content: string };
   /** It has a body document that could not be read (never "no body"). */
   bodyUnread?: true;
+  /** Its kind. */
+  kind?: string;
 }
 
 /**
@@ -604,7 +625,7 @@ export function planReimport(args: {
   const goneRefs = new Set<string>();
   const unchangedPaths = new Set<string>();
   const changedRows: ReimportChangedRow[] = [];
-  const movedRows: Array<ReimportRow & { from: string }> = [];
+  const movedRows: ReimportMovedRow[] = [];
   const deletedRows: ReimportRow[] = [];
   const moveLinks: CompositeProposalOperation[] = [];
   let created = 0;
@@ -793,12 +814,36 @@ export function planReimport(args: {
       moved: movedRows.length,
       deletedInPod: deletedRows.length,
       missing: missing.length,
+      noLongerDrawn: 0,
       rows: {
         changed: changedRows.slice(0, REIMPORT_LIST_CAP),
         moved: movedRows.slice(0, REIMPORT_LIST_CAP),
         deletedInPod: deletedRows.slice(0, REIMPORT_LIST_CAP),
         missing: missing.slice(0, REIMPORT_LIST_CAP),
+        noLongerDrawn: [],
       },
+    },
+  };
+}
+
+/**
+ * A file moved under ANOTHER source root is unknown to this root's keys, so
+ * the classification counts it `new`; the identity match then links it to the
+ * record it was (`planImportIdentities`, rule 4) and its row reads "moved
+ * from …". The summary counts it as what the row says: moved, not new.
+ */
+export function withIdentityMoves(
+  summary: ReimportSummary,
+  moves: readonly ReimportMovedRow[]
+): ReimportSummary {
+  if (moves.length === 0) return summary;
+  return {
+    ...summary,
+    new: summary.new - moves.length,
+    moved: summary.moved + moves.length,
+    rows: {
+      ...summary.rows,
+      moved: [...summary.rows.moved, ...moves].slice(0, REIMPORT_LIST_CAP),
     },
   };
 }
@@ -843,6 +888,532 @@ export function settleReimportRelations(
           }
         : op
     );
+}
+
+/** A record an earlier import drew from a note, as the pod holds it now. */
+export interface DrawnBeforeEntity extends DrawnBeforeRecord {
+  id: string;
+  kind: string;
+}
+
+/** What the pod already holds around the records a run's notes are linked to. */
+export interface MatchedRecordEdges {
+  edges: Array<{
+    type: string;
+    sourceEntityId: string;
+    targetEntityId: string;
+  }>;
+  /** note id → the records drawn from it, oldest first. */
+  drawnBefore: Map<string, DrawnBeforeEntity[]>;
+}
+
+/** An op ref → the pod entity it names, when it names one. */
+function podIdsByRef(
+  operations: ReadonlyArray<CompositeProposalOperation>
+): (ref: string) => string | undefined {
+  const linked = new Map<string, string | undefined>();
+  for (const op of operations) {
+    if (op.op === "create_entity" && op.ref)
+      linked.set(op.ref, op.existingEntityId);
+  }
+  // A ref no op of the run carries is already a real id.
+  return (ref) => (linked.has(ref) ? linked.get(ref) : ref);
+}
+
+/**
+ * The pod ids of the run's linked notes (`noteRefs`) to read the pod around,
+ * or none when nothing could be settled against them: no record drawn out of
+ * one and no edge between two entities the pod holds. A first import reads
+ * nothing.
+ */
+export function matchedNoteIds(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  noteRefs: ReadonlySet<string>
+): string[] {
+  const ids = new Set<string>();
+  for (const op of operations) {
+    if (op.op === "create_entity" && op.ref && noteRefs.has(op.ref)) {
+      if (op.existingEntityId) ids.add(op.existingEntityId);
+    }
+  }
+  if (ids.size === 0) return [];
+  const idOf = podIdsByRef(operations);
+  const settles = operations.some((op) => {
+    if (op.op !== "create_relation") return false;
+    const target = idOf(op.targetRef);
+    if (!target) return false;
+    return (
+      idOf(op.sourceRef) !== undefined ||
+      (op.type === DRAWN_FROM_NOTE_RELATION && ids.has(target))
+    );
+  });
+  return settles ? [...ids] : [];
+}
+
+/**
+ * Settle a run against what the pod already holds around its linked notes: a
+ * record drawn again from one of them is linked to the older record
+ * (`extracted-records.ts` rule 10), and an edge the pod already has is not
+ * filed again. A record that restates an older copy of its note
+ * (`isNoteStandIn`: titled as that copy or as the note) is not made: its links
+ * go to the note, and the next record
+ * of its section (`runnersUp`: its ref → their rows, best first) is made in its
+ * place, settled the same way, unless it folds too or the run already holds a
+ * record of its kind and name. `foldStandIns: false` (the units engine, plan
+ * 4ad38d8f: each record is a unit of the note, never a stand-in for it)
+ * folds none: a record is linked to an older one or made. Returns a new array.
+ */
+export function settleAgainstPod<
+  T extends { operations: ReadonlyArray<CompositeProposalOperation> },
+>(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  { drawnBefore, edges }: MatchedRecordEdges,
+  titleKey: (title: string) => string,
+  runnersUp: ReadonlyMap<string, ReadonlyArray<T>> = new Map(),
+  foldStandIns = true
+): {
+  operations: CompositeProposalOperation[];
+  /** Refs of the drawn records now linked to an older one. */
+  linkedRefs: Set<string>;
+  /** The drawn records folded into their note: ref → title. */
+  folded: Map<string, string>;
+  /** The runners-up made in a folded record's place. */
+  promoted: T[];
+  existingEdgesSkipped: number;
+} {
+  const idOf = podIdsByRef(operations);
+  /** Note id → the run's own row of it: its text, title and the ref naming it. */
+  const noteRows = new Map<
+    string,
+    { text: string; title?: string; ref: string }
+  >();
+  for (const op of operations) {
+    if (op.op !== "create_entity" || !op.existingEntityId) continue;
+    const text = op.content ?? op.properties?.content;
+    const ref = op.ref ?? op.existingEntityId;
+    if (typeof text === "string")
+      noteRows.set(op.existingEntityId, {
+        text,
+        ...(op.title ? { title: op.title } : {}),
+        ref,
+      });
+  }
+  // Record ref → the matched notes it is drawn from.
+  const drawnFrom = new Map<string, string[]>();
+  const heldAside = [...runnersUp.values()].flat();
+  for (const op of [...operations, ...heldAside.flatMap((r) => r.operations)]) {
+    if (op.op !== "create_relation" || op.type !== DRAWN_FROM_NOTE_RELATION)
+      continue;
+    const noteId = idOf(op.targetRef);
+    if (!noteId || !drawnBefore.has(noteId)) continue;
+    drawnFrom.set(op.sourceRef, [
+      ...(drawnFrom.get(op.sourceRef) ?? []),
+      noteId,
+    ]);
+  }
+
+  /** Record ref → the older record it is, and the notes that one is on. */
+  const linked = new Map<string, { id: string; notes: Set<string> }>();
+  /** Record ref → the ref of the note it is folded into. */
+  const foldedInto = new Map<string, string>();
+  const folded = new Map<string, string>();
+  const promoted: T[] = [];
+  /** The older record a drawn record is, or the ref of the note it folds into. */
+  const settle = (
+    op: Extract<CompositeProposalOperation, { op: "create_entity" }>
+  ): { older: DrawnBeforeEntity } | { into: string } | undefined => {
+    if (!op.ref || op.existingEntityId) return undefined;
+    const excerpt = op.content ?? op.properties?.content;
+    for (const noteId of drawnFrom.get(op.ref) ?? []) {
+      const row = noteRows.get(noteId);
+      const text = row?.text;
+      const record = {
+        title: op.title ?? "",
+        ...(typeof excerpt === "string" ? { excerpt } : {}),
+      };
+      const match = (candidates: DrawnBeforeEntity[]) =>
+        drawnBeforeMatch(record, candidates, { titleKey, noteText: text });
+      const all = drawnBefore.get(noteId)!;
+      // A person or an act is linked as before; an idea never to a stand-in.
+      const idea = !isNamedOrActKind(op.profileSlug);
+      const standIns = idea ? all.filter((c) => isNoteStandIn(c, text)) : [];
+      const older = match(all.filter((c) => !standIns.includes(c)));
+      if (!older) {
+        // A copy is told by the note's text, so only a run that holds the
+        // note's row folds into it. Only an idea that restates the note
+        // folds: titled as the copy or as the note. A copy holds every
+        // passage of the note, so a passage or title words found in it say
+        // nothing (round 31: The country loaf.md lost three section ideas
+        // to an older copy); such an idea is made.
+        const key = titleKey(record.title);
+        const restates =
+          (row?.title !== undefined && titleKey(row.title) === key) ||
+          standIns.some((c) => c.title && titleKey(c.title) === key);
+        if (!foldStandIns || !row || standIns.length === 0 || !restates)
+          continue;
+        return { into: row.ref };
+      }
+      return { older };
+    }
+    return undefined;
+  };
+  /** The row of a record linked to the older one it is. */
+  const linkOlder = (
+    op: Extract<CompositeProposalOperation, { op: "create_entity" }> & {
+      ref: string;
+    },
+    older: DrawnBeforeEntity
+  ): CompositeProposalOperation => {
+    linked.set(op.ref, {
+      id: older.id,
+      notes: new Set(
+        [...drawnBefore]
+          .filter(([, list]) => list.some((r) => r.id === older.id))
+          .map(([note]) => note)
+      ),
+    });
+    return {
+      op: "create_entity",
+      ref: op.ref,
+      profileSlug: older.kind,
+      title: older.title ?? op.title,
+      existingEntityId: older.id,
+      ...(op.targetWorkspaceId
+        ? { targetWorkspaceId: op.targetWorkspaceId }
+        : {}),
+      ...(op.projectId ? { projectId: op.projectId } : {}),
+    };
+  };
+  // A runner-up of the kind and name of a row the run holds would be a twin.
+  const rowKeys = new Set(
+    operations.flatMap((op) =>
+      op.op === "create_entity" && op.title
+        ? [`${op.profileSlug}|${titleKey(op.title)}`]
+        : []
+    )
+  );
+  const settled = operations.flatMap((op): CompositeProposalOperation[] => {
+    if (op.op !== "create_entity" || !op.ref) return [op];
+    const ref = op.ref;
+    const verdict = settle(op);
+    if (!verdict) return [op];
+    if ("older" in verdict) return [linkOlder({ ...op, ref }, verdict.older)];
+    foldedInto.set(ref, verdict.into);
+    folded.set(ref, op.title ?? "");
+    // Its section's next record takes its place, unless that one folds too.
+    for (const next of runnersUp.get(ref) ?? []) {
+      const record = next.operations.find(
+        (
+          o
+        ): o is Extract<CompositeProposalOperation, { op: "create_entity" }> =>
+          o.op === "create_entity"
+      );
+      if (!record?.ref || !record.title) continue;
+      if (rowKeys.has(`${record.profileSlug}|${titleKey(record.title)}`))
+        continue;
+      const its = settle(record);
+      if (its && "into" in its) continue;
+      promoted.push(next);
+      const made =
+        its && "older" in its
+          ? linkOlder({ ...record, ref: record.ref }, its.older)
+          : record;
+      return [op, ...next.operations.map((o) => (o === record ? made : o))];
+    }
+    return [op];
+  });
+
+  const held = new Set(
+    edges.map((e) => `${e.type}|${e.sourceEntityId}|${e.targetEntityId}`)
+  );
+  let existingEdgesSkipped = 0;
+  // A folded record's links go to its note; what drew it from there goes.
+  const filed = new Set<string>();
+  const unfolded = settled.flatMap((op): CompositeProposalOperation[] => {
+    if (op.op === "create_entity")
+      return op.ref && foldedInto.has(op.ref) ? [] : [op];
+    if (op.op !== "create_relation") return [op];
+    const source = foldedInto.get(op.sourceRef);
+    const target = foldedInto.get(op.targetRef);
+    if (!source && !target) return [op];
+    if (source && op.type === DRAWN_FROM_NOTE_RELATION) return [];
+    const moved = {
+      ...op,
+      sourceRef: source ?? op.sourceRef,
+      targetRef: target ?? op.targetRef,
+    };
+    const from = idOf(moved.sourceRef) ?? moved.sourceRef;
+    const to = idOf(moved.targetRef) ?? moved.targetRef;
+    const edge = `${op.type}|${from}|${to}`;
+    if (from === to || filed.has(edge)) return [];
+    filed.add(edge);
+    return [moved];
+  });
+  const kept = unfolded.filter((op) => {
+    if (op.op !== "create_relation") return true;
+    const older = linked.get(op.sourceRef);
+    const target = linked.get(op.targetRef)?.id ?? idOf(op.targetRef);
+    // The older record is already joined to this note, in one form or the
+    // other (`derived_from`, or the note's `references` before round 17).
+    if (
+      older &&
+      op.type === DRAWN_FROM_NOTE_RELATION &&
+      target &&
+      older.notes.has(target)
+    )
+      return false;
+    const source = older?.id ?? idOf(op.sourceRef);
+    if (source && target && held.has(`${op.type}|${source}|${target}`)) {
+      existingEdgesSkipped++;
+      return false;
+    }
+    return true;
+  });
+  return {
+    operations: kept,
+    linkedRefs: new Set(linked.keys()),
+    folded,
+    promoted,
+    existingEdgesSkipped,
+  };
+}
+
+/**
+ * The records the pod holds as drawn from a note this run read again
+ * (`fileByNoteRef`: note ref → its file) that no row of the run links: not
+ * matched as drawn before, not matched by name. A report only, each record
+ * once. `operations` are the settled ones. Only a record an import made is
+ * listed: it hangs off the note by `derived_from`, or it carries an import's
+ * source. A record the note only `references` (a link a person may have
+ * made) is never said to be "no longer drawn".
+ */
+export function recordsNoLongerDrawn(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  { drawnBefore, edges }: MatchedRecordEdges,
+  fileByNoteRef: ReadonlyMap<string, string>
+): ReimportRow[] {
+  const drawnFrom = new Set(
+    edges.flatMap((e) =>
+      e.type === DRAWN_FROM_NOTE_RELATION
+        ? [`${e.sourceEntityId}|${e.targetEntityId}`]
+        : []
+    )
+  );
+  const madeByImport = (record: DrawnBeforeEntity, noteId: string) =>
+    drawnFrom.has(`${record.id}|${noteId}`) ||
+    Boolean(record.properties[IMPORT_SOURCE_PROPERTY]) ||
+    Boolean(record.properties[IMPORT_SOURCE_DOCUMENT_PROPERTY]);
+  const idOf = podIdsByRef(operations);
+  const seen = new Set(
+    operations.flatMap((op) =>
+      op.op === "create_entity" && op.existingEntityId
+        ? [op.existingEntityId]
+        : []
+    )
+  );
+  const rows: ReimportRow[] = [];
+  for (const [ref, path] of fileByNoteRef) {
+    const noteId = idOf(ref);
+    if (!noteId) continue;
+    for (const record of drawnBefore.get(noteId) ?? []) {
+      if (seen.has(record.id) || !madeByImport(record, noteId)) continue;
+      seen.add(record.id);
+      rows.push({ path, entityId: record.id, title: record.title });
+    }
+  }
+  return rows;
+}
+
+export function withNoLongerDrawn(
+  summary: ReimportSummary,
+  records: readonly ReimportRow[]
+): ReimportSummary {
+  return {
+    ...summary,
+    noLongerDrawn: records.length,
+    rows: {
+      ...summary.rows,
+      noLongerDrawn: records.slice(0, REIMPORT_LIST_CAP),
+    },
+  };
+}
+
+/**
+ * A record the pod already held is not drawn from this run's note: the note
+ * `mentions` it, never `derived_from` the other way. Run after every step that
+ * links a row to an older record; `edges` are the pod's own around the matched
+ * notes, so a mention it holds is not filed again. A record linked because an
+ * earlier import drew it from this note is already dropped or joined by
+ * `settleAgainstPod`.
+ */
+export function mentionExisting(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  edges: MatchedRecordEdges["edges"] = []
+): CompositeProposalOperation[] {
+  const idOf = podIdsByRef(operations);
+  const held = new Set(
+    edges.map((e) => `${e.type}|${e.sourceEntityId}|${e.targetEntityId}`)
+  );
+  return operations.flatMap((op): CompositeProposalOperation[] => {
+    if (op.op !== "create_relation" || op.type !== DRAWN_FROM_NOTE_RELATION)
+      return [op];
+    const record = idOf(op.sourceRef);
+    if (!record) return [op];
+    const note = idOf(op.targetRef);
+    if (note && held.has(`mentions|${note}|${record}`)) return [];
+    return [
+      {
+        ...op,
+        type: "mentions",
+        sourceRef: op.targetRef,
+        targetRef: op.sourceRef,
+      },
+    ];
+  });
+}
+
+/**
+ * The link types that only say "this one refers to that one", by how much they
+ * say: `references` (a link the note itself makes) says more than `mentions`
+ * (only the name ties them). One such link per pair of records, whichever way it
+ * points. Every other type states structure (`derived_from`, `parent_of`,
+ * `belongs_to_project`, a custom one): these never swallow it, it never
+ * swallows these, and it is matched on its exact type and direction.
+ */
+export const REFERENCE_LINK_RANK: ReadonlyMap<string, number> = new Map([
+  ["mentions", 1],
+  ["references", 2],
+]);
+
+/**
+ * Drop a referring link the pod or the run already says as well or better: one
+ * the pod holds between the pair (either direction, same rank or higher) is not
+ * filed again, and of the run's own between a pair only the first of the highest
+ * rank stays. Run after every step that links a row to an older record.
+ */
+export function oneLinkPerPair(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  edges: MatchedRecordEdges["edges"] = []
+): {
+  operations: CompositeProposalOperation[];
+  existingEdgesSkipped: number;
+} {
+  const idOf = podIdsByRef(operations);
+  const pairOf = (a: string, b: string): string => [a, b].sort().join("|");
+  const held = new Map<string, number>();
+  for (const e of edges) {
+    const rank = REFERENCE_LINK_RANK.get(e.type);
+    if (rank === undefined) continue;
+    const pair = pairOf(e.sourceEntityId, e.targetEntityId);
+    held.set(pair, Math.max(rank, held.get(pair) ?? 0));
+  }
+  const best = new Map<
+    string,
+    { op: CompositeProposalOperation; rank: number }
+  >();
+  const referring = new Set<CompositeProposalOperation>();
+  let existingEdgesSkipped = 0;
+  for (const op of operations) {
+    if (op.op !== "create_relation") continue;
+    const rank = REFERENCE_LINK_RANK.get(op.type);
+    if (rank === undefined) continue;
+    referring.add(op);
+    const pair = pairOf(
+      idOf(op.sourceRef) ?? op.sourceRef,
+      idOf(op.targetRef) ?? op.targetRef
+    );
+    if ((held.get(pair) ?? 0) >= rank) existingEdgesSkipped++;
+    else if (rank > (best.get(pair)?.rank ?? 0)) best.set(pair, { op, rank });
+  }
+  const kept = new Set([...best.values()].map((b) => b.op));
+  return {
+    operations: operations.filter((op) => !referring.has(op) || kept.has(op)),
+    existingEdgesSkipped,
+  };
+}
+
+/**
+ * One row per pod record: rows naming the same `existingEntityId` become one,
+ * so the review shows the record once and every count counts it once. The
+ * first of them is kept, a file's note (`noteRefs`) before a record drawn out
+ * of one. A file's note is never dropped: later stages name it by its ref.
+ * A dropped row hands its `externalLinks` to the kept one, and its relations
+ * point at the kept ref, none filed twice. Run after every step that links a
+ * row to an older record. `folded`: dropped ref → kept ref.
+ */
+export function foldSameRecordRows(
+  operations: ReadonlyArray<CompositeProposalOperation>,
+  noteRefs: ReadonlySet<string>
+): {
+  operations: CompositeProposalOperation[];
+  folded: Map<string, string>;
+} {
+  type CreateEntity = Extract<
+    CompositeProposalOperation,
+    { op: "create_entity" }
+  >;
+  const rows = operations.filter(
+    (op): op is CreateEntity & { ref: string; existingEntityId: string } =>
+      op.op === "create_entity" && !!op.ref && !!op.existingEntityId
+  );
+  const keptRow = new Map<string, (typeof rows)[number]>();
+  for (const op of [
+    ...rows.filter((r) => noteRefs.has(r.ref)),
+    ...rows.filter((r) => !noteRefs.has(r.ref)),
+  ]) {
+    if (!keptRow.has(op.existingEntityId)) keptRow.set(op.existingEntityId, op);
+  }
+  const folded = new Map<string, string>();
+  /** The records that had more than one row. */
+  const records = new Set<string>();
+  const links = new Map<string, NonNullable<CreateEntity["externalLinks"]>>();
+  for (const op of rows) {
+    const kept = keptRow.get(op.existingEntityId)!;
+    if (kept === op || noteRefs.has(op.ref)) continue;
+    folded.set(op.ref, kept.ref);
+    records.add(op.existingEntityId);
+    if (op.externalLinks?.length)
+      links.set(kept.ref, [
+        ...(links.get(kept.ref) ?? []),
+        ...op.externalLinks,
+      ]);
+  }
+  if (folded.size === 0) return { operations: [...operations], folded };
+
+  const idOf = podIdsByRef(operations);
+  const filed = new Set<string>();
+  const out = operations.flatMap((op): CompositeProposalOperation[] => {
+    if (op.op === "create_entity" && op.ref) {
+      if (folded.has(op.ref)) return [];
+      const extra = links.get(op.ref);
+      if (!extra) return [op];
+      const all = new Map(
+        [...(op.externalLinks ?? []), ...extra].map((l) => [
+          `${l.provider}|${l.externalId}`,
+          l,
+        ])
+      );
+      return [{ ...op, externalLinks: [...all.values()] }];
+    }
+    if (op.op !== "create_relation") return [op];
+    const source = idOf(op.sourceRef);
+    const target = idOf(op.targetRef);
+    if (records.has(source ?? "") || records.has(target ?? "")) {
+      // Both ends are now the one record.
+      if (source === target) return [];
+      const edge = `${op.type}|${source ?? op.sourceRef}|${target ?? op.targetRef}`;
+      if (filed.has(edge)) return [];
+      filed.add(edge);
+    }
+    return [
+      {
+        ...op,
+        sourceRef: folded.get(op.sourceRef) ?? op.sourceRef,
+        targetRef: folded.get(op.targetRef) ?? op.targetRef,
+      },
+    ];
+  });
+  return { operations: out, folded };
 }
 
 /** The entities whose fields a re-run compares (changed and moved files). */
@@ -926,6 +1497,9 @@ export function describeReimport(summary: ReimportSummary): string {
       : "",
     summary.missing > 0
       ? `${summary.missing} no longer in the folder (kept)`
+      : "",
+    summary.noLongerDrawn > 0
+      ? `${plural(summary.noLongerDrawn, "earlier record", "earlier records")} no longer drawn (kept)`
       : "",
   ].filter(Boolean);
   return parts.join(", ");

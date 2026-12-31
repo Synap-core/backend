@@ -32,6 +32,11 @@ const h = vi.hoisted(() => ({
   apply: vi.fn(async () => ({ success: true })),
 }));
 
+vi.mock("../../../services/proposals/record-gate.js", (importOriginal) =>
+  import("../../../__tests__/open-record-gate.js").then((m) =>
+    m.openRecordGate(importOriginal)
+  )
+);
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   let lastEqValue: string | undefined;
@@ -67,10 +72,6 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 vi.mock("@synap/storage", () => ({ storage: {} }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: vi.fn(),
-}));
 vi.mock("../../channels.js", () => ({ channelsRouter: {} }));
 vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),

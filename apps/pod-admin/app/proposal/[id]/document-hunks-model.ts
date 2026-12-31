@@ -227,7 +227,7 @@ function hunkEdit(
 /** Blank-line runs and the ends do not change what a document reads as. */
 const normalized = (s: string) =>
   s
-    .replace(/[ \t]+$/gm, "")
+    .replace(/(?<![ \t])[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
@@ -275,6 +275,22 @@ export type WholeOnly =
 
 export type HunkReview =
   { kind: "hunks"; hunks: DocumentHunk[] } | { kind: "whole"; why: WholeOnly };
+
+/**
+ * The document was written to after this edit was drafted: its revision is no
+ * longer the one the edit names. False when either is unknown (nothing is
+ * claimed). `payload` is the request's own data.
+ */
+export function movedSinceDraft(
+  payload: unknown,
+  liveRevision: number | null
+): boolean {
+  const base = (payload as { baseRevision?: unknown } | null | undefined)
+    ?.baseRevision;
+  return (
+    typeof base === "number" && liveRevision !== null && base !== liveRevision
+  );
+}
 
 /**
  * Whether this request is decided hunk by hunk on the document as it is now

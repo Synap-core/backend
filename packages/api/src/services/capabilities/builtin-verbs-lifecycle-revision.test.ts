@@ -221,7 +221,7 @@ describe("cell.update", () => {
       ctx()
     );
     expect(h.cellUpdateCalls).toEqual([
-      { id: CELL, config: { title: "Notes" } },
+      { id: CELL, config: { title: "Notes" }, replace: true },
     ]);
   });
 

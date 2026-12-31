@@ -66,7 +66,7 @@ function vaultImport(): CompositeProposalData {
       {
         op: "create_project",
         ref: "vproject1",
-        name: "WineSafe",
+        name: "TrailMate",
         resilient: true,
       },
     ],
@@ -78,8 +78,19 @@ describe("buildProposalGraph — an import's resilient projects", () => {
     const graph = buildProposalGraph(vaultImport());
     expect(graph.projects).toEqual([
       { ref: "vproject0", name: "Smart contract dev", subjectRef: "c0_src0" },
-      { ref: "vproject1", name: "WineSafe" },
+      { ref: "vproject1", name: "TrailMate" },
     ]);
+  });
+
+  it("says which project approval reuses", () => {
+    const data = vaultImport();
+    const op = data.operations.at(-1)!;
+    Object.assign(op, { existingProjectId: SPACE });
+    expect(buildProposalGraph(data).projects?.at(-1)).toEqual({
+      ref: "vproject1",
+      name: "TrailMate",
+      existingProjectId: SPACE,
+    });
   });
 
   it("is not a plan: no isPlan, no plan step count, no plan lists", () => {

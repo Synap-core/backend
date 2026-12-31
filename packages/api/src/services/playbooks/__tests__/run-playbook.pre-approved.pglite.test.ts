@@ -32,6 +32,9 @@ const h = vi.hoisted(() => ({
   granted: [] as unknown[],
 }));
 
+vi.mock("../../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -114,11 +117,7 @@ vi.mock("../../focus-sessions/notify-needs-you.js", () => ({
   notifySessionNeedsYou: async () => undefined,
 }));
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => "evt",
-}));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
+  logRequested: async () => "evt",
 }));
 
 import { SQL, is } from "drizzle-orm";

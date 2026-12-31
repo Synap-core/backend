@@ -104,7 +104,8 @@ describe("an observation reaches only the reactors that opt in", () => {
       .map((x) => x.id);
     expect(optedIn).toEqual(["test-hears-observations"]);
     expect(r.delivered).toEqual(optedIn);
-    // Non-vacuous: the registry holds the built-ins, none of them opted in.
-    expect(getReactors().length).toBeGreaterThanOrEqual(10);
+    // Non-vacuous: the registry holds this package's five built-ins beside the
+    // two stand-ins, none of them opted in (the rest are declared rules now).
+    expect(getReactors().length).toBeGreaterThanOrEqual(7);
   });
 });

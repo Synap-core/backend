@@ -129,30 +129,12 @@ export const workerRegistry: WorkerMetadata[] = [
     category: "ai",
   },
   {
-    id: "event-end-cron",
-    name: "Event End",
-    description:
-      "Every 5min, runs the api-side event-end runner (in-process) which finds `event` entities whose endDate just crossed now and, for each with an ACTIVE focus session bound to it (event mode), flips that session into its `post` stage — emitting focus_session.stage_changed.post which triggers the session recap. Idempotent via a systemData.eventEndFired stamp on the event entity.",
-    triggers: ["cron:*/5 * * * *"],
-    outputs: ["focus_session.stage_changed.post"],
-    category: "ai",
-  },
-  {
     id: "session-recap",
     name: "Session Recap",
     description:
-      "On-demand (enqueued by the session-recap reactor when a focus session advances to its `post` stage). Delegates to the api-side runner which reads the session's produced entities, asks the IS to summarize + propose follow-ups, posts the recap to the session's channel, and surfaces the follow-ups as ONE governed proposal.",
+      "On-demand (enqueued by the rule builtin:ended-event-gets-its-recap when a focus session advances to its `post` stage). Delegates to the api-side runner which reads the session's produced entities, asks the IS to summarize + propose follow-ups, posts the recap to the session's channel, and surfaces the follow-ups as ONE governed proposal.",
     triggers: ["queue:session-recap"],
     outputs: ["message.create.completed", "proposal.created"],
-    category: "ai",
-  },
-  {
-    id: "connection-sync-approval",
-    name: "Connection Sync Approval",
-    description:
-      "On-demand (enqueued by the connection-sync-approval reactor for every proposal transition into approved, pod-wide included). When the approved proposal is a connection's import.graph carrying data.connectionSync with keepSyncing on, and the approver owns the connection, ensures exactly one active `auto` governance rule targeting that connection (source_proposal_id lineage). Idempotent; no-op for every other proposal.",
-    triggers: ["queue:connection-sync-approval"],
-    outputs: [],
     category: "ai",
   },
   {
@@ -279,6 +261,15 @@ export const workerRegistry: WorkerMetadata[] = [
     category: "ai",
   },
   {
+    id: "page-preview",
+    name: "Page Preview",
+    description:
+      "After an html page is created or its content changes (trailing 30s debounce per document): renders the stored page in the pod's headless browser with no network and keeps a small JPEG with that content (documents.metadata.pagePreviews). A failed render is recorded on metadata.pagePreviewError and never blocks a save.",
+    triggers: ["document.create.completed", "document.update.completed"],
+    outputs: [],
+    category: "shared",
+  },
+  {
     id: "entity-media-copy",
     name: "Entity Media Copy",
     description:
@@ -295,6 +286,15 @@ export const workerRegistry: WorkerMetadata[] = [
     triggers: ["queue:ended-run-grade"],
     outputs: ["session_evaluations.insert"],
     category: "ai",
+  },
+  {
+    id: "goal-count",
+    name: "Goal Count After an Approval",
+    description:
+      "On-demand (enqueued when a person approves a proposal of a run filed in an open goal that has counted checks). About 30 seconds later the goal's counted checks are measured again, once for approvals in a row; a grade is written only when the answer changed, and the hourly sweep is the floor.",
+    triggers: ["queue:goal-count"],
+    outputs: ["session_evaluations.insert"],
+    category: "shared",
   },
 
   // ============================================================================
@@ -346,6 +346,15 @@ export const workerRegistry: WorkerMetadata[] = [
       "documents.metadata.importCuration.archivedAt",
       "notification.suggestion",
     ],
+    category: "shared",
+  },
+  {
+    id: "document-purge",
+    name: "Document Purge",
+    description:
+      "Daily at 04:41 UTC: removes documents deleted more than 30 days ago for good, with their versions and stored files. A document with a release, a Library item and the body of a record, view or skill are never removed here.",
+    triggers: ["cron:41 4 * * *"],
+    outputs: ["documents (deleted)"],
     category: "shared",
   },
   {

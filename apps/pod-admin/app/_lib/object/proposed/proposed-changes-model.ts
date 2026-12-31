@@ -326,3 +326,30 @@ export function uncreatedDocument(args: {
     ? { kind: "loading" }
     : { kind: "none" };
 }
+
+/** The reads a decided change makes stale, as `useUtils` gives them. */
+interface DecisionUtils {
+  proposals: { list: { invalidate: () => unknown } };
+  activity: { list: { invalidate: () => unknown } };
+  documents: {
+    versions: {
+      list: { invalidate: (input: { documentId: string }) => unknown };
+    };
+  };
+}
+
+/**
+ * Refresh what a decision changed: the waiting list, the activity, and the
+ * document's versions (an approved edit saves a revision, so the time panel's
+ * list and the page's release mark read it again; one cache answers both).
+ * The versions read is keyed by document id; for another kind of object it
+ * matches nothing.
+ */
+export function invalidateAfterDecision(
+  utils: DecisionUtils,
+  targetId: string
+): void {
+  void utils.proposals.list.invalidate();
+  void utils.activity.list.invalidate();
+  void utils.documents.versions.list.invalidate({ documentId: targetId });
+}

@@ -57,6 +57,8 @@ export async function declareTemporalRole(
     propertySlug: string;
     role: TemporalRole | null;
     keepExisting?: boolean;
+    /** Answer what it would do, and write nothing. */
+    dryRun?: boolean;
   }
 ): Promise<DeclareTemporalRoleResult> {
   if (input.role !== null && !isTemporalRole(input.role)) {
@@ -184,6 +186,13 @@ export async function declareTemporalRole(
       indexRows: 0,
     };
   }
+
+  if (input.dryRun)
+    return {
+      status: "declared",
+      propertyDefId: link.propertyDefId,
+      indexRows: 0,
+    };
 
   const role = input.role;
   return db.transaction(async (tx) => {

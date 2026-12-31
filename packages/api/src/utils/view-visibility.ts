@@ -14,7 +14,8 @@
  * `exposed_at` NULL is a surface PINNED to a project, visible exactly as before.
  * Only the explicit `exposed_at` marker (0276, with a CHECK that it implies
  * `project_id`) shares a view. Exposure grants READ only — `assertViewAccess`
- * never admits a write through it.
+ * never admits a write through it. The one exception is drawing on a project's
+ * OWN board (`project-board.ts`), decided by the board, not by exposure.
  */
 
 import { and, eq, isNotNull, isNull, or } from "@synap/database";

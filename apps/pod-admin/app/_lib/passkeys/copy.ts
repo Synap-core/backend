@@ -33,10 +33,18 @@ export const en = {
   "passkeys.copyDetails.aria": "Copy the technical details of this error",
   "passkeys.disabled": "Passkeys aren’t enabled on this pod.",
   "passkeys.unsupported":
-    "This browser can’t create a passkey. Open this page on a device that can.",
+    "This browser can’t create a passkey. Open this page in Safari or Chrome, or on another device. An app’s built-in browser can’t.",
+  "passkeys.unsupported.codes":
+    "Meanwhile, you can confirm it’s you with your authenticator app or a recovery code.",
+  "passkeys.copyAddress": "Copy the address of this page",
+  "passkeys.copied": "Copied",
+  "passkeys.cancelled":
+    "No passkey was created. Press the button again. If no prompt appeared, open this page in Safari or Chrome: an app’s built-in browser can’t create passkeys.",
   "passkeys.add": "Add a passkey",
   "passkeys.added": "Passkey added",
   "passkeys.addFailed": "Couldn’t add the passkey. Try again.",
+  "passkeys.noneHereYet":
+    "No password or passkey on this pod yet? Add a passkey, then come back.",
   "passkeys.empty":
     "No passkey yet. Add one to sign in and approve with this device’s lock.",
   "passkeys.row.name": "Passkey",
@@ -99,10 +107,18 @@ export const fr: Catalog<typeof en> = {
   "passkeys.copyDetails.aria": "Copier les détails techniques de cette erreur",
   "passkeys.disabled": "Les clés d’accès ne sont pas activées sur ce pod.",
   "passkeys.unsupported":
-    "Ce navigateur ne peut pas créer de clé d’accès. Ouvrez cette page sur un appareil qui le peut.",
+    "Ce navigateur ne peut pas créer de clé d’accès. Ouvrez cette page dans Safari ou Chrome, ou sur un autre appareil. Le navigateur intégré d’une app ne le peut pas.",
+  "passkeys.unsupported.codes":
+    "En attendant, vous pouvez confirmer que c’est vous avec votre app d’authentification ou un code de récupération.",
+  "passkeys.copyAddress": "Copier l’adresse de cette page",
+  "passkeys.copied": "Copié",
+  "passkeys.cancelled":
+    "Aucune clé d’accès n’a été créée. Appuyez de nouveau sur le bouton. Si aucune fenêtre ne s’est ouverte, ouvrez cette page dans Safari ou Chrome : le navigateur intégré d’une app ne peut pas créer de clé d’accès.",
   "passkeys.add": "Ajouter une clé d’accès",
   "passkeys.added": "Clé d’accès ajoutée",
   "passkeys.addFailed": "Impossible d’ajouter la clé d’accès. Réessayez.",
+  "passkeys.noneHereYet":
+    "Pas encore de mot de passe ni de clé d’accès sur ce pod ? Ajoutez une clé d’accès, puis revenez.",
   "passkeys.empty":
     "Aucune clé d’accès pour l’instant. Ajoutez-en une pour vous connecter et approuver avec le verrouillage de cet appareil.",
   "passkeys.row.name": "Clé d’accès",

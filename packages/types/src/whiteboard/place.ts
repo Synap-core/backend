@@ -63,13 +63,16 @@ export type BoardResolveRequest = z.infer<typeof BoardResolveRequestSchema>;
 
 /**
  * The reply: the board's view id, or null when the place has none and
- * `create` was false. `created` is true only when this call made it. `title`
+ * `create` was false. `documentId` is the board's document, the id a board is
+ * opened by (an app cannot look it up from the view), null when there is no
+ * board. `created` is true only when this call made it. `title`
  * is the board's own name (`views.name`; a board made by the resolver is
  * named after its type, "whiteboard", until someone renames it), null when
  * there is no board.
  */
 export interface BoardResolveReply {
   viewId: string | null;
+  documentId: string | null;
   title: string | null;
   created: boolean;
   place: BoardPlace;

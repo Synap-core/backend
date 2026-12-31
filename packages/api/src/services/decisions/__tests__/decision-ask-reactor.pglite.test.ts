@@ -1,7 +1,7 @@
 /**
  * W3 of the decision mesh — a `proposed` decision becomes ONE owed ask, driven
- * through the REAL reactor (its `match` + `handler`, as `emitSideEffects`
- * runs it) against PGlite, and answered through the REAL answer door.
+ * through the REAL `convergeDecisionAsk` (what the two built-in rules' effect
+ * runs) and the rules' REAL matchers against PGlite, and answered through the REAL answer door.
  * Stubbed: session creation (inserts the row it would — its own suites own
  * the rest), the needs-you push, the event append, and the decision entity
  * door (CAPTURED — the update an answer makes is asserted).
@@ -29,8 +29,12 @@ const h = vi.hoisted(() => ({
   notified: [] as Array<Record<string, unknown>>,
   closed: [] as Array<Record<string, unknown>>,
   asked: [] as Array<Record<string, unknown>>,
+  roomLines: [] as string[],
 }));
 
+vi.mock("../../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -59,11 +63,14 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...captureOwedFacts(actual, (f) => {
       if (f.type.includes("slot_asked")) h.asked.push(f.data);
     }),
-    emitSideEffects: async () => undefined,
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async (_u: string, type: string, data: Record<string, unknown>) => {
+  logRequested: async (
+    _u: string,
+    type: string,
+    data: Record<string, unknown>
+  ) => {
     if (type.includes("slot_asked")) h.asked.push(data);
     return "evt";
   },
@@ -101,6 +108,17 @@ vi.mock("../../focus-sessions/complete-session.js", () => ({
     return { session: { id: p.sessionId } };
   },
 }));
+// The key's channel floor has its own suite; here the room is readable.
+vi.mock("../../../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  canUserSeeChannel: async () => true,
+}));
+vi.mock("../../messaging/post-message.js", () => ({
+  postChannelMessage: async (p: { content: string }) => {
+    h.roomLines.push(p.content);
+    return { messageId: "m" };
+  },
+}));
 vi.mock("../decision-entity-door.js", () => ({
   createDecisionEntity: async () => {
     throw new Error("must not CREATE — the slot names its decision");
@@ -119,10 +137,22 @@ import {
   focusSessions,
   entities,
   podSettings,
+  messages,
+  users,
   eventOutbox,
   lifecycleTransitionOutbox,
 } from "@synap/database";
-import { decisionAskReactor } from "../decision-ask-reactor.js";
+import { readFileSync } from "node:fs";
+import { citedAnswerProperties } from "../cited-answer.js";
+import {
+  BUILT_IN_REACTIONS,
+  factReactionMatches,
+  reactionMatches,
+  type ReactionFact,
+  type ReactionTrigger,
+} from "@synap/jobs/utils/reactions.js";
+import { reactionsReactor } from "@synap/jobs/workers/reactions.js";
+import { convergeDecisionAsk } from "../decision-ask-reactor.js";
 import { retireUnaskedDecisionAsks } from "../retire-unasked-decision-asks.js";
 import { answerExpectedOutput } from "../../focus-sessions/answer-slot.js";
 
@@ -192,22 +222,41 @@ async function session(): Promise<string> {
   );
   return id;
 }
+const RULES = BUILT_IN_REACTIONS.filter((r) => r.do.effect === "ask_decision");
+/** Does a rule hear this owed write, or this status move? */
+const heardAsWrite = (f: ReactionFact) =>
+  RULES.some((r) => factReactionMatches(r, f));
+const heardAsMove = (t: ReactionTrigger) =>
+  RULES.some((r) => reactionMatches(r, t as never));
+/** An entity write as its door owes it. */
+const fact = (
+  id: string,
+  action: "create" | "update",
+  data: Record<string, unknown> = {},
+  over: Partial<ReactionFact> = {}
+): ReactionFact => ({
+  kind: "fact",
+  transitionId: randomUUID(),
+  type: `entity.${action}.completed`,
+  subjectType: "entity",
+  subjectId: id,
+  userId: OWNER,
+  workspaceId: null,
+  sessionId: null,
+  agentUserId: null,
+  occurredAt: new Date().toISOString(),
+  data: { profileSlug: "decision", ...data },
+  ...over,
+});
 const fire = (
   id: string,
   action: "create" | "update",
   sessionId?: string,
   data: Record<string, unknown> = {}
 ) => {
-  const payload = {
-    subjectType: "entity",
-    action,
-    subjectId: id,
-    userId: OWNER,
-    data: { profileSlug: "decision", ...data },
-    ...(sessionId ? { sessionId } : {}),
-  };
-  expect(decisionAskReactor.match!(payload)).toBe(true);
-  return decisionAskReactor.handler(payload, { boss: {} as never });
+  const f = fact(id, action, data, { sessionId: sessionId ?? null });
+  expect(heardAsWrite(f)).toBe(true);
+  return convergeDecisionAsk(f);
 };
 const slotsCarrying = async (decisionId: string) =>
   (
@@ -229,6 +278,9 @@ describe("a proposed decision asks the person (W3)", () => {
       focusSessions,
       entities,
       podSettings,
+      messages,
+      // A decision's card speaks its owner's language (room-projector).
+      users,
     ]) {
       await h.client!.exec(ddlFor(t as unknown as PgTable));
     }
@@ -242,6 +294,143 @@ describe("a proposed decision asks the person (W3)", () => {
     h.notified.length = 0;
     h.closed.length = 0;
     h.asked.length = 0;
+    h.roomLines.length = 0;
+  });
+
+  // ── Recorded from the person's answer (`cited-answer.ts`, B5) ────────────
+
+  async function room(agent = AGENT) {
+    const id = await session();
+    const channelId = randomUUID();
+    await q(
+      `update focus_sessions set channel_id = $2, agent_ids = $3 where id = $1`,
+      [id, channelId, `{${agent}}`]
+    );
+    return { sessionId: id, channelId };
+  }
+  async function said(
+    channelId: string,
+    content: string,
+    userId = OWNER,
+    authorType = "human"
+  ) {
+    const id = randomUUID();
+    await q(
+      `insert into messages (id, channel_id, role, author_type, content, user_id, timestamp)
+       values ($1, $2, 'user', $3, $4, $5, now())`,
+      [id, channelId, authorType, content, userId]
+    );
+    return id;
+  }
+  const cite = (fromAnswer: { messageId?: string; quote?: string }) =>
+    citedAnswerProperties({ userId: OWNER, agentUserId: AGENT, fromAnswer });
+  async function record(fromAnswer: { messageId?: string; quote?: string }) {
+    const cited = await cite(fromAnswer);
+    if (cited.status !== "cited") throw new Error(cited.reasonCode);
+    return decision(cited.properties);
+  }
+  const tap = (sessionId: string, confirmed: boolean) =>
+    answerExpectedOutput({
+      sessionId,
+      userId: OWNER,
+      expectedLabel: "Pricing model",
+      text: confirmed ? "Yes" : "No",
+      messageId: null,
+      value: { type: "confirm", confirmed },
+    });
+
+  it("a cited message: ONE confirm card with the words the pod read, nothing decided", async () => {
+    const { sessionId, channelId } = await room();
+    const messageId = await said(channelId, "Go per seat");
+    const id = await record({ messageId });
+    await fire(id, "create");
+    const slots = await slotsCarrying(id);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      sessionId,
+      why: "From a room message under your name: “Go per seat”",
+      ask: {
+        mode: "confirm",
+        prompt: "Pricing model",
+        yes: { label: "Accept" },
+        no: { label: "Not what I said" },
+      },
+    });
+    expect(h.updates).toEqual([]);
+  });
+
+  it("a terminal quote: the card says the agent relays it; Accept by the person accepts", async () => {
+    const sid = await session();
+    const id = await record({ quote: "per seat for now" });
+    await fire(id, "create", sid);
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.why).toBe(
+      "Your words, as the agent relays them: “per seat for now”"
+    );
+    expect(h.updates).toEqual([]);
+    await tap(sid, true);
+    expect(h.updates).toEqual([
+      expect.objectContaining({
+        id,
+        properties: expect.objectContaining({ decisionStatus: "accepted" }),
+      }),
+    ]);
+    expect(h.roomLines).toEqual([]);
+  });
+
+  it("“Not what I said” rejects it and says so in the session room", async () => {
+    const { sessionId, channelId } = await room();
+    const id = await record({ messageId: await said(channelId, "not sure") });
+    await fire(id, "create");
+    const { projectRoomAsks } =
+      await import("../../focus-sessions/room-projector.js");
+    await projectRoomAsks(sessionId);
+    await tap(sessionId, false);
+    expect(h.updates[0]!.properties.decisionStatus).toBe("rejected");
+    // The ask's own card comes first (the room is its session's full record:
+    // room-projector), then the rejection said once.
+    expect(h.roomLines).toHaveLength(2);
+    expect(h.roomLines[0]).toContain("Pricing model");
+    expect(h.roomLines[1]).toBe(
+      "Not what I said. The decision “Pricing model” is rejected."
+    );
+  });
+
+  it("a message id written by hand that holds no words of theirs is shown as relayed", async () => {
+    const sid = await session();
+    const { channelId } = await room();
+    const messageId = await said(channelId, "agent text", OWNER, "ai_agent");
+    const id = await decision({
+      decisionStatus: "proposed",
+      answerMessageId: messageId,
+      answerQuote: "I agree",
+    });
+    await fire(id, "create", sid);
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.why).toBe("Your words, as the agent relays them: “I agree”");
+  });
+
+  it("refuses another person's message, and a room the agent is not on", async () => {
+    const mine = await room();
+    const theirs = await said(mine.channelId, "yes", randomUUID());
+    expect(await cite({ messageId: theirs })).toMatchObject({
+      reasonCode: "FROM_ANSWER_NOT_THE_PERSONS",
+    });
+    const other = await room("33333333-3333-4333-8333-333333333333");
+    expect(
+      await cite({ messageId: await said(other.channelId, "yes") })
+    ).toMatchObject({ reasonCode: "FROM_ANSWER_ROOM_NOT_YOURS" });
+  });
+
+  it("tripwire: the citing module writes no status but `proposed`", () => {
+    const src = readFileSync(
+      new URL("../cited-answer.ts", import.meta.url),
+      "utf8"
+    );
+    expect(src).not.toContain("decision-entity-door");
+    expect(
+      [...src.matchAll(/decisionStatus:\s*"(\w+)"/g)].map((m) => m[1])
+    ).toEqual(["proposed"]);
   });
 
   it("homes the ask in the writing session, as a choose with the recommendation marked", async () => {
@@ -316,12 +505,12 @@ describe("a proposed decision asks the person (W3)", () => {
     });
   });
 
-  // Founder D1 (21 Dec 2026, plan aad5dabc S5): a card only when there is
-  // something to choose between. Accept / Reject is a person-only status
-  // move on the decision itself, its needs-you row derived from its status.
-  it("NO real alternatives ⇒ no card and no session: the person decides on the decision itself", async () => {
-    const sid = await session();
-    const homed = await decision(
+  // Founder D1 (21 Dec 2026, plan aad5dabc S5): outside a session, a card
+  // only when there is something to choose between. Accept / Reject is a
+  // person-only status move on the decision itself, its needs-you row
+  // derived from its status.
+  it("NO real alternatives and no open session ⇒ no card and no session: the person decides on the decision itself", async () => {
+    const bare = await decision(
       { decisionStatus: "proposed", summary: "Seats until usage data." },
       "ai_agent",
       { bare: true }
@@ -332,12 +521,87 @@ describe("a proposed decision asks the person (W3)", () => {
       decisionOptions: [OPTIONS[0]],
       alternatives: "We looked at usage pricing but it was too early.",
     });
-    await fire(homed, "create", sid);
+    // A session that ended is no home either.
+    const ended = await session();
+    await q(`update focus_sessions set status = 'closed' where id = $1`, [
+      ended,
+    ]);
+    await fire(bare, "create", ended);
     await fire(one, "create");
-    expect(await slotsCarrying(homed)).toEqual([]);
+    expect(await slotsCarrying(bare)).toEqual([]);
     expect(await slotsCarrying(one)).toEqual([]);
     expect(h.createdSessions).toEqual([]);
     expect(h.notified).toEqual([]);
+  });
+
+  // Founder, 28 Dec 2026: an AI asking the person to decide inside a session
+  // asks in its room, even a plain yes / no.
+  it("NO real alternatives inside an open session ⇒ ONE Accept / Reject confirm there", async () => {
+    const sid = await session();
+    const homed = await decision(
+      { decisionStatus: "proposed", summary: "Seats until usage data." },
+      "ai_agent",
+      { bare: true }
+    );
+    await fire(homed, "create", sid);
+    const slots = await slotsCarrying(homed);
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatchObject({
+      sessionId: sid,
+      kind: "decision",
+      label: "Pricing model",
+      decisionId: homed,
+      ask: {
+        mode: "confirm",
+        yes: { label: "Accept", description: "Marks the decision accepted" },
+        no: { label: "Reject", description: "Marks the decision rejected" },
+      },
+    });
+    // Nothing recommends it but its own field: no mark here.
+    expect(JSON.stringify(slots[0]!.ask)).not.toContain("recommended");
+    expect(h.createdSessions).toEqual([]);
+  });
+
+  it("the confirm marks Accept recommended only from `recommendedOption`, and its answer accepts or rejects", async () => {
+    const sid = await session();
+    const id = await decision(
+      { decisionStatus: "proposed", recommendedOption: "yes" },
+      "ai_agent",
+      { bare: true }
+    );
+    // The writing session, by its `sourceSessionId` alone.
+    await setProps(id, {
+      decisionStatus: "proposed",
+      recommendedOption: "yes",
+      sourceSessionId: sid,
+    });
+    await fire(id, "create");
+    const [slot] = await slotsCarrying(id);
+    expect(slot!.ask).toMatchObject({
+      mode: "confirm",
+      yes: { label: "Accept", recommended: true },
+      no: { label: "Reject" },
+    });
+    expect((slot!.ask as { no: object }).no).not.toHaveProperty("recommended");
+
+    const r = await answerExpectedOutput({
+      sessionId: sid,
+      userId: OWNER,
+      expectedLabel: "Pricing model",
+      text: "No",
+      messageId: null,
+      value: { type: "confirm", confirmed: false },
+    });
+    expect(r.status).toBe("answered");
+    expect(h.updates).toEqual([
+      {
+        id,
+        properties: expect.objectContaining({
+          decisionStatus: "rejected",
+          chosenOption: "no",
+        }),
+      },
+    ]);
   });
 
   it("an `alternatives` LIST ⇒ a choose: the decision itself (recommended) against each listed alternative", async () => {
@@ -414,56 +678,57 @@ describe("a proposed decision asks the person (W3)", () => {
   });
 
   // W7: a decision's status MOVE arrives on the status door's transition;
-  // the update the door still dual-emits for it is not seen a second time.
+  // the update the door still sends beside it is not seen a second time.
   const move = (
     id: string,
     from: string,
     to: string,
     role: string | null = null
-  ) => ({
-    subjectType: "entity",
-    action: "transition",
-    subjectId: id,
-    userId: OWNER,
-    data: {
+  ) =>
+    ({
       transitionId: `t-${id}-${to}`,
+      subjectType: "entity",
+      subjectId: id,
       entityId: id,
+      userId: OWNER,
+      sessionId: null,
       profileSlug: "decision",
       role,
-      lifecycleProfile: role ?? "decision",
       property: "decisionStatus",
       from,
       to,
-    },
-  });
-  const dualUpdate = (id: string, from: string, to: string) => ({
-    subjectType: "entity",
-    action: "update",
-    subjectId: id,
-    userId: OWNER,
-    data: {
-      profileSlug: "decision",
-      transitionId: `t-${id}-${to}`,
-      changedKeys: ["decisionStatus"],
-      "changed.decisionStatus": true,
-      "previous.decisionStatus": from,
-      decisionStatus: to,
-    },
-  });
+      category: "open",
+    }) as unknown as ReactionTrigger;
 
-  it("a MOVE into proposed asks on its transition; the move's dual-emitted update is not matched", async () => {
+  it("a MOVE into proposed asks on its transition; the update sent beside it reaches no rule", async () => {
     const sid = await session();
     const id = await decision({ decisionStatus: "accepted" });
     await setProps(id, {
       decisionStatus: "proposed",
       decisionOptions: OPTIONS,
     });
-    const tr = { ...move(id, "accepted", "proposed"), sessionId: sid };
-    expect(decisionAskReactor.match!(tr)).toBe(true);
-    await decisionAskReactor.handler(tr, { boss: {} as never });
+    const tr = {
+      ...move(id, "accepted", "proposed"),
+      sessionId: sid,
+    } as ReactionTrigger;
+    expect(heardAsMove(tr)).toBe(true);
+    await convergeDecisionAsk(tr);
     expect(await slotsCarrying(id)).toHaveLength(1);
     expect(
-      decisionAskReactor.match!(dualUpdate(id, "accepted", "proposed"))
+      reactionsReactor.match!({
+        subjectType: "entity",
+        action: "update",
+        subjectId: id,
+        userId: OWNER,
+        data: {
+          profileSlug: "decision",
+          transitionId: `t-${id}-proposed`,
+          changedKeys: ["decisionStatus"],
+          "changed.decisionStatus": true,
+          "previous.decisionStatus": "accepted",
+          decisionStatus: "proposed",
+        },
+      })
     ).toBe(false);
   });
 
@@ -473,27 +738,24 @@ describe("a proposed decision asks the person (W3)", () => {
     await fire(id, "create", sid);
     await setProps(id, { decisionStatus: "rejected" });
     const tr = move(id, "proposed", "rejected");
-    expect(decisionAskReactor.match!(tr)).toBe(true);
-    await decisionAskReactor.handler(tr, { boss: {} as never });
+    expect(heardAsMove(tr)).toBe(true);
+    await convergeDecisionAsk(tr);
     const [slot] = await slotsCarrying(id);
     expect(slot).toMatchObject({ retiredReason: "decision_resolved" });
   });
 
   it("a ROLE's move on a decision entity is not the decision's own move", () => {
-    const id = randomUUID();
-    expect(decisionAskReactor.match!(move(id, "a", "b", "client"))).toBe(false);
+    expect(heardAsMove(move(randomUUID(), "a", "b", "client"))).toBe(false);
   });
 
-  it("a non-decision entity is ignored by match", () => {
-    expect(
-      decisionAskReactor.match!({
-        subjectType: "entity",
-        action: "create",
-        subjectId: "x",
-        userId: OWNER,
-        data: { profileSlug: "task" },
-      })
-    ).toBe(false);
+  it("another kind's write is heard by neither rule, nor one whose door left the kind off", () => {
+    const id = randomUUID();
+    expect(heardAsWrite(fact(id, "create", { profileSlug: "task" }))).toBe(
+      false
+    );
+    expect(heardAsWrite(fact(id, "create", { profileSlug: undefined }))).toBe(
+      false
+    );
   });
 
   it("the session it opens has the decision as its SUBJECT (its work type)", async () => {
@@ -820,18 +1082,17 @@ describe("a proposed decision asks the person (W3)", () => {
         },
         null
       );
-      const payload = (id: string, eventId: string) => ({
-        subjectType: "entity",
-        action: "update",
-        subjectId: id,
-        userId: OWNER,
-        eventId,
-        data: { profileSlug: "decision", "changed.defaultOption": true },
-      });
-      await decisionAskReactor.handler(
-        payload(mine, await auditRow(mine, null)) as never,
-        { boss: {} as never }
-      );
+      const setBy = (id: string, eventId: string) =>
+        convergeDecisionAsk(
+          fact(
+            id,
+            "update",
+            { "changed.defaultOption": true },
+            { transitionId: eventId }
+          )
+        );
+      const byMe = await auditRow(mine, null);
+      await setBy(mine, byMe);
       expect(await stampOf(mine)).toMatchObject({
         option: "seat",
         kind: "person",
@@ -845,11 +1106,23 @@ describe("a proposed decision asks the person (W3)", () => {
         },
         null
       );
-      await decisionAskReactor.handler(
-        payload(theirs, await auditRow(theirs, AGENT)) as never,
-        { boss: {} as never }
-      );
+      await setBy(theirs, await auditRow(theirs, AGENT));
       expect(await stampOf(theirs)).toMatchObject({ kind: "agent" });
+
+      // The agent changes the person's default after them, then the person's
+      // own job runs again, late: they are not made the author of its choice.
+      await q(
+        `update events set timestamp = now() - interval '1 minute' where id = $1`,
+        [byMe]
+      );
+      await q(
+        `update entities set system_data = jsonb_set(system_data, '{defaultOptionBy,at}', to_jsonb((now() - interval '1 minute')::text)) where id = $1`,
+        [mine]
+      );
+      await setBy(mine, await auditRow(mine, AGENT));
+      expect(await stampOf(mine)).toMatchObject({ kind: "agent" });
+      await setBy(mine, byMe);
+      expect(await stampOf(mine)).toMatchObject({ kind: "agent" });
     });
 
     it("CONTROL: an edit that did not touch defaultOption stamps nothing (rules out 'the last writer of anything owns the default')", async () => {
@@ -861,16 +1134,13 @@ describe("a proposed decision asks the person (W3)", () => {
         },
         null
       );
-      await decisionAskReactor.handler(
-        {
-          subjectType: "entity",
-          action: "update",
-          subjectId: id,
-          userId: OWNER,
-          eventId: await auditRow(id, null),
-          data: { profileSlug: "decision", "changed.title": true },
-        } as never,
-        { boss: {} as never }
+      await convergeDecisionAsk(
+        fact(
+          id,
+          "update",
+          { "changed.title": true },
+          { transitionId: await auditRow(id, null) }
+        )
       );
       expect(await stampOf(id)).toBeUndefined();
     });

@@ -97,7 +97,6 @@ vi.mock("../../utils/split-brain-service.js", () => ({
 // delivery is not run.
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   dispatchOwed: async () => 0,
 }));
 vi.mock("../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
@@ -119,6 +118,7 @@ import {
   installEnableMode,
   type EnableOnInstall,
 } from "./enable-on-install.js";
+import { readActionModes } from "../governance/action-mode.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -216,6 +216,41 @@ function acmeDefinition() {
         description: "How to use Acme.",
         code: "# Acme\nList contacts before you create one.",
       },
+    ],
+    playbooks: [],
+  };
+}
+
+/** A provider whose verbs send, delete and pay: the ones that must keep asking. */
+const IRREVERSIBLE = [
+  "acme_send_message",
+  "acme_delete_contact",
+  "acme_pay_invoice",
+];
+function irreversibleDefinition() {
+  const verb = (name: string, method: string, path: string) => ({
+    name,
+    kind: "declarative",
+    scope: "pod",
+    description: name,
+    requires: ["acme_write_api"],
+    providerSpec: { tool: "acme_write_api", method, pathTemplate: path },
+  });
+  return {
+    key: "acme-irreversible",
+    name: "Acme",
+    tools: [
+      {
+        name: "acme_write_api",
+        kind: "api",
+        executor: "is-agent",
+        config: { baseUrl: "https://write.acme.test" },
+      },
+    ],
+    skills: [
+      verb("acme_send_message", "POST", "/messages"),
+      verb("acme_delete_contact", "DELETE", "/contacts/{id}"),
+      verb("acme_pay_invoice", "POST", "/invoices/{id}/pay"),
     ],
     playbooks: [],
   };
@@ -364,5 +399,32 @@ describe("installEnableMode: a person with presence, read from the server contex
     expect(
       runWithActingAgent(AGENT, () => installEnableMode({ session }))
     ).toBe("none");
+  });
+});
+
+describe("turning on is not a yes to each use", () => {
+  it("sending, deleting and paying are on after a person's install, and still ask at each use: no rule is written, every action reads `ask`", async () => {
+    const result = await createCapabilityFromDefinition(
+      irreversibleDefinition() as never,
+      {},
+      ctx
+    );
+    const results = await enableInstalledActions({
+      userId: OWNER,
+      mode: "all",
+      created: result.created,
+      door: "connectProvider",
+    });
+    expect(results.every((r) => r.ok)).toBe(true);
+    // They ARE on (the positive control: the turn-on ran).
+    expect((await approved()).skills).toEqual([...IRREVERSIBLE].sort());
+    // The turn-on wrote no approval row: the gate's own default for a tool
+    // run (no row = asks first) is untouched.
+    const rules = await h.client!.query(`select id from governance_rules`);
+    expect(rules.rows).toHaveLength(0);
+    const modes = await readActionModes(IRREVERSIBLE);
+    expect(modes.map((m) => [m.action, m.mode, m.ruleId])).toEqual(
+      IRREVERSIBLE.map((name) => [name, "ask", null])
+    );
   });
 });

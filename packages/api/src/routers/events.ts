@@ -1,19 +1,13 @@
 /**
- * Events Router - Event Logging API
- *
- * V0.6: Refactored to use direct event publishing instead of deprecated eventService
- *
- * This is the PRIMARY entry point for modifying system state.
- * All state changes MUST go through the event log.
+ * Events Router: READS of the event log. Nothing here writes an event: a fact
+ * is owed by the door that makes the change (`oweEvent`), an outside fact goes
+ * through the observation door (hub-protocol `POST /events`).
  */
 
 import { z } from "zod";
 import { router, protectedProcedure, podAdminProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { requireUserId } from "../utils/user-scoped.js";
-// REMOVED: Domain package - using simple string schemas instead
-// import { subjectTypeSchema, EventSourceSchema } from '@synap/domain';
-import { createSynapEvent } from "@synap-core/core";
 import { EVENT_ACTIONS } from "@synap-core/types/events";
 import {
   EVENTS_WINDOW_DEFAULT_LIMIT,
@@ -42,8 +36,6 @@ import {
   eventVisibleWhereFor,
 } from "../access/event-visibility.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
-import type { EventType } from "@synap/events";
-import { randomUUID } from "crypto";
 import { personTimeZone } from "@synap/database";
 import { AccessContext } from "../access/index.js";
 import { resolveProjectHappenedScope } from "../services/time-window/project-happened-scope.js";
@@ -153,23 +145,6 @@ const subjectTypeSchema = z.enum([
   "apiKey",
   "member",
 ]);
-const EventSourceSchema = z.enum([
-  "api",
-  "automation",
-  "sync",
-  "migration",
-  "system",
-]);
-
-/**
- * Lifecycle phases a CLIENT may never assert about its own event.
- *
- * `.validated` is load-bearing for security (it drives materialization — see
- * the `log` procedure's note); the others are included because a client
- * declaring an outcome phase for its own request is meaningless in every case,
- * and leaving them open would invite the same class of confusion.
- */
-const RESERVED_EVENT_PHASES = [".validated", ".completed", ".failed"] as const;
 const TimeSeriesPeriodSchema = z.enum(["day", "week", "month"]);
 
 type TimeSeriesPeriod = z.infer<typeof TimeSeriesPeriodSchema>;
@@ -250,76 +225,6 @@ function byPositionDesc(
 }
 
 export const eventsRouter = router({
-  /**
-   * Log a new event.
-   *
-   * A caller may only ever assert INTENT (`.requested`) or a plain domain fact.
-   * It may NOT assert a lifecycle-completion phase about itself.
-   *
-   * SECURITY — why `RESERVED_EVENT_PHASES` exists:
-   * `.validated` is not a log line, it is a COMMAND. The materialization hook
-   * (`setup-event-broadcasting.ts`) matches on that suffix alone and enqueues a
-   * `materialize` job, which the worker executes — including a
-   * `command.execute.validated` branch that runs `/bin/sh -c <data.command>` on
-   * the pod host. Because this procedure accepted a free-form `eventType`, any
-   * authenticated session could reach that branch, grant itself `owner` via
-   * `workspace.join.validated`, or delete through the DESTRUCTIVE floor.
-   * A client asserting a completion phase about its own request is a category
-   * error, so rejecting these costs nothing legitimate: the real emitters are
-   * the proposal approve-executors, which call `auditLog()` server-side and
-   * never route through here.
-   *
-   * This is defence in depth, NOT the primary fix — the worker independently
-   * verifies an approved proposal (see `handleMaterialize`), so any other way
-   * of enqueueing a materialize job is closed too.
-   */
-  log: protectedProcedure
-    .input(
-      z.object({
-        subjectId: z.string().uuid(),
-        subjectType: subjectTypeSchema,
-        eventType: z
-          .string()
-          .min(1)
-          .refine((t) => !RESERVED_EVENT_PHASES.some((p) => t.endsWith(p)), {
-            message:
-              "eventType may not end in a reserved lifecycle phase " +
-              `(${RESERVED_EVENT_PHASES.join(", ")}) — these are emitted ` +
-              "server-side by the approval pipeline, not by clients.",
-          }),
-        data: z.record(z.string(), z.unknown()),
-        metadata: z.record(z.string(), z.unknown()).optional(),
-        version: z.number().int().positive(),
-        source: EventSourceSchema.optional(),
-        causationId: z.string().uuid().optional(),
-        correlationId: z.string().uuid().optional(),
-      })
-    )
-    .mutation(async ({ ctx, input }) => {
-      const userId = requireUserId(ctx.userId);
-      const requestId = randomUUID();
-      const correlationId = input.correlationId || randomUUID();
-
-      // Create SynapEvent
-      const event = createSynapEvent({
-        type: input.eventType as EventType,
-        userId,
-        subjectId: input.subjectId,
-        data: input.data,
-        source: input.source || "api",
-        requestId,
-        correlationId,
-        causationId: input.causationId,
-        metadata: input.metadata,
-      });
-
-      // Append to Event Store (events are audit trail, no need to forward to job queue)
-      const eventRepo = getEventRepository();
-      const eventRecord = await eventRepo.append(event);
-
-      return eventRecord;
-    }),
-
   /**
    * Read events for the current user — the canonical query endpoint.
    *
@@ -743,11 +648,13 @@ export const eventsRouter = router({
                 : null,
             workspaceId: e.workspaceId ?? null,
             sessionId: e.sessionId ?? null,
-            actor: e.isAgent
-              ? e.agentUserId
-                ? { kind: "agent" as const, id: e.agentUserId }
-                : null
-              : e.userId
+            // `agent_user_id` names the agent that acted; the person is
+            // `user_id` (the owner). `is_agent` alone is not the test: the
+            // repository echo and the owed delivery set the id without the
+            // flag (the flag feeds the daily ungoverned-write ceiling).
+            actor: e.agentUserId
+              ? { kind: "agent" as const, id: e.agentUserId }
+              : !e.isAgent && e.userId
                 ? { kind: "person" as const, id: e.userId }
                 : null,
           })),

@@ -51,15 +51,19 @@ import { ask } from "../../../services/knowledge/index.js";
 import {
   ASK_DETAILS,
   synthesizeAnswer,
+  partialSearchNotice,
 } from "../../../services/knowledge/synthesize.js";
 import { capBriefEnvelope } from "../../../services/knowledge/brief-envelope.js";
 import { resolveKnowledgeLens } from "../../../services/knowledge/resolve-lens.js";
 import { describeAiFailure } from "../../../utils/ai-failure.js";
-import {
-  checkPermissionOrPropose,
-  proposedMessageFor,
-} from "../../../utils/permission-check.js";
+import { proposedMessageFor } from "../../../utils/permission-check.js";
 import { jsonGoverned } from "../proposal-response.js";
+import {
+  archiveKnowledgeKey,
+  createKnowledgeKey,
+  upsertKnowledgeKey,
+  type KnowledgeKeyWrite,
+} from "../../../services/knowledge/write-knowledge-key.js";
 
 const ArchiveKnowledgeResponseSchema = z
   .object({ success: z.boolean() })
@@ -68,6 +72,38 @@ const ArchiveKnowledgeResponseSchema = z
 const GraphTraverseResponseSchema = z
   .array(z.record(z.string(), z.unknown()))
   .openapi("GraphTraverseResponse");
+
+/** One answer for a knowledge-key write, from any of the three routes. */
+function knowledgeWriteResponse(
+  c: Parameters<typeof jsonGoverned>[0],
+  result: KnowledgeKeyWrite,
+  key: string
+) {
+  switch (result.status) {
+    case "written":
+      return c.json(result.record, 200);
+    case "not_found":
+      return c.json({ success: false }, 200);
+    case "refused":
+      return c.json({ error: result.reason }, 403);
+    case "proposed": {
+      const { perm } = result;
+      return jsonGoverned(c, {
+        status: "proposed",
+        message: proposedMessageFor(
+          perm.proposalType,
+          "Knowledge entry proposed for review"
+        ),
+        proposalId: perm.proposalId,
+        summary: perm.summary,
+        reasoning: perm.reasoning,
+        reviewPath: perm.reviewPath,
+        reviewUrl: perm.reviewUrl,
+        key,
+      });
+    }
+  }
+}
 
 export function registerKnowledgeRoutes(app: HubHono): void {
   // ── GET /knowledge — list ───────────────────────────────────────────────
@@ -378,51 +414,26 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         slug: body.slug,
         status: body.status ?? "active",
         workspaceId: workspaceId ?? undefined,
-        author: body.author ?? authUserId,
       });
 
       // GOVERNED (S6, 2026-10-20). A runbook is pod-wide and recalled by every
-      // agent, and this used to insert with no check: any hub key wrote one.
-      // Now the gate decides — a key's grant bounds it (rung 0; `knowledgeKey`
+      // agent: the gate decides — a key's grant bounds it (rung 0; `knowledgeKey`
       // folds to `document` on the grant), an agent's create follows its
       // review rules (proposed is success), a person writes directly. The
-      // approval half is `executors/knowledge-key.ts`.
-      const fields = {
+      // approval half is `executors/knowledge-key.ts`. The one write of a key:
+      // `services/knowledge/write-knowledge-key.ts`.
+      const result = await createKnowledgeKey({
+        userId: authUserId,
+        agentUserId: c.get("agentUserId") as string | undefined,
         key: parsed.key,
         value: parsed.value ?? "",
         status: parsed.status,
-        workspaceId: parsed.workspaceId || undefined,
-        author: parsed.author || undefined,
-      };
-      const perm = await checkPermissionOrPropose({
-        userId: authUserId,
-        agentUserId: c.get("agentUserId") as string | undefined,
-        workspaceId: fields.workspaceId ?? null,
-        subjectType: "knowledgeKey",
-        action: "create",
-        data: { ...fields, namespace: body.namespace, slug: body.slug },
+        workspaceId: parsed.workspaceId || null,
+        namespace: body.namespace,
+        slug: body.slug,
+        author: body.author,
       });
-      if ("denied" in perm && perm.denied) {
-        return c.json({ error: perm.reason ?? "Not permitted" }, 403);
-      }
-      if ("proposalId" in perm && perm.proposalId) {
-        return jsonGoverned(c, {
-          status: "proposed",
-          message: proposedMessageFor(
-            perm.proposalType,
-            "Knowledge entry proposed for review"
-          ),
-          proposalId: perm.proposalId,
-          summary: perm.summary,
-          reasoning: perm.reasoning,
-          reviewPath: perm.reviewPath,
-          reviewUrl: perm.reviewUrl,
-          key: fields.key,
-        }) as never;
-      }
-
-      const record = await knowledgeKeysRepository.create(fields);
-      return c.json(record, 200);
+      return knowledgeWriteResponse(c, result, parsed.key) as never;
     } catch (err) {
       if (err instanceof zodCore.ZodError) {
         return c.json(
@@ -459,6 +470,21 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         description: "Upserted",
         content: { "application/json": { schema: KnowledgeEntrySchema } },
       },
+      202: {
+        // A governed create or update: an agent's may become a proposal.
+        description:
+          "Proposed for review — `{ status: 'proposed', proposalId, reviewUrl, key }`",
+        content: {
+          "application/json": {
+            schema: z.object({
+              status: z.literal("proposed"),
+              proposalId: z.string(),
+              reviewUrl: z.string().optional(),
+              key: z.string(),
+            }),
+          },
+        },
+      },
       400: {
         description: "Validation failed",
         content: { "application/json": { schema: ErrorSchema } },
@@ -488,21 +514,32 @@ export function registerKnowledgeRoutes(app: HubHono): void {
     const body = c.req.valid("json");
 
     try {
+      // `namespace` and `slug` are required columns, derived from the key as
+      // the repository stores them ("namespace:slug"); without them the parse
+      // refused every PUT with a 400.
+      const sep = decodedKey.indexOf(":");
       const parsed = insertKnowledgeKeySchema.parse({
         key: decodedKey,
+        namespace: sep === -1 ? decodedKey : decodedKey.slice(0, sep),
+        slug: sep === -1 ? "" : decodedKey.slice(sep + 1),
         value: body.value,
         status: body.status ?? "active",
-        author: body.author ?? authUserId,
       });
 
-      const record = await knowledgeKeysRepository.upsert(decodedKey, {
+      // A new key is a governed create; an existing one is a governed update
+      // by a person who may change it, and keeps its space and author.
+      const result = await upsertKnowledgeKey({
+        userId: authUserId,
+        agentUserId: c.get("agentUserId") as string | undefined,
         key: decodedKey,
         value: parsed.value ?? "",
         status: parsed.status,
-        workspaceId: parsed.workspaceId || undefined,
-        author: parsed.author || undefined,
+        workspaceId: null,
+        namespace: parsed.namespace,
+        slug: parsed.slug,
+        author: body.author,
       });
-      return c.json(record, 200);
+      return knowledgeWriteResponse(c, result, decodedKey) as never;
     } catch (err) {
       if (err instanceof zodCore.ZodError) {
         return c.json(
@@ -533,6 +570,21 @@ export function registerKnowledgeRoutes(app: HubHono): void {
           "application/json": { schema: ArchiveKnowledgeResponseSchema },
         },
       },
+      202: {
+        // An agent's archive follows its review rules: it may be a proposal.
+        description:
+          "Proposed for review — `{ status: 'proposed', proposalId, reviewUrl, key }`",
+        content: {
+          "application/json": {
+            schema: z.object({
+              status: z.literal("proposed"),
+              proposalId: z.string(),
+              reviewUrl: z.string().optional(),
+              key: z.string(),
+            }),
+          },
+        },
+      },
       403: {
         description: "Forbidden",
         content: { "application/json": { schema: ErrorSchema } },
@@ -552,12 +604,19 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       );
     }
 
+    const authUserId = c.get("userId") as string;
     const { key } = c.req.valid("param");
     const decodedKey = decodeURIComponent(key);
 
     try {
-      const result = await knowledgeKeysRepository.archive(decodedKey);
-      return c.json({ success: result }, 200);
+      const result = await archiveKnowledgeKey({
+        userId: authUserId,
+        agentUserId: c.get("agentUserId") as string | undefined,
+        key: decodedKey,
+      });
+      return result.status === "written"
+        ? c.json({ success: true }, 200)
+        : (knowledgeWriteResponse(c, result, decodedKey) as never);
     } catch (err) {
       logger.error({ err }, "archive knowledge key failed");
       return c.json(
@@ -780,6 +839,8 @@ export function registerKnowledgeRoutes(app: HubHono): void {
     .openapi("KnowledgeAppliedLens");
 
   const retrievalResponseSchema = z.object({
+    // Only when part of the search did not run (`degraded`), in words.
+    notice: z.string().optional(),
     query: z.string(),
     routedTo: z.array(z.string()),
     intent: z.string(),
@@ -843,6 +904,15 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       .optional(),
   });
 
+  /** First in a reply whose search ran only in part; else nothing. */
+  const noticeOf = async (
+    result: Awaited<ReturnType<typeof ask>>,
+    asked: Parameters<typeof partialSearchNotice>[1]
+  ) => {
+    const notice = await partialSearchNotice(result.degraded, asked, "hub");
+    return notice ? { notice } : {};
+  };
+
   /**
    * Shared retrieval handler — runs for both POST /knowledge/search and the
    * deprecated POST /knowledge/ask alias so logic lives in exactly one place.
@@ -880,7 +950,7 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       { projectId: body.projectId ?? null, agentUserId }
     );
 
-    return ask({
+    const result = await ask({
       query: body.query,
       userId,
       workspaceId,
@@ -893,6 +963,13 @@ export function registerKnowledgeRoutes(app: HubHono): void {
       // Parse-only fast path — understanding + routing, no retrieval.
       parseOnly: body.parseOnly || undefined,
     });
+    const notice = await noticeOf(result, {
+      userId,
+      query: body.query,
+      workspaceId,
+      projectId: body.projectId,
+    });
+    return { ...notice, ...result };
   }
 
   const searchRoute = createRoute({
@@ -1087,6 +1164,8 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         content: {
           "application/json": {
             schema: z.object({
+              // As on /knowledge/search.
+              notice: z.string().optional(),
               answer: z.string().nullable(),
               // Which answer this is — read from what happened (an IS that
               // predates `brief` answers in full and this says so). Absent
@@ -1217,6 +1296,12 @@ export function registerKnowledgeRoutes(app: HubHono): void {
         : null;
       return c.json(
         {
+          ...(await noticeOf(result, {
+            userId,
+            query: question,
+            workspaceId,
+            projectId: body.projectId,
+          })),
           answer: synthesis.answer,
           ...(synthesis.detail ? { detail: synthesis.detail } : {}),
           sources: synthesis.sources,

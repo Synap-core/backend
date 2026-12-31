@@ -33,6 +33,47 @@ const NOW = Date.parse("2026-10-26T12:00:00.000Z");
 const daysAgo = (d: number) => new Date(NOW - d * DAY).toISOString();
 const ask = (a: unknown): Ask => AskSchema.parse(a);
 
+describe("askCardView — a choice shows its question", () => {
+  // The slot two AIs filed (25 Dec 2026), as it reaches the card.
+  const options = [
+    { label: "Pursue", value: "pursue", recommended: true },
+    { label: "Nurture", value: "nurture" },
+    { label: "Drop", value: "drop" },
+  ];
+  const slot = (a: Record<string, unknown>): AskCardSlot => ({
+    label: "Brumelle decision",
+    owner: "human",
+    blockedReason: "decision",
+    why: "Good fit, but Annecy is outside our area.",
+    ask: ask({ mode: "choose", options, ...a }),
+  });
+
+  it("the prompt is the heading, the reason stays beside it", () => {
+    const view = askCardView(
+      slot({ prompt: "Pursue, nurture or drop Brumelle?" })
+    );
+    expect(view.heading).toBe("Pursue, nurture or drop Brumelle?");
+    expect(view.context).toBe("Good fit, but Annecy is outside our area.");
+    expect(view.answers.map((a) => a.label)).toEqual([
+      "Pursue",
+      "Nurture",
+      "Drop",
+    ]);
+  });
+
+  it("a choice with none, as every stored one, keeps its label", () => {
+    for (const a of [{}, { prompt: "  " }])
+      expect(askCardView(slot(a)).heading).toBe("Brumelle decision");
+  });
+
+  it("the answer's record keeps the question that was asked", () => {
+    const a = slot({ prompt: "Pursue, nurture or drop Brumelle?" }).ask!;
+    expect(buildAskSnapshot(a, null).prompt).toBe(
+      "Pursue, nurture or drop Brumelle?"
+    );
+  });
+});
+
 describe("askCardView — the founder's card", () => {
   const title =
     "Four observations will confirm or kill H1 and H2 by the end of the quarter";

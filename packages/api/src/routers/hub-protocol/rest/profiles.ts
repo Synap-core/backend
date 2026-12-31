@@ -186,11 +186,15 @@ export function registerProfilesRoutes(app: HubHono): void {
       });
       // The space's own kinds, then the ones it uses, then every other; same
       // rows, same order in both shapes.
-      const { profiles, relevanceError } = await orderProfilesForSpace(
-        { userId: c.get("userId") as string },
-        workspaceId,
-        result.profiles
-      );
+      const { profiles, relevanceError, hiddenByExtensions } =
+        await orderProfilesForSpace(
+          { userId: c.get("userId") as string },
+          workspaceId,
+          result.profiles
+        );
+      // Said beside the body, as `GET /views` does: the digest body is a list.
+      if (hiddenByExtensions)
+        c.header("X-Synap-Hidden-Kinds", String(hiddenByExtensions));
       if (detail === "full") {
         return c.json({
           ...result,

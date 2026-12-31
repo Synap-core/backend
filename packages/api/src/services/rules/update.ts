@@ -66,10 +66,13 @@ import {
   getActingAgentUserId,
   inArray,
   setAutomationStatus,
+  setSkillVersionContext,
   withCronTimezone,
 } from "@synap/database";
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
 import {
+  keepRecordClause,
+  AUTOMATION_SAVE_SPACE_KEY,
   MAX_AI_DISPATCHES_PER_DAY_KEY,
   MAX_RUNS_PER_DAY_KEY,
 } from "@synap-core/types/automations";
@@ -127,6 +130,8 @@ import { snapshotBehaviours } from "./create.js";
 export const RULE_RUN_POLICY_TRIGGER_KEYS = [
   MAX_RUNS_PER_DAY_KEY,
   MAX_AI_DISPATCHES_PER_DAY_KEY,
+  // Where it saves in no space: chosen on the behaviour, not in the sentence.
+  AUTOMATION_SAVE_SPACE_KEY,
 ] as const;
 
 export function withRunPolicy(
@@ -269,14 +274,45 @@ const RULE_EDIT_PATHS = [
   "metadata.strength",
 ] as const;
 
-/** The gate options for this edit: an agent's, on an approved rule, is held. */
+/**
+ * Does this rule own an automation that runs now? An edit then rewrites a live
+ * behaviour in place (`caller.update` below, as the person), whatever the
+ * rule's own approval says.
+ */
+async function ownsActiveAutomation(ruleId: string): Promise<boolean> {
+  const ids = await readRuleAutomationIds(ruleId);
+  if (ids.length === 0) return false;
+  const rows = await db
+    .select({ status: automations.status, metadata: automations.metadata })
+    .from(automations)
+    .where(inArray(automations.id, ids));
+  return rows.some(
+    (a) => a.status === "active" && isRuleOwned(a.metadata, ruleId)
+  );
+}
+
+/**
+ * The gate options for this edit. An agent's edit is held on an approved
+ * rule when it changes what was approved, and ALWAYS on an unapproved rule
+ * that owns an active automation: that edit rewrites the running automation,
+ * and the automation door would have made the same change a proposal, which
+ * no "auto" setting lifts (security review 23 Dec, finding C).
+ */
 async function ruleEditHold(
   row: RuleRow,
   input: UpdateRuleGovernedInput,
   edit: SkillEditToJudge
 ) {
   const byAgent = !!(getActingAgentUserId() ?? input.agentUserId);
-  if (!byAgent || !row.approved) return {};
+  if (!byAgent) return {};
+  if (!row.approved) {
+    return (await ownsActiveAutomation(row.id))
+      ? {
+          forcePropose: true as const,
+          forcedForMemberReason: "LIVE_RULE_AUTOMATION_EDIT",
+        }
+      : {};
+  }
   const needsApproval = await skillEditNeedsApproval({
     edit,
     existing: row,
@@ -574,7 +610,12 @@ export async function updateRuleGoverned(
     // replaces, also when a scope change re-creates it (decision 4dd3094e).
     const triggerConfig = await withCronTimezone(db, {
       triggerType: compiled.trigger.triggerType,
-      triggerConfig: withRunPolicy(compiled.trigger.triggerConfig, replaced),
+      // The sentence has no words for a `record` clause: it stays as stored.
+      triggerConfig: keepRecordClause(
+        compiled.trigger.triggerType,
+        withRunPolicy(compiled.trigger.triggerConfig, replaced),
+        replaced
+      ),
       replaces: replaced,
     });
     // Any owned automation we are NOT reusing is retired — including one left
@@ -702,28 +743,32 @@ export async function updateRuleGoverned(
 
   const metadata = nextRuleBlock({ behaviours, routing });
 
-  await db
-    .update(skills)
-    .set({
-      workspaceId: input.scope.kind === "workspace" ? workspaceId : null,
-      scope: input.scope.kind,
-      name: ruleNameFromIntent(intent),
-      description: intent,
-      // The rule's intent IS the fact an agent reads while reasoning — that is
-      // why a rule lives in `skills`. Editing the prose must edit the body.
-      body: intent,
-      // The strength rides beside the blob: absent in the edit keeps the
-      // stored one (the bag is carried), a value replaces it.
-      metadata: withRuleStrength(
-        {
-          ...((row.metadata as Record<string, unknown> | null) ?? {}),
-          [RULE_METADATA_KEY]: metadata,
-        },
-        input.strength ?? readRuleStrength(row.metadata)
-      ),
-      updatedAt: new Date(),
-    })
-    .where(eq(skills.id, input.ruleId));
+  await db.transaction(async (tx) => {
+    // Who wrote these words: the row keeps its owner whoever edits it.
+    await setSkillVersionContext(tx, { authorId: input.userId });
+    await tx
+      .update(skills)
+      .set({
+        workspaceId: input.scope.kind === "workspace" ? workspaceId : null,
+        scope: input.scope.kind,
+        name: ruleNameFromIntent(intent),
+        description: intent,
+        // The rule's intent IS the fact an agent reads while reasoning — that is
+        // why a rule lives in `skills`. Editing the prose must edit the body.
+        body: intent,
+        // The strength rides beside the blob: absent in the edit keeps the
+        // stored one (the bag is carried), a value replaces it.
+        metadata: withRuleStrength(
+          {
+            ...((row.metadata as Record<string, unknown> | null) ?? {}),
+            [RULE_METADATA_KEY]: metadata,
+          },
+          input.strength ?? readRuleStrength(row.metadata)
+        ),
+        updatedAt: new Date(),
+      })
+      .where(eq(skills.id, input.ruleId));
+  });
 
   // Idempotent (the links unique edge absorbs a replay), so re-linking an
   // automation the rule already had is a no-op and a newly compiled one gains

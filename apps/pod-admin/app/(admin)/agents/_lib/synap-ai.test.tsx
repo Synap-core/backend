@@ -439,6 +439,16 @@ describe("Agents: grouped by how they run", () => {
 // A person's Synap AI with no access yet (unset, synap-ai-ceiling.ts): the
 // one access chooser, inline, with Normal chosen, then Connect; the grid one
 // step away, under Customise.
+/** The pod's roles as the chooser reads them: no custom one, no holder yet. */
+const withRoles = () => {
+  h.answers.set("grantRoles.list", []);
+  h.answers.set("grantRoles.holders", {
+    canManage: true,
+    scope: "pod",
+    roles: [],
+  });
+};
+
 describe("/agents/[id]: connecting the person's Synap AI", () => {
   const unset = () => {
     answer();
@@ -451,11 +461,12 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     });
     h.answers.set("agentUsers.governance", { postures: { pod: null } });
     h.answers.set("governanceRules.podMode", { mode: "optimistic" });
+    withRoles();
     h.tab = "may";
     return renderToStaticMarkup(<AgentPage />);
   };
 
-  it("offers the presets with Normal pre-selected, Connect and Customise", () => {
+  it("offers the roles with Normal pre-selected, Connect and Customise", () => {
     const html = unset();
     const page = text(html);
     expect(page).toContain("Choose what it may do");
@@ -464,16 +475,21 @@ describe("/agents/[id]: connecting the person's Synap AI", () => {
     const radios = [...html.matchAll(/<input[^>]*type="radio"[^>]*>/g)].map(
       (m) => m[0]
     );
+    // The roles (never Full access), then how its writes land, a setting.
     expect(radios.map((r) => /value="([^"]+)"/.exec(r)?.[1])).toEqual([
-      "normal",
+      "agent-read-propose",
+      "agent-read-suggest",
+      "read-only-site",
+      "pod-default",
+      "create-with-undo",
       "ask-first",
-      "read-suggest",
     ]);
     const checked = radios.filter((r) => /\schecked(=|\s|>|\/)/.test(r));
-    expect(checked).toHaveLength(1);
-    expect(checked[0]).toContain('value="normal"');
+    expect(checked).toHaveLength(2);
+    expect(checked[0]).toContain('value="agent-read-propose"');
+    expect(checked[1]).toContain('value="pod-default"');
     expect(page).toContain("Normal");
-    expect(page).toContain("Asks first");
+    expect(page).toContain("Checks with you");
     expect(page).toContain("Read & suggest");
     // Its product name, never the preset's old system name.
     expect(page).not.toContain("AI — read & propose");
@@ -619,7 +635,7 @@ describe("/agents/[id]: the four tabs", () => {
     const html = renderToStaticMarkup(<AgentPage />);
     const page = text(html);
     expect(page).toContain("Deploy runbook");
-    expect(page).toContain("When it fits");
+    expect(html).toContain('aria-label="When it fits"');
     expect(page).toContain("Everywhere");
     expect(html).toContain('href="/knowhow/personalities/developer"');
     // The exception is marked, the default is not: Must, never Guidance;
@@ -635,7 +651,7 @@ describe("/agents/[id]: the four tabs", () => {
     expect(html).toContain(`href="${navHref("rules")}"`);
   });
 
-  it("an agent that connects by itself is told once that no rule is pushed", () => {
+  it("an agent that connects by itself is told once when its rules are sent", () => {
     answer();
     h.tab = "knows";
     h.answers.set(
@@ -648,10 +664,14 @@ describe("/agents/[id]: the four tabs", () => {
           delivery: "connects",
           agentType: null,
         },
+        lastSentAt: new Date().toISOString(),
       })
     );
     const page = text(renderToStaticMarkup(<AgentPage />));
-    expect(page.match(/no rule is pushed to it/g)?.length).toBe(1);
+    expect(page.match(/Its rules are sent when it starts work/g)?.length).toBe(
+      1
+    );
+    expect(page).toContain("Last sent");
   });
 
   it("a part the pod could not read is said, never folded into none", () => {
@@ -900,8 +920,9 @@ describe("Agents, review round 3", () => {
       agentUserId: h.id,
       grants: [],
     });
-    // The chooser reads how its writes land before it offers Connect.
+    // The chooser reads how its writes land and the roles before Connect.
     h.answers.set("agentUsers.governance", { postures: { pod: null } });
+    withRoles();
     const html = renderToStaticMarkup(<AgentPage />);
     const head = text(html.slice(0, html.indexOf("</header>")));
     expect(head).not.toMatch(/\bConnect\b/);
@@ -940,7 +961,10 @@ describe("Agents, review round 3", () => {
       unavailable: [],
     });
     const html = renderToStaticMarkup(<AgentPage />);
-    expect(html).toMatch(/data-where="space"[\s\S]*?Sillage/);
+    // The row is Know-how's own skill row; its place is its secondary line.
+    const row = html.slice(html.indexOf('data-row-id="s-6"'));
+    expect(row.slice(0, 2000)).toMatch(/Sillage/);
+    expect(text(row.slice(0, 2000))).not.toMatch(/Everywhere/);
     expect(text(html)).not.toContain("Everywhere");
   });
 
@@ -952,6 +976,22 @@ describe("Agents, review round 3", () => {
       defaultSlug: null,
       default: null,
       available: [],
+    });
+    // When the default is worn follows how the agent gets its know-how.
+    h.answers.set("knowhow.agentReach", {
+      agent: {
+        id: h.id,
+        name: null,
+        personUserId: ME,
+        delivery: "turn",
+        agentType: null,
+      },
+      workspaceId: null,
+      personality: null,
+      skills: [],
+      rules: [],
+      hiddenPersonal: 0,
+      unavailable: [],
     });
     expect(text(renderToStaticMarkup(<AgentPage />))).toContain(
       "Used in chat unless a space or channel sets one"

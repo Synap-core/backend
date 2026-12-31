@@ -19,6 +19,7 @@ import {
   relayCall,
   relayWaitingView,
   slotCall,
+  handBackCall,
   type AskSlot,
   type FormFieldView,
 } from "./ask-detail";
@@ -168,6 +169,8 @@ describe("askView — one control per mode", () => {
     expect(view.heading).toBe("Ship it?");
     expect(view.control).toEqual({
       mode: "confirm",
+      // Open by default: the person can always answer in their own words.
+      allowOther: true,
       answers: [
         {
           key: "yes",
@@ -240,6 +243,16 @@ describe("askView — one control per mode", () => {
         ["Numbers", false, null],
       ]
     );
+  });
+
+  it("confirm: says whether it takes the person's own words, open unless closed", () => {
+    expect(askView(slot({ mode: "confirm" })).control).toMatchObject({
+      mode: "confirm",
+      allowOther: true,
+    });
+    expect(
+      askView(slot({ mode: "confirm", allowOther: false })).control
+    ).toMatchObject({ mode: "confirm", allowOther: false });
   });
 
   it("choose: nothing is pre-selected without a recommendation", () => {
@@ -389,6 +402,7 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
       call: {
         sessionId: slot(ask).sessionId,
         expectedLabel: "Pick the hook",
+        askVersion: 1,
         value: { type: "confirm", confirmed: true },
         text: "ok",
         askFingerprint: askFingerprint(ask),
@@ -522,6 +536,7 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
     expect(built.ok && built.call).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
+      askVersion: 1,
       value: { type: "provide", ref: { kind: "connection", connectionId } },
       askFingerprint: askFingerprint(s.ask),
     });
@@ -547,13 +562,25 @@ describe("answerCall — checked with the pod's rule, carrying the fingerprint",
     expect(answerCall(slot(null), { type: "text", text: "  " }).ok).toBe(false);
   });
 
-  it("attest / ask-about carry the slot and the fingerprint", () => {
+  it("attest / ask-about carry the slot, the fingerprint and the version", () => {
     const s = slot({ mode: "act", url: "https://x.example" });
     expect(slotCall(s)).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
       askFingerprint: askFingerprint(s.ask),
+      askVersion: 1,
     });
+    expect(slotCall({ ...s, askVersion: 4 }).askVersion).toBe(4);
+  });
+
+  it("Not mine carries the slot and the version seen", () => {
+    const s = slot({ mode: "act", url: "https://x.example" });
+    expect(handBackCall(s)).toEqual({
+      sessionId: s.sessionId,
+      expectedLabel: s.label,
+      askVersion: 1,
+    });
+    expect(handBackCall({ ...s, askVersion: 4 }).askVersion).toBe(4);
   });
 });
 
@@ -746,13 +773,48 @@ describe("a relayed answer waiting for the tap", () => {
     expect(relayCall(s, "confirm")).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
+      askVersion: 1,
       confirmRelayed: true,
     });
     expect(relayCall(s, "reject")).toEqual({
       sessionId: s.sessionId,
       expectedLabel: s.label,
+      askVersion: 1,
       rejectRelayed: true,
     });
+  });
+});
+
+describe("the ask version the person saw goes back with their answer", () => {
+  const signal = {
+    kind: "owed-slot",
+    title: "Ship it?",
+    target: { kind: "session", id: "11111111-1111-4111-8111-111111111111" },
+    ask: { mode: "confirm" } as Ask,
+    pendingRelay: null,
+  };
+  const yes = { type: "confirm", confirmed: true } as const;
+
+  it("2 → 2 on the answer and on both relay taps", () => {
+    const s = askSlotOf({ ...signal, askVersion: 2 })!;
+    const built = answerCall(s, yes);
+    expect(built.ok && built.call.askVersion).toBe(2);
+    expect(relayCall(s, "confirm").askVersion).toBe(2);
+    expect(relayCall(s, "reject").askVersion).toBe(2);
+  });
+
+  it("a never-revised slot (no stored version) sends 1, the version the pod reads", () => {
+    const s = askSlotOf(signal)!;
+    const built = answerCall(s, yes);
+    expect(built.ok).toBe(true);
+    expect(built.ok && built.call.askVersion).toBe(1);
+    expect(relayCall(s, "confirm").askVersion).toBe(1);
+  });
+
+  it("a revision that keeps the ask still reads as a changed question", () => {
+    const seen = slot(choose);
+    expect(askStaleness(seen, slot(choose, { askVersion: 2 }))).toBe("changed");
+    expect(askStaleness(seen, slot(choose, { askVersion: 1 }))).toBe("same");
   });
 });
 
@@ -777,6 +839,7 @@ describe("answerCall — Refuse, on every mode (founder D2, 16 Nov 2026)", () =>
         call: {
           sessionId: slot(ask).sessionId,
           expectedLabel: slot(ask).label,
+          askVersion: 1,
           value: { type: "declined", reason: "Not this sprint" },
           askFingerprint: askFingerprint(ask),
         },
@@ -813,5 +876,70 @@ describe("withSlotLabel — a refusal names the slot by its label, not the key i
     expect(withSlotLabel(msg("X"), { label: "X", slotKey: "X" })).toBe(
       msg("X")
     );
+  });
+});
+
+describe("where the question was asked (anchor → about)", () => {
+  const DOC = "d0000000-0000-4000-8000-000000000001";
+  const confirm: Ask = { mode: "confirm", prompt: "Keep this price?" };
+
+  it("askSlotOf carries the signal's anchor and its title", () => {
+    const s = askSlotOf({
+      kind: "owed-slot",
+      title: "Price",
+      target: { kind: "session", id: "s1" },
+      ask: confirm,
+      slotAnchor: {
+        kind: "document",
+        documentId: DOC,
+        blockRef: { kind: "heading", text: "Vendors", occurrence: 1 },
+      },
+      slotAnchorTitle: " Pricing notes ",
+    });
+    expect(s?.anchor).toMatchObject({ kind: "document", documentId: DOC });
+    expect(s?.anchorTitle).toBe("Pricing notes");
+  });
+
+  it("askSlotOf carries none when the pod sent none (unreadable or asked nowhere)", () => {
+    const s = askSlotOf({
+      kind: "owed-slot",
+      title: "Price",
+      target: { kind: "session", id: "s1" },
+      ask: confirm,
+    });
+    expect(s).not.toHaveProperty("anchor");
+    expect(askView(s!).about).toBeNull();
+  });
+
+  it("askView names the document and its heading", () => {
+    const view = askView(
+      slot(confirm, {
+        anchor: {
+          kind: "document",
+          documentId: DOC,
+          blockRef: { kind: "heading", text: "Vendors", occurrence: 1 },
+          quote: "ignored when a heading is there",
+        },
+        anchorTitle: "Pricing notes",
+      })
+    );
+    expect(view.about).toEqual({
+      kind: "document",
+      id: DOC,
+      title: "Pricing notes",
+      passage: "Vendors",
+    });
+  });
+
+  it("askView falls back to a clipped quote, and to no title when untitled", () => {
+    const long = "word ".repeat(40).trim();
+    const view = askView(
+      slot(confirm, {
+        anchor: { kind: "document", documentId: DOC, quote: long },
+      })
+    );
+    expect(view.about?.title).toBeNull();
+    expect(view.about?.passage?.endsWith("…")).toBe(true);
+    expect(view.about!.passage!.length).toBeLessThanOrEqual(81);
   });
 });

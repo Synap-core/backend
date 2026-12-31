@@ -26,6 +26,7 @@
  *    with that schema; a tool that answers an error gets its schema appended.
  */
 
+import { readHarmlessForms } from "./harmless-forms.js";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js";
 
 import { CALL_TOOL_NAME } from "./call-tool-name.js";
@@ -121,20 +122,21 @@ export async function resolveDispatch(
         `${n(tool)} is in the tool group "${group}", which this key has not unlocked. Unlock it first: ${loadSkillCall(n("synap_load_skill"), group)}, then call ${n(CALL_TOOL_NAME)} again. Nothing was run.`
     );
   }
-  const raw = dispatcherArgs.arguments;
-  if (raw === undefined) {
+  const sent = dispatcherArgs.arguments;
+  if (sent === undefined) {
     return answer(
       (n) =>
         `${n(tool)} was not run: \`arguments\` was left out. Its input, to pass as \`arguments\` to ${n(CALL_TOOL_NAME)}:\n\n${schemaBlock(def)}`,
       false
     );
   }
-  if (!isPlainObject(raw)) {
+  if (!isPlainObject(sent)) {
     return answer(
       (n) =>
         `\`arguments\` must be an object: ${n(tool)}'s input. Nothing was run. Its input schema:\n\n${schemaBlock(def)}`
     );
   }
+  const raw = readHarmlessForms(sent, def.inputSchema);
   const missing = missingRequired(def, raw);
   if (missing.length > 0) {
     return answer(

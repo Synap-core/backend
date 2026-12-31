@@ -40,20 +40,51 @@ import {
 } from "./import-items.js";
 import {
   addImportChange,
+  IMPORT_UNIT_KEY_PROPERTY,
   type ImportChangedBy,
 } from "@synap-core/types/imports";
+import type { ImportUnitLabel } from "@synap/intelligence-client";
 import {
   copiesSource,
   countsAgainstNoteCap,
   DRAWN_FROM_NOTE_RELATION,
   drawnRecordCap,
   ownContentWeight,
+  passageSignal,
   recordsOverCap,
+  isInNote,
+  ORGANISATION_KINDS,
   reviewExtractedRecord,
+  claimFromPassage,
+  recordsPastSectionLimit,
+  sectionRunnersUp,
   sourceText,
+  fold,
+  namesAsWords,
   type ExtractedRecordDropReason,
   type KindShape,
+  type SourceText,
 } from "./extracted-records.js";
+import { noteUnits, type NoteUnit } from "./note-units.js";
+import {
+  canLabel,
+  claimInUnit,
+  createUnitsRun,
+  emptyUnitsEngineStats,
+  labelKinds,
+  labelNote,
+  LABEL_MODEL_UNAVAILABLE,
+  LABEL_MODEL_BUSY,
+  LABEL_BUSY_REASON,
+  LABEL_ROUTE_MISSING,
+  UNIT_UNANSWERED_REASON,
+  UNITS_ENGINE_FALLBACK,
+  type ImportEngine,
+  type Sleep,
+  type LabelCapableClient,
+  type UnitsEngineStats,
+  type UnitsRun,
+} from "./import-units.js";
 import {
   mergeStructureRunMeta,
   type StructureRunMeta,
@@ -189,6 +220,19 @@ export interface DeepStructureStats {
    * links go to the source note.
    */
   extractedDropped: Record<ExtractedRecordDropReason, number>;
+  /**
+   * Each record drawn out and not made, by title, with its note's file and
+   * why: the review names what a note did not give, instead of only counting
+   * it. Every drop reason is listed (round 29: a copy or a record with
+   * nothing of its own was only counted).
+   */
+  extractedFolded: ImportFoldedRecord[];
+  /**
+   * Records the AI drew out of the notes it answered for, every one of them:
+   * each ends made, merged into another record of the run
+   * (`duplicatesMerged`), or listed in `extractedFolded`.
+   */
+  extractedDrawn: number;
   /** Kept records whose copied section of the source was taken out. */
   sectionCopiesRemoved: number;
   /** Records made with no verified passage of their note (hollow, rule 7). */
@@ -210,6 +254,29 @@ export interface DeepStructureStats {
   /** The workspace the model most often suggested these notes belong in. */
   suggestedWorkspaceId?: string;
   byType: Record<string, number>;
+  /**
+   * The engine the run was asked to read with, when not today's (`units`,
+   * plan 4ad38d8f). Absent: the draw engine, as always.
+   */
+  importEngine?: ImportEngine;
+  /** Why the asked engine did not read the notes (`UNITS_ENGINE_FALLBACK`). */
+  engineFallback?: string;
+  /**
+   * Set when the pinned model (or the label route) went away after notes were
+   * labelled: the notes left were not labelled (`units.notLabelled`), never
+   * read by another model or engine. Names the model.
+   */
+  unitsStopped?: string;
+  /** Why each note in `notStructured` is, by its name, when the engine knows. */
+  notStructuredWhy?: Record<string, string>;
+  /**
+   * The units engine's counts. Its records are drawn records like any
+   * (`extractedDrawn` = units, each made, merged, or skipped and listed in
+   * `extractedFolded` with reason "skipped" and the model's `skipReason`).
+   */
+  units?: UnitsEngineStats;
+  /** The model the units were labelled with (`UnitsRun.pin`); null: none answered. */
+  unitsModel?: string | null;
   /** Wikilinks resolved to a batch entity or existing workspace entity. */
   wikilinkLinksResolved: number;
   /** Wikilinks with no match in the batch or workspace — skipped silently. */
@@ -221,9 +288,41 @@ export interface DeepStructureStats {
   homesByWorkspace: Record<string, number>;
 }
 
+/** A record drawn out of a note and folded into it (`DeepStructureStats.extractedFolded`). */
+export interface ImportFoldedRecord {
+  title: string;
+  /** The file of its note. */
+  file: string;
+  reason: ImportFoldReason;
+  /**
+   * Under "section-limit": the record its section gave instead. Absent when
+   * the section is too short to give any.
+   */
+  keptTitle?: string;
+  /** That record is itself past the note's record limit, so not made. */
+  keptPastCap?: boolean;
+  /** Under "skipped" (units engine): why the unit was left out, as the model said. */
+  skipReason?: string;
+  /** Under "skipped": the unit's place in its note (`NoteUnit.n`). */
+  unit?: number;
+  /** Under "skipped": the unit's passage, shown to the reviewer. */
+  text?: string;
+}
+
+/**
+ * Why a drawn record was folded into its note: a drop reason of its verdict,
+ * "older-copy", it only repeated an older copy of the note
+ * (`settleAgainstPod`), or "skipped", a unit the units engine left out
+ * (founder decision 4 of 27 Dec 2026: shown with its reason).
+ */
+export type ImportFoldReason =
+  ExtractedRecordDropReason | "older-copy" | "skipped";
+
 export interface DeepStructureResult {
   operations: CompositeProposalOperation[];
   stats: DeepStructureStats;
+  /** Note refs (`src<i>`) imported without an answer from the model. */
+  unansweredNoteRefs?: string[];
   /**
    * The IS run facts across every answered structure call, folded by
    * `mergeStructureRunMeta`. `null` when no answered call carried `meta`.
@@ -236,6 +335,70 @@ export interface DeepStructureResult {
    * Records linked to an existing entity are not listed.
    */
   recordSourceFileByRef: Map<string, string>;
+  /**
+   * The ref of each record kept for its section (rule 6) → the records that
+   * section folded, best first, made as any record and held aside. When the
+   * kept one only repeats an older copy of its note (`settleAgainstPod`), the
+   * first of them that does not takes its place.
+   */
+  sectionRunnersUp?: Map<string, SectionRunnerUp[]>;
+  /**
+   * The ref of each record drawn out of a note that was given a row, made or
+   * held aside as a runner-up: the quality report counts the ones still made
+   * (`accountDrawnRecords`).
+   */
+  drawnRecordRefs?: Set<string>;
+}
+
+/** A record its section folded, ready to take the kept one's place. */
+export interface SectionRunnerUp {
+  /** Its rows: the record, and what draws it from its note. */
+  operations: CompositeProposalOperation[];
+  /** What the rules changed on it, by its ref (`DeepStructureStats.changedBy`). */
+  changedBy: ImportChangedBy;
+  /** Its entry in `stats.extractedFolded`, taken out if it is made. */
+  folded: ImportFoldedRecord;
+}
+
+/**
+ * The runners-up made in a record's place leave the fold counts, where their
+ * section's pick put them (`DeepStructureResult.sectionRunnersUp`), and what
+ * the rules changed on them joins `changedBy`, unless `linked` says the record
+ * is now an older one. In place.
+ */
+export function takePromotedFolds(
+  promoted: Iterable<SectionRunnerUp>,
+  stats: {
+    extractedFolded: ImportFoldedRecord[];
+    extractedDropped: Record<ExtractedRecordDropReason, number>;
+    changedBy?: ImportChangedBy;
+  },
+  linked: ReadonlySet<string>
+): void {
+  for (const next of promoted) {
+    const at = stats.extractedFolded.indexOf(next.folded);
+    if (at < 0) continue;
+    stats.extractedFolded.splice(at, 1);
+    const reason = next.folded.reason;
+    if (reason !== "older-copy" && reason !== "skipped")
+      stats.extractedDropped[reason]--;
+    // The section's other folds named the record that folded: they now name
+    // the one made in its place.
+    const winner = next.folded.keptTitle;
+    const made = next.operations.find((op) => op.op === "create_entity");
+    if (winner && made && "title" in made && typeof made.title === "string")
+      for (const f of stats.extractedFolded)
+        if (
+          f.file === next.folded.file &&
+          f.reason === "section-limit" &&
+          f.keptTitle === winner
+        ) {
+          f.keptTitle = made.title;
+          delete f.keptPastCap;
+        }
+    for (const [ref, changes] of Object.entries(next.changedBy))
+      if (stats.changedBy && !linked.has(ref)) stats.changedBy[ref] = changes;
+  }
 }
 
 interface DeepStructureOptions {
@@ -328,6 +491,19 @@ interface DeepStructureOptions {
    */
   runWorkspaceId?: string | null;
   /**
+   * How records are drawn out of a note (plan 4ad38d8f): `draw` (default,
+   * today's) or `units` (the note cut into units, each labelled through the
+   * IS label route). An IS without that route reads the run with `draw`,
+   * said in `engineFallback`.
+   */
+  engine?: ImportEngine;
+  /**
+   * The engine state of the WHOLE import (`createUnitsRun`): one pin of the
+   * model and one engine decision, owned by the caller and handed to every
+   * chunk. Absent: this call is the whole import.
+   */
+  unitsRun?: UnitsRun;
+  /**
    * The first line of every structure call's `context`, before the note's
    * path and frontmatter: what the IS matches its source guidance on
    * (`resolveImportContextPrompt`, e.g. `/^Markdown/`). Absent → the context
@@ -345,6 +521,8 @@ export interface StructureRelationType {
 
 interface DeepStructureDeps {
   logger: { warn: (obj: unknown, msg: string) => void };
+  /** The wait before a busy model is asked again (tests pass their own). */
+  sleep?: Sleep;
 }
 
 /**
@@ -616,13 +794,101 @@ export function makeGraphResolver(
 }
 
 /**
+ * A record's kind and fields as the pod will take them (rule 43), for both
+ * engines. A knowledge record gets its canonical form and its required claim:
+ * the first usable of `claimFrom`, and a claim that only repeats the title
+ * takes the note's sentence from `passage` (`claimFromPassage`). Then the
+ * PREFLIGHT: required-property validation otherwise runs for the first time
+ * at materialize, where a throw aborts the WHOLE proposal; a record that
+ * cannot materialize under its kind becomes a `note` (same title and body),
+ * without the fields that failed (they would land as unmodeled keys on a
+ * note), rather than a hollow shell or a fabricated claim.
+ */
+async function preflightRecord(
+  record: {
+    slug: string;
+    title: string;
+    properties: Record<string, unknown>;
+    longBody?: string;
+    claimFrom: ReadonlyArray<unknown>;
+    passage?: string;
+  },
+  source: SourceText,
+  validateEntity: EntitySchemaValidator | undefined,
+  deps: DeepStructureDeps
+): Promise<{ slug: string; properties: Record<string, unknown> }> {
+  const { slug, title, longBody } = record;
+  // Keep proposal preflight and materialization aligned with capture: old
+  // ek_type inputs gain a canonical form but keep their original value.
+  let normalizedProperties = record.properties;
+  let knowledgeFormConflict: string | undefined;
+  if (slug === "knowledge") {
+    try {
+      normalizedProperties = normalizeKnowledgeProperties(normalizedProperties);
+      // The required claim: the title is its short handle. Without this
+      // every extracted knowledge item lacking a claim degraded to a note.
+      normalizedProperties = completeKnowledgeClaim(
+        normalizedProperties,
+        record.claimFrom
+      );
+      // A claim that only repeats the title takes the note's sentence.
+      normalizedProperties = claimFromPassage(
+        normalizedProperties,
+        title,
+        record.passage,
+        source
+      );
+    } catch (error) {
+      if (error instanceof KnowledgeFormConflictError) {
+        knowledgeFormConflict = error.message;
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  let effectiveSlug = slug;
+  if (knowledgeFormConflict) {
+    deps.logger.warn(
+      { profileSlug: slug, title, error: knowledgeFormConflict },
+      "deep import: conflicting Knowledge classifications — emitting as note instead"
+    );
+    effectiveSlug = "note";
+  } else if (validateEntity && slug !== "note") {
+    const { valid, errors, moved } = await validateEntity({
+      profileSlug: slug,
+      title,
+      properties: normalizedProperties,
+      ...(longBody ? { content: longBody } : {}),
+    });
+    if (moved?.length) {
+      normalizedProperties = moveMisnamedLifecycle(
+        normalizedProperties,
+        moved
+      ).properties;
+    }
+    if (!valid) {
+      deps.logger.warn(
+        { profileSlug: slug, title, errors },
+        "deep import: extracted entity fails its profile schema — emitting as note instead (would abort the proposal at apply)"
+      );
+      effectiveSlug = "note";
+    }
+  }
+  return {
+    slug: effectiveSlug,
+    properties: effectiveSlug === slug ? normalizedProperties : {},
+  };
+}
+
+/**
  * Run each prose item through multi-entity structure extraction and merge the
  * results into one deduplicated composite graph. Per-item failures (timeouts,
  * IS errors) are logged and skipped — the import proceeds with what succeeded.
  */
 export async function deepStructureImportItems(
   items: ImportItem[],
-  client: StructureCapableClient,
+  client: StructureCapableClient & Partial<LabelCapableClient>,
   opts: DeepStructureOptions,
   deps: DeepStructureDeps
 ): Promise<DeepStructureResult> {
@@ -647,7 +913,212 @@ export async function deepStructureImportItems(
   if (opts.seedExistingNames)
     for (const n of opts.seedExistingNames) seenTitles.add(normTitle(n));
   const wsVotes = new Map<string, number>(); // targetWorkspaceId → count
-  for (let start = 0; start < items.length; start += concurrency) {
+
+  // 1'. The units engine (plan 4ad38d8f), when asked for: each note cut into
+  //     units (`noteUnits`) and each unit labelled through the IS label route,
+  //     in batches (`labelNote`). A short note stays its note (no unit, no
+  //     call). The model of the import's first answered batch is pinned for
+  //     every later one, so notes are labelled one at a time until it is
+  //     known. An IS without the route reads the whole run with the draw
+  //     engine below, and says so (`engineFallback`).
+  let unitsEngine = opts.engine === "units";
+  let engineFallback: string | undefined;
+  let unitsStats: UnitsEngineStats | undefined;
+  const unitsRun = opts.unitsRun ?? createUnitsRun();
+  /** Why a note the units engine could not label is not structured. */
+  const whyNotStructured: Array<string | undefined> = new Array(items.length);
+  const unitsOf: Array<NoteUnit[] | undefined> = new Array(items.length);
+  const labelsOf: Array<Map<number, ImportUnitLabel> | undefined> = new Array(
+    items.length
+  );
+  if (unitsEngine && !unitsRun.fallback && !canLabel(client)) {
+    // Decided once for the import, before any note was labelled.
+    unitsRun.fallback = UNITS_ENGINE_FALLBACK;
+  }
+  if (unitsEngine && unitsRun.fallback) {
+    unitsEngine = false;
+    engineFallback = unitsRun.fallback;
+  }
+  if (unitsEngine && canLabel(client)) {
+    const labeller = client;
+    const counts = emptyUnitsEngineStats();
+    const pin = unitsRun.pin;
+    const kinds = labelKinds(
+      opts.validSlugs,
+      opts.kindShapes,
+      opts.availableProfiles
+    );
+    const spaces = opts.availableWorkspaces?.map((w) => ({
+      id: w.id,
+      name: w.name,
+    }));
+    const projects = opts.availableProjects?.map((p) => ({
+      id: p.id,
+      name: p.name,
+    }));
+    /** The import is not switched to another model or engine: say so, once. */
+    const stop = (reason: string) => {
+      unitsRun.stopped ??= reason;
+    };
+    /** This chunk called the label route. */
+    let called = false;
+    /** One note's units and labels; "missing" when the IS has no label route yet. */
+    const labelItem = async (i: number): Promise<"missing" | undefined> => {
+      const item = items[i];
+      if (!item.body || !item.body.trim()) return undefined;
+      const units = noteUnits(item.body, itemName(item));
+      if (units.length === 0) {
+        // Decision 3: a short note with few headings stays a note.
+        unitsOf[i] = [];
+        labelsOf[i] = new Map();
+        extracted[i] = { entities: [], relations: [] };
+        counts.stubNotes++;
+        return undefined;
+      }
+      if (unitsRun.stopped) {
+        counts.notLabelled++;
+        whyNotStructured[i] = unitsRun.stopped;
+        return undefined;
+      }
+      try {
+        called = true;
+        const out = await labelNote(
+          labeller,
+          {
+            note: {
+              path: itemName(item),
+              title: (item.title || "Imported note").slice(0, 300),
+            },
+            kinds,
+            ...(spaces?.length ? { spaces } : {}),
+            ...(projects?.length ? { projects } : {}),
+          },
+          units,
+          pin,
+          timeoutMs,
+          deps.sleep
+        );
+        if (!out.ok) {
+          if (out.code === LABEL_ROUTE_MISSING) {
+            // Before any note was labelled or any earlier chunk asked: the
+            // whole import is read with the draw engine. After: no other
+            // engine, the notes left stay unlabelled and are listed.
+            if (unitsRun.labelled === 0 && !unitsRun.engaged) return "missing";
+            stop(
+              unitsRun.labelled === 0
+                ? "the Intelligence Service has no import label route, found after earlier notes of this import were already sent to it"
+                : `the Intelligence Service lost its import label route after ${unitsRun.labelled} note(s) were labelled${
+                    pin.model ? ` with ${pin.model}` : ""
+                  }`
+            );
+            counts.notLabelled++;
+            whyNotStructured[i] = unitsRun.stopped;
+            return undefined;
+          }
+          if (out.code === LABEL_MODEL_UNAVAILABLE && pin.model) {
+            stop(
+              `the model ${pin.model} this import was read with is no longer available (${out.error})`
+            );
+            counts.notLabelled++;
+            whyNotStructured[i] = unitsRun.stopped;
+            return undefined;
+          }
+          // A failed call: the note is imported as its own note only, never
+          // read by another model.
+          whyNotStructured[i] =
+            out.code === LABEL_MODEL_BUSY
+              ? LABEL_BUSY_REASON
+              : `${out.code}: ${out.error}`;
+          deps.logger.warn(
+            { code: out.code, error: out.error, title: item.title },
+            "deep import: unit labels failed for item"
+          );
+          return undefined;
+        }
+        unitsRun.labelled++;
+        unitsOf[i] = units;
+        labelsOf[i] = out.labels;
+        counts.batches += out.batches;
+        extracted[i] = {
+          entities: [],
+          relations: [],
+          targetWorkspaceId: out.targetWorkspaceId,
+          targetProjectId: out.targetProjectId,
+          ...(out.meta ? { meta: out.meta } : {}),
+        };
+      } catch (err) {
+        whyNotStructured[i] = "unit labels failed";
+        deps.logger.warn(
+          { err, title: item.title },
+          "deep import: unit labels failed for item"
+        );
+      }
+      return undefined;
+    };
+    let missing = false;
+    for (
+      let start = 0;
+      start < items.length && !missing;
+      start += concurrency
+    ) {
+      const wave: number[] = [];
+      for (let k = start; k < Math.min(start + concurrency, items.length); k++)
+        wave.push(k);
+      if (pin.model) {
+        const outs = await Promise.all(wave.map(labelItem));
+        missing = outs.includes("missing");
+        if (missing && unitsRun.labelled > 0) {
+          // Notes of this wave were labelled: no other engine now.
+          missing = false;
+          stop(
+            `the Intelligence Service lost its import label route after notes were labelled${
+              pin.model ? ` with ${pin.model}` : ""
+            }`
+          );
+          wave.forEach((i: number, k: number) => {
+            if (outs[k] !== "missing") return;
+            counts.notLabelled++;
+            whyNotStructured[i] = unitsRun.stopped;
+          });
+        }
+      } else {
+        for (const i of wave) {
+          if ((await labelItem(i)) === "missing") {
+            missing = true;
+            break;
+          }
+        }
+      }
+      for (const i of wave) {
+        const r = extracted[i];
+        if (r?.targetWorkspaceId)
+          wsVotes.set(
+            r.targetWorkspaceId,
+            (wsVotes.get(r.targetWorkspaceId) ?? 0) + 1
+          );
+      }
+    }
+    if (missing) {
+      // Nothing of the units engine is kept: the run is read as it always was.
+      unitsRun.fallback = UNITS_ENGINE_FALLBACK;
+      unitsEngine = false;
+      engineFallback = UNITS_ENGINE_FALLBACK;
+      extracted.fill(null);
+      unitsOf.fill(undefined);
+      labelsOf.fill(undefined);
+      whyNotStructured.fill(undefined);
+      wsVotes.clear();
+    } else {
+      if (called) unitsRun.engaged = true;
+      unitsStats = counts;
+    }
+  }
+
+  for (
+    let start = 0;
+    !unitsEngine && start < items.length;
+    start += concurrency
+  ) {
     const waveHint = Array.from(seenTitles).slice(0, 120);
     const wave: number[] = [];
     for (let k = start; k < Math.min(start + concurrency, items.length); k++)
@@ -768,13 +1239,19 @@ export async function deepStructureImportItems(
   let itemsProcessed = 0;
   let itemsFailed = 0;
   const notStructured: string[] = [];
+  const notStructuredWhy: Record<string, string> = {};
   const emptySkipped: string[] = [];
+  const unansweredNoteRefs: string[] = [];
   const extractedDropped: Record<ExtractedRecordDropReason, number> = {
     "section-copy": 0,
     "no-own-content": 0,
     "over-note-cap": 0,
     "restates-note": 0,
+    "section-limit": 0,
   };
+  const extractedFolded: ImportFoldedRecord[] = [];
+  let extractedDrawn = 0;
+  const drawnRecordRefs = new Set<string>();
   let sectionCopiesRemoved = 0;
   let extractedWithoutExcerpt = 0;
   let extractedExcerptRejected = 0;
@@ -782,6 +1259,8 @@ export async function deepStructureImportItems(
   const kindCorrected: Record<string, number> = {};
   const changedBy: ImportChangedBy = {};
   const recordSourceFileByRef = new Map<string, string>();
+  const sectionRunnersUpByRef = new Map<string, SectionRunnerUp[]>();
+  let runnerUpCounter = 0;
   // A note's frontmatter `aliases` name the same subject: a record drawn out
   // under an alias takes the note's own name (so "Marie" and "Marie Dupont"
   // are one record when the vault says so), and a `[[alias]]` link resolves
@@ -806,6 +1285,390 @@ export async function deepStructureImportItems(
   // the batch has the same title.
   const srcRefOfItem: Array<string | undefined> = [];
 
+  /**
+   * The units engine's records of note `i` (plan 4ad38d8f): one per unit its
+   * label keeps (decision 2), checked by the rules that stay as checks
+   * (`reviewExtractedRecord` with its unit: kind evidence, which wins on kind,
+   * decision 8; no invented field; identity), then merged and preflighted as
+   * any record. Its passage is its unit, its claim the label's when the unit
+   * says it, and it carries its unit's key. A unit left out is listed with its
+   * reason (decision 4). A kept unit whose label `joins` an earlier unit
+   * makes no record: its text is added to the body of that unit's record
+   * (`joinTarget`, one record per idea). Then the people and organisations
+   * its kept units name, each made only when the identity rules pass
+   * (decision 1). The rules that made today's folds do not run: one record
+   * per section, the note's cap, restatement folds. Each record joins
+   * `localToRef`.
+   */
+  const drawUnitRecords = async (
+    i: number,
+    units: ReadonlyArray<NoteUnit>,
+    labels: ReadonlyMap<number, ImportUnitLabel>,
+    srcRef: string | undefined,
+    itemHome: ItemHome,
+    localToRef: Map<string, string>
+  ): Promise<void> => {
+    const counts = unitsStats;
+    if (!counts) return;
+    const item = items[i];
+    const source = sourceText(item.body ?? "");
+    const file = item.sourceFile ?? item.title;
+    const context = {
+      ...(opts.kindShapes ? { kinds: opts.kindShapes } : {}),
+      // Rule 8 reads what the note says outside its body too.
+      noteHeader: [
+        item.title,
+        ...(item.tags ?? []),
+        JSON.stringify(item.metadata ?? {}),
+      ].join("\n"),
+      noteTags: item.tags ?? [],
+      ...(srcRef ? { sourceTitle: item.title } : {}),
+    };
+    const named: Array<{ name: string; kind: string; unit: NoteUnit }> = [];
+    const unitByN = new Map(units.map((u) => [u.n, u] as const));
+    /**
+     * The record a unit's idea is in, by the unit's `n`, when its body is a
+     * unit's text: the unit made it, or joined it. A later unit may join it.
+     */
+    const recordOfUnit = new Map<
+      number,
+      {
+        op: Extract<CompositeProposalOperation, { op: "create_entity" }>;
+        ref: string;
+        texts: string[];
+      }
+    >();
+    /**
+     * The record unit `unit` joins when its label says it continues unit
+     * `m`, else undefined: m is an earlier unit of the note, under the same
+     * headings, whose idea is in a record this note made (never a unit
+     * skipped, merged into another record, or linked to a pod record). The
+     * IS checked the join; the pod does not trust it. A chain (3 joins 2,
+     * 2 joined 1) ends at the record of its first unit.
+     */
+    const joinTarget = (unit: NoteUnit, m: unknown) => {
+      if (typeof m !== "number" || !Number.isInteger(m) || m >= unit.n)
+        return undefined;
+      const earlier = unitByN.get(m);
+      if (
+        !earlier ||
+        earlier.headingPath.length !== unit.headingPath.length ||
+        earlier.headingPath.some((h, k) => h !== unit.headingPath[k])
+      )
+        return undefined;
+      return recordOfUnit.get(m);
+    };
+    for (const unit of units) {
+      extractedDrawn++;
+      counts.units++;
+      const label = labels.get(unit.n);
+      const shortTitle =
+        shortenTitle(
+          (typeof label?.title === "string" && label.title.trim()
+            ? label.title
+            : unit.text
+          ).split("\n")[0]
+        ) ||
+        item.title ||
+        "Untitled";
+      if (!label || !label.keep) {
+        counts.skipped++;
+        extractedFolded.push({
+          title: shortTitle,
+          file,
+          reason: "skipped",
+          skipReason: label
+            ? (typeof label.reason === "string" && label.reason.trim()) ||
+              "no reason given"
+            : UNIT_UNANSWERED_REASON,
+          unit: unit.n,
+          text: unit.text,
+        });
+        continue;
+      }
+      for (const n of label.names ?? [])
+        if (typeof n?.name === "string" && typeof n.kind === "string")
+          named.push({ name: n.name.trim(), kind: n.kind, unit });
+      // One record per idea (founder, round 37): a unit that only continues
+      // an earlier unit's idea adds its text to that record's body, after a
+      // blank line, and makes no record of its own; the record keeps its
+      // title, kind, claim and fields. A join the pod refuses, or one the IS
+      // dropped (its `join_dropped` flag), leaves the unit its own record.
+      const joins = label.joins;
+      const asksJoin = joins !== undefined && joins !== null;
+      const joined = asksJoin ? joinTarget(unit, joins) : undefined;
+      if (joined) {
+        joined.texts.push(unit.text.trim());
+        joined.op.content = joined.texts.join("\n\n");
+        recordOfUnit.set(unit.n, joined);
+        localToRef.set(`unit:${unit.n}`, joined.ref);
+        counts.joined++;
+        continue;
+      }
+      if (asksJoin || label.flags?.includes("join_dropped"))
+        counts.joinRefused++;
+      // An alias of a vault note is that note's subject, under its name.
+      const title = aliasTitleByNorm.get(normTitle(shortTitle)) ?? shortTitle;
+      // A kind the model was not offered is made as a note, and counted as
+      // its own thing, apart from the evidence-vs-label disagreements.
+      const offered =
+        typeof label.kind === "string" && opts.validSlugs.has(label.kind);
+      if (!offered) counts.invalidKinds++;
+      const modelSlug = offered ? (label.kind as string) : "note";
+      const claim = claimInUnit(label.claim, unit.text);
+      // Dropped here, or already by the IS (its `claim_dropped` flag).
+      if (
+        (typeof label.claim === "string" && label.claim.trim() && !claim) ||
+        label.flags?.includes("claim_dropped")
+      )
+        counts.claimsDropped++;
+      const properties =
+        label.properties && typeof label.properties === "object"
+          ? label.properties
+          : {};
+      const verdict = reviewExtractedRecord(
+        { slug: modelSlug, title, properties },
+        source,
+        opts.validSlugs,
+        { ...context, unit: { text: unit.text } }
+      );
+      inventedFieldsDropped += verdict.inventedFields.length;
+      if (!verdict.keep) {
+        // No check of this engine leaves a kept unit out; said if one does.
+        counts.skipped++;
+        extractedFolded.push({
+          title,
+          file,
+          reason: "skipped",
+          skipReason: `the import's checks left it out (${verdict.dropReason ?? "no-own-content"})`,
+          unit: unit.n,
+          text: unit.text,
+        });
+        continue;
+      }
+      if (verdict.retypedFrom) {
+        counts.kindDisagreements++;
+        const k = `${verdict.retypedFrom}>${verdict.slug}`;
+        kindCorrected[k] = (kindCorrected[k] ?? 0) + 1;
+      }
+      const slug = verdict.slug;
+      // One record per kind and title, or per link, across the run (rule 41).
+      const key = verdict.urlKey
+        ? `url|${verdict.urlKey}`
+        : `${slug}|${variantTitleKey(title)}`;
+      const existing = refByKey.get(key);
+      if (existing) {
+        duplicatesMerged++;
+        addImportChange(changedBy, existing, "duplicate-merged");
+        localToRef.set(`unit:${unit.n}`, existing);
+        continue;
+      }
+      const ref = `e${refCounter++}`;
+      drawnRecordRefs.add(ref);
+      refByKey.set(key, ref);
+      localToRef.set(`unit:${unit.n}`, ref);
+      const existingId = opts.resolveExisting
+        ? await opts.resolveExisting(slug, title)
+        : null;
+      if (existingId) {
+        operations.push(
+          applyHomeFields(
+            {
+              op: "create_entity" as const,
+              ref,
+              profileSlug: slug,
+              title,
+              existingEntityId: existingId,
+            },
+            itemHome
+          )
+        );
+        linkedToExisting++;
+        continue;
+      }
+      if (item.sourceFile) recordSourceFileByRef.set(ref, item.sourceFile);
+      if (verdict.retypedFrom)
+        addImportChange(changedBy, ref, "kind-corrected", {
+          from: verdict.retypedFrom,
+          to: verdict.slug,
+        });
+      if (verdict.inventedFields.length > 0)
+        addImportChange(changedBy, ref, "invented-fields-dropped", {
+          fields: verdict.inventedFields,
+        });
+      if (verdict.repeatedFields?.length)
+        addImportChange(changedBy, ref, "repeated-fields-dropped", {
+          fields: verdict.repeatedFields,
+        });
+      // Its body is its unit (a decision's whole sentence, rule 23); a
+      // link-only record is its link (rule 3).
+      const content =
+        verdict.content ?? (verdict.urlKey ? undefined : unit.text.trim());
+      const checked = await preflightRecord(
+        {
+          slug,
+          title,
+          // A knowledge record's claim is the label's, when its unit says it.
+          properties:
+            slug === "knowledge" && claim
+              ? { ...verdict.properties, ek_claim: claim }
+              : verdict.properties,
+          ...(content ? { longBody: content } : {}),
+          claimFrom: [claim, title],
+          passage: verdict.excerpt ?? content,
+        },
+        source,
+        opts.validateEntity,
+        deps
+      );
+      if (checked.slug !== slug) {
+        degradedToNote++;
+        degradedByProfile[slug] = (degradedByProfile[slug] ?? 0) + 1;
+      }
+      const op: Extract<CompositeProposalOperation, { op: "create_entity" }> =
+        applyHomeFields(
+          {
+            op: "create_entity",
+            ref,
+            profileSlug: checked.slug,
+            title,
+            properties: {
+              ...checked.properties,
+              [IMPORT_UNIT_KEY_PROPERTY]: unit.key,
+            },
+          },
+          itemHome
+        );
+      if (content) {
+        op.content = content;
+        documentCount++;
+        // A later unit may join it while its body is its unit.
+        if (content === unit.text.trim())
+          recordOfUnit.set(unit.n, { op, ref, texts: [content] });
+      }
+      // Any other kind says its claim as its description, when it says more
+      // than the title and is not the whole body.
+      const said = (t: string) => normTitle(t).replace(/(?<!\.)\.+$/, "");
+      if (
+        claim &&
+        checked.slug !== "knowledge" &&
+        said(claim) !== said(title) &&
+        !(content && normTitle(content) === normTitle(claim))
+      )
+        op.description = claim.slice(0, 2000);
+      operations.push(op);
+      byType[checked.slug] = (byType[checked.slug] ?? 0) + 1;
+    }
+
+    // The people and organisations the kept units name (decision 1): a name
+    // the unit says as whole words, of a kind the pod has, that the identity
+    // rules make a person or an organisation (rules 1, 2 and 9), named by the
+    // block of the note that names it (rule 26). Once per note.
+    const orgSlug = [...ORGANISATION_KINDS].find((k) => opts.validSlugs.has(k));
+    const seenNames = new Set<string>();
+    for (const { name, kind, unit } of named) {
+      const nameSlug =
+        kind === "person"
+          ? opts.validSlugs.has("person")
+            ? "person"
+            : undefined
+          : ORGANISATION_KINDS.has(kind)
+            ? orgSlug
+            : undefined;
+      const title = (aliasTitleByNorm.get(normTitle(name)) ?? name).slice(
+        0,
+        200
+      );
+      const key = `${nameSlug ?? kind}|${variantTitleKey(title)}`;
+      if (seenNames.has(key)) continue;
+      seenNames.add(key);
+      const says = namesAsWords(name);
+      if (!nameSlug || !says || !says(fold(unit.text.normalize("NFC")))) {
+        counts.namesRefused++;
+        continue;
+      }
+      // Already a record of the run (a unit's, another note's): this note
+      // links to it too.
+      const existing = refByKey.get(key);
+      if (existing) {
+        localToRef.set(`name:${key}`, existing);
+        continue;
+      }
+      const verdict = reviewExtractedRecord(
+        { slug: nameSlug, title },
+        source,
+        opts.validSlugs,
+        { ...context, unit: {} }
+      );
+      if (!verdict.keep || verdict.slug !== nameSlug) {
+        counts.namesRefused++;
+        continue;
+      }
+      const existingId = opts.resolveExisting
+        ? await opts.resolveExisting(nameSlug, title)
+        : null;
+      if (existingId) {
+        const ref = `e${refCounter++}`;
+        refByKey.set(key, ref);
+        localToRef.set(`name:${key}`, ref);
+        operations.push(
+          applyHomeFields(
+            {
+              op: "create_entity" as const,
+              ref,
+              profileSlug: nameSlug,
+              title,
+              existingEntityId: existingId,
+            },
+            itemHome
+          )
+        );
+        linkedToExisting++;
+        counts.namesMade++;
+        continue;
+      }
+      const checked = await preflightRecord(
+        {
+          slug: nameSlug,
+          title,
+          properties: verdict.properties,
+          ...(verdict.content ? { longBody: verdict.content } : {}),
+          claimFrom: [title],
+        },
+        source,
+        opts.validateEntity,
+        deps
+      );
+      // A name its kind's schema refuses is no person or organisation.
+      if (checked.slug !== nameSlug) {
+        counts.namesRefused++;
+        continue;
+      }
+      const ref = `e${refCounter++}`;
+      refByKey.set(key, ref);
+      localToRef.set(`name:${key}`, ref);
+      if (item.sourceFile) recordSourceFileByRef.set(ref, item.sourceFile);
+      const op: Extract<CompositeProposalOperation, { op: "create_entity" }> =
+        applyHomeFields(
+          {
+            op: "create_entity",
+            ref,
+            profileSlug: nameSlug,
+            title,
+            properties: checked.properties,
+          },
+          itemHome
+        );
+      if (verdict.content) {
+        op.content = verdict.content;
+        documentCount++;
+      }
+      operations.push(op);
+      byType[nameSlug] = (byType[nameSlug] ?? 0) + 1;
+      counts.namesMade++;
+    }
+  };
+
   for (let i = 0; i < items.length; i++) {
     const answered = extracted[i];
     const res = answered && Array.isArray(answered.entities) ? answered : null;
@@ -819,9 +1682,12 @@ export async function deepStructureImportItems(
         itemsFailed++;
         continue;
       }
+      if (whyNotStructured[i])
+        notStructuredWhy[itemName(items[i])] = whyNotStructured[i] as string;
       // The model gave no answer: the note itself is still imported below
       // (its body, folder, tags, links), only its extracted items are missing.
       notStructured.push(itemName(items[i]));
+      unansweredNoteRefs.push(`src${i}`);
     }
     itemsProcessed++;
     const localToRef = new Map<string, string>(); // note-local tempId → graph ref
@@ -830,8 +1696,9 @@ export async function deepStructureImportItems(
     // Stamped on every NEW create_entity from this item + the provenance note.
     // On within-batch duplicates, first op keeps its home (first wins).
     // The model's project pick counts only when it names a project the
-    // import sent it (never an invented id) that spans the note's space
-    // (never a project of another space, finding d6f57783).
+    // import sent it (never an invented id), the note itself names it, and it
+    // spans the note's space (never a project of another space, finding
+    // d6f57783). The records drawn from the note take the note's placement.
     const spaceHome = resolveItemHome(
       items[i],
       opts.runWorkspaceId ? {} : { ...(res ?? {}), targetProjectId: null },
@@ -840,7 +1707,8 @@ export async function deepStructureImportItems(
     const projectPick = fitProjectPick(
       res?.targetProjectId,
       spaceHome.targetWorkspaceId ?? opts.runWorkspaceId ?? null,
-      opts.availableProjects
+      opts.availableProjects,
+      items[i]
     );
     const itemHome: ItemHome = projectPick
       ? { ...spaceHome, projectId: projectPick }
@@ -896,6 +1764,29 @@ export async function deepStructureImportItems(
       srcRefOfItem[i] = srcRef;
     }
     if (!res) continue;
+    // The units engine draws its own records (`drawUnitRecords`), each
+    // `derived_from` its note, as below.
+    const unitsOfNote = unitsEngine ? unitsOf[i] : undefined;
+    if (unitsOfNote) {
+      await drawUnitRecords(
+        i,
+        unitsOfNote,
+        labelsOf[i] ?? new Map(),
+        srcRef,
+        itemHome,
+        localToRef
+      );
+      if (srcRef)
+        for (const entRef of new Set(localToRef.values()))
+          operations.push({
+            op: "create_relation",
+            type: DRAWN_FROM_NOTE_RELATION,
+            sourceRef: entRef,
+            targetRef: srcRef,
+          });
+      continue;
+    }
+    extractedDrawn += res.entities.length;
     const source = sourceText(items[i].body ?? "");
 
     // The model's links between records of this note: how many each record
@@ -964,6 +1855,7 @@ export async function deepStructureImportItems(
             ...(items[i].tags ?? []),
             JSON.stringify(items[i].metadata ?? {}),
           ].join("\n"),
+          noteTags: items[i].tags ?? [],
           // Rule 6 needs the note it restates: only a note made here.
           ...(srcRef
             ? {
@@ -975,46 +1867,120 @@ export async function deepStructureImportItems(
       );
       return { e, rawTitle, titleIsBody, title, verdict };
     });
+    // One record per section of the note, folded into it (rule 6), under its
+    // own reason: a part of the note is not the note, so it never describes
+    // it. Only into a note made here; before the cap, which counts kept
+    // records.
+    const drawn = reviewed.map(({ e, verdict }) => ({
+      keep: verdict.keep,
+      slug: verdict.slug,
+      ...(verdict.urlKey ? { urlKey: verdict.urlKey } : {}),
+      ...(verdict.drawnAsIdentity ? { drawnAsIdentity: true } : {}),
+      excerpt: verdict.excerpt ?? e.excerpt ?? e.properties?.excerpt,
+    }));
+    // Each record folded by that rule → the one kept instead (null: none).
+    let keptInstead = new Map<number, number | null>();
+    if (srcRef) {
+      const past = recordsPastSectionLimit(drawn, items[i].body ?? "");
+      keptInstead = past;
+      for (const k of past.keys()) {
+        const entry = reviewed[k]!;
+        entry.verdict = {
+          ...entry.verdict,
+          keep: false,
+          dropReason: "section-limit",
+        };
+      }
+    }
     const overCap = recordsOverCap(
       reviewed.map(({ e, verdict }) => ({
         weight: verdict.keep
           ? ownContentWeight(verdict, linksByTempId.get(e.tempId) ?? 0)
           : 0,
         counted: countsAgainstNoteCap(verdict),
+        signal: verdict.keep ? passageSignal(verdict.excerpt) : 0,
       })),
       drawnRecordCap(items[i].body ?? "")
     );
+    // Each record its section folded behind one that is made → that one, and
+    // its place in the line: it takes that place if the made one only repeats
+    // an older copy of the note (`settleAgainstPod`).
+    const runnerUpOf = new Map<number, { kept: number; rank: number }>();
+    if (srcRef) {
+      reviewed.forEach(({ verdict }, k) => {
+        if (!verdict.keep || overCap.has(k)) return;
+        sectionRunnersUp(drawn, items[i].body ?? "", k).forEach((next, rank) =>
+          runnerUpOf.set(next, { kept: k, rank })
+        );
+      });
+    }
+    const heldAside: Array<{
+      kept: number;
+      rank: number;
+      next: SectionRunnerUp;
+    }> = [];
 
     for (const [
       k,
       { e, rawTitle, titleIsBody, title, verdict },
     ] of reviewed.entries()) {
       inventedFieldsDropped += verdict.inventedFields.length;
-      if (!verdict.keep || overCap.has(k)) {
-        extractedDropped[
-          verdict.keep
-            ? "over-note-cap"
-            : (verdict.dropReason ?? "no-own-content")
-        ]++;
+      // A runner-up of its section (`runnerUpOf`): made below as any record,
+      // but held aside, uncounted, until it takes the kept one's place.
+      let standby:
+        { kept: number; rank: number; fold: ImportFoldedRecord } | undefined;
+      // A record the pod already holds is linked to it, passage or not.
+      const held =
+        verdict.describedOnly &&
+        Boolean(await opts.resolveExisting?.(verdict.slug, title));
+      if ((!verdict.keep && !held) || overCap.has(k)) {
+        const reason: ExtractedRecordDropReason = verdict.keep
+          ? "over-note-cap"
+          : (verdict.dropReason ?? "no-own-content");
+        extractedDropped[reason]++;
+        const kept =
+          reason === "section-limit" ? keptInstead.get(k) : undefined;
+        const fold: ImportFoldedRecord = {
+          title,
+          file: items[i].sourceFile ?? items[i].title,
+          reason,
+          ...(typeof kept === "number"
+            ? {
+                keptTitle: reviewed[kept]!.title,
+                ...(overCap.has(kept) ? { keptPastCap: true } : {}),
+              }
+            : {}),
+        };
+        // Every drop is listed, a copy and a record with nothing of its own
+        // included: its links go to the note all the same.
+        extractedFolded.push(fold);
+        const line = runnerUpOf.get(k);
+        if (line && reason === "section-limit") standby = { ...line, fold };
         // A stand-in for the note (rule 6): its own description goes to the
         // note, added to any it has (finding e05f534c).
+        // What is said of one part of a long note is not the note's
+        // description (`summarisesNote`).
         if (
           verdict.dropReason === "restates-note" &&
+          verdict.summarisesNote &&
           srcRef &&
           verdict.description
-        )
+        ) {
           describeSourceNote(operations, srcRef, verdict.description);
-        // The note took the stand-in's description: said on the note's card.
-        if (
-          verdict.dropReason === "restates-note" &&
-          srcRef &&
-          verdict.description
-        )
+          // The note took the stand-in's description: said on its card.
           addImportChange(changedBy, srcRef, "restatement-folded");
-        continue;
+        }
+        if (!standby) continue;
       }
-      if (verdict.copiedSection) sectionCopiesRemoved++;
-      if (verdict.retypedFrom) {
+      // What the rules changed on it: a runner-up keeps its own until made.
+      const changes: ImportChangedBy = standby ? {} : changedBy;
+      // A copy was taken OUT only when the record does not end up quoting the
+      // note anyway: rule 7 makes the verified passage the body of a record
+      // that lost its own (`verdict.excerpt`), and then nothing may claim the
+      // passage left the record.
+      const copyTakenOut = verdict.copiedSection && !verdict.excerpt;
+      if (copyTakenOut && !standby) sectionCopiesRemoved++;
+      if (verdict.retypedFrom && !standby) {
         const k = `${verdict.retypedFrom}>${verdict.slug}`;
         kindCorrected[k] = (kindCorrected[k] ?? 0) + 1;
       }
@@ -1026,6 +1992,8 @@ export async function deepStructureImportItems(
 
       const existing = refByKey.get(key);
       if (existing) {
+        // A runner-up the note already gives is no runner-up.
+        if (standby) continue;
         // First wins: do NOT re-home the original create_entity op.
         duplicatesMerged++;
         addImportChange(changedBy, existing, "duplicate-merged");
@@ -1033,10 +2001,41 @@ export async function deepStructureImportItems(
         continue;
       }
 
-      const ref = `e${refCounter++}`;
-      refByKey.set(key, ref);
-      localToRef.set(e.tempId, ref);
+      const ref = standby ? `ru${runnerUpCounter++}` : `e${refCounter++}`;
+      drawnRecordRefs.add(ref);
+      // Held aside, nothing else of the run joins it or links to it.
+      if (!standby) {
+        refByKey.set(key, ref);
+        localToRef.set(e.tempId, ref);
+      }
       const sourceFile = items[i].sourceFile;
+      /** The record's row, made, or held aside with what draws it from its note. */
+      const emit = (
+        op: Extract<CompositeProposalOperation, { op: "create_entity" }>
+      ) => {
+        if (!standby) return void operations.push(op);
+        heldAside.push({
+          kept: standby.kept,
+          rank: standby.rank,
+          next: {
+            operations: [
+              op,
+              ...(srcRef
+                ? [
+                    {
+                      op: "create_relation" as const,
+                      type: DRAWN_FROM_NOTE_RELATION,
+                      sourceRef: ref,
+                      targetRef: srcRef,
+                    },
+                  ]
+                : []),
+            ],
+            changedBy: changes,
+            folded: standby.fold,
+          },
+        });
+      };
 
       // Merge into the EXISTING graph: a confident title+type match against the
       // live workspace links to that entity (existingEntityId) instead of
@@ -1045,7 +2044,7 @@ export async function deepStructureImportItems(
         ? await opts.resolveExisting(slug, title)
         : null;
       if (existingId) {
-        operations.push(
+        emit(
           applyHomeFields(
             {
               op: "create_entity" as const,
@@ -1057,21 +2056,24 @@ export async function deepStructureImportItems(
             itemHome
           )
         );
-        linkedToExisting++;
+        if (!standby) linkedToExisting++;
         continue;
       }
       if (sourceFile) recordSourceFileByRef.set(ref, sourceFile);
       // What the rules changed on this record, and why: shown on its card.
       if (verdict.retypedFrom)
-        addImportChange(changedBy, ref, "kind-corrected", {
+        addImportChange(changes, ref, "kind-corrected", {
           from: verdict.retypedFrom,
           to: verdict.slug,
         });
-      if (verdict.copiedSection)
-        addImportChange(changedBy, ref, "section-copy-removed");
+      if (copyTakenOut) addImportChange(changes, ref, "section-copy-removed");
       if (verdict.inventedFields.length > 0)
-        addImportChange(changedBy, ref, "invented-fields-dropped", {
+        addImportChange(changes, ref, "invented-fields-dropped", {
           fields: verdict.inventedFields,
+        });
+      if (verdict.repeatedFields?.length)
+        addImportChange(changes, ref, "repeated-fields-dropped", {
+          fields: verdict.repeatedFields,
         });
 
       // Body precedence: the model's own `content` field (prompt rule 12 — the
@@ -1080,79 +2082,44 @@ export async function deepStructureImportItems(
       // arm every model-supplied body was dropped and typed entities carried no
       // prose at all.
       // A body or description that copies its source note was taken out by
-      // the verdict: the source note holds that text and links here.
+      // the verdict (`content` may then be the verified passage, rule 7).
+      // Out of a note made here, only the note's own words become a body.
+      const mayBeBody = (text: string) => !srcRef || isInNote(text, source);
       const longBody =
         verdict.content !== undefined
           ? verdict.content
-          : titleIsBody
+          : titleIsBody && mayBeBody(rawTitle)
             ? rawTitle
             : verdict.description !== undefined &&
-                shouldMaterializeAsDocument(verdict.description)
+                shouldMaterializeAsDocument(verdict.description) &&
+                mayBeBody(verdict.description)
               ? verdict.description
               : undefined;
       const shortDescription =
         !longBody && verdict.description
           ? String(verdict.description).slice(0, 2000)
           : undefined;
-      // Keep proposal preflight and materialization aligned with capture: old
-      // ek_type inputs gain a canonical form but keep their original value.
-      let normalizedProperties = verdict.properties;
-      let knowledgeFormConflict: string | undefined;
-      if (slug === "knowledge") {
-        try {
-          normalizedProperties =
-            normalizeKnowledgeProperties(normalizedProperties);
-          // The required claim: the title is its short handle. Without this
-          // every extracted knowledge item lacking a claim degraded to a note.
-          normalizedProperties = completeKnowledgeClaim(normalizedProperties, [
-            title,
-            e.description,
-          ]);
-        } catch (error) {
-          if (error instanceof KnowledgeFormConflictError) {
-            knowledgeFormConflict = error.message;
-          } else {
-            throw error;
-          }
-        }
-      }
-
-      // PREFLIGHT: required-property validation runs for the first time at
-      // materialize, where a throw aborts the WHOLE proposal. Check here against
-      // the real effective schema; an entity that cannot materialize under its
-      // extracted profile becomes a `note` (same title + body) rather than a
-      // hollow shell or a fabricated claim.
-      let effectiveSlug = slug;
-      if (knowledgeFormConflict) {
-        deps.logger.warn(
-          { profileSlug: slug, title, error: knowledgeFormConflict },
-          "deep import: conflicting Knowledge classifications — emitting as note instead"
-        );
-        effectiveSlug = "note";
+      const checked = await preflightRecord(
+        {
+          slug,
+          title,
+          properties: verdict.properties,
+          ...(longBody ? { longBody } : {}),
+          claimFrom: [title, e.description],
+          passage:
+            verdict.excerpt ??
+            (verdict.content && isInNote(verdict.content, source)
+              ? verdict.content
+              : undefined),
+        },
+        source,
+        opts.validateEntity,
+        deps
+      );
+      const effectiveSlug = checked.slug;
+      if (effectiveSlug !== slug && !standby) {
         degradedToNote++;
         degradedByProfile[slug] = (degradedByProfile[slug] ?? 0) + 1;
-      } else if (opts.validateEntity && slug !== "note") {
-        const { valid, errors, moved } = await opts.validateEntity({
-          profileSlug: slug,
-          title,
-          properties: normalizedProperties,
-          ...(longBody ? { content: longBody } : {}),
-        });
-        if (moved?.length) {
-          normalizedProperties = moveMisnamedLifecycle(
-            normalizedProperties,
-            moved
-          ).properties;
-        }
-        if (!valid) {
-          deps.logger.warn(
-            { profileSlug: slug, title, errors },
-            "deep import: extracted entity fails its profile schema — emitting as note instead (would abort the proposal at apply)"
-          );
-          effectiveSlug = "note";
-          degradedToNote++;
-          degradedByProfile[slug] = (degradedByProfile[slug] ?? 0) + 1;
-        }
       }
 
       const op: Extract<CompositeProposalOperation, { op: "create_entity" }> =
@@ -1162,26 +2129,37 @@ export async function deepStructureImportItems(
             ref,
             profileSlug: effectiveSlug,
             title,
-            // A degraded entity keeps its title + body but NOT the partial
-            // properties that failed validation under the original profile —
-            // they would land as unmodeled keys on a note.
-            properties: effectiveSlug === slug ? normalizedProperties : {},
+            properties: checked.properties,
           },
           itemHome
         );
       if (longBody) {
         op.content = longBody;
-        documentCount++;
+        if (!standby) documentCount++;
       } else if (shortDescription) {
         op.description = shortDescription;
       }
-      // A record with no passage of its note is hollow (rule 7), a link aside.
-      if (!verdict.excerpt && !verdict.urlKey) {
+      // A record made with no passage of its note as body is hollow (rule 7),
+      // a link aside.
+      if (
+        !(longBody && isInNote(longBody, source)) &&
+        !verdict.urlKey &&
+        !standby
+      ) {
         extractedWithoutExcerpt++;
         if (verdict.excerptRejected) extractedExcerptRejected++;
       }
-      operations.push(op);
-      byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
+      emit(op);
+      if (!standby) byType[effectiveSlug] = (byType[effectiveSlug] ?? 0) + 1;
+    }
+    // Each kept record's runners-up, best first, under the ref it is made as.
+    for (const { kept, next } of heldAside.sort((a, b) => a.rank - b.rank)) {
+      const ref = localToRef.get(reviewed[kept]!.e.tempId);
+      if (!ref) continue;
+      sectionRunnersUpByRef.set(ref, [
+        ...(sectionRunnersUpByRef.get(ref) ?? []),
+        next,
+      ]);
     }
 
     // Provenance links: each record drawn out of the note `derived_from` it
@@ -1309,11 +2287,28 @@ export async function deepStructureImportItems(
   for (const r of extracted) {
     structureMeta = mergeStructureRunMeta(structureMeta, r?.meta);
   }
+  // The engine asked for is the run's, recorded so a rerun replays it, with
+  // why it fell back. Nothing answered: no model, said as such.
+  if (opts.engine === "units") {
+    structureMeta = {
+      ...(structureMeta ?? {
+        engine: "degraded",
+        model: null,
+        provider: null,
+        promptVersion: "unknown",
+      }),
+      importEngine: "units",
+      ...(engineFallback ? { engineFallback } : {}),
+    };
+  }
 
   return {
     operations,
     structureMeta,
     recordSourceFileByRef,
+    sectionRunnersUp: sectionRunnersUpByRef,
+    drawnRecordRefs,
+    unansweredNoteRefs,
     stats: {
       itemsProcessed,
       itemsFailed,
@@ -1329,6 +2324,8 @@ export async function deepStructureImportItems(
       degradedToNote,
       degradedByProfile,
       extractedDropped,
+      extractedFolded,
+      extractedDrawn,
       sectionCopiesRemoved,
       extractedWithoutExcerpt,
       extractedExcerptRejected,
@@ -1341,6 +2338,15 @@ export async function deepStructureImportItems(
       wikilinkLinksResolved,
       wikilinkLinksUnresolved,
       homesByWorkspace,
+      ...(opts.engine === "units" ? { importEngine: "units" as const } : {}),
+      ...(engineFallback ? { engineFallback } : {}),
+      ...(unitsRun.stopped && unitsStats?.notLabelled
+        ? { unitsStopped: unitsRun.stopped }
+        : {}),
+      ...(Object.keys(notStructuredWhy).length > 0 ? { notStructuredWhy } : {}),
+      ...(unitsStats
+        ? { units: unitsStats, unitsModel: unitsRun.pin.model ?? null }
+        : {}),
     },
   };
 }

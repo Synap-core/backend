@@ -20,6 +20,8 @@ const h = vi.hoisted(() => {
     db: null as unknown,
     /** The agent turns the answer doors started (`triggerAutoRespond`). */
     wakes: [] as Array<Record<string, unknown>>,
+    /** Run once between a door's read of the open asks and its write. */
+    beforeWrite: null as null | (() => Promise<void>),
     async init(): Promise<unknown> {
       if (!state.db) {
         const { PGlite } = await import("@electric-sql/pglite");
@@ -86,7 +88,6 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   dispatchLifecycleTransition: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
@@ -103,7 +104,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,
@@ -137,12 +138,29 @@ vi.mock("../../../utils/trigger-auto-respond.js", () => ({
     return true;
   },
 }));
+vi.mock("../file-ask-context.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../file-ask-context.js")>();
+  return {
+    ...actual,
+    readFileAskContext: async (
+      ...a: Parameters<typeof actual.readFileAskContext>
+    ) => {
+      const context = await actual.readFileAskContext(...a);
+      const run = h.beforeWrite;
+      h.beforeWrite = null;
+      await run?.();
+      return context;
+    },
+  };
+});
 // Whose connection it is has its own suite (`provide-answer.pglite`).
 vi.mock("../provide-ref.js", () => ({
   checkProvideRef: async () => ({ ok: true, refName: null }),
 }));
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { whileWritesFail } from "../../../__tests__/while-writes-fail.js";
 import type { AnyTransitionPayload } from "@synap-core/types/lifecycle";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
@@ -152,12 +170,17 @@ import {
 import { settleMergedAsksReactionEffect } from "../../reactions/settle-merged-asks-effect.js";
 import { answerSessionSlot, attestSessionSlot } from "../session-answer.js";
 import { recheckMergedAsks } from "../merged-asks.js";
+import { updateFocusSession } from "../update-session.js";
+import { fileAsk } from "../file-ask.js";
+import { listOwedSlots } from "../owed-outputs.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
 const USER = randomUUID();
 const OTHER = randomUUID();
+const AGENT = randomUUID();
+const POD_WIDE = { workspaceLens: undefined, projectLens: undefined };
 const KEY = "connect";
 const CONNECTION = randomUUID();
 
@@ -245,6 +268,14 @@ async function deliver(): Promise<string[]> {
   }
 }
 
+/** The moves the doors owed, taken off the outbox to deliver by hand. */
+const owedMoves = async (): Promise<AnyTransitionPayload[]> =>
+  (
+    await q<{ transition: AnyTransitionPayload }>(
+      `delete from lifecycle_transition_outbox returning transition`
+    )
+  ).rows.map((r) => r.transition);
+
 const handOver = (sessionId: string) =>
   answerSessionSlot({
     sessionId,
@@ -276,6 +307,11 @@ beforeAll(async () => {
       [id, email]
     );
   }
+  await q(
+    `insert into users (id, name, email, user_type, agent_type, agent_metadata, created_by_user_id)
+     values ($1, 'Agent', 'a@x', 'agent', 'claude-code', '{}'::jsonb, $2)`,
+    [AGENT, USER]
+  );
 }, 120_000);
 
 beforeEach(async () => {
@@ -307,6 +343,41 @@ describe("the person did it: every merged ask is settled by it", () => {
     // A redelivered move finds nothing left to settle, and wakes nobody.
     await recheckMergedAsks([{ sessionId: first, key: KEY }]);
     expect(h.wakes).toHaveLength(3);
+  });
+
+  it("the same moves delivered twice settle each merged ask once", async () => {
+    const first = await session([connect()]);
+    const a = await session([connect("gmail", mergedInto(first))]);
+    const b = await session([connect("gmail", mergedInto(first))]);
+    await handOver(first);
+    const moves = await owedMoves();
+    for (const move of moves) await react(move);
+    const settled = [await slotOf(a), await slotOf(b)];
+    expect(settled.map((s) => s.answer?.value?.type)).toEqual([
+      "provide",
+      "provide",
+    ]);
+    for (const move of moves) expect(await react(move)).toEqual([]);
+    expect([await slotOf(a), await slotOf(b)]).toEqual(settled);
+    expect((await wokenSessions()).sort()).toEqual([first, a, b].sort());
+  });
+
+  it("failed on the second ask, the retry settles only that one", async () => {
+    const first = await session([connect()]);
+    const a = await session([connect("gmail", mergedInto(first))]);
+    const b = await session([connect("gmail", mergedInto(first))]);
+    await handOver(first);
+    const [move] = await owedMoves();
+    await whileWritesFail(
+      h.client,
+      "focus_sessions",
+      () => expect(react(move!)).rejects.toThrow(),
+      `new.id = '${b}'`
+    );
+    expect((await slotOf(b)).retiredReason).toBe("merged");
+    expect(await react(move!)).toEqual(["applied"]);
+    expect((await slotOf(b)).answer?.value?.type).toBe("provide");
+    expect((await wokenSessions()).sort()).toEqual([first, a, b].sort());
   });
 
   it("“I did this” on an act settles the merged acts as done", async () => {
@@ -366,6 +437,30 @@ describe("the first ask ended undone: the next one is the card", () => {
     expect((await slotOf(b)).answer?.value?.type).toBe("provide");
   });
 
+  it("failed halfway, the retry still leaves ONE card, the oldest", async () => {
+    const first = await session([connect()]);
+    const a = await session([connect("gmail", mergedInto(first))]);
+    const b = await session([connect("gmail", mergedInto(first))]);
+    const c = await session([connect("gmail", mergedInto(first))]);
+    await refuse(first);
+    const [move] = await owedMoves();
+    await whileWritesFail(
+      h.client,
+      "focus_sessions",
+      () => expect(react(move!)).rejects.toThrow(),
+      `new.id = '${c}'`
+    );
+    expect(await react(move!)).toEqual(["applied"]);
+    expect(await react(move!)).toEqual([]);
+    expect(isCard(await slotOf(a))).toBe(true);
+    for (const id of [b, c]) {
+      expect(await slotOf(id)).toMatchObject({
+        retiredReason: "merged",
+        mergedInto: { sessionId: a, key: KEY },
+      });
+    }
+  });
+
   it("withdrawn: a merged ask is the card", async () => {
     const first = await session([connect()]);
     const a = await session([connect("gmail", mergedInto(first))]);
@@ -415,5 +510,167 @@ describe("the first ask ended undone: the next one is the card", () => {
     await refuse(first);
     await deliver();
     expect((await slotOf(a)).retiredReason).toBe("merged");
+  });
+});
+
+describe("filing: one open ask per cause, across a person's sessions", () => {
+  const ask = async (o: ExpectedOutput, userId = USER) => {
+    // Declared first, then handed over: as an agent does. `delegatedTo` names
+    // whom the answer wakes.
+    const id = await session(
+      [
+        {
+          key: KEY,
+          kind: "access",
+          label: o.label,
+          delegatedTo: "claude-code",
+        } as ExpectedOutput,
+      ],
+      userId
+    );
+    const {
+      owedSince: _s,
+      delegatedTo: _d,
+      ...declared
+    } = o as unknown as Record<string, unknown>;
+    const res = await updateFocusSession({
+      sessionId: id,
+      userId,
+      agentUserId: AGENT,
+      expectedOutputs: [
+        { ...declared, unblocks: "The import" } as unknown as ExpectedOutput,
+      ],
+    });
+    expect(res).toMatchObject({ status: "updated" });
+    return { id, warnings: (res as { warnings?: string[] }).warnings ?? [] };
+  };
+
+  it("the same connection asked by two sessions is one card, and the second agent is told", async () => {
+    const first = await ask(connect("gmail"));
+    const second = await ask(connect("Gmail"));
+    expect(isCard(await slotOf(first.id))).toBe(true);
+    expect(await slotOf(second.id)).toMatchObject({
+      retiredReason: "merged",
+      mergedInto: { sessionId: first.id, key: KEY },
+    });
+    expect(second.warnings.join("\n")).toContain(`answer:${first.id}/${KEY}`);
+    const owed = await listOwedSlots({
+      userId: USER,
+      scope: POD_WIDE,
+      limit: 10,
+    });
+    expect(owed.map((s) => s.sessionId)).toEqual([first.id]);
+
+    // End to end: the one answer settles both and wakes each once.
+    await deliver();
+    await handOver(first.id);
+    await deliver();
+    expect((await slotOf(second.id)).answer?.value?.type).toBe("provide");
+    expect((await wokenSessions()).sort()).toEqual(
+      [first.id, second.id].sort()
+    );
+  });
+
+  it("the block door merges too", async () => {
+    const first = await ask(connect("gmail"));
+    const id = await session([
+      { key: KEY, kind: "access", label: "Mailbox" } as ExpectedOutput,
+    ]);
+    const res = await fileAsk({
+      sessionId: id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedLabel: "Mailbox",
+      blockedReason: "credential",
+      why: "The import reads it",
+      unblocks: "The import",
+      ask: connect("gmail").ask,
+    } as never);
+    expect(res.status).toBe("blocked");
+    expect((await slotOf(id)).mergedInto).toEqual({
+      sessionId: first.id,
+      key: KEY,
+    });
+  });
+
+  it("the same act (one subjectKey) is one card", async () => {
+    const first = await ask(act("dns:token"));
+    const second = await ask(act("DNS:token"));
+    expect((await slotOf(second.id)).mergedInto?.sessionId).toBe(first.id);
+  });
+
+  it.each([
+    ["two services", connect("gmail"), connect("slack")],
+    ["two subjects", act("dns:token"), act("dns:zone")],
+    [
+      "a secret",
+      connect("x", {
+        ask: { mode: "provide", provide: { kind: "secret", name: "KEY" } },
+      }),
+      connect("x", {
+        ask: { mode: "provide", provide: { kind: "secret", name: "KEY" } },
+      }),
+    ],
+    [
+      "a confirm",
+      act("deploy:eu", { ask: { mode: "confirm", prompt: "Deploy?" } }),
+      act("deploy:eu", { ask: { mode: "confirm", prompt: "Deploy?" } }),
+    ],
+    [
+      "a choose",
+      act("deploy:eu", {
+        ask: { mode: "choose", options: [{ label: "A" }, { label: "B" }] },
+      }),
+      act("deploy:eu", {
+        ask: { mode: "choose", options: [{ label: "A" }, { label: "B" }] },
+      }),
+    ],
+  ])("%s: two cards", async (_name, one, two) => {
+    const a = await ask(one);
+    const b = await ask(two);
+    expect(isCard(await slotOf(a.id))).toBe(true);
+    expect(isCard(await slotOf(b.id))).toBe(true);
+  });
+
+  it("another person's open ask is never joined", async () => {
+    await ask(connect("gmail"), OTHER);
+    expect(isCard(await slotOf((await ask(connect("gmail"))).id))).toBe(true);
+  });
+
+  it("a first ask answered while the second was being filed settles the second", async () => {
+    const first = await ask(connect("gmail"));
+    h.beforeWrite = async () => {
+      await handOver(first.id);
+      // Its move is delivered before the second ask exists: nobody to settle.
+      await deliver();
+    };
+    const second = await ask(connect("gmail"));
+    expect((await slotOf(second.id)).answer?.value?.type).toBe("provide");
+    expect(
+      (await wokenSessions()).filter((id) => id === second.id)
+    ).toHaveLength(1);
+  });
+
+  it("one merged asker asking again leaves the others merged", async () => {
+    const first = await ask(connect("gmail"));
+    const a = await ask(connect("gmail"));
+    const b = await ask(connect("gmail"));
+    await handOver(first.id);
+    await deliver();
+    // a's agent asks again after the answer: a new card, only in a.
+    const again = await fileAsk({
+      sessionId: a.id,
+      userId: USER,
+      agentUserId: AGENT,
+      expectedLabel: KEY,
+      blockedReason: "credential",
+      why: "It expired",
+      unblocks: "The import",
+      ask: connect("gmail").ask,
+    } as never);
+    expect(again.status).toBe("blocked");
+    expect(isCard(await slotOf(a.id))).toBe(true);
+    expect((await slotOf(b.id)).answer?.value?.type).toBe("provide");
+    expect((await slotOf(first.id)).answer?.value?.type).toBe("provide");
   });
 });

@@ -1,8 +1,9 @@
 import type { Ask } from "../ask/index.js";
 
 /**
- * The `ExpectedOutput.kind` an ESCALATED criterion is filed under, when the
- * automatic attempts are exhausted and the human must grade it.
+ * The `ExpectedOutput.kind` of a criterion's GRADE slot: the person's pass or
+ * fail on a check addressed to them. (Until 25 Dec 2026 a failed check filed one
+ * too; such an old slot asks nobody: `isCheckTheAgentKeeps`.)
  *
  * ONE definition, and it lives HERE rather than beside the service that writes
  * it, because the readers are UIs: a needs-you tray must tell a criterion slot

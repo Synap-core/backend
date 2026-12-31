@@ -10,7 +10,12 @@
  * `markdown-view`), with NO embed host: nothing in it asks the pod. The pod
  * serves a markdown body in its readable form (every embed already replaced
  * by its author's fallback, ids redacted), so there is nothing to look up.
- * A web page (an HTML body) is not drawn here yet: it says so.
+ * A web page runs in its sandboxed frame (`published-page-frame.tsx`), from
+ * what the pod took when it was published. A file (a PDF) has no text to
+ * draw: the page says what it is.
+ *
+ * A web page fills the window under one slim bar: it brings its own title and
+ * layout, and a frame inside a card would scroll within a page that scrolls.
  *
  * States, one at a time: opening (a skeleton the shape of the text), the
  * copy, a missing copy (every kind of miss: ONE state, the pod's one 404),
@@ -29,12 +34,14 @@ import {
   CONTENT_PARSE_LIMIT,
   prepareContent,
 } from "../object/content/markdown-model";
-import { publicCopyT } from "./copy";
+import { publicCopyT, type PublicCopyKey } from "./copy";
+import { PublishedPageFrame } from "./published-page-frame";
 import {
   publishedDay,
   readPublicCopy,
   type PublicCopy,
   type PublicCopyRead,
+  type PublicFileType,
 } from "./public-copy-model";
 
 /** The page as drawn from one read: no fetch, no state. */
@@ -46,13 +53,24 @@ export function PublicCopyView({
   onRetry: () => void;
 }) {
   const t = publicCopyT(ambientCatalogLocale());
+  if (
+    read.state === "ready" &&
+    read.copy.body?.page &&
+    read.copy.properties.length === 0
+  ) {
+    return <PageCopy copy={read.copy} page={read.copy.body.page} />;
+  }
   return (
     <div className="min-h-dvh">
       <header className="flex h-12 items-center border-b border-foreground/[0.06] px-4">
         <SynapLockup />
       </header>
       <main
-        className="mx-auto flex w-full max-w-[72ch] flex-col gap-4 px-4 py-8 sm:py-12"
+        className={`mx-auto flex w-full ${
+          read.state === "ready" && read.copy.body?.page
+            ? "max-w-5xl"
+            : "max-w-[72ch]"
+        } flex-col gap-4 px-4 py-8 sm:py-12`}
         data-public-copy={read.state}
       >
         {read.state === "loading" && (
@@ -119,38 +137,101 @@ function Notice({
 }) {
   return (
     <section role={alert ? "alert" : undefined} className="flex flex-col gap-2">
-      <h1 className="font-heading text-[22px] font-medium tracking-tight text-foreground">
+      <h1 className="font-heading type-title font-medium tracking-tight text-foreground">
         {title}
       </h1>
-      <p className="text-[14px] leading-relaxed text-foreground/70">{body}</p>
+      <p className="type-row-title leading-relaxed text-foreground/70">
+        {body}
+      </p>
       {children}
     </section>
+  );
+}
+
+/** A published web page, full window: the bar says whose, when and what it is. */
+function PageCopy({ copy, page }: { copy: PublicCopy; page: string }) {
+  const locale = ambientCatalogLocale();
+  const t = publicCopyT(locale);
+  const title = copy.title ?? t("page.untitled");
+  const day = formatAbsoluteDate(publishedDay(copy.publishedOn), Date.now(), {
+    locale,
+  });
+  return (
+    <div className="flex h-dvh flex-col">
+      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-foreground/[0.06] px-4">
+        <SynapLockup />
+        <p className="type-meta text-foreground/65">
+          {/* Seen, not only heard: a full-window page is its author's, not Synap's. */}
+          {t("page.title")} ·{" "}
+          <time dateTime={copy.publishedOn}>
+            {t("page.publishedOn", { date: day })}
+          </time>
+          <span className="sr-only"> {t("page.readOnly")}</span>
+        </p>
+      </header>
+      <main className="min-h-0 flex-1" data-public-copy="ready">
+        <h1 className="sr-only">{title}</h1>
+        <PublishedPageFrame page={page} title={title} fill />
+      </main>
+    </div>
+  );
+}
+
+/** What a copy with nothing to draw is, in words. */
+const FILE_WORDS = {
+  pdf: "page.file.pdf",
+  docx: "page.file.docx",
+  whiteboard: "page.file.whiteboard",
+} as const satisfies Record<PublicFileType, PublicCopyKey>;
+
+function CopyBody({ copy, title }: { copy: PublicCopy; title: string }) {
+  const { body, file } = copy;
+  if (body?.format === "markdown" && body.content.trim()) {
+    return (
+      <ContentBody
+        prepared={prepareContent(body.content, "markdown", {
+          maxChars: CONTENT_PARSE_LIMIT,
+        })}
+      />
+    );
+  }
+  if (body?.page) return <PublishedPageFrame page={body.page} title={title} />;
+  const words: PublicCopyKey = file
+    ? FILE_WORDS[file]
+    : body?.format === "html"
+      ? "page.notText"
+      : "page.empty";
+  return (
+    <p className="type-row-title text-foreground/65" data-public-copy-empty="">
+      {publicCopyT(ambientCatalogLocale())(words)}
+    </p>
   );
 }
 
 function CopyArticle({ copy }: { copy: PublicCopy }) {
   const locale = ambientCatalogLocale();
   const t = publicCopyT(locale);
+  const title = copy.title ?? t("page.untitled");
   const day = formatAbsoluteDate(publishedDay(copy.publishedOn), Date.now(), {
     locale,
   });
   return (
     <article className="flex flex-col gap-4">
       <header className="flex flex-col gap-1.5">
-        <h1 className="font-heading text-[26px] font-medium leading-tight tracking-tight text-foreground">
-          {copy.title ?? t("page.untitled")}
+        <h1 className="font-heading type-display font-medium leading-tight tracking-tight text-foreground">
+          {title}
         </h1>
-        <p className="text-[12.5px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           <time dateTime={copy.publishedOn}>
             {t("page.publishedOn", { date: day })}
           </time>
         </p>
-        <p className="text-[12.5px] leading-relaxed text-foreground/65">
+        <p className="type-meta leading-relaxed text-foreground/65">
           {t("page.readOnly")}
         </p>
       </header>
       {copy.properties.length > 0 && (
-        <dl className="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-4 gap-y-1.5 border-y border-foreground/[0.06] py-3 text-[13px]">
+        <dl className="grid grid-cols-[minmax(0,10rem)_1fr] gap-x-4 gap-y-1.5 border-y border-foreground/[0.06] py-3 type-caption">
           {copy.properties.map(([key, value]) => (
             <div key={key} className="contents">
               <dt className="text-foreground/65">{humanizeToken(key)}</dt>
@@ -161,17 +242,7 @@ function CopyArticle({ copy }: { copy: PublicCopy }) {
           ))}
         </dl>
       )}
-      {copy.body?.format === "markdown" && copy.body.content.trim() ? (
-        <ContentBody
-          prepared={prepareContent(copy.body.content, "markdown", {
-            maxChars: CONTENT_PARSE_LIMIT,
-          })}
-        />
-      ) : (
-        <p className="text-[14px] text-foreground/65" data-public-copy-empty="">
-          {t(copy.body?.format === "html" ? "page.notText" : "page.empty")}
-        </p>
-      )}
+      <CopyBody copy={copy} title={title} />
     </article>
   );
 }

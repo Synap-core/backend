@@ -37,7 +37,8 @@ export const IS_ONLY_TOOL_TOKENS: Record<string, string> = {
   get_profile:
     "in-app assistant only; list_profiles returns each kind's fields",
   get_bento_schema: "in-app assistant only (workspace layout read)",
-  focus_surface: "in-app assistant only (drives the user's open screen)",
+  focus_surface:
+    "in-app assistant only; from an agent door use show_surface (the person's screen)",
   link_entity_to_thread:
     "in-app assistant only (binds the current chat thread)",
   link_document_to_thread:
@@ -108,12 +109,6 @@ export const NOT_A_DOOR_TOOL_TOKENS: Record<string, string> = {
     "a cleanup pack action (`CLEANUP_PACK_ACTIONS`, @synap-core/types/pod-hygiene), an item of the builtin verb pod_hygiene.propose_pack run through run_capability, not a tool",
   link_use:
     "a pod health metric key (`work.link_use`, services/health/metrics), read through synap_diagnose type work, not a tool",
-  run_flow:
-    'a reaction rule effect (`{ effect: "run_flow" }`, a `ReactionDo` in packages/jobs/src/utils/reactions.ts) that runs an automation, not a tool',
-  start_playbook:
-    'a reaction rule effect (`{ effect: "start_playbook" }`, a `ReactionDo` in packages/jobs/src/utils/reactions.ts) that starts a playbook run, not a tool',
-  create_next_occurrence:
-    'a reaction rule effect (`{ effect: "create_next_occurrence" }`, a `ReactionDo` in packages/jobs/src/utils/reactions.ts) that files a recurring thing\'s next occurrence, not a tool',
 };
 
 /** Human door name for the closing note. Product copy, not a domain token. */

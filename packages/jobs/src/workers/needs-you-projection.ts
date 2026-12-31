@@ -18,6 +18,8 @@ export interface NeedsYouProjectionJob {
   factType: string;
   subjectId: string;
   factId: string | null;
+  /** Who the fact names; absent on a job queued before this field. */
+  userId?: string | null;
 }
 
 export const NEEDS_YOU_SHADOW_CRON = "*/5 * * * *";

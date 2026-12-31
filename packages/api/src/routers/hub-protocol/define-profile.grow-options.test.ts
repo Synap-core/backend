@@ -12,6 +12,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ProfileRepository,
   ProfileResolutionService,
   type EffectiveProperty,
 } from "@synap/database";
@@ -44,6 +45,11 @@ async function declare(
     ProfileResolutionService.prototype,
     "getEffectiveProperties"
   ).mockResolvedValue([storedField]);
+  // The kind is stored under this exact slug (the door looks it up first).
+  vi.spyOn(ProfileRepository.prototype, "getBySlug").mockResolvedValue({
+    id: "p1",
+    slug: "user_observation",
+  } as never);
   const calls = {
     create: [] as Array<Record<string, unknown>>,
     update: [] as Array<Record<string, unknown>>,

@@ -44,6 +44,10 @@ export const en = {
   // A product name, the same in every language.
   "access.synapAi.name": "Synap AI",
   "access.panel.change": "Change",
+  "access.panel.changeRole": "Change role",
+  // The door to an agent's or a computer's page, where its access is set.
+  "access.changeOnPage": "Change on {name}’s page",
+  "access.synapAi.may": "Synap AI may do:",
   "access.panel.where.everywhere": "Everywhere",
   "access.panel.where.spaces": "in {spaces}",
   "access.panel.where.more":
@@ -100,7 +104,7 @@ export const en = {
     "{name} will no longer delete or approve in {things}.",
   "access.editor.change.where": "Where it acts changes too.",
   "access.editor.change.ceiling":
-    "{computer}’s limit for its agents rises to {level} in {things}.",
+    "{computer} and its agents go up to {level} in {things}.",
   "access.editor.change.sameKey": "Same key, nothing else changes.",
   "access.editor.save": "Save",
   "access.editor.cancel": "Cancel",
@@ -165,7 +169,7 @@ export const en = {
   "access.request.notFound.title": "No such request",
   "access.request.notFound.body":
     "It may be another person’s, or the link is wrong.",
-  "access.request.failed": "Couldn’t allow it. Nothing changed.",
+  "access.request.failed": "Couldn’t allow it.",
   "access.request.dismissFailed": "Couldn’t set it aside. Nothing changed.",
 
   "list.and": " and ",
@@ -193,6 +197,9 @@ export const fr: Catalog<typeof en> = {
   "access.panel.title": "Ce qu’il peut faire",
   "access.synapAi.name": "Synap AI",
   "access.panel.change": "Modifier",
+  "access.panel.changeRole": "Changer de rôle",
+  "access.changeOnPage": "Modifier sur la page de {name}",
+  "access.synapAi.may": "Synap AI peut faire :",
   "access.panel.where.everywhere": "Partout",
   "access.panel.where.spaces": "dans {spaces}",
   "access.panel.where.more":
@@ -249,7 +256,7 @@ export const fr: Catalog<typeof en> = {
     "{name} ne pourra plus supprimer ni approuver dans : {things}.",
   "access.editor.change.where": "L’endroit où il agit change aussi.",
   "access.editor.change.ceiling":
-    "La limite de {computer} pour ses agents passe à {level} pour : {things}.",
+    "{computer} et ses agents passent à {level} pour : {things}.",
   "access.editor.change.sameKey": "Même clé, rien d’autre ne change.",
   "access.editor.save": "Enregistrer",
   "access.editor.cancel": "Annuler",
@@ -312,7 +319,7 @@ export const fr: Catalog<typeof en> = {
   "access.request.notFound.title": "Demande introuvable",
   "access.request.notFound.body":
     "Elle appartient peut-être à une autre personne, ou le lien est erroné.",
-  "access.request.failed": "Échec de l’autorisation. Rien n’a changé.",
+  "access.request.failed": "Échec de l’autorisation.",
   "access.request.dismissFailed":
     "Impossible de la mettre de côté. Rien n’a changé.",
 

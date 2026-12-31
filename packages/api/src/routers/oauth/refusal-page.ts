@@ -54,8 +54,12 @@ const COPY: Record<AuthorizeRefusal, RefusalCopy> = {
   // Refused on the consent screen, not at /authorize; kept so every reason
   // has a page.
   no_shared_space: { title: "This app can't connect for you", next: "" },
+  no_pod_access: { title: "You have no access to this pod", next: "" },
   nothing_to_give: { title: "This app can't connect", next: "" },
   grant_changed: { title: "This request changed", next: "" },
+  approval_changed: { title: "This request changed", next: "" },
+  connection_ended: { title: "This connection ended", next: "" },
+  nothing_declared: { title: "This app can't connect", next: "" },
   // Sign-in step-ups, not refusals: the consent screen signs the person in
   // again (`toConsentTrpcError`).
   login_required: { title: "Sign in again", next: "" },

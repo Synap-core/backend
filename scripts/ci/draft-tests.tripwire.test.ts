@@ -38,7 +38,12 @@ import {
   // @ts-expect-error — plain ESM script, no declarations
 } from "./draft-tests.mjs";
 // @ts-expect-error — plain ESM script, no declarations
-import { QUEUE_REUSE_CHECKS, decide, targetedTests } from "../ci-changes.mjs";
+import {
+  NODE_TEST_FILE,
+  QUEUE_REUSE_CHECKS,
+  decide,
+  targetedTests,
+} from "../ci-changes.mjs";
 // @ts-expect-error — plain ESM script, no declarations
 import { REQUIRED_CHECKS } from "./release-gate-wait.mjs";
 // @ts-expect-error — plain ESM script, no declarations
@@ -104,6 +109,25 @@ describe("1. one targeted selection: negctl and a labelled draft", () => {
       })
     ).toEqual(["x/y.test.ts"]);
     expect(targetedTests([], siblings)).toEqual([]);
+  });
+
+  it("leaves node:test files to the deploy tests, which still run them", () => {
+    // deploy/pod-agent/*.test.js are node --test files: vitest finds no suite
+    // in them (a red "No test suite found" on any PR touching pull.js).
+    const agent = (f: string) =>
+      f === "deploy/pod-agent/pull.js" ? ["deploy/pod-agent/pull.test.js"] : [];
+    expect(
+      targetedTests(
+        ["deploy/pod-agent/pull.js", "deploy/pod-agent/trust.test.js"],
+        agent
+      )
+    ).toEqual([]);
+    expect(NODE_TEST_FILE.test("deploy/pod-agent/pull.test.js")).toBe(true);
+    expect(NODE_TEST_FILE.test("packages/api/src/a.test.ts")).toBe(false);
+    // Left out here only because this runner still runs them.
+    expect(read("scripts/ci/deploy-tests.sh")).toContain(
+      "node --test deploy/pod-agent/*.test.js"
+    );
   });
 
   it("decide() gives a negctl branch exactly targetedTests()", () => {
@@ -314,6 +338,11 @@ describe("4. the workflow can never pass for CI", () => {
     );
     expect(JOBS.find((j) => j.id === "early-tripwires")?.if).toContain(
       "github.event.action != 'labeled'"
+    );
+    // A plain draft push (synchronize) does not run the early tripwires; it
+    // does while the run-tests label is on (the author opted into per-push runs).
+    expect(JOBS.find((j) => j.id === "early-tripwires")?.if).toContain(
+      `(github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, '${RUN_TESTS_LABEL}'))`
     );
   });
 

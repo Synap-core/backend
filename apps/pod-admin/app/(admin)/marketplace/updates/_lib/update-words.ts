@@ -45,7 +45,7 @@ export function stateCountLabel(
   }
 }
 
-/** "1 to choose · 4 update on their own · 2 stay yours" (+ records). */
+/** "1 to choose · 4 new in the catalog · 2 stay yours" (+ records). */
 export function countsLine(
   t: T,
   s: Pick<PackageUpdateSummary, "counts" | "dataChanges">,
@@ -72,8 +72,14 @@ export function rowSecondary(t: T, s: PackageUpdateSummary): string {
 }
 
 /** The words of an update's mark, from the group it sits in. */
-export function groupMarkLabel(t: T, group: UpdateGroup | "current"): string {
+export function groupMarkLabel(
+  t: T,
+  group: UpdateGroup | "current",
+  waitsFor?: PackageUpdateSummary["waitsFor"]
+): string {
   switch (group) {
+    case "elsewhere":
+      return t(waitsFor === "owner" ? "mark.owner" : "mark.nobody");
     case "choice":
       return t("mark.choice");
     case "consent":
@@ -93,15 +99,16 @@ export function groupMarkLabel(t: T, group: UpdateGroup | "current"): string {
 export function summaryMark(
   t: T,
   s: Pick<PackageUpdateSummary, "needs" | "counts"> &
-    Partial<Pick<PackageUpdateSummary, "slug">>,
+    Partial<Pick<PackageUpdateSummary, "slug" | "comparedBy" | "waitsFor">>,
   holds?: UpdateHolds
 ): { group: UpdateGroup | "current"; label: string } {
   const group = updateGroupOf(s, holds);
-  return { group, label: groupMarkLabel(t, group) };
+  return { group, label: groupMarkLabel(t, group, s.waitsFor) };
 }
 
 /** A group's heading: the pod's words for what it needs, or the step's. */
-export function groupHeading(group: UpdateGroup): string {
+export function groupHeading(t: T, group: UpdateGroup): string {
+  if (group === "elsewhere") return t("group.elsewhere");
   return group === "approval"
     ? resolveTemplateStepLabel("awaiting-approval")
     : packageUpdateNeedsLabel(group);
@@ -181,4 +188,73 @@ export function actionChangeWords(
     };
   });
   return { unread: null, lines, breaking };
+}
+
+type PlanSpace = NonNullable<PackageUpdatePlan["spaces"]>[number];
+
+/** One block of a space's changes: a heading and its lines. */
+export interface SpaceChangeSection {
+  key: string;
+  label: string;
+  lines: string[];
+}
+
+/**
+ * A space's changes as the Review step draws them. The pod's lines, in its
+ * words, except the ones it also sends as data (`waits`, `labels`): those are
+ * said here in the page's language, at the place the pod put them. A pod that
+ * sends no data keeps its own lines.
+ */
+export function spaceChangeSections(
+  t: T,
+  space: Pick<PlanSpace, "changes" | "waits" | "labels">
+): SpaceChangeSection[] {
+  const follows = (space.labels ?? []).filter((l) => l.outcome === "follows");
+  const kept = (space.labels ?? []).filter((l) => l.outcome === "kept");
+  const own: Record<string, SpaceChangeSection | undefined> = {
+    "updatePreview.requirementsAdded": space.waits?.length
+      ? {
+          key: "waits",
+          label: t("space.waits"),
+          lines: space.waits.map((w) => {
+            const at = {
+              state: w.state,
+              kind: w.kind,
+              requirement: w.requirement,
+            };
+            if (w.unread !== undefined)
+              return t("space.waitUnread", { ...at, why: w.unread });
+            const n = w.waiting ?? 0;
+            return w.atLeast
+              ? t("space.waitAtLeast", { ...at, n })
+              : t("space.wait", { ...at, n });
+          }),
+        }
+      : undefined,
+    "updatePreview.labelsChanged": follows.length
+      ? {
+          key: "labels",
+          label: t("space.labels"),
+          lines: follows.map((l) => t("space.label", l)),
+        }
+      : undefined,
+    "updatePreview.labelsKept": kept.length
+      ? {
+          key: "labelsKept",
+          label: t("space.labelsKept"),
+          lines: kept.map((l) => t("space.labelKept", l)),
+        }
+      : undefined,
+  };
+  return space.changes.flatMap((c): SpaceChangeSection[] => {
+    const mine = own[c.path];
+    if (mine) return [mine];
+    return [
+      {
+        key: c.path,
+        label: c.label,
+        lines: (Array.isArray(c.after) ? c.after : [c.after]).map(String),
+      },
+    ];
+  });
 }

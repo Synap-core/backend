@@ -29,15 +29,15 @@ import {
   and,
   desc,
   getDb,
-  eventRepository,
-  RelationRepository,
   RelationDefRepository,
   SYSTEM_RELATION_TYPES,
+  drizzleSql,
   cellInstances,
   documents,
   entities,
 } from "@synap/database";
 import { requireUserId } from "../utils/user-scoped.js";
+import { createRelationOwing } from "../services/links/relation-writer.js";
 import { assertHtmlPage } from "../services/document-patch/html-page-check.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
 import {
@@ -244,15 +244,29 @@ export const cellInstancesRouter = router({
     }),
 
   /**
-   * Replace a cell instance's config.
+   * Save a cell instance's config: merged into the stored one key by key, or,
+   * with `replace`, stored as sent. A caller says `replace` when it sends the
+   * whole config it has just read, so a key it left out is removed. An older
+   * client says nothing and may hold only part of it.
    */
   updateConfig: protectedProcedure
-    .input(z.object({ id: z.string().uuid(), config: ConfigSchema }))
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        config: ConfigSchema,
+        replace: z.boolean().optional(),
+      })
+    )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       const [row] = await db
         .update(cellInstances)
-        .set({ config: input.config, updatedAt: new Date() })
+        .set({
+          config: input.replace
+            ? input.config
+            : drizzleSql`coalesce(${cellInstances.config}, '{}'::jsonb) || ${JSON.stringify(input.config)}::jsonb`,
+          updatedAt: new Date(),
+        })
         .where(
           and(eq(cellInstances.id, input.id), eq(cellInstances.userId, userId))
         )
@@ -431,14 +445,8 @@ export const cellInstancesRouter = router({
         }
       }
 
-      const database = await getDb();
-      // Shared singleton — a fresh EventRepository has no registered hooks, so
-      // its emitCompleted() append would silently never reach the
-      // realtime/materialization/sync hooks.
-      const eventRepo = eventRepository;
-      const relationRepo = new RelationRepository(database, eventRepo);
-
-      const relation = await relationRepo.create(
+      // The edge and its `relation.create` fact commit together.
+      const relation = await createRelationOwing(
         {
           sourceKind: "cell",
           sourceCellId: input.cellId,
@@ -448,7 +456,12 @@ export const cellInstancesRouter = router({
           workspaceId: effectiveWorkspaceId,
           userId,
         },
-        userId
+        {
+          actingUserId: userId,
+          agentUserId: ctx.agentUserId ?? null,
+          sessionId: ctx.sessionId ?? null,
+          origin: ctx.origin,
+        }
       );
       // The cell is ATTACHED to the entity (links `attaches`, the one store
       // of an object's surfaces): the relation above is the typed graph edge

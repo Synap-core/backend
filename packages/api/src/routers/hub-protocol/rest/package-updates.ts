@@ -108,6 +108,12 @@ const ListResponseSchema = z.object({
             "An extension switched off wherever it is installed: never an update."
           ),
         reason: z.string().optional(),
+        waitsForSetup: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "All of this version is on the space but what waits on its person (a key, an account), one line each: not an update."
+          ),
       })
     )
     .describe(
@@ -285,7 +291,11 @@ export function registerPackageUpdatesRoutes(app: HubHono): void {
     try {
       const denied = await refuseNonAdmin(c.get("userId") as string);
       if (denied) return c.json({ error: denied }, 403);
-      return c.json(await listPackageUpdates(), 200);
+      // `parts` is a person's to answer, on pod admin.
+      const { parts: _parts, ...list } = await listPackageUpdates({
+        userId: c.get("userId") as string,
+      });
+      return c.json(list, 200);
     } catch (err) {
       const e = errorBody(err, "list");
       return c.json(e.body, e.status);
@@ -325,7 +335,12 @@ export function registerPackageUpdatesRoutes(app: HubHono): void {
     try {
       const denied = await refuseNonAdmin(c.get("userId") as string);
       if (denied) return c.json({ error: denied }, 403);
-      return c.json(await getPackageUpdatePlan(c.req.param("slug")), 200);
+      return c.json(
+        await getPackageUpdatePlan(c.req.param("slug"), {
+          userId: c.get("userId") as string,
+        }),
+        200
+      );
     } catch (err) {
       const e = errorBody(err, "get");
       return c.json(e.body, e.status);

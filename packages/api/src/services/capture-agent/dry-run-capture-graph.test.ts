@@ -45,7 +45,15 @@ vi.mock("@synap/database", async (importOriginal) => ({
   },
 }));
 
-import { dryRunCaptureGraph } from "./submit-capture-graph.js";
+import {
+  buildCaptureGraphOperations,
+  dryRunCaptureGraph,
+} from "./submit-capture-graph.js";
+import { captureInputKeyProblems } from "./capture-plan.js";
+import type {
+  CaptureGraphEntity,
+  CaptureGraphRelation,
+} from "../../routers/hub-protocol/rest/_capture-graph-dedup.js";
 
 const fakeDb = {
   query: {
@@ -182,5 +190,77 @@ describe("submitCaptureGraph and the dry run share ONE preflight", () => {
     expect(reviseBody.slice(0, 1500)).toContain(
       "await preflightCaptureGraphOperations("
     );
+  });
+});
+
+describe("every field the doors accept on an entity or a relation reaches its operation", () => {
+  // `Required`: a field added to either input type must be given a value here.
+  const ID = "7d4f6c0e-6a1b-4a8e-9a53-3f2b1c0d9e11";
+  const entity: Required<CaptureGraphEntity> = {
+    ref: "a",
+    profileSlug: "note",
+    title: "Title",
+    description: "Short",
+    content: "Body",
+    properties: { tone: "calm" },
+    existingEntityId: ID,
+    distinctFrom: [ID],
+    projectRef: "p",
+    targetWorkspaceId: ID,
+    facets: [{ profileSlug: "client", status: "active" }],
+  };
+  const relation: Required<CaptureGraphRelation> = {
+    sourceRef: "a",
+    targetRef: "b",
+    type: "works_at",
+  };
+
+  it("round-trips them", async () => {
+    // Non-vacuous: the door accepts the whole fixture.
+    expect(
+      captureInputKeyProblems({
+        entities: [entity],
+        relations: [relation],
+        plan: {},
+      })
+    ).toEqual([]);
+    const [builtEntity, builtRelation] = await buildCaptureGraphOperations(
+      fakeDb,
+      {
+        entities: [entity],
+        relations: [relation],
+        projectId: null,
+        // No workspace: the scope-aware home stamping (a DB read) is skipped.
+        workspaceId: null,
+      }
+    );
+    // Read by the duplicate door at submit, never part of the operation.
+    const { distinctFrom: _submitOnly, ...applied } = entity;
+    expect(builtEntity).toEqual({ op: "create_entity", ...applied });
+    expect(builtRelation).toEqual({ op: "create_relation", ...relation });
+  });
+});
+
+describe("a graph with no plan step still names a key its approval would drop", () => {
+  it("in the shared preflight", async () => {
+    const { validateCompositeOperations } =
+      await import("./submit-capture-graph.js");
+    const linked = {
+      op: "create_entity",
+      ref: "a",
+      profileSlug: "note",
+      existingEntityId: "7d4f6c0e-6a1b-4a8e-9a53-3f2b1c0d9e11",
+    };
+    const check = (extra: Record<string, unknown>) =>
+      validateCompositeOperations(fakeDb, {
+        operations: [{ ...linked, ...extra }] as never,
+        userId: "u1",
+        workspaceId: null,
+      });
+    expect((await check({ colour: "red" })).problems).toEqual([
+      expect.stringContaining("`colour`"),
+    ]);
+    // An import's stored provenance is not a mistake of the reviser.
+    expect((await check({ sourceRef: "vault/a.md" })).problems).toEqual([]);
   });
 });

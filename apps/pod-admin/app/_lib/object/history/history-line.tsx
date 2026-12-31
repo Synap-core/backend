@@ -208,7 +208,7 @@ export function HistoryLineView({
       <div
         data-history-line="failed"
         role="alert"
-        className="flex min-h-7 flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
+        className="flex min-h-7 flex-wrap items-center gap-2 type-meta text-status-stale"
       >
         <History aria-hidden className="h-3.5 w-3.5" />
         <span>{t("line.failed")}</span>
@@ -235,7 +235,7 @@ export function HistoryLineView({
       <div
         role="group"
         aria-label={t("line.label")}
-        className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-foreground/70"
+        className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 type-meta text-foreground/70"
       >
         {pending.length > 0 && (
           <>
@@ -448,7 +448,7 @@ function Timeline({
       body: (
         <div
           data-history-part="fold"
-          className="flex flex-wrap items-baseline gap-x-3 text-[12.5px] text-foreground/70"
+          className="flex flex-wrap items-baseline gap-x-3 type-meta text-foreground/70"
         >
           {model.earlier !== null && (
             <span>{t("fold.earlier", { n: model.earlier })}</span>
@@ -516,7 +516,7 @@ function WaitingFrame({
       aria-label={t("pending.frame")}
       className="rq-proposed flex flex-col gap-2"
     >
-      <div className="text-[13px] text-foreground">
+      <div className="type-caption text-foreground">
         <span className="font-medium">{heading}</span>{" "}
         <span className="text-foreground/65">
           · {t("pending.waiting", { when: formatRelative(p.createdAt) })}
@@ -583,13 +583,13 @@ export function ActBody({ act, t }: { act: HistoryAct; t: T }) {
       data-history-act={act.off ? "off" : "on"}
       className={`flex flex-col gap-1.5 ${act.off ? "text-foreground/60" : ""}`}
     >
-      <div className="text-[13px] text-foreground/90">
+      <div className="type-caption text-foreground/90">
         {act.count > 1 ? t("act.repeat", { line, n: act.count }) : line}
       </div>
       <div
         role="group"
         aria-label={t("act.by")}
-        className="flex flex-wrap items-center gap-1.5 text-[12px]"
+        className="flex flex-wrap items-center gap-1.5 type-meta"
       >
         <ActorPill actor={act.actor} />
         <RequestPill act={act} t={t} />
@@ -675,7 +675,11 @@ function Decided({ act, t }: { act: HistoryAct; t: T }) {
   );
 }
 
-function decidedText(d: NonNullable<HistoryAct["decision"]>, t: T): string {
+/** "Approved by you": how an act was decided, in words. */
+export function decidedText(
+  d: NonNullable<HistoryAct["decision"]>,
+  t: T
+): string {
   if (d.kind === "failed") return t("decided.failed");
   if (d.kind === "stopped") return t("decided.stopped");
   const you = d.by.kind === "human" && d.by.isViewer;

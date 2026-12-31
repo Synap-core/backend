@@ -26,6 +26,18 @@
  *     layering, never a destructive overwrite, never a second workspace.
  */
 
+import "./template-apply/write-template-document-body.js";
+import {
+  planItemMoves,
+  withoutItemsElsewhere,
+} from "./template-apply/template-item-moves.js";
+import {
+  mayBeOlder,
+  OlderCatalogError,
+  recordGiven,
+  type SentBody,
+} from "./template-apply/given-version.js";
+import { isChosen, type FromCatalog } from "./template-apply/chosen-version.js";
 import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import {
   db,
@@ -36,7 +48,18 @@ import {
   isPackOff,
   upsertPack,
   withPack,
+  hasTemplateRecord,
+  addTemplateGiven,
+  templateItemKey,
+  firstInstallMark,
+  leaveOutDeletedTypes,
+  leftOutItems,
+  type LeftOutItems,
+  sayLeftOut,
   reconcileWorkspaceFromDefinition,
+  applyTemplateNames,
+  overriddenKeys,
+  HOME_OVERRIDE,
   type ReconcileReport,
   type TemplatePackEntry,
   type WorkspaceDefinitionInput,
@@ -50,6 +73,8 @@ import { ExtensionOffError } from "./extension-off.js";
 import {
   applyDefinitionSeeds,
   definitionSeedEntities,
+  seedKey,
+  type DefinitionSeedEntity,
   type DefinitionSeedRelation,
   type DefinitionSeedResult,
 } from "./definition-seeds.js";
@@ -68,6 +93,8 @@ export type ComposeReport = ReconcileReport & {
    * is the caller's to stamp, through `finishTemplateApply`.
    */
   identityStamped?: boolean;
+  /** What a first install left out: its types were deleted on this pod. */
+  leftOut?: LeftOutItems;
   /**
    * The overlay pack recorded in the target's `installedPacks` and the version
    * it is being applied at — NOT written to the ledger here (the entry keeps
@@ -141,15 +168,24 @@ export interface ComposeOntoBaseInput {
    * pack could never reconcile nor show drift.
    */
   overlay?: { slug?: string; version?: string };
+  /** `definition` was read from the catalog (`LayerOneInput.fromCatalog`). */
+  fromCatalog?: FromCatalog;
+  /** `definition` was sent to be applied (`givenFor`). */
+  sent?: SentBody;
+  /** See `ReconcileOptions.withinSpace`. */
+  withinSpace?: boolean;
 }
 
 /**
  * The overlay definition with the base workspace's SHELL removed — what a pack
  * may layer onto a workspace that has its own template identity. The settings
- * step of `reconcileWorkspaceFromDefinition` overwrites `workspaceSubtype` /
- * `workspaceVisibility` unconditionally and a `layoutConfig.primarySurface`
- * REPLACES the live one; from an overlay each would rewrite the base's identity.
- * Profiles, views, links, sidebar items, capabilities stay additive. Pure.
+ * step of `reconcileWorkspaceFromDefinition` overwrites `workspaceSubtype`
+ * unconditionally (never `workspaceVisibility`: only a creation sets it) and a
+ * `layoutConfig.primarySurface` REPLACES the live one; from an overlay each would rewrite the base's identity.
+ * Profiles, views, links, sidebar items, capabilities stay additive. The Home
+ * stays when the overlay OVERRIDES it (`overrides: [{ key: home }]`,
+ * `template-overrides.ts`): it is then the overlay's to give
+ * (`template-home.ts`). Pure.
  */
 export function overlayDefinitionForIdentifiedBase(
   definition: WorkspaceDefinitionInput
@@ -166,7 +202,8 @@ export function overlayDefinitionForIdentifiedBase(
   };
   const layout = (rest as { layoutConfig?: Record<string, unknown> })
     .layoutConfig;
-  if (layout && "primarySurface" in layout) {
+  const ownsHome = overriddenKeys(definition.overrides).includes(HOME_OVERRIDE);
+  if (layout && "primarySurface" in layout && !ownsHome) {
     const { primarySurface: _primary, ...layoutRest } = layout;
     return {
       ...rest,
@@ -180,7 +217,9 @@ export function overlayDefinitionForIdentifiedBase(
  * Layer `definition` ADDITIVELY onto the base workspace. Throws
  * `ComposeBaseNotFoundError` / `ComposeOverlayError` (callers map to their own
  * status codes). An overlay that is switched OFF on this space is refused before
- * any write: the `ComposeOverlayError`'s cause is an `ExtensionOffError`.
+ * any write: the `ComposeOverlayError`'s cause is an `ExtensionOffError`. One
+ * switched off while it was being layered on ends the same way, with what was
+ * added put away.
  */
 export async function composeOntoBaseWorkspace(
   input: ComposeOntoBaseInput
@@ -211,6 +250,11 @@ export async function composeOntoBaseWorkspace(
   const overlaySlug = input.overlay?.slug ?? input.packageSlug;
   const recordPack = !!overlaySlug && overlaySlug !== baseIdentity;
 
+  // Composed before, at a version: this is an update, not a first install.
+  const landedBefore = stampIdentity
+    ? baseIdentity !== null && !!baseState?.version
+    : !!baseState?.packs?.some((p) => p.slug === overlaySlug && !!p.version);
+
   try {
     await assertWorkspaceWrite(db, userId, {
       workspaceId: baseWs.id,
@@ -221,18 +265,100 @@ export async function composeOntoBaseWorkspace(
       baseState?.packs?.some((p) => p.slug === overlaySlug && isPackOff(p))
     )
       throw new ExtensionOffError(overlaySlug!, baseWs.id);
+    // A catalog that may be behind what it was given: said, and nothing written.
+    const entry = baseState?.packs?.find((p) => p.slug === overlaySlug);
+    const offered = input.overlay?.version;
+    const chosen = isChosen(input.fromCatalog, offered);
+    if (
+      input.fromCatalog &&
+      !chosen &&
+      overlaySlug &&
+      mayBeOlder({
+        slug: overlaySlug,
+        state: baseState,
+        recordedVersion: stampIdentity ? baseState?.version : entry?.version,
+        offered,
+      })
+    )
+      throw new OlderCatalogError(overlaySlug, baseWs.id);
+    // A view that still sits in another template waits for the person there.
+    const { moves } = await planItemMoves({
+      workspaceId: composeTargetWorkspaceId,
+      packageSlug: overlaySlug,
+      views: definition.views,
+    });
+    // The first time this package lands here brings all of it.
+    const firstInstall = !(
+      landedBefore || hasTemplateRecord(baseWs.settings, overlaySlug)
+    );
+    const here = withoutItemsElsewhere(definition, moves);
+    // But a type a person deleted on this pod, and what shows it.
+    const leftOut = firstInstall
+      ? await leaveOutDeletedTypes(db, {
+          definition: here,
+          workspaceId: composeTargetWorkspaceId,
+          userId,
+        })
+      : undefined;
+    const applied = leftOut?.definition ?? here;
+    // The names and Home it overrides, recorded on its pack entry so the
+    // base's own updates leave them (`template-overrides.ts`).
+    const overrides = overriddenKeys(definition.overrides);
+    // Before the first write: one that stops half way is offered again. With no
+    // version nothing records its end, so nothing records its start.
+    const tracked = recordPack && !stampIdentity && !!input.overlay?.version;
+    if (tracked)
+      await upsertPack(
+        db,
+        composeTargetWorkspaceId,
+        {
+          slug: overlaySlug!,
+          started: true,
+          // The entry is born here: the mark is only taken by a new one.
+          firstInstall: firstInstallMark(input.overlay),
+          overrides,
+        },
+        { userId }
+      );
+    // A chosen version is only given once it is whole (`givenWhole`).
+    if (overlaySlug && offered && !chosen)
+      await recordGiven(composeTargetWorkspaceId, {
+        slug: overlaySlug,
+        version: offered,
+        sent: input.sent,
+      });
     const report = await reconcileWorkspaceFromDefinition({
       validateFlow: unfilteredAiFanoutError,
       workspaceId: composeTargetWorkspaceId,
       userId,
       definition:
         baseIdentity !== null && !stampIdentity
-          ? overlayDefinitionForIdentifiedBase(definition)
-          : definition,
+          ? overlayDefinitionForIdentifiedBase(applied)
+          : applied,
+      movedViewsChecked: true,
       mergeCapabilities: true,
       ...(stampIdentity ? { packageSlug: input.packageSlug } : {}),
       installedByPackage: overlaySlug,
+      accepted: firstInstall ? "install" : "update",
+      ...(input.withinSpace ? { withinSpace: true } : {}),
     });
+    if (leftOut)
+      await sayLeftOut(db, {
+        report,
+        leftOut,
+        workspaceId: composeTargetWorkspaceId,
+        packageSlug: overlaySlug,
+      });
+    // An overlay's first install gives the names it overrides, where the base's
+    // name is still there; an update offers them (`readTemplateItems`). A name
+    // the person gave, one other spaces would see, or one already taken stays
+    // as it is: only what the update would tick for them (`suggested`).
+    const renames = firstInstall
+      ? (report.names ?? []).filter(
+          (n) => n.outcome === "offered" && n.suggested
+        )
+      : [];
+    if (renames.length > 0) await applyTemplateNames(db, renames, { userId });
     if (overlaySlug) {
       // The VERSION is not recorded here: layer 2 has not run. The entry
       // keeps its previous version (or none when new); the finisher records
@@ -245,7 +371,7 @@ export async function composeOntoBaseWorkspace(
       // in the transaction that records the pack.
       const handBack = async (record?: PackRecord) => {
         const { handBackToComposed } = await import("./extensions/switch.js");
-        await handBackToComposed({
+        return handBackToComposed({
           workspaceId: composeTargetWorkspaceId,
           slug: overlaySlug,
           userId,
@@ -253,27 +379,59 @@ export async function composeOntoBaseWorkspace(
           ...(record ? { record } : {}),
         });
       };
+      let recorded: TemplatePackEntry[] | undefined;
       if (anotherIsOff(baseState?.packs)) {
-        await handBack(
+        recorded = await handBack(
           records
             ? (packs) =>
-                withPack(packs, { slug: overlaySlug }, new Date().toISOString())
+                withPack(
+                  packs,
+                  {
+                    slug: overlaySlug,
+                    firstInstall: firstInstallMark(input.overlay),
+                    overrides,
+                  },
+                  new Date().toISOString()
+                )
             : undefined
         );
       } else if (records) {
         const written = await upsertPack(
           db,
           composeTargetWorkspaceId,
-          { slug: overlaySlug },
+          {
+            slug: overlaySlug,
+            firstInstall: firstInstallMark(input.overlay),
+            overrides,
+          },
           { userId }
         );
+        recorded = written?.packs;
         // One switched off while this compose was running.
-        if (anotherIsOff(written?.packs)) await handBack();
+        if (anotherIsOff(recorded)) recorded = await handBack();
+      }
+      // This one was: what was just added is put away with the rest of it, and
+      // the compose ends as one of an extension that is off, so its processes
+      // are not installed over the switch.
+      if (
+        records &&
+        recorded?.some((p) => p.slug === overlaySlug && isPackOff(p))
+      ) {
+        const { keepComposedOff } = await import("./extensions/switch.js");
+        if (
+          await keepComposedOff({
+            workspaceId: composeTargetWorkspaceId,
+            slug: overlaySlug,
+            userId,
+            definition,
+          })
+        )
+          throw new ExtensionOffError(overlaySlug, baseWs.id);
       }
     }
     // Seeds — adopt what the base already holds, create only what is missing.
     // Per-seed failures are collected (never thrown), like the other doors.
-    const seedList = definitionSeedEntities(definition);
+    const seedList = definitionSeedEntities(applied);
     const pendingPack =
       recordPack && !stampIdentity && input.overlay?.version
         ? { slug: overlaySlug!, version: input.overlay.version }
@@ -282,22 +440,41 @@ export async function composeOntoBaseWorkspace(
       return {
         ...report,
         identityStamped: stampIdentity,
+        ...leftOutItems(leftOut),
         ...(pendingPack ? { pendingPack } : {}),
       };
+    // The pass weighed each one, unless this is the space's own template.
+    const weighed = recordPack && !stampIdentity ? report.items : undefined;
     const seeds = await applyDefinitionSeeds({
       database: db,
       eventRepo: eventRepository,
       userId,
       workspaceId: composeTargetWorkspaceId,
       seeds: seedList,
-      relations: (
-        definition as { suggestedRelations?: DefinitionSeedRelation[] }
-      ).suggestedRelations,
+      relations: (applied as { suggestedRelations?: DefinitionSeedRelation[] })
+        .suggestedRelations,
+      ...(weighed
+        ? {
+            mayCreate: (s: DefinitionSeedEntity) =>
+              templateItemKey.seed(s) in weighed.added,
+          }
+        : {}),
     });
+    if (weighed)
+      await addTemplateGiven(db, {
+        workspaceId: composeTargetWorkspaceId,
+        packageSlug: overlaySlug!,
+        // Only what is there: one that failed is tried again next time.
+        keys: seedList
+          .filter((s) => (s.refKey ?? seedKey(s)) in seeds.entityIds)
+          .map((s) => templateItemKey.seed(s)),
+        listed: false,
+      });
     return {
       ...report,
       seeds,
       identityStamped: stampIdentity,
+      ...leftOutItems(leftOut),
       ...(pendingPack ? { pendingPack } : {}),
     };
   } catch (e) {

@@ -7,6 +7,7 @@ import {
   pairLink,
   publisherExit,
   joinedDoors,
+  objectDoorExit,
 } from "./open-in";
 
 const ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
@@ -15,6 +16,14 @@ describe("openIn — every object opens on a page pod admin serves", () => {
   it("routes proposals to pod-admin's own review surface", () => {
     const exit = openIn({ kind: "object", objectKind: "proposal", id: ID });
     expect(exit).toEqual({ href: `/proposal/${ID}` });
+  });
+
+  it("opens a connection on its source's page, whatever door names it", () => {
+    const href = `/sources/${ID}`;
+    expect(
+      openIn({ kind: "object", objectKind: "connection", id: ID })
+    ).toEqual({ href });
+    expect(objectDoorExit({ kind: "connection", id: ID })).toEqual({ href });
   });
 
   it.each([
@@ -57,6 +66,17 @@ describe("openIn — every object opens on a page pod admin serves", () => {
       id: "cell:synap-renderers:board",
     });
     expect(exit.href).toBe("/open/cell/cell%3Asynap-renderers%3Aboard");
+  });
+});
+
+describe("objectDoorExit — the grouped decisions row", () => {
+  it("opens Review's set page with its ids, never an object page", () => {
+    expect(objectDoorExit({ kind: "guide-set", id: "a/b" }).href).toBe(
+      "/review?guides=a%2Fb"
+    );
+    expect(objectDoorExit({ kind: "decision-set", id: "a,b" }).href).toBe(
+      "/review?decisions=a,b"
+    );
   });
 });
 

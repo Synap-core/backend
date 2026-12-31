@@ -16,12 +16,11 @@ export interface KindCtx {
   /** Entities of this kind; null = unread. */
   recordCount: number | null;
   fields: readonly KindField[];
+  /** The processes whose subject is this kind: they work on its records. */
   processes: readonly ProcessRefLike[] | null;
   processesRead: "loading" | "failed" | "ready";
   onRetryProcesses: () => void;
   /** Records filtered to one stage (the Records tab). */
   openStage: (key: string) => void;
   openRecord: (id: string) => void;
-  /** The text a person hands their AI to set this kind up. */
-  setupRequest: string;
 }

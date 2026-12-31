@@ -32,7 +32,13 @@ import {
   DropdownMenu,
   DropdownTrigger,
 } from "@heroui/react";
-import { Maximize2, MoreHorizontal, X } from "lucide-react";
+import {
+  ChevronsLeft,
+  ChevronsRight,
+  Maximize2,
+  MoreHorizontal,
+  X,
+} from "lucide-react";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { openPath } from "../../open/open-shell";
@@ -46,11 +52,12 @@ import {
 import { besideKeyAction, isTextEntry } from "./beside-keys";
 import { CATALOGS } from "./copy";
 import {
-  BESIDE_WIDTH_DEFAULT,
   BESIDE_WIDTH_MIN,
+  besideWidthSlot,
   clampWidth,
   maxWidth,
   readWidth,
+  toggledWidth,
   widthFromDrag,
   widthFromKey,
   writeWidth,
@@ -141,16 +148,17 @@ export function BesidePanel({
   const about = besideObject(target);
   // The width the person chose (kept per browser). The server renders the
   // default; the remembered one applies before the first paint (layout
-  // effect), so the panel never opens at 370 and then jumps.
-  const [width, setWidth] = useState(BESIDE_WIDTH_DEFAULT);
+  // effect), so the panel never opens at one width and then jumps.
+  const slot = besideWidthSlot(target.kind);
+  const [width, setWidth] = useState(slot.start);
   // Unknown on the server: the separator states no maximum until it is.
   const [winWidth, setWinWidth] = useState<number | null>(null);
   // What the person chose, unclamped by a narrow window: a window that
   // widens again gives the panel back its chosen width.
-  const preferred = useRef(BESIDE_WIDTH_DEFAULT);
+  const preferred = useRef(slot.start);
   const drag = useRef<{ x: number; width: number; last: number } | null>(null);
   useLayoutEffect(() => {
-    preferred.current = readWidth(store());
+    preferred.current = readWidth(store(), besideWidthSlot(target.kind));
     const fit = () => {
       setWinWidth(window.innerWidth);
       setWidth(clampWidth(preferred.current, window.innerWidth));
@@ -158,11 +166,11 @@ export function BesidePanel({
     fit();
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
-  }, []);
+  }, [target.kind]);
   const commit = (next: number) => {
     preferred.current = next;
     setWidth(next);
-    writeWidth(store(), next);
+    writeWidth(store(), slot, next);
   };
   const onHandleKey = (event: KeyboardEvent<HTMLElement>) => {
     const next = widthFromKey(
@@ -214,6 +222,7 @@ export function BesidePanel({
     drag.current = null;
     commit(d.last);
   };
+  const rail = width <= BESIDE_WIDTH_MIN;
   const page = openPath(about.kind, about.id);
 
   // Opened (or replaced) by the person: their focus follows the object.
@@ -251,7 +260,7 @@ export function BesidePanel({
           ? `${OVERLAY_CLASS} overflow-hidden`
           : PLACEMENT_CLASS[placement],
       ].join(" ")}
-      style={overlay ? { width: BESIDE_WIDTH_DEFAULT } : { width }}
+      style={overlay ? { width: slot.start } : { width }}
       data-page-body={pageBody ? "" : undefined}
       data-beside-overlay={overlay ? "" : undefined}
     >
@@ -271,7 +280,7 @@ export function BesidePanel({
           onPointerUp={onHandleUp}
           onPointerCancel={onHandleCancel}
           onLostPointerCapture={onHandleLostCapture}
-          onDoubleClick={() => commit(BESIDE_WIDTH_DEFAULT)}
+          onDoubleClick={() => commit(slot.start)}
           className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-foreground/[0.12] focus-visible:bg-foreground/[0.12] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
         />
       )}
@@ -291,10 +300,28 @@ export function BesidePanel({
               id={headingId}
               ref={heading}
               tabIndex={-1}
-              className="min-w-0 flex-1 truncate rounded-sm text-[13px] font-medium text-foreground/65 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              className="min-w-0 flex-1 truncate rounded-sm type-caption font-medium text-foreground/65 focus:outline-none"
             >
               {noun}
             </h2>
+            {target.kind === "time" && !overlay && (
+              <Button
+                isIconOnly
+                size="sm"
+                variant="light"
+                radius="full"
+                data-beside-widen=""
+                aria-label={t(rail ? "panel.widen" : "panel.narrow")}
+                title={t(rail ? "panel.widen" : "panel.narrow")}
+                onPress={() => commit(toggledWidth(width, window.innerWidth))}
+              >
+                {rail ? (
+                  <ChevronsLeft aria-hidden className="h-4 w-4" />
+                ) : (
+                  <ChevronsRight aria-hidden className="h-4 w-4" />
+                )}
+              </Button>
+            )}
             <Button
               as={Link}
               href={page}
@@ -357,7 +384,7 @@ export function BesidePanel({
           className={
             pageBody
               ? "relative flex min-h-0 flex-1 flex-col"
-              : "flex flex-col px-4 py-5"
+              : `flex flex-col px-4 ${target.kind === "time" ? "py-3" : "py-5"}`
           }
         >
           {children}

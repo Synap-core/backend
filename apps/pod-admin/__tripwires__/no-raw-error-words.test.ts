@@ -82,7 +82,7 @@ describe("no raw error words on any screen", () => {
 
   it("scans the screens (non-vacuity)", () => {
     expect(files.length).toBeGreaterThan(300);
-    expect(files).toContain("app/accounts/connect/_lib/accounts-connect.tsx");
+    expect(files).toContain("app/accounts/page.tsx");
   });
 
   it.each([

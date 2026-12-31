@@ -71,6 +71,12 @@ import {
   AskResolvesWhenSchema,
 } from "@synap-core/types/ask";
 import { updateExpectedOutputsLocked } from "../../../services/focus-sessions/delegate-output.js";
+import { dispatchOwed, type OwedEvent } from "@synap/events";
+import {
+  askerOnSlot,
+  oweSlotsAsked,
+} from "../../../services/focus-sessions/slot-asked-event.js";
+import { projectRoomAsksNow } from "../../../services/focus-sessions/room-projector.js";
 import { addCreateTimeBlockers } from "../../../services/focus-sessions/session-blocked-by.js";
 import { resolveSpawnTarget } from "../../../services/focus-sessions/lane-rollup.js";
 import { applyUnitBlockerEdits } from "../../../services/links/unit-blockers.js";
@@ -373,6 +379,7 @@ export function registerFocusSessionExecutors(): void {
               await import("../../../services/focus-sessions/hand-role.js")
             ).roleAtApproval(userId, innerData, criteriaRefusals)
           : null;
+      let asked: OwedEvent[] = [];
       const insertProposedSession = async (
         database: typeof db,
         correlationHolder: unknown
@@ -464,13 +471,19 @@ export function registerFocusSessionExecutors(): void {
             // the slot actually becomes owed.
             // Track param slots are server-minted and appended AFTER the floor
             // (see create-session.ts) — never run through it.
+            // A slot the proposing agent hands the person, it asked (the
+            // direct door's stamp). The param slots are the track's: passed
+            // as already there, so they are never stamped as the agent's.
             expectedOutputs: fileAskList(
-              [],
+              trackParamSlots,
               sanitizeDeclaredOutputs(
                 (innerData.expectedOutputs as ExpectedOutput[] | undefined) ??
                   []
               ).concat(trackParamSlots),
-              { door: "proposal_start" }
+              {
+                door: "proposal_start",
+                provenance: { askedBy: proposal.agentUserId },
+              }
             ),
             channelId: (innerData.channelId as string | undefined) ?? null,
             agentIds: (innerData.agentIds as string[] | undefined) ?? [],
@@ -479,6 +492,16 @@ export function registerFocusSessionExecutors(): void {
           },
           { onConflict: "nothing" }
         );
+        // Each ask born on the row, recorded in the claim's transaction.
+        if (row) {
+          asked = await oweSlotsAsked(database, {
+            userId,
+            sessionId: row.id,
+            before: [],
+            after: (row.expectedOutputs ?? []) as ExpectedOutput[],
+            askerOf: askerOnSlot,
+          });
+        }
         return row ? [row] : [];
       };
 
@@ -647,6 +670,9 @@ export function registerFocusSessionExecutors(): void {
             criteriaRefusals,
             startedByAgentId: proposal.agentUserId ?? null,
             handedRole: handedRolePatch(proposedRoster, approvedRole),
+            holdAsked: (owed) => {
+              asked = [...asked, ...owed];
+            },
           })
         : claimed.rows;
 
@@ -666,7 +692,10 @@ export function registerFocusSessionExecutors(): void {
       if (created) {
         const { fileDeclaredGradeSlots } =
           await import("../../../services/focus-sessions/evaluations/record.js");
-        await fileDeclaredGradeSlots(created.id);
+        const grades = await fileDeclaredGradeSlots(created.id, {
+          asked: { userId, agentUserId: null },
+        });
+        asked = [...asked, ...grades.askedOwed];
       }
       const effect: ProposalEffect = {
         applied: "verified",
@@ -867,6 +896,11 @@ export function registerFocusSessionExecutors(): void {
         });
       }
 
+      // The ask facts go out once the room exists: the room projector writes
+      // the cards off them, and a session with no room gets none.
+      await dispatchOwed(asked);
+      if (created) await projectRoomAsksNow(created.id);
+
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
         set: {
@@ -920,6 +954,45 @@ export function registerFocusSessionExecutors(): void {
       const innerData = ((proposal.data as Record<string, unknown>)?.data ??
         {}) as Record<string, unknown>;
       const sessionId = proposal.targetId;
+
+      // Taking charge of an object, or releasing it: its own proposal, its own
+      // door, checked again as the session's person.
+      if (innerData.holds !== undefined) {
+        const [owner] = await db
+          .select({ userId: focusSessions.userId })
+          .from(focusSessions)
+          .where(eq(focusSessions.id, sessionId));
+        const { setSessionHold } =
+          await import("../../../services/focus-sessions/object-hold.js");
+        const result = await setSessionHold({
+          sessionId,
+          userId: owner?.userId ?? userId,
+          holds: innerData.holds as Parameters<
+            typeof setSessionHold
+          >[0]["holds"],
+          approvedProposalId: input.proposalId,
+        });
+        if (result.status === "refused") {
+          throw new TRPCError({ code: "CONFLICT", message: result.error });
+        }
+        await transitionProposal(db, {
+          to: ProposalStatus.APPROVED,
+          set: {
+            reviewedBy: userId,
+            reviewedAt: new Date(),
+            updatedAt: new Date(),
+          },
+          where: eq(proposals.id, input.proposalId),
+        });
+        reportApproved(deps, proposal, input.proposalId);
+        deps.emitProposalReviewed(
+          input.proposalId,
+          proposal.workspaceId,
+          "approved",
+          userId
+        );
+        return { success: true };
+      }
 
       // Parts of the approved patch the pod DECLINED to apply. Reported on the
       // result rather than thrown: the rest of the update legitimately landed,
@@ -1374,6 +1447,7 @@ export function registerFocusSessionExecutors(): void {
             sessionWorkspaceId: updated.workspaceId ?? null,
             projectId: updated.projectId ?? null,
             userId,
+            receiptId: undoBefore ? input.proposalId : undefined,
           });
         }
 
@@ -1822,6 +1896,8 @@ async function instantiateApprovedPlaybook(args: {
   startedByAgentId: string | null;
   /** The role its handed agents wear (`handedRolePatch`), checked at approval. */
   handedRole: Record<string, Record<string, string>>;
+  /** The born asks' facts, delivered by the caller once the room exists. */
+  holdAsked: (owed: OwedEvent[]) => void;
 }) {
   const { innerData } = args;
   if (!args.workspaceId) {
@@ -1836,6 +1912,7 @@ async function instantiateApprovedPlaybook(args: {
   });
   const row = await instantiateSessionRow({
     id: args.sessionId,
+    holdAsked: args.holdAsked,
     criteria: mergeWithinCap(
       args.ownCriteria,
       collectPlaybookCriteria(playbook),
@@ -1998,6 +2075,7 @@ async function applyProposedOutputMutations(
     },
     { proposalId }
   );
+  await projectRoomAsksNow(sessionId);
   // A withdrawal that matched nothing, or a delivered slot, changed nothing.
   const retiredReport = retired as RetireOutputOutcome | undefined;
   if (retiredReport && retiredReport.result !== "retired") {

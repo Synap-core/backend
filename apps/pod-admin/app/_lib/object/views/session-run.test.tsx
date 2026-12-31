@@ -616,13 +616,13 @@ describe("SessionRunSection — why its run cannot run (0557)", () => {
     }
   });
 
-  it("a held reason whose door has no page here: the line alone, no link", () => {
+  it("a code-host reason: its line, with the door to the code-host card", () => {
     roster(rosterAgent({ agentUserId: A, name: "Claude" }), rosterAgent({}));
     const html = render({ holder: refused("CODE_HOST_NOT_CONNECTED") });
     expect(text(html)).toContain(
       resolveCannotRunLine({ code: "CODE_HOST_NOT_CONNECTED" })
     );
-    expect(text(html)).not.toContain("Open the setting");
+    expect(html).toContain('href="/settings/review#code-host"');
   });
 });
 

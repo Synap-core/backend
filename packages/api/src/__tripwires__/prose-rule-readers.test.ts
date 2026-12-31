@@ -127,6 +127,10 @@ const READERS: Record<string, Handling> = {
     why: "worker overlap and worker listing read metadata.rule.seed; a prose rule has none and no activates edge",
     evidence: [/readRuleMetadata\([^)]*\)\?\.seed/],
   },
+  "packages/api/src/services/tracks/goal-move-plan.ts": {
+    why: "a goal's move re-keys the workers enabled on it, found by metadata.rule.seed; a prose rule has no seed",
+    evidence: [/->'rule'->'seed'/],
+  },
   "packages/api/src/routers/automations.ts": {
     why: "an agent's run of a rule's automation checks the rule's expiry; a prose rule owns no automation",
     evidence: [LOOP_GATE],
@@ -151,6 +155,14 @@ const READERS: Record<string, Handling> = {
   "packages/api/src/services/knowhow/overview.ts": {
     why: "`knowhow.overview` lists both forms: a prose rule is a row by `isRuleSkill`, its strength through `readRuleView`, placed by the turn mirror like any standing rule",
     evidence: [/isRuleSkill\(row\)/, /readRuleView\(row\)/],
+  },
+  "packages/api/src/services/knowhow/own-rules.ts": {
+    why: "`synap_standing` with author 'me' keeps both forms by `isRuleSkill`, the author read from the versions of its words; the loop blob is read only to leave out a rule a package seeded, which a prose rule never is",
+    evidence: [/isRuleSkill\(r\)/, /readRuleMetadata\([^)]*\)\?\.seed/],
+  },
+  "packages/api/src/services/knowhow/rule-changes.ts": {
+    why: "`rules_changed` reads rule versions loosely (category, loop blob or rules/ slug) and decides with `isRuleSkill`, so a prose rule's edit is news like a loop rule's; it returns an id and a time, never words",
+    evidence: [/eq\(skillVersions\.category, "rule"\)/, /isRuleSkill\(v\)/],
   },
 
   // ── Not a skills reader / counts prose as a skill ──────────────────────

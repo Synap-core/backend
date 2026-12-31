@@ -28,6 +28,8 @@
  * Owner bypass: when `actorUserId` owns the capability AND the run is not an agent
  * run (mirrors the vault owner-bypass philosophy — a genuine human owner is never
  * gated on an approval row for their OWN capability), the verdict is always `run`.
+ * ONE exception (founder, 27 Dec 2026, session dacc0961): a write verb run for an
+ * automation stamped `forceProposeWrites` (`asksFirstWrites`) proposes.
  *
  * Part of the Playbooks & Capability Substrate (G4 — per-capability governance).
  *
@@ -171,6 +173,15 @@ export interface GateCapabilityExecutionInput {
    * field. Tighten-only.
    */
   untrustedView?: boolean;
+  /**
+   * The run is a step of an automation stamped to ask first
+   * (`metadata.governance.forceProposeWrites`, `automationAsksFirst`): a WRITE
+   * verb proposes even for its owner (founder, 27 Dec 2026, session dacc0961,
+   * the one exception to the owner bypass). Set by the run door from the
+   * executor's run context, never from a request field. Tighten-only; a
+   * declared read returned above and is not touched.
+   */
+  asksFirstWrites?: boolean;
   workspaceId?: string | null;
   sessionId?: string | null;
   playbookId?: string | null;
@@ -594,6 +605,14 @@ async function decideCapabilityExecution(
     return buildProposeDecision(input, outward);
   }
 
+  // ── 0.95 ASKS FIRST — an automation stamped to ask first proposes its write
+  //        verbs even for its owner (the one exception to the owner bypass
+  //        below; founder, 27 Dec 2026, session dacc0961). A declared read
+  //        returned at 0.7, so only writes reach here.
+  if (input.asksFirstWrites === true) {
+    return buildProposeDecision(input, AUTOMATION_ASKS_FIRST);
+  }
+
   // ── 1. Owner bypass — only a GENUINE human owner run (no agentUserId) skips the
   //       approval rows. An agent acting under the owner's identity meets them.
   const isOwnerRun =
@@ -708,6 +727,14 @@ export const LIMITED_KEY_INSTALL = "LIMITED_KEY_INSTALL";
 
 /** `proposals.governance_reason` of a run an untrusted framed view asked for. */
 export const UNTRUSTED_VIEW = "UNTRUSTED_VIEW";
+
+/**
+ * `proposals.governance_reason` of a write verb an automation stamped to ask
+ * first proposed (`asksFirstWrites`, founder, 27 Dec 2026, session dacc0961).
+ * Its own code, so the run door files the proposal for an unattended run that
+ * would otherwise suppress it, and the review says why it asks.
+ */
+export const AUTOMATION_ASKS_FIRST = "AUTOMATION_ASKS_FIRST";
 
 /**
  * Outward = the verb's intent has an effect other than `read` in

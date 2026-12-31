@@ -59,10 +59,41 @@ describe("governanceReasonMark", () => {
     expect(governanceReasonMark("LIFECYCLE_TERMINAL")?.label).toBe("Closes it");
   });
 
+  it("an agent taking a finished thing back reads as reopening it", () => {
+    expect(governanceReasonMark("REOPENS_FINISHED")).toEqual({
+      code: "REOPENS_FINISHED",
+      label: "Reopens it",
+      sentence: GOVERNANCE_POLICY_SENTENCES.REOPENS_FINISHED,
+    });
+  });
+
   it("absent, unknown and inherited names draw no mark", () => {
     expect(governanceReasonMark(null)).toBeNull();
     expect(governanceReasonMark("")).toBeNull();
     expect(governanceReasonMark("NOT_A_CODE")).toBeNull();
     expect(governanceReasonMark("toString")).toBeNull();
+  });
+
+  it("a share that waits is not called a pod setting, in both languages", () => {
+    expect(
+      governanceReasonMark("ADMIN", { targetType: "share", locale: "en" })
+    ).toEqual({
+      code: "ADMIN",
+      label: "Sends it outside",
+      sentence: "This sends something outside, so it waits for you.",
+    });
+    expect(
+      governanceReasonMark("ADMIN", { targetType: "share", locale: "fr" })
+        ?.sentence
+    ).toBe(
+      "Ceci envoie quelque chose à l’extérieur : votre accord est nécessaire."
+    );
+    // Anything else an admin decides, and a share asked for another reason.
+    expect(governanceReasonMark("ADMIN", { targetType: "rule" })).toEqual(
+      governanceReasonMark("ADMIN")
+    );
+    expect(
+      governanceReasonMark("UNTRUSTED_ORIGIN", { targetType: "share" })
+    ).toEqual(governanceReasonMark("UNTRUSTED_ORIGIN"));
   });
 });

@@ -30,6 +30,28 @@ describe("goalPageLayout: status derives the sections and the one primary", () =
     expect(l.primary).toEqual({ kind: "start" });
   });
 
+  it("a criterion with a next move leads, in place of the invitation", () => {
+    const next = { key: "live", act: "start" } as const;
+    const born = goalPageLayout(
+      base({ sessions: { total: 0, open: 0, asks: [] }, next })
+    );
+    expect(born.primary).toEqual({ kind: "criterion", next });
+    expect(born.sections).toEqual(["done-when"]);
+    expect(goalPageLayout(base({ next })).primary).toEqual({
+      kind: "criterion",
+      next,
+    });
+    // An ask waits on the person first; a closed goal has no next move.
+    expect(
+      goalPageLayout(
+        base({ next, sessions: { total: 1, open: 1, asks: [ask] } })
+      ).primary
+    ).toMatchObject({ kind: "ask" });
+    expect(goalPageLayout(base({ next, status: "completed" })).primary).toBe(
+      null
+    );
+  });
+
   it("waiting on you: Done when, Needs you, Moving, Produced; primary is the first ask's verb", () => {
     const l = goalPageLayout(
       base({

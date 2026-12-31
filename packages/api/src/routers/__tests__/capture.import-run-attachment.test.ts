@@ -171,7 +171,7 @@ const docx = () =>
       ),
       mimeType:
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      filename: "Alter-eco_Coase_2003.docx",
+      filename: "Bulletin_Lantern_2003.docx",
       encoding: "base64",
     },
   }) as Promise<{
@@ -206,7 +206,7 @@ describe("capture.structure: an attachment sent into an import run (findings 55b
     expect(out.extraction?.degradedReason).toBe("import_attachment_kept");
     expect(out.extraction?.warnings).toHaveLength(1);
     expect(out.extraction?.warnings?.[0]).toMatch(
-      /^Alter-eco_Coase_2003\.docx is an attachment of this import: it is kept as a file of the run and not read/
+      /^Bulletin_Lantern_2003\.docx is an attachment of this import: it is kept as a file of the run and not read/
     );
     expect(out.extraction?.warnings?.[0]).toMatch(
       new RegExp(

@@ -8,18 +8,23 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
-  // The quiet control on the title row (D1 v2 / D2 v2, founder 7 Dec 2026).
-  "door.time": "History",
+  // The version chip on the title row (`version-chip.tsx`): the state, short.
+  "chip.release": "v{n}",
+  "chip.unreleased": "No release yet",
+  "chip.draft": "Draft",
+  "chip.none": "No version yet",
+  "chip.drafts": "An agent saved drafts since",
+  // The version read is older than the document's release: on the chip, on
+  // the line after that version, and on the bar over it.
+  "newer.exists": "A newer release exists: v{n}.",
+  "newer.open": "Open it",
   "door.waits": "A change waits for you",
   "door.title": "Show its requests, versions and comments",
-  "panel.label": "Its time",
   "head.waiting": "{n, plural, one {# waiting} other {# waiting}}",
-  "head.clear": "Nothing is waiting for you.",
   "filter.label": "Filter its time",
   "filter.all": "All",
   "filter.comments": "Comments",
   "filter.changes": "Changes",
-  "filter.versions": "Versions",
   "day.waiting": "Waiting for you",
   "day.today": "Today",
   "day.yesterday": "Yesterday",
@@ -34,12 +39,11 @@ export const en = {
   "waiting.review": "Review the change",
   "comment.line": "{who} commented",
   "comment.replies": "{n, plural, one {# reply} other {# replies}}",
+  "row.more": "More about: {line}",
+  "row.more.title": "More",
   "show.all": "Show all {n}",
   "show.fewer": "Show fewer",
   loading: "Loading its time",
-  "empty.title": "Nothing here yet",
-  "empty.body":
-    "A request an agent files or a comment fills this. Ask an agent to work on it.",
   "empty.feed": "No request or comment yet.",
   "empty.comments": "No comment yet.",
   "empty.changes": "No change yet.",
@@ -51,39 +55,12 @@ export const en = {
   "source.acts": "Past changes couldn’t be read.",
   "source.comments": "Comments couldn’t be read.",
   offline: "You are offline. Showing what was loaded.",
-  // Versions and releases (versions plan b24e4f1a, Track 2 slice 4). A
-  // release marks a saved draft as the agreed one; the working copy is the
-  // document as it is edited.
-  "versions.title": "Versions",
-  "versions.working": "Working copy",
-  "versions.working.mark": "Draft",
-  // A colon: "{when}" may be a capitalised word ("Yesterday").
-  "versions.working.saved": "Last saved: {when}",
-  "versions.working.unsaved": "Not saved as a version yet",
+  // Versions and releases (versions plan b24e4f1a). A release marks a saved
+  // draft as the agreed one.
   "versions.release": "Release {n}",
   "versions.release.label": "Release {n} · {label}",
-  "versions.release.by": "Released by {who}",
-  "versions.release.current": "Current",
-  "versions.none.title": "No release yet",
-  "versions.none.body":
-    "A release marks a saved draft as the agreed one, so people and links can read exactly that text.",
-  "versions.releases.all": "Show all {n} releases",
-  "versions.releases.fewer": "Show fewer releases",
-  "versions.revisions.show": "Show all revisions",
-  "versions.revisions.hide": "Hide revisions",
-  "versions.revisions.none": "No saved revision yet.",
   "versions.revisions.more": "Load older revisions",
-  "versions.draft.line": "{who} saved a draft",
   "versions.draft.pod": "Checkpoint saved",
-  "versions.run":
-    "{n, plural, one {# agent edit} other {# agent edits}} by {who}",
-  "versions.run.show": "Show the {n} edits",
-  "versions.run.hide": "Hide the edits",
-  "versions.read": "Read {name}",
-  "versions.compare": "Compare",
-  "versions.compare.aria": "Compare {name}",
-  "versions.compare.working": "Compare {name} with the working copy",
-  "versions.compare.previous": "Compare {name} with release {n}",
   "versions.loading": "Loading versions",
   "versions.failed": "Versions couldn’t be read.",
   "versions.stale":
@@ -92,6 +69,23 @@ export const en = {
   "name.release": "release {n}",
   "name.releaseLabel": "release {n} ({label})",
   "name.draft": "the draft saved {when}",
+  // The versions as one line of marks (`version-circles.tsx`). The icons carry
+  // the meaning; these words are for the card a mark opens and for a screen
+  // reader, which hears what the icon shows.
+  "line.label": "Versions, oldest first",
+  "line.first": "Your first version",
+  "line.version": "Version by {who}, {when}",
+  "line.version.agent": "Version by {who} (agent), {when}",
+  "line.version.pod": "Checkpoint, {when}",
+  "line.release.aria": "{title}, released by {who}, {when}",
+  "line.more": "Show {n} more versions",
+  "line.fewer": "Show fewer versions",
+  "line.waiting": "A change from {who} waits for you",
+  "line.compare": "Compare with now",
+  "line.comparePrevious": "Compare with release {n}",
+  "line.open": "Open this version",
+  "line.release": "Make this a release",
+  "line.last": "the last saved version",
   // Make a release (the person's door; the pod decides who may).
   "release.make": "Make release",
   "release.make.aria": "Make release {n} from {name}",
@@ -108,7 +102,6 @@ export const en = {
   "release.cancel": "Cancel",
   "release.made": "Release {n} made",
   "release.already": "Already release {n}",
-  "release.already.reason": "This save is already release {n}.",
   "release.conflict": "Already a release.",
   "release.read": "Read this release",
   "release.close": "Close",
@@ -125,12 +118,6 @@ export const en = {
   "release.ask.notNow": "Not now",
   "release.ask.blocked":
     "Only an owner or admin of this space can release this. You can still choose Not now.",
-  // The document's release mark on its header.
-  "badge.released": "Released: {n}",
-  "badge.newer": "newer revisions",
-  "badge.title": "Read release {n}",
-  "badge.titleNewer":
-    "Read release {n}. Newer revisions than release {n} exist.",
   // Reading a past version on the document's page.
   "reading.label": "Version you are reading",
   "reading.release": "You are reading release {n}, not the latest.",
@@ -157,17 +144,20 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "door.time": "Historique",
+  "chip.release": "v{n}",
+  "chip.unreleased": "Aucune version validée",
+  "chip.draft": "Brouillon",
+  "chip.none": "Aucune version pour l’instant",
+  "chip.drafts": "Un agent a enregistré des brouillons depuis",
+  "newer.exists": "Une version validée plus récente existe\u00a0: v{n}.",
+  "newer.open": "L’ouvrir",
   "door.waits": "Une modification vous attend",
   "door.title": "Afficher ses demandes, ses versions et ses commentaires",
-  "panel.label": "Son historique",
   "head.waiting": "{n, plural, one {# en attente} other {# en attente}}",
-  "head.clear": "Rien n’attend votre réponse.",
   "filter.label": "Filtrer son historique",
   "filter.all": "Tout",
   "filter.comments": "Commentaires",
   "filter.changes": "Modifications",
-  "filter.versions": "Versions",
   "day.waiting": "En attente de vous",
   "day.today": "Aujourd’hui",
   "day.yesterday": "Hier",
@@ -181,12 +171,11 @@ export const fr: Catalog<typeof en> = {
   "waiting.review": "Examiner la modification",
   "comment.line": "{who} a commenté",
   "comment.replies": "{n, plural, one {# réponse} other {# réponses}}",
+  "row.more": "Plus sur\u00a0: {line}",
+  "row.more.title": "Plus",
   "show.all": "Tout afficher ({n})",
   "show.fewer": "Afficher moins",
   loading: "Chargement de son historique",
-  "empty.title": "Rien ici pour l’instant",
-  "empty.body":
-    "Une demande d’agent ou un commentaire l’alimente. Demandez à un agent d’y travailler.",
   "empty.feed": "Aucune demande ni aucun commentaire pour l’instant.",
   "empty.comments": "Aucun commentaire pour l’instant.",
   "empty.changes": "Aucune modification pour l’instant.",
@@ -200,35 +189,10 @@ export const fr: Catalog<typeof en> = {
   "source.comments": "Impossible de lire les commentaires.",
   offline: "Vous êtes hors ligne. Affichage de ce qui était chargé.",
   // "release" is rendered "version validée" in French (founder decision).
-  "versions.title": "Versions",
-  "versions.working": "Copie de travail",
-  "versions.working.mark": "Brouillon",
-  "versions.working.saved": "Dernier enregistrement\u00a0: {when}",
-  "versions.working.unsaved": "Pas encore enregistrée comme version",
   "versions.release": "Version validée {n}",
   "versions.release.label": "Version validée {n} · {label}",
-  "versions.release.by": "Validée par {who}",
-  "versions.release.current": "Actuelle",
-  "versions.none.title": "Aucune version validée pour l’instant",
-  "versions.none.body":
-    "Une version validée marque un brouillon enregistré comme la version convenue : les personnes et les liens peuvent alors lire exactement ce texte.",
-  "versions.releases.all": "Afficher les {n} versions validées",
-  "versions.releases.fewer": "Afficher moins de versions validées",
-  "versions.revisions.show": "Afficher toutes les révisions",
-  "versions.revisions.hide": "Masquer les révisions",
-  "versions.revisions.none": "Aucune révision enregistrée pour l’instant.",
   "versions.revisions.more": "Charger les révisions plus anciennes",
-  "versions.draft.line": "{who} a enregistré un brouillon",
   "versions.draft.pod": "Point de sauvegarde enregistré",
-  "versions.run":
-    "{n, plural, one {# modification d’agent} other {# modifications d’agent}} par {who}",
-  "versions.run.show": "Afficher les {n} modifications",
-  "versions.run.hide": "Masquer les modifications",
-  "versions.read": "Lire {name}",
-  "versions.compare": "Comparer",
-  "versions.compare.aria": "Comparer {name}",
-  "versions.compare.working": "Comparer {name} avec la copie de travail",
-  "versions.compare.previous": "Comparer {name} avec la version validée {n}",
   "versions.loading": "Chargement des versions",
   "versions.failed": "Impossible de lire les versions.",
   "versions.stale":
@@ -237,6 +201,20 @@ export const fr: Catalog<typeof en> = {
   "name.release": "la version validée {n}",
   "name.releaseLabel": "la version validée {n} ({label})",
   "name.draft": "le brouillon enregistré {when}",
+  "line.label": "Versions, de la plus ancienne à la plus récente",
+  "line.first": "Votre première version",
+  "line.version": "Version enregistrée par {who}, {when}",
+  "line.version.agent": "Version enregistrée par {who} (agent), {when}",
+  "line.version.pod": "Point de sauvegarde, {when}",
+  "line.release.aria": "{title}, validée par {who}, {when}",
+  "line.more": "Afficher {n} versions de plus",
+  "line.fewer": "Afficher moins de versions",
+  "line.waiting": "Une modification de {who} vous attend",
+  "line.compare": "Comparer à maintenant",
+  "line.comparePrevious": "Comparer avec la version validée {n}",
+  "line.open": "Ouvrir cette version",
+  "line.release": "En faire une version validée",
+  "line.last": "la dernière version enregistrée",
   "release.make": "Valider une version",
   "release.make.aria": "Valider la version {n} depuis {name}",
   "release.confirm.title": "Valider la version {n}",
@@ -252,8 +230,6 @@ export const fr: Catalog<typeof en> = {
   "release.cancel": "Annuler",
   "release.made": "Version {n} validée",
   "release.already": "Déjà la version validée {n}",
-  "release.already.reason":
-    "Cet enregistrement est déjà la version validée {n}.",
   "release.conflict": "Déjà une version validée.",
   "release.read": "Lire cette version validée",
   "release.close": "Fermer",
@@ -269,11 +245,6 @@ export const fr: Catalog<typeof en> = {
   "release.ask.notNow": "Pas maintenant",
   "release.ask.blocked":
     "Seul un propriétaire ou un administrateur de cet espace peut valider ceci. Vous pouvez tout de même choisir «\u00a0Pas maintenant\u00a0».",
-  "badge.released": "Version validée : {n}",
-  "badge.newer": "révisions plus récentes",
-  "badge.title": "Lire la version validée {n}",
-  "badge.titleNewer":
-    "Lire la version validée {n}. Des révisions plus récentes que la version validée {n} existent.",
   "reading.label": "Version que vous lisez",
   "reading.release":
     "Vous lisez la version validée {n}, pas la dernière version.",

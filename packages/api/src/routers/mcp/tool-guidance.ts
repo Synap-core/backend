@@ -67,10 +67,9 @@ export function doorToolName(podName: string, door: SkillDoor): string {
  * Each one also unlocks the `build` tools (`SKILL_PACKAGE_GROUPS`). Said in
  * orient's `yourTools.build`, a tool RESULT every key reads (pinned by
  * `tool-guidance.door.test.ts`; `tool-profiles.test.ts` pins that both refs are
- * real skills that unlock `build`). Not in the MCP `instructions`: the entry
- * text may be no longer than the full reflexes (the grounding is fitted to the
- * full budget), and the full reflexes have about 9 bytes left above their
- * grounding floor, so a clause naming two refs does not fit either.
+ * real skills that unlock `build`). Not in the MCP `instructions`: every AI
+ * pays for them on every turn, and they carry the reflexes, the standing
+ * pointer and the grounding only.
  */
 export const BUILD_SKILLS = {
   ui: "system/surfaces/skill",

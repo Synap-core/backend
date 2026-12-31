@@ -12,13 +12,19 @@
  * sources allow wears a lock naming who holds it; no legend row (each mark
  * says itself in its tooltip and to a screen reader). The view-model is
  * `who-can-model.ts`; this file only draws.
+ *
+ * Grouped by role (`groupBy="role"`), a role heads its holders with its own
+ * levels in its cells; a holder that moved from it says "· customised" where
+ * it differs. The Roles page draws the same grid with role rows only.
  */
 
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import type { ReactNode } from "react";
 import {
   ACCESS_AREAS,
+  areaLevelLabel,
   type AccessAreaId,
   type AccessMatrixCell,
 } from "@synap-core/types/grants";
@@ -33,6 +39,7 @@ import {
   holderHref,
   type AccessGridRow,
   type CellView,
+  type GroupBy,
 } from "./who-can-model";
 
 interface AreaColumn {
@@ -43,28 +50,56 @@ const COLUMNS: readonly AreaColumn[] = ACCESS_AREAS.map((a) => ({ id: a.id }));
 
 export function AccessGrid({
   rows,
+  groupBy,
   onToggle,
   onWhy,
+  roleExtra,
 }: {
   rows: readonly AccessGridRow[];
+  /** `role`: roles head the rows and carry their levels in their cells. */
+  groupBy: GroupBy;
   onToggle: (rowKey: string) => void;
-  onWhy: (row: AccessGridRow, area: AccessAreaId) => void;
+  /** A holder's cell; a role's cell opens the role. */
+  onWhy?: (row: AccessGridRow, area: AccessAreaId) => void;
+  /** Drawn after a role's name (who holds it). */
+  roleExtra?: (row: AccessGridRow) => ReactNode;
 }) {
   const t = useT(WHO_CAN_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
   const locale = useConsoleLocale();
   const router = useRouter();
+  const openRole = (row: AccessGridRow) => {
+    if (row.role?.href) router.push(row.role.href);
+  };
   return (
     <GridFrame<AccessGridRow, AreaColumn>
-      ariaLabel={t("grid.aria")}
-      corner={t("grid.corner")}
+      ariaLabel={t(groupBy === "role" ? "grid.role.aria" : "grid.aria")}
+      corner={t(groupBy === "role" ? "group.role" : "grid.corner")}
       columns={COLUMNS}
       columnHeader={(c) => (
         <span className="line-clamp-2">{areaWord(ta, c.id)}</span>
       )}
       rows={rows}
-      rowHeader={(row) => <RowLabel row={row} />}
+      rowHeader={(row) =>
+        row.holder ? (
+          <RowLabel row={row} />
+        ) : (
+          <HeadLabel row={row} extra={roleExtra?.(row)} />
+        )
+      }
       cell={(row, column) => {
+        const levels = row.role?.levels;
+        if (levels)
+          return {
+            ariaLabel: t("grid.cell", {
+              holder: row.label,
+              area: areaWord(ta, column.id),
+              level: areaLevelLabel(levels[column.id], locale),
+            }),
+            content: (
+              <AccessLevelMark level={levels[column.id]} bare locale={locale} />
+            ),
+          };
         if (!row.holder || !row.cells) return null;
         const v = cellView(
           t,
@@ -73,37 +108,60 @@ export function AccessGrid({
           (a) => areaWord(ta, a),
           locale
         );
+        const differs = row.differs?.areas.includes(column.id)
+          ? t(`grid.differs.${row.differs.state}`)
+          : null;
         return {
-          ariaLabel: v.ariaLabel,
+          ariaLabel: differs
+            ? t("grid.cell.differs", {
+                cell: v.ariaLabel,
+                state: differs,
+              })
+            : v.ariaLabel,
           content: (
-            <CellMark
-              view={v}
-              level={row.cells[column.id]}
-              ended={row.holder.state === "ended"}
-              alarm={alarmsOnFull(row.holder.kind)}
-            />
+            <span className="flex items-center gap-1">
+              <CellMark
+                view={v}
+                level={row.cells[column.id]}
+                ended={row.holder.state === "ended"}
+                alarm={alarmsOnFull(row.holder.kind)}
+              />
+              {differs ? <DiffersWord word={differs} /> : null}
+            </span>
           ),
         };
       }}
       onToggle={onToggle}
-      onWhy={(row, column) => onWhy(row, column.id)}
+      onWhy={(row, column) =>
+        row.holder ? onWhy?.(row, column.id) : openRole(row)
+      }
       onOpenRow={(row) => {
-        const href = row.holder ? holderHref(row.holder) : null;
+        if (!row.holder) return openRole(row);
+        const href = holderHref(row.holder);
         if (href) router.push(href);
       }}
     />
   );
 }
 
-function RowLabel({ row }: { row: AccessGridRow }) {
-  const t = useT(WHO_CAN_CATALOGS);
-  const indent = (row.level - 1) * 16;
-  if (row.isGroup)
-    return (
-      <span
-        className="flex min-w-0 items-center gap-1.5"
-        style={{ paddingLeft: indent }}
-      >
+/** "· customised": the holder moved from its role here. */
+function DiffersWord({ word }: { word: string }) {
+  return (
+    <span className="whitespace-nowrap type-label text-foreground/65">
+      · {word}
+    </span>
+  );
+}
+
+/** A group's row, or a role's: its name (a door), its count, who holds it. */
+function HeadLabel({ row, extra }: { row: AccessGridRow; extra?: ReactNode }) {
+  const role = row.role;
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1.5"
+      style={{ paddingLeft: (row.level - 1) * 16 }}
+    >
+      {row.isGroup ? (
         <ChevronRight
           aria-hidden
           className={[
@@ -111,14 +169,56 @@ function RowLabel({ row }: { row: AccessGridRow }) {
             row.expanded ? "rotate-90" : "",
           ].join(" ")}
         />
-        <span className="truncate font-medium text-foreground/80">
-          {row.label}
+      ) : null}
+      <span className="flex min-w-0 flex-col">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          {role?.href ? (
+            <Link
+              href={role.href}
+              // A click opens the role, never also folds its row.
+              onClick={(e) => e.stopPropagation()}
+              tabIndex={-1}
+              className="truncate font-medium text-foreground hover:underline"
+            >
+              {row.label}
+            </Link>
+          ) : (
+            <span className="truncate font-medium text-foreground/80">
+              {row.label}
+            </span>
+          )}
+          {role?.tag ? (
+            <span className="shrink-0 type-label text-foreground/55">
+              {role.tag}
+            </span>
+          ) : null}
+          {row.isGroup ? (
+            <span className="tabular shrink-0 type-label text-foreground/65">
+              {row.count}
+            </span>
+          ) : null}
         </span>
-        <span className="tabular shrink-0 type-label text-foreground/65">
-          {row.count}
-        </span>
+        {role?.line ? (
+          <span className="line-clamp-1 max-w-[280px] text-foreground/60">
+            {role.line}
+          </span>
+        ) : null}
       </span>
-    );
+      {extra ? (
+        <span className="ml-auto flex shrink-0 items-center pl-2">{extra}</span>
+      ) : null}
+    </span>
+  );
+}
+
+function RowLabel({ row }: { row: AccessGridRow }) {
+  const t = useT(WHO_CAN_CATALOGS);
+  const indent = (row.level - 1) * 16;
+  // Moved from its role with no cell to mark (its place changed): say it here.
+  const moved =
+    row.differs && row.differs.areas.length === 0
+      ? t(`grid.differs.${row.differs.state}`)
+      : null;
   const href = row.holder ? holderHref(row.holder) : null;
   return (
     <span
@@ -139,6 +239,7 @@ function RowLabel({ row }: { row: AccessGridRow }) {
       ) : (
         <span className="truncate text-foreground">{row.label}</span>
       )}
+      {moved ? <DiffersWord word={moved} /> : null}
       {row.holder?.state === "ended" ? (
         <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 type-label text-foreground/65">
           {t("grid.ended")}

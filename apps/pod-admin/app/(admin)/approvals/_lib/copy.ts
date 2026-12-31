@@ -24,6 +24,9 @@ export const en = {
   "add.whoAgent": "One agent",
   "add.agent": "Agent",
   "add.agentsFailed": "Couldn’t load the agents.",
+  "add.what": "What",
+  "add.documentEdits": "Document edits",
+  "add.newCells": "New cells",
   "add.tool": "Tool",
   "add.toolsFailed": "Couldn’t load the tools.",
   "add.where": "Where",
@@ -55,6 +58,8 @@ export const en = {
     "No exceptions yet. Answering “Always approve…” or “Never” on a request adds one here, or add one yourself.",
   "list.emptyFiltered": "No exception matches these filters.",
   "list.more": "Show {count} more",
+  // Rows saying the same who · where · from, folded (`groupApprovals`).
+  "group.actions": "{n, plural, one {# action} other {# actions}}",
   "row.fromLabel": "From:",
   "origin.request": "A request you answered",
   "origin.playbook": "A playbook pre-approval",
@@ -83,7 +88,12 @@ export const en = {
   "toolsGrid.who": "Who",
   "toolsGrid.everyAi": "Every AI",
   "toolsGrid.why":
-    "Each cell is that agent’s own approvals on that tool. An empty cell has none: it follows Every AI. Open a tool to change or take one back.",
+    "Approvals on tools only. Each cell is that agent’s own approvals on that tool. An empty cell has none: it follows Every AI. Open a tool to change or take one back.",
+  // The rows that name no tool (`ToolsGrid.offTools`), with a door to the List.
+  "toolsGrid.offTools":
+    "{n, plural, one {# exception is on one of the pod’s own actions, not on a tool.} other {# exceptions are on the pod’s own actions, not on a tool.}}",
+  "toolsGrid.offToolsOpen":
+    "{n, plural, one {See it in the List} other {See them in the List}}",
   "toolsGrid.follows": "No approval of its own: it follows Every AI",
   "toolsGrid.cellAria": "{who}: {mode}. Open the tool",
   "toolsGrid.empty": "No approval names a tool yet.",
@@ -104,6 +114,9 @@ export const fr: Catalog<typeof en> = {
   "add.whoAgent": "Un agent",
   "add.agent": "Agent",
   "add.agentsFailed": "Impossible de charger les agents.",
+  "add.what": "Quoi",
+  "add.documentEdits": "Modifications de documents",
+  "add.newCells": "Nouvelles cellules",
   "add.tool": "Outil",
   "add.toolsFailed": "Impossible de charger les outils.",
   "add.where": "Où",
@@ -135,6 +148,7 @@ export const fr: Catalog<typeof en> = {
     "Aucune exception pour l’instant. Répondre « Toujours approuver… » ou « Jamais » sur une demande en ajoute une ici, ou ajoutez-en une vous-même.",
   "list.emptyFiltered": "Aucune exception ne correspond à ces filtres.",
   "list.more": "Afficher {count} de plus",
+  "group.actions": "{n, plural, one {# action} other {# actions}}",
   "row.fromLabel": "Origine :",
   "origin.request": "Une demande à laquelle vous avez répondu",
   "origin.playbook": "Une pré-approbation de playbook",
@@ -163,7 +177,11 @@ export const fr: Catalog<typeof en> = {
   "toolsGrid.who": "Qui",
   "toolsGrid.everyAi": "Toutes les IA",
   "toolsGrid.why":
-    "Chaque case montre les approbations propres de cet agent sur cet outil. Une case vide n’en a aucune\u00a0: il suit Toutes les IA. Ouvrez un outil pour en changer ou en retirer une.",
+    "Approbations sur les outils seulement. Chaque case montre les approbations propres de cet agent sur cet outil. Une case vide n’en a aucune\u00a0: il suit Toutes les IA. Ouvrez un outil pour en changer ou en retirer une.",
+  "toolsGrid.offTools":
+    "{n, plural, one {# exception porte sur une action du pod lui-même, pas sur un outil.} other {# exceptions portent sur des actions du pod lui-même, pas sur un outil.}}",
+  "toolsGrid.offToolsOpen":
+    "{n, plural, one {La voir dans la Liste} other {Les voir dans la Liste}}",
   "toolsGrid.follows": "Aucune approbation propre\u00a0: il suit Toutes les IA",
   "toolsGrid.cellAria": "{who}\u00a0: {mode}. Ouvrir l’outil",
   "toolsGrid.empty": "Aucune approbation ne nomme encore d’outil.",

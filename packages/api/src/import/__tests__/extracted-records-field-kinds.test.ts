@@ -125,7 +125,7 @@ const SLUGS = new Set(KINDS.keys());
 const BACK_END = sourceText(
   [
     "## Full backend services",
-    "| Name | Devices | Self-Hosted | API | Dashboard | Other |",
+    "| Name | Platforms | Hosted | API | Panel | Notes |",
     "| [AppWrite](https://appwrite.io/) | mobile dev | ✅ | ✅ | ✅ | |",
     "| Firebase | | | | | |",
   ].join("\n")
@@ -160,7 +160,7 @@ describe("a kind made of its fields needs one of its own (finding 6dfcf36d, roun
         title,
         {
           tr_status: "wanted",
-          tr_sources: ["3. 2nd Brain/Info/Back-end.md"],
+          tr_sources: ["3. Notes/Info/Servers.md"],
           tr_normalized_key: title.toLowerCase(),
         },
         {},
@@ -183,7 +183,7 @@ describe("a kind made of its fields needs one of its own (finding 6dfcf36d, roun
 
   it.each([
     [
-      "Bourse humaine: responsible secondary investment marketplace",
+      "Troc humain: responsible secondary investment marketplace",
       "A project idea for a secondary market without bots that promotes responsible, thoughtful investing.",
     ],
     [
@@ -228,13 +228,14 @@ describe("a kind made of its fields needs one of its own (finding 6dfcf36d, roun
         retypedFrom: "app",
         description,
       });
-      // The app fields it was typed with do not ride on the product.
-      expect(v.properties).toEqual({ title });
+      // The app fields it was typed with do not ride on the product, and a
+      // copy of its title is not a field (round 24).
+      expect(v.properties).toEqual({});
     }
   );
 
   it("a knowledge record whose claim is its title and whose form is a pick is not made", () => {
-    const title = "Smart contract dev notes link three token contract ideas";
+    const title = "Trail map dev notes link three route map ideas";
     const v = review("knowledge", title, {
       ek_claim: title,
       knowledgeForm: "fact",
@@ -287,30 +288,30 @@ describe("a kind made of its fields needs one of its own (finding 6dfcf36d, roun
 });
 
 describe("an organisation needs evidence it exists (finding 6dfcf36d, round 18)", () => {
-  /** The S3 note 'Power to the people'. */
+  /** The S3 note 'Time for the volunteers'. */
   const POWER = sourceText(
     [
       "## Objectif:",
-      "Rassemble toutes les sociétés que je veux faire pour aider a redonner pouvoir/argent aux mains des citoyens",
-      "- Regain money power:",
-      "\t- [[Bourse humaine]]",
-      "\t- [[New Assurance]]",
-      "- Regain privacy power:[[New Mixnet]]",
+      "Rassemble toutes les sociétés que je veux faire pour aider a redonner du temps aux mains des bénévoles",
+      "- Regain baking time:",
+      "\t- [[Troc humain]]",
+      "\t- [[New Bakery]]",
+      "- Regain riding time:[[New Tandem]]",
     ].join("\n")
   );
-  /** The S3 note 'Stage writter'. */
+  /** The S3 note 'Week recap'. */
   const STAGE = sourceText(
-    "Je veux que tu me fasse un compte rendu sur mon stage de 3 mois et demi a smart chain, une entreprise de création de site web3 pour d'autres client. C'est une startup B to B ou mon role etait developpeur fullstack."
+    "Prépare un résumé des 3 mois et demi passés chez bright loop, une entreprise de réparation de vélos pour d'autres clubs. C'est une startup B to B où le rôle était mécanicien."
   );
 
   it.each([
     [
-      "New Assurance",
-      "Planned company project to regain money power for citizens.",
+      "New Bakery",
+      "Planned company project to regain baking time for citizens.",
     ],
     [
-      "New Mixnet",
-      "Planned company project to regain privacy power for citizens.",
+      "New Tandem",
+      "Planned company project to regain riding time for citizens.",
     ],
   ])("%s, a company the author plans, is a note", (title, description) => {
     const v = reviewExtractedRecord(
@@ -327,14 +328,14 @@ describe("an organisation needs evidence it exists (finding 6dfcf36d, round 18)"
     });
   });
 
-  it("Smart Chain, the author's employer, stays a company", () => {
+  it("Bright Loop, the author's employer, stays a company", () => {
     const v = reviewExtractedRecord(
       {
         slug: "company",
-        title: "Smart Chain",
+        title: "Bright Loop",
         properties: {
           description:
-            "Web3 website-creation startup building NFT marketplaces for clients (B2B).",
+            "Bike-repair startup running workshops for clients (B2B).",
         },
       },
       STAGE,
@@ -344,7 +345,7 @@ describe("an organisation needs evidence it exists (finding 6dfcf36d, round 18)"
     expect(v).toMatchObject({ keep: true, slug: "company" });
     // Its note alone says so: an employer, a startup, not one being planned.
     expect(
-      hasOrganisationEvidence("Smart Chain", "Smart Chain", {}, STAGE)
+      hasOrganisationEvidence("Bright Loop", "Bright Loop", {}, STAGE)
     ).toBe(true);
   });
 

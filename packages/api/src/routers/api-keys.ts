@@ -39,9 +39,9 @@ import { revokeApiKeys } from "@synap/database/api-key-revocation";
 import { resolveKeyExpiry } from "@synap/governance-policy/grants";
 import {
   createKeyOwingFact,
-  generateApiKey,
-  mintPersonKey,
-} from "../services/person-key-mint.js";
+  owingKeyStore,
+} from "../services/owing-key-create.js";
+import { generateApiKey, mintPersonKey } from "../services/person-key-mint.js";
 import {
   ExpiresInDaysSchema,
   GrantInputSchema,
@@ -66,12 +66,14 @@ import {
   isAgentRoleSlug,
 } from "@synap-core/types/agents";
 import { COMPUTER_BELONGS_TO } from "@synap-core/types/computers";
+import { SYNAP_AI_KEY_INSTANCE } from "../services/agent-dispatch/agent-binding.js";
 import {
   checkPermissionOrPropose,
   proposedMessageFor,
 } from "../utils/permission-check.js";
 import { auditLog } from "../utils/audit-log.js";
-import { dispatchOwed, emitSideEffects, oweEvent } from "@synap/events";
+import { assertAccountNotAbove } from "../utils/workspace-role.js";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import { apiKeyService } from "../services/api-keys.js";
 import { randomUUID, randomBytes, createHash } from "crypto";
 import {
@@ -264,7 +266,13 @@ function toConsentTrpcError(err: unknown, clientId: string): unknown {
       reason: err.reason,
       detail: err.message,
     });
-    return new TRPCError({ code: "BAD_REQUEST", message: err.message });
+    // `reasonCode` names the refusal (`AuthorizeRefusal`), so the screen can
+    // say it in the reader's language; `message` stays as the fallback.
+    return new TRPCError({
+      code: "BAD_REQUEST",
+      message: err.message,
+      cause: { reasonCode: err.reason },
+    });
   }
   if (err instanceof OAuthError) {
     logOAuthRefusal({
@@ -382,6 +390,61 @@ export function keyActsAsYou(
   );
 }
 
+/**
+ * The keys you hold AND the keys your agents hold for you (`linkedUserId`).
+ * Agent keys are owned by the agent user, so a `userId`-only floor hid every
+ * connected agent and OAuth client from /my-connections (D6, 2026-10-06).
+ */
+async function keysHeldFor(userId: string) {
+  return db.query.apiKeys.findMany({
+    where: or(eq(apiKeys.userId, userId), eq(apiKeys.linkedUserId, userId)),
+    orderBy: (apiKeys, { desc }) => [desc(apiKeys.createdAt)],
+  });
+}
+
+/**
+ * An AI is CONNECTED through this key (the onboarding "Connect your AI" step,
+ * on both flows): an agent or a computer holds it for the viewer, it is live
+ * (active, not revoked, not expired), and it is not one the pod keeps for
+ * itself (the Intelligence Service's key, the Synap AI limit key). A key
+ * waiting for approval (`awaitingApproval`: inactive, not revoked) cannot call
+ * yet, so it is not connected; an app's key is the app's, not an AI's.
+ */
+export function isConnectedAgentKey(
+  key: {
+    userId: string;
+    isActive: boolean;
+    revokedAt: Date | null;
+    expiresAt: Date | null;
+    keyType: string;
+    instanceId: string | null;
+  },
+  viewerId: string,
+  holder: KeyHolder | null,
+  now: Date = new Date()
+): boolean {
+  return (
+    key.userId !== viewerId &&
+    key.isActive &&
+    key.revokedAt === null &&
+    (key.expiresAt === null || key.expiresAt > now) &&
+    key.keyType !== "is_internal" &&
+    !(key.keyType === "service" && key.instanceId === SYNAP_AI_KEY_INSTANCE) &&
+    (holder?.kind === "agent" || holder?.kind === "computer")
+  );
+}
+
+/**
+ * How many AIs are connected for this person: the SAME keys and the SAME
+ * predicate as `apiKeys.list`'s `connectedAgent`. A failed read throws.
+ */
+export async function countConnectedAgentKeys(userId: string): Promise<number> {
+  const keys = await keysHeldFor(userId);
+  const holderOf = await loadKeyHolders(keys.map((k) => k.userId));
+  return keys.filter((k) => isConnectedAgentKey(k, userId, holderOf(k.userId)))
+    .length;
+}
+
 export const apiKeysRouter = router({
   /**
    * The canonical set of scopes a key may carry — the SAME `API_KEY_SCOPES` the
@@ -397,16 +460,7 @@ export const apiKeysRouter = router({
    * List API keys for the current user
    */
   list: protectedProcedure.query(async ({ ctx }) => {
-    // The keys you hold AND the keys your agents hold for you (`linkedUserId`).
-    // Agent keys are owned by the agent user, so a `userId`-only floor hid every
-    // connected agent and OAuth client from /my-connections (D6, 2026-10-06).
-    const keys = await db.query.apiKeys.findMany({
-      where: or(
-        eq(apiKeys.userId, ctx.userId),
-        eq(apiKeys.linkedUserId, ctx.userId)
-      ),
-      orderBy: (apiKeys, { desc }) => [desc(apiKeys.createdAt)],
-    });
+    const keys = await keysHeldFor(ctx.userId);
 
     // W1 — what each key may touch, for the connections screen.
     const [reachOf, holderOf] = await Promise.all([
@@ -446,6 +500,12 @@ export const apiKeysRouter = router({
        * approval (`setup/agent` with requireApproval). It cannot call yet.
        */
       awaitingApproval: !key.isActive && key.revokedAt === null,
+      /** An AI is connected through this key: see `isConnectedAgentKey`. */
+      connectedAgent: isConnectedAgentKey(
+        key,
+        ctx.userId,
+        holderOf(key.userId)
+      ),
     }));
   }),
 
@@ -1065,6 +1125,7 @@ export const apiKeysRouter = router({
             "You cannot revoke your own API keys via this admin endpoint.",
         });
       }
+      await assertAccountNotAbove(ctx.userId, input.userId);
 
       const revokedRows = await revokeApiKeys(db, {
         where: and(
@@ -1171,12 +1232,9 @@ export const apiKeysRouter = router({
       const key = generateApiKey(keyPrefix);
       const expiresAt = resolveKeyExpiry(input.expiresInDays);
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
-      const apiKey = await apiKeyRepo.create(
-        {
+      // The key and its `apiKey.create` fact commit together.
+      const { apiKey, owed } = await createKeyOwingFact({
+        data: {
           keyName: input.keyName,
           keyPrefix,
           key,
@@ -1186,8 +1244,8 @@ export const apiKeysRouter = router({
           keyType: "system",
           ...(input.note ? { description: input.note } : {}),
         },
-        ctx.userId
-      );
+        actingUserId: ctx.userId,
+      });
       await attachGrantOrRevoke({
         apiKeyId: apiKey.id,
         principalUserId: ctx.userId,
@@ -1197,14 +1255,18 @@ export const apiKeysRouter = router({
         createdBy: ctx.userId,
       });
 
-      auditLog({
+      // The audit row IS the fact's one events row (same type, the owed id).
+      await auditLog({
         subjectType: "apiKey",
         action: "create",
         phase: "completed",
         subjectId: apiKey.id,
         userId: ctx.userId,
         data: { keyName: input.keyName, keyPrefix, keyType: "system" },
+        id: owed.id,
+        timestamp: owed.at,
       });
+      await dispatchOwed(owed);
 
       return {
         id: apiKey.id,
@@ -1400,12 +1462,11 @@ export const apiKeysRouter = router({
         });
       }
 
-      const database = await getDb();
-      const eventRepo = new EventRepository(sql);
-      const apiKeyRepo = new ApiKeyRepository(database, eventRepo);
-
+      // The key and its `apiKey.create` fact commit together; the registration
+      // then verifies the key.
+      const keys = owingKeyStore(resolvedWorkspaceId);
       const registration = await createAndVerifyHubInboundKey(
-        apiKeyRepo,
+        keys.store,
         {
           keyName,
           // hubId marks this as a Hub Protocol key (traceable in audit logs).
@@ -1443,33 +1504,18 @@ export const apiKeysRouter = router({
             ...registrationTrace,
           },
         });
+        // The key exists, so its fact is true.
+        await keys.deliver(ctx.userId);
         throw new TRPCError({
           code: "INTERNAL_SERVER_ERROR",
           message: `Key was issued but verification failed. Flow: ${flowId}`,
         });
       }
 
-      auditLog({
-        subjectType: "apiKey",
-        action: "create",
-        phase: "completed",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: resolvedWorkspaceId,
-        data: {
-          keyName,
-          integration: input.integration,
-          strategy: input.strategy,
-          ...registrationTrace,
-        },
-      });
-
-      emitSideEffects({
-        subjectType: "apiKey",
-        action: "create",
-        subjectId: apiKey.id,
-        userId: ctx.userId,
-        workspaceId: resolvedWorkspaceId,
+      await keys.deliver(ctx.userId, {
+        integration: input.integration,
+        strategy: input.strategy,
+        ...registrationTrace,
       });
 
       const podUrl =
@@ -1616,9 +1662,10 @@ export const apiKeysRouter = router({
         // Proof of presence (W3): connecting an app or an AI client is setup.
         // The challenge names this authorization (`oauthConsent`).
         presence: presenceProofSchema.optional(),
-        // An app a pod admin approved for the whole pod: connect it as the
-        // approval gives (re-derived server-side; refused when it no longer
-        // holds), with no ticks and no proof (`podConsentDecision`).
+        // A silent authorization (`podConsentDecision`): an app a pod admin
+        // approved for the whole pod, or one this person already accepted
+        // (a new device). Re-derived server-side, refused when it no longer
+        // holds; connects as the approval gives, with no ticks and no proof.
         podApproved: z.boolean().optional(),
       })
     )

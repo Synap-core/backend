@@ -65,6 +65,15 @@ import { is, SQL } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { handleAutomationTriggerMatch } from "../automation-trigger-matcher.js";
+import {
+  executeClaimStep,
+  executeEntityReadStep,
+  executeRelatedEntitiesStep,
+} from "../steps/entity-lookup.js";
+import {
+  AUTOMATION_WRITE_NEEDS_SPACE,
+  decideAutomationWrite,
+} from "../../utils/automation-governance.js";
 import { reactionUsedIn } from "@synap-core/types/automations";
 
 const BASIC =
@@ -188,12 +197,16 @@ beforeAll(async () => {
   for (const value of Object.values(schema)) {
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value as PgTable));
   }
+  // The exactly-once key (migration 0202): a NULL space is one space in it.
+  await h.client!.exec(
+    "create unique index automation_claims_uniq on automation_claims (coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), namespace, claim_key)"
+  );
 }, 120_000);
 
 beforeEach(async () => {
   h.sent.length = 0;
   await h.client!.exec(
-    "delete from automations; delete from automation_runs; delete from automation_claims; delete from users; delete from workspace_members; delete from workspaces;"
+    "delete from automations; delete from playbook_automations; delete from focus_sessions; delete from entities; delete from relations; delete from automation_runs; delete from automation_claims; delete from users; delete from workspace_members; delete from workspaces;"
   );
   await q(
     `insert into users (id, email, user_type) values ($1, 'p@x.test', 'human'), ($2, 'o@x.test', 'human')`,
@@ -305,5 +318,202 @@ describe("a pod-wide automation answers to its person", () => {
     );
     await prMerged(PERSON);
     expect(fired(auto)).toBe(1);
+  });
+});
+
+/** An event automation of one space, or of all (`workspaceId` null). */
+async function eventAutomation(input: {
+  eventPattern: string;
+  workspaceId?: string | null;
+  createdBy?: string;
+  config?: Record<string, unknown>;
+}): Promise<string> {
+  const id = await podWideAutomation(
+    { eventPattern: input.eventPattern, ...input.config },
+    input.createdBy ?? PERSON
+  );
+  await q(`update automations set workspace_id = $2 where id = $1`, [
+    id,
+    input.workspaceId ?? null,
+  ]);
+  return id;
+}
+
+const noSpace = (
+  eventType: string,
+  extra: Record<string, unknown> = {},
+  userId = PERSON
+) =>
+  handleAutomationTriggerMatch({
+    data: {
+      eventType,
+      subjectId: randomUUID(),
+      userId,
+      workspaceId: null,
+      data: { profileSlug: "note" },
+      ...extra,
+    } as never,
+  });
+
+const CREATE = "entity.create.completed";
+
+describe("a thing that belongs to no space", () => {
+  it("starts its person's all-spaces automation once, in no space", async () => {
+    const auto = await eventAutomation({ eventPattern: CREATE });
+    const subjectId = randomUUID();
+    await noSpace(CREATE, { subjectId });
+    await noSpace(CREATE, { subjectId }); // redelivered
+    expect(fired(auto)).toBe(1);
+    const { rows } = await q<{ workspace_id: string | null }>(
+      `select workspace_id from automation_runs where status = 'running'`
+    );
+    expect(rows).toEqual([{ workspace_id: null }]);
+  });
+
+  it("does not start a single-space automation", async () => {
+    const auto = await eventAutomation({
+      eventPattern: CREATE,
+      workspaceId: WS,
+    });
+    await noSpace(CREATE);
+    expect(fired(auto)).toBe(0);
+    // CONTROL: the same thing in that space does.
+    await noSpace(CREATE, { workspaceId: WS });
+    expect(fired(auto)).toBe(1);
+  });
+
+  it("does not start one composed into the session's playbook either", async () => {
+    const auto = await eventAutomation({
+      eventPattern: CREATE,
+      workspaceId: WS,
+    });
+    const playbookId = randomUUID();
+    const sessionId = randomUUID();
+    await q(`insert into focus_sessions (id, playbook_id) values ($1, $2)`, [
+      sessionId,
+      playbookId,
+    ]);
+    await q(
+      `insert into playbook_automations (playbook_id, automation_id) values ($1, $2)`,
+      [playbookId, auto]
+    );
+    await noSpace(CREATE, { sessionId });
+    expect(fired(auto)).toBe(0);
+    // CONTROL: in its space, the same event does start it.
+    await noSpace(CREATE, { sessionId, workspaceId: WS });
+    expect(fired(auto)).toBe(1);
+  });
+
+  it("never starts another member's all-spaces automation, `everyone` included", async () => {
+    const theirs = await eventAutomation({
+      eventPattern: CREATE,
+      createdBy: OTHER,
+    });
+    const everyone = await eventAutomation({
+      eventPattern: CREATE,
+      createdBy: OTHER,
+      config: { audience: "everyone" },
+    });
+    await noSpace(CREATE);
+    expect(fired(theirs)).toBe(0);
+    expect(fired(everyone)).toBe(0);
+    // CONTROL: their own thing starts both.
+    await noSpace(CREATE, {}, OTHER);
+    expect(fired(theirs)).toBe(1);
+    expect(fired(everyone)).toBe(1);
+  });
+
+  it("a synced one starts only an automation that opted in", async () => {
+    const plain = await eventAutomation({ eventPattern: CREATE });
+    const optedIn = await eventAutomation({
+      eventPattern: CREATE,
+      config: { includeSyncOrigin: true },
+    });
+    await noSpace(CREATE, { origin: "sync" });
+    expect(fired(plain)).toBe(0);
+    expect(fired(optedIn)).toBe(1);
+  });
+
+  it("an inbound message that names no conversation starts nothing", async () => {
+    // A conversation from outside is its owner's: one the message does not
+    // name cannot be shown to be shared with the space
+    // (`dropUnsharedConversation`; a named one: automation-reads-its-persons-
+    // conversations).
+    const spaced = await eventAutomation({
+      eventPattern: "external_message.received.completed",
+      workspaceId: WS,
+    });
+    await noSpace("external_message.received.completed", {});
+    expect(fired(spaced)).toBe(0);
+  });
+
+  it.each([
+    ["a role attach", "entity_facet.attach.completed", {}],
+    ["a pod-wide subject", CREATE, { podWideSubject: true }],
+    ["an observation", "dev.pr_merged", {}],
+  ])("%s still reaches a space's automation", async (_name, type, extra) => {
+    const spaced = await eventAutomation({
+      eventPattern: type,
+      workspaceId: WS,
+    });
+    await noSpace(type, extra);
+    expect(fired(spaced)).toBe(1);
+  });
+});
+
+describe("a run in no space", () => {
+  async function record(userId: string, workspaceId: string | null) {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1, $2, $3, 'note', 't', '{}'::jsonb)`,
+      [id, userId, workspaceId]
+    );
+    return id;
+  }
+  const context = { trigger: {}, steps: {} } as never;
+  const read = (entityId: string) =>
+    executeEntityReadStep({ entityId }, context, null, PERSON);
+
+  it("reads only its owner's no-space records", async () => {
+    const mine = await record(PERSON, null);
+    const spaced = await record(PERSON, WS);
+    const theirs = await record(OTHER, null);
+    await expect(read(mine)).resolves.toMatchObject({ entity: { id: mine } });
+    await expect(read(spaced)).rejects.toThrow("not visible");
+    await expect(read(theirs)).rejects.toThrow("not visible");
+
+    for (const target of [spaced, theirs]) {
+      await q(
+        `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1, $2, NULL, $3, $4, 'related_to')`,
+        [randomUUID(), PERSON, mine, target]
+      );
+    }
+    await expect(
+      executeRelatedEntitiesStep({ entityId: mine }, context, null, PERSON)
+    ).resolves.toEqual({ entities: [], relations: [], count: 0 });
+  });
+
+  it("claims a key once", async () => {
+    const claim = (runId: string) =>
+      executeClaimStep({ namespace: "n", key: "k" }, context, null, runId);
+    await expect(claim(randomUUID())).resolves.toMatchObject({ claimed: true });
+    await expect(claim(randomUUID())).resolves.toMatchObject({
+      claimed: false,
+    });
+  });
+
+  it("refuses a record write with a reason a person can act on", async () => {
+    await expect(
+      decideAutomationWrite({
+        ownerId: PERSON,
+        workspaceId: null,
+        subjectType: "entity",
+        action: "create",
+        data: {},
+      })
+    ).resolves.toEqual({
+      verdict: "denied",
+      reason: AUTOMATION_WRITE_NEEDS_SPACE,
+    });
   });
 });

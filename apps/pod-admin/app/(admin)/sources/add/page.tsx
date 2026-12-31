@@ -1,10 +1,11 @@
 "use client";
 
 /**
- * `/sources/add`: "Add a source", the step flow (Island): one question per
- * step, intent first. The flow is `_lib/add-source.tsx`; this route only
- * mounts it. The step is in the address (`?intent=&step=&service=`), which
- * reads `useSearchParams`.
+ * `/sources/add`: "Add a source", one grid with two halves (a tool, an
+ * address), then one step of the way chosen (Island). The flow is
+ * `_lib/add-source.tsx`; this route only mounts it. The step and the filter
+ * chip are in the address (`?intent=&step=&service=`), which reads
+ * `useSearchParams`.
  */
 
 import { Suspense } from "react";

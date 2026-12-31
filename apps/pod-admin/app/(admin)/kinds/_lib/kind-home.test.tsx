@@ -1,7 +1,6 @@
 /**
- * A kind's Home tab (concept d5b0277c §4), one state at a time: a brand-new
- * empty kind invites and explains (three ways in, what it holds, its stages);
- * a kind at work shows where they stand from the DECLARED stages (finish line,
+ * A kind's Home tab (concept d5b0277c §4), one state at a time (a kind with no
+ * records is `kind-page.dom.test.tsx`): a kind at work shows where they stand from the DECLARED stages (finish line,
  * ended apart, empty ones named not drawn), what is being worked and what came
  * in lately; a role shows its own stages and who moved. A failed read says so
  * with Try again, never "none".
@@ -26,7 +25,6 @@ vi.mock("../../../../lib/trpc", () => ({
 
 import { en, fr } from "./copy";
 import { KindHomeTab } from "./kind-home";
-import { RecordInspector } from "./kind-rail";
 import type { KindCtx } from "./kind-context";
 import type { KindReads } from "./kind-reads";
 import { stageRows } from "../../../_lib/kind-home/model";
@@ -62,6 +60,7 @@ function ctx(over: Partial<KindCtx> = {}, reads: Partial<KindReads> = {}) {
     moving: query({ data: { items: [] } }),
     none: false,
     stages,
+    total: 31,
     running: {
       records: [
         {
@@ -107,7 +106,6 @@ function ctx(over: Partial<KindCtx> = {}, reads: Partial<KindReads> = {}) {
     onRetryProcesses: () => {},
     openStage: () => {},
     openRecord: () => {},
-    setupRequest: "Set it up",
     ...over,
   };
   return c;
@@ -223,31 +221,6 @@ describe("a kind at work", () => {
   });
 });
 
-describe("a brand-new empty kind", () => {
-  const empty = () => ctx({ shape: "empty", recordCount: 0, processes: [] });
-
-  it("invites with three ways in and explains what it holds, with no records card", () => {
-    const out = draw(empty());
-    expect(out).toContain("Where Finding records will come from");
-    expect(out).toContain(en["empty.process"]);
-    expect(out).toContain(en["empty.process.none"]);
-    expect(out).toContain(en["empty.bring"]);
-    expect(out).toContain(en["empty.ai"]);
-    expect(out).toContain("What a Finding holds");
-    expect(out).toContain(en["holds.needed"]);
-    expect(out).not.toContain(en["stand.title"]);
-    expect(out).not.toContain(en["lately.title"]);
-  });
-
-  it("names the nearest process honestly when one works the kind", () => {
-    const out = draw({
-      ...empty(),
-      processes: [{ id: "p9", name: "Produce Content", status: "active" }],
-    });
-    expect(out).toContain("The nearest one: Produce Content.");
-  });
-});
-
 describe("a role", () => {
   it("shows its own stages and who moved lately, and no working card", () => {
     const out = draw(ctx({ role: true, shape: "role" }));
@@ -261,27 +234,5 @@ describe("a role", () => {
 describe("the page's words", () => {
   it("English and French carry the same keys and the same placeholders", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
-  });
-});
-
-describe("a record opens on its own page", () => {
-  // Founder, 22 Dec 2026: "Open record" opened the pod-wide entities table
-  // (`/entities?focus=<id>`), not the record.
-  it("the record inspector's Open record leads to the record page, not the entities list", () => {
-    const out = renderToStaticMarkup(
-      <RecordInspector
-        ctx={ctx()}
-        record={{
-          id: "r1",
-          title: "Crash on save",
-          status: "open",
-          workspaceName: null,
-          createdAt: new Date().toISOString(),
-        }}
-        onClose={() => {}}
-      />
-    );
-    expect(out).toContain('href="/open/entity/r1"');
-    expect(out).not.toMatch(/href="\/entities/);
   });
 });

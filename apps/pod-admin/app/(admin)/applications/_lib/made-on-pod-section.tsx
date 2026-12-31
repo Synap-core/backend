@@ -148,10 +148,10 @@ function ClaimOffers({
   const shown = shownOffers(offers, all);
   return (
     <div className="mt-4 border-t border-foreground/[0.06] pt-4">
-      <div className="text-[13px] font-medium text-foreground">
+      <div className="type-caption font-medium text-foreground">
         {t("offers.title")}
       </div>
-      <p className="pb-2 text-[12px] text-foreground/65">{t("offers.hint")}</p>
+      <p className="pb-2 type-meta text-foreground/65">{t("offers.hint")}</p>
       <ul className="flex flex-col divide-y divide-foreground/[0.05]">
         {shown.map((offer) => {
           const state = done[offer.publicId];
@@ -161,10 +161,10 @@ function ClaimOffers({
               className="flex items-center justify-between gap-3 py-2"
             >
               <div className="flex min-w-0 flex-col">
-                <span className="truncate text-[13px] text-foreground">
+                <span className="truncate type-caption text-foreground">
                   {offer.name}
                 </span>
-                <span className="truncate text-[12px] text-foreground/60">
+                <span className="truncate type-meta text-foreground/60">
                   {offer.address ??
                     t(
                       offer.via === "key"
@@ -175,7 +175,7 @@ function ClaimOffers({
               </div>
               {state ? (
                 <span
-                  className="shrink-0 text-[12px] text-foreground/70"
+                  className="shrink-0 type-meta text-foreground/70"
                   role="status"
                 >
                   {t(

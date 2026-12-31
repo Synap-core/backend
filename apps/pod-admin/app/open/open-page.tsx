@@ -2,8 +2,7 @@
 
 /**
  * `PageReader` — a cell that IS its object's page (frame contract 37,
- * `presentation: page`: a channel's room, an entity drawn by its own
- * renderer) on `/open/<kind>/<id>`: the reader's fill body
+ * `presentation: page`: a channel's room, a cell chosen for an object) on `/open/<kind>/<id>`: the reader's fill body
  * (`readerLayout(kind, {drawn: true, page: true})`) with NO bar. The cell
  * gets the whole window and owns its scroll; the host keeps only its window
  * controls over the cell's top row (`page-window.ts`):
@@ -29,7 +28,7 @@ import { ArrowLeft, PanelRight } from "lucide-react";
 import { SynapMark } from "../_lib/brand/synap-mark";
 import { appT } from "../_lib/copy";
 import { useReceiverIdentity } from "../_lib/receiver-shell";
-import { FillBottomGapContext } from "../_lib/object/content/fill-height";
+import { FillRegionContext } from "../_lib/object/content/fill-height";
 import {
   ShareLiveRegion,
   ShareMenuView,
@@ -182,15 +181,15 @@ export function PageReader({ kind, id, title, cell }: ObjectFramePage) {
                 readerLayout(kind, { drawn: true, page: true }) ?? undefined
               }
             >
-              {/* The cell reaches the window's foot: nothing under it. */}
-              <FillBottomGapContext.Provider value={0}>
+              {/* The window bounds it: the cell stretches to its foot. */}
+              <FillRegionContext.Provider value>
                 <div
                   key={pageCellPlaceKey(place)}
                   className="flex min-h-0 flex-1 flex-col"
                 >
                   {cell(place)}
                 </div>
-              </FillBottomGapContext.Provider>
+              </FillRegionContext.Provider>
             </main>
           </div>
         );

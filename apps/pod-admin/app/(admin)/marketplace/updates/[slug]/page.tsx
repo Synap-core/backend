@@ -22,16 +22,28 @@
 import { Button } from "@heroui/react";
 import { ChevronLeft, ChevronRight, CircleAlert } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { useParams, useRouter } from "next/navigation";
+import {
+  Fragment,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { TFunction } from "@synap-core/types/i18n";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
-import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { navHref } from "../../../../../lib/console-nav";
+import { navWord } from "../../../components/copy";
 import {
   useConsoleLocale,
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { Breadcrumbs } from "../../../../_lib/object/object-header";
+import {
+  openedSkillOf,
+  SkillOpened,
+} from "../../../../_lib/knowhow/skill-opened";
 import { ObjectPage } from "../../../../_lib/object/object-page";
 import { ConfirmModal } from "../../../components/confirm-modal";
 import {
@@ -40,7 +52,7 @@ import {
   PageSkeleton,
 } from "../../../components/page-header";
 import { ResourceRowError } from "../../../components/resource-row";
-import { catalogKindLabel } from "../../_lib/catalog-model";
+import { catalogDetailHref, catalogKindLabel } from "../../_lib/catalog-model";
 import { en as installEn, fr as installFr } from "../../_lib/install-copy";
 import { updateSteps, type UpdateStepKey } from "../../_lib/install-flow-model";
 import { StepPosition, StepRail } from "../../_lib/step-rail";
@@ -51,37 +63,57 @@ import {
   type PackageUpdateApplyResult,
   type PackageUpdateSummary,
 } from "../_lib/contract";
+import { GuidesLeftOff } from "../../_lib/guides-left-off";
+import { ChoiceBoxes } from "../_lib/choice-boxes";
 import { en, fr } from "../_lib/copy";
 import { UpdateNotes } from "../_lib/update-notes";
 import { DataChangePreviewBlock } from "../_lib/data-change-preview";
 import { FieldCard } from "../_lib/field-card";
+import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
+import type { SetupAccount } from "@synap-core/types/package-updates";
 import { UpdateMark } from "../_lib/update-mark";
 import { packageUpdateHref } from "../_lib/updates-tab";
 import {
   actionChangeWords,
+  spaceChangeSections,
   stateCountLabel,
   summaryMark,
 } from "../_lib/update-words";
 import {
   applyInput,
-  catalogDefinitionRefusalOf,
+  applyRefusalOf,
+  type ChoiceId,
+  type Decision,
   decisionOf,
   fieldMark,
   groupMark,
+  afterYesOf,
+  type AfterYes,
+  stillAsks,
+  hasNews,
+  editsOf,
+  initialAccepted,
   initialChoices,
   isWholePackage,
   nextAfter,
+  nothingButSetup,
+  onlyWaitsForSetup,
+  setupIsThere,
+  setupLeft,
+  spacesToShow,
   queuePosition,
+  readableVersion,
   recommendedChoice,
   stateCounts,
+  ticksAfterReload,
   updateFailureOf,
-  type ChoiceId,
-  type Decision,
 } from "../_lib/updates-model";
 import {
   useApplyPackageUpdate,
   useDetachPackage,
   usePackageUpdateList,
+  useNotNow,
+  useSkipUpdate,
   usePackageUpdatePlan,
   useUndoPackageUpdate,
   useUpdateHolds,
@@ -93,6 +125,33 @@ const FRAME_CATALOGS = { en: installEn, fr: installFr };
 
 /** The Updates tab, where "Not now" and "Back to updates" go. */
 const UPDATES_HREF = navHref("marketplace", { tab: "updates" });
+
+/**
+ * The page is one space's when its route names it (`/workspaces/<id>/updates/
+ * <slug>`): its owner reads and accepts it in that space alone, and leaves
+ * for the space, not for the pod's list of updates.
+ */
+function useSpace() {
+  const { id } = useParams<{ id?: string }>() ?? {};
+  return id
+    ? { space: id, backHref: `/open/workspace/${encodeURIComponent(id)}` }
+    : { space: undefined, backHref: UPDATES_HREF };
+}
+
+function useCrumbs(last?: string) {
+  const t = useT(CATALOGS);
+  const { space, backHref } = useSpace();
+  return [
+    space
+      ? { label: navWord("spaces"), href: navHref("spaces") }
+      : { label: navWord("marketplace"), href: navHref("marketplace") },
+    {
+      label: space ? t("review.trail.space") : t("review.trail"),
+      href: backHref,
+    },
+    ...(last ? [{ label: last }] : []),
+  ];
+}
 
 function decodeSegment(value: string): string {
   try {
@@ -114,8 +173,18 @@ function PackageUpdate() {
   const t = useT(CATALOGS);
   const params = useParams<{ slug: string }>();
   const slug = decodeSegment(params?.slug ?? "");
-  const plan = usePackageUpdatePlan(slug);
-  const list = usePackageUpdateList();
+  const { space, backHref } = useSpace();
+  const crumbs = useCrumbs();
+  const plan = usePackageUpdatePlan(slug, { space });
+  // The pod's list and its queue are an admin's.
+  const list = usePackageUpdateList({ enabled: !space });
+  const [reloads, setReloads] = useState(0);
+
+  async function onReload() {
+    const read = await plan.refetch();
+    if (!read.isError) setReloads((n) => n + 1);
+    return read;
+  }
 
   useEffect(() => {
     if (plan.error) redirectToLoginIfUnauthorized(plan.error);
@@ -130,7 +199,9 @@ function PackageUpdate() {
         key={`${plan.data.slug}@${plan.data.latestVersion ?? ""}`}
         plan={plan.data}
         list={list.data?.updates ?? null}
-        onReload={() => void plan.refetch()}
+        read={{ error: plan.error, dataUpdatedAt: plan.dataUpdatedAt }}
+        reloads={reloads}
+        onReload={onReload}
       />
     );
   }
@@ -143,25 +214,20 @@ function PackageUpdate() {
   }
   return (
     <PageShell className="flex flex-col gap-4">
-      <Breadcrumbs
-        crumbs={[
-          { label: navLabel("marketplace"), href: navHref("marketplace") },
-          { label: t("review.trail"), href: UPDATES_HREF },
-        ]}
-      />
+      <Breadcrumbs crumbs={crumbs} />
       {updateFailureOf(plan.error) === "gone" ? (
         <div className="flex flex-col items-start gap-2 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
-          <p className="text-[13px] font-medium text-foreground">
+          <p className="type-caption font-medium text-foreground">
             {t("review.gone.title")}
           </p>
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("review.gone.body")}
           </p>
           <Link
-            href={UPDATES_HREF}
-            className="rounded-sm text-[12.5px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            href={backHref}
+            className="rounded-sm type-meta text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
           >
-            {t("review.gone.back")}
+            {space ? t("receipt.space") : t("review.gone.back")}
           </Link>
         </div>
       ) : (
@@ -176,37 +242,70 @@ function PackageUpdate() {
 
 type Outcome =
   | { kind: "editing" }
-  | { kind: "conflict" }
+  | { kind: "stale"; why: string | null }
   | { kind: "failed"; why?: string | null }
   | {
       kind: "receipt";
       result: PackageUpdateApplyResult;
       changedNothing: boolean;
+      /** When the page they answered was read: a later read says what is left. */
+      answeredAt: number;
+      /** The skills they ticked to open to every space. */
+      opened: string[];
     }
   | { kind: "stopped" };
 
 function ReviewUpdate({
   plan,
   list,
+  read,
+  reloads,
   onReload,
 }: {
   plan: PackageUpdatePlan;
   list: readonly PackageUpdateSummary[] | null;
-  onReload: () => void;
+  /** How the last read of `plan` went. */
+  read: { error: unknown; dataUpdatedAt: number };
+  /** How often "Reload" read it again. */
+  reloads: number;
+  onReload: () => Promise<{ isError: boolean }>;
 }) {
   const t = useT(CATALOGS);
   const tf = useT(FRAME_CATALOGS);
+  const { space, backHref } = useSpace();
+  const breadcrumb = useCrumbs(plan.name);
   const { holds } = useUpdateHolds();
   const [chosen, setChosen] = useState<Record<string, ChoiceId>>(() =>
     initialChoices(plan)
   );
   const [edits, setEdits] = useState<Record<string, string>>({});
-  // The changes to records the person ticked, by id (`acceptDataChanges`).
-  const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
+  // What the person ticked, by id: changes to records (`acceptDataChanges`)
+  // and to what a space already holds (`acceptItems`).
+  const [accepted, setAccepted] = useState<ReadonlySet<string>>(() =>
+    initialAccepted(plan)
+  );
+  // The folds they opened: what is in one was on the page.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const onUnfold = (ids: string[]) =>
+    setUnfolded((prev) => new Set([...prev, ...ids]));
+  // Read again at the same version: what they ticked stays.
+  const [drawn, setDrawn] = useState(plan);
+  if (drawn !== plan) {
+    setDrawn(plan);
+    setAccepted((prev) => ticksAfterReload(prev, drawn, plan));
+  }
   const [outcome, setOutcome] = useState<Outcome>({ kind: "editing" });
-  const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>("news");
+  const [step, setStep] = useState<Exclude<UpdateStepKey, "updated">>(
+    hasNews(plan) ? "news" : "reviewUpdate"
+  );
   const [stopping, setStopping] = useState(false);
-  const apply = useApplyPackageUpdate();
+  // "Reload" goes once pressed, and a new version draws the page again: the
+  // keyboard goes on at the step's heading.
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (reloads > 0) heading.current?.focus();
+  }, [reloads]);
+  const apply = useApplyPackageUpdate(space);
   const detach = useDetachPackage();
 
   const decision = decisionOf(plan, chosen, edits, accepted);
@@ -218,21 +317,27 @@ function ReviewUpdate({
   async function onApply() {
     try {
       const result = await apply.mutateAsync(
-        applyInput(plan, chosen, edits, accepted)
+        applyInput(plan, chosen, edits, accepted, unfolded)
       );
       setOutcome({
         kind: "receipt",
         result,
         changedNothing: decision.primary === "keep",
+        answeredAt: read.dataUpdatedAt,
+        opened: [...accepted].flatMap((id) => openedSkillOf(id) ?? []),
       });
       window.scrollTo({ top: 0 });
     } catch (err) {
-      setOutcome(
-        updateFailureOf(err) === "conflict"
-          ? { kind: "conflict" }
-          : { kind: "failed", why: catalogDefinitionRefusalOf(err) }
-      );
+      const refusal = applyRefusalOf(err);
+      setOutcome(refusal);
+      // Said at the top of the page, above the boxes.
+      if (refusal.kind === "stale") window.scrollTo({ top: 0 });
     }
+  }
+
+  async function onReloadHere() {
+    const read = await onReload();
+    if (!read.isError) setOutcome({ kind: "editing" });
   }
 
   async function onStop() {
@@ -247,12 +352,38 @@ function ReviewUpdate({
   }
 
   const finished = outcome.kind === "receipt" || outcome.kind === "stopped";
+  const waits = onlyWaitsForSetup(plan);
+  // What waits for a pod admin keeps the update open after the owner's yes.
+  const partly = (plan.forAdmin?.length ?? 0) > 0 && !plan.answered?.admin;
+  const ownerDone = plan.answered?.owner === "yes";
+  // Its fields say it for a package compared by field; nothing else to read.
+  const afterYes =
+    outcome.kind === "receipt" &&
+    outcome.result.status === "applied" &&
+    isWholePackage(plan)
+      ? afterYesOf(outcome.answeredAt, read)
+      : "done";
   const header = {
     kind: plan.kind,
     noun: (
       <span className="flex flex-wrap items-center gap-2">
-        {outcome.kind === "receipt" && outcome.result.status === "applied" ? (
+        {ownerDone ? (
+          <UpdateMark mark={groupMark("approval")} label={t("mark.partly")} />
+        ) : outcome.kind === "receipt" &&
+          outcome.result.status === "applied" &&
+          afterYes === "done" ? (
           <UpdateMark mark={groupMark("current")} label={t("mark.current")} />
+        ) : waits ? (
+          setupIsThere(plan) ? (
+            <UpdateMark
+              mark={groupMark("review")}
+              label={t("setup.readyMark")}
+            />
+          ) : (
+            <UpdateMark mark={groupMark("approval")} label={t("setup.mark")} />
+          )
+        ) : plan.unfinished ? (
+          <UpdateMark mark={groupMark("consent")} label={t("stopped.mark")} />
         ) : (
           <UpdateMark mark={groupMark(group)} label={markLabel} />
         )}
@@ -262,25 +393,31 @@ function ReviewUpdate({
     title: plan.name,
     summary: finished
       ? null
-      : reviewSummary(t, group, kindWord, isWholePackage(plan)),
-    breadcrumb: [
-      { label: navLabel("marketplace"), href: navHref("marketplace") },
-      { label: t("review.trail"), href: UPDATES_HREF },
-      { label: plan.name },
-    ],
+      : ownerDone
+        ? t(
+            plan.forAdmin?.length && !plan.answered?.admin
+              ? "yourPart.done"
+              : "yourPart.finishing"
+          )
+        : reviewSummary(t, group, kindWord, plan),
+    breadcrumb,
     primaryAction: queue && <Queue queue={queue} />,
   };
 
-  const at: UpdateStepKey = finished ? "updated" : step;
+  const from = readableVersion(plan.installedVersion);
+  const to = readableVersion(plan.latestVersion);
+  const versions = from && to ? { from, to } : null;
+  const at: UpdateStepKey = finished || ownerDone ? "updated" : step;
   const steps = updateSteps(tf, {
     at,
-    from: plan.installedVersion ?? null,
-    to: plan.latestVersion ?? null,
+    from: versions?.from ?? null,
+    to: versions?.to ?? null,
+    news: hasNews(plan),
   });
   const STEP_LABEL = {
     news: tf("step.news"),
-    reviewUpdate: tf("step.reviewUpdate"),
-    updated: tf("step.updated"),
+    reviewUpdate: waits ? t("setup.heading") : tf("step.reviewUpdate"),
+    updated: waits ? t("setup.done") : tf("step.updated"),
   } satisfies Record<UpdateStepKey, string>;
   const position = steps.findIndex((s) => s.state === "current");
 
@@ -294,11 +431,14 @@ function ReviewUpdate({
           <StepRail
             steps={steps.map((s) => ({ ...s, label: STEP_LABEL[s.key] }))}
             words={{
-              title: tf("rail.updating", { name: plan.name }),
+              title: waits
+                ? t("setup.rail", { name: plan.name })
+                : tf("rail.updating", { name: plan.name }),
               change: tf("rail.change"),
               done: tf("rail.done"),
               attention: tf("rail.attention"),
-              reassure: finished ? null : tf("rail.reassure.update"),
+              reassure:
+                finished || ownerDone ? null : tf("rail.reassure.update"),
             }}
           />
         }
@@ -317,7 +457,9 @@ function ReviewUpdate({
           />
           <h2
             id="update-step"
-            className="text-[16px] font-medium tracking-tight text-foreground"
+            ref={heading}
+            tabIndex={-1}
+            className="type-heading font-medium tracking-tight text-foreground focus:outline-none"
           >
             {STEP_LABEL[at]}
           </h2>
@@ -332,6 +474,12 @@ function ReviewUpdate({
       <Receipt
         plan={plan}
         outcome={outcome}
+        afterYes={afterYes}
+        onNewChoices={
+          afterYes === "open" && !ownerDone && stillAsks(plan)
+            ? () => setOutcome({ kind: "editing" })
+            : undefined
+        }
         next={list ? nextAfter(list, plan.slug, holds) : null}
       />
     );
@@ -343,10 +491,17 @@ function ReviewUpdate({
   );
   const severalParts = plan.rows.length > 1;
 
-  const conflict = outcome.kind === "conflict" && (
+  const conflict = outcome.kind === "stale" && (
     <Notice tone="warning">
-      {t("review.conflict")}{" "}
-      <Button size="sm" variant="flat" radius="md" onPress={onReload}>
+      <p className="min-w-0 flex-1 text-foreground">
+        {outcome.why ?? t("review.conflict")}
+      </p>
+      <Button
+        size="sm"
+        variant="flat"
+        radius="md"
+        onPress={() => void onReloadHere()}
+      >
         {t("review.conflict.reload")}
       </Button>
     </Notice>
@@ -358,27 +513,29 @@ function ReviewUpdate({
     return frame(
       <>
         {conflict}
-        <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
-          {stateCounts(plan.counts).map(({ state, count }) => (
-            <UpdateMark
-              key={state}
-              mark={fieldMark(state)}
-              label={stateCountLabel(t, state, count)}
-            />
-          ))}
-          {plan.installedVersion && plan.latestVersion && (
-            <span className="text-[12px] text-foreground/65 sm:ml-auto">
-              {t("review.version")}{" "}
-              <span className="font-mono">
-                {plan.installedVersion} → {plan.latestVersion}
+        {(stateCounts(plan.counts).length > 0 || versions) && (
+          <section className="flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.02] px-4 py-3 ring-1 ring-inset ring-foreground/10">
+            {stateCounts(plan.counts).map(({ state, count }) => (
+              <UpdateMark
+                key={state}
+                mark={fieldMark(state)}
+                label={stateCountLabel(t, state, count)}
+              />
+            ))}
+            {versions && (
+              <span className="type-meta text-foreground/65 sm:ml-auto">
+                {t("review.version")}{" "}
+                <span className="font-mono">
+                  {versions.from} → {versions.to}
+                </span>
               </span>
-            </span>
-          )}
-        </section>
+            )}
+          </section>
+        )}
         {/* The catalog's own notes on what this version brings. */}
         <UpdateNotes notes={plan.notes} />
         {sameRest > 0 && (
-          <p className="text-[12.5px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             {t("review.sameRest", { n: sameRest })}
           </p>
         )}
@@ -399,12 +556,108 @@ function ReviewUpdate({
     );
   }
 
+  const tick = (id: string, on: boolean) =>
+    setAccepted((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  // Its owner's page: what reaches other spaces is not theirs to accept.
+  const forAdmin =
+    plan.forAdmin && plan.forAdmin.length > 0 ? (
+      <section className="flex flex-col gap-2" data-for-admin>
+        <h3 className="type-row-title font-medium tracking-tight text-foreground">
+          {t("forAdmin.title")}
+        </h3>
+        <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
+          <ul className="flex flex-col gap-1 type-caption text-foreground">
+            {plan.forAdmin.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <p className="type-meta text-foreground/65">
+            {t(
+              plan.answered?.admin === "yes"
+                ? "forAdmin.agreed"
+                : plan.answered?.admin === "no"
+                  ? "forAdmin.leftOut"
+                  : "forAdmin.note"
+            )}
+          </p>
+        </div>
+      </section>
+    ) : null;
+
+  // They answered, now or on an earlier visit: only an admin's half is left.
+  if (ownerDone)
+    return frame(
+      <>
+        {forAdmin}
+        <Button
+          as={Link}
+          href={backHref}
+          size="sm"
+          variant="flat"
+          radius="md"
+          className="w-fit"
+        >
+          {t("receipt.space")}
+        </Button>
+      </>
+    );
+
   return frame(
     <>
       {conflict}
+      {plan.unfinished && outcome.kind === "editing" && (
+        <Notice tone="warning">
+          <p className="min-w-0 flex-1 text-foreground">{plan.unfinished}</p>
+        </Notice>
+      )}
+
+      {plan.waitsForSetup && outcome.kind === "editing" && (
+        <Notice tone="warning">
+          <p className="min-w-0 flex-1 text-foreground">
+            <SetupNeeds t={t} plan={plan} />
+          </p>
+        </Notice>
+      )}
 
       {/* A capability's update, said as actions, and what it can break. */}
       {plan.actions && <ActionChanges t={t} actions={plan.actions} />}
+      <ChoiceBoxes
+        title={t("space.choices")}
+        reaches={t("space.reaches")}
+        foldTitle={(n) => t("space.saidNo", { n })}
+        onUnfold={onUnfold}
+        choices={plan.choices}
+        ticked={accepted}
+        disabled={busy}
+        onTick={tick}
+      />
+
+      {/* A space's update: what it adds, renames and keeps, before it runs. */}
+      {spacesToShow(plan).map((space) => (
+        <SpaceChanges
+          key={space.workspaceId}
+          t={t}
+          space={space}
+          ticked={accepted}
+          disabled={busy}
+          onTick={tick}
+          onUnfold={onUnfold}
+        />
+      ))}
+
+      {forAdmin}
+
+      {!!plan.waitingForOthers && (
+        <p className="type-meta text-foreground/65">
+          {t("list.others", { n: plan.waitingForOthers })}
+        </p>
+      )}
 
       {/* The change: each changed field, with its choice. */}
       {plan.rows.map((row) => {
@@ -412,36 +665,43 @@ function ReviewUpdate({
         // A part with nothing changed says nothing (OMIT): What's new
         // counted it in its "same" line.
         if (changed.length === 0) return null;
+        const refused = changed.filter((f) => f.saidNo);
+        const card = (field: (typeof changed)[number]) => {
+          const key = choiceKey(row.rowId, field.key);
+          return (
+            <FieldCard
+              key={key}
+              field={field}
+              recommended={recommendedChoice(field, plan.recommended?.[key])}
+              choice={chosen[key]}
+              edited={edits[key]}
+              disabled={busy}
+              onChoose={(c) => setChosen((prev) => ({ ...prev, [key]: c }))}
+              onEdit={(text) => setEdits((prev) => ({ ...prev, [key]: text }))}
+            />
+          );
+        };
         return (
           <section key={row.rowId} className="flex flex-col gap-3">
             {severalParts && (
-              <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+              <h3 className="type-row-title font-medium tracking-tight text-foreground">
                 {row.name}{" "}
                 <span className="font-normal text-foreground/60">
                   · {catalogKindLabel(row.rowKind)}
                 </span>
               </h3>
             )}
-            {changed.map((field) => {
-              const key = choiceKey(row.rowId, field.key);
-              return (
-                <FieldCard
-                  key={key}
-                  field={field}
-                  recommended={recommendedChoice(
-                    field,
-                    plan.recommended?.[key]
-                  )}
-                  choice={chosen[key]}
-                  edited={edits[key]}
-                  disabled={busy}
-                  onChoose={(c) => setChosen((prev) => ({ ...prev, [key]: c }))}
-                  onEdit={(text) =>
-                    setEdits((prev) => ({ ...prev, [key]: text }))
-                  }
-                />
-              );
-            })}
+            {changed.filter((f) => !f.saidNo).map(card)}
+            {refused.length > 0 && (
+              <details>
+                <summary className="w-fit cursor-pointer rounded-sm type-meta text-foreground/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+                  {t("space.saidNo", { n: refused.length })}
+                </summary>
+                <div className="flex flex-col gap-3 pt-2">
+                  {refused.map(card)}
+                </div>
+              </details>
+            )}
           </section>
         );
       })}
@@ -449,17 +709,17 @@ function ReviewUpdate({
       {(plan.dataChanges?.count ?? 0) > 0 && plan.dataChanges && (
         <section className="flex flex-col gap-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+            <h3 className="type-row-title font-medium tracking-tight text-foreground">
               {t("records.title")}
             </h3>
-            <span className="text-[12px] text-foreground/65">
+            <span className="type-meta text-foreground/65">
               {t("records.meta")}
             </span>
           </div>
           <div className="flex flex-col gap-2 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
             <ul className="flex flex-col gap-2.5">
               {plan.dataChanges.items.map((change) => (
-                <li key={change.id} className="text-[13px] text-foreground">
+                <li key={change.id} className="type-caption text-foreground">
                   {change.preview ? (
                     // Before → after, drawn (finding 4e4b2858).
                     <DataChangePreviewBlock
@@ -487,7 +747,7 @@ function ReviewUpdate({
                       }
                       footer={
                         change.destructive ? (
-                          <span className="text-[12px] text-status-stale">
+                          <span className="type-meta text-status-stale">
                             {t("records.destructive")}
                           </span>
                         ) : undefined
@@ -497,7 +757,7 @@ function ReviewUpdate({
                     // Never run by an update: shown, with no box.
                     <span className="flex flex-col">
                       <span>{change.sentence}</span>
-                      <span className="text-[12px] text-status-stale">
+                      <span className="type-meta text-status-stale">
                         {t("records.destructive")}
                       </span>
                     </span>
@@ -522,7 +782,7 @@ function ReviewUpdate({
                           {change.sentence}
                         </span>
                         {change.affected !== null && (
-                          <span className="text-[12px] text-foreground/65">
+                          <span className="type-meta text-foreground/65">
                             {t("records.affected", { n: change.affected })}
                           </span>
                         )}
@@ -532,31 +792,35 @@ function ReviewUpdate({
                 </li>
               ))}
             </ul>
-            <p className="text-[12px] text-foreground/65">
-              {t("records.note")}
-            </p>
+            <p className="type-meta text-foreground/65">{t("records.note")}</p>
           </div>
         </section>
       )}
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+      {/* For the curious: the bar already says what applying does, in a line. */}
+      <details>
+        <summary className="w-fit cursor-pointer rounded-sm type-caption text-foreground/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
           {t("after.title")}
-        </h3>
-        <ul className="flex list-disc flex-col gap-1 pl-5 text-[12.5px] leading-relaxed text-foreground/75">
+        </summary>
+        <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 type-meta leading-relaxed text-foreground/75">
           {isWholePackage(plan) ? (
             <>
               <li>
-                {t("after.package.add", { kind: kindWord.toLowerCase() })}
+                {t("after.package.add", {
+                  kind: kindWord.toLowerCase(),
+                  edits: editsOf(plan),
+                })}
               </li>
-              <li>{t("after.package.stamp")}</li>
+              <li>
+                {t(partly ? "after.package.partly" : "after.package.stamp")}
+              </li>
               {/* A renderer bundle keeps the version it replaces on the pod. */}
               <li>
-                {t(
-                  plan.kind === "renderer-bundle"
-                    ? "after.undo"
-                    : "after.package.noUndo"
-                )}
+                {plan.kind === "renderer-bundle"
+                  ? t("after.undo")
+                  : t("after.package.noUndo", {
+                      edits: editsOf(plan),
+                    })}
               </li>
             </>
           ) : (
@@ -568,7 +832,7 @@ function ReviewUpdate({
           )}
           <li>{t("after.agents")}</li>
         </ul>
-      </section>
+      </details>
 
       <DecisionBar
         plan={plan}
@@ -612,11 +876,11 @@ function ActionChanges({
   const locale = useConsoleLocale();
   const words = actionChangeWords(t, actions, locale);
   if (words.unread) {
-    return <p className="text-[12.5px] text-status-stale">{words.unread}</p>;
+    return <p className="type-meta text-status-stale">{words.unread}</p>;
   }
   const warning =
     words.breaking.length > 0 ? (
-      <p className="flex items-center gap-1.5 text-[13px] font-medium text-status-stale">
+      <p className="flex items-center gap-1.5 type-caption font-medium text-status-stale">
         <CircleAlert size={14} aria-hidden />
         {t("actions.breaking", { n: words.breaking.length })}
       </p>
@@ -624,7 +888,7 @@ function ActionChanges({
   if (brief) {
     return (
       <div className="flex flex-col gap-1">
-        <p className="text-[12.5px] text-foreground/75">
+        <p className="type-meta text-foreground/75">
           {words.lines.length > 0
             ? words.lines.map((l) => l.text).join(" · ")
             : t("actions.none")}
@@ -635,21 +899,21 @@ function ActionChanges({
   }
   return (
     <section className="flex flex-col gap-2" data-action-changes>
-      <h3 className="text-[14px] font-medium tracking-tight text-foreground">
+      <h3 className="type-row-title font-medium tracking-tight text-foreground">
         {t("actions.title")}
       </h3>
       {words.lines.length === 0 ? (
-        <p className="text-[12.5px] text-foreground/70">{t("actions.none")}</p>
+        <p className="type-meta text-foreground/70">{t("actions.none")}</p>
       ) : (
         <ul className="flex flex-col gap-1.5">
           {words.lines.map((line) => (
             <li key={line.key} className="flex flex-col gap-1">
-              <span className="text-[13px] text-foreground">{line.text}</span>
+              <span className="type-caption text-foreground">{line.text}</span>
               <details className="pl-3">
-                <summary className="w-fit cursor-pointer rounded-sm text-[12px] text-primary">
+                <summary className="w-fit cursor-pointer rounded-sm type-meta text-primary">
                   {t("actions.seeThem")}
                 </summary>
-                <ul className="mt-1 flex flex-col gap-0.5 text-[12px] text-foreground/70">
+                <ul className="mt-1 flex flex-col gap-0.5 type-meta text-foreground/70">
                   {line.items.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
@@ -664,13 +928,13 @@ function ActionChanges({
           {warning}
           {words.breaking.map((b) => (
             <div key={b.action} className="flex flex-col gap-1">
-              <span className="text-[12.5px] text-foreground">{b.text}</span>
+              <span className="type-meta text-foreground">{b.text}</span>
               <ul className="flex flex-col gap-0.5 pl-3">
                 {b.usedBy.map((u) => (
                   <li key={u.key}>
                     <Link
                       href={u.href}
-                      className="text-[12.5px] text-primary hover:underline"
+                      className="type-meta text-primary hover:underline"
                     >
                       {u.text}
                     </Link>
@@ -679,7 +943,7 @@ function ActionChanges({
               </ul>
             </div>
           ))}
-          <p className="text-[12px] text-foreground/70">
+          <p className="type-meta text-foreground/70">
             {t("actions.breakingNote")}
           </p>
         </div>
@@ -692,11 +956,20 @@ function reviewSummary(
   t: TFunction<typeof en>,
   group: ReturnType<typeof summaryMark>["group"],
   kind: string,
-  whole: boolean
+  plan: PackageUpdatePlan
 ): string {
   const k = kind.toLowerCase();
-  if (whole && group !== "consent" && group !== "approval") {
-    return t("review.summary.package", { kind: k });
+  if (onlyWaitsForSetup(plan) && group !== "consent" && group !== "approval")
+    return setupIsThere(plan)
+      ? t("setup.readySummary")
+      : t("setup.summary", { n: plan.waitsForSetup?.length ?? 1 });
+  if (plan.unfinished && group !== "consent" && group !== "approval")
+    return t("stopped.summary", { edits: editsOf(plan) });
+  if (isWholePackage(plan) && group !== "consent" && group !== "approval") {
+    return t("review.summary.package", {
+      kind: k,
+      edits: editsOf(plan),
+    });
   }
   switch (group) {
     case "choice":
@@ -741,7 +1014,7 @@ function Queue({
       </span>
     );
   return (
-    <div className="flex items-center gap-1.5 text-[12.5px] tabular-nums text-foreground/65">
+    <div className="flex items-center gap-1.5 type-meta tabular-nums text-foreground/65">
       <span>
         {t("review.queue", { index: queue.index, total: queue.total })}
       </span>
@@ -750,6 +1023,56 @@ function Queue({
     </div>
   );
 }
+
+/** What it waits for: each account the pod knows is a door to its own page. */
+function SetupNeeds({
+  t,
+  plan,
+}: {
+  t: TFunction<typeof en>;
+  plan: PackageUpdatePlan;
+}) {
+  const { missing, unchecked, others } = setupLeft(plan);
+  const doors = (accounts: SetupAccount[]) =>
+    accounts.map((account, i) => (
+      <Fragment key={account.key}>
+        {i > 0 && ", "}
+        <Link
+          href={setupHref(account)}
+          className="font-medium underline underline-offset-2"
+        >
+          {account.need}
+        </Link>
+      </Fragment>
+    ));
+  if (missing.length + unchecked.length + others.length === 0)
+    return t("setup.there");
+  return (
+    <>
+      {missing.length + others.length > 0 && (
+        <>
+          {t("setup.waits")} {doors(missing)}
+          {missing.length > 0 && others.length > 0 && ", "}
+          {others.join(", ")}.{" "}
+          {t("setup.finish", { n: missing.length + others.length })}{" "}
+        </>
+      )}
+      {unchecked.length > 0 && (
+        <>
+          {t("setup.unchecked", { n: unchecked.length })} {doors(unchecked)}.
+        </>
+      )}
+    </>
+  );
+}
+
+/** The add-on's own page takes the key, or signs in. */
+const setupHref = (account: { key: string }) =>
+  catalogDetailHref({
+    kind: "capability",
+    slug: account.key,
+    source: OFFICIAL_SOURCE_ID,
+  });
 
 function Notice({
   tone,
@@ -761,7 +1084,7 @@ function Notice({
   return (
     <div
       role="alert"
-      className={`flex flex-wrap items-center gap-2 rounded-lg px-4 py-3 text-[13px] ring-1 ring-inset ${
+      className={`flex flex-wrap items-center gap-2 rounded-lg px-4 py-3 type-caption ring-1 ring-inset ${
         tone === "warning"
           ? "bg-status-stale/10 ring-status-stale/30"
           : "bg-status-down/10 ring-status-down/30"
@@ -800,9 +1123,14 @@ function DecisionBar({
   onStop: () => void;
 }) {
   const t = useT(CATALOGS);
+  const { space, backHref } = useSpace();
+  const notNow = useNotNow(space);
+  const skip = useSkipUpdate();
+  const router = useRouter();
   const blocked = decision.blocked !== null;
-  const line =
-    decision.blocked === "choices"
+  const line = plan.waitsFor
+    ? t(plan.waitsFor === "owner" ? "bar.owner" : "bar.nobody")
+    : decision.blocked === "choices"
       ? t("bar.missing", {
           n: decision.missing.length,
           fields: decision.missing.join(", "),
@@ -811,21 +1139,32 @@ function DecisionBar({
         ? t("bar.version")
         : decision.blocked === "records"
           ? t("bar.records")
-          : isWholePackage(plan)
-            ? t("bar.package")
-            : [
-                decision.primary === "keep"
-                  ? t("bar.nothing")
-                  : t("bar.update", { changing: decision.changing }),
-                decision.primary === "update" && decision.keeping > 0
-                  ? t("bar.keep", { keeping: decision.keeping })
-                  : null,
-                decision.recordsSkipped > 0
-                  ? t("bar.withoutRecords", { n: decision.recordsSkipped })
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(" · ");
+          : nothingButSetup(plan)
+            ? null
+            : isWholePackage(plan)
+              ? t(
+                  [plan, ...(plan.spaces ?? [])].some((s) => s.choices?.length)
+                    ? "bar.ticked"
+                    : "bar.package",
+                  { edits: editsOf(plan) }
+                )
+              : [
+                  decision.primary === "keep"
+                    ? t("bar.nothing")
+                    : t("bar.update", { changing: decision.changing }),
+                  decision.primary === "update" && decision.keeping > 0
+                    ? t("bar.keep", { keeping: decision.keeping })
+                    : null,
+                  decision.recordsSkipped > 0
+                    ? t("bar.withoutRecords", { n: decision.recordsSkipped })
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+  // The next move is the setup, until the pod sees every account there.
+  const toSetUp = onlyWaitsForSetup(plan)
+    ? setupLeft(plan).missing[0]
+    : undefined;
   const primaryLabel =
     decision.primary === "keep"
       ? t("bar.keepMine")
@@ -837,17 +1176,16 @@ function DecisionBar({
       className="sticky bottom-0 z-10 -mx-4 flex flex-col gap-2 border-t border-foreground/[0.06] bg-background px-4 py-3 sm:-mx-6 sm:px-6"
     >
       {failed && (
-        <p role="alert" className="text-[12.5px] text-status-down">
+        <p role="alert" className="type-meta text-status-down">
           {failedWhy ?? t("apply.failed")}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <p
-          aria-live="polite"
-          className="min-w-0 flex-1 basis-full text-[12.5px] text-foreground/80 sm:basis-auto"
-        >
+      {line && (
+        <p aria-live="polite" className="type-meta text-foreground/80">
           {line}
         </p>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {/* "Stop updates" detaches rows; a space or capability has none. */}
         {!isWholePackage(plan) && (
           <Button
@@ -860,27 +1198,122 @@ function DecisionBar({
             {t("bar.stop")}
           </Button>
         )}
+        {/* The owner's no: this version is not offered again. */}
+        {space && plan.latestVersion && (
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            isDisabled={busy || skip.isPending}
+            onPress={() =>
+              skip.mutate(
+                {
+                  slug: plan.slug,
+                  workspaceId: space,
+                  expectedVersion: plan.latestVersion!,
+                },
+                { onSuccess: () => router.push(backHref) }
+              )
+            }
+          >
+            {t("bar.skip")}
+          </Button>
+        )}
         <Button
           as={Link}
-          href={UPDATES_HREF}
+          href={backHref}
           size="sm"
           variant="flat"
           radius="md"
+          // It leaves "Needs you" until the next version; the update stays.
+          onPress={() => {
+            if (isWholePackage(plan)) notNow.mutate(plan.slug);
+          }}
         >
           {t("bar.notNow")}
         </Button>
-        <Button
-          size="sm"
-          color="primary"
-          radius="md"
-          isDisabled={blocked || busy}
-          isLoading={busy}
-          onPress={onApply}
-        >
-          {busy ? t("bar.applying") : primaryLabel}
-        </Button>
+        {!plan.waitsFor && (
+          <Button
+            size="sm"
+            {...(toSetUp
+              ? { variant: "light" as const }
+              : { color: "primary" as const })}
+            radius="md"
+            isDisabled={blocked || busy}
+            isLoading={busy}
+            onPress={onApply}
+          >
+            {busy ? t("bar.applying") : primaryLabel}
+          </Button>
+        )}
+        {toSetUp && (
+          <Button
+            as={Link}
+            href={setupHref(toSetUp)}
+            size="sm"
+            color="primary"
+            radius="md"
+          >
+            {t("setup.open", { name: toSetUp.name })}
+          </Button>
+        )}
       </div>
     </div>
+  );
+}
+
+/** The pod's own lines for one space (`PackageUpdatePlan.spaces`). */
+function SpaceChanges({
+  t,
+  space,
+  ticked,
+  disabled,
+  onTick,
+  onUnfold,
+}: {
+  t: TFunction<typeof en>;
+  space: NonNullable<PackageUpdatePlan["spaces"]>[number];
+  ticked: ReadonlySet<string>;
+  disabled: boolean;
+  onTick: (id: string, on: boolean) => void;
+  onUnfold: (ids: string[]) => void;
+}) {
+  return (
+    <section className="flex flex-col gap-2" data-space-changes>
+      <h3 className="type-row-title font-medium tracking-tight text-foreground">
+        {t("space.title", { name: space.name })}
+      </h3>
+      <dl className="flex flex-col gap-3 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10">
+        {spaceChangeSections(t, space).map((section) => (
+          <div key={section.key} className="flex flex-col gap-0.5">
+            <dt className="type-meta text-foreground/65">{section.label}</dt>
+            {section.lines.map((line) => (
+              <dd key={line} className="type-caption text-foreground">
+                {line}
+              </dd>
+            ))}
+          </div>
+        ))}
+      </dl>
+      <ChoiceBoxes
+        title={t("space.choices")}
+        reaches={t("space.reaches")}
+        foldTitle={(n) => t("space.saidNo", { n })}
+        onUnfold={onUnfold}
+        choices={space.choices}
+        ticked={ticked}
+        disabled={disabled}
+        onTick={onTick}
+      />
+      {!space.choices && (
+        <p className="type-meta text-foreground/75">{t("space.unread")}</p>
+      )}
+      {space.choices?.some(
+        (c) => c.id.startsWith("move:") && (!c.saidNo || ticked.has(c.id))
+      ) && (
+        <p className="pt-1 type-meta text-foreground/65">{t("space.moves")}</p>
+      )}
+    </section>
   );
 }
 
@@ -888,13 +1321,19 @@ function DecisionBar({
 function Receipt({
   plan,
   outcome,
+  afterYes,
+  onNewChoices,
   next,
 }: {
   plan: PackageUpdatePlan;
+  afterYes: AfterYes;
+  /** Set when a box is still asked: new, or not settled by their answer. */
+  onNewChoices?: () => void;
   outcome: Extract<Outcome, { kind: "receipt" } | { kind: "stopped" }>;
   next: string | null;
 }) {
   const t = useT(CATALOGS);
+  const { space, backHref } = useSpace();
   const undo = useUndoPackageUpdate();
   const [undone, setUndone] = useState<
     "undone" | "proposed" | "conflict" | "expired" | "failed" | null
@@ -911,8 +1350,8 @@ function Receipt({
       {t("receipt.next")}
     </Button>
   ) : (
-    <Button as={Link} href={UPDATES_HREF} size="sm" color="primary" radius="md">
-      {t("receipt.all")}
+    <Button as={Link} href={backHref} size="sm" color="primary" radius="md">
+      {space ? t("receipt.space") : t("receipt.all")}
     </Button>
   );
 
@@ -930,20 +1369,53 @@ function Receipt({
       only !== undefined && others.length === 0
         ? `/proposal/${encodeURIComponent(only)}`
         : navHref("review");
+  } else if (
+    afterYes !== "done" &&
+    // The owner's half is done, and only a pod admin's answer is missing.
+    !(
+      afterYes === "open" &&
+      plan.answered?.owner &&
+      !plan.answered.admin &&
+      plan.forAdmin?.length
+    )
+  ) {
+    // Never "Updated": it is still offered, or nobody could read whether it is.
+    headline = t(afterYes === "open" ? "receipt.open" : "receipt.unread", {
+      name: plan.name,
+    });
+    detail = outcome.result.warning ?? null;
   } else {
     const r = outcome.result.receipt;
     const changed = [
       ...new Set((r?.changes ?? []).map((c) => packageFieldLabel(c.field))),
     ];
-    headline = t("receipt.applied", {
-      name: plan.name,
-      version: r?.toVersion ?? plan.latestVersion ?? "",
-    });
-    detail = isWholePackage(plan)
-      ? [t("receipt.package"), outcome.result.warning].filter(Boolean).join(" ")
-      : outcome.changedNothing || changed.length === 0
-        ? t("receipt.nothing")
-        : t("receipt.changed", { fields: changed.join(", ") });
+    // Finished, nothing waits: the plan on screen is the one before the yes.
+    const waiting =
+      afterYes === "done" || plan.answered?.admin
+        ? 0
+        : (plan.forAdmin?.length ?? 0);
+    headline =
+      waiting > 0
+        ? t("receipt.partly", { name: plan.name })
+        : t("receipt.applied", {
+            name: plan.name,
+            version: r?.toVersion ?? plan.latestVersion ?? "",
+          });
+    detail =
+      waiting > 0
+        ? [t("receipt.partly.detail", { n: waiting }), outcome.result.warning]
+            .filter(Boolean)
+            .join(" ")
+        : isWholePackage(plan)
+          ? [
+              t("receipt.package", { edits: editsOf(plan) }),
+              outcome.result.warning,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : outcome.changedNothing || changed.length === 0
+            ? t("receipt.nothing")
+            : t("receipt.changed", { fields: changed.join(", ") });
     undoable = r && changed.length > 0 ? r.id : null;
   }
 
@@ -964,11 +1436,16 @@ function Receipt({
       role="status"
       className="flex flex-col gap-2 rounded-lg bg-foreground/[0.02] p-4 ring-1 ring-inset ring-foreground/10"
     >
-      <p className="text-[15px] font-medium text-foreground">{headline}</p>
-      {detail && <p className="text-[13px] text-foreground/75">{detail}</p>}
+      <p className="type-body font-medium text-foreground">{headline}</p>
+      {detail && <p className="type-caption text-foreground/75">{detail}</p>}
+      {outcome.kind === "receipt" &&
+        outcome.result.status === "applied" &&
+        outcome.result.guidesOff?.map((guidesOff, i) => (
+          <GuidesLeftOff key={i} guidesOff={guidesOff} />
+        ))}
       {undone && (
         <p
-          className={`text-[13px] ${undone === "undone" || undone === "proposed" ? "text-foreground/75" : "text-status-down"}`}
+          className={`type-caption ${undone === "undone" || undone === "proposed" ? "text-foreground/75" : "text-status-down"}`}
         >
           {undone === "undone"
             ? t("receipt.undone", { name: plan.name })
@@ -981,8 +1458,17 @@ function Receipt({
                   : t("receipt.undoFailed")}
         </p>
       )}
+      {/* A skill they just opened to every space: who, and its Undo. */}
+      {outcome.kind === "receipt" &&
+        outcome.opened.map((id) => <SkillOpened key={id} skillId={id} />)}
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        {nextDoor}
+        {onNewChoices ? (
+          <Button size="sm" color="primary" radius="md" onPress={onNewChoices}>
+            {t("receipt.newChoices")}
+          </Button>
+        ) : (
+          nextDoor
+        )}
         {request && (
           <Button as={Link} href={request} size="sm" variant="flat" radius="md">
             {t("receipt.openRequest")}

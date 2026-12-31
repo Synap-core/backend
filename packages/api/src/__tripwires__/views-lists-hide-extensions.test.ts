@@ -94,6 +94,10 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "what an extension brought, hidden or not",
   },
+  "packages/api/src/services/extensions/label-unlabelled.ts": {
+    reads: 2,
+    why: "whether an unlabelled one was made near an install, and the rows to label by id, hidden or not",
+  },
   "packages/api/src/services/extensions/switch.ts": {
     reads: 3,
     why: "the Home, the recorded views, and which ids still exist",
@@ -135,12 +139,20 @@ const READERS: Record<string, Reader> = {
     reads: 1,
     why: "the row a move names",
   },
+  "packages/api/src/services/focus-sessions/session-record-line.ts": {
+    reads: 1,
+    why: "the name of a view a session just created, by id",
+  },
   "packages/api/src/services/view-trust-service.ts": {
     reads: 1,
     why: "one view's trust, by id",
   },
+  "packages/api/src/utils/grant-write-check.ts": {
+    reads: 1,
+    why: "the space a view an update names already lives in, by id (a permission check: a hidden view is still checked where it lives)",
+  },
   "packages/api/src/services/cells/place-cell-on-view.ts": {
-    reads: 2,
+    reads: 4,
     why: "the view a cell is placed on",
   },
   "packages/api/src/services/reversibility/safe-revert.ts": {
@@ -205,8 +217,20 @@ const READERS: Record<string, Reader> = {
   },
   // ── Structure: a hidden view must be found, or it would be made twice ────
   "packages/database/src/utils/reconcile-workspace-from-definition.ts": {
+    reads: 4,
+    why: "the template reconcile matches live views by name, and knows a renamed one: a hidden one missed would be made a second time",
+  },
+  "packages/api/src/services/template-apply/template-home.ts": {
+    reads: 1,
+    why: "the one view a template names as the space's Home, found among the space's views by name or slug; nobody browses it",
+  },
+  "packages/api/src/services/template-apply/template-item-moves.ts": {
     reads: 2,
-    why: "the template reconcile matches live views by name",
+    why: "which view another template takes over, and which one a template dropped: a hidden one is still that template's",
+  },
+  "packages/database/src/utils/template-names.ts": {
+    reads: 5,
+    why: "which view is which template item, the lock on the one renamed and on its space, whether another view has its old name, and which bento is the Home bento's (read with all the space's views, so a name a view holds is never taken): a hidden one is still the template's",
   },
   "packages/database/src/utils/create-workspace-from-definition.ts": {
     reads: 3,
@@ -221,8 +245,8 @@ const READERS: Record<string, Reader> = {
     why: "a template that extends a space reads all of it",
   },
   "packages/api/src/services/workspace-retire-into.ts": {
-    reads: 1,
-    why: "moving a space off a template takes everything",
+    reads: 2,
+    why: "moving a space off a template takes everything; the other finds, by name, those the target has from its extension",
   },
   "packages/api/src/services/workspace-declared-home.ts": {
     reads: 1,

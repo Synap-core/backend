@@ -46,7 +46,10 @@ import { formatTimestamp } from "../../../../lib/format";
 import { NEEDS_YOU_POLL_MS } from "../../components/attention-live";
 import { AUDIT_PAGE_SIZE, auditQueryInput } from "./audit-live";
 import { TimelineList } from "../../../_lib/timeline/timeline-list";
-import { auditEntry } from "../../../_lib/timeline/timeline-model";
+import {
+  auditEntry,
+  auditSubjectLabel,
+} from "../../../_lib/timeline/timeline-model";
 
 interface AuditEvent {
   id: string;
@@ -60,25 +63,12 @@ interface AuditEvent {
   workspaceId: string | null;
   source: string;
   correlationId: string | null;
+  /** A fixed list of fields; empty for what people write. */
   data: Record<string, unknown>;
-  metadata?: Record<string, unknown> | null;
 }
 
 /** Rows shown before "Show all". */
 const SHOWN_ROWS = 25;
-
-/**
- * An audit row's `subjectType` is the DB TABLE the row touched — plural
- * (`api_keys`), where the object registry is keyed singular (`api_key`).
- *
- * Both halves come from the SSOT. `normalizeObjectKind` is the registry's own
- * depluralizer AND alias resolver, so `workflows` lands on `automation` — which
- * a hand-rolled `.slice(0, -1)` gets wrong. Writing that helper locally is the
- * very thing this file was being fixed for.
- */
-function subjectTypeLabel(subjectType: string): string {
-  return resolveObjectNoun(normalizeObjectKind(subjectType));
-}
 
 export function ActivitySection({
   filters,
@@ -185,7 +175,7 @@ export function ActivitySection({
           timestamp: ev.timestamp,
           action: ev.action,
           phase: ev.phase,
-          subject: subjectTypeLabel(ev.subjectType),
+          subject: auditSubjectLabel(ev.subjectType),
           subjectType: ev.subjectType,
           subjectId: ev.subjectId,
           userId: ev.userId,
@@ -327,7 +317,7 @@ function EventDrawer({
               },
               {
                 label: t("event.subject"),
-                value: subjectTypeLabel(event.subjectType),
+                value: auditSubjectLabel(event.subjectType),
               },
               {
                 label: t("event.actor"),
@@ -346,7 +336,7 @@ function EventDrawer({
             ]}
           />
 
-          {/* The row as the log holds it: ids, type and payload. */}
+          {/* Ids, type, and the fields the log shows of this event. */}
           <AdvancedPanel
             ids={[
               { label: t("event.type"), value: event.eventType },
@@ -365,7 +355,10 @@ function EventDrawer({
                   ]
                 : []),
             ]}
-            raw={{ data: event.data, metadata: event.metadata }}
+            raw={Object.keys(event.data).length > 0 ? event.data : undefined}
+            explanation={
+              Object.keys(event.data).length > 0 ? undefined : t("event.noData")
+            }
           />
         </div>
       ) : null}

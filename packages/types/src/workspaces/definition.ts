@@ -10,6 +10,7 @@
  * the database package.
  */
 
+import type { CellBridgeDeclaredReads } from "../cell-bridge/declared-reads.js";
 import type {
   SpaceKindAs,
   WorkspaceDefaultSource,
@@ -118,21 +119,51 @@ export type WorkspaceDocumentScopeHint = "space" | "pod";
  * `utils/template-documents.ts`): created once through the one document create
  * door, identified in its space by `slug`, and never rewritten by a re-install
  * (the person owns it after the first one). A sidebar item
- * `{kind:"document", documentSlug}` is resolved to its `documentId`.
+ * `{kind:"document", documentSlug}` is resolved to its `documentId`, and so is
+ * a Home `layoutConfig.primarySurface: {kind:"document", documentSlug}`.
  */
 export interface WorkspaceDocumentInput {
   /** Stable id inside the template (kebab-case). The space's identity of the document. */
   slug: string;
   /** The document's name (its one title). */
   title: string;
-  /** Markdown body; may carry `synap-cell` / `synap-section` embeds. */
+  /**
+   * `markdown` (the default) or `html`: a whole self-contained page (inline
+   * only, no network), run in the host's isolated frame. A page reads the pod
+   * only through `window.synap.query`, on the ops its `reads` declares.
+   */
+  type?: "markdown" | "html";
+  /**
+   * The body: markdown (may carry `synap-cell` / `synap-section` embeds), or
+   * the HTML page when `type` is `html`.
+   */
   content: string;
+  /**
+   * An HTML page's declared reads (`documents.metadata.reads`): a subset of
+   * the frame read ceiling, checked by the server's one frame read door. Only
+   * an HTML page declares reads; a page that is a template's Home must.
+   */
+  reads?: CellBridgeDeclaredReads;
   /** What its embeds read. See {@link WorkspaceDocumentScopeHint}. */
   scope?: WorkspaceDocumentScopeHint;
 }
 
 export interface WorkspaceDefinitionInput {
   workspaceName?: string;
+  /**
+   * Names this template gave its space before. An accepted update renames a
+   * space that still has one of them; any other name is the person's and stays.
+   */
+  formerWorkspaceNames?: string[];
+  /**
+   * What an OVERLAY sets differently from the base beneath it, each with why:
+   * only `workspace.name`, `home` and `profiles.<slug>.displayName`. The overlay
+   * then owns that name (or the Home): it renames what still holds the base's,
+   * the base's own updates leave it, and a name the person gave stays theirs.
+   * Without an entry the base's wins (catalog README "Layers: base, overlays,
+   * packs").
+   */
+  overrides?: Array<{ key: string; reason: string }>;
   description?: string;
   /** Free-form subtype, e.g. "brand-library", "research-library". No fixed enum. */
   workspaceSubtype?: string;
@@ -198,6 +229,8 @@ export interface WorkspaceDefinitionInput {
   profiles?: Array<{
     slug: string;
     displayName: string;
+    /** Names this template gave the kind before (see `formerWorkspaceNames`). */
+    formerNames?: string[];
     // Proposal format: direct fields
     icon?: string;
     color?: string;
@@ -246,6 +279,11 @@ export interface WorkspaceDefinitionInput {
     properties?: Array<{
       slug: string;
       label?: string;
+      /**
+       * Labels this template gave the field before: an update renames a field
+       * that still holds one of them; any other name is the person's and stays.
+       */
+      formerNames?: string[];
       valueType: string;
       inputType?: string;
       placeholder?: string;
@@ -255,6 +293,12 @@ export interface WorkspaceDefinitionInput {
       constraints?: Record<string, unknown>;
       /** entity_id properties: which profile slug this field links to */
       targetProfileSlug?: string;
+      /**
+       * entity_id properties that link to SEVERAL kinds (an invoice billed to
+       * a company or a person): every kind, first = `targetProfileSlug` when
+       * both are given. An update adds kinds to a field's list, never removes.
+       */
+      targetProfileSlugs?: string[];
       /**
        * entity_id properties: the relation (a relation_def slug) a value of
        * this field creates, e.g. `part_of_campaign`. Written to
@@ -298,6 +342,10 @@ export interface WorkspaceDefinitionInput {
     }>;
   }>;
   views?: Array<{
+    /** Names this template gave the view before (see `formerWorkspaceNames`). */
+    formerNames?: string[];
+    /** The template this view came from: the installed one is taken over. */
+    movedFrom?: string;
     /** View name in proposal format. Accepts both 'name' and 'displayName' (registry format). */
     name?: string;
     displayName?: string;
@@ -338,6 +386,8 @@ export interface WorkspaceDefinitionInput {
   }>;
   /** Override the default "Home" name for the workspace home bento view */
   bentoViewName?: string;
+  /** Names this template gave the Home bento before (see `formerWorkspaceNames`). */
+  formerBentoNames?: string[];
   suggestedEntities?: Array<{
     profileSlug: string;
     title: string;

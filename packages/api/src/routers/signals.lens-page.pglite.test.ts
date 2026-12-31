@@ -72,6 +72,15 @@ vi.mock("../services/signals/permission-sessions.js", () => ({
 vi.mock("../services/signals/broken-connections.js", () => ({
   listBrokenConnections: async () => ({ rows: [], truncated: false }),
 }));
+// Guides an install left off: pinned by their own PGlite suite
+// (`guides-left-off.pglite.test.ts`); none here.
+vi.mock(
+  "../services/capabilities/guides-left-off.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    listGuidesOff: async () => [],
+  })
+);
 // What recent approvals landed that needs the person: pinned by its own
 // PGlite suite (`landed-needs.pglite.test.ts`); none here.
 vi.mock("../services/signals/landed-needs.js", () => ({
@@ -107,37 +116,7 @@ vi.mock("../services/outputs/landed-outputs.js", () => ({
   }),
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import {
-  focusSessions,
-  notifications,
-  messages,
-  channels,
-  channelMembers,
-  users,
-  workspaces,
-  workspaceMembers,
-  apiKeys,
-  accessRequests,
-  podMembers,
-  projectMembers,
-  proposals,
-  proposalSnoozes,
-  projects,
-  events,
-  chatTurns,
-  automationRuns,
-  automationStepRuns,
-  automations,
-  playbookRuns,
-  projectTracks,
-  entities,
-  entityFacets,
-  profiles,
-  relations,
-  spaceAccess,
-  propertyDefs,
-} from "@synap/database";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { needsYouFoldOf, needsYouRows } from "@synap-core/types/needs-you";
 import {
   lensItemsOfClass,
@@ -158,25 +137,17 @@ const S4 = randomUUID();
 const D1 = randomUUID();
 const ROOM2 = randomUUID();
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key default gen_random_uuid()" : ""}${["created_at", "updated_at", "timestamp", "started_at"].includes(c.name) ? " default now()" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
-const owed = (label: string) => ({
+const owed = (label: string, agentQuestion = false) => ({
   kind: "document",
   label,
   status: "pending",
   owner: "human",
+  // The agent's own decision question ends with its session, so it waits in
+  // Working while a turn runs; a person deliverable stays in the headline.
+  ...(agentQuestion ? { blockedReason: "decision" } : {}),
   owedSince: new Date(Date.now() - 60 * 60_000).toISOString(),
 });
 
@@ -188,6 +159,7 @@ async function session(
     origin?: string;
     channelId?: string;
     ago?: number;
+    agentQuestion?: boolean;
   }
 ) {
   const at = new Date(Date.now() - (opts.ago ?? 30) * 60_000).toISOString();
@@ -202,7 +174,9 @@ async function session(
       opts.projectId ?? null,
       opts.trackId ?? null,
       opts.channelId ?? null,
-      JSON.stringify([owed(`Deliverable ${id.slice(0, 4)}`)]),
+      JSON.stringify([
+        owed(`Deliverable ${id.slice(0, 4)}`, opts.agentQuestion),
+      ]),
       at,
       `Session ${id.slice(0, 4)}`,
       at,
@@ -284,47 +258,18 @@ const page = (scope: Scope) =>
     .then((r) => r.page!);
 
 beforeAll(async () => {
-  for (const t of [
-    focusSessions,
-    notifications,
-    messages,
-    channels,
-    channelMembers,
-    users,
-    workspaces,
-    workspaceMembers,
-    apiKeys,
-    accessRequests,
-    podMembers,
-    projectMembers,
-    proposals,
-    // "Later" (0381): the needs-you rule reads the reader's own snoozes.
-    proposalSnoozes,
-    projects,
-    events,
-    chatTurns,
-    automationRuns,
-    automationStepRuns,
-    automations,
-    // The needs-you rule's facts (agent evidence, proposal waits).
-    playbookRuns,
-    // The goal a needs-you row's session serves (`readSessionGoals`).
-    projectTracks,
-    // The cluster title's target read (`readClusterTargets`): the entity read
-    // floor and the property labels it names a property-only update by.
-    entities,
-    entityFacets,
-    profiles,
-    relations,
-    spaceAccess,
-    propertyDefs,
-  ]) {
-    await h.client!.exec(ddlFor(t as unknown as PgTable));
-  }
+  // Every table from the schema: a read reaching one more table (the channel
+  // floor of an event about a message reads `documents`) finds it here.
+  await h.client!.exec(pgliteAllTablesDdl());
   // The events log's projections (0548), as a pod has them: triggers and keys.
   await installEventProjections((s) => h.client!.exec(s));
   await q(
     `insert into users (id, name, user_type) values ($1, 'Me', 'human')`,
+    [USER]
+  );
+  // A pod-wide row is read by a person with a seat (`podReaderWhere`).
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
     [USER]
   );
   // The goal s1 and s2 serve: the page's rows name it (finding 589b8778).
@@ -333,7 +278,13 @@ beforeAll(async () => {
     [T, P, USER]
   );
   await session(S1, { projectId: P, trackId: T });
-  await session(S2, { projectId: P, trackId: T, channelId: ROOM2, ago: 2 });
+  await session(S2, {
+    projectId: P,
+    trackId: T,
+    channelId: ROOM2,
+    ago: 2,
+    agentQuestion: true,
+  });
   await session(S3, { projectId: P });
   await session(S4, {});
   await session(D1, { projectId: P, trackId: T, origin: "agent" });

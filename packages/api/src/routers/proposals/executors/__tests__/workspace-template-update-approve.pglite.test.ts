@@ -24,7 +24,7 @@
  * with the one rule that matters here: an AGENT's floored write proposes, a
  * person's applies.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { afterAll, describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
@@ -199,7 +199,9 @@ vi.mock("../../../../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 vi.mock("../../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
-vi.mock("@synap/events", () => ({ emitSideEffects: async () => {} }));
+vi.mock("@synap/events", () => ({
+  recordLogOnly: async () => ({ id: "event-1", at: new Date() }),
+}));
 vi.mock("../../../../services/playbooks/playbook-activators.js", () => ({
   convergePlaybookActivatorsSafely: async () => {},
 }));
@@ -213,6 +215,7 @@ import type {
   HubHono,
   HubVariables,
 } from "../../../hub-protocol/rest/_shared.js";
+import { appliedPackageVersion } from "../../../../services/applied-package-version.js";
 import { buildProposalSummary } from "../../../../utils/permission-check.js";
 import { proposalExecRegistry } from "../../execution-registry.js";
 import type { ProposalExecutorArgs } from "../../execution-registry.js";
@@ -236,14 +239,16 @@ const ADDED = {
 
 /** The catalog's current template (v2): the installed one plus an added playbook. */
 function templateV2(slug: string, added: Record<string, unknown>) {
-  const packageDefinition = {
-    _meta: { slug, version: "h-v2" },
+  const content = {
     workspaceName: "Dev",
     profiles: [],
     playbooks: [EXISTING, added],
   };
+  // As the Control Plane mints it: the hash of the content.
+  const version = appliedPackageVersion(content);
+  const packageDefinition = { _meta: { slug, version }, ...content };
   return {
-    version: "h-v2",
+    version,
     workspaceDefinition: { workspaceName: "Dev", profiles: [] },
     packageDefinition,
   };
@@ -374,6 +379,25 @@ async function playbookNames(ws: string): Promise<string[]> {
   return rows.map((r) => r.name);
 }
 
+// The door asks the live catalog, by name, whether a body is a former version:
+// here it gives what this file's catalog holds, never the real one (some of
+// these slugs are real templates).
+beforeAll(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string | URL | Request) => {
+      const slug = decodeURIComponent(String(url).split("/").pop()!);
+      const version = h.templates.get(slug)?.version;
+      return version
+        ? new Response(JSON.stringify({ package: { version } }))
+        : new Response("not here", { status: 503 });
+    })
+  );
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
 beforeAll(async () => {
   const tables = (Object.values(schema) as unknown[]).filter(
     (v): v is PgTable =>
@@ -441,7 +465,7 @@ describe("an agent's template update of an installed space", () => {
     expect(
       h.gateCalls.filter((c) => c.subjectType === "playbook" && c.agentUserId)
     ).toEqual([]);
-    expect(await stampOf(ws)).toBe("h-v2");
+    expect(await stampOf(ws)).toBe(h.templates.get(slug)!.version);
     expect(result.versionStamped).toBe(true);
     expect(await decidedRow(row.id)).toEqual({
       status: "approved",
@@ -661,7 +685,7 @@ describe("layer 2 from the agent's own body keeps the agent's governance", () =>
     ]);
   });
 
-  it("(a') a same-name automation is not silently overwritten by the agent's inline copy", async () => {
+  it("(a') a same-name automation of the person's own is left as it is, whatever the agent's inline copy says", async () => {
     const slug = "builder-inline-overwrite";
     const tpl = templateSameVersion(slug);
     h.templates.set(slug, tpl);
@@ -675,21 +699,19 @@ describe("layer 2 from the agent's own body keeps the agent's governance", () =>
       ...tpl.packageDefinition,
       automations: [{ ...PING, triggerConfig: { hijacked: true } }],
     });
+    h.gateCalls.length = 0;
 
     await approve(row);
 
     const [auto] = await automationRows(ws);
     expect(auto?.trigger_config).toEqual({ kept: true });
     expect(auto?.status).toBe("paused");
-    // The change went to review instead, as the agent's own proposal.
+    // It is theirs, not the template's: no change to it is even filed.
     expect(
       h.gateCalls.some(
-        (c) =>
-          c.subjectType === "automation" &&
-          c.action === "update" &&
-          c.agentUserId === AGENT
+        (c) => c.subjectType === "automation" && c.action === "update"
       )
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("(c) a fresh create carrying an inline ACTIVE automation lands it as a draft", async () => {
@@ -921,7 +943,7 @@ describe("a person's direct template update stamps only what landed", () => {
     const reply = await apply(slug);
     expect(await playbookNames(ws)).toContain("Design to implementation");
     expect(reply.versionStamped).toBe(true);
-    expect(await stampOf(ws)).toBe("h-v2");
+    expect(await stampOf(ws)).toBe(h.templates.get(slug)!.version);
   });
 
   it("layer 2 did NOT land → the old version stays, so the next update retries", async () => {

@@ -2,20 +2,17 @@
 
 /**
  * The side panel of a kind's page (concept d5b0277c §3): at rest, quiet facts
- * about the kind (Comes from, Lives in, A record holds, How it looks); on
- * demand ONE inspector replaces them (a record, or a stage and its starts),
- * and closing it brings the facts back. The kind's settings live here as
- * lines, never as a tab: "How it looks" lines each open the chooser that
- * already exists (the Home picker, the "Use it for…" sheet).
+ * about the kind (Works on it, Made by, Lives in, A record holds); on demand
+ * ONE inspector replaces them (a stage and its starts), and
+ * closing it brings the facts back. "How it looks" opens from the ⋯ menu, on
+ * the choosers that already exist (the Home picker, the "Use it for…" sheet).
  */
 
 import { Button } from "@heroui/react";
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { navHref } from "../../../../lib/console-nav";
-import { openPath } from "../../../open/open-shell";
-import { formatRelative } from "../../../../lib/format";
 import {
   useHomeState,
   type HomeControl,
@@ -41,8 +38,6 @@ import {
   kindHref,
   type KindOverviewLike,
 } from "./kind-cards-model";
-import type { KindRecord } from "./kind-records";
-import { stageWord } from "./kind-home";
 import { ResourceRowError } from "../../components/resource-row";
 
 /** Fields the panel shows before "N more". */
@@ -50,22 +45,18 @@ export const RAIL_FIELDS_SHOWN = 5;
 
 const GROUP = "flex flex-col gap-1.5";
 const HEAD =
-  "text-[11px] font-medium uppercase tracking-wide text-foreground/55";
+  "type-label font-medium uppercase tracking-wide text-foreground/55";
 
 export function KindRail({
   ctx,
   profile,
   mine,
   spaceNames,
-  homeScope,
-  homeControl,
 }: {
   ctx: KindCtx;
   profile: ProfileLike;
   mine: KindOverviewLike | null;
   spaceNames: ReadonlyMap<string, string>;
-  homeScope: HomeScope;
-  homeControl: HomeControl;
 }) {
   const t = kindsT();
   const [all, setAll] = useState(false);
@@ -76,39 +67,23 @@ export function KindRail({
     const n = spaceNames.get(id);
     return n ? [{ id, name: n }] : [];
   });
-  const processes = ctx.processes ?? [];
   const podWide = profile.workspaceId === null;
   return (
     <div className="flex flex-col gap-5">
       {ctx.role ? (
-        <p className="text-[13px] text-foreground/65">{t("stand.role.line")}</p>
+        <p className="type-caption text-foreground/65">
+          {t("stand.role.line")}
+        </p>
       ) : (
-        <section className={GROUP} aria-label={t("rail.comes")}>
-          <h3 className={HEAD}>{t("rail.comes")}</h3>
-          {processes.length === 0 ? (
-            <p className="text-[13px] text-foreground/65">
-              {t("rail.comes.none")}
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-0.5 text-[13px]">
-              {processes.slice(0, 4).map((p) => (
-                <li key={p.id}>
-                  <Link
-                    href={`${navHref("processes")}/${encodeURIComponent(p.id)}`}
-                    className="text-primary hover:underline"
-                  >
-                    {p.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+        <>
+          <ProcessGroup title={t("rail.works")} list={mine?.processes} />
+          <ProcessGroup title={t("rail.makes")} list={mine?.madeBy} />
+        </>
       )}
 
       <section className={GROUP} aria-label={t("rail.lives")}>
         <h3 className={HEAD}>{t("rail.lives")}</h3>
-        <p className="text-[13px] text-foreground/75">
+        <p className="type-caption text-foreground/75">
           {spaces.length === 0
             ? podWide
               ? t("rail.lives.podNone")
@@ -125,7 +100,7 @@ export function KindRail({
         <section className={GROUP} aria-label={t("rail.holds")}>
           <h3 className={HEAD}>{t("rail.holds")}</h3>
           {fields.length === 0 ? (
-            <p className="text-[13px] text-foreground/65">{t("holds.none")}</p>
+            <p className="type-caption text-foreground/65">{t("holds.none")}</p>
           ) : (
             <ul className="flex flex-wrap gap-1.5">
               {fields.map((f) => {
@@ -133,7 +108,7 @@ export function KindRail({
                 return (
                   <li
                     key={f.slug}
-                    className="rounded-full bg-foreground/[0.05] px-2 py-0.5 text-[12.5px] text-foreground/80"
+                    className="rounded-full bg-foreground/[0.05] px-2 py-0.5 type-meta text-foreground/80"
                   >
                     {link ? (
                       <Link href={link.other.href} className="hover:underline">
@@ -161,10 +136,13 @@ export function KindRail({
             </Button>
           )}
           {links.length > 0 && (
-            <ul className="mt-1 flex flex-col gap-0.5 text-[12.5px] text-foreground/65">
+            <ul className="mt-1 flex flex-col gap-0.5 type-meta text-foreground/65">
               {links.slice(0, 4).map((l) => (
                 <li key={l.key}>
-                  {t("rail.links")}:{" "}
+                  {l.shared
+                    ? l.relation
+                    : t(l.direction === "out" ? "rail.links" : "rail.linksIn")}
+                  :{" "}
                   <Link
                     href={kindHref(l.other.slug)}
                     className="text-primary hover:underline"
@@ -177,27 +155,52 @@ export function KindRail({
           )}
         </section>
       )}
-
-      {!ctx.role && (
-        <HowItLooks
-          profile={profile}
-          homeScope={homeScope}
-          homeControl={homeControl}
-        />
-      )}
     </div>
   );
 }
 
-/** "How it looks": Home, Card, Record page, each a door to its chooser. */
-function HowItLooks({
+/** Processes, each a door to its page; none draws nothing. */
+function ProcessGroup({
+  title,
+  list = [],
+}: {
+  title: string;
+  list?: KindOverviewLike["processes"];
+}) {
+  if (list.length === 0) return null;
+  return (
+    <section className={GROUP} aria-label={title}>
+      <h3 className={HEAD}>{title}</h3>
+      <ul className="flex flex-col gap-0.5 type-caption">
+        {list.slice(0, 4).map((p) => (
+          <li key={p.id}>
+            <Link
+              href={`${navHref("processes")}/${encodeURIComponent(p.id)}`}
+              className="text-primary hover:underline"
+            >
+              {p.name}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * "How it looks", opened from the ⋯ menu: Home, Card, Record page, each a
+ * door to its chooser, which takes this drawer's place.
+ */
+export function HowItLooks({
   profile,
   homeScope,
   homeControl,
+  onClose,
 }: {
   profile: ProfileLike;
   homeScope: HomeScope;
   homeControl: HomeControl;
+  onClose: () => void;
 }) {
   const t = kindsT();
   const { row, retry } = useKindLookRow(profile);
@@ -216,7 +219,7 @@ function HowItLooks({
         type="button"
         onClick={onPress}
         aria-label={`${t("rail.look.change")}: ${label}`}
-        className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left text-[13px] hover:bg-foreground/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+        className="flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left type-caption hover:bg-foreground/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
       >
         <span className="w-20 shrink-0 text-foreground/55">{label}</span>
         <span className="min-w-0 flex-1 truncate text-foreground/80">
@@ -226,14 +229,19 @@ function HowItLooks({
       </button>
     </li>
   );
+  if (row && part)
+    return <LookSheet row={row} part={part} onClose={() => setPart(null)} />;
   return (
-    <section
-      className={GROUP}
-      aria-label={t("rail.look.title", { name: profile.displayName })}
+    <DetailDrawer
+      isOpen
+      onClose={onClose}
+      title={t("rail.look.title", { name: profile.displayName })}
     >
-      <h3 className={HEAD}>{t("rail.look")}</h3>
       <ul className="-mx-1 flex flex-col">
-        {line(t("rail.look.home"), homeName, homeControl.open)}
+        {line(t("rail.look.home"), homeName, () => {
+          onClose();
+          homeControl.open();
+        })}
         {row?.look === "failed" ? (
           <li className="px-1">
             <ResourceRowError
@@ -251,10 +259,7 @@ function HowItLooks({
           </>
         ) : null}
       </ul>
-      {row && part && (
-        <LookSheet row={row} part={part} onClose={() => setPart(null)} />
-      )}
-    </section>
+    </DetailDrawer>
   );
 }
 
@@ -273,70 +278,5 @@ function LookSheet({
     <DetailDrawer isOpen onClose={onClose} title={title}>
       <UseItForSheet entry={entry} onClose={onClose} />
     </DetailDrawer>
-  );
-}
-
-/** The inspector of one record, in place of the facts. */
-export function RecordInspector({
-  ctx,
-  record,
-  onClose,
-}: {
-  ctx: KindCtx;
-  record: KindRecord;
-  onClose: () => void;
-}) {
-  const t = kindsT();
-  const stage = record.status
-    ? ctx.reads.stages?.find((s) => s.key === record.status)
-    : undefined;
-  return (
-    <section aria-label={t("inspector.record")} className="flex flex-col gap-3">
-      <div className="flex items-start gap-2">
-        <h3 className="min-w-0 flex-1 break-words text-[14px] font-semibold text-foreground">
-          {record.title?.trim() || t("records.untitled")}
-        </h3>
-        <Button
-          isIconOnly
-          size="sm"
-          variant="light"
-          radius="full"
-          aria-label={t("rail.close")}
-          onPress={onClose}
-        >
-          <X className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[13px]">
-        <Fact label={t("inspector.stage")}>
-          {stage ? stageWord(stage, t) : "–"}
-        </Fact>
-        <Fact label={t("inspector.space")}>
-          {record.workspaceName ?? t("records.podWide")}
-        </Fact>
-        <Fact label={t("inspector.added")}>
-          {formatRelative(record.createdAt)}
-        </Fact>
-      </dl>
-      <Button
-        as={Link}
-        href={openPath("entity", record.id)}
-        size="sm"
-        variant="flat"
-        radius="md"
-        className="self-start"
-      >
-        {t("records.open")}
-      </Button>
-    </section>
-  );
-}
-
-function Fact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <>
-      <dt className="text-foreground/55">{label}</dt>
-      <dd className="m-0 text-foreground/80">{children}</dd>
-    </>
   );
 }

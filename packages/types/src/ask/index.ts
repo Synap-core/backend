@@ -9,7 +9,8 @@
  * AskUserQuestion, HumanLayer, Adaptive Cards, n8n, Step Functions — nobody
  * needed a sixth):
  *
- *   confirm  — yes / no (+ an optional note)
+ *   confirm  — yes / no (+ an optional note), or the person's own words
+ *              unless CLOSED (`confirmTakesOwnAnswer`)
  *   choose   — one of ≤ 8 offered options (≤ 1 recommended), or the person's
  *              own words unless the ask is CLOSED (`chooseTakesOwnAnswer`)
  *   form     — a small FLAT form. AI-authored credential fields (by type, key
@@ -717,8 +718,9 @@ export function askHandBack<R extends AskLookedAtRef>(
  * proposal it is. Only a proposal is pointed at: this field creates nothing,
  * and approving stays on the proposal's own page.
  *
- * Strict, so a misnamed key is refused, never dropped. The pod does not check
- * that the reader can open the proposal: its page applies its own access.
+ * Strict, so a misnamed key is refused, never dropped. The pod keeps
+ * `proposalId` only for a pending proposal the same author filed on the same
+ * session (`vetAskNextTimeProposals`); otherwise it drops that id and says so.
  */
 export const AskNextTimeSchema = z
   .object({
@@ -888,6 +890,7 @@ export function effectiveAskStakes(input: {
  *   `external_approval` — an external agent's approval request
  *   `param`             — a playbook input the run needs (`paramName`)
  *   `criterion`         — a failed check of the session (`criterionKey`)
+ *   `playbook`          — a typed ask the playbook declared on the slot
  */
 export const ASK_CAUSE_KINDS = [
   "decision",
@@ -896,6 +899,7 @@ export const ASK_CAUSE_KINDS = [
   "external_approval",
   "param",
   "criterion",
+  "playbook",
 ] as const;
 export type AskCauseKind = (typeof ASK_CAUSE_KINDS)[number];
 
@@ -943,6 +947,13 @@ const AskModesSchema = z.discriminatedUnion("mode", [
     prompt: z.string().max(ASK_LIMITS.promptMaxChars).optional(),
     yes: AskConfirmAnswerSchema.optional(),
     no: AskConfirmAnswerSchema.optional(),
+    /**
+     * The person's own answer instead of a yes or a no ("Something else…").
+     * OPEN unless `false` (founder 2026-12-30), as a choose's. `false` closes
+     * it, for a yes / no that DRIVES something (a plan approval, a decision's
+     * accept / reject): there a reply in words would be neither.
+     */
+    allowOther: z.boolean().optional(),
     ...lookedAtField,
     ...handBackFields,
     ...stakesField,
@@ -950,6 +961,8 @@ const AskModesSchema = z.discriminatedUnion("mode", [
   }),
   z.object({
     mode: z.literal("choose"),
+    /** The question itself, as a confirm's: the card's heading when given. */
+    prompt: z.string().max(ASK_LIMITS.promptMaxChars).optional(),
     // "At most one recommended" is a CONTRACT rule enforced at the parse.
     options: z
       .array(AskChooseOptionSchema)
@@ -1026,6 +1039,22 @@ export const AskSchema = AskModesSchema.superRefine((ask, ctx) => {
   }
 });
 export type Ask = z.infer<typeof AskSchema>;
+
+/**
+ * The question line an ask carries itself: a confirm's or a choice's `prompt`,
+ * trimmed; "" when it carries none (every stored choice from before it could).
+ * THE one reader: a surface that read `prompt` for one mode only lost the
+ * question of the other (25 Dec 2026: a person saw "Brumelle decision" and
+ * never "Pursue, nurture or drop Brumelle?").
+ */
+export function askPromptOf(
+  ask: { mode?: unknown; prompt?: unknown } | null | undefined
+): string {
+  return (ask?.mode === "confirm" || ask?.mode === "choose") &&
+    typeof ask.prompt === "string"
+    ? ask.prompt.trim()
+    : "";
+}
 
 // ─── The answer's typed value ───────────────────────────────────────────────
 
@@ -1211,6 +1240,22 @@ export const QuestionClosedSchema = z.object({
 });
 export type QuestionClosed = z.infer<typeof QuestionClosedSchema>;
 
+/**
+ * `RoomPostMeta.state` — how a slot's card ended, written by the pod beside
+ * `answer` / `closed` (older clients read those, and `closed.reason` is a
+ * strict enum). Absent on an open card and on cards stamped before it existed.
+ */
+export const QUESTION_STATES = [
+  "answered",
+  "approved",
+  "rejected",
+  "expired",
+  "withdrawn",
+  "superseded",
+  "resolved",
+] as const;
+export type QuestionState = (typeof QUESTION_STATES)[number];
+
 // ─── Where a question stands ────────────────────────────────────────────────
 
 export const QUESTION_DISPOSITIONS = [
@@ -1227,6 +1272,7 @@ export interface QuestionDispositionInput {
   answer?: AnswerProvenance | null;
   closed?: Pick<QuestionClosed, "reason" | "note"> | null;
   pendingRelay?: Pick<PendingRelayedAnswer, "relayedBy"> | null;
+  state?: QuestionState | null;
 }
 
 /**
@@ -1236,8 +1282,10 @@ export interface QuestionDispositionInput {
  *  1. An answer wins: whatever closed later, the person's answer is the fact.
  *     `relayed` only while nobody tapped (a confirm writes `via: 'tap'`).
  *  2. A closure next: a session that ended over a pending relay closes it too.
- *  3. A pending relay: words came in from a chat, the tap is still owed.
- *  4. Otherwise open.
+ *  3. A terminal `state` alone: its answer states read answered, the rest
+ *     withdrawn.
+ *  4. A pending relay: words came in from a chat, the tap is still owed.
+ *  5. Otherwise open.
  */
 export function questionDisposition(
   input: QuestionDispositionInput
@@ -1249,6 +1297,11 @@ export function questionDisposition(
     return input.closed.reason === "withdrawn"
       ? "withdrawn"
       : "closed_session_ended";
+  }
+  if (input.state) {
+    return ["answered", "approved", "rejected"].includes(input.state)
+      ? "answered"
+      : "withdrawn";
   }
   if (input.pendingRelay) return "awaiting_your_tap";
   return "open";
@@ -1356,6 +1409,17 @@ export function chooseTakesOwnAnswer(
 }
 
 /**
+ * Does this confirm take the person's own words instead of a yes or a no?
+ * Yes unless it is CLOSED (`allowOther: false`). Asks whose yes / no drives an
+ * effect or a gate are filed closed.
+ */
+export function confirmTakesOwnAnswer(
+  ask: Extract<Ask, { mode: "confirm" }>
+): boolean {
+  return ask.allowOther !== false;
+}
+
+/**
  * Does this answer fit this ask? The ONE rule, pure — the pod's answer door and
  * every client call it, so a client never offers what the pod would refuse.
  *
@@ -1368,7 +1432,8 @@ export function chooseTakesOwnAnswer(
  *   ask is refused through the answer door, never attested.
  * - no ask ⇒ only free text (today's behaviour).
  * - `act` ⇒ refused (`wrong_door`): it resolves through the attest door.
- * - `confirm` ⇒ a confirm value.
+ * - `confirm` ⇒ a confirm value, or the person's own words unless the ask is
+ *   closed (`confirmTakesOwnAnswer`).
  * - `choose` ⇒ one of the OFFERED options (matched by value, else label), or
  *   the person's own words unless the ask is closed (`chooseTakesOwnAnswer`).
  * - `form` ⇒ keys the spec declares, every required field present, enum
@@ -1408,9 +1473,16 @@ export function validateAnswerAgainstAsk(
         'This ask is something to DO — say "I did this" (attest), not an answer.'
       );
     case "confirm":
-      return value.type === "confirm"
-        ? { ok: true, value }
-        : refuse("type_mismatch", "This ask takes a yes or a no.");
+      if (value.type === "confirm") return { ok: true, value };
+      if (value.type === "text") {
+        return confirmTakesOwnAnswer(ask)
+          ? { ok: true, value }
+          : refuse(
+              "other_not_allowed",
+              "Answer yes or no — this ask does not take another answer."
+            );
+      }
+      return refuse("type_mismatch", "This ask takes a yes or a no.");
     case "choose": {
       if (value.type === "text") {
         return chooseTakesOwnAnswer(ask)
@@ -1600,7 +1672,7 @@ export function buildAskSnapshot(
         : value?.type === "text"
           ? false
           : null;
-  const prompt = ask.mode === "confirm" ? ask.prompt?.trim() : undefined;
+  const prompt = askPromptOf(ask);
   const trimmedWhy = typeof why === "string" ? why.trim() : "";
   return {
     mode: ask.mode,
@@ -1926,6 +1998,7 @@ export {
   chooseRecommendation,
   type ChooseRecommendation,
   type ActView,
+  askAllowedRoomLine,
 } from "./card.js";
 
 /**
@@ -1944,6 +2017,7 @@ export {
   AskOnLapseSchema,
   AskResolvedBySchema,
   AskMergedIntoSchema,
+  askCauseKeyOf,
   isAskSubjectKey,
   normalizeAskSubjectKey,
   type AskResolvesWhen,
@@ -1958,9 +2032,21 @@ export {
   ROOM_POST_META_KEY,
   ROOM_POST_SLOT_LABEL_MAX,
   readRoomPostMeta,
+  type RoomPostRecord,
+  type RoomPostDecision,
   type RoomPostKind,
   type RoomPostMeta,
+  type AskSettledBy,
 } from "./room-post.js";
+
+/** A decision's card in the room, as text and as data — see `./decision-room.ts`. */
+export {
+  decisionRoomOptions,
+  decisionChoiceLabel,
+  decisionCardText,
+  decisionDecidedLine,
+  decisionTapRoomLine,
+} from "./decision-room.js";
 
 /** A decision entity's ask record → the shared outcome rule — see `./decision-record.ts`. */
 export {
@@ -1989,3 +2075,4 @@ export {
   type StoredAskSlot,
 } from "./embed.js";
 export { askEmbedCopy } from "./embed-copy.js";
+export { askAboutOf, type AskAbout, type SlotAnchor } from "./slot-anchor.js";

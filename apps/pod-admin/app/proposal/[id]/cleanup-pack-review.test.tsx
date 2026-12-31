@@ -14,7 +14,9 @@
  *   update    an update pack (`entity/update_pack`, a batch update's items)
  *             is the same review on its request page: its target is the
  *             batch id, no entity, so it never opens on it (finding
- *             01d02cdc: "This entity couldn't be found").
+ *             01d02cdc: "This entity couldn't be found");
+ *   removal   many records to delete (`entity/delete_pack`): what goes and
+ *             what stays, a sample of thousands, what was kept and why.
  *
  * What it does NOT see: the menu opening and the row re-reading after a
  * write (a browser's job) — NEEDS-DOGFOOD.
@@ -32,7 +34,11 @@ const { state, presses, actions, calls, door } = vi.hoisted(() => {
   /** Every per-item door called: which, and with what. */
   const calls: Array<{ door: string; input: unknown }> = [];
   return {
-    state: { proposal: null as unknown },
+    state: {
+      proposal: null as unknown,
+      /** The spaces the reader may open; undefined = not read. */
+      spaces: undefined as Array<{ id: string; name: string }> | undefined,
+    },
     /** Button presses, by `<data-verb>:<data-item-ref>` or their text. */
     presses: new Map<string, () => void>(),
     /** Each decision menu's `onAction`, by its accessible name. */
@@ -113,6 +119,7 @@ vi.mock("../../../lib/trpc", async () => ({
       rejectItem: door("rejectItem"),
       restoreItem: door("restoreItem"),
       revertItem: door("revertItem"),
+      revert: door("revert"),
       offers: {
         useQuery: () => ({
           data: undefined,
@@ -156,7 +163,10 @@ vi.mock("../../../lib/trpc", async () => ({
         useQuery: () => ({ data: undefined, isLoading: true, error: null }),
       },
     },
-    workspaces: { get: { useQuery: () => ({ data: undefined }) } },
+    workspaces: {
+      get: { useQuery: () => ({ data: undefined }) },
+      list: { useQuery: () => ({ data: state.spaces }) },
+    },
     governanceRules: {
       actionModes: { useQuery: () => ({ data: undefined }) },
       create: door("governanceRules.create"),
@@ -174,6 +184,7 @@ import {
   sessionItem,
   widenItem,
 } from "./cleanup-pack-fixture";
+import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { resolveStatusLabel } from "@synap-core/types/vocabulary";
 
 const AT = "2026-12-01T00:00:00.000Z";
@@ -213,6 +224,7 @@ beforeEach(() => {
   presses.clear();
   actions.clear();
   calls.length = 0;
+  state.spaces = undefined;
 });
 
 describe("a cleanup pack waiting for its owner", () => {
@@ -515,5 +527,194 @@ describe("an update pack (a batch update's items) on its request page", () => {
         input: { proposalId: PACK_IDS.PROPOSAL, itemRef: itemId(2) },
       },
     ]);
+  });
+});
+
+describe("many records to delete with one approval", () => {
+  const REMOVAL_ID = "77777777-7777-4777-8777-777777777777";
+  const recordId = (n: number) =>
+    `88888888-8888-4888-8888-${String(n).padStart(12, "0")}`;
+  const removal = (
+    count: number,
+    extra: Record<string, unknown> = {},
+    more: Record<string, unknown> = {}
+  ) => {
+    const pack = {
+      id: REMOVAL_ID,
+      schema: "delete_pack/1",
+      batchId: REMOVAL_ID,
+      filedAt: "2026-12-29T00:00:00.000Z",
+      total: count,
+      kinds: [
+        { kind: "note", count: count - 1 },
+        { kind: "task", count: 1 },
+      ],
+      items: Array.from({ length: count }, (_, i) => ({
+        ref: recordId(i),
+        name: `Old record ${i}`,
+        kind: i === 0 ? "task" : "note",
+      })),
+      ...more,
+    };
+    const data = {
+      data: pack,
+      targetId: REMOVAL_ID,
+      changeType: "delete_pack",
+      targetType: "entity",
+      ...extra,
+    };
+    return {
+      ...packProposal(data),
+      targetType: "entity",
+      targetId: REMOVAL_ID,
+      proposalType: "delete_pack",
+      request: { targetType: "entity", targetId: REMOVAL_ID, data: pack },
+      review: { reasoning: "The list was taken out of its source" },
+    };
+  };
+
+  it("says how many of which kind go, why, and what stays; draws a sample, never all", () => {
+    state.proposal = removal(6400);
+    const html = render();
+    expect(html).not.toContain(`/open/entity/${REMOVAL_ID}`);
+    expect(text(html)).toContain("The list was taken out of its source");
+    const section = packSection(html);
+    expect(text(section)).toContain("6,399 notes · 1 task");
+    expect(text(section)).toContain("Everything else stays.");
+    expect(section.match(/data-pack-item=/g)).toHaveLength(5);
+    expect(presses.has("Show 100 more (5 of 6,400 shown)")).toBe(true);
+    const first = row(section, recordId(0));
+    expect(first).toContain(`href="/open/entity/${recordId(0)}"`);
+    expect(text(first)).toContain("Delete");
+    actions.get("What to do with Old record 0")!("leave_out");
+    expect(calls).toEqual([
+      {
+        door: "rejectItem",
+        input: { proposalId: PACK_IDS.PROPOSAL, itemRef: recordId(0) },
+      },
+    ]);
+  });
+
+  it("applied: what went, what stayed and why, in words", () => {
+    const at = "2026-12-29T00:01:00.000Z";
+    state.proposal = {
+      ...removal(3, {
+        outcomes: {
+          [recordId(0)]: { outcome: "applied", at },
+          [recordId(1)]: { outcome: "refused", reason: "changed", at },
+          [recordId(2)]: { outcome: "refused", reason: "gone", at },
+        },
+      }),
+      status: "approved",
+    };
+    const said = text(packSection(render()));
+    expect(said).toContain("1 deleted");
+    expect(said).toContain(
+      "1 not deleted: a person changed it after this was asked"
+    );
+    expect(said).toContain("1 not deleted: it was already gone");
+  });
+
+  it.each(["approval_failed", "rejected", "withdrawn", "expired"])(
+    "%s with records gone: it offers its own Undo; none gone, none offered",
+    (status) => {
+      const at = "2026-12-29T00:01:00.000Z";
+      const outcomes = { [recordId(0)]: { outcome: "applied", at } };
+      state.proposal = { ...removal(3, { outcomes }), status };
+      expect(text(render())).toContain("1 deleted");
+      presses.get(`undo-removal:${PACK_IDS.PROPOSAL}`)!();
+      expect(calls).toEqual([
+        { door: "revert", input: { proposalId: PACK_IDS.PROPOSAL } },
+      ]);
+      presses.clear();
+      state.proposal = { ...removal(3), status };
+      render();
+      expect(presses.has(`undo-removal:${PACK_IDS.PROPOSAL}`)).toBe(false);
+    }
+  );
+
+  const SPANNING = {
+    spaces: [
+      { id: "s-studio", count: 4 },
+      { id: "s-closed", count: 2 },
+      { id: null, count: 1 },
+    ],
+  };
+
+  it("names the spaces it spans, and only the ones the reader may open", () => {
+    state.proposal = removal(7, {}, SPANNING);
+    state.spaces = [{ id: "s-studio", name: "Studio" }];
+    expect(text(packSection(render()))).toContain(
+      "In 2 spaces: Studio (4) · 1 you can’t open (2) · in no space (1)"
+    );
+    // Not read yet, or not readable: how many, never "you can't open".
+    state.spaces = undefined;
+    const unread = text(packSection(render()));
+    expect(unread).toContain("In 2 spaces");
+    expect(unread).not.toContain("open (");
+    // One place: nothing to tell apart.
+    state.proposal = removal(7);
+    expect(packSection(render())).not.toContain("data-removal-spaces");
+  });
+
+  it("says what the next sync does with records a connected source brought", () => {
+    state.proposal = removal(
+      7,
+      {},
+      { synced: { count: 5, providers: ["github"] } }
+    );
+    expect(text(packSection(render()))).toContain(
+      "5 records came from a connected source (GitHub). Its next sync will not bring them back; Undo does."
+    );
+    state.proposal = removal(7);
+    expect(text(packSection(render()))).not.toContain("connected source");
+  });
+
+  it.each(["en", "fr"] as const)(
+    "songs are never called goals, though their kind shares a goal's token (%s)",
+    (locale) => {
+      setAmbientCatalogLocale(locale);
+      try {
+        state.proposal = removal(
+          3,
+          {},
+          {
+            kinds: [{ kind: "track", count: 3 }],
+            items: [0, 1, 2].map((i) => ({
+              ref: recordId(i),
+              name: null,
+              kind: "track",
+            })),
+          }
+        );
+        const said = text(packSection(render()));
+        expect(said).toContain("3 tracks");
+        expect(said).not.toMatch(/goal|objectif/i);
+      } finally {
+        setAmbientCatalogLocale("en");
+      }
+    }
+  );
+
+  it("in French", () => {
+    setAmbientCatalogLocale("fr");
+    try {
+      state.proposal = removal(
+        7,
+        {},
+        { ...SPANNING, synced: { count: 5, providers: ["github"] } }
+      );
+      state.spaces = [{ id: "s-studio", name: "Studio" }];
+      const said = text(packSection(render()));
+      expect(said).toContain("Tout le reste est conservé.");
+      expect(said).toContain(
+        "Dans 2 espaces : Studio (4) · 1 que vous ne pouvez pas ouvrir (2) · dans aucun espace (1)"
+      );
+      expect(said).toContain(
+        "5 fiches viennent d’une source connectée (GitHub). Sa prochaine synchronisation ne les ramènera pas ; Annuler le fait."
+      );
+    } finally {
+      setAmbientCatalogLocale("en");
+    }
   });
 });

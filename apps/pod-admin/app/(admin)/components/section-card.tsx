@@ -31,13 +31,17 @@ interface SectionCardProps {
   /** A sentence under the title. Not a tally — pass `count` for how many. */
   hint?: ReactNode;
   /**
-   * How many this section lists. Drawn after the title; 0 and an unmeasured
-   * count draw nothing.
+   * How many this section lists, or words already said ("1,000 of 6,430 so
+   * far"). Drawn after the title; 0 and an unmeasured count draw nothing.
    */
-  count?: number | null;
+  count?: number | string | null;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** Card only: drawn in the title's words' place (`SectionTitle`). */
+  titleMark?: ReactNode;
+  /** Card only: folded, its header alone. */
+  collapsed?: boolean;
   variant?: "card" | "flat";
   /**
    * `flat` only: keep `title` as the section's accessible name but draw no
@@ -56,6 +60,8 @@ export function SectionCard({
   className,
   variant = "card",
   hideTitle = false,
+  titleMark,
+  collapsed = false,
 }: SectionCardProps) {
   if (variant === "flat") {
     const heading = !hideTitle;
@@ -69,7 +75,7 @@ export function SectionCard({
             <div className="flex min-w-0 flex-col gap-0.5">
               {heading && <SectionTitle title={title} count={count} />}
               {hint && (
-                <p className="max-w-2xl text-[12.5px] leading-5 text-foreground/65">
+                <p className="max-w-2xl type-meta leading-5 text-foreground/65">
                   {hint}
                 </p>
               )}
@@ -100,13 +106,18 @@ export function SectionCard({
           title keeps at least 10rem: on a narrow card the actions wrap under
           it instead of squeezing it to an ellipsis. */}
       {header ? (
-        <CardHeader className="flex flex-wrap items-baseline justify-between gap-3 px-5 pt-4 pb-2">
+        <CardHeader
+          className={`flex flex-wrap items-baseline justify-between gap-3 px-5 pt-4 ${collapsed ? "pb-4" : "pb-2"}`}
+        >
           <div className="flex min-w-0 flex-1 basis-40 flex-col gap-0.5">
-            <SectionTitle title={title} count={count} truncate />
+            <SectionTitle
+              title={title}
+              count={count}
+              mark={titleMark}
+              truncate
+            />
             {hint && (
-              <p className="text-[11.5px] text-foreground/65 truncate">
-                {hint}
-              </p>
+              <p className="type-meta text-foreground/65 truncate">{hint}</p>
             )}
           </div>
           {actions && (
@@ -114,9 +125,11 @@ export function SectionCard({
           )}
         </CardHeader>
       ) : null}
-      <CardBody className={`px-5 pb-5 ${header ? "pt-0" : "pt-4"}`}>
-        {children}
-      </CardBody>
+      {!collapsed && (
+        <CardBody className={`px-5 pb-5 ${header ? "pt-0" : "pt-4"}`}>
+          {children}
+        </CardBody>
+      )}
     </Card>
   );
 }

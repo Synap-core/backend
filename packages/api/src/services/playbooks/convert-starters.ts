@@ -57,7 +57,12 @@ import {
   readPlaybookProcess,
 } from "../../schemas/playbook-process.js";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
-import { activatorRuleDecl } from "./playbook-activators.js";
+import { readRuleAutomationIds } from "../rules/lineage.js";
+import {
+  activatorRuleDecl,
+  activatorSeedTemplate,
+  rulesOfSeedTemplate,
+} from "./playbook-activators.js";
 
 /** What one starter came to. */
 export type StarterConversionStatus =
@@ -113,7 +118,8 @@ interface PlaybookRow {
 
 export type StarterPlan =
   | { ok: true; activator: PlaybookActivator; key: string }
-  | { ok: false; reason: string };
+  /** `declaredKey`: the playbook already declares this start; only the starter's archive is left. */
+  | { ok: false; reason: string; declaredKey?: string };
 
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
@@ -231,6 +237,13 @@ export function planStarterConversion(input: {
   };
   const candidates: PlaybookActivator[] = [];
   if (starter.triggerType === "cron") {
+    // A playbook with a subject kind runs one run per tick; as an activator
+    // the same schedule is a per_moment batch over every record of the kind.
+    if (process.profileSlug)
+      return {
+        ok: false,
+        reason: `its playbook works on a subject kind (${process.profileSlug}): as an activator this schedule would start a batch over every record, not one run`,
+      };
     const c = (starter.triggerConfig ?? {}) as Record<string, unknown>;
     const cron = String(c.expression ?? c.cron ?? "")
       .trim()
@@ -244,7 +257,7 @@ export function planStarterConversion(input: {
     candidates.push({
       on: "schedule",
       cron,
-      ...(typeof c.timezone === "string" ? { timezone: c.timezone } : {}),
+      timezone: typeof c.timezone === "string" ? c.timezone : "UTC",
       ...(handTo && mode === "run" ? { handToAgentId: handTo } : {}),
       ...base,
     });
@@ -307,7 +320,8 @@ export function planStarterConversion(input: {
     if (process.activators.some((a) => activatorKey(a) === key))
       return {
         ok: false,
-        reason: `its playbook already declares this start (${key}): archive the starter by hand`,
+        reason: `its playbook already declares this start (${key})`,
+        declaredKey: key,
       };
     return { ok: true, activator: parsed.data as PlaybookActivator, key };
   }
@@ -328,6 +342,43 @@ export interface StarterConversionDeps {
     workspaceId: string | null;
     reasoning: string;
   }): Promise<{ status: "proposed" | "applied"; proposalId?: string }>;
+  /**
+   * Is this activator's compiled rule live right now? The playbook write
+   * converges its rules in a non-fatal pass, so "applied" alone does not say
+   * the start exists: the starter is archived only when this says it does.
+   */
+  activatorInForce(input: {
+    playbookId: string;
+    key: string;
+  }): Promise<{ active: boolean; reason?: string }>;
+}
+
+/** The real read behind `StarterConversionDeps.activatorInForce`. */
+export async function activatorInForce(input: {
+  playbookId: string;
+  key: string;
+}): Promise<{ active: boolean; reason?: string }> {
+  const rules = await rulesOfSeedTemplate(
+    activatorSeedTemplate(input.playbookId)
+  );
+  const rule = rules.find((r) => r.meta.seed?.key === input.key);
+  if (!rule)
+    return {
+      active: false,
+      reason: "no compiled rule exists for it (the compile failed or is held)",
+    };
+  if (rule.meta.draft)
+    return { active: false, reason: "its compiled rule is a draft" };
+  const ids = await readRuleAutomationIds(rule.id);
+  if (ids.length === 0)
+    return { active: false, reason: "its compiled rule has no automation" };
+  const rows = await db
+    .select({ status: automations.status })
+    .from(automations)
+    .where(inArray(automations.id, ids));
+  if (rows.length === 0 || rows.some((r) => r.status !== "active"))
+    return { active: false, reason: "its compiled rule is not active" };
+  return { active: true };
 }
 
 /**
@@ -390,6 +441,11 @@ export async function convertStartersToActivators(input: {
   // Two starters of one playbook in one pass: each is planned against the
   // playbook AS IT WILL BE, so the second sees the first's activator.
   const pending = new Map<string, Record<string, unknown>>();
+  // What each playbook will be asked for: ONE write per playbook.
+  const planned = new Map<string, PlannedStarter[]>();
+
+  // Starters whose start the playbook already declares: archive only.
+  const archiveOnly: PlannedStarter[] = [];
 
   const outcomes: StarterConversionOutcome[] = [];
   for (const r of live) {
@@ -428,19 +484,36 @@ export async function convertStartersToActivators(input: {
         playbook: { ...pb, subjectProfile: current },
         subject,
       });
+      if (!plan.ok && plan.declaredKey) {
+        // A re-run after the activator landed (a proposal approved, a rule
+        // that went live late): only the starter's archive is left.
+        if (input.dryRun)
+          outcomes.push({
+            ...base,
+            status: "would_convert",
+            activatorKey: plan.declaredKey,
+            reason: `${plan.reason}: the starter would be archived once it is in force`,
+          });
+        else
+          archiveOnly.push({
+            base,
+            workspaceId: r.automationWorkspaceId,
+            key: plan.declaredKey,
+          });
+        continue;
+      }
       if (!plan.ok) {
         outcomes.push({ ...base, status: "skipped", reason: plan.reason });
         continue;
       }
-      const next = {
+      pending.set(pb.id, {
         ...current,
         activators: [
           ...(Array.isArray(current.activators) ? current.activators : []),
           plan.activator,
         ],
-      };
+      });
       if (input.dryRun) {
-        pending.set(pb.id, next);
         outcomes.push({
           ...base,
           status: "would_convert",
@@ -448,28 +521,13 @@ export async function convertStartersToActivators(input: {
         });
         continue;
       }
-      const why = `"${r.automationName}" only starts "${pb.name}": the process declares its own starts, so this start moves onto the process (${plan.key}).`;
-      const declared = await input.deps.declareActivator({
-        playbookId: pb.id,
-        subjectProfile: next,
-        reasoning: why,
-      });
-      pending.set(pb.id, next);
-      const retired = await input.deps.archiveStarter({
-        automationId: r.automationId,
+      const list = planned.get(pb.id) ?? [];
+      list.push({
+        base,
         workspaceId: r.automationWorkspaceId,
-        reasoning: `${why} Approve together with the process change.`,
+        key: plan.key,
       });
-      outcomes.push({
-        ...base,
-        status: "converted",
-        activatorKey: plan.key,
-        activatorWrite: declared.status,
-        retireWrite: retired.status,
-        proposalIds: [declared.proposalId, retired.proposalId].filter(
-          (x): x is string => !!x
-        ),
-      });
+      planned.set(pb.id, list);
     } catch (err) {
       outcomes.push({
         ...base,
@@ -478,5 +536,131 @@ export async function convertStartersToActivators(input: {
       });
     }
   }
+
+  // One governed write per playbook (all its activators together), then each
+  // starter is archived only once ITS activator's rule is live.
+  for (const [playbookId, entries] of planned) {
+    const pb = pbById.get(playbookId)!;
+    const names = entries.map((e) => `"${e.base.automationName}"`).join(", ");
+    const why = `${names} only start${entries.length === 1 ? "s" : ""} "${pb.name}": the process declares its own starts, so ${entries.length === 1 ? "this start moves" : "these starts move"} onto the process (${entries.map((e) => e.key).join(", ")}).`;
+    let declared: Awaited<
+      ReturnType<StarterConversionDeps["declareActivator"]>
+    >;
+    try {
+      declared = await input.deps.declareActivator({
+        playbookId,
+        subjectProfile: pending.get(playbookId)!,
+        reasoning: why,
+      });
+    } catch (err) {
+      for (const e of entries)
+        outcomes.push({
+          ...e.base,
+          status: "failed",
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      continue;
+    }
+    for (const e of entries) {
+      const filed = {
+        ...e.base,
+        activatorKey: e.key,
+        activatorWrite: declared.status,
+      };
+      if (declared.status !== "applied") {
+        // A proposal is not a start yet: the starter keeps running.
+        outcomes.push({
+          ...filed,
+          status: "converted",
+          reason:
+            "the activator waits for a person: the starter stays until it is in force",
+          proposalIds: declared.proposalId ? [declared.proposalId] : [],
+        });
+        continue;
+      }
+      const retired = await retireOnceInForce(input.deps, playbookId, e, why);
+      outcomes.push(
+        retired.status === "skipped"
+          ? // Declared just now and not live yet: a failure of this run.
+            { ...filed, status: "failed", reason: retired.reason }
+          : {
+              ...filed,
+              ...retired,
+              proposalIds: [
+                declared.proposalId,
+                ...(retired.proposalIds ?? []),
+              ].filter((x): x is string => !!x),
+            }
+      );
+    }
+  }
+
+  for (const e of archiveOnly) {
+    const pb = pbById.get(e.base.playbookId)!;
+    const why = `"${e.base.automationName}" only starts "${pb.name}", whose process already declares this start (${e.key}).`;
+    outcomes.push({
+      ...e.base,
+      activatorKey: e.key,
+      ...(await retireOnceInForce(input.deps, pb.id, e, why)),
+    });
+  }
   return outcomes;
+}
+
+type PlannedStarter = {
+  base: Pick<
+    StarterConversionOutcome,
+    "automationId" | "automationName" | "playbookId"
+  >;
+  workspaceId: string | null;
+  key: string;
+};
+
+/**
+ * Archive a starter only once its activator's rule is live. Not live yet:
+ * `skipped`, and a later run finishes it. A failed archive after the
+ * activator is live says so: both starts run until a person archives it.
+ */
+async function retireOnceInForce(
+  deps: StarterConversionDeps,
+  playbookId: string,
+  e: PlannedStarter,
+  why: string
+): Promise<
+  Pick<
+    StarterConversionOutcome,
+    "status" | "reason" | "retireWrite" | "proposalIds"
+  >
+> {
+  let force: Awaited<ReturnType<StarterConversionDeps["activatorInForce"]>>;
+  try {
+    force = await deps.activatorInForce({ playbookId, key: e.key });
+  } catch (err) {
+    return {
+      status: "failed",
+      reason: `whether the activator is in force could not be read (${err instanceof Error ? err.message : String(err)}): the starter is kept`,
+    };
+  }
+  if (!force.active)
+    return {
+      status: "skipped",
+      reason: `the activator is declared but not in force (${force.reason ?? "its rule is not active"}): the starter is kept; run again once it is`,
+    };
+  try {
+    const retired = await deps.archiveStarter({
+      automationId: e.base.automationId,
+      workspaceId: e.workspaceId,
+      reasoning: `${why} Approve together with the process change.`,
+    });
+    return {
+      status: "converted",
+      retireWrite: retired.status,
+      proposalIds: retired.proposalId ? [retired.proposalId] : [],
+    };
+  } catch (err) {
+    return {
+      status: "failed",
+      reason: `the activator is in force but the starter could not be archived (${err instanceof Error ? err.message : String(err)}): both start the process until it is archived`,
+    };
+  }
 }

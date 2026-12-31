@@ -139,6 +139,7 @@ beforeEach(async () => {
 
 const reconcile = (profiles: CatalogProfile[]) =>
   reconcileWorkspaceFromDefinition({
+    accepted: "install",
     workspaceId: WS,
     userId: USER,
     definition: { profiles } as never,

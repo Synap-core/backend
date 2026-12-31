@@ -54,7 +54,7 @@ function clip(line: string, max: number): string {
   // Only back off to a word boundary when it keeps most of the budget; a single
   // very long first word is cut mid-word rather than reduced to nothing.
   if (lastSpace >= Math.floor(max / 2)) cut = cut.slice(0, lastSpace);
-  return `${cut.replace(/[\s,;:.\-–—]+$/, "")}…`;
+  return `${cut.replace(/(?<![\s,;:.\-–—])[\s,;:.\-–—]+$/, "")}…`;
 }
 
 /**
@@ -162,8 +162,9 @@ export function sanitizeGeneratedTitle(
   if (!line) return null;
   line = line
     .replace(/^(title|name)\s*:\s*/i, "")
-    .replace(/^["'“”‘’`*_#\s]+|["'“”‘’`*_\s]+$/g, "")
-    .replace(/[.!?;:,]+$/, "")
+    .replace(/^["'“”‘’`*_#\s]+/, "")
+    .replace(/(?<!["'“”‘’`*_\s])["'“”‘’`*_\s]+$/, "")
+    .replace(/(?<![.!?;:,])[.!?;:,]+$/, "")
     .trim();
   if (!line) return null;
   URL_RE.lastIndex = 0;
@@ -186,7 +187,8 @@ export function sanitizeGeneratedTitle(
  */
 const MD_BLOCK_RE = /^(?:\s*(?:#{1,6}|>)\s*)+/;
 /** Emphasis wrapping the whole label (`**Bold thing**`, `_note_`, `` `x` ``). */
-const MD_EDGE_RE = /^[*_`]+|[*_`]+$/g;
+const MD_LEAD_RE = /^[*_`]+/;
+const MD_TRAIL_RE = /(?<![*_`])[*_`]+$/;
 
 /** Strip links (kept as their host) and bare ids from a derived label. */
 function readableLabel(label: string | null | undefined): string {
@@ -205,8 +207,11 @@ function readableLabel(label: string | null | undefined): string {
       .replace(EDGE_RE, "")
       .replace(/(["'“”])\s*\1/g, "")
       .replace(MD_BLOCK_RE, "")
-      .replace(MD_EDGE_RE, "")
-  ).replace(/^[\s·:,-]+|[\s·:,-]+$/g, "");
+      .replace(MD_LEAD_RE, "")
+      .replace(MD_TRAIL_RE, "")
+  )
+    .replace(/^[\s·:,-]+/, "")
+    .replace(/(?<![\s·:,-])[\s·:,-]+$/, "");
 }
 
 /**

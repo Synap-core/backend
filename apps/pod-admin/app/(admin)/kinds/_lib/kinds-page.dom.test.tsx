@@ -28,6 +28,8 @@ const pod = vi.hoisted(() => ({
   asked: [] as Array<{ input: unknown; workspaceId: unknown }>,
   /** Whether the pod's health check names a kind to tidy. */
   tidy: false,
+  /** Whether the health check has not answered yet. */
+  diagnoseLoading: false,
 }));
 
 const profile = (slug: string) => ({
@@ -44,7 +46,7 @@ const SLUGS = ["deal", "note", "recipe", "workout"];
 vi.mock("../../../../lib/trpc", () => {
   const answers: Record<string, unknown> = {
     "profiles.list": () => ({ profiles: SLUGS.map(profile) }),
-    "entities.adminListProfiles": () => [],
+    "entities.countByProfileAll": () => ({ counts: {} }),
     "diagnose.global": () => ({
       sections: pod.tidy
         ? [
@@ -71,10 +73,11 @@ vi.mock("../../../../lib/trpc", () => {
               // The health check is asked fresh: a test sets what it names.
               if (!cache.has(key) || key === "diagnose.global")
                 cache.set(key, (answers[key] as () => unknown)());
+              const waiting = key === "diagnose.global" && pod.diagnoseLoading;
               return {
-                data: cache.get(key),
-                isSuccess: true,
-                isLoading: false,
+                data: waiting ? undefined : cache.get(key),
+                isSuccess: !waiting,
+                isLoading: waiting,
                 isError: false,
                 error: null,
                 refetch: () => undefined,
@@ -162,6 +165,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   pod.tidy = false;
+  pod.diagnoseLoading = false;
   act(() => root?.unmount());
   root = null;
   client.clear();
@@ -279,6 +283,47 @@ describe("Needs tidying sits beside the kinds", () => {
     const list = document.querySelector('section[aria-label="Every kind"]')!;
     expect(aside!.contains(list)).toBe(false);
     expect(list.contains(aside)).toBe(false);
+  });
+
+  it("comes after the list in the page when the layout stacks, never first", async () => {
+    pod.tidy = true;
+    await open("");
+    const aside = document.querySelector('aside[aria-label="Needs tidying"]')!;
+    const list = document.querySelector('section[aria-label="Every kind"]')!;
+    expect(
+      list.compareDocumentPosition(aside) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(aside.className).not.toMatch(/order-/);
+  });
+
+  it("is absent while its read is loading: nothing appears and then goes", async () => {
+    pod.tidy = true;
+    pod.diagnoseLoading = true;
+    await open("");
+    expect(
+      document.querySelector('aside[aria-label="Needs tidying"]')
+    ).toBeNull();
+    expect(document.body.textContent).not.toContain("Needs tidying");
+  });
+
+  it("a kind with no records says it once: its pill, not also “0 records”", async () => {
+    pod.tidy = true;
+    await open("");
+    const recipe = document.querySelector('[data-row-id="recipe"]')!;
+    expect(recipe.textContent).toContain("No records");
+    expect(recipe.textContent).not.toContain("0 records");
+    expect(
+      document.querySelector('[data-row-id="deal"]')!.textContent
+    ).toContain("0 records");
+  });
+
+  it("is left out inside a space: its list and Retire are the whole pod's", async () => {
+    pod.tidy = true;
+    await open(inside(SPACE_A));
+    expect(cards()).toEqual(["deal", "note"]);
+    expect(
+      document.querySelector('aside[aria-label="Needs tidying"]')
+    ).toBeNull();
   });
 
   it("is omitted when nothing needs tidying", async () => {

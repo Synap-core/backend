@@ -308,7 +308,7 @@ export function canonicalPodUrl(
       "A pod address must be a public host name"
     );
   }
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  return `${url.origin}${url.pathname.replace(/(?<!\/)\/+$/, "")}`;
 }
 
 /** A name the Control Plane can give a pod: its grammar, and not reserved. */

@@ -8,6 +8,7 @@
  * Used by packages/jobs workers that cannot import from packages/api.
  */
 
+import { UNSET_INTELLIGENCE_ENDPOINT } from "@synap-core/core";
 import { db } from "../client-pg.js";
 import { intelligenceServices } from "../schema/index.js";
 import { eq, and, sql } from "drizzle-orm";
@@ -52,7 +53,7 @@ export async function resolveDefaultIntelligenceEndpoint(): Promise<Intelligence
   }
 
   return {
-    endpoint: process.env.INTELLIGENCE_HUB_URL || "http://localhost:3002",
+    endpoint: process.env.INTELLIGENCE_HUB_URL || UNSET_INTELLIGENCE_ENDPOINT,
     apiKey: process.env.INTELLIGENCE_HUB_API_KEY || "",
   };
 }

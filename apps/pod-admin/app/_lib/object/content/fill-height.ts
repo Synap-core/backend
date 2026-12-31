@@ -37,6 +37,43 @@ export const FillBottomGapContext = createContext(FILL_BOTTOM_GAP);
 export const FillMinHeightContext = createContext(FILL_MIN_HEIGHT);
 
 /**
+ * The frame sits in a BOUNDED region: a flex column whose height the layout
+ * already decides (the beside panel's page, the full-page room, an older
+ * bundle's room box). A filling frame there stretches with CSS and measures
+ * nothing: a height measured from the window went stale when the frame moved
+ * (the room's composer floating mid-panel). Every box between the region and
+ * the frame is `flex min-h-0 flex-1 flex-col`. False (a page that scrolls):
+ * the height is measured.
+ */
+export const FillRegionContext = createContext(false);
+
+/**
+ * The filling frame may GROW past the window: a Home (`ScopeHome`) starts at
+ * the height left under it and takes the height its cell reports
+ * (`synap:resize`) when that is taller, so the page scrolls and nothing hides
+ * in a scroll inside the frame. False (every other filling frame, a board or
+ * a map): the frame stays at the window's height and scrolls inside.
+ */
+export const FillGrowsContext = createContext(false);
+
+/**
+ * The height a filling frame draws at: the window's, or, when it may grow, the
+ * cell's own if that is taller. A cell that reports nothing keeps the
+ * window's. Pure.
+ */
+export function filledHeightOf(input: {
+  /** `useFillHeight`: undefined in a bounded region, where the frame stretches. */
+  fill: number | undefined;
+  /** What the cell said (`synap:resize`); undefined until it does. */
+  reported: number | undefined;
+  grows: boolean;
+}): number | undefined {
+  const { fill, reported, grows } = input;
+  if (!grows || fill === undefined || reported === undefined) return fill;
+  return Math.max(fill, reported);
+}
+
+/**
  * The height a filling frame takes: the window under where its top SITS,
  * however far its page is scrolled (`scrolled`: the scroll of every box
  * around it, the reader's body or the window), never shorter than
@@ -92,6 +129,8 @@ export function scrolledAround(el: FillNode): number {
  * size: shown again (a page whose Read body was hidden under Source: a hidden
  * box has no layout, so it is never measured, and a resize while it was
  * hidden is caught up the moment it shows), or moved by what sits above it.
+ * In a bounded region (`FillRegionContext`) it measures nothing and gives no
+ * height: the frame stretches.
  */
 export function useFillHeight(
   ref: RefObject<HTMLElement | null>,
@@ -100,8 +139,9 @@ export function useFillHeight(
   const [height, setHeight] = useState<number | undefined>(undefined);
   const gap = useContext(FillBottomGapContext);
   const min = useContext(FillMinHeightContext);
+  const measured = !useContext(FillRegionContext) && fill;
   useEffect(() => {
-    if (!fill) return;
+    if (!measured) return;
     const measure = () => {
       const el = ref.current;
       if (!el || el.getClientRects().length === 0) return;
@@ -126,8 +166,8 @@ export function useFillHeight(
       window.removeEventListener("resize", measure);
       observer?.disconnect();
     };
-  }, [fill, ref, gap, min]);
-  return fill ? (height ?? min) : undefined;
+  }, [measured, ref, gap, min]);
+  return measured ? (height ?? min) : undefined;
 }
 
 /**

@@ -443,6 +443,146 @@ export const agentReopenSchema = z
   });
 export type AgentTemplateReopen = z.infer<typeof agentReopenSchema>;
 
+/** Where a person's AI app reaches Synap from (`connect.address`). */
+export const CONNECT_ADDRESSES = ["managed", "pod", "both"] as const;
+/** What a person is shown to connect (`connect.method`). */
+export const CONNECT_METHODS = ["deeplink", "command", "steps", "cli"] as const;
+/**
+ * Schemes a deeplink may never use: each can run script or read a local file
+ * when opened. An app's own scheme (`cursor:`, `vscode:`, `goose:`) is fine.
+ * The pod-admin grid checks the same list again before it opens a link.
+ */
+export const BLOCKED_DEEPLINK_SCHEMES = [
+  "javascript:",
+  "data:",
+  "vbscript:",
+  "file:",
+  "blob:",
+] as const;
+/** The placeholders copy text may hold (`{configBase64}` in a deeplink only). */
+export const CONNECT_PLACEHOLDERS = ["mcpUrl", "name"] as const;
+export const CONNECT_DEEPLINK_PLACEHOLDERS = [
+  ...CONNECT_PLACEHOLDERS,
+  "configBase64",
+] as const;
+export type ConnectAddress = (typeof CONNECT_ADDRESSES)[number];
+export type ConnectMethod = (typeof CONNECT_METHODS)[number];
+
+/** The ISO date a method was last checked (`YYYY-MM-DD`, a real day). */
+const checkedDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "checked is an ISO date (YYYY-MM-DD)")
+  .refine((d) => {
+    const at = Date.parse(`${d}T00:00:00Z`);
+    return !Number.isNaN(at) && new Date(at).toISOString().startsWith(d);
+  }, "checked is a real calendar day");
+const copyText = z.string().min(1);
+
+/**
+ * How a person connects this agent to Synap: COPY TEXT shown to a person
+ * (`resolveConnect` turns it into what they see). The pod stores and serves
+ * it and NEVER executes it: `deeplink` is a link the person opens, `command`
+ * a line they paste, `steps` sentences they read. Hence the closed
+ * placeholder list ({@link CONNECT_PLACEHOLDERS}, plus `{configBase64}` in a
+ * deeplink) and `docs` as an https link only.
+ *
+ *   needsComputer  true = a computer app or CLI; false = a web or phone app
+ *   address        managed = the control plane connector (OAuth, nothing
+ *                  secret); pod = the pod's own /mcp (needs a key)
+ *   method         which ONE of deeplink | command | steps it comes with;
+ *                  `cli` carries none: the person runs the Synap CLI
+ *   checked        when the method was last checked against the agent's docs
+ *   rank           lower comes first on the grid; none = after the ranked
+ */
+export const agentConnectSchema = z
+  .object({
+    needsComputer: z.boolean(),
+    address: z.enum(CONNECT_ADDRESSES, {
+      message: oneOf("connect.address", CONNECT_ADDRESSES),
+    }),
+    method: z.enum(CONNECT_METHODS, {
+      message: oneOf("connect.method", CONNECT_METHODS),
+    }),
+    deeplink: copyText.optional(),
+    command: copyText.optional(),
+    steps: z.array(copyText).min(2).max(6).optional(),
+    docs: z
+      .string()
+      .refine((u) => {
+        try {
+          return new URL(u).protocol === "https:";
+        } catch {
+          return false;
+        }
+      }, "docs is an https URL")
+      .optional(),
+    checked: checkedDate,
+    rank: z.number().int().min(1).optional(),
+  })
+  .strict()
+  .superRefine((connect, ctx) => {
+    if (connect.deeplink !== undefined) {
+      const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(connect.deeplink)?.[0];
+      if (
+        scheme === undefined ||
+        (BLOCKED_DEEPLINK_SCHEMES as readonly string[]).includes(
+          scheme.toLowerCase()
+        )
+      )
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["deeplink"],
+          message:
+            "deeplink must start with an app or https scheme, never javascript:, data:, vbscript:, file: or blob:",
+        });
+    }
+    for (const field of ["deeplink", "command", "steps"] as const) {
+      const given = connect[field] !== undefined;
+      if (connect.method === field && !given)
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: `method ${field} needs ${field}`,
+        });
+      if (connect.method !== field && given)
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: `${field} is for method ${field} only (method is ${connect.method})`,
+        });
+    }
+    const texts: Array<[string, string[], readonly string[]]> = [
+      [
+        "deeplink",
+        connect.deeplink === undefined ? [] : [connect.deeplink],
+        CONNECT_DEEPLINK_PLACEHOLDERS,
+      ],
+      [
+        "command",
+        connect.command === undefined ? [] : [connect.command],
+        CONNECT_PLACEHOLDERS,
+      ],
+      ["steps", connect.steps ?? [], CONNECT_PLACEHOLDERS],
+    ];
+    for (const [field, strings, allowed] of texts)
+      for (const { index, name } of strayPlaceholders(strings, (n) =>
+        allowed.includes(n)
+      ))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: field === "steps" ? [field, index] : [field],
+          message: `connect.${field} fills only ${allowed.map((a) => `{${a}}`).join(", ")}: placeholder {${name}} is not one`,
+        });
+    if (connect.method === "cli" && connect.address === "managed")
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["method"],
+        message:
+          "method cli runs the Synap CLI against the pod: address is pod or both",
+      });
+  });
+export type AgentTemplateConnect = z.infer<typeof agentConnectSchema>;
+
 /** The fields of `definition.agent`, one entry each. */
 const agentSpecShape = {
   harness: kebab("harness"),
@@ -497,6 +637,13 @@ const agentSpecShape = {
     .array(z.enum(HARNESS_DOORS, { message: oneOf("doors", HARNESS_DOORS) }))
     .min(1)
     .optional(),
+  /**
+   * The service-marks id of its logo (`@synap-core/types/service-marks`);
+   * absent = the template's slug. A name only: an id this pod's marks do not
+   * know yet draws the neutral mark, it never refuses the template.
+   */
+  mark: kebab("mark").optional(),
+  connect: agentConnectSchema.optional(),
 };
 /** Every top-level key `definition.agent` may carry, in schema order. */
 export const AGENT_SPEC_KEYS = Object.keys(agentSpecShape) as Array<
@@ -604,6 +751,10 @@ export interface AgentTemplateSpec {
   reopen: AgentTemplateReopen | null;
   /** How it reaches the pod; null = not declared. */
   doors: HarnessDoor[] | null;
+  /** The service-marks id of its logo; null = its slug. */
+  mark: string | null;
+  /** How a person connects it (copy text, never run); null = not declared. */
+  connect: AgentTemplateConnect | null;
 }
 
 export type AgentTemplateParse =
@@ -672,6 +823,8 @@ export function parseAgentTemplateSpec(raw: unknown): AgentTemplateParse {
       launch: s.launch ?? null,
       reopen: s.reopen ?? null,
       doors: s.doors ? [...new Set(s.doors)] : null,
+      mark: s.mark ?? null,
+      connect: s.connect ?? null,
     },
   };
 }
@@ -703,6 +856,9 @@ export async function templateRunHash(spec: {
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
+
+// What a person sees of `connect`, from the pod's state.
+export * from "./connect.js";
 
 // The official templates as the catalog publishes them: the harness floor's source.
 export * from "./official-agents.js";

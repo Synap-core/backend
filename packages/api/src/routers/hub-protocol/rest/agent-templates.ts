@@ -9,8 +9,9 @@
  *
  * Lean = what a computer needs to detect, connect and run each program:
  * slug, name, harness, aliases, worker, tried, detect, mcp, home, accepts,
- * requires, run, wake, timeoutSeconds, official (one of Synap's own: the
- * official source AND vendor, 0526, still running the catalog's wake).
+ * requires, run, wake, timeoutSeconds, mark (its logo id), connect (how a
+ * person connects it: copy text, never run), official (one of Synap's own:
+ * the official source AND vendor, 0526, still running the catalog's wake).
  * Full adds practices, the starting
  * tool surface, launch, reopen, doors, triedAt and the catalog version.
  * `tried` is the EFFECTIVE one (`loadServedAgentTemplates`): the official
@@ -58,6 +59,14 @@ const LeanSchema = z
     run: json,
     wake: json,
     timeoutSeconds: z.number().int().nullable(),
+    mark: z.string().nullable().openapi({
+      description:
+        "The service-marks id of the template's logo; null = its slug.",
+    }),
+    connect: json.openapi({
+      description:
+        "How a person connects it: COPY TEXT shown to a person (a deeplink, a command or steps), never run by the pod; null = not declared. Same shape as `connect` of the catalog's agent spec.",
+    }),
     official: z.boolean().optional().openapi({
       description:
         "One of Synap's own templates (installed from the official source, published by the official vendor) whose wake is still the catalog's (equal to its update baseline). A local wake edit, keeping one's own wake over a catalog update, or an Undo of an applied wake update serves false (until the catalog's wake is applied again); so does a definition a person supplied. A computer re-pins a changed wake of an official template without a terminal; anything else asks.",

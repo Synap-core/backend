@@ -35,6 +35,7 @@ import {
   OBJECT_NAV_VIEWS,
 } from "@synap-core/types/navigation";
 import { handOff, handoffReach } from "../services/handoff/handoff.js";
+import { staysUntilAnsweredTypes } from "../notifications/registry.js";
 import { buildNotificationCatalogue } from "../notifications/catalogue.js";
 import {
   resolveEffectivePrefs,
@@ -123,6 +124,11 @@ export const notifCenterRouter = router({
         status: z
           .enum(["unread", "read", "dismissed", "snoozed", "all"])
           .default("unread"),
+        /**
+         * With `unread`: also what was read and still waits for an answer
+         * (`staysUntilAnswered`). Needs-you reads it; the bell does not.
+         */
+        unanswered: z.boolean().optional(),
         category: z
           .enum(["governance", "data", "ai", "system", "inbox"])
           .optional(),
@@ -170,7 +176,21 @@ export const notifCenterRouter = router({
       }
 
       if (input.status !== "all") {
-        conditions.push(eq(notifications.status, input.status));
+        const inStatus = eq(notifications.status, input.status);
+        conditions.push(
+          input.unanswered
+            ? or(
+                inStatus,
+                and(
+                  inArray(notifications.type, staysUntilAnsweredTypes()),
+                  inArray(notifications.status, [
+                    NotificationStatus.READ,
+                    NotificationStatus.DISMISSED,
+                  ])
+                )
+              )!
+            : inStatus
+        );
       }
 
       if (input.category) {

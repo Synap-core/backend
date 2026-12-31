@@ -6,6 +6,7 @@
  * Not covered: the reads and the mutations themselves (`intent-routes.tsx`
  * asks the pod; no browser here), and the look (dogfood).
  */
+import { STRONG_MATCH_TERMS } from "@synap-core/types/processes";
 import { describe, expect, it } from "vitest";
 import { catalogProblems } from "@synap-core/types/i18n";
 
@@ -28,7 +29,6 @@ import {
   runOutcome,
   startRow,
   SESSION_FROM_WORDS_HOLDS_FILE,
-  STRONG_MATCH_TERMS,
   type ProcessMatchLike,
 } from "./routes-model";
 

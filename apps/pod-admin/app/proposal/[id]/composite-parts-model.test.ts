@@ -329,7 +329,7 @@ describe("compositeItems — an update of an existing record (S3 run 6121331d)",
         patch: {
           properties: {
             tags: ["Started_project"],
-            folder: "5. Projects/Started projects/Hashguard",
+            folder: "5. Projects/Started projects/Lantern",
           },
         },
       },
@@ -349,12 +349,12 @@ describe("compositeItems — an update of an existing record (S3 run 6121331d)",
     kind: "entity",
     profileSlug: "note",
     targetId: NOTE,
-    targetName: "Hashguard",
+    targetName: "Lantern",
     fields: [
       { key: "tags", value: '["Started_project"]', truncated: false },
       {
         key: "folder",
-        value: "5. Projects/Started projects/Hashguard",
+        value: "5. Projects/Started projects/Lantern",
         truncated: false,
       },
       { key: "content", value: NEW, truncated: false, before: OLD },
@@ -367,7 +367,7 @@ describe("compositeItems — an update of an existing record (S3 run 6121331d)",
     const card = items[0]!;
     if (card.shape !== "record") throw new Error("not a record");
     expect(card.record.kind).toBe("note");
-    expect(card.record.title).toContain("Hashguard");
+    expect(card.record.title).toContain("Lantern");
     expect(card.record.title).not.toMatch(/^Update$/);
     const byKey = new Map(card.record.fields.map((f) => [f.key, f]));
     // Its name is the heading's and its door the card's: no "Target" row
@@ -398,7 +398,7 @@ describe("compositeItems — a record field that was empty (proposal d9eade6c)",
       op: "update_entity",
       kind: "entity",
       profileSlug: "note",
-      targetName: "Smart live revolution",
+      targetName: "Slow streets movement",
       fields: [
         {
           key: "content",
@@ -413,5 +413,61 @@ describe("compositeItems — a record field that was empty (proposal d9eade6c)",
     const byKey = new Map(record.fields.map((f) => [f.key, f]));
     expect(byKey.get("content")).toMatchObject({ op: "change", before: null });
     expect(byKey.get("folder")!.before).toBeUndefined();
+  });
+});
+
+describe("compositeItems — a vault import's reused project", () => {
+  it("is said as the project the pod holds, never as one to create", () => {
+    const [reused, made] = compositeItems(
+      {
+        ...graphWith({}),
+        updates: [],
+        projects: [
+          {
+            ref: "vproject0",
+            name: "Lantern",
+            existingProjectId: "40c8eae1-9612-4ea1-906a-e9dcdd32f099",
+          },
+          { ref: "vproject1", name: "TrailMate" },
+        ],
+      },
+      {},
+      () => undefined
+    );
+    expect(reused).toMatchObject({ record: { op: "update" } });
+    expect(made).toMatchObject({ record: { op: "create" } });
+  });
+});
+
+describe("compositeItems — a plan's document", () => {
+  it("says where it goes and who can read it, before its text", () => {
+    const storedIn = "Clients: everyone in that space can read it";
+    const [item] = compositeItems(
+      {
+        entities: [],
+        relations: [],
+        entityCount: 0,
+        relationCount: 0,
+        facetCount: 0,
+        documents: [{ ref: "memo", title: "Memo", storedIn }],
+      },
+      {
+        operations: [
+          {
+            op: "create_document",
+            ref: "memo",
+            title: "Memo",
+            content: "Text",
+          },
+        ],
+      },
+      () => undefined
+    );
+    if (item?.shape !== "record") throw new Error("no record drawn");
+    expect(item.record.fields.map((f) => f.key)).toEqual([
+      "storedIn",
+      "content",
+    ]);
+    expect(item.record.fields[0]!.after).toMatchObject({ text: storedIn });
   });
 });

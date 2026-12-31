@@ -77,8 +77,44 @@ export interface TemplatePackEntry {
   /** The pack version that CONVERGED; `null` = recorded, not yet earned. */
   version: string | null;
   installedAt: string;
+  /**
+   * The version being installed for the FIRST time, set when the pack is first
+   * recorded and cleared when a version is earned. Only an apply of that same
+   * version passes as a first install; any other (or an old pack recorded
+   * without a version) is an update and is held for consent.
+   */
+  firstInstall?: string;
   /** Present = the extension is switched off on this space. Absent = on. */
   off?: TemplatePackOff | TemplatePackOffUnreadable;
+  /** An apply of it began and has not finished: accepted again, it does. */
+  started?: true;
+  /** What its last apply could not add. Absent = nothing was refused. */
+  notAdded?: TemplatePackNotAdded;
+  /**
+   * The keys it overrides on this space (`workspace.name`, `home`,
+   * `profiles.<slug>.displayName`): the base's own updates leave them.
+   */
+  overrides?: string[];
+}
+
+export interface TemplatePackNotAdded {
+  at: string;
+  /** Who ran that apply: the items were worded for them, and name things. */
+  by: string;
+  items: TemplatePackNotAddedItem[];
+  /**
+   * The version that apply brought, when all it could not add waits on the
+   * person's setup. Gone once another apply starts.
+   */
+  setupFor?: string;
+}
+
+export interface TemplatePackNotAddedItem {
+  /** The item's own name; absent when the reason speaks for the whole. */
+  name?: string;
+  why: string;
+  /** It waits on the person (a key, an account): not a fault to retry. */
+  setup?: true;
 }
 
 export interface TemplateState {
@@ -112,6 +148,18 @@ export interface TemplateState {
    */
   needsSetup?: string[];
   packs?: TemplatePackEntry[];
+  /** The template built this space (a space it only adopted says nothing). */
+  builtByTemplate?: true;
+  /**
+   * Choices of an update the person left unticked (`name:<what>:<row id>`):
+   * offered again, never ticked for them.
+   */
+  declinedItems?: string[];
+  /**
+   * The name the template last gave this space (`template-item-name.ts`).
+   * A space whose name differs from it was renamed by a person.
+   */
+  nameFromTemplate?: string;
   /**
    * The template data changes (conversion opKeys) the last stamp is HELD for
    * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
@@ -122,6 +170,18 @@ export interface TemplateState {
    */
   heldForDataChanges?: string[];
   heldForDataChangesUnreadable?: true;
+  /**
+   * Per template (the space's own, each extension), by slug: the version last
+   * given to this space, and the one the catalog offered at that moment
+   * (`null` = none). `catalog` is kept only when what was given may be ahead of
+   * it (a body sent to the pod): then nothing that runs by itself puts that
+   * catalog version here. Absent = an ordinary install, or an old copy.
+   * `newer` = the live catalog said so: this pod's copy of it was behind.
+   */
+  given?: Record<
+    string,
+    { version: string; catalog?: string | null; newer?: true }
+  >;
   /** When this state was last written ("" = unknown, a legacy record). */
   at: string;
 }
@@ -278,8 +338,9 @@ export type WorkspacePrimarySurface =
 
 /**
  * What a space's start page can be at RUNTIME: a persisted-layout surface, or
- * a document (a markdown or HTML page) it opens on. A document id means
- * nothing on another pod, so a template cannot declare one and
+ * a document (a markdown or HTML page, `HOME_DOCUMENT_TYPES`) it opens on. A
+ * document id means nothing on another pod, so a template names the page it
+ * ships by its slug ({@link WorkspacePrimarySurfaceDocumentReference}), and
  * `WorkspaceLayoutConfig.primarySurface` (the retired mirror) never holds one.
  */
 export type WorkspaceStartPage =
@@ -304,9 +365,40 @@ export type WorkspacePrimarySurfaceViewReference =
       title?: string;
     };
 
-/** Package/template input. Resolved to `WorkspacePrimarySurface` before write. */
+/**
+ * Authoring-time page reference (founder, 29 Dec 2026): a template's Home may
+ * be a document the template ships (`definition.documents[]`, an HTML page or
+ * a markdown document), named by its `documentSlug` and resolved at install
+ * to the space's `{kind: "document", documentId}`, as a view name is resolved
+ * to its id. `fallback` is the view the space opens on when the page is not
+ * in the space (the person deleted it, or it was never made).
+ */
+export type WorkspacePrimarySurfaceDocumentReference = {
+  kind: "document";
+  documentSlug: string;
+  title?: string;
+  fallback?: WorkspacePrimarySurfaceViewReference;
+};
+
+/**
+ * Package/template input. Resolved before write: a view reference to
+ * `WorkspacePrimarySurface`, a document reference to a `WorkspaceStartPage`.
+ */
 export type WorkspacePrimarySurfaceDefinition =
-  WorkspacePrimarySurface | WorkspacePrimarySurfaceViewReference;
+  | WorkspacePrimarySurface
+  | WorkspacePrimarySurfaceViewReference
+  | WorkspacePrimarySurfaceDocumentReference;
+
+/**
+ * A page a template declares for one of its kinds: a record of `kind` opens on
+ * the cell `cell` (`cell:<slug>:<key>`, one of the template's own `cells[]`).
+ * Applied as the space's binding of that kind's page, only where the person
+ * has not chosen another (`template-kind-pages.ts`).
+ */
+export interface WorkspaceKindPage {
+  kind: string;
+  cell: string;
+}
 
 export interface WorkspaceLayoutConfig {
   pinnedApps?: string[]; // App IDs pinned to the top of the activity bar
@@ -316,6 +408,8 @@ export interface WorkspaceLayoutConfig {
    * to workspace home, descriptor = replace.
    */
   primarySurface?: WorkspacePrimarySurface | null;
+  /** The pages this template declares for its kinds (`WorkspaceKindPage`). */
+  kindPages?: WorkspaceKindPage[];
   /**
    * Legacy compatibility value. Importers normalize it to a native
    * `primarySurface`; new definitions should not author this field.
@@ -1010,6 +1104,37 @@ export interface WorkspaceSettings {
    */
   template?: TemplateState;
 
+  /**
+   * Synap's defaults on this space (`template-apply/base-defaults.ts`, its one
+   * writer): the version accepted (`null` = one waits, none was recorded) and
+   * the names of what the space was given, so one a person removed is never
+   * brought back. Server-owned.
+   */
+  baseDefaults?: {
+    version: string | null;
+    /** Versions the pod moved past: never offered again after a rollback. */
+    superseded?: string[];
+    given: {
+      automations: string[];
+      commands: string[];
+      relationDefs: string[];
+    };
+  };
+
+  /**
+   * What each template or extension gave the space, by package slug
+   * (`utils/template-given.ts`, @synap/database, its one writer). `given`: item
+   * key to a state's label, "" for anything else. `unsure`: declared by the
+   * template and not on a space older than the record, so nobody can tell new
+   * from removed. `knows`: the kinds of key the software that wrote it kept
+   * (absent = the first ones); a key of another kind that is not listed says
+   * nothing. Server-owned.
+   */
+  templateGiven?: Record<
+    string,
+    { given: Record<string, string>; unsure: string[]; knows?: string[] }
+  >;
+
   // ─── Provenance & provisioning status ────────────────────────────────────────
   /** Who/what created this workspace: user, control-plane provisioning, or plugin seed */
   createdBy?: "user" | "provisioning" | "plugin";
@@ -1152,6 +1277,40 @@ export interface WorkspaceSettings {
       >;
     };
   };
+
+  /**
+   * An update a space's owner and a pod admin each answer for their half of:
+   * template slug to the version and what each said
+   * (`services/package-updates/update-halves.ts`, @synap/api). Server-owned.
+   */
+  updateParts?: Record<
+    string,
+    {
+      version: string;
+      owner?: { said: "yes"; by: string; at: string };
+      /** `lines`: what they were shown; `id` names that to them. */
+      admin?: {
+        said: "yes" | "no";
+        by: string;
+        at: string;
+        id: string;
+        lines: string[];
+        /** Ids of the boxes they answered, and of those they ticked. */
+        choices?: string[];
+        ticked?: string[];
+      };
+    }
+  >;
+
+  /**
+   * The updates people were told of: template slug to the version, who was told
+   * and who said "Not now" to it (`services/package-updates/space-update-notices.ts`,
+   * @synap/api). Server-owned.
+   */
+  updateNotices?: Record<
+    string,
+    { version: string; to: string[]; notNow?: string[] }
+  >;
 
   // ─── DevPlane settings ───────────────────────────────────────────────────────
   /** Settings for the DevPlane app embedded in this workspace */

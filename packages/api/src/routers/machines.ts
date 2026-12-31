@@ -51,7 +51,7 @@ import {
 } from "@synap-core/types/agents";
 import { queueCliUpdate } from "../services/host-jobs/host-jobs.js";
 import { addAgentToComputer } from "../services/agent-add.js";
-import { loadInstalledAgentTemplates } from "../services/agent-templates/installed.js";
+import { loadAgentTemplateCards } from "../services/agent-templates/installed.js";
 import type {
   AgentAddRefusal,
   CliUpdateRefusal,
@@ -492,14 +492,15 @@ export const machinesRouter = router({
 
   /**
    * The agent templates installed on this pod, by name: what "Add agent"
-   * offers (`addAgent` takes one's slug). Pod-wide catalog rows, the lean
-   * fields a picker names them by; the computer checks its program is there
-   * when it runs the add.
+   * offers (`addAgent` takes one's slug). Pod-wide catalog rows, the fields a
+   * picker draws them from (name, listing description and tags, logo,
+   * way to connect); the computer checks its program is there when it runs
+   * the add.
    */
   agentTemplates: protectedProcedure.query(async () =>
-    (await loadInstalledAgentTemplates())
-      .map((t) => ({ slug: t.slug, name: t.name, harness: t.harness }))
-      .sort((a, b) => a.name.localeCompare(b.name))
+    (await loadAgentTemplateCards()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    )
   ),
 
   /**

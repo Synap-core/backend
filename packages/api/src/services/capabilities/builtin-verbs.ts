@@ -75,12 +75,15 @@ import {
   messagingAccounts,
   profiles,
   users,
+  liveRelationWhere,
+  personOfOwner,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import type { Context } from "../../context.js";
 import { measureCheckParams } from "./measure-check.js";
 import { runMeasureCheck } from "./measure-check-read.js";
 import { perfReportParams } from "../perf/perf-report-params.js";
+import { claimNumberParams } from "../numbers/claim-number-params.js";
 // Type-only imports (erased at runtime). The heavy access layer + the channel
 // util are LAZY-imported inside the read/write handlers (mirroring how
 // channelCreateHandler lazy-imports channelsRouter), so this module's load graph
@@ -107,6 +110,7 @@ import {
   type HostConnectRequest,
 } from "../webhooks/hosts/index.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
+import { podAdminUrl } from "../../utils/pod-admin-origin.js";
 import type { QueueRecipeRunInput } from "../host-jobs/hosted-verbs.js";
 import { triageEmails } from "../mail-feed/triage.js";
 import { freezeChartEmbeds } from "../document-charts/freeze-chart-embeds.js";
@@ -322,7 +326,10 @@ const feedPostHandler: BuiltinVerbHandler = async (params, ctx) => {
     .from(channels)
     .where(eq(channels.id, input.channelId))
     .limit(1);
-  if (!channel) {
+  // A line is posted where its author takes part.
+  const { canUserSeeChannel } =
+    await import("../../utils/channel-visibility.js");
+  if (!channel || !(await canUserSeeChannel(db, channel.id, ctx.userId))) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Channel not found." });
   }
   if (
@@ -1391,7 +1398,7 @@ const graphRelationsHandler: BuiltinVerbHandler = async (params, ctx) => {
     metadata: unknown;
     createdAt: Date;
   }>(relations, {
-    where: and(...conditions),
+    where: and(...conditions, liveRelationWhere()),
     columns: {
       id: true,
       sourceEntityId: true,
@@ -1969,7 +1976,7 @@ const lensPageHandler: BuiltinVerbHandler = async (params, ctx) => {
 /**
  * measure.check — a criterion's KPI, MEASURED: one existing cell-bridge read
  * op (`entities.list`, `lifecycle.board`, `lifecycle.throughput`,
- * `attention.count`) read as the caller in the run's space, its one number
+ * `attention.count`, `entities.aggregate`) read as the caller in the run's space, its one number
  * compared with a bar. Returns `{ passed, detail: { value, threshold,
  * comparator, op } }`, which the evaluator records as the grade and its
  * evidence. The read and the procedures it reuses: `measure-check-read.ts`;
@@ -3616,7 +3623,9 @@ async function storedEntityKind(entityId: string): Promise<string | null> {
 async function resolveSendTarget(
   userId: string,
   provider: string | undefined,
-  accountId: string | undefined
+  accountId: string | undefined,
+  /** An agent, an app or an automation asks: its message can be kept. */
+  asked = false
 ): Promise<{ provider: string; accountId: string | null }> {
   const rows = await db
     .select({
@@ -3663,7 +3672,9 @@ async function resolveSendTarget(
     code: "BAD_REQUEST",
     message:
       connected.length === 0
-        ? "No messaging account is connected: connect one first."
+        ? asked
+          ? "Nothing was sent or kept: no messaging account is connected, and the message names no tool. Run it again with `provider` (email, linkedin…): it is then kept as a request the person can approve later."
+          : "No messaging account is connected: connect one in Sources first."
         : "You have several connected accounts: name the one to send from (accountId, see messaging.accounts).",
   });
 }
@@ -3732,7 +3743,8 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     const target = await resolveSendTarget(
       ctx.userId,
       input.provider,
-      input.accountId
+      input.accountId,
+      !!agentUserId || mustPropose
     );
     accountId = target.accountId;
     // The person's channel exists from the first draft (founder decision 2).
@@ -3833,6 +3845,10 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
     ...(result.proposalId ? { proposalId: result.proposalId } : {}),
     // Filed but not sendable yet (not a connection): kept, never refused.
     ...(result.held ? { held: result.held } : {}),
+    // Where the person connects the account it waits for.
+    ...(result.held?.errorClass === "no_connection"
+      ? { connectUrl: podAdminUrl("/sources/add") }
+      : {}),
     ...(result.error ? { error: result.error } : {}),
     ...(result.errorClass ? { errorClass: result.errorClass } : {}),
     ...(result.enableProposal ? { enableProposal: result.enableProposal } : {}),
@@ -3942,6 +3958,29 @@ const channelHistoryHandler: BuiltinVerbHandler = async (params, ctx) => {
     channelIds = row ? [row] : [];
   }
 
+  // In an automation's run, what it reads goes where others read it: only the
+  // conversations everybody in the run's space reads (the `messages_query`
+  // step's rule).
+  let left: { leftOut?: unknown } = {};
+  if (ctx.automationRun) {
+    const { channelsEverybodyReads } =
+      await import("@synap/database/channel-visibility");
+    const { leftOut } =
+      await import("@synap/jobs/utils/left-out-conversations.js");
+    const where = ctx.workspaceId ?? null;
+    const everybody = await channelsEverybodyReads(
+      db,
+      channelIds.map((c) => c.id),
+      {
+        workspaceId: where,
+        knownReader: (await personOfOwner(db, ctx.userId)) ?? ctx.userId,
+      }
+    );
+    const kept = channelIds.filter((c) => everybody.has(c.id));
+    left = leftOut(channelIds.length - kept.length, where);
+    channelIds = kept;
+  }
+
   const out = [];
   for (const ch of channelIds) {
     // Admitted by the floor above (the person's channels / the channel read).
@@ -3984,7 +4023,7 @@ const channelHistoryHandler: BuiltinVerbHandler = async (params, ctx) => {
       proposed: proposed.status === "ok" ? proposed.proposed : [],
     });
   }
-  return { channels: out };
+  return { channels: out, ...left };
 };
 
 /**
@@ -4137,7 +4176,8 @@ const podHealthReadSectionHandler: BuiltinVerbHandler = async (params, ctx) => {
  *
  * READ-ONLY (READ_ONLY_BUILTIN_VERBS): it writes nothing. Not an
  * authorization claim: the read refuses anyone but the pod's owner or an
- * admin (or an agent acting for one), and any key with limited access.
+ * admin (or an agent acting for one), and any key without full access that
+ * does not hold `perf.read` over the whole pod.
  */
 const perfReportHandler: BuiltinVerbHandler = async (params, ctx) => {
   const { readPerfReportForCaller } = await import("../perf/perf-report.js");
@@ -4607,7 +4647,7 @@ const viewUpdateHandler: BuiltinVerbHandler = async (params, ctx) => {
  * patch of an existing placement"), in contrast to `cell/create` and
  * `cell/define`, which are "floored".
  *
- * `config` REPLACES the stored config wholesale — `updateConfig` does no merge.
+ * `config` REPLACES the stored config wholesale (`replace: true`), no merge.
  * Callers must read the instance first and send the full object.
  */
 const cellUpdateParams = z
@@ -4634,6 +4674,7 @@ const cellUpdateHandler: BuiltinVerbHandler = async (params, ctx) => {
   return caller.updateConfig({
     id: input.cellInstanceId,
     config: input.config,
+    replace: true,
   });
 };
 
@@ -5067,6 +5108,22 @@ const agentReportMarkFixedHandler: BuiltinVerbHandler = async (params, ctx) => {
   }
   const { markAgentReportFixed } = await import("./agent-report-mark-fixed.js");
   return markAgentReportFixed(input);
+};
+
+// ── Hand out the next number of a shared series ("number.claim") ─────────────
+//
+// Two workers asking at once get two numbers (`services/numbers/claim-number.ts`).
+// A WRITE verb through the full outer gate: an agent's run asks the person
+// until they allow this verb for it.
+
+const numberClaimHandler: BuiltinVerbHandler = async (params, ctx) => {
+  const { claimNumber } = await import("../numbers/claim-number.js");
+  return claimNumber(claimNumberParams.parse(params), {
+    userId: ctx.userId,
+    agentUserId: ctx.agentUserId ?? null,
+    sessionId: ctx.sessionId ?? null,
+    proposalId: ctx.proposalId ?? null,
+  });
 };
 
 // ── Search the web ("web.search") ─────────────────────────────────────────────
@@ -5887,6 +5944,8 @@ export const BUILTIN_VERBS: Record<string, BuiltinVerbHandler> = {
   "http.allow_host": httpAllowHostHandler,
   // Close an AI report on the CP by its merged PR (proposed for an agent).
   "agent_report.mark_fixed": agentReportMarkFixedHandler,
+  // The next number of a shared series, handed out once.
+  "number.claim": numberClaimHandler,
   // Search the web through a named installed provider (its own gate + meter).
   "web.search": webSearchHandler,
   "library.search": librarySearchHandler,
@@ -5994,6 +6053,7 @@ export const BUILTIN_VERB_PARAM_SCHEMAS: Record<
   "http.get_json": httpGetJsonParams,
   "http.allow_host": httpAllowHostParams,
   "agent_report.mark_fixed": agentReportMarkFixedParams,
+  "number.claim": claimNumberParams,
   "web.search": webSearchParams,
   "library.search": librarySearchParams,
   "library.add": libraryAddParams,
@@ -6126,7 +6186,8 @@ export const READ_ONLY_BUILTIN_VERBS: ReadonlySet<string> = new Set([
   // so read-only here is "no mutation → auto-run", never an authorization.
   "pod_health.read_section",
   // perf.report — pod-wide statement and tool timings (`readPerfReport`);
-  // writes nothing. Gated in its read (owner or admin, full access), so
+  // writes nothing. Gated in its read (owner or admin; full access or
+  // `perf.read`), so
   // read-only here is "no mutation → auto-run", never an authorization.
   "perf.report",
   // library.add_status — reads the caller's own add job (still running when

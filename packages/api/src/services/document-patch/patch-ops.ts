@@ -56,6 +56,7 @@ import {
   type EmbedDirective,
 } from "@synap-core/markdown-core/embeds";
 import { locateEmbeds } from "@synap-core/markdown-core/readable";
+import { matchSequences } from "@synap-core/markdown-core/diff";
 import {
   parseSections,
   sectionOwner,
@@ -69,7 +70,12 @@ import {
   isBlockEmbedDirective,
   type BlockEmbedDirective,
 } from "@synap-core/types/blocks";
-import { HtmlBlockError, replaceHtmlBlock } from "./html-blocks.js";
+import {
+  HtmlBlockError,
+  htmlCodeMarks,
+  htmlReadableText,
+  replaceHtmlBlock,
+} from "./html-blocks.js";
 
 export const SECTION_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
@@ -522,6 +528,129 @@ function insertEmbed(content: string, op: InsertEmbedOp): string {
   }
   const head = content.trimEnd();
   return head ? `${head}\n\n${block}\n` : `${block}\n`;
+}
+
+// ─── How much of the body an edit rewrites ──────────────────────────────────
+
+/**
+ * An agent's patch that rewrites MORE than this share of the body is a whole
+ * rewrite, reviewed like `replace_all`. The one threshold.
+ */
+export const WHOLE_REWRITE_SHARE = 0.5;
+
+/** A `:::synap-` line: an embed opens. */
+const EMBED_OPEN = /^[ \t]*:{3,}synap-/;
+/** The line under it that opens the embed's props block: ```json or ~~~json. */
+const PROPS_OPEN = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*json\b/;
+/** A fence alone on its line: it closes a props block opened by the same fence. */
+const FENCE_ALONE = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*\r?$/;
+
+/**
+ * The markdown without each embed's props block: the fenced `json` block on
+ * the line right under a `:::synap-` line, through the first later line that
+ * is the same fence alone (the block holds at least one line). A block never
+ * closed is kept. One pass over the lines: where each fence stands alone is
+ * listed once, and each block finds its end from a cursor that only moves on.
+ */
+function withoutEmbedProps(body: string): string {
+  const lines = body.split("\n");
+  const alone = new Map<string, number[]>();
+  lines.forEach((line, k) => {
+    const fence = FENCE_ALONE.exec(line)?.[1];
+    if (!fence) return;
+    const at = alone.get(fence);
+    if (at) at.push(k);
+    else alone.set(fence, [k]);
+  });
+  const cursor = new Map<string, number>();
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    kept.push(lines[i]!);
+    if (!EMBED_OPEN.test(lines[i]!)) continue;
+    const fence = PROPS_OPEN.exec(lines[i + 1] ?? "")?.[1];
+    if (!fence) continue;
+    const at = alone.get(fence) ?? [];
+    let c = cursor.get(fence) ?? 0;
+    while (c < at.length && at[c]! < i + 3) c++;
+    cursor.set(fence, c);
+    if (c < at.length) i = at[c]!; // props and closing fence left out
+  }
+  return kept.join("\n");
+}
+
+/**
+ * The text a reader sees, one measured line per block. A page is its visible
+ * text only (no style, script, attribute or data URI: `htmlReadableText`).
+ * Markdown loses its `:::` fence lines (they carry stamps and attributes) and
+ * the props block of an embed (a data blob, not prose).
+ */
+function measuredLines(body: string, html: boolean): string[] {
+  const text = html
+    ? htmlReadableText(body)
+    : withoutEmbedProps(body).replace(/^[ \t]*:{3,}.*$/gm, "");
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+const wordsOf = (lines: readonly string[]): string[] =>
+  lines.flatMap((line) => line.match(/\S+/g) ?? []);
+
+const charCount = (words: readonly string[]): number =>
+  words.reduce((n, word) => n + word.length, 0);
+
+/**
+ * Does `after` change or remove more than {@link WHOLE_REWRITE_SHARE} of the
+ * characters `before` had? Judged on the two texts, so every op of a patch
+ * counts together, whatever it is. Text only added changes none.
+ *
+ * The cost follows the change, not the document: lines are matched first, and
+ * words only inside a run of changed lines (a run the word matcher cannot
+ * bridge counts as wholly changed). A change the line matcher cannot measure
+ * at all counts as a rewrite. `html` measures a page by its visible text.
+ */
+export function isWholeRewrite(
+  before: string,
+  after: string,
+  options: { html?: boolean } = {}
+): boolean {
+  const html = options.html === true;
+  const was = measuredLines(before, html);
+  const now = measuredLines(after, html);
+  const total = charCount(wordsOf(was));
+  if (total === 0) return false;
+  const lines = matchSequences(was, now);
+  if (!lines) return true;
+  let changed = 0;
+  let i = 0;
+  let j = 0;
+  const ends: Array<[number, number]> = [...lines, [was.length, now.length]];
+  for (const [pi, pj] of ends) {
+    const gone = wordsOf(was.slice(i, pi));
+    if (gone.length > 0) {
+      const kept = matchSequences(gone, wordsOf(now.slice(j, pj)));
+      changed +=
+        charCount(gone) - (kept ? charCount(kept.map(([k]) => gone[k]!)) : 0);
+    }
+    i = pi + 1;
+    j = pj + 1;
+  }
+  return changed > total * WHOLE_REWRITE_SHARE;
+}
+
+// ─── Does an edit change a page's code ──────────────────────────────────────
+
+/**
+ * Does `after` change the code of an HTML page (`htmlCodeMarks` says what
+ * counts and what it cannot see)? Compared as lists in document order, so a
+ * moved, added, removed or edited script counts. Text, style and markup that
+ * carry no code do not. Markdown has none: pass only an HTML body.
+ */
+export function changesPageCode(before: string, after: string): boolean {
+  const was = htmlCodeMarks(before);
+  const now = htmlCodeMarks(after);
+  return was.length !== now.length || was.some((mark, i) => mark !== now[i]);
 }
 
 // ─── Previews ────────────────────────────────────────────────────────────────

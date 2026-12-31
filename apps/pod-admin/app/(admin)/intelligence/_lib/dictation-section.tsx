@@ -4,14 +4,14 @@
  * Dictation, a section of Models: whether the pod's input can write down
  * speech (`GET /api/media/transcribe`, read through `useVoiceDoor`, the
  * input's own read), and when it cannot, the input's setup door
- * (`VoiceSetupPopover`): the engines this viewer can reach, each with where
- * the audio goes.
+ * (`VoiceSetupPopover`): what this viewer can set up, each with where the
+ * audio goes.
  *
  * Below it, the pod's dictation engines (WP6 S1), from the SAME read, in the
  * pod's order: each with its state, the one in use marked, where its audio
  * goes; a pod admin moves them up and down and switches cloud engines off
- * (`transcription.setSettings`). Dictation does not follow the order or the
- * switch yet (routing is the next slice), and the section says so.
+ * (`transcription.setSettings`). Dictation follows both (api
+ * `services/dictation/route.ts`).
  */
 
 import { addToast, Button, Switch } from "@heroui/react";
@@ -74,13 +74,14 @@ export function DictationSection() {
   const save = trpc.transcription.setSettings.useMutation({
     onSuccess: (next) => {
       utils.transcription.settings.setData(undefined, next);
-      // The engines are the same read's: re-apply the new order and switch
-      // to them here, rather than ask the AI service again.
+      // Drawn at once, then asked again: the order and the switch decide
+      // which engine is in use, and only the pod can say.
       queryClient.setQueryData<VoiceDoorStatus>(VOICE_DOOR_QUERY_KEY, (old) =>
         old?.state === "answered" && old.engines
           ? { ...old, engines: applyTranscriptionSettings(old.engines, next) }
           : old
       );
+      void queryClient.invalidateQueries({ queryKey: VOICE_DOOR_QUERY_KEY });
     },
     onError: (err, input) => {
       addToast({
@@ -93,6 +94,7 @@ export function DictationSection() {
   if (!door.records) return null;
   const status = door.status;
   const ready = status.state === "answered" && status.available;
+  const cloudOff = settings.data?.allowCloud === false;
   const canManage = settings.data?.canManage === true;
   return (
     <SectionCard
@@ -104,7 +106,8 @@ export function DictationSection() {
         ) : (
           <span className="flex items-center gap-2">
             <StatusPill kind="stale" label={t("card.notSetUp")} />
-            <VoiceSetupPopover variant="button" />
+            {/* Cloud off: the switch below is the door. */}
+            {cloudOff ? null : <VoiceSetupPopover variant="button" />}
           </span>
         )
       }
@@ -122,7 +125,7 @@ export function DictationSection() {
         />
       ) : (
         <div className="flex flex-col gap-3">
-          <p className="text-[13px] text-foreground/80">
+          <p className="type-caption text-foreground/80">
             {t(ready ? "card.readyLine" : "card.notSetUpLine")}
           </p>
           {!status.engines ? (
@@ -167,29 +170,38 @@ export function DictationSection() {
                   />
                 ))}
               </ol>
-              {settings.data ? (
-                <div className="flex items-center justify-between gap-3 px-1">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="text-[12.5px] font-medium text-foreground">
-                      {t("cloud.label")}
-                    </span>
-                    <span className="text-[11.5px] text-foreground/65">
-                      {t("cloud.hint")}
-                    </span>
-                  </div>
-                  <Switch
-                    size="sm"
-                    aria-label={t("cloud.label")}
-                    isSelected={settings.data.allowCloud}
-                    isDisabled={!canManage || save.isPending}
-                    onValueChange={(allowCloud) => save.mutate({ allowCloud })}
-                  />
-                </div>
-              ) : null}
-              <p className="px-1 text-[11.5px] leading-snug text-foreground/65">
-                {t("engines.notRouted")}
+              <p className="px-1 type-meta leading-snug text-foreground/65">
+                {t("engines.order")}
+                {status.engines.filter((e) => e.kind === "provider").length > 1
+                  ? ` ${t("engines.cloudChoice")}`
+                  : null}
               </p>
             </>
+          ) : null}
+          {settings.isError ? (
+            <ResourceRowError
+              compact
+              message={t("cloud.failed")}
+              onRetry={() => void settings.refetch()}
+            />
+          ) : settings.data && (cloudOff || status.engines?.length) ? (
+            <div className="flex items-center justify-between gap-3 px-1">
+              <div className="flex flex-col gap-0.5">
+                <span className="type-meta font-medium text-foreground">
+                  {t("cloud.label")}
+                </span>
+                <span className="type-meta text-foreground/65">
+                  {t("cloud.hint")}
+                </span>
+              </div>
+              <Switch
+                size="sm"
+                aria-label={t("cloud.label")}
+                isSelected={settings.data.allowCloud}
+                isDisabled={!canManage || save.isPending}
+                onValueChange={(allowCloud) => save.mutate({ allowCloud })}
+              />
+            </div>
           ) : null}
         </div>
       )}
@@ -218,11 +230,9 @@ function EngineRow({
   } | null;
 }) {
   const Icon = WHERE_ICON[engine.where];
-  const computer = engine.computer?.name ?? engine.label;
-  const privacy =
-    engine.where === "computer"
-      ? say("privacy.computer")
-      : say("privacy.cloud", { name: engine.label });
+  const onPod = engine.where === "pod";
+  const name = onPod ? say("engines.pod") : engine.label;
+  const privacy = onPod ? say("privacy.pod") : say("privacy.cloud", { name });
   return (
     <li
       className="flex items-start gap-3 px-3 py-2.5"
@@ -238,13 +248,13 @@ function EngineRow({
           {engine.setupHref ? (
             <Link
               href={engine.setupHref}
-              className="text-[13px] font-medium text-foreground hover:underline"
+              className="type-caption font-medium text-foreground hover:underline"
             >
-              {engine.label}
+              {name}
             </Link>
           ) : (
-            <span className="text-[13px] font-medium text-foreground">
-              {engine.label}
+            <span className="type-caption font-medium text-foreground">
+              {name}
             </span>
           )}
           <StatusPill
@@ -256,15 +266,15 @@ function EngineRow({
           ) : null}
         </span>
         {engine.reason ? (
-          <span className="text-[12px] text-foreground/80">
-            {say(`engines.reason.${engine.reason}`, { computer })}
+          <span className="type-meta text-foreground/80">
+            {say(`engines.reason.${engine.reason}`)}
           </span>
         ) : null}
-        <span className="text-[11.5px] leading-snug text-foreground/65">
+        <span className="type-meta leading-snug text-foreground/65">
           {privacy}
         </span>
         {engine.privacy.allowedByPolicy ? null : (
-          <span className="text-[11.5px] leading-snug text-status-down">
+          <span className="type-meta leading-snug text-status-down">
             {say("engines.cloudOff")}
           </span>
         )}
@@ -276,7 +286,7 @@ function EngineRow({
             size="sm"
             variant="light"
             radius="md"
-            aria-label={say("engines.up", { name: engine.label })}
+            aria-label={say("engines.up", { name })}
             isDisabled={move.first || move.busy}
             onPress={() => move.by(-1)}
           >
@@ -287,7 +297,7 @@ function EngineRow({
             size="sm"
             variant="light"
             radius="md"
-            aria-label={say("engines.down", { name: engine.label })}
+            aria-label={say("engines.down", { name })}
             isDisabled={move.last || move.busy}
             onPress={() => move.by(1)}
           >

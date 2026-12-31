@@ -63,13 +63,12 @@ import {
   desc,
   drizzleSql,
   eq,
-  events,
   or,
   proposals,
   ProposalStatus,
 } from "@synap/database";
 import { config, createLogger } from "@synap-core/core";
-import { getBoss } from "@synap/events";
+import { getBoss, recordLogOnly } from "@synap/events";
 import {
   CONNECTION_FIXED_FAILURE_CLASSES,
   FAILURE_RETRY_ATTEMPTS,
@@ -82,7 +81,6 @@ import {
   type ProposalApproveOutcome,
   type ProposalAutoApplyPayload,
 } from "@synap/jobs/workers/proposal-approve-worker.js";
-import { randomUUID } from "node:crypto";
 import type { Context } from "../../context.js";
 import { sameService } from "../focus-sessions/provide-connect.js";
 import {
@@ -424,24 +422,21 @@ async function recordRun(
 ): Promise<void> {
   const owner =
     (await resolveProposalHumanOwner(row).catch(() => null)) ?? approverId;
-  await db
-    .insert(events)
-    .values({
-      id: randomUUID(),
-      timestamp: new Date(),
-      type: AUTO_APPLY_EVENT_TYPE,
-      subjectId: row.id,
-      subjectType: "proposal",
-      userId: owner,
-      source: "system",
-      workspaceId: row.workspaceId,
-      sessionId: row.sessionId,
-      data,
-      metadata: {},
-    })
-    .catch((err: unknown) =>
-      logger.warn({ err, proposalId: row.id }, "auto-apply: event not recorded")
-    );
+  await recordLogOnly(db, {
+    type: AUTO_APPLY_EVENT_TYPE,
+    subjectId: row.id,
+    subjectType: "proposal",
+    userId: owner,
+    source: "system",
+    workspaceId: row.workspaceId,
+    sessionId: row.sessionId,
+    data,
+  }).catch((err: unknown) =>
+    logger.error(
+      { err, type: AUTO_APPLY_EVENT_TYPE, proposalId: row.id },
+      "auto-apply: event not recorded"
+    )
+  );
 }
 
 /**
@@ -561,6 +556,7 @@ export async function runAutoApplyJob(
   } as unknown as Context;
   let outcome: "applied" | "partial" | "failed" = "failed";
   let errorClass: string | null = null;
+  let decidedApart = false;
   try {
     const result = await completeProposalApproval(
       {
@@ -584,9 +580,10 @@ export async function runAutoApplyJob(
   } catch (err) {
     // The approval door already recorded the failure and handed it to whoever
     // fixes it (another retry, the AI, or the person).
-    const meta = (
-      await import("../../routers/proposals/failure-classification.js")
-    ).classifyThrownFailure(err);
+    const { classifyThrownFailure, keepsRowAsRecorded } =
+      await import("../../routers/proposals/failure-classification.js");
+    const meta = classifyThrownFailure(err);
+    decidedApart = keepsRowAsRecorded(err);
     errorClass = meta.errorClass ?? null;
     logger.warn(
       { proposalId: row.id, trigger, errorClass },
@@ -603,6 +600,8 @@ export async function runAutoApplyJob(
     answered: errorId,
     ...(errorClass ? { errorClass } : {}),
   });
+  // Undone or decided while this run waited: they were there, nobody is rung.
+  if (decidedApart) return { status: "skipped" };
   if (outcome !== "applied") {
     // Nobody watched it fail: ring the person when it is theirs now (it does
     // nothing while the pod or the AI still holds it).

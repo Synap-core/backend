@@ -1159,3 +1159,17 @@ describe("lensStatusBanner — ONE, deduplicated", () => {
     expect(lensStatusBanner([])).toBeNull();
   });
 });
+
+describe("an owed card that answers several asks of one cause", () => {
+  const rowOf = (over: Partial<LensNeedsYouSignal>) =>
+    lensRowOfNeedsYou(
+      needsYouRows([sig({ id: "slot:s1:a", kind: "owed-slot", ...over })], [])
+        .recent[0]!,
+      "blocking"
+    );
+
+  it("says how many asks it stands for, and nothing for one", () => {
+    expect(rowOf({ count: 3 }).repeat).toBe("3 asks");
+    expect(rowOf({ count: 1 }).repeat).toBeNull();
+  });
+});

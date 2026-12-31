@@ -10,14 +10,18 @@ export {
   WAIT_END_STATES,
   WAIT_EVENT_SUBJECT_TYPE,
   WAIT_EVENT_TYPES,
+  WAIT_ONLY_SUBJECT_TYPES,
   WAIT_STATES,
   isWaitEffect,
   isWaitEnded,
+  isWaitOnlySubjectType,
   type WaitEffect,
   type WaitEffectKind,
   type WaitEndState,
+  type WaitOnlySubjectType,
   type WaitRecord,
   type WaitState,
+  type WaitSubjectType,
 } from "./model.js";
 export {
   WAIT_LOOK_BACK,
@@ -63,9 +67,12 @@ export {
   type UntilTarget,
 } from "../lifecycle/hold.js";
 export {
+  EVENT_END_WAIT_ORIGIN,
+  DATE_REACHED_WAIT_ORIGIN,
   OPEN_THINGS_OF_SUBJECT,
   OPEN_THING_KINDS,
   RECONCILER_WAIT_ORIGIN,
+  UNVERIFIED_FACT_WAIT_ORIGIN,
   WAIT_COVERAGE,
   waitCoverageMode,
   undeclaredOpenThings,

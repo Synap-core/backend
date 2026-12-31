@@ -118,7 +118,7 @@ export function WhoCanView({
         );
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2 text-[13px] text-foreground">
+      <div className="flex flex-wrap items-center gap-2 type-caption text-foreground">
         <span>{t("who.label")}</span>
         <FilterChip
           label={t("who.level")}
@@ -145,7 +145,7 @@ export function WhoCanView({
         />
         <span aria-hidden>?</span>
         <span
-          className="ml-auto text-[12px] text-foreground/65"
+          className="ml-auto type-meta text-foreground/65"
           aria-live="polite"
         >
           {t("who.count", { n: rows.length })}
@@ -169,20 +169,20 @@ export function WhoCanView({
                   {href ? (
                     <Link
                       href={href}
-                      className="truncate text-[13px] text-foreground hover:underline"
+                      className="truncate type-caption text-foreground hover:underline"
                     >
                       {r.holder.name}
                     </Link>
                   ) : (
-                    <span className="truncate text-[13px] text-foreground">
+                    <span className="truncate type-caption text-foreground">
                       {r.holder.name}
                     </span>
                   )}
-                  <span className="text-[11px] text-foreground/60">
+                  <span className="type-label text-foreground/60">
                     {kindWord(t, r.holder.kind, locale)}
                   </span>
                 </span>
-                <span className="inline-flex items-center gap-1 text-[12.5px]">
+                <span className="inline-flex items-center gap-1 type-meta">
                   <AccessLevelMark
                     level={r.level}
                     locale={locale}
@@ -194,11 +194,11 @@ export function WhoCanView({
                     </span>
                   ) : null}
                 </span>
-                <span className="text-[11.5px] text-foreground/65">
+                <span className="type-meta text-foreground/65">
                   {whereText(ta, r.places, spaceNames)}
                 </span>
                 {r.source ? (
-                  <span className="inline-flex items-center gap-1 text-[11.5px] text-foreground/65">
+                  <span className="inline-flex items-center gap-1 type-meta text-foreground/65">
                     {t("who.from")}
                     <SourceDoor
                       label={sourceLabel(ta, r.source)}
@@ -215,31 +215,47 @@ export function WhoCanView({
   );
 }
 
+type ListedHolder = AccessMatrixHolder & { readonly sentence: string };
+
 /**
- * The grid on a phone: each type's holders as rows with their state chip
+ * The grid on a phone: each group's holders as rows with their state chip
  * and their one sentence, each a door to its page (ui-rules: no table on a
  * phone).
  */
 export function HolderList({
   holders,
+  groups,
 }: {
-  holders: readonly (AccessMatrixHolder & { readonly sentence: string })[];
+  holders: readonly ListedHolder[];
+  /** Given (grouped by role): these sections instead of one per type. */
+  groups?: readonly {
+    readonly key: string;
+    readonly label: string;
+    readonly holders: readonly ListedHolder[];
+  }[];
 }) {
   const t = useT(WHO_CAN_CATALOGS);
   const ta = useT(ACCESS_CATALOGS);
   const router = useRouter();
   const locale = useConsoleLocale();
-  const kinds = [...new Set(holders.map((h) => h.kind))];
+  const sections =
+    groups ??
+    MATRIX_HOLDER_ORDER.filter((k) => holders.some((h) => h.kind === k)).map(
+      (kind) => ({
+        key: kind,
+        label: kindWord(t, kind, locale),
+        holders: holders
+          .filter((h) => h.kind === kind)
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      })
+    );
   return (
     <div className="flex flex-col gap-4">
-      {MATRIX_HOLDER_ORDER.filter((k) => kinds.includes(k)).map((kind) => {
-        const of = holders
-          .filter((h) => h.kind === kind)
-          .sort((a, b) => a.name.localeCompare(b.name));
+      {sections.map(({ key, label, holders: of }) => {
         return (
-          <section key={kind} className="flex flex-col gap-1">
-            <h3 className="px-1 text-[12px] font-medium text-foreground/80">
-              {kindWord(t, kind, locale)}{" "}
+          <section key={key} className="flex flex-col gap-1">
+            <h3 className="px-1 type-meta font-medium text-foreground/80">
+              {label}{" "}
               <span className="tabular text-foreground/60">{of.length}</span>
             </h3>
             <div className="-mx-2 divide-y divide-foreground/[0.05]">

@@ -71,6 +71,7 @@ import {
   vaultSecretIdOf,
 } from "@synap-core/types/vault";
 import { fetchCPCapabilityTemplate } from "./cp-template-client.js";
+import { keyCheckSkillOf } from "./key-check-skill.js";
 import { mergeVerbCatalog } from "./verb-catalog.js";
 import {
   approvedPlainToolsAdoptedBy,
@@ -78,7 +79,22 @@ import {
   toolMethodRowSpecs,
   writeToolMethodRows,
 } from "./tool-methods.js";
-import { findContainerByAddress } from "./container-address.js";
+import {
+  capabilityHome,
+  notInstalledTwiceError,
+  skillScopeAtHome,
+} from "./capability-home.js";
+import {
+  CATALOG_SOURCE_KEY,
+  SYNAP_CATALOG,
+  findContainerByAddress,
+} from "./container-address.js";
+import {
+  changeAutomationsGiven,
+  givenAutomationKey,
+  readAutomationsGiven,
+  whyAutomationLeft,
+} from "./automations-given.js";
 import {
   catalogueAddOnVerbsOnBaseTool,
   resolveAddOnBase,
@@ -127,10 +143,14 @@ import {
   projectUrlPatterns,
   projectInputMap,
   mergePreservingExisting,
+  skillAgentTypesToApply,
+  skillScopeAfterApply,
 } from "./capability-drift.js";
+import { guideWritten } from "./guides-left-off.js";
 import { definitionInputMapProblems } from "./intent-input.js";
 import { loadIntentInput } from "./intent-registry.js";
 import { capabilityContainersRouter } from "../../routers/capability-containers.js";
+import { CAPABILITY_DEFINITION_APPLIER } from "./definition-applier.js";
 import type { Context } from "../../types/context.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { requireServerManager } from "../../utils/workspace-role.js";
@@ -170,16 +190,23 @@ const MCP_EXEC_COLUMNS = Object.fromEntries(
  * the reconcile's stamp, so a template that starts declaring `fills` (its
  * content hash changes) reaches every installed container on the next
  * reconcile.
+ *
+ * And the key check it declares (`keyCheck`, decision 746c54ba) under
+ * `keyCheck`: the one read `credentials.check` runs to prove a saved key.
  */
 export function declaredContainerMetadata(
-  def: Pick<CapabilityDefinition, "metadata" | "fills">
+  def: Pick<CapabilityDefinition, "metadata" | "fills" | "keyCheck">
 ): Record<string, unknown> {
   const computer = pickComputerSpec(def as Record<string, unknown>);
   const fills = declaredNeedFills(def.fills);
+  const keyCheck = keyCheckSkillOf(def);
   return {
     ...(def.metadata ?? {}),
     ...(computer ? { computer } : {}),
     ...(fills !== undefined ? { fills } : {}),
+    // The cheap read that proves a saved key (decision 746c54ba), read by
+    // `credential-key-check.ts`, so the pod knows it without the catalog.
+    ...(keyCheck ? { keyCheck: { skill: keyCheck } } : {}),
   };
 }
 
@@ -319,7 +346,7 @@ export async function loadCapabilityTemplate(
   if (cpDef) return cpDef;
 
   throw new Error(
-    `Capability template "${templateKey}" not found in the Control Plane catalog — is the CP reachable + seeded (pnpm seed:capabilities)?`
+    `Synap's catalog did not give the capability "${templateKey}" to this pod: it does not have it, did not answer, or is switched off here. Nothing of it was added`
   );
 }
 
@@ -493,9 +520,12 @@ export interface CreateCapabilityResult {
     }[];
     automations: {
       name: string;
-      status: "created" | "reused" | "proposed" | "error";
+      /** `kept`: the person deleted it, or may have. It is left so. */
+      status: "created" | "reused" | "proposed" | "error" | "kept";
       automationId: string | null;
       proposalId: string | null;
+      /** Made where nobody can tell whether a person had deleted it. */
+      untold?: true;
       message?: string;
     }[];
   };
@@ -685,6 +715,12 @@ export interface CreateCapabilityOptions {
    */
   officialSource?: boolean;
   /**
+   * The catalog the definition comes from, recorded on what it installs
+   * (`capabilityHome`). Left out: Synap's when `officialSource`, else none
+   * said (an inline definition).
+   */
+  catalogSource?: string;
+  /**
    * A PERSON is applying this definition as an update they chose: the owner's
    * "Apply" on a catalog update (pod admin, `capabilities.applyUpdates`, or
    * the approval of an agent's update proposal, which runs as the approver).
@@ -750,18 +786,7 @@ export async function createCapabilityFromDefinition(
   // and survive interpolation unchanged. The definition's own `name`/`key` are
   // exposed as implicit params so a template can self-reference (e.g. naming a
   // tool "{{name}} API"); explicit params win on collision.
-  const effectiveParams: Record<string, unknown> = {
-    name: rawDef.name,
-    key: rawDef.key,
-    ...params,
-  };
-  // Seed declared defaults so a Hub-direct caller that omits an optional param
-  // with a `default` still gets it. Explicit params (already spread above) win.
-  for (const p of rawDef.params ?? []) {
-    if (p.default !== undefined && !(p.name in params)) {
-      effectiveParams[p.name] = p.default;
-    }
-  }
+  const effectiveParams = withDeclaredDefaults(rawDef, params);
 
   // A pod-scoped capability (all its skills are pod-scoped) exposes a POD-WIDE
   // connection: its vault secret, credentialed tool, skills and container must be
@@ -774,10 +799,21 @@ export async function createCapabilityFromDefinition(
   // construction.) Computed up-front (from RAW skills — `scope` is a fixed enum,
   // never a `{{param}}`) so the required-param guard below can look a candidate
   // secret up in the SAME scope createVaultSecret keys it by.
-  const skillScopes = (rawDef.skills ?? []).map((s) => s.scope ?? "pod");
-  const isPodScoped =
-    skillScopes.length > 0 && skillScopes.every((sc) => sc === "pod");
-  const connWorkspaceId = isPodScoped ? undefined : workspaceId;
+  //
+  // Where that is comes from ONE decision (`capabilityHome`): one already
+  // installed stays where it is.
+  const catalogSource =
+    opts.catalogSource ?? (opts.officialSource ? SYNAP_CATALOG : null);
+  const home = await capabilityHome(db, {
+    key: rawDef.key,
+    skills: rawDef.skills ?? [],
+    workspaceId: workspaceId ?? null,
+    source: catalogSource,
+  });
+  if (home.elsewhere !== undefined || home.otherCatalog) {
+    throw await notInstalledTwiceError(db, home, { name: rawDef.name, userId });
+  }
+  const connWorkspaceId = home.workspaceId ?? undefined;
 
   // Reject a missing REQUIRED param up front. Otherwise `{{param}}` interpolates
   // to "" and we would store a BLANK credential — which then reads as a falsely
@@ -798,69 +834,13 @@ export async function createCapabilityFromDefinition(
   // that then read as a satisfied connection. `isBlankParamValue` is SHARED
   // with the read-side `setup.satisfied` computation, so the form and the
   // installer can never disagree about what "filled in" means.
-  const missingRequired: string[] = [];
-  const missingLabels: string[] = [];
-  for (const p of rawDef.params ?? []) {
-    const required = (p as { required?: boolean }).required;
-    if (required && isBlankParamValue(effectiveParams[p.name])) {
-      const established = await requiredParamSecretsExist(
-        p.name,
-        rawDef,
-        effectiveParams,
-        userId,
-        connWorkspaceId
-      );
-      if (established) continue;
-      missingRequired.push(p.name);
-      missingLabels.push((p as { label?: string }).label ?? p.name);
-    }
-  }
-
-  // An UNRESOLVED `{{token}}` on a CREDENTIAL-carrying field is a silent ""
-  // waiting to happen: `interpolateString` maps an unknown token to the empty
-  // string with no signal at all (`_shared/interpolate.ts`), so a typo'd or
-  // renamed token in `vault[].value` used to install a blank key. Only the
-  // credential surface is scanned — a `{{token}}` in a description degrading to
-  // "" is cosmetic; one in a secret's value is a dead capability nobody can
-  // diagnose. Skill `providerSpec` is deliberately NOT scanned: its
-  // placeholders are RUNTIME verb arguments and are restored raw below.
-  const credentialTemplates = [
-    ...(rawDef.vault ?? []).map((v) => v.value),
-    ...(rawDef.tools ?? []).flatMap((t) => [
-      t.credentialRef,
-      ...(Array.isArray(t.methods)
-        ? t.methods.map((m) => m?.credentialRef)
-        : []),
-    ]),
-  ];
-  for (const template of credentialTemplates) {
-    if (typeof template !== "string") continue;
-    for (const m of template.matchAll(/\{\{(\w+)\}\}/g)) {
-      const token = m[1]!;
-      if (!isBlankParamValue(effectiveParams[token])) continue;
-      if (missingRequired.includes(token)) continue;
-      const established = await requiredParamSecretsExist(
-        token,
-        rawDef,
-        effectiveParams,
-        userId,
-        connWorkspaceId
-      );
-      if (established) continue;
-      missingRequired.push(token);
-      missingLabels.push(
-        (rawDef.params ?? []).find((p) => p.name === token)?.label ?? token
-      );
-    }
-  }
-
-  if (missingRequired.length > 0) {
-    throw new SetupRequiredError({
-      failureClass: "missing_field",
-      missingFields: missingRequired,
-      labels: missingLabels,
-    });
-  }
+  const missing = await missingParams(
+    rawDef,
+    effectiveParams,
+    userId,
+    connWorkspaceId
+  );
+  if (missing) throw missing;
 
   const def = interpolateDeep(rawDef, effectiveParams);
 
@@ -952,7 +932,12 @@ export async function createCapabilityFromDefinition(
   // installed in a scope that covers it, and it declares no tool or credential
   // of its own. Its skills then `require` the BASE's tools by name, so they run
   // through the base's tool rows (services/capabilities/addon.ts).
-  const addOnBase = await resolveAddOnBase(db, rawDef, connWorkspaceId ?? null);
+  const addOnBase = await resolveAddOnBase(
+    db,
+    rawDef,
+    connWorkspaceId ?? null,
+    catalogSource
+  );
 
   const proposals: string[] = [];
 
@@ -1514,7 +1499,10 @@ export async function createCapabilityFromDefinition(
           providerSpec: s.providerSpec ?? undefined,
           description: s.description,
           parameters: s.parameters,
-          scope: s.scope ?? "pod",
+          // What the package ASKS for: wider use is the person's to grant, so it
+          // goes in the request. Only a write nobody approves keeps the
+          // narrower one (below).
+          scope: s.scope ?? existingSkill.scope,
           category: s.category,
           agentTypes: s.agentTypes,
           executionMode: s.executionMode ?? "sync",
@@ -1579,9 +1567,15 @@ export async function createCapabilityFromDefinition(
           providerSpec: s.providerSpec ?? null,
           description: s.description,
           parameters: s.parameters,
-          scope: s.scope ?? "pod",
+          scope: skillScopeAfterApply(
+            s.scope,
+            existingSkill.scope
+          ) as typeof existingSkill.scope,
           category: s.category,
-          agentTypes: s.agentTypes,
+          agentTypes: skillAgentTypesToApply(
+            s.agentTypes,
+            existingSkill.agentTypes
+          ),
           executionMode: s.executionMode ?? "sync",
           timeoutSeconds: s.timeoutSeconds ?? 30,
           // THE SINGLE WRITER of the routing intent. Validated through the SAME
@@ -1611,6 +1605,12 @@ export async function createCapabilityFromDefinition(
           ...(demote ? { approved: false } : {}),
         })
         .where(eq(skillsTable.id, existingSkill.id));
+      if ((s.kind ?? "code") === "instruction")
+        await guideWritten(existingSkill.id, {
+          // Its text changed, so the person's earlier yes is gone.
+          fresh: Boolean(demote),
+          from: { slug: def.key, name: def.name },
+        });
       if (requiredToolIds.length > 0) {
         await skillsCaller.setRequiredTools({
           skillId: existingSkill.id,
@@ -1629,7 +1629,9 @@ export async function createCapabilityFromDefinition(
     const result = await skillsCaller.create({
       name: s.name,
       kind: s.kind ?? "code",
-      scope: s.scope ?? "pod",
+      scope: skillScopeAtHome(s.scope, home.kept) as NonNullable<
+        typeof s.scope
+      >,
       agentTypes: s.agentTypes,
       description: s.description,
       code: s.code,
@@ -1683,6 +1685,10 @@ export async function createCapabilityFromDefinition(
         .update(skillsTable)
         .set({ approved: false })
         .where(eq(skillsTable.id, result.id));
+      await guideWritten(result.id, {
+        fresh: true,
+        from: { slug: def.key, name: def.name },
+      });
     }
 
     // Wire required-tool links only when the skill was actually created and the
@@ -1813,6 +1819,24 @@ export async function createCapabilityFromDefinition(
     }
   }
 
+  // The container, when this capability is already here (see step 5).
+  const existingContainer = await findContainerByAddress(db, {
+    templateKey: def.key,
+    name: def.name,
+    workspaceId: connWorkspaceId ?? null,
+    source: catalogSource,
+  });
+  const givenAutomations = readAutomationsGiven(existingContainer?.metadata);
+  const givenKey = (name: string) =>
+    givenAutomationKey(
+      {
+        containerSpace: connWorkspaceId ?? null,
+        space: workspaceId ?? null,
+      },
+      name
+    );
+  const elsewhere = givenKey("");
+
   // 4b. AUTOMATIONS — WHEN→THEN flows seeded alongside the capability (e.g. a
   //     cron source-ingest). Idempotent on name within scope (matches the
   //     bridge's applyAutomationTemplates idempotency). Routed through the
@@ -1858,6 +1882,21 @@ export async function createCapabilityFromDefinition(
           continue;
         }
 
+        if (
+          existingContainer &&
+          whyAutomationLeft(givenAutomations, givenKey(a.name), elsewhere) !==
+            null
+        ) {
+          createdAutomations.push({
+            name: a.name,
+            status: "kept",
+            automationId: null,
+            proposalId: null,
+            message: "deleted here, or never made: it was left out",
+          });
+          continue;
+        }
+
         const created = await automationsCaller.create({
           workspaceId: workspaceId ?? null,
           name: a.name,
@@ -1877,6 +1916,13 @@ export async function createCapabilityFromDefinition(
           status: created?.status === "proposed" ? "proposed" : "created",
           automationId: created?.id ?? null,
           proposalId: created?.proposalId ?? null,
+          ...(existingContainer &&
+          elsewhere &&
+          !Object.keys(givenAutomations ?? {}).some((k) =>
+            k.startsWith(elsewhere)
+          )
+            ? { untold: true as const }
+            : {}),
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -1918,19 +1964,17 @@ export async function createCapabilityFromDefinition(
   //    name within scope; parts attach as `tool|skill --member_of--> capability`
   //    via the GOVERNED container router (addPart is itself idempotent —
   //    re-apply never duplicates a member).
-  const containersCaller = capabilityContainersRouter.createCaller(
-    ctx as never
-  );
+  // Marked as THE applier: the one caller `containers.create` lets carry a
+  // delivery source's event map (`metadata.deliveryFacts`).
+  const containersCaller = capabilityContainersRouter.createCaller({
+    ...(ctx as object),
+    [CAPABILITY_DEFINITION_APPLIER]: true,
+  } as never);
   let container: CreateCapabilityResult["created"]["container"] = null;
   // ADDRESS-first resolution lives in ONE place (`findContainerByAddress`) —
   // this door, `capabilityContainers.create` and the proposal executor all read
   // the 0242 address the same way, so they can never disagree about what
   // "already exists" means.
-  const existingContainer = await findContainerByAddress(db, {
-    templateKey: def.key,
-    name: def.name,
-    workspaceId: connWorkspaceId ?? null,
-  });
   const containerId = existingContainer
     ? existingContainer.id
     : ((
@@ -1947,6 +1991,7 @@ export async function createCapabilityFromDefinition(
           metadata: {
             ...declaredContainerMetadata(rawDef),
             templateKey: def.key,
+            ...(catalogSource ? { [CATALOG_SOURCE_KEY]: catalogSource } : {}),
             ...(rawDef.contentHash ? { contentHash: rawDef.contentHash } : {}),
           },
         })
@@ -2001,12 +2046,28 @@ export async function createCapabilityFromDefinition(
           ...existingMetadata,
           ...declaredContainerMetadata(rawDef),
           templateKey: def.key,
+          // Server-owned: what is recorded, else this catalog.
+          [CATALOG_SOURCE_KEY]:
+            existingMetadata[CATALOG_SOURCE_KEY] ?? catalogSource ?? undefined,
           ...(rawDef.contentHash ? { contentHash: rawDef.contentHash } : {}),
           ...(declaredEmits !== undefined ? { emits: declaredEmits } : {}),
         },
         updatedAt: new Date(),
       })
       .where(eq(capabilitiesTable.id, containerId));
+    const seen = createdAutomations.filter((a) => a.status !== "error");
+    if (seen.length > 0)
+      await changeAutomationsGiven(containerId, (before) => ({
+        ...before,
+        ...Object.fromEntries(
+          seen.map((a) => [
+            givenKey(a.name),
+            a.status === "kept"
+              ? (whyAutomationLeft(before, givenKey(a.name)) ?? "unsure")
+              : ("given" as const),
+          ])
+        ),
+      }));
 
     // Attach every created tool (connections + built-ins) and skill as a member.
     //
@@ -2442,6 +2503,136 @@ async function assertProviderConnected(
       state: connection.state,
     },
   });
+}
+
+/** The params an install runs with: its own name and key, the defaults, `params`. */
+function withDeclaredDefaults(
+  rawDef: CapabilityDefinitionWithPlaybooks,
+  params: Record<string, unknown>
+): Record<string, unknown> {
+  const effectiveParams: Record<string, unknown> = {
+    name: rawDef.name,
+    key: rawDef.key,
+    ...params,
+  };
+  // Seed declared defaults so a Hub-direct caller that omits an optional param
+  // with a `default` still gets it. Explicit params (already spread above) win.
+  for (const p of rawDef.params ?? []) {
+    if (p.default !== undefined && !(p.name in params)) {
+      effectiveParams[p.name] = p.default;
+    }
+  }
+  return effectiveParams;
+}
+
+/** The refusal for the params a person has yet to give; null = none missing. */
+async function missingParams(
+  rawDef: CapabilityDefinitionWithPlaybooks,
+  effectiveParams: Record<string, unknown>,
+  userId: string,
+  connWorkspaceId: string | undefined
+): Promise<SetupRequiredError | null> {
+  const missingRequired: string[] = [];
+  const missingLabels: string[] = [];
+  for (const p of rawDef.params ?? []) {
+    const required = (p as { required?: boolean }).required;
+    if (required && isBlankParamValue(effectiveParams[p.name])) {
+      const established = await requiredParamSecretsExist(
+        p.name,
+        rawDef,
+        effectiveParams,
+        userId,
+        connWorkspaceId
+      );
+      if (established) continue;
+      missingRequired.push(p.name);
+      missingLabels.push((p as { label?: string }).label ?? p.name);
+    }
+  }
+
+  // An UNRESOLVED `{{token}}` on a CREDENTIAL-carrying field is a silent ""
+  // waiting to happen: `interpolateString` maps an unknown token to the empty
+  // string with no signal at all (`_shared/interpolate.ts`), so a typo'd or
+  // renamed token in `vault[].value` used to install a blank key. Only the
+  // credential surface is scanned — a `{{token}}` in a description degrading to
+  // "" is cosmetic; one in a secret's value is a dead capability nobody can
+  // diagnose. Skill `providerSpec` is deliberately NOT scanned: its
+  // placeholders are RUNTIME verb arguments and are restored raw below.
+  const credentialTemplates = [
+    ...(rawDef.vault ?? []).map((v) => v.value),
+    ...(rawDef.tools ?? []).flatMap((t) => [
+      t.credentialRef,
+      ...(Array.isArray(t.methods)
+        ? t.methods.map((m) => m?.credentialRef)
+        : []),
+    ]),
+  ];
+  for (const template of credentialTemplates) {
+    if (typeof template !== "string") continue;
+    for (const m of template.matchAll(/\{\{(\w+)\}\}/g)) {
+      const token = m[1]!;
+      if (!isBlankParamValue(effectiveParams[token])) continue;
+      if (missingRequired.includes(token)) continue;
+      const established = await requiredParamSecretsExist(
+        token,
+        rawDef,
+        effectiveParams,
+        userId,
+        connWorkspaceId
+      );
+      if (established) continue;
+      missingRequired.push(token);
+      missingLabels.push(
+        (rawDef.params ?? []).find((p) => p.name === token)?.label ?? token
+      );
+    }
+  }
+
+  return missingRequired.length > 0
+    ? new SetupRequiredError({
+        failureClass: "missing_field",
+        missingFields: missingRequired,
+        labels: missingLabels,
+      })
+    : null;
+}
+
+/**
+ * Would installing it now wait for the person's key or account? Asked by a
+ * preview, by the very checks the install refuses on; writes nothing.
+ */
+export async function wouldWaitForSetup(
+  rawDef: CapabilityDefinitionWithPlaybooks,
+  params: Record<string, unknown>,
+  at: { userId: string; workspaceId?: string }
+): Promise<boolean> {
+  const home = await capabilityHome(db, {
+    key: rawDef.key,
+    skills: rawDef.skills ?? [],
+    workspaceId: at.workspaceId ?? null,
+    source: SYNAP_CATALOG,
+  });
+  // The install is refused here, so there is nothing to say about its setup.
+  if (home.elsewhere !== undefined || home.otherCatalog) {
+    throw await notInstalledTwiceError(db, home, {
+      name: rawDef.name,
+      userId: at.userId,
+    });
+  }
+  const missing = await missingParams(
+    rawDef,
+    withDeclaredDefaults(rawDef, params),
+    at.userId,
+    home.workspaceId ?? undefined
+  );
+  if (missing) return true;
+  try {
+    await assertProviderConnected(rawDef, at.userId);
+    return false;
+  } catch (err) {
+    if (err instanceof SetupRequiredError) return true;
+    throw err;
+  }
 }
 
 // ── Re-apply guard helper — is a required param's secret already established? ──

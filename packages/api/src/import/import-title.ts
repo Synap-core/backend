@@ -33,6 +33,7 @@ export interface ImportTitleOperation {
   op?: unknown;
   profileSlug?: unknown;
   existingEntityId?: unknown;
+  existingProjectId?: unknown;
 }
 
 /** Kinds named in the title before the rest fold into "N other items". */
@@ -55,6 +56,8 @@ function createdKind(op: ImportTitleOperation): string | null {
   // A graph edge (`create_relation`) and a links-table edge (`create_link`)
   // are both a "link" to the person.
   if (name === "create_relation" || name === "create_link") return "relation";
+  // A project the pod already holds is reused, not created.
+  if (name === "create_project" && op.existingProjectId) return null;
   if (name.startsWith("create_")) return name.slice("create_".length);
   return null;
 }
@@ -114,6 +117,10 @@ export function buildImportTitle(
     else byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
   }
 
+  const reused = operations.filter(
+    (op) => op.op === "create_project" && op.existingProjectId
+  ).length;
+
   const kinds = [...byKind.entries()].sort((a, b) => b[1] - a[1]);
   const named = kinds.slice(0, NAMED_KINDS_MAX);
   const rest = kinds.slice(NAMED_KINDS_MAX).reduce((sum, [, n]) => sum + n, 0);
@@ -129,6 +136,8 @@ export function buildImportTitle(
       ? `, linking ${COUNT.format(existing)} already in your pod` +
         (byName > 0 ? ` (${COUNT.format(byName)} matched by name only)` : "")
       : "";
+  const reusing =
+    reused > 0 ? `, reusing ${countedKind(reused, "project")}` : "";
   return (
     [
       resolveActionLabel("import", "imperative"),
@@ -136,6 +145,8 @@ export function buildImportTitle(
       source ? `from ${source}` : "",
     ]
       .filter(Boolean)
-      .join(" ") + linking
+      .join(" ") +
+    linking +
+    reusing
   );
 }

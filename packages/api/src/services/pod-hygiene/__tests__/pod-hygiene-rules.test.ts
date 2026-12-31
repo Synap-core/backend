@@ -35,6 +35,7 @@ import {
   MAX_ITEMS_PER_ACTION,
   MAX_ITEMS_PER_PACK,
   SUPERSEDE_AFTER_DAYS,
+  maxItemsForAction,
   stableItemRef,
   type CleanupPackItemV2,
 } from "@synap-core/types/pod-hygiene";
@@ -283,6 +284,45 @@ describe("cleanup pack v2 items", () => {
     expect(
       items.every((i) => i.ref === stableItemRef(i.action, i.subject.id))
     ).toBe(true);
+  });
+
+  it("a light action (add_link) may fill the whole judged pack; a heavy one keeps the smaller cap", () => {
+    expect(maxItemsForAction("add_link")).toBe(MAX_ITEMS_PER_PACK);
+    expect(maxItemsForAction("merge_entities")).toBe(MAX_ITEMS_PER_ACTION);
+    expect(maxItemsForAction("close_session")).toBe(MAX_ITEMS_PER_ACTION);
+  });
+
+  it("an agent's order is kept: as-filed cuts the TAIL and names the cut refs, in filing order", () => {
+    // Newest first on purpose: the cron's oldest-first order would cut the
+    // newest, the filed order must cut the last ones named instead.
+    const link = (i: number): CleanupCandidate => ({
+      item: {
+        ...v2item("retire_profile", `l${i}`, 40 + i),
+        action: "add_link",
+        ref: stableItemRef("add_link", `l${i}`),
+      } as unknown as CleanupCandidate["item"],
+      ownerUserId: "u1",
+    });
+    const links = Array.from({ length: MAX_ITEMS_PER_PACK + 4 }, (_, i) =>
+      link(i)
+    );
+    const { items, truncated, cutRefs } = buildCleanupPackItems(
+      links,
+      "as-filed"
+    );
+
+    expect(items).toHaveLength(MAX_ITEMS_PER_PACK);
+    expect(items.map((i) => i.subject.id)).toEqual(
+      links.slice(0, MAX_ITEMS_PER_PACK).map((c) => c.item.subject.id)
+    );
+    expect(truncated.add_link).toBe(4);
+    expect(cutRefs).toEqual(
+      links.slice(MAX_ITEMS_PER_PACK).map((c) => c.item.ref)
+    );
+
+    // The cron's default is unchanged: longest-idle first.
+    const cron = buildCleanupPackItems(links);
+    expect(cron.items[0]!.subject.id).toBe(`l${MAX_ITEMS_PER_PACK + 3}`);
   });
 
   it("asks ride their own budget: a backlog of MAX_ASKS_PER_PACK beside a FULL judged pack, the rest counted (Q8)", () => {

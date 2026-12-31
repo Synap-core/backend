@@ -36,9 +36,15 @@ export interface IntakeTypeDef {
     | "person/contact"
     | "channel/thread"
     | "channel/message"
+    /** Any kind a declaration names, by field paths (`sync-mapping.ts`, `declared`). */
+    | "record/declared"
     /** A fact about something outside the pod, written to the event log. */
     | "observation/fact";
-  /** Profile slugs the records land as; none for an `observation/fact`. */
+  /**
+   * Profile slugs the records land as; none for an `observation/fact` and none
+   * for a `record/declared` (its kind is DATA on the declaration, never a list
+   * member per kind).
+   */
   readonly landsAs: readonly string[];
   /** The default view type that shows this type (a `VIEW_DEFINITIONS` key). */
   readonly look: "calendar" | "list" | "table";
@@ -90,6 +96,13 @@ export const INTAKE_TYPES = [
     arrival: ["push"],
   },
   {
+    key: "record",
+    shape: "record/declared",
+    landsAs: [],
+    look: "table",
+    arrival: ["pull"],
+  },
+  {
     key: "code-activity",
     shape: "observation/fact",
     landsAs: [],
@@ -105,14 +118,47 @@ export const INTAKE_TYPE_ALIASES: Readonly<Record<string, IntakeTypeKey>> = {
   "email.thread": "mail",
 };
 
+/**
+ * A declared record is keyed `record.<kind slug>` (`metadata.sync.kinds`): the
+ * type is `record`, the target kind is the slug after the dot, so "who brings
+ * kind X" is read from the keys alone. A tool brings several kinds with one key
+ * each; the closed list gains no member per kind (D1).
+ */
+export const RECORD_INTAKE_PREFIX = "record.";
+const RECORD_KIND_SLUG = /^[a-z][a-z0-9_-]{0,63}$/;
+
+export function recordIntakeKey(kindSlug: string): string {
+  return `${RECORD_INTAKE_PREFIX}${kindSlug}`;
+}
+
+/** The kind slug a `record.<slug>` key names, else `undefined`. */
+export function recordKindOfIntakeKey(key: string): string | undefined {
+  if (!key.startsWith(RECORD_INTAKE_PREFIX)) return undefined;
+  const slug = key.slice(RECORD_INTAKE_PREFIX.length);
+  return RECORD_KIND_SLUG.test(slug) ? slug : undefined;
+}
+
+/** The kinds a tool's declared intake keys bring in as records (order kept, no repeats). */
+export function declaredRecordKinds(keys: Iterable<string>): string[] {
+  const out: string[] = [];
+  for (const key of keys) {
+    const slug = recordKindOfIntakeKey(key);
+    if (slug && !out.includes(slug)) out.push(slug);
+  }
+  return out;
+}
+
 /** The type an intake key names (a member's own key, or an alias), else `undefined`. */
 export function resolveIntakeType(key: string): IntakeTypeKey | undefined {
+  if (recordKindOfIntakeKey(key) !== undefined) return "record";
   if (Object.hasOwn(INTAKE_TYPE_ALIASES, key)) return INTAKE_TYPE_ALIASES[key];
   return INTAKE_TYPES.find((t) => t.key === key)?.key;
 }
 
 /** Every intake key that names the same type as `key` (itself first), or just `[key]` when unknown. */
 export function intakeTypeKeys(key: string): string[] {
+  // A record key names ONE kind: it shares no row with another record key.
+  if (recordKindOfIntakeKey(key) !== undefined) return [key];
   const type = resolveIntakeType(key);
   if (!type) return [key];
   return [

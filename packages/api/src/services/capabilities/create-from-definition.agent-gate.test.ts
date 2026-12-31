@@ -50,10 +50,16 @@ vi.mock("@synap/database", async (importOriginal) => {
     from: () => chain,
     where: () => chain,
     orderBy: () => chain,
+    for: () => chain,
     limit: async () => [] as unknown[],
   };
   const upd = { set: () => upd, where: async () => undefined };
-  return { ...actual, db: { select: () => chain, update: () => upd } };
+  const db = {
+    select: () => chain,
+    update: () => upd,
+    transaction: async (fn: (tx: unknown) => unknown) => fn(db),
+  };
+  return { ...actual, db };
 });
 
 import { runWithActingAgent } from "@synap/database";

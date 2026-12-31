@@ -13,7 +13,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { ExitLink } from "../../../../lib/exit-link";
-import { navHref } from "../../../../lib/console-nav";
+import { navHref, personHref } from "../../../../lib/console-nav";
 import { formatRelative } from "../../../../lib/format";
 import { publisherExit } from "../../../../lib/open-in";
 import { trpc } from "../../../../lib/trpc";
@@ -187,8 +187,8 @@ export function SignInAppObject({
               message={`${unlink.data.email ?? "That account"} is unlinked, but their Synap Cloud sign-in could not be fully removed (the credential or their signed-in sessions).`}
             />
             <Link
-              href={navHref("members", { focus: unlinking?.id })}
-              className="text-[13px] underline"
+              href={unlinking ? personHref(unlinking.id) : navHref("members")}
+              className="type-caption underline"
             >
               Remove it from Members
             </Link>
@@ -228,7 +228,7 @@ export function SignInAppObject({
                     label={signInNotice.label}
                     className="shrink-0"
                   />
-                  <p className="text-[13px]">{signInNotice.sentence}</p>
+                  <p className="type-caption">{signInNotice.sentence}</p>
                 </div>
               ) : null}
               <p className="mt-2 text-foreground/65">

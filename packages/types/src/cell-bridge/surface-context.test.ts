@@ -324,7 +324,7 @@ describe("the brand in the frame: after the host's tokens, in every frame", () =
     expect(head.match(/<\/style>/g)).toHaveLength(1);
   });
 
-  it("a module frame: the brand follows the host's tokens in the first style", () => {
+  it("a module frame: the brand follows the host's tokens", () => {
     const srcdoc = buildCellModuleFrameSrcdoc({
       code: "export default 1",
       language: "module",
@@ -332,8 +332,7 @@ describe("the brand in the frame: after the host's tokens, in every frame", () =
       hostModules: { tokensCss: HOST },
       brandCss: BRAND,
     });
-    const first = /<style>\n([\s\S]*?)\n<\/style>/.exec(srcdoc);
-    expect(first?.[1]).toBe(`${HOST}\n${BRAND}`);
+    expect(moduleLayers(srcdoc)).toBe(`${HOST}\n${BRAND}`);
   });
 
   it("brandFrameCss: both modes on :root at the asked theme, each mode on its marker", () => {
@@ -372,6 +371,17 @@ describe("the brand in the frame: after the host's tokens, in every frame", () =
     expect(brandFrameCss({ vars: {}, light: {}, dark: {} }, "dark")).toBe("");
   });
 });
+
+/** A module frame's token layers: the host's, the theme's, the brand's elements. */
+function moduleLayers(srcdoc: string): string {
+  return [
+    ...srcdoc.matchAll(/<style(?: data-synap-theme)?>([\s\S]*?)<\/style>/g),
+  ]
+    .slice(0, 3)
+    .map((m) => m[1]!.trim())
+    .filter(Boolean)
+    .join("\n");
+}
 
 describe("the person's theme in the frame: after the host's tokens, before the brand", () => {
   const HOST = ":root{--synap-primary:#111;--synap-color:#eee}";
@@ -413,9 +423,7 @@ describe("the person's theme in the frame: after the host's tokens, before the b
       brandCss: BRAND,
       themeCss: THEME,
     });
-    expect(/<style>\n([\s\S]*?)\n<\/style>/.exec(srcdoc)?.[1]).toBe(
-      `${HOST}\n${THEME}\n${BRAND}`
-    );
+    expect(moduleLayers(srcdoc)).toBe(`${HOST}\n${THEME}\n${BRAND}`);
   });
 
   it("themeFrameCss: both modes on :root, each mode on its marker at the token layer's specificity", () => {

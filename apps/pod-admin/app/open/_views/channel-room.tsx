@@ -43,6 +43,7 @@ import {
   type LocalPackRead,
 } from "../../_lib/object/content/local-pack/local-pack-model";
 import { RoomMessages } from "../../_lib/object/room-messages";
+import { FillRegionContext } from "../../_lib/object/content/fill-height";
 import type { PageCellPlace } from "../../_lib/object/views/page-window";
 
 /** The cell's name in Synap's renderer bundle (`synap-renderers.yaml`). */
@@ -148,6 +149,7 @@ export function ChannelRoom({
       return transcript;
     case "cell":
       if (page) {
+        // The region is the page's (`BesidePage`, `PageReader`).
         return (
           <div
             data-testid="channel-room"
@@ -177,18 +179,20 @@ export function ChannelRoom({
           className="flex flex-col"
           style={{ height: ROOM_HEIGHT }}
         >
-          <CellByKey
-            // Another channel is another frame: its channel rides its start.
-            key={`${placement.cellKey}:${channelId}`}
-            cellKey={placement.cellKey}
-            identity={roomIdentity(channelId)}
-            workspaceId={workspaceId}
-            title={title}
-            fill
-            roomChannelId={channelId}
-            fallback={transcript}
-            subject="cell"
-          />
+          <FillRegionContext.Provider value>
+            <CellByKey
+              // Another channel is another frame: its channel rides its start.
+              key={`${placement.cellKey}:${channelId}`}
+              cellKey={placement.cellKey}
+              identity={roomIdentity(channelId)}
+              workspaceId={workspaceId}
+              title={title}
+              fill
+              roomChannelId={channelId}
+              fallback={transcript}
+              subject="cell"
+            />
+          </FillRegionContext.Provider>
         </div>
       );
   }

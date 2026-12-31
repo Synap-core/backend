@@ -16,6 +16,7 @@
  * Design doc: team/platform/playbooks-capability-substrate.mdx (§4.2)
  */
 
+import { unfitForRecord } from "../services/playbooks/record-state.js";
 import { trialRunInputSchema } from "../services/playbooks/trial-run.js";
 import { randomUUID } from "node:crypto";
 import { createLogger } from "@synap-core/core";
@@ -73,11 +74,16 @@ import {
   isUniqueViolation,
   ownerAndActor,
   usableInSpace,
+  subjectKeptPrivate,
+  subjectReachInSpace,
   usableInSpaceWhere,
   withSpaceGrants,
   verifyPermission,
+  userVisibleWhere,
+  workspaces,
   type FlowDefinition,
 } from "@synap/database";
+import { spacesWithinRequestGrant } from "../utils/grant-spaces.js";
 import { requiredPermissionFor } from "@synap/governance-policy";
 import type {
   Playbook,
@@ -104,8 +110,9 @@ import {
 } from "../schemas/playbook-process.js";
 import {
   goalCriterionKeysSchema,
-  sessionCriteriaSchema,
+  playbookCriteriaSchema,
 } from "../schemas/session-criteria.js";
+import { criteriaParamProblems } from "../schemas/goal-template.js";
 import {
   goalChecksDifferLine,
   goalCriteriaNotCarriedLine,
@@ -136,6 +143,7 @@ import {
   stageRunnerSchema,
   requiresSchema,
 } from "../schemas/playbook-runner.js";
+import type { TriggersOnUpdate } from "../services/playbooks/playbook-activators.js";
 import { recordPlaybookVersion } from "../services/playbooks/playbook-versions.js";
 import { resolveStageUses } from "../services/playbooks/stage-uses.js";
 import {
@@ -190,6 +198,7 @@ import {
 import { loadVisibleEntitiesById } from "../services/playbooks/pinned-subject-query.js";
 import { entityReadVisibleWhere } from "../access/entity-read-floor.js";
 import { assertKnownProfileSlug } from "../utils/assert-known-profile-slug.js";
+import { assertStatusesAreOptions } from "../services/playbooks/assert-status-options.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { findDuplicateCandidates } from "../services/duplicates/find-duplicate-candidates.js";
@@ -211,8 +220,10 @@ import {
   resolveRunChoice,
   handedToLine,
 } from "../services/playbooks/run-playbook.js";
+import { runGoalFilingLine } from "../services/playbooks/run-goal-filing.js";
 import {
   alreadyRunningMessage,
+  findLiveRunOfGoalCriteria,
   findLiveRunOfSubject,
   type AlreadyRunningReason,
 } from "../services/playbooks/live-run-of-subject.js";
@@ -354,30 +365,103 @@ function assertGoalPlaceholdersDeclared(
 }
 
 /**
+ * Why a record the person reads cannot be used here, naming the space it is
+ * kept in and ONE next step, offered only when this person can take it:
+ * sharing a playbook and starting it there both ask to write that space, and
+ * sharing also the playbook's own (`assertMayPlace`); an archived space takes
+ * no start, so there only the reason is said. `null` when the person, or the
+ * key they ask with, may not read that space: then nothing is said about it.
+ */
+async function keptElsewhere(
+  database: Awaited<ReturnType<typeof getDb>>,
+  record: { title: string | null; workspaceId: string | null },
+  userId: string,
+  playbook: Pick<Playbook, "workspaceId"> | undefined
+): Promise<string | null> {
+  if (spacesWithinRequestGrant([record.workspaceId!]).length === 0) return null;
+  const [space] = await database
+    .select({
+      id: workspaces.id,
+      name: workspaces.name,
+      archivedAt: workspaces.archivedAt,
+    })
+    .from(workspaces)
+    .where(
+      and(
+        eq(workspaces.id, record.workspaceId!),
+        userVisibleWhere(workspaces.id, userId)
+      )
+    );
+  if (!space) return null;
+  const why = `${record.title?.trim() ? `"${record.title.trim()}"` : "This record"} is kept in the space "${space.name}", so it can’t be used in this space.`;
+  if (!playbook || space.archivedAt) return why;
+  const writes = (workspaceId: string) =>
+    assertWorkspaceWrite(database, userId, { workspaceId }).then(
+      () => true,
+      (err: unknown) => {
+        if (err instanceof TRPCError) return false;
+        throw err;
+      }
+    );
+  const home = playbook.workspaceId;
+  const mine = (await writes(space.id)) && (!home || (await writes(home)));
+  if (!home)
+    return mine
+      ? `${why} Start it in "${space.name}" instead.`
+      : `${why} Somebody who can edit in "${space.name}" can start it there.`;
+  return mine
+    ? `${why} Share the playbook with "${space.name}", then start it there.`
+    : `${why} Somebody who can edit in both spaces can share the playbook with "${space.name}" and start it there.`;
+}
+
+/**
  * Resolve a subject entity id to bind to a run/session: `subject_entity_id`
  * has no FK, so the id must name a record the person can read (the entity
- * read floor) that is usable in the run's space (`usableInSpaceWhere`: its
- * own, or pod-wide). Throws NOT_FOUND otherwise.
+ * read floor) that a run in this space can be about (`subjectReachInSpace`:
+ * pod-wide, the space's own, or one it knows by role that everybody here
+ * reads). Throws NOT_FOUND otherwise, or says why one they read is kept out.
+ * `playbook`: the one being started, so the refusal can say what to do next.
  */
 async function resolveVisibleSubjectId(
   database: Awaited<ReturnType<typeof getDb>>,
   subjectId: string | undefined,
   workspaceId: string | null,
-  ownerId: string
+  ownerId: string,
+  playbook?: Pick<Playbook, "workspaceId">
 ): Promise<string | undefined> {
   if (!subjectId) return undefined;
   const subj = await database.query.entities.findFirst({
-    columns: { id: true },
-    where: and(
-      eq(entities.id, subjectId),
-      entityReadVisibleWhere(ownerId),
-      usableInSpaceWhere(entities.workspaceId, workspaceId, null)
-    ),
+    columns: {
+      id: true,
+      type: true,
+      profileId: true,
+      workspaceId: true,
+      title: true,
+    },
+    where: and(eq(entities.id, subjectId), entityReadVisibleWhere(ownerId)),
   });
-  if (subj) return subj.id;
+  const reach = subj
+    ? await subjectReachInSpace(database, {
+        entity: subj,
+        workspaceId,
+        userId: ownerId,
+      })
+    : "elsewhere";
+  if (subj && reach === "usable") return subj.id;
+  if (subj && reach === "private")
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: subjectKeptPrivate(subj.title),
+    });
+  const kept =
+    subj?.workspaceId && subj.workspaceId !== workspaceId
+      ? await keptElsewhere(database, subj, ownerId, playbook)
+      : null;
+  if (kept) throw new TRPCError({ code: "FORBIDDEN", message: kept });
   throw new TRPCError({
     code: "NOT_FOUND",
-    message: `Subject entity ${subjectId} not found in this workspace`,
+    message:
+      "The record you chose can’t be used in this space: it is kept in another one, or it no longer exists.",
   });
 }
 
@@ -398,7 +482,8 @@ function alreadyRunningFields(
     reason: AlreadyRunningReason;
   },
   /** The goal criteria this call named: those the live run lacks are said. */
-  goalCriterionKeys?: string[]
+  goalCriterionKeys?: string[],
+  on?: "record" | "check"
 ) {
   const goalCriteria = goalCriteriaNotCarriedLine(
     goalCriterionKeys,
@@ -409,7 +494,7 @@ function alreadyRunningFields(
     run: live.run,
     session: live.session as FocusSession | null,
     reason: live.reason,
-    message: alreadyRunningMessage(playbookName, live.reason),
+    message: alreadyRunningMessage(playbookName, live.reason, on),
     proposalId: null as string | null,
   };
 }
@@ -623,8 +708,19 @@ function foldScheduleOrRefuse(
  * nobody accepting anything: its activator pass may start nothing. Set on the
  * context by those passes only; no client can.
  */
-const startPassOf = (ctx: unknown): { atStart?: true } =>
-  (ctx as { atStart?: boolean }).atStart === true ? { atStart: true } : {};
+const startPassOf = (
+  ctx: unknown
+): { atStart?: true; triggers?: TriggersOnUpdate } => {
+  const { atStart, templateTriggers } = ctx as {
+    atStart?: boolean;
+    /** A template's update of this playbook (`reconcileInstalledPlaybook`). */
+    templateTriggers?: TriggersOnUpdate;
+  };
+  return {
+    ...(atStart === true ? { atStart: true as const } : {}),
+    ...(templateTriggers ? { triggers: templateTriggers } : {}),
+  };
+};
 
 /**
  * Converge a playbook's activator rules after its definition or status landed
@@ -632,7 +728,12 @@ const startPassOf = (ctx: unknown): { atStart?: true } =>
  */
 async function convergeActivatorsAfterWrite(
   playbookId: string,
-  actor: { userId: string; agentUserId?: string | null; atStart?: true }
+  actor: {
+    userId: string;
+    agentUserId?: string | null;
+    atStart?: true;
+    triggers?: TriggersOnUpdate;
+  }
 ): Promise<void> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
@@ -733,7 +834,7 @@ export const updateInputSchema = z.object({
   /** See `createInputSchema.stages` — validated, `category` required. */
   stages: playbookStagesSchema.optional(),
   /** See `createInputSchema.criteria`. */
-  criteria: sessionCriteriaSchema.optional(),
+  criteria: playbookCriteriaSchema.optional(),
   /**
    * See `playbookDefinitionSchema.tools` — REPLACES the list (the same
    * all-optional PATCH contract `params` has), the ONE door's schema.
@@ -813,6 +914,10 @@ export async function assertRevisedPlaybookPayload(
     goalTemplate?: unknown;
     params?: unknown;
     subjectProfile?: unknown;
+    criteria?: unknown;
+    metadata?: unknown;
+    stages?: unknown;
+    activators?: unknown;
   };
   await assertPlaybookDefinitionWritable(
     database,
@@ -820,6 +925,15 @@ export async function assertRevisedPlaybookPayload(
       goalTemplate: data.goalTemplate,
       params: data.params,
       subjectProfile: data.subjectProfile,
+      criteria: data.criteria,
+      metadata: data.metadata,
+      stages: data.stages,
+      activators: data.activators,
+      // An update names its row's space; a pending create's payload may carry
+      // it (else the kind is read as the pod sees it, pod-wide first).
+      workspaceId:
+        previous?.workspaceId ??
+        (typeof payload.workspaceId === "string" ? payload.workspaceId : null),
     },
     previous
   );
@@ -1648,21 +1762,88 @@ async function assertSubjectProfileResolves(
  * pending playbook proposal (the shared revise core), so a bad definition is
  * refused with the same message wherever it is written:
  *   - a `subjectProfile` the write carries must name a kind that resolves;
+ *   - a status the write names (a stage's `subjectStatus` / `onApproved`, an
+ *     activator's `status`) must be an option of the kind's declared
+ *     lifecycle, judged over what this write INTRODUCES
+ *     (see {@link assertStatusesAreOptions});
  *   - the goal's placeholders must be declared in `params` — over the MERGED
  *     row (`previous` = the stored row on update), and only for what this
- *     write INTRODUCES (see {@link assertGoalPlaceholdersDeclared}).
+ *     write INTRODUCES (see {@link assertGoalPlaceholdersDeclared});
+ *   - a check's `{ param }` (`windowDays`, a filter's value, `period`,
+ *     `reduce`) belongs to a goal template (`metadata.goal`): in any other
+ *     playbook nothing would fill it, and the check could never be counted
+ *     (`criteriaParamProblems`, as a package's). Over the merged row, when
+ *     the write carries `criteria` or `metadata`, and only what it introduces.
  * The field SHAPES are the procedures' own input schemas
  * (`createInputSchema` / `updateInputSchema`); this is what they cannot say.
  */
 export async function assertPlaybookDefinitionWritable(
   database: Parameters<typeof assertKnownProfileSlug>[0],
-  write: { goalTemplate?: unknown; params?: unknown; subjectProfile?: unknown },
-  previous?: { goalTemplate: unknown; params: unknown },
+  write: {
+    goalTemplate?: unknown;
+    params?: unknown;
+    subjectProfile?: unknown;
+    criteria?: unknown;
+    metadata?: unknown;
+    stages?: unknown;
+    /** The top-level spelling, when the write is not yet folded (a revision). */
+    activators?: unknown;
+    /** The space it is written in: its own profile of a kind wins. */
+    workspaceId?: string | null;
+  },
+  previous?: {
+    goalTemplate: unknown;
+    params: unknown;
+    criteria?: unknown;
+    metadata?: unknown;
+    stages?: unknown;
+    subjectProfile?: unknown;
+  },
   /** The writer, whose floor a dedicated record is read under. */
   reader?: { userId: string }
 ): Promise<void> {
   if (write.subjectProfile !== undefined) {
     await assertSubjectProfileResolves(database, write.subjectProfile, reader);
+  }
+  await assertStatusesAreOptions({
+    write,
+    previous,
+    workspaceId: write.workspaceId,
+  });
+  if (write.criteria !== undefined || write.metadata !== undefined) {
+    // An update's `metadata` is a PATCH merged onto the stored bag.
+    const stored =
+      previous?.metadata && typeof previous.metadata === "object"
+        ? (previous.metadata as Record<string, unknown>)
+        : undefined;
+    const metadata =
+      write.metadata === undefined
+        ? stored
+        : stored && write.metadata && typeof write.metadata === "object"
+          ? { ...stored, ...(write.metadata as Record<string, unknown>) }
+          : write.metadata;
+    // Only what this write INTRODUCES: a stored playbook stays editable,
+    // to fix it too (as the goal's placeholders, above).
+    const before = new Set(
+      previous
+        ? criteriaParamProblems({
+            criteria: previous.criteria,
+            metadata: stored,
+          }).map((p) => p.path.join("."))
+        : []
+    );
+    const problems = criteriaParamProblems({
+      criteria: write.criteria ?? previous?.criteria,
+      metadata,
+    }).filter((p) => !before.has(p.path.join(".")));
+    if (problems.length > 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: `This playbook is no goal template (it has no metadata.goal), so nothing fills a param in its checks: ${problems
+          .map((p) => `${p.path.join(".")} ${p.message}`)
+          .join("; ")}.`,
+      });
+    }
   }
   if (!previous) {
     assertGoalPlaceholdersDeclared({
@@ -1823,8 +2004,19 @@ export async function matchPlaybooks(
           .map((r) => r.id)
       : []
   );
+  // An OFFER for a record looks at its state, not its kind alone. The entity
+  // page's own strip stays the person's menu.
+  const unfit =
+    input.entityId && !forStrip
+      ? await unfitForRecord({
+          userId: ctx.userId,
+          entityId: input.entityId,
+          offered: rows as Playbook[],
+        })
+      : new Set<string>();
   const applicable = rows.filter((r) => {
     const row = r as Playbook;
+    if (unfit.has(row.id)) return false;
     // A playbook dedicated to one record is offered for that record only.
     const dedicated = dedicatedSubjectId(row.subjectProfile);
     if (dedicated && dedicated !== input.entityId?.toLowerCase()) return false;
@@ -2369,6 +2561,10 @@ export const playbooksRouter = router({
           goalTemplate: input.goalTemplate,
           params: input.params,
           subjectProfile: input.subjectProfile,
+          criteria: input.criteria,
+          metadata: input.metadata,
+          stages: input.stages,
+          workspaceId: ctx.workspaceId,
         },
         undefined,
         { userId: ctx.userId }
@@ -2859,6 +3055,10 @@ export const playbooksRouter = router({
           goalTemplate: input.goalTemplate,
           params: input.params,
           subjectProfile: input.subjectProfile,
+          criteria: input.criteria,
+          metadata: input.metadata,
+          stages: input.stages,
+          workspaceId: existing.workspaceId,
         },
         existing,
         { userId: ctx.userId }
@@ -3532,7 +3732,9 @@ export const playbooksRouter = router({
          * ONE LIVE RUN PER OBJECT (founder, 2026-11-16): while the caller's
          * person already has a live run of this playbook on `subjectId`, a
          * run answers `status: "already_running"` with that run and starts
-         * nothing. `true` starts a second run anyway (the person's explicit
+         * nothing. With no subject, the goal criteria the run names
+         * (`trackId` + `goalCriterionKeys`) are what it is the one live run
+         * of. `true` starts a second run anyway (the person's explicit
          * "start another"); that run does not hold the object's live slot.
          * Carried on the proposal `data` so an approved run keeps it.
          */
@@ -3701,7 +3903,8 @@ export const playbooksRouter = router({
         database,
         input.subjectId,
         runWorkspaceId,
-        ctx.userId
+        ctx.userId,
+        playbook
       );
 
       // ONE LIVE RUN PER OBJECT (founder, 2026-11-16, decisions 1–4): a
@@ -3714,12 +3917,27 @@ export const playbooksRouter = router({
       // here) and the 0427 index floors the race. Never for a trial.
       const oneLivePerSubject =
         !input.startAnother && !input.trial && !!subjectId;
-      if (oneLivePerSubject) {
-        const live = await findLiveRunOfSubject({
-          playbookId: playbook.id,
-          subjectId: subjectId!,
-          userId: ctx.userId,
-        });
+      // A run with no object, started from a goal's check, is the one run of
+      // that check instead: a second tab gets it back, never a twin.
+      const oneLivePerCheck =
+        !input.startAnother &&
+        !input.trial &&
+        !subjectId &&
+        !!input.trackId &&
+        !!input.goalCriterionKeys?.length;
+      if (oneLivePerSubject || oneLivePerCheck) {
+        const live = oneLivePerSubject
+          ? await findLiveRunOfSubject({
+              playbookId: playbook.id,
+              subjectId: subjectId!,
+              userId: ctx.userId,
+            })
+          : await findLiveRunOfGoalCriteria({
+              playbookId: playbook.id,
+              userId: ctx.userId,
+              trackId: input.trackId!,
+              criterionKeys: input.goalCriterionKeys!,
+            });
         if (live) {
           // "Run it this way and remember" is the person's choice for the
           // playbook, not for this click: it is kept although nothing starts
@@ -3742,7 +3960,8 @@ export const playbooksRouter = router({
             ...alreadyRunningFields(
               playbook.name,
               live,
-              input.goalCriterionKeys
+              input.goalCriterionKeys,
+              oneLivePerSubject ? "record" : "check"
             ),
             status: "already_running" as const,
             ...(runnerOffer ? { runnerOffer } : {}),
@@ -4100,6 +4319,8 @@ export const playbooksRouter = router({
       });
       const { run, session, parentLink, skipped, held, heldBecause, handedTo } =
         started;
+      const goalFiling =
+        "goalFiling" in started ? started.goalFiling : undefined;
 
       // A live run was found by the spine (the read above raced it, or a
       // concurrent start won the insert): nothing started, the live run is
@@ -4150,6 +4371,8 @@ export const playbooksRouter = router({
         };
       }
 
+      const goalLine = runGoalFilingLine(goalFiling, session.id);
+
       // B6: an agent's direct run is the PERSON's draft and does NOT start
       // until they accept it (`runPlaybook` holds it); say so, so the agent
       // tells them — and never reports a run that is not running.
@@ -4161,11 +4384,13 @@ export const playbooksRouter = router({
           message:
             "Playbook run created as a draft. It belongs to the person and does not start until they accept it in their sessions." +
             (heldBecause ? ` ${PRE_APPROVAL_HELD_LINE[heldBecause]}` : "") +
-            handedToLine(handedTo),
+            handedToLine(handedTo) +
+            goalLine,
           proposalId: null as string | null,
           ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
           ...(parentLink ? { parentLink } : {}),
           ...(handedTo ? { handedTo } : {}),
+          ...(goalFiling ? { goalFiling } : {}),
           ...(runnerOffer ? { runnerOffer } : {}),
         };
       }
@@ -4174,11 +4399,15 @@ export const playbooksRouter = router({
         run,
         session,
         status: "running" as const,
-        message: "Playbook run started" + handedToLine(handedTo),
+        message:
+          "Playbook run started" +
+          handedToLine(handedTo) +
+          (goalLine ? `${handedTo ? "" : "."}${goalLine}` : ""),
         proposalId: null as string | null,
         ...(goalCriteriaLine ? { goalCriteria: goalCriteriaLine } : {}),
         ...(parentLink ? { parentLink } : {}),
         ...(handedTo ? { handedTo } : {}),
+        ...(goalFiling ? { goalFiling } : {}),
         ...(runnerOffer ? { runnerOffer } : {}),
       };
     }),

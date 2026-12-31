@@ -36,6 +36,9 @@ const h = vi.hoisted(() => ({
   perm: null as null | Record<string, unknown>,
 }));
 
+vi.mock("../needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -61,10 +64,6 @@ vi.mock("@synap/jobs", async (importOriginal) => {
     settleParentAutomationRunFromChild: async () => undefined,
   };
 });
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
 vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -76,7 +75,7 @@ vi.mock("../../../utils/permission-check.js", async (importOriginal) => {
   };
 });
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock("../../proposals/expire-lapsed-proposals.js", () => ({
   expireSessionEphemerals: async () => 0,

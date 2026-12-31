@@ -12,6 +12,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AGENT_HOME_VARIABLES,
+  AGENT_SPEC_KEYS,
   AGENT_TEMPLATE_SLUG,
   MCP_ENTRY_SHAPES,
   MCP_ENV_VARIABLES,
@@ -144,6 +145,8 @@ describe("every field is kept in the stored shape", () => {
       launch: null,
       reopen: null,
       doors: null,
+      mark: null,
+      connect: null,
     });
   });
 });
@@ -480,6 +483,31 @@ describe("forward compatibility: a field a newer catalog adds", () => {
     const r = agentSpecSchema.safeParse(NEWER);
     expect(r.success).toBe(false);
     expect(JSON.stringify(r.error?.issues)).toMatch(/sandbox/);
+  });
+
+  it("mark and connect are top-level keys an older pod drops: stripped, the template is still a valid one", () => {
+    const withNew = {
+      ...FULL,
+      mark: "claude",
+      connect: {
+        needsComputer: true,
+        address: "pod",
+        method: "cli",
+        checked: "2026-12-20",
+      },
+    };
+    const olderKeys = new Set<string>(
+      AGENT_SPEC_KEYS.filter((k) => k !== "mark" && k !== "connect")
+    );
+    const asOlderPodReads = Object.fromEntries(
+      Object.entries(withNew).filter(([k]) => olderKeys.has(k))
+    );
+    expect(asOlderPodReads).toEqual(FULL);
+    const r = agentSpecSchema.safeParse(asOlderPodReads);
+    expect(r.success).toBe(true);
+    // This pod keeps them and drops nothing.
+    const mine = parseAgentTemplateSpec(withNew);
+    expect(mine.ok && mine.ignoredKeys).toEqual([]);
   });
 
   it("an unknown key INSIDE a known block is still refused by the pod's reader", () => {

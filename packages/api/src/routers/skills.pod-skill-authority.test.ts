@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
   sets: [] as Array<Record<string, unknown>>,
   inserts: [] as Array<Record<string, unknown>>,
   deletes: 0,
+  /** What the write told the version trigger (`setSkillVersionContext`). */
+  executed: [] as unknown[],
   existing: null as Record<string, unknown> | null,
   admins: new Set<string>(),
   wsRole: undefined as string | undefined,
@@ -60,6 +62,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     query: { skills: { findFirst: async () => h.existing } },
     // A write and its owed fact share one transaction (durable events).
     transaction: async (fn: (tx: unknown) => unknown) => fn(db),
+    execute: async (q: unknown) => {
+      h.executed.push(q);
+      return [];
+    },
   };
   return { ...actual, db, getDb: async () => db };
 });
@@ -78,7 +84,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
 vi.mock("../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => undefined,
   oweEvent: async () => ({
     id: "owed-1",
     at: new Date(),
@@ -123,6 +128,7 @@ beforeEach(() => {
   h.sets.length = 0;
   h.inserts.length = 0;
   h.deletes = 0;
+  h.executed.length = 0;
   h.admins = new Set([OWNER]);
   h.wsRole = undefined;
   h.existing = {
@@ -176,6 +182,10 @@ describe("F6: changing a pod skill someone else wrote", () => {
     await caller(OWNER).update({ id: SKILL_ID, body: "# admin edit" });
     expect(h.sets).toHaveLength(1);
     expect(h.sets[0]).toMatchObject({ body: "# admin edit", approved: false });
+    // The version is on the admin's name, not the row owner's.
+    expect(JSON.stringify(h.executed)).toContain(
+      JSON.stringify(JSON.stringify({ authorId: OWNER })).slice(1, -1)
+    );
   });
 
   it("the author's own edit keeps its approval", async () => {

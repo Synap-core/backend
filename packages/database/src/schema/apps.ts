@@ -46,10 +46,12 @@ export interface AppApprovedRequest {
   workspaceId: string | null;
   /**
    * The explicit place beside `workspaceId` (access model B, 2 Nov 2026,
-   * additive): "space" or "pod". Rows written before it carry none; every
-   * reader parses the place (`parseRequestPlace`) either way.
+   * additive): "space" or "pod"; "podPlace" (decision 097415a5) for a write
+   * at the POD PLACE, the rows in no space (`workspaceId` null). Rows written
+   * before it carry none; every reader parses the place
+   * (`parseRequestPlace`) either way.
    */
-  scope?: "space" | "pod";
+  scope?: "space" | "pod" | "podPlace";
 }
 
 /**

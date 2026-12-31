@@ -8,6 +8,10 @@
  *                    validated (1-100, warn below critical), merged into
  *                    `pod_settings.settings.resourceAlerts`.
  *   storage        — what fills each disk, by category (`readStorageUsage`).
+ *   delivery       — whether what happened is being handled on time: what
+ *                    waits, retries and was given up on, per delivery lane
+ *                    (`services/pod-health/delivery.ts`).
+ *   retryDelivery  — put back what delivery gave up on, so it is tried again.
  *   forecasts      — what the pod forecasts (each disk's used space, growth
  *                    a day, days until full and the history fitted): the
  *                    SAME evaluation `get` reads (`podForecasts`); the frame
@@ -24,6 +28,10 @@
  *                    signed-in pod admin person only, never a key or an
  *                    agent; who and when land with the value
  *                    (`services/waits/hold-resume-evaluation.ts`).
+ *   needsYouProjection      — whether the needs-you projector is on (the pod
+ *                    setting `needsYouProjection`; absent = off).
+ *   setNeedsYouProjection   — turn it on or off: a signed-in pod admin person
+ *                    only, never a key or an agent.
  *   requestAction  — ask the host to trim the build cache, remove old release
  *                    images, or restart one service (never Postgres). Writes
  *                    a request file the host engine takes; never runs a host
@@ -38,7 +46,15 @@ import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
 import { router, podAdminProcedure } from "../trpc.js";
 import { requireUserId } from "../utils/user-scoped.js";
-import { writePodSettingsKey } from "../services/media-copy/backfill-media-copy.js";
+import {
+  readPodSettingsKey,
+  writePodSettingsKey,
+} from "../services/media-copy/backfill-media-copy.js";
+import { NEEDS_YOU_PROJECTION_SETTING } from "../services/signals/attention-projection/reactor.js";
+import {
+  NEEDS_YOU_SHADOW_SETTING,
+  type NeedsYouShadowState,
+} from "../services/signals/attention-projection/shadow.js";
 import {
   applyThresholdsPatch,
   HOST_ACTIONS,
@@ -53,6 +69,10 @@ import {
 } from "../services/pod-health/index.js";
 import { podForecasts } from "../services/pod-health/forecast.js";
 import { readStorageUsage } from "../services/pod-health/storage-usage.js";
+import {
+  readDeliveryHealth,
+  retryGivenUpDeliveries,
+} from "../services/pod-health/delivery.js";
 import { readPodHealthAnalysis } from "../services/pod-health/analysis.js";
 import {
   readHoldResumeEvaluationState,
@@ -109,6 +129,15 @@ export const podHealthRouter = router({
   // place that already knows it, never a directory walk; null = not measured.
   storage: podAdminProcedure.query(() => readStorageUsage()),
 
+  delivery: podAdminProcedure.query(() => readDeliveryHealth()),
+
+  retryDelivery: podAdminProcedure.mutation(async ({ ctx }) => {
+    const userId = requireUserId(ctx.userId);
+    const result = await retryGivenUpDeliveries();
+    logger.info({ userId, ...result }, "Given-up deliveries put back");
+    return result;
+  }),
+
   setThresholds: podAdminProcedure
     .input(
       z
@@ -154,6 +183,36 @@ export const podHealthRouter = router({
         userId: requireUserId(ctx.userId),
         choice: input.choice,
       });
+    }),
+
+  needsYouProjection: podAdminProcedure.query(async () => {
+    const [on, state] = await Promise.all([
+      readPodSettingsKey(NEEDS_YOU_PROJECTION_SETTING),
+      readPodSettingsKey(NEEDS_YOU_SHADOW_SETTING),
+    ]);
+    const shadow = (state as NeedsYouShadowState | null)?.shadow;
+    return {
+      enabled: on === true,
+      // The last comparison with today's read; null = none ran yet.
+      lastRun: shadow
+        ? { at: shadow.at, differences: shadow.onlyLive + shadow.onlyTable }
+        : null,
+    };
+  }),
+
+  setNeedsYouProjection: podAdminProcedure
+    .input(z.object({ enabled: z.boolean() }))
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only a pod admin signed in to pod admin can turn the needs-you projection on or off."
+      );
+      await writePodSettingsKey(NEEDS_YOU_PROJECTION_SETTING, input.enabled);
+      logger.info(
+        { userId: ctx.userId, enabled: input.enabled },
+        "needs-you projection: the pod setting was changed"
+      );
+      return { enabled: input.enabled };
     }),
 
   requestAction: podAdminProcedure

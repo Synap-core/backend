@@ -33,6 +33,20 @@ export const ONBOARDING_SCAFFOLD_SYSTEM_DATA = {
   [ONBOARDING_SCAFFOLD_SYSTEM_DATA_KEY]: true,
 } as const;
 
+/**
+ * The installer's own mark of WHICH seed a row is: the template's key
+ * (`kind:title` as the template wrote it). A person may rename the row; the key
+ * stays, so a later update recognises it (and a deleted one) and never writes
+ * the seed again beside it. Matching by the current title cannot tell.
+ */
+export const ONBOARDING_SEED_KEY_SYSTEM_DATA_KEY = "seedKey";
+export function onboardingSeedSystemData(seedKey: string) {
+  return {
+    ...ONBOARDING_SCAFFOLD_SYSTEM_DATA,
+    [ONBOARDING_SEED_KEY_SYSTEM_DATA_KEY]: seedKey,
+  };
+}
+
 export const entities = pgTable(
   "entities",
   {

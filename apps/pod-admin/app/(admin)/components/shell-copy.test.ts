@@ -1,8 +1,18 @@
-import { describe, expect, it } from "vitest";
-import { catalogProblems, createT } from "@synap-core/types/i18n";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  catalogProblems,
+  createT,
+  setAmbientCatalogLocale,
+} from "@synap-core/types/i18n";
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
-import { NAV_GROUPS, NAV_SECTIONS, navItem } from "../../../lib/console-nav";
-import { en, fr } from "./copy";
+import {
+  NAV_GROUPS,
+  NAV_ITEMS,
+  NAV_SECTIONS,
+  navItem,
+  type NavId,
+} from "../../../lib/console-nav";
+import { en, fr, navWord } from "./copy";
 import { en as displayEn, fr as displayFr } from "../display/_lib/copy";
 import { en as hubEn, fr as hubFr } from "./section-hub-copy";
 
@@ -105,5 +115,26 @@ describe("the shell's catalogs", () => {
         expect(hubEn[`page.${id}` as keyof typeof hubEn], id).toBeTruthy();
       }
     }
+  });
+});
+
+describe("a page's name outside the side nav", () => {
+  afterEach(() => setAmbientCatalogLocale("en"));
+
+  it("is the nav table's word in English and has a French word for every page", () => {
+    for (const item of NAV_ITEMS) {
+      const id = item.id as NavId;
+      expect(navWord(id), id).toBe(item.label);
+      if (!item.kind) {
+        expect(en[`nav.page.${id}` as keyof typeof en], id).toBe(item.label);
+      }
+    }
+    setAmbientCatalogLocale("fr");
+    expect(navWord("intelligence")).toBe("Fournisseurs d’IA");
+    for (const item of NAV_ITEMS) {
+      expect(navWord(item.id as NavId), item.id).not.toMatch(/^nav\.|^$/);
+    }
+    expect(navWord("home")).toBe("Accueil");
+    expect(navWord("computers")).toBe("Appareils");
   });
 });

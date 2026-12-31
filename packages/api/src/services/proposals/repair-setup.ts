@@ -5,13 +5,15 @@
  * key goes (finding 91a3bfd3; plan d717d6ac addendum B, founder defaults B1
  * and B2, 16 Nov 2026).
  *
- * ONE model, two kinds of proposal:
+ * ONE model, three kinds of proposal:
  *   - `capability.install` of a capability: its setup is the read-time
  *     projection (`proposal-setup.ts`), one row per manifest param, each
  *     with the manifest's `obtain` steps;
  *   - `vault.request` with no secret the approval could grant: one row, the
  *     key the agent asked for (its approval would refuse "No secret in your
- *     vault matches X" — the same read decides both, `vault-request-secrets.ts`).
+ *     vault matches X" — the same read decides both, `vault-request-secrets.ts`);
+ *   - `capability/add_credential` or `update_credential` that was sent a key:
+ *     one row, the key.
  *
  * ONE write rule, on the server (B1), so pod admin, desktop and phone cannot
  * drift: VAULT FIRST, then one revision carrying refs only.
@@ -50,6 +52,14 @@ import {
   matchRequestedSecrets,
   vaultRequestFields,
 } from "./vault-request-secrets.js";
+import {
+  credentialUpdateRequest,
+  isCredentialRequest,
+} from "./credential-update-request.js";
+import {
+  CREDENTIAL_KEY_SETUP_PARAM,
+  credentialUpdateSetup,
+} from "./proposal-setup.js";
 
 /** The row name a `vault.request`'s setup row goes by. */
 export const VAULT_REQUEST_SETUP_PARAM = "secret";
@@ -101,7 +111,7 @@ type SetupSource = {
   data: unknown;
 };
 
-type SetupKind = "install" | "vault_request";
+type SetupKind = "install" | "vault_request" | "credential_update";
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -124,6 +134,11 @@ export function setupRepairKind(p: {
     return typeof vaultRequestFields(p.data).secretId === "string"
       ? null
       : "vault_request";
+  }
+  if (isCredentialRequest(p)) {
+    return credentialUpdateRequest(p.data)?.needsKey
+      ? "credential_update"
+      : null;
   }
   return null;
 }
@@ -197,6 +212,8 @@ export async function describeSetupRepair(
           userId
         )
       ).get(source.id) ?? null;
+  } else if (kind === "credential_update") {
+    setup = credentialUpdateSetup(source.data);
   } else {
     setup = await vaultRequestSetup(source, userId);
   }
@@ -352,6 +369,15 @@ export async function buildSetupRepair(args: {
     const ref = set[VAULT_REQUEST_SETUP_PARAM];
     return {
       fields: { secretId: parseVaultReference(ref) },
+      secretsCreated,
+    };
+  }
+  if (kind === "credential_update") {
+    return {
+      fields: {
+        newKeySecretId: parseVaultReference(set[CREDENTIAL_KEY_SETUP_PARAM]),
+        newKeyIsNew: entries[CREDENTIAL_KEY_SETUP_PARAM]!.kind === "new",
+      },
       secretsCreated,
     };
   }

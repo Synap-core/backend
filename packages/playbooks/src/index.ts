@@ -23,6 +23,7 @@ import type {
   AskOnLapse,
   AskResolvedBy,
   AskResolvesWhen,
+  SlotAnchor,
 } from "@synap-core/types/ask";
 
 // ── Executor — the agnostic "hands" ──────────────────────────────────────────
@@ -198,6 +199,10 @@ export * from "./run-tools.js";
 // `export *` does not bring a name into LOCAL scope: the composition merge
 // below unions `tools` with this reader.
 import { readToolsList } from "./run-tools.js";
+import {
+  isTerminalLifecycleCategory,
+  type LifecycleCategory,
+} from "@synap-core/types/lifecycle";
 
 /**
  * Fallback used only when a pinned list has nobody eligible. The filter and
@@ -333,6 +338,8 @@ export const OUTPUT_RETIRED_REASONS = [
   // Dropped on purpose: a lapsed question whose default is `drop`, or a
   // commitment the person dropped from "Waiting long". §11.4 expiry.
   "dropped",
+  // Replaced by a newer question on the same matter.
+  "superseded",
 ] as const;
 
 export type OutputRetiredReason = (typeof OUTPUT_RETIRED_REASONS)[number];
@@ -646,9 +653,20 @@ export interface ExpectedOutput {
    */
   ref?: OutputRef | null;
   /**
+   * WHERE on an object the question was asked: a comment's passage or an ask
+   * block's heading. SERVER-STAMPED (`services/focus-sessions/slot-anchor.ts`),
+   * never authored; the card links back to it (`askCardView().about`).
+   */
+  anchor?: SlotAnchor;
+  /**
+   * When the person handed it back ("Not mine", the unblock door). SERVER-
+   * STAMPED receipt: the room projector stamps the cards posted before it.
+   */
+  handedBackAt?: string;
+  /**
    * The `SessionCriterion.key` this slot STANDS FOR. Set only on a slot whose
    * `kind` is the criterion-slot kind (`CRITERION_SLOT_KIND`, `@synap-core/types`),
-   * written once at the escalation that files the slot
+   * written once by the door that files the slot
    * (api `services/focus-sessions/evaluations/record.ts`) and never by a client.
    *
    * It exists because the slot's own `label` is PROSE (`Check: <statement>`,
@@ -786,6 +804,12 @@ export interface ExpectedOutput {
    * note · 29 Sep") instead of inventing an agent.
    */
   askCause?: SlotAskCause;
+  /**
+   * How many times this owed ask was revised, plus one (decision 36d5d901,
+   * D6). Absent = 1. SERVER-STAMPED (`stampAskProvenance`) when a still-owed
+   * slot's ask changes; the room projector edits the card that is behind.
+   */
+  askVersion?: number;
   /**
    * The relation type written OUTPUT → SUBJECT when this slot is satisfied
    * (e.g. `made_for`, `derived_from`). DECLARED by the playbook author (or the
@@ -1069,7 +1093,13 @@ export interface SlotAskCause {
   at?: string;
 }
 export type SlotAskCauseKind =
-  "decision" | "gate" | "run" | "external_approval" | "param" | "criterion";
+  | "decision"
+  | "gate"
+  | "run"
+  | "external_approval"
+  | "param"
+  | "criterion"
+  | "playbook";
 
 export interface SlotAskOption {
   label: string;
@@ -1575,6 +1605,12 @@ export interface PlaybookStageEndAsk {
   ask: SlotAsk;
   /** A `choose` ask's options read from the pod at raise time. */
   optionsFrom?: PlaybookStageEndAskOptionsFrom;
+  /**
+   * The "go" answer: a `choose` option's value (its label when it has none), or
+   * `"yes"` for a `confirm`. Answering with it moves the run to the next stage;
+   * any other answer leaves the stage as it is. Absent: no answer moves it.
+   */
+  advanceOn?: string;
 }
 
 /**
@@ -1792,6 +1828,56 @@ export function stagesMapSubjectStatus(stages: readonly unknown[]): boolean {
       stageStatusValue(s, "subjectStatus") !== null ||
       stageStatusValue(s, "onApproved") !== null
   );
+}
+
+/** Where a record stands on its kind's declared path: its status key and the kind's statuses. */
+export interface SubjectPath {
+  current: string | null;
+  options: ReadonlyArray<{ key: string; category?: string | null }>;
+}
+
+/**
+ * Is there work left for this playbook on a record where it stands? A paid
+ * invoice was bound to "Bill a client" because one of its stages is "paid".
+ *  - a playbook that names the status as one of its starts (an activator) fits;
+ *  - a finished record fits no other;
+ *  - an open one past every status the stages carry is past the playbook.
+ * No path, or no status, is not judged here (true). PURE: the caller loads the
+ * path (the kind's statuses) and the playbook's `subjectProfile` and `stages`.
+ */
+export function workLeft(
+  p: { subjectProfile: unknown; stages: unknown },
+  path: SubjectPath | null | undefined
+): boolean {
+  if (!path || path.current === null) return true;
+  const { current, options } = path;
+  const raw = (p.subjectProfile as { activators?: unknown } | null)?.activators;
+  const startsAt = (Array.isArray(raw) ? raw : []).some((a) => {
+    const status = (a as { status?: unknown } | null)?.status;
+    return Array.isArray(status)
+      ? status.includes(current)
+      : status === current;
+  });
+  if (startsAt) return true;
+  const at = options.findIndex((o) => o.key === current);
+  if (
+    isTerminalLifecycleCategory(
+      options[at]?.category as LifecycleCategory | null | undefined
+    )
+  )
+    return false;
+  // A status its path does not know: nothing says what it means, so no.
+  if (options.length > 0 && at < 0) return false;
+  const stages = Array.isArray(p.stages) ? (p.stages as unknown[]) : [];
+  if (!stagesMapSubjectStatus(stages)) return true;
+  if (stageForSubjectStatus(stages, current) !== null) return true;
+  const last = Math.max(
+    -1,
+    ...options.map((o, i) =>
+      stageForSubjectStatus(stages, o.key) !== null ? i : -1
+    )
+  );
+  return at < last;
 }
 
 /**
@@ -3019,6 +3105,14 @@ export interface CapabilityDefinition {
    * capability as `metadata.fills`.
    */
   fills?: string[];
+  /**
+   * The cheap read that proves a saved key (decision 746c54ba): the name of
+   * ONE of this capability's own declarative read skills, run with no
+   * parameters. The applier stamps it on the installed capability as
+   * `metadata.keyCheck`; `capabilities.credentials.check` runs it with the
+   * key just saved. Absent: a saved key is only saved, nothing is proven.
+   */
+  keyCheck?: { skill: string };
   /**
    * Where the capability runs and how a computer installs, checks and removes
    * it (installer reconciliation f75fbb48 §3.5): `placement`, `install`,

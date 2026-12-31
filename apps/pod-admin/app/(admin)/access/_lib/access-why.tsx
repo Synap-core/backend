@@ -4,10 +4,12 @@
  * WHY — a cell of "Who can do what" (the matrix cell's drawer pattern, the
  * shared `DetailDrawer`, as Approvals › By work draws its own): the level as
  * a mark, where it holds, the source that gives it (a door), the computer
- * that holds it below its own (a door), and ONE primary action, Change,
- * which opens the holder's Change dialog (design 3A) on the clicked area:
- * scrolled to it, its control focused. An app's access is changed on its
- * page; an ended holder offers nothing to change. With the Space chip set,
+ * that holds it below its own (a door), and ONE primary action. An agent's
+ * and a computer's access has one home, its own page: the action is the door
+ * there, on the clicked area. For a key or a person, Change opens the Change
+ * dialog (design 3A) on that area: scrolled to it, its control focused. An
+ * app's access is changed on its page; an ended holder offers nothing to
+ * change. With the Space chip set,
  * the cell is its level in that space, and the subtitle names the space.
  */
 
@@ -16,6 +18,11 @@ import Link from "next/link";
 import { useState } from "react";
 import { areaLevelLabel, type AccessAreaId } from "@synap-core/types/grants";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import {
+  agentAccessHref,
+  computerAccessHref,
+  personAccessHref,
+} from "../../../../lib/console-nav";
 import { trpc } from "../../../../lib/trpc";
 import { DetailDrawer } from "../../components/detail-drawer";
 import { ACCESS_CATALOGS } from "../../../_lib/access/copy";
@@ -89,17 +96,15 @@ export function AccessWhyDrawer({
       {holder && cell ? (
         <div className="flex flex-col gap-4 pb-4">
           {holder.state === "ended" ? (
-            <p className="text-[12.5px] text-foreground/75">{t("why.ended")}</p>
+            <p className="type-meta text-foreground/75">{t("why.ended")}</p>
           ) : cell.unread ? (
-            <p className="text-[12.5px] text-foreground/75">
-              {t("why.unread")}
-            </p>
+            <p className="type-meta text-foreground/75">{t("why.unread")}</p>
           ) : cell.level === "none" && !cell.clippedBy ? (
-            <p className="text-[12.5px] text-foreground/75">
+            <p className="type-meta text-foreground/75">
               {t("why.nothing", { area })}
             </p>
           ) : (
-            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-[12.5px]">
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 type-meta">
               {cell.level !== "none" ? (
                 <>
                   <dt className="text-foreground/65">{t("why.where")}</dt>
@@ -138,7 +143,7 @@ export function AccessWhyDrawer({
             </dl>
           )}
           {cell.unread !== true && cell.partial ? (
-            <p className="text-[12px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("why.partial", { area })}
             </p>
           ) : null}
@@ -146,6 +151,7 @@ export function AccessWhyDrawer({
             <WhyActions
               holder={{ kind: holder.kind, id: holder.id }}
               href={holderHref(holder)}
+              home={accessHome(holder, target!.area)}
               name={holder.name}
               area={target!.area}
             />
@@ -156,24 +162,49 @@ export function AccessWhyDrawer({
   );
 }
 
+/** The page where this holder's access is changed, when it has one. */
+function accessHome(
+  holder: NonNullable<AccessGridRow["holder"]>,
+  area: AccessAreaId
+): string | null {
+  switch (holder.kind) {
+    case "agent":
+      return agentAccessHref(holder.id, area);
+    case "computer":
+      return computerAccessHref(holder.id, area);
+    case "device":
+      return holder.computerId
+        ? computerAccessHref(holder.computerId, area)
+        : null;
+    case "member":
+      return personAccessHref(holder.id, area);
+    default:
+      return null;
+  }
+}
+
 /**
  * The drawer's actions, from the holder's own reading (`access.forHolder`,
  * the one the panel and the dialog read): Change when the viewer may change
- * it, an app's page for an app, else why not; and the holder's page.
+ * it (the door to its page when it has that home, else the dialog), an app's
+ * page for an app, else why not; and the holder's page.
  */
 function WhyActions({
   holder,
   href,
+  home,
   name,
   area,
 }: {
   holder: HolderRef;
   href: string | null;
+  home: string | null;
   name: string;
   /** The cell's area: Change opens the dialog on it. */
   area: AccessAreaId;
 }) {
   const t = useT(WHO_CAN_CATALOGS);
+  const ta = useT(ACCESS_CATALOGS);
   const read = useHolderAccess(holder);
   const utils = trpc.useUtils();
   const [editing, setEditing] = useState(false);
@@ -193,15 +224,22 @@ function WhyActions({
   if (notTheirs(read.error) || read.error || !reading)
     return <div className="flex gap-2">{open}</div>;
   const canChange = reading.changeDoor === "editor" && reading.mayChange;
+  // A person's reading has no editor: their pod role and spaces are changed
+  // on their page, so their Change is always that door.
+  const door = holder.kind === "member" || canChange ? home : null;
   return (
     <div className="flex flex-col gap-2">
       {reading.changeDoor === "app-page" ? (
-        <p className="text-[12px] text-foreground/65">{t("why.app")}</p>
+        <p className="type-meta text-foreground/65">{t("why.app")}</p>
       ) : reading.changeDoor === "editor" && !reading.mayChange ? (
-        <p className="text-[12px] text-foreground/65">{t("why.whoMay")}</p>
+        <p className="type-meta text-foreground/65">{t("why.whoMay")}</p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        {canChange ? (
+        {door ? (
+          <Button as={Link} href={door} size="md" color="primary" radius="md">
+            {ta("access.changeOnPage", { name })}
+          </Button>
+        ) : canChange ? (
           <Button
             size="md"
             color="primary"
@@ -211,7 +249,7 @@ function WhyActions({
             {t("why.change")}
           </Button>
         ) : null}
-        {open}
+        {door ? null : open}
       </div>
       {editing ? (
         <AccessEditor

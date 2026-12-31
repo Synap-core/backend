@@ -28,7 +28,7 @@
  */
 import { z } from "zod";
 import { untilProblem } from "../lifecycle/hold.js";
-import { isAskInstant } from "./index.js";
+import { isAskInstant, type Ask } from "./index.js";
 
 // ─── Subject key ────────────────────────────────────────────────────────────
 
@@ -63,6 +63,30 @@ export function normalizeAskSubjectKey(key: string): string {
   const k = key.trim();
   const i = k.indexOf(":");
   return i < 0 ? k : `${k.slice(0, i).toLowerCase()}${k.slice(i)}`;
+}
+
+/**
+ * THE CAUSE of an ask, as `cause:<kind>:<ref>`, or null: two asks with the
+ * same cause are one thing for the person to do, whichever session asked
+ * (plan aad5dabc S4). Only where doing it once is a fact every asker can use:
+ *   - `provide` a connection: `cause:connection:<service>`;
+ *   - `act` naming its `subjectKey`: `cause:act:<subject key>`.
+ * Never a confirm, choose or form (the same words can mean two things in two
+ * sessions), a secret (its answer lets ONE agent read it) or a file (it has no
+ * name). Pure.
+ */
+export function askCauseKeyOf(
+  slot: { ask?: unknown; subjectKey?: unknown } | null | undefined
+): string | null {
+  const ask = slot?.ask as Ask | null | undefined;
+  if (ask?.mode === "provide" && ask.provide.kind === "connection") {
+    const service = ask.provide.service.trim().toLowerCase();
+    return service ? `cause:connection:${service}` : null;
+  }
+  if (ask?.mode === "act" && isAskSubjectKey(slot?.subjectKey)) {
+    return `cause:act:${normalizeAskSubjectKey(slot.subjectKey)}`;
+  }
+  return null;
 }
 
 export const AskSubjectKeySchema = z

@@ -60,6 +60,7 @@ import {
 } from "@synap/database/schema";
 import { DAY_MS, MINUTE_MS } from "@synap-core/types/time";
 import { listRuns } from "../index.js";
+import { pgliteRecordRuleDdl } from "../../../__tests__/pglite-ddl.js";
 
 type ColumnLike = {
   name: string;
@@ -137,8 +138,8 @@ async function insertProposal(row: {
 }) {
   await h.client!.query(
     `insert into proposals (id, proposal_type, target_type, target_id, status,
-       correlation_id, session_id, workspace_id, project_id, created_at, reviewed_at, data)
-     values ($1,$2,'capability','t','approved',$3,$4,null,$5,$6,$6,$7::jsonb)`,
+       correlation_id, session_id, workspace_id, project_id, created_at, reviewed_at, data, created_by)
+     values ($1,$2,'capability','t','approved',$3,$4,null,$5,$6,$6,$7::jsonb,'${USER}')`,
     [
       row.id,
       row.proposalType,
@@ -200,11 +201,17 @@ beforeAll(async () => {
   ]) {
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   }
+  // The requests its doors list are asked for the records they name.
+  await h.client!.exec(pgliteRecordRuleDdl());
   // A KNOWN principal (Sites W2 S2): an id with no `users` row is an unknown
   // principal and reads no pod-level row (pod-wide globals, pod-visible
-  // workspaces) — `podReaderWhere`. This fixture models provisioned users.
+  // workspaces) — `podReaderWhere`. Nor does a person with no seat, so this
+  // fixture's people are pod members.
   await h.client!.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
+  );
+  await h.client!.exec(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), '${USER}', 'member')`
   );
 });
 
@@ -400,8 +407,8 @@ describe("RunScope.sessionId — the capability-run session lens", () => {
     );
     await h.client!.query(
       `insert into proposals (id, proposal_type, target_type, target_id, status,
-         correlation_id, session_id, workspace_id, project_id, created_at, reviewed_at, data)
-       values ($1,'capability.run','capability','t','approved',$2,$3,null,null,$4,$4,$5::jsonb)`,
+         correlation_id, session_id, workspace_id, project_id, created_at, reviewed_at, data, created_by)
+       values ($1,'capability.run','capability','t','approved',$2,$3,null,null,$4,$4,$5::jsonb,'${USER}')`,
       [
         QUEUING,
         randomUUID(),
@@ -464,8 +471,8 @@ describe("RunScope.sessionId — the capability-run session lens", () => {
     );
     await h.client!.query(
       `insert into proposals (id, proposal_type, target_type, target_id, status,
-         correlation_id, session_id, workspace_id, project_id, created_at, reviewed_at, data)
-       values ($1,'capability.run','capability','t','approved',$2,$3,null,null,$4,$4,$5::jsonb)`,
+         correlation_id, session_id, workspace_id, project_id, created_at, reviewed_at, data, created_by)
+       values ($1,'capability.run','capability','t','approved',$2,$3,null,null,$4,$4,$5::jsonb,'${USER}')`,
       [
         QUEUING,
         randomUUID(),

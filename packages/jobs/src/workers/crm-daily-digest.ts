@@ -10,7 +10,7 @@
  *     zone (`users.timezone`), never the server's midnight
  *   - Queries channel metadata cache — no Unipile API calls (O(1) DB query)
  *   - Only posts if there is something actionable to report
- *   - Posts to the user's personal channel using the same pattern as hydration-summary-post
+ *   - Posts to the user's personal channel
  *   - Realtime broadcast so the message appears immediately if the user is online
  *
  * The unread flag in channel.metadata is set by webhooks-inbound.ts on every
@@ -62,7 +62,7 @@ interface ChannelMetadata {
   unread?: boolean;
 }
 
-// ── Personal channel resolution (mirrors hydration-summary-post) ──────────────
+// ── Personal channel resolution ──────────────
 
 async function resolvePersonalChannelId(userId: string): Promise<string> {
   // Canonical race-safe resolver (orchestrator-keyed, dedups against the 0182
@@ -165,11 +165,16 @@ function buildDigestContent(
 
 // ── Data fetchers ─────────────────────────────────────────────────────────────
 
-async function getUnreadThreadsForUser(
+/**
+ * The person's OWN unread conversations: a conversation is private to whoever
+ * has it (`channelVisibilityWhere`).
+ */
+export async function getUnreadThreadsForUser(
   userId: string
 ): Promise<UnreadThread[]> {
   const linked = await db.query.channels.findMany({
     where: and(
+      eq(channels.userId, userId),
       eq(channels.channelType, ChannelType.EXTERNAL),
       eq(channels.contextObjectType, "entity"),
       drizzleSql`${channels.metadata}->>'unread' = 'true'`
@@ -177,7 +182,7 @@ async function getUnreadThreadsForUser(
     columns: { metadata: true, externalSource: true },
   });
 
-  // Only include channels owned by (or accessible to) this user's accounts
+  // Of those, only the tools they still have connected.
   const userAccounts = await db.query.messagingAccounts.findMany({
     where: and(
       eq(messagingAccounts.userId, userId),

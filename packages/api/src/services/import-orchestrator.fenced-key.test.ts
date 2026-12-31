@@ -73,8 +73,11 @@ const h = vi.hoisted(() => ({
  * own read (`workspaceId`) and the grant rung's stored-kind read (`slug`).
  */
 function selectRows(columns: Record<string, unknown>): unknown[] {
+  // The stored-kind read also carries the row's space (where an update is
+  // checked when its door names none, decision 097415a5): kind first.
+  if ("slug" in columns)
+    return [{ slug: "company", type: "company", workspaceId: null }];
   if ("workspaceId" in columns) return [{ workspaceId: null }];
-  if ("slug" in columns) return [{ slug: "company", type: "company" }];
   return [];
 }
 const chain = (rows: unknown[]) => {
@@ -174,7 +177,8 @@ vi.mock("./intake/record-import-intake.js", async (importOriginal) => ({
 vi.mock("../utils/event-backed-proposal.js", () => ({
   createEventBackedProposal: h.propose,
 }));
-vi.mock("../import/import-deep.js", () => ({
+vi.mock("../import/import-deep.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   deepStructureImportItems: h.deep,
   makeGraphResolver: () => async () => null,
 }));
@@ -690,7 +694,7 @@ describe("the record-level fence", () => {
       {
         op: "create_project",
         ref: "vproject0",
-        name: "WineSafe",
+        name: "TrailMate",
         ...(resilient ? { resilient: true as const } : {}),
       },
     ];

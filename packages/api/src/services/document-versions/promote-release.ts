@@ -57,6 +57,7 @@ import {
   endedByNoPersonSet,
   actionProposalNotifications,
   inArray,
+  isNull,
   ne,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -278,10 +279,10 @@ export async function promoteDocumentVersion(
   if (refusal) throw new DocumentReleaseError("FORBIDDEN", refusal);
 
   // The fan-out origin, read before the write (a release through a sync
-  // import's proposal is `sync`, as `recordDomainMutation` resolved it).
+  // import's proposal is `sync`).
   const origin = input.proposalId
     ? await (
-        await import("../../utils/domain-mutation.js")
+        await import("../../utils/fan-out-origin.js")
       ).resolveFanOutOrigin({
         proposalId: input.proposalId,
         subjectType: "document",
@@ -300,7 +301,9 @@ export async function promoteDocumentVersion(
         releasedVersionId: documents.releasedVersionId,
       })
       .from(documents)
-      .where(eq(documents.id, input.documentId))
+      .where(
+        and(eq(documents.id, input.documentId), isNull(documents.deletedAt))
+      )
       .for("update");
     if (!locked) {
       throw new DocumentReleaseError("NOT_FOUND", "Document not found");

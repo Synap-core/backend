@@ -22,7 +22,8 @@
  *                   (`subjectProfile.profileSlug`), keeping only those whose
  *                   subject filter passes and, when the playbook maps stages
  *                   to the subject's status, whose stages cover the subject's
- *                   current status. Playbooks of the session's space are
+ *                   current status, and with work left for it ({@link workLeft}:
+ *                   none on a finished subject). Playbooks of the session's space are
  *                   tried before pod-wide ones; exactly ONE binds, several
  *                   are an offer.
  *   3 `parent`    — the parent session follows an active playbook: the child
@@ -50,6 +51,7 @@ import {
   validatePlaybookParams,
   fillParamsFromSubject,
   isAbsentParamValue,
+  workLeft,
 } from "@synap/playbooks";
 import { evaluateSubjectFilter } from "../playbooks/subject-filter.js";
 import {
@@ -88,6 +90,11 @@ export interface BindingSituation {
     title?: string | null;
     preview?: string | null;
     properties: Record<string, unknown>;
+    /** Its declared path and where it stands on it; absent = it has none. */
+    path?: {
+      current: string | null;
+      options: ReadonlyArray<{ key: string; category?: string | null }>;
+    } | null;
   } | null;
   /** The parent session, when this one has one the caller owns. */
   parent?: {
@@ -166,7 +173,8 @@ function subjectFits(
   const kind = declaredSubjectKind(p);
   const dedicated = dedicatedSubjectId(p.subjectProfile);
   if (dedicated && dedicated !== (subject?.id ?? null)) return false;
-  return kind == null || kind === (subject?.kind ?? null);
+  if (kind == null) return true;
+  return kind === (subject?.kind ?? null) && workLeft(p, subject?.path);
 }
 
 /** Rung 2: the subject passes the playbook's filter and status coverage. */
@@ -175,6 +183,7 @@ function coversSubject(
   subject: NonNullable<BindingSituation["subject"]>
 ): boolean {
   if (declaredSubjectKind(p) !== subject.kind) return false;
+  if (!workLeft(p, subject?.path)) return false;
   const dedicated = dedicatedSubjectId(p.subjectProfile);
   if (dedicated && dedicated !== (subject.id ?? null)) return false;
   const filter = (p.subjectProfile as { filter?: unknown } | null)?.filter;

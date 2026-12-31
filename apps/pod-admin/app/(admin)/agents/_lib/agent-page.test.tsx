@@ -138,7 +138,7 @@ describe("/agents/[id] — the agent's page in the console", () => {
     const html = renderToStaticMarkup(<AgentPage />);
     expect(html).toContain(`href="/devices/${COMPUTER}"`);
     expect(html).toContain(`href="/keys?q=Build%20worker"`);
-    expect(html).toContain(`href="/members?focus=${OWNER}"`);
+    expect(html).toContain(`href="/members/${OWNER}"`);
     expect(text(html)).toContain("Ada Lovelace");
   });
 

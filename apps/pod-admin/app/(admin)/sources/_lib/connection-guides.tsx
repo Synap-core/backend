@@ -20,7 +20,7 @@ export function SaveOnceBanner() {
         className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500"
         aria-hidden
       />
-      <p className="text-[11.5px] text-foreground/70">{t("reveal.once")}</p>
+      <p className="type-meta text-foreground/70">{t("reveal.once")}</p>
     </div>
   );
 }
@@ -35,7 +35,7 @@ export function LabeledSnippet({
   const t = useT(WEBHOOK_SOURCE_CATALOGS);
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-[11px] uppercase tracking-wider text-foreground/65">
+      <p className="type-label uppercase tracking-wider text-foreground/65">
         {label}
       </p>
       <Snippet

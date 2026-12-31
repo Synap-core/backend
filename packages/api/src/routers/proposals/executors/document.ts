@@ -5,7 +5,9 @@ import {
   documents,
   eq,
   and,
+  isNotNull,
   transitionProposal,
+  runWithActingAgent,
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
@@ -27,6 +29,8 @@ import {
   podDocumentScopeFloor,
   resolveDocumentScopeFields,
 } from "../../../services/document-scope/document-scope.js";
+import { unreleasedDocumentWhere } from "../../../services/document-delete/purge-deleted-documents.js";
+import { deleteDocumentAndBlobs } from "../../../utils/delete-document-and-blobs.js";
 import { releaseRequestView } from "@synap-core/types/proposals/readings";
 
 /** The `metadata.reads` an approved html page stores, re-checked. */
@@ -138,7 +142,7 @@ export function registerDocumentExecutors(): void {
       // An approval run again after it stopped part-way (the page written,
       // the placement or the status flip not): the page THIS proposal wrote
       // is reused, never written twice. Any other row under the id refuses.
-      const [existing] = await db
+      const [found] = await db
         .select({
           userId: documents.userId,
           sourceProposalId: documents.sourceProposalId,
@@ -147,12 +151,23 @@ export function registerDocumentExecutors(): void {
         .from(documents)
         .where(eq(documents.id, documentId))
         .limit(1);
-      if (
-        existing &&
-        (existing.userId !== docUserId ||
-          existing.sourceProposalId !== input.proposalId ||
-          existing.deletedAt)
-      ) {
+      const ownPage =
+        found?.userId === docUserId &&
+        found?.sourceProposalId === input.proposalId;
+      // Undone, then approved again: the undo left this proposal's document
+      // deleted (restorable). It gives its id to the one approved now, unless
+      // it holds a release, which no approval removes.
+      const replaced =
+        ownPage && found?.deletedAt
+          ? await deleteDocumentAndBlobs(documentId, {
+              onlyWhere: and(
+                isNotNull(documents.deletedAt),
+                unreleasedDocumentWhere()
+              )!,
+            })
+          : false;
+      const existing = replaced ? undefined : found;
+      if (existing && (!ownPage || existing.deletedAt)) {
         throw new TRPCError({
           code: "CONFLICT",
           message:
@@ -161,38 +176,45 @@ export function registerDocumentExecutors(): void {
       }
       const created = existing
         ? { id: documentId }
-        : await materializeApprovedDocument({
-            documentId,
-            title: (data.title as string) || "Untitled",
-            type: (data.type as string) || "markdown",
-            content: (data.content as string) || "",
-            url: typeof data.url === "string" ? data.url : null,
-            userId: docUserId,
-            workspaceId: proposal.workspaceId,
-            sourceProposalId: input.proposalId,
-            fields,
-            // The drafting agent: a proposal filed before its door filed or
-            // refused question definitions is refused here, never stored raw.
-            // A key with no agent identity files the person as its "agent":
-            // their own bytes are kept (`draftingAgentOf`).
-            draftedByAgentUserId: draftingAgentOf(
-              proposal.agentUserId,
-              docUserId
-            ),
-            // An html page's declared reads (`documents.metadata.reads`),
-            // carried by the create door; re-checked against the ceiling,
-            // never trusted.
-            ...declaredPageReadsOf(data),
-          });
+        : // The create's fact names the drafting agent as its actor; the
+          // person stays its owner.
+          await runWithActingAgent(
+            draftingAgentOf(proposal.agentUserId, docUserId) ?? undefined,
+            () =>
+              materializeApprovedDocument({
+                documentId,
+                title: (data.title as string) || "Untitled",
+                type: (data.type as string) || "markdown",
+                content: (data.content as string) || "",
+                url: typeof data.url === "string" ? data.url : null,
+                userId: docUserId,
+                workspaceId: proposal.workspaceId,
+                sessionId: proposal.sessionId ?? null,
+                sourceProposalId: input.proposalId,
+                fields,
+                // The drafting agent: a proposal filed before its door filed or
+                // refused question definitions is refused here, never stored raw.
+                // A key with no agent identity files the person as its "agent":
+                // their own bytes are kept (`draftingAgentOf`).
+                draftedByAgentUserId: draftingAgentOf(
+                  proposal.agentUserId,
+                  docUserId
+                ),
+                // An html page's declared reads (`documents.metadata.reads`),
+                // carried by the create door; re-checked against the ceiling,
+                // never trusted.
+                ...declaredPageReadsOf(data),
+              })
+          );
 
       // A page filed by the html-embed cell routes is placed as its cell now,
       // under the id reserved at filing (idempotent: a re-approval finds it).
       // A placement that fails takes back the page this run wrote, so the
       // proposal is left as it was (no page, nothing placed) and can be
-      // approved again. Not one transaction: the create door announces
-      // `document.create.completed` after its own commit and uploads the
-      // body outside any transaction, so an outer rollback could not take
-      // those back.
+      // approved again. Not one transaction: the create door commits its row
+      // and owes `document.create.completed` in its own transaction and
+      // uploads the body outside any transaction, so an outer rollback could
+      // not take those back.
       let placed: string | null = null;
       if (placement) {
         try {

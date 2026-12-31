@@ -152,13 +152,13 @@ describe("tripwire — every profile writer stamps origin", () => {
     expect(stamped).toEqual(["y", "z"]);
   });
 
-  it("non-vacuity: the scan finds a plausible writer set across all three packages", () => {
+  it("non-vacuity: the scan finds a plausible writer set in the packages that write kinds", () => {
     const byKind = (k: Site["kind"]) => all.filter((s) => s.kind === k);
     expect(byKind("repo.create").length).toBeGreaterThanOrEqual(8);
     expect(byKind("drizzle.insert").length).toBeGreaterThanOrEqual(2);
     expect(byKind("raw.insert").length).toBeGreaterThanOrEqual(1);
     const pkgs = new Set(all.map((s) => s.file.split("/")[0]));
-    expect([...pkgs].sort()).toEqual(["api", "database", "jobs"]);
+    expect([...pkgs].sort()).toEqual(["api", "database"]);
   });
 
   it("every writer names origin", () => {

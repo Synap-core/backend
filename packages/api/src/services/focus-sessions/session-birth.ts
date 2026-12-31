@@ -11,12 +11,12 @@
  *    applies (`stage-slots.ts`).
  * 2. {@link writeSessionBirthSubjectMove}: that first stage's `subjectStatus`
  *    is written on the subject, by the advance's own governed writer
- *    (finding e100ddf6, backend#862; a reopen of a done/lost thing proposes,
- *    backend#886). Run AFTER the row is committed: a subject write that fails
+ *    (finding e100ddf6, backend#862), never backwards: a finished thing, or
+ *    one further along its path, stays and the reply says so. Run AFTER the row is committed: a subject write that fails
  *    is reported, and never fails a session that already exists.
  */
 import { createLogger } from "@synap-core/core";
-import { firstStageKey } from "@synap/database";
+import { db, eq, firstStageKey, focusSessions } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import { stageSlotsToAdd } from "./stage-slots.js";
 // Types only, statically: the writer is loaded where it runs (below). A static
@@ -32,12 +32,18 @@ const logger = createLogger({ module: "focus-sessions/session-birth" });
  */
 export function withBirthStageSlots(
   playbook: { stages: unknown } | null | undefined,
-  slots: ExpectedOutput[]
+  slots: ExpectedOutput[],
+  /** The step it is born at, when not the first (`fitting-start.ts`). */
+  startStageKey?: string | null
 ): ExpectedOutput[] {
   if (!playbook) return slots;
   return [
     ...slots,
-    ...stageSlotsToAdd(playbook.stages, firstStageKey(playbook.stages), slots),
+    ...stageSlotsToAdd(
+      playbook.stages,
+      startStageKey ?? firstStageKey(playbook.stages),
+      slots
+    ),
   ];
 }
 
@@ -63,7 +69,7 @@ export async function writeSessionBirthSubjectMove(input: {
   try {
     const { writeBirthStageSubjectStatus, reportedSubjectMove } =
       await import("./stage-subject-status.js");
-    return reportedSubjectMove(
+    const move = reportedSubjectMove(
       await writeBirthStageSubjectStatus({
         session: {
           id: session.id,
@@ -76,6 +82,8 @@ export async function writeSessionBirthSubjectMove(input: {
         agentUserId: input.agentUserId,
       })
     );
+    await keepHeldMove(session.id, move);
+    return move;
   } catch (err) {
     logger.warn(
       { err, sessionId: session.id },
@@ -85,5 +93,29 @@ export async function writeSessionBirthSubjectMove(input: {
       status: "failed",
       reason: err instanceof Error ? err.message : String(err),
     };
+  }
+}
+
+/**
+ * A subject the run left where it stood: said on the session, so a run the
+ * pod works itself hears it too. Its kickoff renders it (`loadStartStanding`),
+ * no reply reaches it. Nothing when the move was made.
+ */
+export async function keepHeldMove(
+  sessionId: string,
+  move: StageSubjectStatusOutcome | undefined
+): Promise<void> {
+  if (move?.status !== "skipped" || !move.say) return;
+  try {
+    const { START_STANDING_META_KEY, mergeSessionMetadata } =
+      await import("./session-metadata.js");
+    await db
+      .update(focusSessions)
+      .set({
+        metadata: mergeSessionMetadata({ [START_STANDING_META_KEY]: move.say }),
+      })
+      .where(eq(focusSessions.id, sessionId));
+  } catch (err) {
+    logger.warn({ err, sessionId }, "a held move was not kept on its session");
   }
 }

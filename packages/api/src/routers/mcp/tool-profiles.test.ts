@@ -44,7 +44,7 @@ const packageOfSlug = (slug: string) => slug.split("/")[1]!;
  * tool is defined).
  */
 describe("tool profiles", () => {
-  it("the entry surface is the 9 tools of D4 + the goal and pick-up tools of plan v5 T1 + the relay door + the ask-the-person door + the dispatcher", () => {
+  it("the entry surface is the 9 tools of D4 + the goal and pick-up tools of plan v5 T1 + the relay door + the ask-the-person door + the dispatcher + the standing rules", () => {
     expect(entryToolNames().sort()).toEqual(
       [
         "synap_orient",
@@ -61,16 +61,21 @@ describe("tool profiles", () => {
         "synap_ask_person",
         "synap_complete_session",
         "synap_load_skill",
+        // A wish finds its ready goal or playbook without unlocking a group.
+        "synap_match_playbooks",
         "synap_call_tool",
+        // K2 W1 (founder decision k2-outside-agents, 22 Dec 2026): the
+        // standing rules reach every agent that connects, entry keys too.
+        "synap_standing",
       ].sort()
     );
   });
 
-  it("legacy (NULL) and builder keys list every tool; an entry key reaches the 15 entry tools and its unlocked groups", () => {
+  it("legacy (NULL) and builder keys list every tool; an entry key reaches the 17 entry tools and its unlocked groups", () => {
     expect(visibleToolNames({ profile: null, groups: [] })).toBeNull();
     expect(visibleToolNames({ profile: "builder", groups: [] })).toBeNull();
 
-    expect(entryToolNames()).toHaveLength(15);
+    expect(entryToolNames()).toHaveLength(17);
     const entry = entryToolNames(true);
     const entryOnly = visibleToolNames({ profile: "entry", groups: [] })!;
     expect([...entryOnly].sort()).toEqual([...entry].sort());

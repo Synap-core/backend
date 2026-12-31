@@ -31,7 +31,10 @@
  * a file: the document's own read floor (`loadReadableDocument`), its readable
  * form (`readableMarkdown`: every embed becomes its prose, so no `:::synap`
  * directive reaches the engine) sent as a `.md` to the Markdown route, then
- * the same steps 4-5, linked `derived_from` the document's entity. A document
+ * the same steps 4-5, linked `derived_from` the document's entity. An HTML page
+ * is printed by the pod's own browser instead (`page-print.ts`), as stored and
+ * laid out for the `paper` asked for (A4 when none is): its scripts are off and
+ * no pod read answers it there. A document
  * with a RELEASE prints the release (not a newer draft) and records which one
  * (`sourceVersionId`, `releaseNumber`, and on the edge's metadata).
  *
@@ -47,6 +50,7 @@
  * NEVER the ungoverned writers (`store-entity-source-blob.ts`,
  * `uploadBufferAsFileEntity`, `createFileEntityForStoredDocument`).
  */
+import { parsePaper } from "@synap-core/markdown-core/made-page";
 import { Readable } from "node:stream";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { scanContainers, splitLines } from "@synap-core/markdown-core/scan";
@@ -64,6 +68,7 @@ import {
   holdExternalMedia,
   personCanWriteSpace,
 } from "../media-copy/hold-external-media.js";
+import type { DocumentRow } from "../../utils/document-edit-access.js";
 import type { ProviderFileRef } from "../../connectors/provider-file-body.js";
 import type { BuiltinVerbContext } from "../capabilities/builtin-verbs.js";
 import {
@@ -88,11 +93,13 @@ import {
   STIRLING_RESPONSE_MAX_BYTES,
   stirlingCallFor,
   toPdfRouteFor,
+  type PdfEngineState,
   type StirlingDeps,
   type StirlingResult,
   type ToPdfRoute,
 } from "./stirling-client.js";
 import { PDF_REFUSAL_CODES } from "./refusal-codes.js";
+import { printPage, probePageRender } from "./page-print.js";
 
 /** The relation each new file carries to each of its sources. */
 export const DERIVED_FROM = "derived_from";
@@ -265,8 +272,9 @@ export async function runPdfVerb(
 
 /**
  * `pdf.from_document` — one pod DOCUMENT printed as a new PDF file: its
- * readable Markdown, on the engine's Markdown route, linked `derived_from` the
- * document's entity and homed where the document is read.
+ * readable Markdown on the engine's Markdown route, or an HTML page on its
+ * HTML route, linked `derived_from` the document's entity and homed where the
+ * document is read.
  */
 export async function runPdfFromDocument(
   params: Record<string, unknown>,
@@ -274,28 +282,26 @@ export async function runPdfFromDocument(
   { caller }: { caller: DerivedLinkCaller },
   deps: StirlingDeps = {}
 ): Promise<PdfVerbResult> {
-  const { documentId } = PDF_VERB_PARAMS["pdf.from_document"].parse(params);
-  await assertEngineUp(deps);
+  const { documentId, paper: rawPaper } =
+    PDF_VERB_PARAMS["pdf.from_document"].parse(params);
+  assertUp(await pdfOfDocumentEngine(ctx.userId, documentId, deps));
 
   const source = await loadSourceDocument(ctx.userId, documentId);
   await assertMayKeepIn(ctx.userId, source.home);
-  const bytes = Buffer.from(source.markdown, "utf8");
-  // The engine reads its parts from storage; this document's readable form is
-  // stored nowhere, so its one part is served from memory under a key that
-  // names nothing in the pod's storage.
-  const key = `pdf-from-document/${documentId}.md`;
-  const result = await callStirling(
-    stirlingCallFor("pdf.from_document", { documentId }),
-    [
-      {
-        storageKey: key,
-        filename: `${safeFileStem(baseName(source.title))}.md`,
-        contentType: "text/markdown",
-        size: bytes.length,
-      },
-    ],
-    { ...deps, storage: memoryPart(key, bytes, "text/markdown") }
-  );
+  const result =
+    source.mimeType === "text/html"
+      ? await printPage(
+          {
+            html: source.content,
+            title: source.title,
+            // Nobody asked for a header: none.
+            paper: source.slides
+              ? null
+              : parsePaper(rawPaper ?? { header: "none" }),
+          },
+          deps
+        )
+      : await printMarkdown(documentId, source, deps);
 
   return fileTheResult({
     verb: "pdf.from_document",
@@ -310,6 +316,32 @@ export async function runPdfFromDocument(
     // in the runner (synap-core-risky-verbs-reenter-a-governed-door).
     link: (edge) => caller.create(edge),
   });
+}
+
+/** A text document through Stirling's Markdown route. */
+async function printMarkdown(
+  documentId: string,
+  source: SourceDocument,
+  deps: StirlingDeps
+): Promise<StirlingResult> {
+  const route = toPdfRouteFor(source.mimeType)!;
+  const bytes = Buffer.from(source.content, "utf8");
+  // The engine reads its parts from storage; this document's readable form is
+  // stored nowhere, so its one part is served from memory under a key that
+  // names nothing in the pod's storage.
+  const key = `pdf-from-document/${documentId}.${route.extension}`;
+  return callStirling(
+    stirlingCallFor("pdf.from_document", { documentId }, route),
+    [
+      {
+        storageKey: key,
+        filename: `${safeFileStem(baseName(source.title))}.${route.extension}`,
+        contentType: source.mimeType,
+        size: bytes.length,
+      },
+    ],
+    { ...deps, storage: memoryPart(key, bytes, source.mimeType) }
+  );
 }
 
 /**
@@ -492,13 +524,16 @@ async function sourceHomes(ids: readonly string[]): Promise<(string | null)[]> {
 
 interface SourceDocument {
   title: string;
-  /** The readable Markdown the engine is sent. */
-  markdown: string;
+  /** What the engine is sent: the readable Markdown, or the page's HTML. */
+  content: string;
+  mimeType: "text/markdown" | "text/html";
+  /** A made page of slides: each is its own sheet, whatever paper is asked. */
+  slides: boolean;
   /** The document's entity (the `derived_from` target), when it has one. */
   entityId: string | null;
   /** Where its readers are decided (`sourceHomeOf`). */
   home: string | null;
-  /** Set when `markdown` is the document's RELEASE, not its live body. */
+  /** Set when `content` is the document's RELEASE, not its live body. */
   release?: SourceRelease;
 }
 
@@ -520,15 +555,13 @@ async function releaseBodyOf(
 ): Promise<{ content: string; release: SourceRelease } | null> {
   const { readDocumentAt } =
     await import("../document-patch/read-document-at.js");
-  const { DOCUMENT_AT_MISS, DOCUMENT_AT_RELEASED } =
+  const { DOCUMENT_AT_RELEASED, isNoReleaseMiss } =
     await import("../document-patch/document-at.js");
   let read: Awaited<ReturnType<typeof readDocumentAt>>;
   try {
     read = await readDocumentAt(userId, documentId, DOCUMENT_AT_RELEASED);
   } catch (err) {
-    const reason = (err as { cause?: { reasonCode?: unknown } } | null)?.cause
-      ?.reasonCode;
-    if (reason === DOCUMENT_AT_MISS.noRelease) return null;
+    if (isNoReleaseMiss(err)) return null;
     throw err;
   }
   const { release, versionId } = read.at;
@@ -539,12 +572,24 @@ async function releaseBodyOf(
   };
 }
 
+/** A page this pod made as slides (`metadata.madeFrom`). */
+function isMadeSlides(metadata: unknown): boolean {
+  const from = (
+    metadata as {
+      madeFrom?: { recipe?: { type?: unknown }; look?: unknown };
+    } | null
+  )?.madeFrom;
+  // (`look`: a page made before recipes.)
+  return from?.recipe?.type === "slides" || from?.look === "slides";
+}
+
 /**
  * The document's read floor, then its readable form. The floor is the one
  * `documents.get` reads through (`loadReadableDocument`: owner, space member,
  * a share; a key's grant ANDed), so an unreadable document is refused here,
  * before anything is sent to the engine. Only a text document under the
- * markdown read bound (`readsAsMarkdown`) is parsed.
+ * markdown read bound (`readsAsMarkdown`) is parsed. An HTML page is never
+ * parsed here: it goes as stored, under the page door's own size cap.
  */
 async function loadSourceDocument(
   userId: string,
@@ -563,19 +608,24 @@ async function loadSourceDocument(
     );
   // A stored body that is not text is refused from the ROW, never downloaded.
   const mime = doc.mimeType?.trim().toLowerCase() ?? "";
+  const isPage = doc.type === "html";
   if (
     readOmitsStoredBody(doc) ||
-    (doc.type !== "markdown" && doc.type !== "text") ||
+    (doc.type !== "markdown" && doc.type !== "text" && !isPage) ||
     (mime !== "" && !isTextMediaType(mime))
   ) {
     throw notText();
   }
   // A released document prints its RELEASE (what was agreed), never a newer
-  // draft; one never released prints the live body, as before.
+  // draft; one never released prints the live body, as before. A reader of
+  // released versions only never reaches the live body: with no release they
+  // were refused above, and a release that is not text is not printed.
   const released = await releaseBodyOf(userId, documentId);
   let content: string;
   if (released) {
     content = released.content;
+  } else if (await readsReleasedOnly(userId, doc)) {
+    throw notText();
   } else {
     const body = await new EntityBodyService(db, eventRepository).getBytes(
       documentId
@@ -589,21 +639,34 @@ async function loadSourceDocument(
     if (body?.kind === "external") throw notText();
   }
   // The one parse bound (`read-never-parses-unbounded-content`).
-  if (!readsAsMarkdown(doc, content)) throw notText();
+  if (!isPage && !readsAsMarkdown(doc, content)) throw notText();
 
   return {
     title,
-    markdown: printableMarkdown(content),
+    content: isPage ? content : printableMarkdown(content),
+    mimeType: isPage ? "text/html" : "text/markdown",
+    slides: isPage && isMadeSlides(doc.metadata),
     ...(released ? { release: released.release } : {}),
     ...(await documentHolder(documentId, doc)),
   };
 }
 
+/** The version rule of `documents.get`: does this person get releases only? */
+async function readsReleasedOnly(
+  userId: string,
+  doc: DocumentRow
+): Promise<boolean> {
+  const { isReleasedOnlyReader } =
+    await import("../../utils/document-edit-access.js");
+  return isReleasedOnlyReader(userId, doc);
+}
+
 /**
  * The document's row on its read floor (`loadReadableDocument`, the floor
  * `documents.get` reads through), or the refusal `DOCUMENT_NOT_READABLE`: for
- * a document that is absent, not the person's to read, or in the trash. The
- * row only, never its stored body.
+ * a document that is absent, not the person's to read, in the trash, or with
+ * no release for a person who reads releases only. The row only, never its
+ * stored body.
  */
 async function readableDocumentRow(userId: string, documentId: string) {
   const { loadReadableDocument } =
@@ -625,6 +688,24 @@ async function readableDocumentRow(userId: string, documentId: string) {
     throw err;
   }
   if (doc.deletedAt) throw notReadable();
+  if (await readsReleasedOnly(userId, doc)) {
+    const { currentReleaseOf } =
+      await import("../document-patch/read-document-at.js");
+    const { isNoReleaseMiss } =
+      await import("../document-patch/document-at.js");
+    try {
+      await currentReleaseOf(doc);
+    } catch (err) {
+      if (!isNoReleaseMiss(err)) throw err;
+      throw refuse(
+        pdfText("pdf.refusal.document_not_released", {
+          document: doc.title?.trim() || pdfText("pdf.untitled_document"),
+        }),
+        "permission",
+        PDF_REFUSAL_CODES.documentNotReadable
+      );
+    }
+  }
   return doc;
 }
 
@@ -678,6 +759,19 @@ export async function pdfOfDocumentKeep(
   const doc = await readableDocumentRow(userId, documentId);
   const { home } = await documentHolder(documentId, doc);
   return (await mayKeepIn(userId, home)) ? "ok" : "read_only";
+}
+
+/**
+ * The engine that would print this document: the pod's own browser for a web
+ * page (`page-print.ts`), Stirling for text. The row on its read floor only.
+ */
+export async function pdfOfDocumentEngine(
+  userId: string,
+  documentId: string,
+  deps: StirlingDeps = {}
+): Promise<PdfEngineState> {
+  const doc = await readableDocumentRow(userId, documentId);
+  return doc.type === "html" ? probePageRender(deps) : probePdfEngine(deps);
 }
 
 /**
@@ -781,7 +875,10 @@ async function mayKeepIn(
 }
 
 async function assertEngineUp(deps: StirlingDeps): Promise<void> {
-  const state = await probePdfEngine(deps);
+  assertUp(await probePdfEngine(deps));
+}
+
+function assertUp(state: PdfEngineState): void {
   if (state === "off") throw engineOffRefusal();
   if (state === "down") throw engineDownRefusal();
 }

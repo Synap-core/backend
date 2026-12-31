@@ -20,10 +20,15 @@ import {
   readBackupStatus,
 } from "@synap/database";
 import { checkSearchReadiness, readSearchIndexRejected } from "@synap/search";
+import { lateClosedFiles } from "@synap/jobs/workers/closed-files-in-search.js";
 import { countLegacyInboundSecrets } from "../webhooks/move-legacy-inbound-secrets.js";
 import { readConsoleHealth } from "./console-reading.js";
 import type { PodOwnReadings, TimescaleJobReading } from "./evaluate.js";
-import { num, timescaleJobsFromRows } from "./timescale-rows.js";
+import {
+  eventLogFromRow,
+  num,
+  timescaleJobsFromRows,
+} from "./timescale-rows.js";
 import { scheduledQueuesFromRows } from "./scheduled-queue-rows.js";
 
 const logger = createLogger({ module: "pod-health-readings" });
@@ -227,6 +232,46 @@ export const readTimescaleExtension = cachedRead(
   }
 );
 
+/**
+ * The event log's size, from the catalog and never a count over `events`:
+ * `approximate_row_count` and `hypertable_size` when `events` is a
+ * hypertable, else (no TimescaleDB, or a plain table) the planner's
+ * `reltuples` and `pg_total_relation_size`. Sizes move over days: the same
+ * TTL as the other TimescaleDB reads.
+ */
+export const readEventLog = cachedRead(
+  TIMESCALE_READ_TTL_MS,
+  async (): Promise<NonNullable<PodOwnReadings["eventLog"]> | null> => {
+    try {
+      const hyper = (await db.execute(drizzleSql`
+        SELECT to_regclass('timescaledb_information.hypertables') IS NOT NULL AS ok
+      `)) as unknown as Array<{ ok: unknown }>;
+      let isHypertable = false;
+      if (hyper[0]?.ok === true) {
+        const h = (await db.execute(drizzleSql`
+          SELECT 1 AS found FROM timescaledb_information.hypertables
+          WHERE hypertable_name = 'events'
+        `)) as unknown as unknown[];
+        isHypertable = h.length > 0;
+      }
+      const rows = (await (isHypertable
+        ? db.execute(drizzleSql`
+            SELECT approximate_row_count('events') AS rows,
+                   hypertable_size('events') AS bytes
+          `)
+        : db.execute(drizzleSql`
+            SELECT c.reltuples::bigint AS rows,
+                   pg_total_relation_size(c.oid) AS bytes
+            FROM pg_class c WHERE c.oid = to_regclass('events')
+          `))) as unknown as Array<{ rows: unknown; bytes: unknown }>;
+      return eventLogFromRow(rows[0]);
+    } catch (err) {
+      logger.warn({ err }, "Could not read the size of the event log");
+      return null;
+    }
+  }
+);
+
 /** How long one read of the scheduled queues' ledger serves. */
 export const SCHEDULED_QUEUES_READ_TTL_MS = 5 * 60 * 1000;
 
@@ -280,18 +325,32 @@ function eventLoopP99Ms(): number | null {
   }
 }
 
+async function closedFiles(
+  engine: PodOwnReadings["search"]
+): Promise<PodOwnReadings["closedFiles"]> {
+  if (engine === null || engine.status === "not_ready") return null;
+  try {
+    return await lateClosedFiles();
+  } catch (err) {
+    logger.warn({ err }, "Could not count the files search still shows");
+    return null;
+  }
+}
+
 export async function readPodOwnReadings(): Promise<PodOwnReadings> {
-  const [pg, size, bk, sr, cons, jobs, ext, queues, vault] = await Promise.all([
-    postgresConnections(),
-    databaseSizeBytes(),
-    backup(),
-    search(),
-    readConsoleHealth(),
-    readTimescaleJobs(),
-    readTimescaleExtension(),
-    readScheduledQueues(),
-    webhookSecrets(),
-  ]);
+  const [pg, size, bk, sr, cons, jobs, ext, queues, vault, events] =
+    await Promise.all([
+      postgresConnections(),
+      databaseSizeBytes(),
+      backup(),
+      search(),
+      readConsoleHealth(),
+      readTimescaleJobs(),
+      readTimescaleExtension(),
+      readScheduledQueues(),
+      webhookSecrets(),
+      readEventLog(),
+    ]);
   return {
     postgresConnections: pg,
     databaseSizeBytes: size,
@@ -303,5 +362,7 @@ export async function readPodOwnReadings(): Promise<PodOwnReadings> {
     timescaleExtension: ext,
     scheduledQueues: queues,
     webhookSecrets: vault,
+    closedFiles: await closedFiles(sr),
+    eventLog: events,
   };
 }

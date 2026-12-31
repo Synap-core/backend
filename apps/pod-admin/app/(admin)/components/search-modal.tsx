@@ -73,6 +73,8 @@ import {
 import { useRouter } from "next/navigation";
 import { useOpenHref } from "../../_lib/beside/beside-door";
 import type { DoorClick } from "../../_lib/beside/beside-model";
+import { useCommandBarHost } from "../../_lib/command-bar/command-bar-host";
+import { handOver } from "../../_lib/open-door";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   useEffect,
@@ -91,12 +93,12 @@ import {
 } from "@synap-core/types/vocabulary";
 import {
   navItem,
-  navLabel,
   navVisibleTo,
   pendingIssuerHref,
   SEARCH_DESTINATION,
   type SearchCategory,
 } from "../../../lib/console-nav";
+import { navWord } from "./copy";
 import { formatRelative } from "../../../lib/format";
 import {
   foundSecondary,
@@ -218,7 +220,7 @@ export function categoryMeta(category: ResultCategory) {
   const dest = SEARCH_DESTINATION[category];
   return {
     label: dest.label,
-    tab: navLabel(dest.nav),
+    tab: navWord(dest.nav),
     Icon: CATEGORY_ICON[category],
   };
 }
@@ -700,6 +702,8 @@ export function SearchModal({
 }: SearchModalProps) {
   const router = useRouter();
   const role = useConsoleRole();
+  // Alone on its page: no backdrop, no top offset.
+  const bare = useCommandBarHost() !== null;
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listboxId = useId();
@@ -794,7 +798,8 @@ export function SearchModal({
       openHref(row.result.href, click);
       onClose();
     } else if (row.kind === "process" && row.how.act === "page") {
-      router.push(processHref(role, row.process.id));
+      const href = processHref(role, row.process.id);
+      if (!handOver(href)) router.push(href);
       onClose();
     } else routes.take(row);
   }
@@ -863,8 +868,9 @@ export function SearchModal({
       placement="top"
       size="xl"
       hideCloseButton
+      backdrop={bare ? "transparent" : "opaque"}
       classNames={{
-        base: "mt-[10vh]",
+        base: bare ? "m-0 sm:m-0" : "mt-[10vh]",
         wrapper: "items-start",
       }}
     >
@@ -922,7 +928,7 @@ export function SearchModal({
                 }
                 classNames={{
                   inputWrapper: "h-10 bg-transparent shadow-none",
-                  input: "text-[13.5px]",
+                  input: "type-caption",
                 }}
               />
             </div>
@@ -965,7 +971,7 @@ export function SearchModal({
                       >
                         <div
                           id={headingId}
-                          className="px-2 py-1 text-[10.5px] font-medium uppercase tracking-wider text-foreground/65"
+                          className="px-2 py-1 type-label font-medium uppercase tracking-wider text-foreground/65"
                         >
                           {meta.label}
                         </div>
@@ -1008,7 +1014,7 @@ export function SearchModal({
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 text-[10.5px] text-foreground/65">
+            <div className="flex items-center justify-between gap-3 border-t border-foreground/[0.06] px-4 py-2 type-label text-foreground/65">
               <KeyHints esc="close" />
               <span className="tabular">
                 {results.length} result{results.length === 1 ? "" : "s"}
@@ -1063,16 +1069,14 @@ export function SearchRow({
         aria-hidden
       />
       <div className="min-w-0 flex-1 flex flex-col">
-        <span className="truncate text-[12.5px] font-medium">
-          {result.primary}
-        </span>
+        <span className="truncate type-meta font-medium">{result.primary}</span>
         {result.secondary && (
-          <span className="truncate text-[11px] text-foreground/65">
+          <span className="truncate type-label text-foreground/65">
             {result.secondary}
           </span>
         )}
       </div>
-      <span className="shrink-0 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] tracking-wider text-foreground/65">
+      <span className="shrink-0 rounded bg-foreground/[0.06] px-1.5 py-0.5 type-label tracking-wider text-foreground/65">
         {meta.tab}
       </span>
     </div>
@@ -1083,10 +1087,10 @@ export function SearchRow({
 function SearchEmpty({ categories }: { categories: SearchCategory[] }) {
   return (
     <div className="flex flex-col items-center gap-1 px-4 py-10 text-center">
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         Type to search across the pod.
       </p>
-      <p className="text-[11px] text-foreground/65">
+      <p className="type-label text-foreground/65">
         {categories.map((c) => SEARCH_DESTINATION[c].label).join(" · ")}
       </p>
     </div>

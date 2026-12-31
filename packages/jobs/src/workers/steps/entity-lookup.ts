@@ -17,13 +17,14 @@ import {
   automationClaims,
   drizzleSql,
 } from "@synap/database";
+import { entityInRunSpace, inRunSpace } from "../../utils/run-space.js";
 import { resolveTemplate, resolveBoundValue } from "../template-resolve.js";
 import type { StepContext } from "../automation-executor-types.js";
 
 export async function executeEntityReadStep(
   data: { entityId: string },
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   viewerUserId: string
 ): Promise<Record<string, unknown>> {
   const entityId = resolveTemplate(data.entityId, context);
@@ -44,7 +45,7 @@ export async function executeEntityReadStep(
     .where(
       and(
         eq(entities.id, entityId),
-        or(eq(entities.workspaceId, workspaceId), isNull(entities.workspaceId))
+        entityInRunSpace(workspaceId, viewerUserId)
       )
     )
     .limit(1);
@@ -69,10 +70,7 @@ export async function executeEntityReadStep(
         isNull(entityFacets.deletedAt),
         // Role facets follow the same workspace/pod lens as the entity. A
         // workspace-local role must not influence a run elsewhere in the pod.
-        or(
-          eq(entityFacets.workspaceId, workspaceId),
-          isNull(entityFacets.workspaceId)
-        ),
+        inRunSpace(entityFacets.workspaceId, workspaceId),
         // Pod-wide facets have a private owner floor; workspace-local facets
         // are visible to members of this already-authorized workspace lens.
         or(
@@ -102,7 +100,8 @@ export async function executeRelatedEntitiesStep(
     limit?: number;
   },
   context: StepContext,
-  workspaceId: string
+  workspaceId: string | null,
+  ownerId: string
 ): Promise<Record<string, unknown>> {
   const entityId = resolveTemplate(data.entityId, context);
   if (!entityId) throw new Error("related_entities node: entityId is required");
@@ -129,10 +128,7 @@ export async function executeRelatedEntitiesStep(
     .where(
       and(
         endpointPredicate,
-        or(
-          eq(relations.workspaceId, workspaceId),
-          isNull(relations.workspaceId)
-        ),
+        inRunSpace(relations.workspaceId, workspaceId),
         data.relationTypes?.length
           ? inArray(relations.type, data.relationTypes)
           : undefined
@@ -161,7 +157,7 @@ export async function executeRelatedEntitiesStep(
 
   const conditions = [
     inArray(entities.id, visibleRelatedIds),
-    or(eq(entities.workspaceId, workspaceId), isNull(entities.workspaceId)),
+    entityInRunSpace(workspaceId, ownerId),
   ];
   for (const [key, rawValue] of Object.entries(data.propertyEquals ?? {})) {
     const value = resolveBoundValue(rawValue, context);
@@ -191,7 +187,15 @@ export async function executeRelatedEntitiesStep(
     .from(entities)
     .where(and(...conditions))
     .limit(limit);
-  return { entities: related, relations: relationRows, count: related.length };
+  // In no space a link may name a record the owner cannot read: leave it out.
+  const shown = workspaceId
+    ? relationRows
+    : relationRows.filter((r) =>
+        related.some(
+          (e) => e.id === r.sourceEntityId || e.id === r.targetEntityId
+        )
+      );
+  return { entities: related, relations: shown, count: related.length };
 }
 
 /**
@@ -202,7 +206,7 @@ export async function executeRelatedEntitiesStep(
 export async function executeClaimStep(
   data: { namespace: string; key: string },
   context: StepContext,
-  workspaceId: string,
+  workspaceId: string | null,
   runId: string
 ): Promise<Record<string, unknown>> {
   const namespace = String(
@@ -231,10 +235,7 @@ export async function executeClaimStep(
       and(
         eq(automationClaims.namespace, namespace),
         eq(automationClaims.claimKey, claimKey),
-        or(
-          eq(automationClaims.workspaceId, workspaceId),
-          isNull(automationClaims.workspaceId)
-        )
+        inRunSpace(automationClaims.workspaceId, workspaceId)
       )
     )
     .limit(1);

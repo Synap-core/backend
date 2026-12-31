@@ -34,7 +34,7 @@ import type { AiPosture } from "../schema/profiles.js";
 import { DEFAULT_AI_POSTURES } from "../utils/ai-posture-defaults.js";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "../schema/index.js";
-import { isUuid } from "@synap-core/types/property-render";
+import { isUuid, targetsOf } from "@synap-core/types/property-render";
 import type { TemporalRole } from "../utils/temporal-role.js";
 import type { SemanticRole } from "../utils/property-role.js";
 
@@ -907,30 +907,46 @@ export class ProfileResolutionService {
   }
 
   /**
-   * Populate `uiHints.linkedProfileSlug` from `targetProfileId` for entity-link
-   * properties that don't already carry it. Mutates the passed properties in
-   * place. Single batched profiles lookup; no-op when nothing to resolve.
+   * Populate `uiHints.linkedProfileSlug` (and, for a link to several kinds,
+   * `uiHints.linkedProfileSlugs`) from the def's targets (`targetsOf`:
+   * `targetProfileIds`, else `targetProfileId`) for entity-link properties
+   * that don't already carry them. Mutates the passed properties in place.
+   * Single batched profiles lookup; no-op when nothing to resolve. An id that
+   * no longer resolves (a deleted kind; the list has no FK) is left out.
    */
   private async resolveLinkTargets(props: EffectiveProperty[]): Promise<void> {
-    const pending = props.filter(
-      (p) => p.targetProfileId && !p.uiHints?.linkedProfileSlug
-    );
+    const pending = props.flatMap((p) => {
+      const ids = targetsOf(p);
+      if (ids.length === 0) return [];
+      const hints = p.uiHints ?? {};
+      const needsOne = !hints.linkedProfileSlug;
+      const needsMany = ids.length > 1 && !hints.linkedProfileSlugs?.length;
+      return needsOne || needsMany ? [{ p, ids }] : [];
+    });
     if (pending.length === 0) return;
 
-    const targetIds = [
-      ...new Set(pending.map((p) => p.targetProfileId as string)),
-    ];
+    const targetIds = [...new Set(pending.flatMap(({ ids }) => ids))];
     const targets = await this._db.query.profiles.findMany({
       where: inArray(profiles.id, targetIds),
       columns: { id: true, slug: true },
     });
     const slugById = new Map(targets.map((t) => [t.id, t.slug]));
 
-    for (const p of pending) {
-      const slug = slugById.get(p.targetProfileId as string);
-      if (slug) {
-        p.uiHints = { ...(p.uiHints ?? {}), linkedProfileSlug: slug };
-      }
+    for (const { p, ids } of pending) {
+      const slugs = ids.flatMap((id) => {
+        const slug = slugById.get(id);
+        return slug ? [slug] : [];
+      });
+      if (slugs.length === 0) continue;
+      const first = p.uiHints?.linkedProfileSlug || slugs[0]!;
+      const all = [...new Set([first, ...slugs])];
+      p.uiHints = {
+        ...(p.uiHints ?? {}),
+        linkedProfileSlug: first,
+        ...(all.length > 1 && !p.uiHints?.linkedProfileSlugs?.length
+          ? { linkedProfileSlugs: all }
+          : {}),
+      };
     }
   }
 

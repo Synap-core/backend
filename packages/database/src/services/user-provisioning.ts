@@ -82,6 +82,8 @@ export interface SeedAdminUserResult {
    * create.
    */
   generalSpaceCreated?: true;
+  /** The pod-admin space made by THIS call: it gets the defaults the same way. */
+  podAdminSpaceCreated?: string;
 }
 
 /** The Pod already has a different human or locally provisioned owner. */
@@ -998,6 +1000,7 @@ export async function seedAdminUser(
     // workspace. Without this invariant, a user can authenticate but cannot
     // administer trusted issuers or recover the Pod. This state is entirely
     // local; it does not depend on the external issuer that authenticated them.
+    let podAdminSpaceCreated: string | undefined;
     let podAdminWorkspace = await tx.query.workspaces.findFirst({
       where: eq(workspaces.systemSlug, "pod-admin"),
       columns: { id: true, workspaceType: true, settings: true },
@@ -1021,6 +1024,7 @@ export async function seedAdminUser(
         throw new Error("seedAdminUser: failed to create pod-admin workspace");
       }
       podAdminWorkspace = createdPodAdminWorkspace;
+      podAdminSpaceCreated = createdPodAdminWorkspace.id;
     } else {
       // Heal legacy personal-typed / missing-surfaceClass pod-admin rows so
       // domain auto-placement never treats the operator console as a home.
@@ -1081,6 +1085,7 @@ export async function seedAdminUser(
     // never archived, earliest joined + id tie-break) — the same door every api
     // caller uses. An unordered `findFirst` here could answer differently on
     // each retry of an otherwise idempotent bootstrap (RV1 S7).
+    const born = podAdminSpaceCreated ? { podAdminSpaceCreated } : {};
     const existingPersonalWorkspaceId = await findUserDefaultWorkspaceId(
       tx,
       identityId
@@ -1089,6 +1094,7 @@ export async function seedAdminUser(
       return {
         workspaceId: existingPersonalWorkspaceId,
         alreadyExisted: !!existingUser,
+        ...born,
       };
     }
 
@@ -1107,9 +1113,10 @@ export async function seedAdminUser(
           workspaceId: general.workspaceId,
           alreadyExisted: !!existingUser,
           generalSpaceCreated: true as const,
+          ...born,
         };
     }
-    return { workspaceId: null, alreadyExisted: !!existingUser };
+    return { workspaceId: null, alreadyExisted: !!existingUser, ...born };
   });
 
   logger.info(

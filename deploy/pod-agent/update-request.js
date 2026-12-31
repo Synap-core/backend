@@ -110,6 +110,9 @@ function queueUpdateRequest({
     requestedBy: "pod-agent",
     requestedAt,
     id: requestId,
+    // The control plane's automatic orders: a lab's open preview holds them
+    // (synap _ue_lab_preview_holds); a person's order is never marked.
+    ...(payload.automatic === true ? { automatic: true } : {}),
   });
   return { status: "queued", version: release, data: { requestId } };
 }

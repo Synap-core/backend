@@ -30,16 +30,18 @@ const review = (
   slug: string,
   body: string,
   properties: Record<string, unknown>,
-  noteHeader?: string
+  noteHeader?: string,
+  noteTags?: string[]
 ) =>
   reviewExtractedRecord(
-    { slug, title: "Cilkoa", description: "About it.", properties },
+    { slug, title: "Brimo", description: "About it.", properties },
     sourceText(body),
     new Set(["question", "company", "note"]),
     {
       kinds: KINDS,
       linkedToPerson: true,
       ...(noteHeader ? { noteHeader } : {}),
+      ...(noteTags ? { noteTags } : {}),
     }
   );
 
@@ -78,8 +80,8 @@ describe("a date is kept only when the note states it without doubt", () => {
   });
 });
 
-describe("a pick or a tag is kept only when the note says its words", () => {
-  const body = "Cilkoa makes cellulose packaging. High priority.";
+describe("a pick is kept when the note says it, a tag when the note declares it", () => {
+  const body = "Brimo makes rattan basketry. High priority.";
 
   it("drops a guessed industry", () => {
     const v = review("company", body, { industry: "Manufacturing" });
@@ -89,8 +91,8 @@ describe("a pick or a tag is kept only when the note says its words", () => {
 
   it("keeps a stated industry, anywhere in the note", () => {
     expect(
-      review("company", body, { industry: "Packaging" }).properties
-    ).toEqual({ industry: "Packaging" });
+      review("company", body, { industry: "Basketry" }).properties
+    ).toEqual({ industry: "Basketry" });
   });
 
   it("an option field follows the same rule", () => {
@@ -102,15 +104,22 @@ describe("a pick or a tag is kept only when the note says its words", () => {
     );
   });
 
-  it("drops a made-up tag and keeps a stated one", () => {
-    const v = review("company", body, { tags: ["packaging", "greentech"] });
-    expect(v.properties).toEqual({ tags: ["packaging"] });
+  it("keeps only the note's own tags, in the note's spelling", () => {
+    // "rattan" is a word of the note, not a tag of it.
+    const v = review(
+      "company",
+      body,
+      { tags: ["2nd brain", "rattan", "greentech"] },
+      undefined,
+      ["2nd_Brain", "Physic"]
+    );
+    expect(v.properties).toEqual({ tags: ["2nd_Brain"] });
     expect(v.inventedFields).toEqual(["tags"]);
   });
 
   it("drops an empty string", () => {
-    const v = review("company", body, { content: "" });
-    expect(v.properties).not.toHaveProperty("content");
-    expect(v.inventedFields).toEqual(["content"]);
+    const v = review("company", body, { industry: "" });
+    expect(v.properties).not.toHaveProperty("industry");
+    expect(v.inventedFields).toEqual(["industry"]);
   });
 });

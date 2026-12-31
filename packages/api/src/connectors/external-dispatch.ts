@@ -30,7 +30,9 @@ import {
   computeMessageHash,
   dispatchMessageEvent,
   oweMessageEvent,
+  liveLinkWhere,
 } from "@synap/database";
+import { oweEvent } from "@synap/events";
 import {
   channels,
   ChannelType,
@@ -83,7 +85,6 @@ import {
   redactForStorage,
   redactSecretKeys,
 } from "../utils/redact-secrets.js";
-import { recordDomainMutation } from "../utils/domain-mutation.js";
 import { isConnectionAuthError } from "../services/connection-health/notify-connector-unhealthy.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../services/proposals/proposal-class.js";
 import {
@@ -100,6 +101,7 @@ import {
   type CredentialRefScheme,
 } from "@synap-core/types/capability-manifest";
 import {
+  hasConnectedAccount,
   channelMeta,
   channelPersonId,
   loadSendChannel,
@@ -113,7 +115,11 @@ import {
   type SendChannel,
 } from "./channel-send.js";
 import type { MessagingConnector } from "./MessagingConnector.js";
-import { heldSend, type HeldSend } from "../services/channels/held-sends.js";
+import {
+  heldSend,
+  noAccountToSendFrom,
+  type HeldSend,
+} from "../services/channels/held-sends.js";
 import {
   guardLinkedinAction,
   holdOnThrottle,
@@ -285,12 +291,12 @@ export function classifyDispatchFailure(args: {
 
 /**
  * Teach-in-response affordance for the no-credential/no-connection error
- * family below: the connect link for the service (pod admin's one landing,
- * `/accounts/connect?service=`), or the place to start when the pod has no
+ * family below: the connect link for the service (pod admin's one Sources page,
+ * `/sources/add?step=service&service=`), or the place to start when the pod has no
  * public URL.
  */
 function connectAffordance(service?: string): string {
-  const link = service ? accountsConnectUrl({ service }) : null;
+  const link = service ? sourcesConnectUrl({ service }) : null;
   return link
     ? ` Ask the user to connect it here: ${link}`
     : " Ask the user to connect it in Sources › Add a source.";
@@ -301,13 +307,18 @@ function connectAffordance(service?: string): string {
 // leaf module below (see its docstring for why it's split out).
 export { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
 import { refuseWorkerSendPastCeiling } from "../services/playbooks/worker-send-ceiling.js";
-import { accountsConnectUrl } from "../utils/pod-admin-origin.js";
+import { sourcesConnectUrl } from "../utils/pod-admin-origin.js";
 import {
   doNotContactRefusal,
   readRecipientDoNotContact,
 } from "../services/channels/do-not-contact.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
+import { oweWithNoWrite } from "../utils/nudge-fact.js";
 import { encodeFormBody } from "./form-encode.js";
+import {
+  LIVE_SOURCE_REFUSAL,
+  toolHasLiveKind,
+} from "../services/event-sync/live-verbs.js";
 import {
   CODE_HOST_GITHUB,
   codeHostToken,
@@ -329,9 +340,10 @@ import {
  * Record a completed external send to the run/event spine — the UNIVERSAL SINK
  * this wave closes: every outbound messaging send / provider proxy call that
  * reaches a real external system now leaves a `{channel}.{action}.completed`
- * event (audit log + best-effort automation/webhook fan-out via
- * `recordDomainMutation`), keyed by `correlationId` so `diagnose(correlationId)`
- * resolves it (see resolve-object-kind.ts's correlationId fallback).
+ * fact, owed in full: its delivery writes the one `events` row, then outbound
+ * webhooks that list the type hear it (no rule can name it). Keyed by
+ * `correlationId`, so `diagnose(correlationId)` resolves it (see
+ * resolve-object-kind.ts's correlationId fallback).
  *
  * GUARANTEE (audit-is-best-effort discipline): this call is AWAITED — never
  * fire-and-forget — but its callers in this module catch a failed append and
@@ -344,16 +356,14 @@ import {
  * BEFORE the send, so that path alone could safely treat an audit failure as
  * "ambiguous, keep the claim, surface APPROVAL_FAILED" — but this function is
  * shared by both, so it cannot assume the claim exists. A missing audit row
- * is recoverable (logged here, still visible via `recordDomainMutation`'s
- * caller-side error); a duplicate outbound message is not. The automation/
- * webhook fan-out inside `recordDomainMutation` stays fire-and-forget
- * (unchanged best-effort side-effect semantics).
+ * is recoverable (each caller logs the error); a duplicate outbound message is
+ * not.
  */
 export async function recordExternalAction(opts: {
   /** e.g. "gmail" / "stalwart" / "discord" / "unipile" / "nango" / "vault" / "mcp". */
   channel: string;
-  /** e.g. "send" / "action". */
-  action: string;
+  /** A message sent, or a provider call made. */
+  action: "send" | "action";
   userId: string;
   workspaceId?: string | null;
   agentUserId?: string | null;
@@ -369,23 +379,36 @@ export async function recordExternalAction(opts: {
   status: "sent" | "failed";
   data?: Record<string, unknown>;
 }): Promise<void> {
-  await recordDomainMutation({
-    subjectType: opts.channel,
-    action: opts.action,
-    subjectId: opts.correlationId,
-    userId: opts.userId,
-    workspaceId: opts.workspaceId ?? null,
-    agentUserId: opts.agentUserId ?? null,
-    sessionId: opts.sessionId ?? null,
-    correlationId: opts.correlationId,
-    source: EXTERNAL_DISPATCH_SOURCE,
-    data: {
-      target: opts.target,
-      status: opts.status,
-      ...opts.data,
-    },
-    throwOnError: true,
-  });
+  const clientId = getRequestGrant()?.clientId;
+  await oweWithNoWrite((tx) =>
+    oweEvent(tx, {
+      type:
+        opts.action === "send"
+          ? `${opts.channel}.send.completed`
+          : `${opts.channel}.action.completed`,
+      subjectType: opts.channel,
+      action: opts.action,
+      subjectId: opts.correlationId,
+      userId: opts.userId,
+      workspaceId: opts.workspaceId,
+      agentUserId: opts.agentUserId,
+      sessionId: opts.sessionId,
+      columns: {
+        correlationId: opts.correlationId,
+        ...(opts.agentUserId ? { isAgent: true } : {}),
+        ...(clientId ? { appId: clientId } : {}),
+      },
+      source: EXTERNAL_DISPATCH_SOURCE,
+      data: {
+        target: opts.target,
+        status: opts.status,
+        ...opts.data,
+        ...(opts.workspaceId ? { workspaceId: opts.workspaceId } : {}),
+        userId: opts.userId,
+      },
+      delivery: "full",
+    })
+  );
 }
 
 export type NangoConnectionPick =
@@ -395,9 +418,10 @@ export type NangoConnectionPick =
 /**
  * Pick the Nango connection for a provider from the user's live connections.
  * Honors an explicit `accountHint` (matched as a substring of the connectionId,
- * e.g. the exact connection a registry row pins); with no hint, the
- * most-recently-created. A connection with no reported creation time is never
- * taken as the newest: it sorts after every dated one.
+ * e.g. the exact connection a registry row pins); with no hint, the person's
+ * DEFAULT account (`defaultConnectionId`), else the FIRST (oldest) one — never
+ * the newest, so adding an account does not change which one runs. A
+ * connection with no reported creation time sorts after every dated one.
  *
  * A hint that matches NOTHING is a refusal (`hint_mismatch`), never a fallback:
  * the caller pinned a specific account, and silently running the call as a
@@ -406,7 +430,8 @@ export type NangoConnectionPick =
 export function pickNangoConnection(
   connections: SyncConnectorConnection[],
   providerConfigKey: string,
-  accountHint: string | undefined
+  accountHint: string | undefined,
+  defaultConnectionId?: string
 ): NangoConnectionPick {
   const matching = connections.filter((c) => c.provider === providerConfigKey);
   if (matching.length === 0) return { ok: false, reason: "no_connection" };
@@ -418,12 +443,64 @@ export function pickNangoConnection(
   }
   return {
     ok: true,
-    connection: [...matching].sort(
-      (a, b) =>
-        (b.createdAt?.getTime() ?? -Infinity) -
-        (a.createdAt?.getTime() ?? -Infinity)
-    )[0]!,
+    connection:
+      matching.find((c) => c.connectionId === defaultConnectionId) ??
+      [...matching].sort(
+        (a, b) =>
+          (a.createdAt?.getTime() ?? Infinity) -
+          (b.createdAt?.getTime() ?? Infinity)
+      )[0]!,
   };
+}
+
+/**
+ * The broker connection the person marked default for this provider, read from
+ * the registry — only when there is a choice to make. The dispatched tool's own
+ * capability wins when several capabilities share the provider.
+ */
+async function defaultBrokerAccount(
+  userId: string,
+  connections: SyncConnectorConnection[],
+  providerConfigKey: string,
+  tool?: { id: string; methodOf: string | null }
+): Promise<string | undefined> {
+  const ids = connections
+    .filter((c) => c.provider === providerConfigKey)
+    .map((c) => c.connectionId);
+  if (ids.length < 2) return undefined;
+  const rows = await db
+    .select({
+      accountHint: secrets.accountHint,
+      capabilityId: secrets.capabilityId,
+    })
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.userId, userId),
+        eq(secrets.isDefault, true),
+        inArray(secrets.accountHint, ids),
+        isNull(secrets.deletedAt)
+      )
+    )
+    .orderBy(secrets.createdAt);
+  let own: (typeof rows)[number] | undefined;
+  if (tool && new Set(rows.map((r) => r.accountHint)).size > 1) {
+    const [edge] = await db
+      .select({ capabilityId: links.toId })
+      .from(links)
+      .where(
+        and(
+          eq(links.fromType, "tool"),
+          eq(links.fromId, tool.methodOf ?? tool.id),
+          eq(links.linkType, "member_of"),
+          eq(links.toType, "capability"),
+          liveLinkWhere()
+        )
+      )
+      .limit(1);
+    own = rows.find((r) => r.capabilityId === edge?.capabilityId);
+  }
+  return (own ?? rows[0])?.accountHint ?? undefined;
 }
 
 /**
@@ -437,7 +514,9 @@ export function pickNangoConnection(
 export async function resolveNangoCall(
   userId: string,
   providerConfigKey: string,
-  accountHint: string | undefined
+  accountHint: string | undefined,
+  /** The dispatched tool, to read ITS capability's default account. */
+  tool?: { id: string; methodOf: string | null }
 ): Promise<
   | {
       ok: true;
@@ -517,7 +596,15 @@ export async function resolveNangoCall(
   const pick = pickNangoConnection(
     listed.connections,
     providerConfigKey,
+    accountHint,
     accountHint
+      ? undefined
+      : await defaultBrokerAccount(
+          userId,
+          listed.connections,
+          providerConfigKey,
+          tool
+        )
   );
   if (!pick.ok) {
     return {
@@ -835,6 +922,13 @@ async function resolveBoundCredentialRef(
 
 // ── External messaging send ──────────────────────────────────────────────────
 
+/** What an AI post to an outside channel carries, on its request too. */
+export interface AiDelivery {
+  postId: string;
+  workspaceId: string;
+  agentUserId: string | null;
+}
+
 export interface SendExternalMessageInput {
   /**
    * The conversation thread id (external platform id). Optional when
@@ -882,6 +976,12 @@ export interface SendExternalMessageInput {
    * proposal, whoever asked: never sent directly. Tighten-only.
    */
   mustPropose?: boolean;
+  /**
+   * An AI post of a space going to an outside channel (`delivery-router.ts`):
+   * recorded as written by the AI, counted by `postId`, and beyond the key's
+   * grant it asks instead of being refused.
+   */
+  delivery?: AiDelivery | null;
   /** Why the outer gate asked for review (`proposals.governance_reason`). */
   governanceReason?: string | null;
   /** What a pod app asked, for the approval screen (intent actions). */
@@ -1110,7 +1210,8 @@ export async function sendExternalMessage(
         action: "send",
         workspaceId: linkedChannel?.workspaceId ?? null,
       });
-      if (denial) return { success: false, error: denial };
+      if (denial && !input.delivery) return { success: false, error: denial };
+      beyondGrant = !!denial;
     }
   }
 
@@ -1131,12 +1232,25 @@ export async function sendExternalMessage(
   }
 
   const provider = linkedChannel?.externalSource ?? undefined;
+  const appSend = !!getRequestGrant()?.clientId;
+  const mustPropose = !!input.mustPropose || beyondGrant;
+  // Someone other than the person at their controls asks (an agent, an app, an
+  // automation): the send is judged by the gate below, never made straight.
+  const asked =
+    !input.alreadyApproved && (!!input.agentUserId || appSend || mustPropose);
   const connector = await getMessagingConnector(provider);
-  if (!connector) {
-    // No messaging connector resolved for this platform — the account is not
-    // connected. P1: a `no_connection` next action ("Connect <provider>").
+  // No account to send from: a message ASKED FOR on a person's channel is
+  // kept as a request, HELD, so its text is not lost. It goes nowhere until
+  // the person approves it, and that approval looks for the account again.
+  const accountHold =
+    asked && sendChannel
+      ? await noAccountHoldAtFiling(sendChannel, connector, input.accountId)
+      : null;
+  if (!connector && !accountHold) {
+    // P1: a `no_connection` next action ("Connect <provider>").
     return {
       success: false,
+      error: noAccountToSendFrom(provider),
       errorClass: "no_connection",
       providerRef: provider,
     };
@@ -1172,8 +1286,6 @@ export async function sendExternalMessage(
   // A POD APP's send is gated too, person token included (grant `clientId`,
   // no agent): the gate's app outward floor proposes it (decision 4A), and the
   // owner branch would have sent it with no review.
-  const appSend = !!getRequestGrant()?.clientId;
-  const mustPropose = !!input.mustPropose || beyondGrant;
   // A LinkedIn account that used today's limit, or that LinkedIn paused for
   // the day, files the message HELD, whoever sends it (a person too): kept
   // with its text, sendable again from `until`
@@ -1195,8 +1307,8 @@ export async function sendExternalMessage(
     // (`services/channels/held-sends.ts`). Same rule as at dispatch
     // (`readChannelReach`); a failed read files as before. An ungated send
     // skips it: the dispatch check runs straight after.
-    let held: HeldSend | null = null;
-    if (sendChannel) {
+    let held: HeldSend | null = accountHold;
+    if (sendChannel && connector && !held) {
       const unreachable = await reachHoldAtFiling({
         channel: sendChannel,
         connector,
@@ -1215,6 +1327,8 @@ export async function sendExternalMessage(
     held = held ?? limitHold;
     const gateResult = await gateMessagingSend({
       ...input,
+      // An AI post asks as the agent that wrote it.
+      agentUserId: input.agentUserId ?? input.delivery?.agentUserId ?? null,
       guidance,
       // A held send is filed, never dispatched (it would fail): a `run` the
       // gate would allow becomes a review, like every other mustPropose.
@@ -1249,6 +1363,16 @@ export async function sendExternalMessage(
       return { success: true };
     }
     // gateResult.kind === "run" → fall through and dispatch.
+  }
+  // A held send never gets here (the gate files it); nothing goes out
+  // without a connector.
+  if (!connector || accountHold) {
+    return {
+      success: false,
+      error: noAccountToSendFrom(provider),
+      errorClass: "no_connection",
+      providerRef: provider,
+    };
   }
 
   if (sendChannel) {
@@ -1347,8 +1471,21 @@ export async function sendExternalMessage(
           id: msgId,
           channelId,
           userId,
-          role: MessageRole.USER,
-          authorType: MessageAuthorType.HUMAN,
+          // Who WROTE it: an AI post says so, whoever approved it.
+          ...(input.delivery
+            ? {
+                role: MessageRole.ASSISTANT,
+                authorType: MessageAuthorType.AI_AGENT,
+                metadata: {
+                  proactiveAi: true,
+                  deliveryPostId: input.delivery.postId,
+                  agentUserId: input.delivery.agentUserId,
+                } as (typeof messages.$inferInsert)["metadata"],
+              }
+            : {
+                role: MessageRole.USER,
+                authorType: MessageAuthorType.HUMAN,
+              }),
           messageCategory: MessageCategory.CHAT,
           content: body,
           hash: msgHash,
@@ -1389,7 +1526,11 @@ export async function sendExternalMessage(
       correlationId,
       target: threadId,
       status: "sent",
-      data: { accountId, messageId: messageId ?? null },
+      data: {
+        accountId,
+        messageId: messageId ?? null,
+        ...(input.delivery ? { deliveryPostId: input.delivery.postId } : {}),
+      },
     });
   } catch (err) {
     logger.error(
@@ -1402,6 +1543,18 @@ export async function sendExternalMessage(
       },
       "recordExternalAction failed after a completed sendMessage — audit row missing, send was NOT retried"
     );
+  }
+
+  if (input.delivery) {
+    // Lazy: it reads this module's constants and files through the gate.
+    const { noticeFirstOutsidePost } =
+      await import("../services/delivery-settings.js");
+    await noticeFirstOutsidePost({
+      workspaceId: input.delivery.workspaceId,
+      provider: provider ?? "messaging",
+      channelRef: threadId,
+      content: body,
+    });
   }
 
   return { success: true, messageId, correlationId };
@@ -1429,6 +1582,29 @@ async function linkedinHoldAtFiling(
   if (!accountId) return null;
   const account = await linkedinAccountOf(channel.userId, accountId);
   return account ? linkedinActionBlock(account.id, "message") : null;
+}
+
+/**
+ * The hold of a message asked for on a person's channel when its owner has no
+ * account to send it from: no messaging service set up, or none of theirs
+ * connected on the tool. Several connected accounts are not "none". Null when
+ * there is one.
+ */
+async function noAccountHoldAtFiling(
+  channel: SendChannel,
+  connector: MessagingConnector | null,
+  named: string | null | undefined
+): Promise<HeldSend | null> {
+  if (connector) {
+    if (!connector.requiresAccount()) return null;
+    if (await resolveSendAccount(channel, named)) return null;
+    if (await hasConnectedAccount(channel)) return null;
+  }
+  return heldSend(
+    noAccountToSendFrom(channel.externalSource),
+    new Date(),
+    "no_connection"
+  );
 }
 
 /**
@@ -1468,10 +1644,20 @@ async function sendOnChannel(args: {
     if (connector.requiresAccount()) {
       const resolved = await resolveSendAccount(channel, input.accountId);
       if (!resolved) {
+        // Several accounts, or a named one that is gone, is not "none": it
+        // says so, and the message is not held for a connection.
+        const others = await hasConnectedAccount(channel);
+        const tool = humanizeToken(provider);
+        const named =
+          input.accountId || typeof channelMeta(channel).accountId === "string";
         return {
           success: false,
-          error: `No ${humanizeToken(provider)} account of yours is connected for this conversation.`,
-          errorClass: "no_connection",
+          error: !others
+            ? noAccountToSendFrom(provider)
+            : named
+              ? `The ${tool} account this message was to go out from is no longer connected, so it was not sent. Ask for it again, naming the account to send from.`
+              : `Several ${tool} accounts of yours are connected and this message names none, so it was not sent. Ask for it again, naming the account to send from.`,
+          errorClass: others ? "validation" : "no_connection",
           providerRef: provider,
         };
       }
@@ -1804,6 +1990,11 @@ async function gateMessagingSend(
     )
     .limit(1);
 
+  // On a person's channel with no tool row there is nothing to enable and no
+  // approval to read: the send ASKS the person, whatever the outer gate
+  // answered. It never runs on its own from here. A bare thread send keeps the
+  // refusal it had.
+  const mustPropose = !!input.mustPropose || (!seeded && !!input.sendChannel);
   const capabilityId = seeded?.id ?? credentialRef;
   const toolRow = {
     id: capabilityId,
@@ -1820,8 +2011,7 @@ async function gateMessagingSend(
   const gated = await gateCapabilityExecution({
     capabilityKind: "tool",
     capabilityId,
-    tool:
-      input.mustPropose && !seeded ? { ...toolRow, approved: null } : toolRow,
+    tool: mustPropose && !seeded ? { ...toolRow, approved: null } : toolRow,
     actorUserId: input.agentUserId ?? input.userId,
     agentUserId: input.agentUserId ?? null,
     workspaceId: input.workspaceId ?? null,
@@ -1830,14 +2020,14 @@ async function gateMessagingSend(
     issuer: "messaging.external.send",
   });
   const decision: Awaited<ReturnType<typeof gateCapabilityExecution>> =
-    input.mustPropose && gated.decision === "run"
+    mustPropose && gated.decision === "run"
       ? {
           decision: "propose",
           proposalType: "messaging.external.send",
           data: {},
           reasonCode: input.governanceReason ?? undefined,
         }
-      : input.mustPropose &&
+      : mustPropose &&
           gated.decision === "propose" &&
           !gated.reasonCode &&
           input.governanceReason
@@ -1943,10 +2133,14 @@ async function gateMessagingSend(
                 channel.title ?? "them"
               }`,
             }
-          : {}),
+          : // The account the caller named: the approval sends from that one.
+            input.accountId
+            ? { accountId: input.accountId }
+            : {}),
         ...(input.intentRequest ? { intentRequest: input.intentRequest } : {}),
         ...(input.subject ? { subject: input.subject } : {}),
         ...(input.guidance ? { guidance: input.guidance } : {}),
+        ...(input.delivery ? { delivery: input.delivery } : {}),
         ...(input.held ? { held: input.held } : {}),
         capabilityKind: "tool",
         capabilityId,
@@ -2389,7 +2583,7 @@ function providerErrorText(body: unknown): string | null {
 
 // ── nango:// handler (the connection broker — CP broker or this pod's key) ────
 //
-// Same providerConfigKey resolution, accountHint / most-recent pick, proxy and
+// Same providerConfigKey resolution, accountHint / default-account pick, proxy and
 // result shape for both brokers; `resolveBroker` decides which one answers.
 const brokerHandler: SchemeHandler = async ({ input, tool }) => {
   const { userId, method, path, body, accountHint, baseUrlOverride } = input;
@@ -2400,7 +2594,12 @@ const brokerHandler: SchemeHandler = async ({ input, tool }) => {
     (toolConfig.providerConfigKey as string) ??
     tool.credentialRef!.replace(/^nango:\/\//, "");
 
-  const call = await resolveNangoCall(userId, providerConfigKey, accountHint);
+  const call = await resolveNangoCall(
+    userId,
+    providerConfigKey,
+    accountHint,
+    tool
+  );
   if (!call.ok) return call.result;
   const { broker, connection } = call;
 
@@ -3616,6 +3815,29 @@ export async function triggerProviderAction(
   let usedWay: string | null = null;
   let accountHintOverride: string | null = null;
   const ways = await waysToConnectOf(tool, credentialRef);
+
+  // ── A live source is read through its declared verbs only ───────────────────
+  // A tool that declares a `mode: "live"` kind keeps nothing of that service
+  // and hands none of it to an AI or a script. A raw call (the tool-execute
+  // door, a provider.action replay) and a code skill's bridge call (`verbAct`)
+  // would read it with the person's connection, so only a declarative verb
+  // (`verb`, never `verbAct`) reaches the provider; the verbs the live mapping
+  // names are held to the live read by the capability runner (`live-verbs.ts`).
+  // `metadata.sync` sits on the ANCHOR of a tool with ways to connect: a call
+  // that names a way's row is tested on its anchor too.
+  const declaresLive =
+    toolHasLiveKind(tool.metadata) ||
+    (ways !== null && toolHasLiveKind(ways.anchor.metadata));
+  if (declaresLive && (!input.verb || input.verbAct)) {
+    return {
+      success: false,
+      status: 403,
+      errorCode: "bad_request",
+      error: LIVE_SOURCE_REFUSAL,
+      errorClass: "permission",
+    };
+  }
+
   if (!ways && !credentialRef) {
     return {
       success: false,
@@ -4373,7 +4595,15 @@ async function probeWay(
     const pick = pickNangoConnection(
       listed.connections,
       providerConfigKey,
+      input.accountHint,
       input.accountHint
+        ? undefined
+        : await defaultBrokerAccount(
+            input.userId,
+            listed.connections,
+            providerConfigKey,
+            row
+          )
     );
     if (!pick.ok) return { kind: "not_connected" };
     const [dead] = await db

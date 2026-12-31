@@ -54,24 +54,24 @@ const SLUGS = new Set(KINDS.keys());
 
 const body = [
   "# I - Why",
-  "For safer data storage, we built the platform around privacy and resilience.",
+  "For fairer tool lending, we built the club around trust and upkeep.",
   "# II - Approach",
-  "Each user holds a wallet; a storage contract is deployed per address.",
-  "Keys are split in two halves before encryption, one kept by the owner.",
-  "Account abstraction lets a paymaster cover fees for bundled transactions.",
+  "Each member holds a card; a lending agreement is signed per address.",
+  "Deposits are split in two halves before booking, one kept by the owner.",
+  "A group membership lets a treasurer cover fees for bundled bookings.",
   // A third section keeps the note over ATOMIC_NOTE_MAX_CHARS: a shorter
   // note's knowledge records all fold into it (rule 6), not only a stand-in.
   "# III - Roadmap",
-  "The first release ships the storage contract and the wallet on one network.",
-  "A second release adds recovery of a lost half through trusted guardians.",
-  "A third release opens the paymaster to other applications built on it.",
-  "Each release is audited by an outside firm before it reaches the main network.",
-  "Fees collected by the paymaster fund the audits and the guardian rewards.",
+  "The first season opens the lending agreement and the card in one town.",
+  "A second season adds recovery of a lost half through trusted members.",
+  "A third season opens the treasurer desk to other clubs built on it.",
+  "Each season is checked by an outside firm before it reaches the main town.",
+  "Fees collected by the treasurer fund the checks and the member rewards.",
 ].join("\n");
 
 const run = (answer: Answer) =>
   deepStructureImportItems(
-    [item("Hashguard white", body)],
+    [item("Lantern white", body)],
     clientAnswering(answer),
     { validSlugs: SLUGS, kindShapes: KINDS },
     deps
@@ -84,22 +84,22 @@ describe("changedBy: what the import changed, and why", () => {
         {
           tempId: "hub",
           profileSlug: "note",
-          title: "Hashguard white paper: why and approach",
+          title: "Lantern white paper: why and approach",
           description: "The white paper covering the vision and the approach.",
           confidence: 0.9,
         },
         {
           tempId: "keys",
           profileSlug: "knowledge",
-          title: "Hashguard keys split into two parts",
-          description: "The owner keeps one half of every key.",
+          title: "Lantern deposits split into two parts",
+          description: "The owner keeps one half of every deposit.",
           confidence: 0.9,
         },
         {
           tempId: "contract",
           profileSlug: "knowledge",
-          title: "Hashguard uses a contract per address",
-          description: "One contract per wallet holds its files.",
+          title: "Lantern uses an agreement per address",
+          description: "One agreement per card holds its loans.",
           confidence: 0.9,
         },
       ],
@@ -128,8 +128,8 @@ describe("changedBy: what the import changed, and why", () => {
         {
           tempId: "d",
           profileSlug: "decision",
-          title: "Use a storage contract per address",
-          description: "One contract per wallet holds its files.",
+          title: "Use a lending agreement per address",
+          description: "One agreement per card holds its loans.",
           properties: { status: "accepted" },
           confidence: 0.9,
         },
@@ -143,14 +143,60 @@ describe("changedBy: what the import changed, and why", () => {
     expect(entry?.[1][0]?.why).toMatch(/Status/);
   });
 
+  // The sentence says a passage was taken out: never on a record whose body
+  // is still that passage (rule 7 puts the quoted passage back).
+  const passage =
+    "Deposits are split in two halves before booking, one kept by the owner.";
+  const drawn = (extra: Record<string, unknown>) =>
+    run({
+      entities: [
+        {
+          tempId: "d",
+          profileSlug: "decision",
+          title: "Split every key",
+          content: passage,
+          confidence: 0.9,
+          ...extra,
+        },
+      ],
+      relations: [],
+    } as Answer);
+  const marks = (out: Awaited<ReturnType<typeof run>>) =>
+    Object.values(out.stats.changedBy)
+      .flat()
+      .map((c) => c.rule);
+  const bodyOf = (out: Awaited<ReturnType<typeof run>>) =>
+    out.operations.flatMap((o) =>
+      o.op === "create_entity" && o.title === "Split every key"
+        ? [o.content]
+        : []
+    );
+
+  it("a copy the quoted passage puts back is not said to be taken out", async () => {
+    const out = await drawn({ excerpt: passage });
+    expect(bodyOf(out)).toEqual([passage]);
+    expect(marks(out)).not.toContain("section-copy-removed");
+    expect(out.stats.sectionCopiesRemoved).toBe(0);
+  });
+
+  it("a copy that leaves the record is said to be taken out", async () => {
+    const out = await drawn({
+      description: "Neither side can read a file alone.",
+    });
+    expect(bodyOf(out)).toEqual([undefined]);
+    expect(marks(out)).toContain("section-copy-removed");
+    expect(out.stats.sectionCopiesRemoved).toBe(1);
+  });
+
   it("a record no rule touched has no entry", async () => {
     const out = await run({
       entities: [
         {
           tempId: "k",
           profileSlug: "knowledge",
-          title: "Keys are split in two halves",
-          description: "One half stays with the owner of the wallet.",
+          title: "Deposits are split in two halves",
+          description: "One half stays with the owner of the card.",
+          properties: { topic: "deposits" },
           confidence: 0.9,
         },
       ],

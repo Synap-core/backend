@@ -10,6 +10,7 @@ import { describe, it, expect } from "vitest";
 import {
   canonicalJson,
   capabilityDefinitionDrift,
+  capabilityToolDeclarationDrift,
   installTimePlaceholders,
   PROJECTED_SKILL_FIELDS,
   RUNTIME_PLACEHOLDER_SKILL_FIELDS,
@@ -122,6 +123,87 @@ describe("capabilityDefinitionDrift", () => {
  * rule (skill NAMES only) and the derived rule DISAGREE — a row both agree on
  * rules nothing out.
  */
+describe("capabilityToolDeclarationDrift", () => {
+  const def = {
+    tools: [
+      {
+        name: "github",
+        description: "GitHub",
+        methods: [
+          {
+            key: "app",
+            label: "Synap App",
+            credentialRef: "code-host://github",
+          },
+        ],
+      },
+    ],
+  };
+  const anchor = { id: "a1", name: "github", description: "GitHub" };
+  const way = {
+    methodOf: "a1",
+    authMethod: "app",
+    credentialRef: "code-host://github",
+    metadata: { authMethod: { key: "app", label: "Synap App" } },
+  };
+
+  it("reports nothing when the rows match the declaration", () => {
+    expect(capabilityToolDeclarationDrift([anchor], [way], def)).toEqual({
+      drifted: [],
+    });
+  });
+
+  it("reports a changed tool description", () => {
+    expect(
+      capabilityToolDeclarationDrift(
+        [{ ...anchor, description: "old" }],
+        [way],
+        def
+      )
+    ).toEqual({ drifted: ["github"] });
+  });
+
+  it("reports a changed method credentialRef", () => {
+    expect(
+      capabilityToolDeclarationDrift(
+        [anchor],
+        [{ ...way, credentialRef: "nango://github" }],
+        def
+      )
+    ).toEqual({ drifted: ["github"] });
+  });
+
+  it("reports a changed method label and a missing way row", () => {
+    const stale = { ...way, metadata: { authMethod: { label: "Old" } } };
+    expect(capabilityToolDeclarationDrift([anchor], [stale], def)).toEqual({
+      drifted: ["github"],
+    });
+    expect(capabilityToolDeclarationDrift([anchor], [], def)).toEqual({
+      drifted: ["github"],
+    });
+  });
+
+  it("skips a template-local vault ref that install remapped", () => {
+    expect(
+      capabilityToolDeclarationDrift(
+        [anchor],
+        [{ ...way, credentialRef: "vault://1234" }],
+        {
+          vault: [{ ref: "key" }],
+          tools: [
+            {
+              ...def.tools[0],
+              methods: [
+                { key: "app", label: "Synap App", credentialRef: "key" },
+              ],
+            },
+          ],
+        }
+      )
+    ).toEqual({ drifted: [] });
+  });
+});
+
 describe("installTimePlaceholders", () => {
   const skill = (over: Record<string, unknown>) => ({
     name: "acct_sync",

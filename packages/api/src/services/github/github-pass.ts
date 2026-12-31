@@ -1,14 +1,17 @@
 /**
- * THE GITHUB PASS (design 2763e190 G2b, founder decision proposal 8439805b):
+ * THE CODE PASS, by its GitHub adapter (design 2763e190 G2b, founder decision
+ * proposal 8439805b; host-neutral names: Plan 3, document 388d5136, D1):
  * agents push as synap-pod[bot] with a token narrowed to one run, never with
  * the person's login.
  *
  *   GRANT  The person says "agents may push from my computers" and to which
- *          repositories (`user_preferences.agent_github_push`, 0539). Only the
- *          person writes it ({@link setAgentGithubPush}, behind
- *          `preferences.setAgentGithubPush`, which refuses every key).
+ *          repositories, each on its code host
+ *          (`user_preferences.agent_code_push`, 0591). Only the person writes
+ *          it ({@link setAgentCodePush}, behind
+ *          `preferences.setAgentCodePush`, which refuses every key).
  *   PASS   A worker run asks for its pass (`POST /api/hub/focus-sessions/:id/
- *          github-pass {process, epoch, repositories?}`). It is answered only
+ *          code-pass {process, epoch, repos?}`; `github-pass` is the same
+ *          door in the words of the workers installed before it). It is answered only
  *          for the LIVE CLAIMED run of the session (`checkLiveClaimedRun`): a
  *          stale epoch or a replaced run is RUN_SUPERSEDED. The repositories
  *          are the asked ones (default: all granted) intersected with the
@@ -17,10 +20,10 @@
  *          installation-token`, pod-signed JWT of purpose `github`), which
  *          mints through the installation the person connected and checks
  *          the owner. A self-hosted pod is refused there (G2c later).
- *   TRAIL  One `github.pass_minted` event per pass: session, run, repositories,
+ *   TRAIL  One `code.pass_minted` event per pass: session, run, repositories,
  *          permissions, expiry. NEVER the token: the token is in the answer to
  *          the run and nowhere else (not stored, not logged, not cached: the
- *          Hub idempotency cache skips `/github-pass`, hub-protocol-rest.ts).
+ *          Hub write wrapper skips both doors, `SECRET_HUB_WRITE_PATHS`).
  *   LIMIT  At most `GITHUB_PASSES_PER_RUN_WINDOW` passes per (session, epoch)
  *          per `GITHUB_PASS_WINDOW_MS` (counted from the trail), else 429.
  *   WHY    A refusal with a HELD code (`heldCannotRunCode`: the cpCode's
@@ -41,7 +44,9 @@ import { createLogger } from "@synap-core/core";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 import {
   GITHUB_GRANT_MAX_REPOSITORIES,
-  type AgentGithubPushGrant,
+  GITHUB_HOST,
+  type AgentCodePushGrant,
+  type CodeRepo,
 } from "@synap-core/types/preferences/model";
 import {
   cannotRunCodesClearedBy,
@@ -68,14 +73,15 @@ import {
   checkLiveClaimedRun,
   type RunFence,
 } from "../focus-sessions/run-fence.js";
+import { liftSessionBlocks } from "../focus-sessions/session-blocks.js";
 import { recordRunPassReason } from "../focus-sessions/session-runners.js";
 
 const logger = createLogger({ module: "github-pass" });
 
 type Database = typeof db;
 
-/** The event every pass writes (catalogued: `GITHUB_PASS_MINTED`). */
-export const GITHUB_PASS_MINTED_EVENT_TYPE = "github.pass_minted";
+/** The event every pass writes (catalogued: `CODE_PASS_MINTED`). */
+export const CODE_PASS_MINTED_EVENT_TYPE = "code.pass_minted";
 
 /** One home: `@synap-core/types/preferences/model` (pod admin reads it too). */
 export { GITHUB_GRANT_MAX_REPOSITORIES };
@@ -120,22 +126,35 @@ export class GithubPassError extends Error {
 
 // ── The grant (person-only) ────────────────────────────────────────────────
 
-/** The person's grant, or null when agents may not push. */
-export async function readAgentGithubPush(
+/**
+ * The person's grant, or null when agents may not push.
+ *
+ * The version before 0591 writes the old column only, and may serve after it
+ * (an update being tried, or rolled back). So the old column decides: null
+ * there is "not allowed", and one written at another time than the new column
+ * is the person's later word.
+ */
+export async function readAgentCodePush(
   userId: string,
   database: Database = db
-): Promise<AgentGithubPushGrant | null> {
+): Promise<AgentCodePushGrant | null> {
   const [row] = await database
-    .select({ grant: userPreferences.agentGithubPush })
+    .select({
+      grant: userPreferences.agentCodePush,
+      old: userPreferences.agentGithubPush,
+    })
     .from(userPreferences)
     .where(eq(userPreferences.userId, userId))
     .limit(1);
-  const grant = row?.grant ?? null;
-  return grant &&
-    Array.isArray(grant.repositories) &&
-    grant.repositories.length > 0
-    ? grant
-    : null;
+  const old = row?.old;
+  if (!old || !Array.isArray(old.repositories) || !old.repositories.length) {
+    return null;
+  }
+  if (row.grant && row.grant.grantedAt === old.grantedAt) return row.grant;
+  return {
+    repos: old.repositories.map((repo) => ({ host: GITHUB_HOST, repo })),
+    grantedAt: old.grantedAt,
+  };
 }
 
 /** The door the grant is (`CANNOT_RUN_DOORS`): the codes it clears come from the vocabulary. */
@@ -148,49 +167,50 @@ export const GITHUB_GRANT_DOOR = "pod-admin:settings/review#github-push";
  * that this door clears (`cannotRunCodesClearedBy`) stops holding, in one
  * bounded UPDATE (the person's rows that hold a reason, a partial index).
  */
-export async function setAgentGithubPush(
-  p: { userId: string; repositories: string[] | null; now?: Date },
+export async function setAgentCodePush(
+  p: { userId: string; repos: CodeRepo[] | null; now?: Date },
   database: Database = db
-): Promise<AgentGithubPushGrant | null> {
-  let grant: AgentGithubPushGrant | null = null;
-  if (p.repositories !== null) {
+): Promise<AgentCodePushGrant | null> {
+  let grant: AgentCodePushGrant | null = null;
+  if (p.repos !== null) {
     const seen = new Set<string>();
-    const repositories: string[] = [];
-    for (const r of p.repositories) {
-      const value = r.trim();
-      if (!isGithubRepository(value)) {
+    const repos: CodeRepo[] = [];
+    for (const r of p.repos) {
+      const value = r.repo.trim();
+      if (r.host !== GITHUB_HOST || !isGithubRepository(value)) {
         throw new GithubPassError(
           400,
           "GITHUB_REPOS_NOT_GRANTED",
-          `"${value}" is not a GitHub repository (owner/name).`
+          `"${value}" on "${r.host}" is not a GitHub repository (owner/name on ${GITHUB_HOST}).`
         );
       }
       if (seen.has(value.toLowerCase())) continue;
       seen.add(value.toLowerCase());
-      repositories.push(value);
+      repos.push({ host: GITHUB_HOST, repo: value });
     }
-    if (
-      repositories.length === 0 ||
-      repositories.length > GITHUB_GRANT_MAX_REPOSITORIES
-    ) {
+    if (repos.length === 0 || repos.length > GITHUB_GRANT_MAX_REPOSITORIES) {
       throw new GithubPassError(
         400,
         "GITHUB_REPOS_NOT_GRANTED",
         `Name 1 to ${GITHUB_GRANT_MAX_REPOSITORIES} repositories.`
       );
     }
-    grant = {
-      repositories,
-      grantedAt: (p.now ?? new Date()).toISOString(),
-    };
+    grant = { repos, grantedAt: (p.now ?? new Date()).toISOString() };
   }
+  // Both columns, always: a pod rolled back past 0591 reads the old one, and
+  // readAgentCodePush reads it as the later word.
+  const written = {
+    agentCodePush: grant,
+    agentGithubPush: grant && {
+      repositories: grant.repos.map((r) => r.repo),
+      grantedAt: grant.grantedAt,
+    },
+    updatedAt: new Date(),
+  };
   await database
     .insert(userPreferences)
-    .values({ userId: p.userId, agentGithubPush: grant, updatedAt: new Date() })
-    .onConflictDoUpdate({
-      target: userPreferences.userId,
-      set: { agentGithubPush: grant, updatedAt: new Date() },
-    });
+    .values({ userId: p.userId, ...written })
+    .onConflictDoUpdate({ target: userPreferences.userId, set: written });
   if (grant) await clearGrantReasons(p.userId, database);
   return grant;
 }
@@ -256,25 +276,32 @@ export function cpRefusalStatus(
 
 /**
  * The person used the grant's door: their runs' reasons it clears no longer
- * hold (0557). The next pass decides again. Telemetry: never fails the grant.
+ * hold (0557), and their sessions blocked on those codes are unblocked, in one
+ * transaction. The next pass decides again. Never fails the grant.
  */
 async function clearGrantReasons(
   userId: string,
   database: Database
 ): Promise<void> {
   try {
-    await database
-      .update(sessionRunners)
-      .set({ reasonCode: null })
-      .where(
-        and(
-          eq(sessionRunners.userId, userId),
-          inArray(
-            sessionRunners.reasonCode,
-            cannotRunCodesClearedBy(GITHUB_GRANT_DOOR)
+    const codes = cannotRunCodesClearedBy(GITHUB_GRANT_DOOR);
+    const owed = await database.transaction(async (tx) => {
+      await tx
+        .update(sessionRunners)
+        .set({ reasonCode: null })
+        .where(
+          and(
+            eq(sessionRunners.userId, userId),
+            inArray(sessionRunners.reasonCode, codes)
           )
-        )
-      );
+        );
+      return liftSessionBlocks(tx, {
+        ownerId: userId,
+        match: { codes },
+        cause: "door_used",
+      });
+    });
+    if (owed.length > 0) await dispatchOwed(owed);
   } catch (err) {
     logger.warn(
       { err: err instanceof Error ? err.message : "unknown" },
@@ -385,6 +412,9 @@ export async function requestInstallationToken(ask: {
 
 // ── The pass ────────────────────────────────────────────────────────────────
 
+/** The username git signs in with beside an installation token. */
+export const GITHUB_TOKEN_USERNAME = "x-access-token";
+
 export interface GithubPass {
   token: string;
   expiresAt: string;
@@ -392,15 +422,16 @@ export interface GithubPass {
   permissions: Record<string, string>;
 }
 
-/** The asked repositories within the grant (case-insensitive), or every granted one. */
+/** The asked GitHub repositories within the grant (case-insensitive), or every granted one. */
 export function passRepositories(
-  grant: AgentGithubPushGrant,
+  grant: AgentCodePushGrant,
   asked: string[] | undefined
 ): string[] {
-  if (!asked) return grant.repositories;
-  const granted = new Map(
-    grant.repositories.map((r) => [r.toLowerCase(), r] as const)
-  );
+  const names = grant.repos
+    .filter((r) => r.host === GITHUB_HOST)
+    .map((r) => r.repo);
+  if (!asked) return names;
+  const granted = new Map(names.map((r) => [r.toLowerCase(), r] as const));
   const out: string[] = [];
   for (const r of asked) {
     const hit = granted.get(r.toLowerCase());
@@ -443,7 +474,11 @@ export async function mintGithubPass(
   } catch (err) {
     if (err instanceof GithubPassError) {
       await recordRunPassReason(
-        { ...run, code: heldCannotRunCode(err.code, err.cpCode) },
+        {
+          ...run,
+          agentUserId: p.agentUserId,
+          code: heldCannotRunCode(err.code, err.cpCode),
+        },
         database
       );
     }
@@ -454,7 +489,7 @@ export async function mintGithubPass(
 }
 
 async function mintPass(p: PassAsk, database: Database): Promise<GithubPass> {
-  const grant = await readAgentGithubPush(p.ownerId, database);
+  const grant = await readAgentCodePush(p.ownerId, database);
   if (!grant) {
     throw new GithubPassError(
       403,
@@ -526,7 +561,7 @@ async function mintPass(p: PassAsk, database: Database): Promise<GithubPass> {
   // read door (bounded by time: events is a hypertable).
   const since = new Date(Date.now() - GITHUB_PASS_WINDOW_MS);
   const [recent] = await readEvents(
-    { since, types: [GITHUB_PASS_MINTED_EVENT_TYPE] },
+    { since, types: [CODE_PASS_MINTED_EVENT_TYPE] },
     (ev) =>
       database
         .select({ n: count() })
@@ -562,7 +597,7 @@ async function mintPass(p: PassAsk, database: Database): Promise<GithubPass> {
   try {
     const owed = await database.transaction((tx) =>
       oweEvent(tx, {
-        type: GITHUB_PASS_MINTED_EVENT_TYPE,
+        type: CODE_PASS_MINTED_EVENT_TYPE,
         subjectType: "focus_session",
         subjectId: p.sessionId,
         action: "pass_minted",
@@ -574,7 +609,8 @@ async function mintPass(p: PassAsk, database: Database): Promise<GithubPass> {
           agentUserId: p.agentUserId,
           process: p.processKey,
           epoch: p.epoch,
-          repositories: pass.repositories,
+          host: GITHUB_HOST,
+          repos: pass.repositories,
           permissions: pass.permissions,
           expiresAt: pass.expiresAt,
         },

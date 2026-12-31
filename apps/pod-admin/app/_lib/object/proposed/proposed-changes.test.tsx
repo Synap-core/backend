@@ -615,6 +615,20 @@ describe("opened on an HTML page: the page's own frame, Before / After", () => {
     );
   });
 
+  it("the decided line stands 8px clear of the object under it (whiteboard report, problem 13)", () => {
+    state.proposals[ids.OLD] = pageReplace(ids.OLD, "approved");
+    const html = render(changes([], { decidedChangeId: ids.OLD }));
+    const line = html.indexOf('data-testid="object-request-line"');
+    expect(line).toBeGreaterThan(-1);
+    // The wrapper carries the gap and holds the decided line; the object
+    // comes after it, outside it.
+    expect(html.slice(Math.max(0, line - 40), line)).toContain('class="mb-2"');
+    expect(html.indexOf("data-decided-line")).toBeGreaterThan(line);
+    expect(html.indexOf(BODY)).toBeGreaterThan(
+      html.indexOf("data-decided-line")
+    );
+  });
+
   it("approved: the live page shows under ONE line, nothing of the change above it", () => {
     state.proposals[ids.OLD] = {
       ...pageReplace(ids.OLD, "approved"),

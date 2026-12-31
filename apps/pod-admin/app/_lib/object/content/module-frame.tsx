@@ -77,6 +77,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { trpc } from "../../../../lib/trpc";
 import { useConsoleLocale } from "../../../../lib/i18n/locale-provider";
 import { personThemeFrameCss } from "../../../../lib/theme-frame";
+import { useThemeFrameCss } from "../../../../lib/use-theme-frame-css";
 import { useFrameNarrow } from "./use-frame-narrow";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
@@ -101,11 +102,18 @@ import {
   type FrameRead,
   type FrameSurface,
 } from "./frame-read-door";
-import { useFrameLinkDoor } from "./frame-link-door";
+import type { PageStarts } from "./page-starts";
+import { useFrameBesideKinds, useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
+import { FrameUnsavedGuard } from "./frame-unsaved";
 import { NotRun, useFullSize } from "./html-frame";
-import { useFillHeight } from "./fill-height";
+import {
+  FillGrowsContext,
+  FillRegionContext,
+  filledHeightOf,
+  useFillHeight,
+} from "./fill-height";
 import { EmbedBodyContext } from "./embed-context";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import type { DrawFailure } from "./draw-failure";
@@ -227,6 +235,18 @@ export function createModuleFrameHost(options: {
   identity: ModuleFrameIdentity;
   /** The host's project filter (`ModuleFrameIdentity.projectFilter`). */
   projectFilter?: string;
+  /**
+   * The document the page draws this cell for: the one whose room it relays
+   * (`room.documentId`). A read about it (`comments.threads`, frame contract
+   * 68) names it to the door; the frame never does.
+   */
+  documentId?: string;
+  /**
+   * The document the frame DRAWS (`ModuleFrameIdentity.documentId`), as the
+   * page says it: the only one it may save (`save_slides`). Not the room's
+   * above, and never the frame's word. Absent: every such save is refused.
+   */
+  drawnDocumentId?: string;
   /** See `ModuleFrameIdentity.onProjectFilterRefused`. */
   onProjectFilterRefused?: () => void;
   theme: () => "light" | "dark";
@@ -283,6 +303,17 @@ export function createModuleFrameHost(options: {
    */
   pageInit?: CellFramePageInit | null;
   /**
+   * The HTML pages this browser does not start by itself, and where the notes
+   * of a page's start go: ONLY for Synap's own board (`keepsPageStarts`).
+   * Absent: the frame is told of none and its notes go nowhere.
+   */
+  pageStarts?: PageStarts;
+  /**
+   * The kinds the host opens beside the page (frame contract 64,
+   * `useFrameBesideKinds`). Absent: the frame is told of none.
+   */
+  besideKinds?: readonly string[];
+  /**
    * What the frame is about (frame contract v3): its fields ride `synap:init`
    * and answer `SynapWidget.context()`. A failed read answers its error;
    * absent: the frame has no context.
@@ -324,6 +355,11 @@ export function createModuleFrameHost(options: {
     },
     init: (): Omit<CellFrameInitContext, "sdkVersion"> => {
       const narrow = options.narrow?.();
+      const about: Pick<CellFrameInitContext, "filters"> = options.context
+        ?.value
+        ? surfaceContextInitFields(options.context.value)
+        : hostFiltersOf(identity);
+      const held = options.pageStarts?.held() ?? {};
       return {
         workspaceId: lens.workspaceId ?? "",
         workspaceScope,
@@ -336,11 +372,13 @@ export function createModuleFrameHost(options: {
         // The context carries the host's filters (`withHostFilters`). A frame
         // with no anchor has no context: its filters ride alone, or a cell
         // that reads only them (the room's `channelId`) opens on nothing.
-        ...(options.context?.value
-          ? surfaceContextInitFields(options.context.value)
-          : hostFiltersOf(identity)),
+        ...about,
+        ...(Object.keys(held).length > 0
+          ? { filters: { ...about.filters, ...held } }
+          : {}),
         ...(options.proposed ? { proposed: options.proposed } : {}),
         ...(options.pageInit ?? {}),
+        ...(options.besideKinds ? { besideKinds: options.besideKinds } : {}),
       };
     },
     ...(options.context?.answer ? { context: options.context.answer } : {}),
@@ -356,6 +394,7 @@ export function createModuleFrameHost(options: {
           ...(options.projectFilter
             ? { projectFilter: options.projectFilter }
             : {}),
+          ...(options.documentId ? { documentId: options.documentId } : {}),
           // The person's opt-in rides the read only when they gave it.
           ...reviewLens(options.review),
         },
@@ -373,11 +412,10 @@ export function createModuleFrameHost(options: {
           write: async (request: CellFrameWriteRequest) => {
             let result: CellBridgeMutateResult;
             try {
-              result = await writeForFrame(
-                client,
-                request,
-                options.prove ? { prove: options.prove } : {}
-              );
+              result = await writeForFrame(client, request, {
+                ...(options.prove ? { prove: options.prove } : {}),
+                documentId: options.drawnDocumentId ?? null,
+              });
             } catch (err) {
               options.onWriteError?.(err, request);
               throw err;
@@ -390,6 +428,7 @@ export function createModuleFrameHost(options: {
         }),
     on: {
       status: options.onStatus,
+      contextUpdate: options.pageStarts?.note,
       resize: options.onResize,
     },
   });
@@ -967,6 +1006,7 @@ export function RendererSkeleton({
   const ref = useRef<HTMLDivElement | null>(null);
   // A filling skeleton takes the height its frame will: no jump on swap.
   const fillHeight = useFillHeight(ref, fill);
+  const stretch = useContext(FillRegionContext) && fill;
   useEffect(() => {
     if (!announce || !body) return;
     return body.busy();
@@ -979,8 +1019,12 @@ export function RendererSkeleton({
       {...(speaks
         ? { role: "status", "aria-busy": true, "aria-label": label }
         : { "aria-hidden": true })}
-      style={{ height: fillHeight ?? height ?? FRAME_INITIAL_HEIGHT }}
-      className="w-full rounded-lg bg-foreground/[0.05] shimmer-pulse"
+      style={
+        stretch
+          ? undefined
+          : { height: fillHeight ?? height ?? FRAME_INITIAL_HEIGHT }
+      }
+      className={`w-full rounded-lg bg-foreground/[0.05] shimmer-pulse${stretch ? " h-full min-h-0 flex-1" : ""}`}
     />
   );
 }
@@ -1023,7 +1067,10 @@ export function ModuleSandbox({
   frameRef?: Ref<HTMLIFrameElement>;
   onLoad?: () => void;
   height?: number;
-  /** Shown full size: it fills the box the browser made full screen. */
+  /**
+   * It fills its box: the box the browser made full screen, or a bounded
+   * region's (`FillRegionContext`).
+   */
   full?: boolean;
   /**
    * The frame IS the page's body (a filling frame on the reader): no ring and
@@ -1091,6 +1138,7 @@ export function ModuleFrame({
   readOnly = false,
   bundleSlug,
   pageInit,
+  pageStarts,
   narrow,
 }: {
   code: string;
@@ -1178,6 +1226,8 @@ export function ModuleFrame({
   readOnly?: boolean;
   /** A page cell's place, for its init (`createModuleFrameHost`). */
   pageInit?: CellFramePageInit | null;
+  /** Synap's own board only (`createModuleFrameHost`); a stable value. */
+  pageStarts?: PageStarts;
   /**
    * The host's search and stage filter on the view it draws (frame contract
    * 54). Kept OUT of the frame's identity: a change is posted to the running
@@ -1210,6 +1260,7 @@ export function ModuleFrame({
   const theme = frameTheme(resolvedTheme);
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const themeCss = useThemeFrameCss();
   // A change of language remounts the console's pages (`ConsoleLocaleProvider`),
   // so the frame is rebuilt and reads the new one at its next init.
   const locale = useConsoleLocale();
@@ -1220,6 +1271,9 @@ export function ModuleFrame({
   const area = useFocusAfterRetry<HTMLDivElement>();
   const near = useNearViewport(area.ref);
   const fillHeight = useFillHeight(area.ref, fill);
+  const grows = useContext(FillGrowsContext);
+  // In a bounded region the frame stretches: no height of its own.
+  const stretch = useContext(FillRegionContext) && fill;
   const fullSize = useFullSize();
   // What the cell draws (an entity, else a view) and its project's brand
   // (contract v3), read once: the srcdoc is built with the brand after it.
@@ -1314,6 +1368,10 @@ export function ModuleFrame({
   const lensKey = lens.workspaceId ?? "";
   const projectKey = lens.projectId ?? "";
   const filterKey = lens.projectFilter ?? "";
+  // The document the page draws this cell for: the one whose room it relays.
+  const documentKey = room?.documentId ?? "";
+  // The document it draws: the only one it may save.
+  const drawnDocumentKey = identity.documentId ?? "";
   // What the host is told the frame draws, its filters included, by value.
   const hostIdentityKey = JSON.stringify(moduleFrameHostIdentity(identity));
   const live = near && !left && !refusal && !contextWaits && !contextFailed;
@@ -1325,6 +1383,9 @@ export function ModuleFrame({
     run,
     client,
   });
+  // What it is told opens beside; none in review, where no link leaves it.
+  const opensBeside = useFrameBesideKinds();
+  const besideKinds = reviewKey ? undefined : opensBeside;
   const filterRefusedRef = useRef(identity.onProjectFilterRefused);
   filterRefusedRef.current = identity.onProjectFilterRefused;
   const roomGateRef = useRef(liveRoom.gate);
@@ -1359,6 +1420,8 @@ export function ModuleFrame({
       readCache: queryClient,
       lens: { workspaceId: lensKey || null, projectId: projectKey || null },
       ...(filterKey ? { projectFilter: filterKey } : {}),
+      ...(documentKey ? { documentId: documentKey } : {}),
+      ...(drawnDocumentKey ? { drawnDocumentId: drawnDocumentKey } : {}),
       onProjectFilterRefused: () => filterRefusedRef.current?.(),
       identity: frameIdentity,
       ...(acts ? { acts: true } : {}),
@@ -1376,6 +1439,8 @@ export function ModuleFrame({
       theme: () => themeRef.current,
       locale: () => localeRef.current,
       narrow: () => narrowRef.current,
+      ...(pageStarts ? { pageStarts } : {}),
+      ...(besideKinds ? { besideKinds } : {}),
       context: {
         value: frameContext.state === "ready" ? frameContext.context : null,
         answer: frameContextAnswer(frameContext),
@@ -1388,7 +1453,11 @@ export function ModuleFrame({
       onWriteAnswer: (result, request) => {
         // A block's action draws its own result in the frame (an error with
         // a retry, a stale card redrawn): no second word from the host.
-        const receipt = request.op === "act" ? null : writeReceipt(result);
+        // So do slides: their editor says what was saved, and what was not.
+        const receipt =
+          request.op === "act" || request.op === "save_slides"
+            ? null
+            : writeReceipt(result);
         if (receipt) showReceipt(receipt);
         const stale = readsToRefresh(request, result, frameIdentity);
         for (const id of stale.entityIds) {
@@ -1407,13 +1476,23 @@ export function ModuleFrame({
           void utils.projects.get.invalidate({ id: icon.id });
           void utils.projects.list.invalidate();
         }
+        // Slides saved: the page written from them is read again.
+        if (request.op === "save_slides" && result.status === "approved") {
+          void utils.documents.get.invalidate({
+            documentId: request.payload.documentId,
+          });
+        }
         // A request a card decided: the Review list and needs-you read again.
         if (proposalDecidedBy(request, result)) {
           void utils.proposals.invalidate();
           void utils.signals.invalidate();
         }
       },
-      onWriteError: (err) => showReceipt(writeErrorReceipt(err)),
+      onWriteError: (err, request) => {
+        // The editor keeps trying, and says so itself.
+        if (request.op === "save_slides") return;
+        showReceipt(writeErrorReceipt(err));
+      },
     });
     const onMessage = (event: MessageEvent) => {
       // A room message from THIS frame's window (opaque origin) goes to its
@@ -1438,6 +1517,8 @@ export function ModuleFrame({
     lensKey,
     projectKey,
     filterKey,
+    documentKey,
+    drawnDocumentKey,
     hostIdentityKey,
     live,
     run,
@@ -1448,7 +1529,19 @@ export function ModuleFrame({
     readSurfaceKey,
     readOnly,
     pageInitKey,
+    pageStarts,
+    besideKinds,
   ]);
+
+  // Leaving the board while a page starts is no freeze (`page-starts.ts`).
+  useEffect(() => {
+    if (!pageStarts) return;
+    window.addEventListener("pagehide", pageStarts.left);
+    return () => {
+      window.removeEventListener("pagehide", pageStarts.left);
+      pageStarts.left();
+    };
+  }, [pageStarts]);
 
   // A fresh start of the same cell: a new run of the frame.
   const restart = () => {
@@ -1487,12 +1580,12 @@ export function ModuleFrame({
   // might not have running).
   useFrameHotkeyDoor(frameRef, live, run);
 
-  // The reader switched theme: the running frame repaints itself (on its
+  // The mode or the theme changed: the running frame repaints itself (on its
   // reply port, never on its window: `postToFrame`).
   useEffect(() => {
     const frame = frameRef.current?.contentWindow;
-    if (frame) postToFrame(frame, { type: "synap:theme", theme });
-  }, [theme]);
+    if (frame) postToFrame(frame, { type: "synap:theme", theme, themeCss });
+  }, [theme, themeCss, status]);
 
   // The reader's Retry: a fresh start, with its own one restart.
   const again = area.retrying(() => {
@@ -1597,7 +1690,7 @@ export function ModuleFrame({
       tabIndex={-1}
       role="group"
       aria-label={title}
-      className="flex flex-col gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className={`flex flex-col gap-2 rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40${stretch ? " min-h-0 flex-1" : ""}`}
       data-reads-wide={fill ? "" : undefined}
     >
       {/* The microphone the host lends it (frame contract 57): a child that
@@ -1608,6 +1701,13 @@ export function ModuleFrame({
         frame={() => frameRef.current?.contentWindow ?? null}
         active={live && status === "ready"}
       />
+      {/* Only a cell that writes can hold what is not saved. */}
+      {acts && live && !readOnly && !review && (
+        <FrameUnsavedGuard
+          key={run}
+          frame={() => frameRef.current?.contentWindow ?? null}
+        />
+      )}
       {look.sizeRow && (
         <div className="flex justify-end">
           <Button
@@ -1625,7 +1725,7 @@ export function ModuleFrame({
           remounted, so the cell keeps its state and its bridge. */}
       <div
         ref={fullSize.boxRef}
-        className={`relative ${fullSize.isFull ? "h-full w-full bg-background" : ""}`}
+        className={`relative ${fullSize.isFull ? "h-full w-full bg-background" : ""}${stretch ? " min-h-0 flex-1" : ""}`}
       >
         {!near || contextWaits ? (
           (cover ?? (
@@ -1639,8 +1739,16 @@ export function ModuleFrame({
               frameRef={frameRef}
               title={title}
               srcDoc={srcDoc}
-              height={fill ? fillHeight : (height ?? initialHeight)}
-              full={fullSize.isFull}
+              height={
+                fill
+                  ? filledHeightOf({
+                      fill: fillHeight,
+                      reported: height,
+                      grows,
+                    })
+                  : (height ?? initialHeight)
+              }
+              full={fullSize.isFull || stretch}
               bare={look.sandboxBare}
               hidden={starting}
               review={reviewKey ? reviewRef.current : null}

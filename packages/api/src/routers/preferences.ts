@@ -2,11 +2,14 @@
  * Preferences Router - User preferences management
  */
 
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import { safeCodeHostReturnTo } from "@synap-core/types/service-marks";
 import { router, protectedProcedure } from "../trpc.js";
 import { AccessContext, scopedDb } from "../access/index.js";
 import { userPreferences } from "@synap/database/schema";
+import { parseRecipe } from "@synap-core/markdown-core/made-page";
 import {
   ReviewPreferencesSchema,
   UpdatePreferencesInputSchema,
@@ -22,18 +25,25 @@ import {
 } from "../services/preferences/rail-pins.js";
 import { externalApps, yourApps } from "../services/preferences/your-apps.js";
 import { eq } from "@synap/database";
+import { markHomeSeen } from "../services/preferences/home-seen.js";
 import { readConnectedPodApps } from "../services/preferences/connected-pod-apps.js";
 import {
   readConsoleView,
   writeShowOperations,
 } from "../services/preferences/console-view.js";
+import {
+  editPageTemplates,
+  PAGE_TEMPLATES_MAX,
+  readPageTemplates,
+} from "../services/preferences/page-templates.js";
 import type { Context } from "../context.js";
 import { assertSignedInPerson } from "../utils/signed-in-person.js";
+import { GITHUB_HOST } from "@synap-core/types/preferences/model";
 import {
   GITHUB_GRANT_MAX_REPOSITORIES,
   GithubPassError,
-  readAgentGithubPush,
-  setAgentGithubPush,
+  readAgentCodePush,
+  setAgentCodePush,
 } from "../services/github/github-pass.js";
 import {
   codeHostRefusal,
@@ -41,6 +51,10 @@ import {
   removeCodeHostConnection,
   startCodeHostConnect,
 } from "../services/github/code-host.js";
+import {
+  forgetCodeHostLandings,
+  setCodeHostLanding,
+} from "../services/github/code-host-landing.js";
 import { workspacesRouter } from "./workspaces.js";
 import { entitiesRouter } from "./entities.js";
 
@@ -321,36 +335,34 @@ export const preferencesRouter = router({
    * `homeLastSeenAt` on every device, so "while you were away" follows the
    * person. Server time, owner row only (0333). Returns the stamp written.
    */
-  markHomeSeen: protectedProcedure.mutation(async ({ ctx }) => {
-    const now = new Date();
-    await ctx.db
-      .insert(userPreferences)
-      .values({ userId: ctx.userId, homeLastSeenAt: now, updatedAt: now })
-      .onConflictDoUpdate({
-        target: userPreferences.userId,
-        set: { homeLastSeenAt: now, updatedAt: now },
-      });
-    return { homeLastSeenAt: now.toISOString() };
-  }),
+  markHomeSeen: protectedProcedure.mutation(async ({ ctx }) => ({
+    // The ONE write, shared with Hub `PUT /users/me/seen` (never backwards).
+    homeLastSeenAt: await markHomeSeen(ctx.userId),
+  })),
 
   /**
-   * Whether the person lets their agents push to GitHub, and to which
-   * repositories (0539, design 2763e190 G2b). Null = not allowed.
+   * Whether the person lets their agents push code, and to which
+   * repositories on which code host (0591, Plan 3 D1). Null = not allowed.
    */
-  agentGithubPush: protectedProcedure.query(async ({ ctx }) => ({
-    grant: await readAgentGithubPush(ctx.userId),
+  agentCodePush: protectedProcedure.query(async ({ ctx }) => ({
+    grant: await readAgentCodePush(ctx.userId),
   })),
 
   /**
    * The person allows (repositories) or withdraws (null) their agents
-   * pushing to GitHub. Person-only: every key is refused, an agent's
+   * pushing code. Person-only: every key is refused, an agent's
    * included; an agent can only ask the person.
    */
-  setAgentGithubPush: protectedProcedure
+  setAgentCodePush: protectedProcedure
     .input(
       z.object({
-        repositories: z
-          .array(z.string().min(3).max(201))
+        repos: z
+          .array(
+            z.object({
+              host: z.literal(GITHUB_HOST),
+              repo: z.string().min(3).max(201),
+            })
+          )
           .min(1)
           .max(GITHUB_GRANT_MAX_REPOSITORIES)
           .nullable(),
@@ -359,13 +371,13 @@ export const preferencesRouter = router({
     .mutation(async ({ ctx, input }) => {
       assertSignedInPerson(
         ctx,
-        "Only the person, signed in, can let agents push to GitHub. Ask them to allow it in pod admin."
+        "Only the person, signed in, can let agents push code. Ask them to allow it in pod admin."
       );
       try {
         return {
-          grant: await setAgentGithubPush({
+          grant: await setAgentCodePush({
             userId: ctx.userId,
-            repositories: input.repositories,
+            repos: input.repos,
           }),
         };
       } catch (err) {
@@ -401,17 +413,41 @@ export const preferencesRouter = router({
    * The Control Plane's confirm page sends them back to pod admin through
    * the pod host's `/admin/code-host`. Person-only.
    */
-  connectCodeHost: protectedProcedure.mutation(async ({ ctx }) => {
-    assertSignedInPerson(
-      ctx,
-      "Only the person, signed in, can connect GitHub. Ask them to connect it in pod admin."
-    );
-    try {
-      return await startCodeHostConnect({ podUserId: ctx.userId });
-    } catch (err) {
-      throw codeHostTrpcError(err);
-    }
-  }),
+  connectCodeHost: protectedProcedure
+    .input(
+      z
+        .object({
+          /** The pod admin page to come back to; `/sources` when absent. */
+          returnTo: z.string().max(256).optional(),
+        })
+        .optional()
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only the person, signed in, can connect GitHub. Ask them to connect it in pod admin."
+      );
+      // A page that is not an allow-listed pod admin path is refused, never
+      // silently swapped: the caller built a wrong link.
+      const returnTo =
+        input?.returnTo === undefined
+          ? undefined
+          : safeCodeHostReturnTo(input.returnTo);
+      if (returnTo === null) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "returnTo must be a page of pod admin (one leading /).",
+        });
+      }
+      try {
+        return await startCodeHostConnect({
+          podUserId: ctx.userId,
+          ...(returnTo ? { returnTo } : {}),
+        });
+      } catch (err) {
+        throw codeHostTrpcError(err);
+      }
+    }),
 
   /** Remove the person's GitHub connection (one installation, or all). Person-only. */
   disconnectCodeHost: protectedProcedure
@@ -428,10 +464,51 @@ export const preferencesRouter = router({
         ctx,
         "Only the person, signed in, can disconnect GitHub."
       );
+      let removed: Awaited<ReturnType<typeof removeCodeHostConnection>>;
       try {
-        return await removeCodeHostConnection({
+        removed = await removeCodeHostConnection({
           podUserId: ctx.userId,
           installationId: input.installationId,
+        });
+      } catch (err) {
+        throw codeHostTrpcError(err);
+      }
+      // The space it brought facts into goes with it.
+      await forgetCodeHostLandings({
+        userId: ctx.userId,
+        ...(input.installationId
+          ? { installationId: input.installationId }
+          : {}),
+      });
+      return removed;
+    }),
+
+  /**
+   * Choose the space one of the person's GitHub installations brings its
+   * facts into (Sources, slice BE5): the GitHub account page's "Choose a
+   * space". The installation must be the caller's (read from the Control
+   * Plane, never the request: NOT_FOUND otherwise) and the caller must be
+   * able to write in the space (`assertWorkspaceWrite`: FORBIDDEN).
+   * `connectors.sources` then reports it as the row's `workspaceId`.
+   * Person-only: every key is refused, an agent's included.
+   */
+  setCodeHostSpace: protectedProcedure
+    .input(
+      z.object({
+        installationId: z.string().regex(/^[1-9][0-9]{0,19}$/),
+        workspaceId: z.string().uuid(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedInPerson(
+        ctx,
+        "Only the person, signed in, can choose where their GitHub account brings its facts."
+      );
+      try {
+        return await setCodeHostLanding({
+          userId: ctx.userId,
+          installationId: input.installationId,
+          workspaceId: input.workspaceId,
         });
       } catch (err) {
         throw codeHostTrpcError(err);
@@ -762,6 +839,55 @@ export const preferencesRouter = router({
         });
       return { documentPage: input };
     }),
+
+  /**
+   * The person's own page templates (`uiPreferences.pageTemplates`): a name
+   * on a recipe, offered in the Page panel beside the built-in ones. Theirs
+   * only, never shared.
+   */
+  pageTemplates: protectedProcedure.query(async ({ ctx }) => ({
+    templates: await readPageTemplates(ctx.userId),
+  })),
+
+  /** Keep a recipe under a name; the same name in the same type replaces it. */
+  savePageTemplate: protectedProcedure
+    .input(
+      z.object({
+        name: z.string().trim().min(1).max(60),
+        type: z.string(),
+        template: z.string(),
+        settings: z
+          .record(z.string(), z.union([z.string(), z.boolean()]))
+          .optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      const parsed = parseRecipe(input);
+      if (!parsed.ok) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
+      }
+      const { recipe } = parsed;
+      return editPageTemplates(ctx.userId, (templates) => {
+        const others = templates.filter(
+          (t) => t.name !== input.name || t.recipe.type !== recipe.type
+        );
+        if (others.length >= PAGE_TEMPLATES_MAX) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: `You can keep up to ${PAGE_TEMPLATES_MAX} templates. Remove one first.`,
+          });
+        }
+        return [...others, { id: randomUUID(), name: input.name, recipe }];
+      });
+    }),
+
+  removePageTemplate: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(({ ctx, input }) =>
+      editPageTemplates(ctx.userId, (templates) =>
+        templates.filter((t) => t.id !== input.id)
+      )
+    ),
 
   /**
    * Which console the caller is shown (founder, 15 Dec 2026, managed pods

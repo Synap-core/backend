@@ -63,6 +63,10 @@ vi.mock("@synap/database", async (importOriginal) => {
         return { returning: async () => [v] };
       },
     }),
+    // A deleted view's copies are stopped with it: none here.
+    update: () => ({
+      set: () => ({ where: () => ({ returning: async () => [] }) }),
+    }),
   };
   return {
     ...actual,
@@ -91,7 +95,6 @@ vi.mock("@synap/storage", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(),
   oweEvent: async (_tx: unknown, fact: Record<string, unknown>) => {
     h.owed.push(fact);
     return {
@@ -117,14 +120,6 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/permission-check.js")>()),
   checkPermissionOrPropose: h.gate,
 }));
-vi.mock("../lib/event-helpers.js", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../lib/event-helpers.js")>();
-  return {
-    ...actual,
-    ViewEvents: { ...actual.ViewEvents, createRequested: vi.fn() },
-  };
-});
 vi.mock(
   "../services/focus-sessions/record-session-artifact.js",
   async (importOriginal) => ({

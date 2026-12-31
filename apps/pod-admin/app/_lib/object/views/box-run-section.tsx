@@ -56,7 +56,7 @@ function LogBlock({ box }: { box: BoxRunView }) {
   const log = box.evidence?.log;
   if (!log || (!log.head && !log.tail)) {
     return (
-      <p className="text-[12.5px] text-foreground/65">
+      <p className="type-meta text-foreground/65">
         {box.evidence
           ? "The script printed nothing."
           : "The log comes back when the run finishes."}
@@ -70,7 +70,7 @@ function LogBlock({ box }: { box: BoxRunView }) {
   const shown = all ? lines : lines.slice(-LOG_LINES_SHOWN);
   return (
     <div className="flex flex-col gap-1.5">
-      <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] px-3 py-2 font-mono text-[11.5px] leading-relaxed text-foreground/85">
+      <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap break-words rounded-md bg-foreground/[0.04] px-3 py-2 font-mono type-meta leading-relaxed text-foreground/85">
         {shown.join("\n")}
       </pre>
       {lines.length > LOG_LINES_SHOWN && (
@@ -100,16 +100,16 @@ export function BoxRunSection({
   const files = ev?.files ?? [];
   return (
     <div className="flex flex-col gap-5">
-      {summary && <p className="text-[12.5px] text-foreground/75">{summary}</p>}
+      {summary && <p className="type-meta text-foreground/75">{summary}</p>}
 
       {files.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h3 className="text-[13px] font-medium text-foreground">Produced</h3>
+          <h3 className="type-caption font-medium text-foreground">Produced</h3>
           <ul className="flex flex-col gap-1.5">
             {files.map((f) => (
               <li
                 key={f.path}
-                className="flex flex-wrap items-center gap-x-3 text-[12.5px]"
+                className="flex flex-wrap items-center gap-x-3 type-meta"
               >
                 {f.status === "created" && f.fileEntityId ? (
                   <ExitLink
@@ -144,16 +144,16 @@ export function BoxRunSection({
       )}
 
       <section className="flex flex-col gap-2">
-        <h3 className="text-[13px] font-medium text-foreground">Log</h3>
+        <h3 className="type-caption font-medium text-foreground">Log</h3>
         <LogBlock box={box} />
       </section>
 
       {ev && ev.blockedEgress.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h3 className="text-[13px] font-medium text-foreground">
+          <h3 className="type-caption font-medium text-foreground">
             Blocked from the network
           </h3>
-          <ul className="flex flex-col gap-1 text-[12.5px] text-foreground/80">
+          <ul className="flex flex-col gap-1 type-meta text-foreground/80">
             {ev.blockedEgress.slice(0, 20).map((b, i) => (
               <li key={`${b.host}:${b.port ?? ""}:${i}`}>
                 {b.host}
@@ -164,7 +164,7 @@ export function BoxRunSection({
             ))}
           </ul>
           {ev.blockedEgress.length > 20 && (
-            <p className="text-[12px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               The first 20 of {ev.blockedEgress.length}.
             </p>
           )}
@@ -172,7 +172,7 @@ export function BoxRunSection({
       )}
 
       <details className="rounded-md ring-1 ring-inset ring-foreground/[0.08]">
-        <summary className="cursor-pointer px-3 py-2 text-[12.5px] text-foreground/80">
+        <summary className="cursor-pointer px-3 py-2 type-meta text-foreground/80">
           The script, as approved ({box.script.packages.length} package
           {box.script.packages.length === 1 ? "" : "s"}, reaches{" "}
           {box.script.hosts.length > 0
@@ -182,13 +182,13 @@ export function BoxRunSection({
         </summary>
         <div className="flex flex-col gap-2 px-3 pb-3">
           {box.script.packages.length > 0 && (
-            <p className="text-[12px] text-foreground/75">
+            <p className="type-meta text-foreground/75">
               {box.script.packages
                 .map((p) => `${p.name}==${p.version}`)
                 .join(", ")}
             </p>
           )}
-          <pre className="max-h-[24rem] overflow-auto whitespace-pre rounded-md bg-foreground/[0.04] px-3 py-2 font-mono text-[11.5px] text-foreground/85">
+          <pre className="max-h-[24rem] overflow-auto whitespace-pre rounded-md bg-foreground/[0.04] px-3 py-2 font-mono type-meta text-foreground/85">
             {box.script.code}
           </pre>
         </div>

@@ -96,10 +96,6 @@ vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: vi.fn(async (userId: string) => h.admins.has(userId)),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 vi.mock(
   "../../../notifications/mark-proposal-notifications-actioned.js",
   () => ({ markProposalNotificationsActioned: vi.fn() })
@@ -745,6 +741,11 @@ describe("the filing door (pod_hygiene.propose_pack)", () => {
       filed: MAX_ITEMS_PER_ACTION,
       truncated: { merge_entities: 3 },
     });
+    if (out.status !== "proposed") return;
+    // The three cut are the LAST three the agent named, and it is told which.
+    expect(out.cutRefs).toEqual(
+      many.slice(MAX_ITEMS_PER_ACTION).map((m) => M_REF(m.subjectId))
+    );
   });
 
   it("supersedes ITS OWN undecided analysis pack past the window; the cron never touches an analysis pack", async () => {

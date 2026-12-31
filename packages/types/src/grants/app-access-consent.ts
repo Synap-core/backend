@@ -20,11 +20,19 @@
  *     the projects the person can see at each mint, `grantScopesForAccess`).
  *  4. Writes are Select only (the type has no "all"), and only in places the
  *     person may give a write in.
+ *  5. Writes at the POD PLACE (rows in no space, decision 097415a5) only for
+ *     writes the app declared there that are a pod-place write
+ *     (`isPodPlaceWritePermission`), and only when the person may give it
+ *     (`podPlaceWrites`: the api gives it to the pod's owner only).
  * Whatever passes is minted exactly (`grantScopesForAccess`); the document
  * and its grants permit the same (no phantom, pod knowledge 557a96de).
  */
 
-import { isPodWideReadPermission } from "./pod-wide.js";
+import {
+  isPodPlaceWritePermission,
+  isPodWideReadPermission,
+} from "./pod-wide.js";
+import { NO_SPACE_ID } from "./grammar.js";
 import { permissionWithin } from "./algebra.js";
 import {
   APP_ACCESS_VERSION,
@@ -35,6 +43,7 @@ import {
   NO_APP_ACCESS,
   normalizeAppAccess,
   pinnedReadsOf,
+  podPlaceWritesOf,
   scopesOfPairs,
   type AccessAllOrIds,
   type AccessPair,
@@ -70,6 +79,13 @@ export interface AppAccessCeiling {
     readonly spaces: readonly string[];
     readonly projects: readonly string[];
   };
+  /**
+   * The asked writes that may hold at the POD PLACE (decision 097415a5):
+   * declared there by the app (`podPlace: true`) AND a pod-place write
+   * (`isPodPlaceWritePermission`), when the person may give the pod place
+   * at all. Absent or empty: none (fail closed).
+   */
+  readonly podPlaceWrites?: readonly string[];
 }
 
 /** Why one part of an access is beyond its ceiling. */
@@ -81,7 +97,12 @@ export type AccessBeyondReason =
   /** A pinned read in a space the app did not declare (or the person may not read). */
   | "not-declared-space"
   /** A place the person may not give this tier in. */
-  | "not-offered";
+  | "not-offered"
+  /**
+   * A write at the pod place the app did not declare there, the person may
+   * not give there, or that is no pod-place write (a read, a delete, …).
+   */
+  | "not-pod-place";
 
 /** One part of an access beyond its ceiling. */
 export interface AccessBeyond {
@@ -95,8 +116,10 @@ export interface AccessBeyond {
 }
 
 /**
- * Everything in `access` beyond `ceiling` (rules 1-4 above); `[]` = within.
- * The access is read in its canonical form (`normalizeAppAccess`). A place in
+ * Everything in `access` beyond `ceiling` (rules 1-5 above); `[]` = within.
+ * The access is read in its canonical form (`normalizeAppAccess`), except its
+ * pod-place writes, read as sent: the canonical form drops one off the list,
+ * and the person's choice must be refused, never silently trimmed. A place in
  * a tier with no permission of that tier still has to be within (it grants
  * nothing, but it is what the person chose and is stored).
  */
@@ -107,6 +130,25 @@ export function appAccessBeyond(
   const a = normalizeAppAccess(access);
   const out: AccessBeyond[] = [];
   const asked = new Set(ceiling.permissions);
+  // The pod place (rule 5): each write asked, declared there, and one on
+  // the pod-place list.
+  const podPlaceOk = new Set(
+    (ceiling.podPlaceWrites ?? []).filter(
+      (p) => asked.has(p) && isPodPlaceWritePermission(p)
+    )
+  );
+  for (const raw of new Set(access.write.podPlace ?? [])) {
+    const permission = raw.trim();
+    if (!asked.has(permission))
+      out.push({ reason: "not-asked", permission, where: null, tier: null });
+    else if (!podPlaceOk.has(permission))
+      out.push({
+        reason: "not-pod-place",
+        permission,
+        where: { kind: "podPlace" },
+        tier: "write",
+      });
+  }
   const allSpaces = new Set(
     ceiling.allSpacesReads.filter(
       (p) => asked.has(p) && isPodWideReadPermission(p)
@@ -176,7 +218,8 @@ export function appAccessBeyond(
  * within it may ever mint (the reference the never-widen tests compare
  * against). Reads in the person's readable spaces and projects, the
  * pod-wide-declared reads unpinned, writes in their writable spaces and
- * projects. Spaces and projects never share a scope.
+ * projects, the pod-place writes at the pod place. Spaces, projects and the
+ * pod place never share a scope.
  */
 export function ceilingScopes(
   ceiling: AppAccessCeiling
@@ -202,13 +245,21 @@ export function ceilingScopes(
   add(allSpaces, null, []);
   add(writes, "workspaceIds", ceiling.write.spaces);
   add(writes, "projectIds", ceiling.write.projects);
+  add(
+    (ceiling.podPlaceWrites ?? []).filter(
+      (p) => writes.includes(p) && isPodPlaceWritePermission(p)
+    ),
+    "workspaceIds",
+    [NO_SPACE_ID]
+  );
   return out;
 }
 
 /**
  * What the access DOCUMENT says, read as scopes with no pod-wide filter:
  * every read where `read` says (All spaces unpinned, "all" projects as
- * `allProjects`), every write where `write` says. Compared with
+ * `allProjects`), every write where `write` says (its pod-place writes at
+ * the pod place). Compared with
  * `grantScopesForAccess` it shows a phantom (a document wider than its
  * grants, pod knowledge 557a96de); a valid access has none.
  */
@@ -244,6 +295,7 @@ export function documentScopes(
   }
   add(writes, "workspaceIds", a.write.spaces);
   add(writes, "projectIds", a.write.projects);
+  add(podPlaceWritesOf(a), "workspaceIds", [NO_SPACE_ID]);
   return out;
 }
 
@@ -255,6 +307,7 @@ export function appAccessGivesAnything(access: AppAccess): boolean {
   const somewhere = (ids: AccessAllOrIds) => ids === "all" || ids.length > 0;
   return (
     pinnedReadsOf(a).permissions.length > 0 ||
+    podPlaceWritesOf(a).length > 0 ||
     (reads && (somewhere(a.read.spaces) || somewhere(a.read.projects))) ||
     (writes && (a.write.spaces.length > 0 || a.write.projects.length > 0))
   );
@@ -262,11 +315,18 @@ export function appAccessGivesAnything(access: AppAccess): boolean {
 
 // ── the old pairs, derived from v2 for what still reads them ─────────────
 
-/** One old (permission, space | pod) pair. */
+/** One old (permission, space | pod | pod place) pair. */
 export interface AccessCompatPair {
   readonly permission: string;
-  /** A space, or null for a pod-wide read. */
+  /** A space, or null for a pod-wide read or a pod-place write. */
   readonly workspaceId: string | null;
+  /**
+   * "podPlace" on a pod-place write (decision 097415a5), the wire's explicit
+   * place (`PlaceRequestLike.scope`); absent on every other pair. A reader
+   * that drops it reads a write with no space: no place an app may hold
+   * (fail closed).
+   */
+  readonly scope?: "podPlace";
 }
 
 /**
@@ -280,7 +340,8 @@ export interface AccessCompatPair {
  * as pairs in each of their spaces, but such pairs never lift back to this
  * access (a pod read beside a space read is a re-consent), so an access with
  * them is never `exact`: a short ask then adds through v2, never by merging
- * pairs that would drop the stored access.
+ * pairs that would drop the stored access. Pod-place writes are pairs with no
+ * space and `scope: "podPlace"`, which lift back exactly.
  */
 export function pairsOfAccess(access: AppAccess): {
   pairs: AccessCompatPair[];
@@ -312,6 +373,8 @@ export function pairsOfAccess(access: AppAccess): {
   for (const permission of pinned.permissions)
     for (const id of pinned.spaces) pairs.push({ permission, workspaceId: id });
   if (pinned.permissions.length > 0) exact = false;
+  for (const permission of podPlaceWritesOf(a))
+    pairs.push({ permission, workspaceId: null, scope: "podPlace" });
   return { pairs, exact };
 }
 
@@ -341,6 +404,7 @@ export function withoutDormantPermissions(access: AppAccess): AppAccess {
  *    reads held in EVERY one of them (by meaning, `permissionWithin`).
  *  - Writes: the union of the write spaces, with only the writes held in
  *    every one of them.
+ *  - Pod-place writes: exactly those held at the pod place.
  * Then clamped to `ceiling` (never widens), and checked against the pairs by
  * the engine's own `permits` (`compareAppScopes`): anything wider, or too
  * large to compare, pre-fills nothing. What it leaves out the person ticks
@@ -366,7 +430,12 @@ export function reconsentProposal(
       )
     );
   const reads = pairs.filter((p) => isReadPermission(p.permission));
-  const writes = pairs.filter((p) => !isReadPermission(p.permission));
+  const writes = pairs.filter(
+    (p) => !isReadPermission(p.permission) && p.where.kind !== "podPlace"
+  );
+  const podPlace = once(
+    pairs.filter((p) => p.where.kind === "podPlace").map((p) => p.permission)
+  );
   const podReads = once(
     reads.filter((p) => p.where.kind === "pod").map((p) => p.permission)
   );
@@ -382,7 +451,11 @@ export function reconsentProposal(
       spaces: podReads.length > 0 ? "all" : readSpaces,
       projects: [],
     },
-    write: { spaces: writeSpaces, projects: [] },
+    write: {
+      spaces: writeSpaces,
+      projects: [],
+      ...(podPlace.length > 0 ? { podPlace } : {}),
+    },
   });
   if (ceiling) access = clampAppAccess(access, ceiling);
   access = withoutDormantPermissions(access);
@@ -407,7 +480,11 @@ export interface AccessWritePlace {
   readonly projects: readonly string[];
 }
 
-/** Does the access hold a write place yet (a space or a project)? */
+/**
+ * Does the access hold a write place yet (a space or a project)? The pod
+ * place does not count: it holds only its own listed writes, and a write
+ * added later never joins it (`addPermissionsToAccess`).
+ */
 export function hasWritePlace(access: AppAccess): boolean {
   return access.write.spaces.length > 0 || access.write.projects.length > 0;
 }
@@ -423,8 +500,10 @@ export function hasReadPlace(access: AppAccess): boolean {
  * added, each in the places its tier ALREADY holds; the places do not change
  * (Q4 aside). The one exception (Q4): an app with no write place that asks a
  * write gets the write place the person picks (`writePlace`), and only then.
- * A read asked by an app with no read place has nowhere to hold: it is
- * refused (`noReadPlace`). Returns the new access, or what is missing.
+ * An added write NEVER joins the pod place (decision 097415a5: only the full
+ * consent adds it, this round); the pod-place writes already held stay as
+ * they are. A read asked by an app with no read place has nowhere to hold: it
+ * is refused (`noReadPlace`). Returns the new access, or what is missing.
  */
 export function addPermissionsToAccess(
   access: AppAccess,
@@ -464,6 +543,7 @@ export function addPermissionsToAccess(
           ? {
               spaces: [...writePlace.spaces],
               projects: [...writePlace.projects],
+              ...(a.write.podPlace ? { podPlace: a.write.podPlace } : {}),
             }
           : a.write,
     }),
@@ -505,6 +585,8 @@ export interface NamedAppAccess {
   readonly write: {
     readonly spaces: readonly NamedSpace[];
     readonly projects: readonly NamedProject[];
+    /** The writes that also hold at the pod place (rows in no space). */
+    readonly podPlace?: readonly string[];
   };
 }
 
@@ -512,8 +594,8 @@ export interface NamedAppAccess {
 export interface ReconsentWas {
   readonly permission: string;
   readonly place: {
-    readonly kind: "space" | "pod" | "project";
-    /** null for the pod. */
+    readonly kind: "space" | "pod" | "podPlace" | "project";
+    /** null for the pod and the pod place. */
     readonly id: string | null;
     readonly name: string;
   };
@@ -533,7 +615,9 @@ export interface ReconsentView {
  * (a re-consent's pre-fill). Under All spaces, a read that may not ride All
  * spaces is DROPPED (review of #1197: falling back to every readable space
  * and every project would pre-fill wider than the old pairs); pinned reads
- * keep only what was asked, in the declared spaces the person may read.
+ * keep only what was asked, in the declared spaces the person may read; the
+ * pod-place writes only what was asked and may hold there
+ * (`podPlaceWrites`).
  */
 export function clampAppAccess(
   access: AppAccess,
@@ -555,6 +639,9 @@ export function clampAppAccess(
   const declared = (ceiling.pinnedReadSpaces ?? []).filter((id) =>
     ceiling.read.spaces.includes(id)
   );
+  const podPlace = podPlaceWritesOf(a).filter(
+    (p) => asked.has(p) && (ceiling.podPlaceWrites ?? []).includes(p)
+  );
   return normalizeAppAccess({
     version: APP_ACCESS_VERSION,
     permissions,
@@ -571,6 +658,7 @@ export function clampAppAccess(
       projects: a.write.projects.filter((id) =>
         ceiling.write.projects.includes(id)
       ),
+      podPlace,
     },
   });
 }

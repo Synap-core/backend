@@ -221,6 +221,14 @@ describe("createInvite on a pod with no POD_SUBDOMAIN", () => {
     expect(rows.rows).toHaveLength(1);
   });
 
+  it("no answer in time is said as a doubt, never as an email that did not go", async () => {
+    cp.answers["/internal/invite-email"] = { status: 504, body: {} };
+    const created = await invite("late@example.com");
+    expect(created.emailSent).toBe(false);
+    expect(created.emailError).toMatch(/may still arrive/);
+    expect(created.emailIssue).toBe("no_answer");
+  });
+
   it("a send the CP skipped ({sent:false, reason}) is not reported as sent", async () => {
     cp.answers["/internal/invite-email"] = {
       status: 200,
@@ -246,5 +254,62 @@ describe("revokeInvite on a pod with no POD_SUBDOMAIN", () => {
       inviteToken: created.token,
       event: "revoked",
     });
+  });
+});
+
+describe("inviteAccountStatus (the invite page's server-side question)", () => {
+  const anonymous = () =>
+    workspacesRouter.createCaller({ db: h.db, authenticated: false } as never);
+
+  it("asks the CP with the invite's token and answers only hasAccount", async () => {
+    const created = await invite("gina@example.com");
+    cp.answers["/internal/invites/account-status"] = {
+      status: 200,
+      body: { hasAccount: false },
+    };
+    const res = await anonymous().inviteAccountStatus({ token: created.token });
+    expect(res).toEqual({ hasAccount: false });
+    expect(callsTo("/internal/invites/account-status")[0]!.body).toMatchObject({
+      inviteToken: created.token,
+    });
+  });
+
+  it("an unknown token never reaches the CP", async () => {
+    const res = await anonymous().inviteAccountStatus({ token: "nope" });
+    expect(res).toEqual({ hasAccount: null });
+    expect(callsTo("/internal/invites/account-status")).toHaveLength(0);
+  });
+
+  it("a CP refusal, an odd answer or a failure is null: no hint", async () => {
+    const created = await invite("hank@example.com");
+    for (const answer of [
+      { status: 404, body: { error: "Invite not found" } },
+      { status: 200, body: { hasAccount: "yes" } },
+      { status: 500, body: {} },
+    ]) {
+      cp.answers["/internal/invites/account-status"] = answer;
+      expect(
+        await anonymous().inviteAccountStatus({ token: created.token })
+      ).toEqual({ hasAccount: null });
+    }
+  });
+
+  it("one invite's budget is 6 a minute; over it is no hint, not an error, and no CP call", async () => {
+    const created = await invite("ivy@example.com");
+    cp.answers["/internal/invites/account-status"] = {
+      status: 200,
+      body: { hasAccount: true },
+    };
+    const results = [];
+    for (let i = 0; i < 8; i++)
+      results.push(
+        await anonymous().inviteAccountStatus({ token: created.token })
+      );
+    expect(results.slice(0, 6).every((r) => r.hasAccount === true)).toBe(true);
+    expect(results.slice(6)).toEqual([
+      { hasAccount: null },
+      { hasAccount: null },
+    ]);
+    expect(callsTo("/internal/invites/account-status")).toHaveLength(6);
   });
 });

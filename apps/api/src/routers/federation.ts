@@ -2057,15 +2057,16 @@ async function giveOwnerSynapAiReach(ownerUserId: string): Promise<void> {
   }
 }
 
-/** The space the owner's seed just made gets its defaults now (never thrown). */
-async function seedNewGeneralSpace(
+/** The spaces the owner's seed just made get their defaults now (never thrown). */
+async function seedNewSpaces(
   seeded: Awaited<ReturnType<typeof seedAdminUser>>
 ): Promise<void> {
-  if (!seeded.generalSpaceCreated || !seeded.workspaceId) return;
-  await reconcileBaseDefaults({
-    workspaceId: seeded.workspaceId,
-    userId: seeded.userId,
-  });
+  for (const workspaceId of [
+    seeded.generalSpaceCreated && seeded.workspaceId,
+    seeded.podAdminSpaceCreated,
+  ])
+    if (workspaceId)
+      await reconcileBaseDefaults({ workspaceId, userId: seeded.userId });
 }
 
 export async function claimPodOwnerFromCloudSignIn(input: {
@@ -2109,7 +2110,7 @@ export async function claimPodOwnerFromCloudSignIn(input: {
     return { status: "failed", error };
   }
   await giveOwnerSynapAiReach(seeded.userId);
-  await seedNewGeneralSpace(seeded);
+  await seedNewSpaces(seeded);
   const approved = await approveBootstrapIssuer({
     issuerService,
     issuer,
@@ -2260,7 +2261,7 @@ federationRouter.post("/bootstrap", async (c) => {
   }
 
   await giveOwnerSynapAiReach(seeded.userId);
-  await seedNewGeneralSpace(seeded);
+  await seedNewSpaces(seeded);
 
   // Federated-native owner: attach the CP `cp` OIDC credential so the owner's
   // first "Continue with Synap Cloud" completes silently. Best-effort; the boot

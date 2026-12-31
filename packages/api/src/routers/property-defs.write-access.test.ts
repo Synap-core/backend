@@ -37,6 +37,7 @@ const h = vi.hoisted(() => ({
   lifecycleOf: new Map<string, string[]>(),
   reprojected: [] as string[][],
   updatedWith: [] as Record<string, unknown>[],
+  audits: [] as Array<Record<string, unknown>>,
 }));
 
 async function makeFakeDb(members: typeof h.members) {
@@ -50,6 +51,8 @@ async function makeFakeDb(members: typeof h.members) {
         (!roles || roles.includes(m.role))
     ) ?? undefined;
   return {
+    // The delete door counts the values still using a def: none here.
+    select: () => ({ from: () => ({ where: async () => [{ count: 0 }] }) }),
     query: {
       workspaceMembers: {
         findFirst: vi.fn(async ({ where }: { where: unknown }) => {
@@ -75,15 +78,30 @@ async function makeFakeDb(members: typeof h.members) {
         }),
       },
       workspaces: {
-        findFirst: vi.fn(async ({ where }: { where: unknown }) =>
-          dialect.sqlToQuery(where as never).params.includes("pod-admin")
+        // The owner rule's seat probe (`ownsSpace`): a row only when the person
+        // holds an owner's seat there, as Postgres answers it. Any other read
+        // of a space finds it, not archived.
+        findFirst: vi.fn(async ({ where }: { where: unknown }) => {
+          const q = dialect.sqlToQuery(where as never);
+          if (q.sql.includes("os.role = 'owner'")) {
+            const [ws, user] = q.params;
+            return findMember(ws, user, ["owner"]) ? { id: ws } : undefined;
+          }
+          return q.params.includes("pod-admin")
             ? { id: WS_POD_ADMIN }
-            : { archivedAt: null }
-        ),
+            : { archivedAt: null };
+        }),
       },
     },
   };
 }
+
+vi.mock("../utils/audit-log.js", () => ({
+  auditLog: vi.fn(async (opts: Record<string, unknown>) => {
+    h.audits.push(opts);
+    return null;
+  }),
+}));
 
 vi.mock("../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn(async () => false),
@@ -128,6 +146,10 @@ vi.mock("@synap/database", async (importOriginal) => {
         h.writes.push("create");
         return { id: "new-def", ...input };
       }
+      async delete(id: string) {
+        h.writes.push("delete");
+        h.defs.delete(id);
+      }
       async update(id: string, input: Record<string, unknown>) {
         h.writes.push("update");
         h.updatedWith.push(input);
@@ -147,6 +169,7 @@ beforeEach(() => {
   h.lifecycleOf.clear();
   h.reprojected.length = 0;
   h.updatedWith.length = 0;
+  h.audits.length = 0;
   h.members.length = 0;
   h.members.push(
     { workspaceId: WS_A, userId: "editor-a", role: "editor" },
@@ -381,5 +404,31 @@ describe("a choice option's tone is a palette tone (decision 2a), refused at the
         .update({ id: DEF_BASE_ON_B, constraints: options("ai") })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(h.writes).toEqual([]);
+  });
+});
+
+describe("propertyDefs.delete leaves the same event as an approved retire", () => {
+  it("a deleted field is on the event log, once, with its slug", async () => {
+    await propertyDefsRouter
+      .createCaller(ctx("editor-b", WS_B))
+      .delete({ id: DEF_OVERLAY_B });
+    expect(h.writes).toEqual(["delete"]);
+    expect(h.audits).toHaveLength(1);
+    expect(h.audits[0]).toMatchObject({
+      subjectType: "property_def",
+      action: "retire",
+      phase: "completed",
+      subjectId: DEF_OVERLAY_B,
+      data: { slug: "stage", via: "propertyDefs.delete" },
+    });
+  });
+
+  it("a refused delete writes no event", async () => {
+    await expect(
+      propertyDefsRouter
+        .createCaller(ctx("editor-a", WS_A))
+        .delete({ id: DEF_OVERLAY_B })
+    ).rejects.toBeTruthy();
+    expect(h.audits).toEqual([]);
   });
 });

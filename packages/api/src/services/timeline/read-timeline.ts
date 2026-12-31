@@ -126,6 +126,7 @@ import { eventVisibleWhere } from "../../access/event-visibility.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import { ownLibraryProposalWhere } from "../../routers/proposals/scope-conditions.js";
 import { activityActorOf, loadActorRows } from "../activity/activity-actors.js";
 import {
   sessionDevFactWhere,
@@ -147,6 +148,7 @@ import { readThingRoles } from "../status/status-roles.js";
 import type { TrackActor } from "../tracks/tracks-service.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { stageLedgerEventId } from "../focus-sessions/stage-ledger-event.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 
 /** Rows read per source. Hitting it sets `truncated` — older rows exist. */
 export const TIMELINE_SOURCE_CAP = 500;
@@ -876,7 +878,13 @@ export async function readSessionTimelines(
       ).as("rank"),
     })
     .from(proposals)
-    .where(and(inArray(proposals.sessionId, readable), decisionRowsWhere))
+    .where(
+      and(
+        inArray(proposals.sessionId, readable),
+        decisionRowsWhere,
+        ownLibraryProposalWhere(actor.userId)
+      )
+    )
     .as("decisions_ranked");
 
   // The slots' history: the rows the ask doors write on the session.
@@ -1180,7 +1188,7 @@ export async function readSessionTimelines(
   const [
     moves,
     facts,
-    decisions,
+    decisionRows,
     slotRows,
     children,
     runners,
@@ -1220,6 +1228,12 @@ export async function readSessionTimelines(
       ? []
       : db.select().from(recordsRanked).where(lte(recordsRanked.rank, limit)),
   ]);
+
+  // A decision on a record the reader may not read keeps when and who, and not
+  // what was asked.
+  const decisions = await leaveUnreadableRequestsUnnamed(decisionRows, {
+    userId: actor.userId,
+  });
 
   const pending = new Map<string, Pending[]>();
   const truncated = new Set<string>();

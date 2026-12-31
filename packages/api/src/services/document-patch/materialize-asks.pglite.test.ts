@@ -49,6 +49,9 @@ const h = vi.hoisted(() => {
   return state;
 });
 
+vi.mock("../focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("../../../../database/dist/client-pg.js", () => h.clientPgModule());
 vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {
@@ -97,10 +100,6 @@ vi.mock("../../notifications/NotificationService.js", async (orig) => {
     },
   };
 });
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("../focus-sessions/session-nudges.js", () => ({
   loadSessionNudges: async () => undefined,
 }));

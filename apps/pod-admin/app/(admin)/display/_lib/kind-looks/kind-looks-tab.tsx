@@ -19,7 +19,8 @@
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { Suspense, useId, useState } from "react";
-import { navHref, navLabel } from "../../../../../lib/console-nav";
+import { navHref } from "../../../../../lib/console-nav";
+import { navWord } from "../../../components/copy";
 import { useT } from "../../../../../lib/i18n/locale-provider";
 import { objectMark } from "../../../../_lib/object/kind-icon";
 import { FilterChip } from "../../../components/filter-chip";
@@ -122,7 +123,7 @@ function KindLooksInner() {
                 href={navHref("kinds")}
                 className={`font-medium text-foreground ${LINK_UNDERLINE}`}
               >
-                {navLabel("kinds")}
+                {navWord("kinds")}
               </Link>
             </span>
           ) : looks.shown.length === 0 || looks.anyListed ? (
@@ -225,7 +226,7 @@ function DefaultLooksLine({
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => setOpen((v) => !v)}
-        className={`flex items-center gap-1.5 rounded-sm py-1 text-left text-[12.5px] text-foreground/65 hover:text-foreground ${FOCUS_OUTLINE}`}
+        className={`flex items-center gap-1.5 rounded-sm py-1 text-left type-meta text-foreground/65 hover:text-foreground ${FOCUS_OUTLINE}`}
       >
         <ChevronRight
           aria-hidden
@@ -240,7 +241,7 @@ function DefaultLooksLine({
             <li key={row.slug}>
               <Link
                 href={kindPageHref(row.slug)}
-                className={`text-[12.5px] text-foreground ${LINK_UNDERLINE}`}
+                className={`type-meta text-foreground ${LINK_UNDERLINE}`}
               >
                 {row.name}
               </Link>

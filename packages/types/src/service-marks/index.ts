@@ -51,6 +51,13 @@ export interface ServiceMarkDef {
    * `currentColor` too (a #000 mark would vanish on a dark ground).
    */
   readonly inkMark?: true;
+  /**
+   * The family this mark belongs to, a registry id: Gmail, Calendar and Drive
+   * are one Google a person signs in to. Declared here, once; a list that
+   * shows one row per service groups by `resolveServiceFamily`, and each
+   * connection keeps its own exact mark. Omitted = its own family.
+   */
+  readonly family?: string;
   /** Other ids the same service arrives under (connector keys, legacy names). */
   readonly aliases?: readonly string[];
   /**
@@ -86,6 +93,7 @@ export const SERVICE_MARKS = {
   gmail: {
     webUrl: "https://mail.google.com",
     name: "Gmail",
+    family: "google",
     hex: "#EA4335",
     aliases: ["google-mail", "googlemail"],
     path: "M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z",
@@ -93,12 +101,14 @@ export const SERVICE_MARKS = {
   google: {
     webUrl: "https://myaccount.google.com",
     name: "Google",
+    family: "google",
     hex: "#4285F4",
     path: "M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z",
   },
   "google-calendar": {
     webUrl: "https://calendar.google.com",
     name: "Google Calendar",
+    family: "google",
     hex: "#4285F4",
     aliases: ["googlecalendar", "gcal"],
     path: "M18.316 5.684H24v12.632h-5.684V5.684zM5.684 24h12.632v-5.684H5.684V24zM18.316 5.684V0H1.895A1.894 1.894 0 0 0 0 1.895v16.421h5.684V5.684h12.632zm-7.207 6.25v-.065c.272-.144.5-.349.687-.617s.279-.595.279-.982c0-.379-.099-.72-.3-1.025a2.05 2.05 0 0 0-.832-.714 2.703 2.703 0 0 0-1.197-.257c-.6 0-1.094.156-1.481.467-.386.311-.65.671-.793 1.078l1.085.452c.086-.249.224-.461.413-.633.189-.172.445-.257.767-.257.33 0 .602.088.816.264a.86.86 0 0 1 .322.703c0 .33-.12.589-.36.778-.24.19-.535.284-.886.284h-.567v1.085h.633c.407 0 .748.109 1.02.327.272.218.407.499.407.843 0 .336-.129.614-.387.832s-.565.327-.924.327c-.351 0-.651-.103-.897-.311-.248-.208-.422-.502-.521-.881l-1.096.452c.178.616.505 1.082.977 1.401.472.319.984.478 1.538.477a2.84 2.84 0 0 0 1.293-.291c.382-.193.684-.458.902-.794.218-.336.327-.72.327-1.149 0-.429-.115-.797-.344-1.105a2.067 2.067 0 0 0-.881-.689zm2.093-1.931l.602.913L15 10.045v5.744h1.187V8.446h-.827l-2.158 1.557zM22.105 0h-3.289v5.184H24V1.895A1.894 1.894 0 0 0 22.105 0zm-3.289 23.5l4.684-4.684h-4.684V23.5zM0 22.105C0 23.152.848 24 1.895 24h3.289v-5.184H0v3.289z",
@@ -106,6 +116,7 @@ export const SERVICE_MARKS = {
   "google-contacts": {
     webUrl: "https://contacts.google.com",
     name: "Google Contacts",
+    family: "google",
     hex: "#4285F4",
     aliases: ["googlecontacts"],
     path: "M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .307 5.387.307 12s5.56 12 12.173 12c3.573 0 6.267-1.173 8.373-3.36 2.16-2.16 2.84-5.213 2.84-7.667 0-.76-.053-1.467-.173-2.053H12.48z",
@@ -113,6 +124,7 @@ export const SERVICE_MARKS = {
   "google-drive": {
     webUrl: "https://drive.google.com",
     name: "Google Drive",
+    family: "google",
     hex: "#4285F4",
     aliases: ["googledrive", "gdrive"],
     path: "M12.01 1.485c-2.082 0-3.754.02-3.743.047.01.02 1.708 3.001 3.774 6.62l3.76 6.574h3.76c2.081 0 3.753-.02 3.742-.047-.005-.02-1.708-3.001-3.775-6.62l-3.76-6.574zm-4.76 1.73a789.828 789.861 0 0 0-3.63 6.319L0 15.868l1.89 3.298 1.885 3.297 3.62-6.335 3.618-6.33-1.88-3.287C8.1 4.704 7.255 3.22 7.25 3.214zm2.259 12.653-.203.348c-.114.198-.96 1.672-1.88 3.287a423.93 423.948 0 0 1-1.698 2.97c-.01.026 3.24.042 7.222.042h7.244l1.796-3.157c.992-1.734 1.85-3.23 1.906-3.323l.104-.167h-7.249z",
@@ -169,6 +181,12 @@ export const SERVICE_MARKS = {
     name: "Todoist",
     hex: "#E44332",
     path: "M21 0H3C1.35 0 0 1.35 0 3v3.858s3.854 2.24 4.098 2.38c.31.18.694.177 1.004 0 .26-.147 8.02-4.608 8.136-4.675.279-.161.58-.107.748-.01.164.097.606.348.84.48.232.134.221.502.013.622l-9.712 5.59c-.346.2-.69.204-1.048.002C3.478 10.907.998 9.463 0 8.882v2.02l4.098 2.38c.31.18.694.177 1.004 0 .26-.147 8.02-4.609 8.136-4.676.279-.16.58-.106.748-.008.164.096.606.347.84.48.232.133.221.5.013.62-.208.121-9.288 5.346-9.712 5.59-.346.2-.69.205-1.048.002C3.478 14.951.998 13.506 0 12.926v2.02l4.098 2.38c.31.18.694.177 1.004 0 .26-.147 8.02-4.609 8.136-4.676.279-.16.58-.106.748-.009.164.097.606.348.84.48.232.133.221.502.013.622l-9.712 5.59c-.346.199-.69.204-1.048.001C3.478 18.994.998 17.55 0 16.97V21c0 1.65 1.35 3 3 3h18c1.65 0 3-1.35 3-3V3c0-1.65-1.35-3-3-3z",
+  },
+  spotify: {
+    webUrl: "https://open.spotify.com",
+    name: "Spotify",
+    hex: "#1ED760",
+    path: "M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z",
   },
   slack: {
     webUrl: "https://app.slack.com",
@@ -424,6 +442,57 @@ export function normalizeServiceId(
   return (ALIAS_TO_ID.get(key) as ServiceId | undefined) ?? null;
 }
 
+/**
+ * GitHub is ONE source, connected through the Control Plane's VERIFIED
+ * code-host connection (finding 63c42dc7), never through a broker row: every
+ * GitHub provider key a catalog may name (`github`, `github-app`, ...) takes
+ * that path. ONE rule for the server (catalog, market connect) and pod admin.
+ */
+export function isCodeHostProvider(id: string | null | undefined): boolean {
+  if (!id) return false;
+  const key = id.toLowerCase();
+  return (
+    key === "github" ||
+    key.startsWith("github-") ||
+    normalizeServiceId(id) === "github"
+  );
+}
+
+/** Where the person lands after connecting GitHub when no page is named. */
+export const CODE_HOST_DEFAULT_RETURN_TO = "/sources";
+
+/** The pod admin areas a GitHub connect may bring the person back to. */
+const CODE_HOST_RETURN_AREAS = [
+  "sources",
+  "settings",
+  "marketplace",
+  "applications",
+  "agents",
+  "approvals",
+  "projects",
+  "proposal",
+  "review",
+  "home",
+  "connect",
+  "my-connections",
+];
+
+/**
+ * The page a GitHub connect returns to, or `null` when it is not one: a path
+ * of ONE pod admin area (allow-list), starting with a single `/`, never a
+ * host, scheme, backslash, control or space character, at most 256 long. The
+ * pod checks it when asked (`preferences.connectCodeHost`) and again when it
+ * redirects (`/admin/code-host`): the same rule, never a second copy.
+ */
+export function safeCodeHostReturnTo(raw: unknown): string | null {
+  if (typeof raw !== "string" || raw.length > 256) return null;
+  const m = /^\/([a-z0-9-]+)(?:[/?#][\x21-\x7e]*)?$/.exec(raw);
+  if (!m || !CODE_HOST_RETURN_AREAS.includes(m[1]!)) return null;
+  // No `//` or `\` anywhere in the path part (an open-redirect shape).
+  if (/\/\/|\\/.test(raw)) return null;
+  return raw;
+}
+
 /** `nango://google-calendar` → `google-calendar`; `vault://<uuid>` names no service. */
 const CREDENTIAL_SERVICE = /^(?:nango|messaging|oauth):\/\/([a-z0-9._-]+)/i;
 
@@ -527,6 +596,19 @@ export function resolveServiceWebUrl(
   return def.webUrl ?? null;
 }
 
+/**
+ * The family of a service id (`google-calendar` is `google`), the id itself
+ * when it declares none, `null` when the id is unknown.
+ */
+export function resolveServiceFamily(
+  raw: string | null | undefined
+): ServiceId | null {
+  const id = normalizeServiceId(raw);
+  if (!id) return null;
+  const family = (SERVICE_MARKS[id] as ServiceMarkDef).family;
+  return normalizeServiceId(family) ?? id;
+}
+
 /** Display name for a service id (unknown ⇒ humanized, never raw). */
 export function resolveServiceName(raw: string | null | undefined): string {
   return resolveServiceMark(raw, "mono").name;
@@ -587,6 +669,58 @@ const BROKER_PREFIX = new RegExp(
   "i"
 );
 
+/**
+ * A capability name with a leading broker removed ("Nango - Google Calendar"
+ * is "Google Calendar"); the name itself when it leads with none; `null` when
+ * blank. The ONE rule for a package's own name.
+ */
+export function stripConnectionBroker(
+  capabilityName: string | null | undefined
+): string | null {
+  const named = (capabilityName ?? "").trim();
+  if (!named) return null;
+  return BROKER_PREFIX.exec(named)?.[1]?.trim() || named;
+}
+
+/** Words a hand-made hook's name may add after the service's own name. */
+const HOOK_NAME_FILLER = new Set([
+  "webhook",
+  "webhooks",
+  "hook",
+  "hooks",
+  "changes",
+  "events",
+  "event",
+  "alerts",
+  "notifications",
+  "updates",
+  "activity",
+]);
+
+/**
+ * The service a hand-made hook's NAME says it is for, or `null`. Rule: the
+ * name is a service's name or alias, optionally followed only by filler words
+ * ("GitHub", "GitHub changes", "Google Calendar events" join; "Linear
+ * regression alerts" does not, because "regression" is not filler).
+ */
+export function resolveServiceIdForHookName(
+  name: string | null | undefined
+): ServiceId | null {
+  const words = (name ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9.]+/)
+    .filter(Boolean);
+  while (words.length > 1 && HOOK_NAME_FILLER.has(words[words.length - 1]!)) {
+    words.pop();
+  }
+  if (words.length === 0) return null;
+  return (
+    normalizeServiceId(words.join(" ")) ??
+    normalizeServiceId(words.join("-")) ??
+    normalizeServiceId(words.join("_"))
+  );
+}
+
 /** Does `text` name a broker (as a whole word)? */
 export function namesConnectionBroker(
   text: string | null | undefined
@@ -620,11 +754,8 @@ export function sourceDisplayName(source: {
       credentialRef: source.credentialRef,
     });
   if (id) return SERVICE_MARKS[id].name;
-  const named = (source.capabilityName ?? "").trim();
-  if (named) {
-    const stripped = BROKER_PREFIX.exec(named)?.[1]?.trim();
-    return stripped || named;
-  }
+  const packageName = stripConnectionBroker(source.capabilityName);
+  if (packageName) return packageName;
   const fallback = source.fallback?.trim();
   if (fallback) return fallback;
   const provider = (source.provider ?? "").trim();

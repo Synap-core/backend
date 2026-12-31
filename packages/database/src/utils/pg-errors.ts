@@ -61,3 +61,14 @@ export function uniqueViolationConstraint(err: unknown): string | undefined {
   const name = e?.constraint_name ?? e?.constraint;
   return typeof name === "string" ? name : undefined;
 }
+
+/** Postgres data exception (class 22: a value the operation cannot read), also when wrapped. */
+export function isDataException(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; current && depth < 5; depth++) {
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string" && /^22[0-9A-Z]{3}$/.test(code)) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}

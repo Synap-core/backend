@@ -24,6 +24,13 @@
  * trigger, and would put the command string — attacker-influenceable content, in
  * the general case — on the execution path. Keep the executors inert.
  *
+ * ── The hands-off window (0595) ─────────────────────────────────────────────
+ * A person may open a time-boxed window in which the pod answers their DEPLOY
+ * approvals (never a plan approval): `hands-off-window.ts`. It is asked once,
+ * right after the filing below, once GitHub itself says the commit's required
+ * checks passed, and it too only records. Its answer is never
+ * the person's: `auto_approved`, no reviewer.
+ *
  * ── Why a typed wrapper over the generic POST /proposals ────────────────────
  * The generic door takes `data: Record<string, unknown>` and validates nothing,
  * so a producer that misspells `planMarkdown` files a proposal whose review body
@@ -40,10 +47,18 @@ import {
   describeDevDeployProposal,
 } from "@synap-core/types/proposals/dev-deploy";
 import { TRPCError } from "@trpc/server";
-import { db, eq, focusSessions, getRequestGrant } from "@synap/database";
+import {
+  and,
+  db,
+  eq,
+  focusSessions,
+  getRequestGrant,
+  ProposalStatus,
+} from "@synap/database";
 import { createEventBackedProposal } from "../../utils/event-backed-proposal.js";
 import { isFencedGrant } from "../../access/grant-door-fence.js";
 import { grantWriteDenial } from "../../utils/grant-write-check.js";
+import type { HandsOffOutcome } from "./hands-off-window.js";
 
 /** Proposal type filed before the agent writes any code. */
 export const DEV_PLAN_APPROVAL_TYPE = "dev.plan_approval";
@@ -168,6 +183,23 @@ export const DevDeployApprovalPayloadSchema = z.object({
       summary: z.string().max(4_000).optional(),
       command: z.string().max(2_000).optional(),
       reportedAt: z.string().optional(),
+      commitSha: z
+        .string()
+        .max(64)
+        .optional()
+        .describe("The full commit id the gate ran on."),
+      excludes: z
+        .object({
+          irreversibleData: z.boolean().optional(),
+          stableRelease: z.boolean().optional(),
+          secretsOrAccess: z.boolean().optional(),
+          spending: z.boolean().optional(),
+        })
+        .optional()
+        .describe(
+          "Whether shipping it involves each of these. A person's hands-off " +
+            "window answers only when all four are declared false."
+        ),
     })
     .describe(
       "Headline of the session's stored verification_report — the evidence " +
@@ -257,7 +289,13 @@ export interface CreateDevApprovalProposalInput {
  */
 export async function createDevApprovalProposal(
   input: CreateDevApprovalProposalInput
-): Promise<{ id: string; status: string; sessionId: string }> {
+): Promise<{
+  id: string;
+  status: string;
+  sessionId: string;
+  /** Present only while the person's hands-off window runs: its answer. */
+  handsOff?: HandsOffOutcome;
+}> {
   const schema = DEV_APPROVAL_SCHEMAS[input.type];
   const payload = schema.parse(input.payload) as
     DevPlanApprovalPayload | DevDeployApprovalPayload;
@@ -265,41 +303,52 @@ export async function createDevApprovalProposal(
   // Approval stamps the session and advances its stage, as the person. A key
   // limited to spaces may file it only for a session its grant lets it update
   // (`focus_session.update` where the session lives, as the answer doors
-  // check), and files it there (issue 314a6554 sibling). Other keys: unchanged.
+  // check), and files it there (issue 314a6554 sibling).
+  // Whatever the key, the session is the person's own; any other id is answered
+  // "not found".
+  const [session] = await db
+    .select({
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+    })
+    .from(focusSessions)
+    .where(
+      and(
+        eq(focusSessions.id, payload.sessionId),
+        eq(focusSessions.userId, input.userId)
+      )
+    )
+    .limit(1);
+  if (!session)
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: `Focus session ${payload.sessionId} not found`,
+    });
   let workspaceId = input.workspaceId ?? null;
   let projectId = input.projectId ?? null;
   if (isFencedGrant(getRequestGrant())) {
-    const [session] = await db
-      .select({
-        workspaceId: focusSessions.workspaceId,
-        projectId: focusSessions.projectId,
-      })
-      .from(focusSessions)
-      .where(eq(focusSessions.id, payload.sessionId))
-      .limit(1);
-    const denial = !session
-      ? "This key's grant does not reach that session."
-      : ((await grantWriteDenial({
-          subjectType: "focus_session",
-          action: "update",
-          workspaceId: session.workspaceId ?? null,
-          projectId: session.projectId ?? null,
-          data: { id: payload.sessionId },
-        })) ??
-        (input.workspaceId != null &&
-        input.workspaceId !== (session.workspaceId ?? null)
-          ? "workspaceId must be the session's own space."
-          : null));
+    const denial =
+      (await grantWriteDenial({
+        subjectType: "focus_session",
+        action: "update",
+        workspaceId: session.workspaceId ?? null,
+        projectId: session.projectId ?? null,
+        data: { id: payload.sessionId },
+      })) ??
+      (input.workspaceId != null &&
+      input.workspaceId !== (session.workspaceId ?? null)
+        ? "workspaceId must be the session's own space."
+        : null);
     if (denial) throw new TRPCError({ code: "FORBIDDEN", message: denial });
-    workspaceId = session!.workspaceId ?? null;
-    projectId = session!.projectId ?? null;
+    workspaceId = session.workspaceId ?? null;
+    projectId = session.projectId ?? null;
   }
 
   const summary = summarize(input.type, payload);
   const action =
     input.type === DEV_PLAN_APPROVAL_TYPE ? "plan_approval" : "deploy_approval";
 
-  const { proposal } = await createEventBackedProposal({
+  const { proposal, requestedEvent } = await createEventBackedProposal({
     userId: input.userId,
     workspaceId,
     projectId,
@@ -328,9 +377,23 @@ export async function createDevApprovalProposal(
     },
   });
 
+  // Only a NEW filing (a repeat of one already waiting has no event): what
+  // waited for the person before the window opened keeps waiting for them.
+  // Dynamic import: that module reads this one's schema.
+  const handsOff =
+    input.type === DEV_DEPLOY_APPROVAL_TYPE && requestedEvent
+      ? await (
+          await import("./hands-off-window.js")
+        ).answerByHandsOffWindow({
+          proposalId: proposal.id,
+          userId: input.userId,
+        })
+      : null;
+
   return {
     id: proposal.id,
-    status: proposal.status,
+    status: handsOff?.answered ? ProposalStatus.AUTO_APPROVED : proposal.status,
     sessionId: payload.sessionId,
+    ...(handsOff ? { handsOff } : {}),
   };
 }

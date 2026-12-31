@@ -54,6 +54,8 @@ import { registerShareExecutors } from "../../services/sharing/share-executors.j
 import { registerCellExecutors } from "./executors/cell.js";
 import { registerWorkspaceExecutors } from "./executors/workspace.js";
 import { registerMessagingExecutors } from "./executors/messaging.js";
+import { registerConnectionExecutors } from "./executors/connection.js";
+import { registerCapabilityCredentialExecutors } from "./executors/capability-credential.js";
 import { registerInstallationExecutors } from "./executors/installations.js";
 import { registerCapabilityExecutors } from "./executors/capability.js";
 import { registerPackageUpdateExecutors } from "./executors/package-update.js";
@@ -117,6 +119,8 @@ export function registerApproveExecutors(): void {
   registerCellExecutors();
   registerWorkspaceExecutors();
   registerMessagingExecutors();
+  registerCapabilityCredentialExecutors();
+  registerConnectionExecutors();
   registerInstallationExecutors();
   registerCapabilityExecutors();
   registerPackageUpdateExecutors();

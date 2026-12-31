@@ -1,8 +1,7 @@
 /**
- * A template's rules at a pod start (`applyTemplateRules`, `atStart`): a rule
- * can carry a live automation, so a start creates none, and rewrites one only
- * while its automation is as it was compiled. The accepted update still does
- * both, and a rule its owner paused stays paused either way. The rows are real
+ * A template's rules at a pod start (`applyTemplateRules`, `atStart`): it
+ * writes nothing, and what the template added or changed waits. The accepted
+ * update does both, and a rule its owner paused stays paused. The rows are real
  * (PGlite); the two governed doors are spied.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,8 +49,13 @@ vi.mock("./update.js", async (importOriginal) => ({
 }));
 
 import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
-import { applyTemplateRules, templateRuleHash } from "./template-rules.js";
-import { hashFlowDefinition } from "./index.js";
+import { removeAutomations } from "../../__tests__/remove-as-a-person.js";
+import {
+  applyTemplateRules,
+  ruleRunsAsCompiled,
+  templateRuleHash,
+} from "./template-rules.js";
+import { hashFlowDefinition, readRuleMetadata } from "./index.js";
 import { compileRuleSentence } from "./compile.js";
 import { activatorRuleDecl } from "../playbooks/playbook-activators.js";
 
@@ -162,65 +166,101 @@ describe("a template's rules at a pod start", () => {
     expect(await pass(false)).toBe("created");
   });
 
-  it("an untouched rule still follows its template", async () => {
-    await installed();
-    expect(await pass(true)).toBe("updated");
-  });
+  it.each([
+    [
+      "changed its hour",
+      () =>
+        q(
+          `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`
+        ),
+    ],
+    ["deleted its automation", () => removeAutomations(U, "delete")],
+    ["archived its automation", () => removeAutomations(U, "archive")],
+    ["paused its automation", () => removeAutomations(U, "pause")],
+  ])(
+    "one whose person %s: a yes keeps theirs until they take these words",
+    async (_what, edit) => {
+      await installed();
+      await edit();
+      // Theirs for good: it does not hold the update back either.
+      expect(await pass(true)).toBe("kept");
+      expect(await pass(false)).toBe("kept");
+      expect(doors.update).not.toHaveBeenCalled();
+      await q(
+        `update workspaces set settings = settings || jsonb_build_object('templateGiven', jsonb_build_object('crm', jsonb_build_object('given', jsonb_build_object('rule:k', $1::text), 'unsure', '[]'::jsonb)))`,
+        [templateRuleHash(V2)]
+      );
+      expect(await pass(false)).toBe("updated");
+    }
+  );
 
-  it("one whose automation a person deleted is not brought back", async () => {
+  it("an untouched rule the template reworded waits; the accepted update rewrites it", async () => {
     await installed();
-    await q(`delete from automations`);
+    const [before] = (await q(`select settings from workspaces`)).rows;
     expect(await pass(true)).toBe("held");
     expect(doors.update).not.toHaveBeenCalled();
+    expect((await q(`select settings from workspaces`)).rows).toEqual([before]);
+    expect(await pass(false)).toBe("updated");
   });
 
-  it("one whose automation a person changed is not overwritten", async () => {
-    await installed();
-    await q(
-      `update automations set flow_definition = '{"nodes":[],"edges":[]}'::jsonb`
-    );
-    expect(await pass(true)).toBe("held");
-    expect(doors.update).not.toHaveBeenCalled();
-  });
-
-  it("one whose schedule a person changed is not overwritten", async () => {
-    await installed();
-    await q(
-      `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`
-    );
-    expect(await pass(true)).toBe("held");
-    expect(doors.update).not.toHaveBeenCalled();
-  });
-
-  it("the zone the pod added and a daily cap the update carries are not such a change", async () => {
-    await installed();
-    await q(
-      `update automations set trigger_config = trigger_config || '{"timezone":"Asia/Kolkata","maxRunsPerDay":3}'::jsonb`
-    );
-    expect(await pass(true)).toBe("updated");
-  });
-
-  it("a zone the rule itself names, changed by a person, is such a change", async () => {
-    await installed({
-      sentence: ZONED,
-      seed: {
-        template: "crm",
-        key: "k",
-        hash: templateRuleHash({ intent: V1.intent, sentence: ZONED }),
-      },
-    });
-    await q(
-      `update automations set trigger_config = trigger_config || '{"timezone":"Asia/Kolkata"}'::jsonb`
-    );
-    expect(await pass(true)).toBe("held");
-  });
-
-  it("one its owner paused takes the new words and stays paused", async () => {
+  it("one its owner paused takes the new words on a yes, and stays paused", async () => {
     await installed({ draft: true });
-    expect(await pass(true)).toBe("updated");
+    expect(await pass(true)).toBe("held");
+    expect(await pass(false)).toBe("updated");
     expect(doors.update.mock.calls[0]![0]).toMatchObject({
       intent: V2.intent,
       draft: true,
     });
+  });
+});
+
+/** What the activators' own pass still asks at a start (`playbook-activators.ts`). */
+describe("does a rule's automation run as it was compiled?", () => {
+  const asCompiled = async () => {
+    const { rows } = (await q(`select metadata from skills where id = $1`, [
+      RULE,
+    ])) as unknown as { rows: Array<{ metadata: Record<string, unknown> }> };
+    return ruleRunsAsCompiled(RULE, readRuleMetadata(rows[0]!.metadata)!);
+  };
+
+  it("yes as installed, with the zone the pod added and a daily cap", async () => {
+    await installed();
+    expect(await asCompiled()).toBe(true);
+    await q(
+      `update automations set trigger_config = trigger_config || '{"timezone":"Asia/Kolkata","maxRunsPerDay":3}'::jsonb`
+    );
+    expect(await asCompiled()).toBe(true);
+  });
+
+  it.each([
+    ["deleted", () => removeAutomations(U, "delete")],
+    ["archived", () => removeAutomations(U, "archive")],
+    ["paused", () => removeAutomations(U, "pause")],
+    [
+      "a changed flow",
+      () =>
+        q(
+          `update automations set flow_definition = '{"nodes":[],"edges":[]}'::jsonb`
+        ),
+    ],
+    [
+      "a changed schedule",
+      () =>
+        q(
+          `update automations set trigger_config = trigger_config || '{"expression":"0 18 * * *"}'::jsonb`
+        ),
+    ],
+  ])("no once a person changed it: %s", async (_what, change) => {
+    await installed();
+    await change();
+    expect(await asCompiled()).toBe(false);
+  });
+
+  it("no when they changed a zone the rule itself names", async () => {
+    await installed({ sentence: ZONED });
+    await q(
+      `update automations set trigger_config = trigger_config || '{"timezone":"Asia/Kolkata"}'::jsonb`
+    );
+    expect(await asCompiled()).toBe(false);
   });
 });

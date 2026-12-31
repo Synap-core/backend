@@ -26,6 +26,7 @@ import {
   and,
   eq,
   inArray,
+  isNull,
   or,
   runWithGrant,
   channels,
@@ -33,6 +34,7 @@ import {
   workspaceMembers,
   workspaces,
   type KeyGrant,
+  ownsSpaceWhere,
 } from "@synap/database";
 import { permits } from "@synap/governance-policy/grants";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
@@ -142,21 +144,26 @@ export async function assertCanWrite(
 }
 
 /**
- * May `p` write in the space `workspace`? The write floor
- * (`assertWorkspaceWrite`: an editor+ member, or its owner with no member row)
- * and the key's binding, as a boolean for a door's 403. What is written is
- * judged where the write is governed (`checkPermissionOrPropose`, the grant).
- * A refusal is false; a failed read throws, never "no".
+ * May `p` write in the space `workspace`, or change the STORED `row`? The
+ * write floor (`assertWorkspaceWrite`: in a space, an editor+ member, or its
+ * owner with no member row; a row in no space, its owner or the person behind
+ * an owning agent) and the key's binding, as a boolean for a door's 403. What
+ * is written is judged where the write is governed (`checkPermissionOrPropose`,
+ * the grant). A refusal is false; a failed read throws, never "no".
  */
 export async function canWrite(
   p: Principal,
-  target: { workspace: string }
+  target:
+    | { workspace: string }
+    | { row: { workspaceId: string | null; ownerId: string | null } }
 ): Promise<boolean> {
-  if (!keyReachesWorkspace(p, target.workspace)) return false;
+  const row =
+    "workspace" in target
+      ? { workspaceId: target.workspace }
+      : { workspaceId: target.row.workspaceId, ownerId: target.row.ownerId };
+  if (!keyReachesWorkspace(p, row.workspaceId)) return false;
   try {
-    await assertWorkspaceWrite(db, p.userId, {
-      workspaceId: target.workspace,
-    });
+    await assertWorkspaceWrite(db, p.userId, row);
     return true;
   } catch (err) {
     if (
@@ -196,11 +203,12 @@ async function readRow(
 /**
  * Which of `ids` (uuids; the caller filters the rest) `p` may read in
  * `table`: ONE read through the table's registered floor and the key's
- * grant, as `canRead` does for one row. A failed read throws, never "none".
+ * grant, as `canRead` does for one row. Live rows only: a
+ * deleted row is never among them. A failed read throws, never "none".
  */
 export async function readableIds(
   p: Principal,
-  table: { id: AnyPgColumn },
+  table: { id: AnyPgColumn; deletedAt?: AnyPgColumn },
   ids: readonly string[]
 ): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
@@ -211,7 +219,10 @@ export async function readableIds(
       id: string;
       workspaceId?: string | null;
     }>(table, {
-      where: inArray(table.id, [...ids]),
+      where: and(
+        inArray(table.id, [...ids]),
+        table.deletedAt ? isNull(table.deletedAt) : undefined
+      ),
       columns,
       limit: ids.length,
     })
@@ -252,7 +263,7 @@ async function readsWorkspace(
   const ownedOrPodReadable = await db.query.workspaces.findFirst({
     where: and(
       eq(workspaces.id, workspaceId),
-      or(eq(workspaces.ownerId, p.userId), podVisibleWorkspaceWhere(p.userId))
+      or(ownsSpaceWhere(p.userId), podVisibleWorkspaceWhere(p.userId))
     ),
     columns: { id: true },
   });

@@ -10,6 +10,8 @@
  *             the pack" when one waits, or "Analyzing… · Open run" while the
  *             viewer's run is live): `AnalyzeHeader`, `podHealth.analysis`,
  *             `playbooks.run`. Omitted on a pod without the playbook.
+ *   delivery  whether what happened is being handled on time, and what waits
+ *             (`podHealth.delivery`, `DeliveryCard`): one sentence first.
  *   sections  Work and Reactions: the bundle's `health-section` cell in a
  *             frame (decision c91d26dc), never drawn here; a failed or absent
  *             placement says why in its place, never "all good".
@@ -20,6 +22,8 @@
  *             (`requestAction`); the console never runs a host command.
  *   paused    the old check of paused work (`holdResumeEvaluation`): one
  *             switch, the pod's own judgement under it (`HoldResumeCard`).
+ *   needs-you the projection's switch and its last comparison
+ *             (`NeedsYouProjectionCard`).
  *
  * No bento is created or drawn here (decision 544dfb81).
  */
@@ -34,6 +38,7 @@ import { bundleCellPlacement } from "../../_lib/bundle-cell/placement";
 import { PageHeader, PageShell } from "../components/page-header";
 import { AnalyzeHeader } from "./_lib/analyze-header";
 import { HEALTH_CATALOGS } from "./_lib/copy";
+import { DeliveryCard } from "./_lib/delivery";
 import {
   HEALTH_SECTION_CELL,
   machineState,
@@ -42,6 +47,7 @@ import {
 import { HealthSections } from "./_lib/health-sections";
 import { MachineSection } from "./_lib/health-view";
 import { HoldResumeCard } from "./_lib/hold-resume";
+import { NeedsYouProjectionCard } from "./_lib/needs-you-projection";
 import { useHostActions } from "./_lib/use-host-actions";
 
 export default function PodHealthPage() {
@@ -77,6 +83,7 @@ export default function PodHealthPage() {
         actions={<AnalyzeHeader />}
       />
       <div className="flex flex-col gap-4">
+        <DeliveryCard />
         <HealthSections
           region={sectionsRegion(
             bundleCellPlacement(status, HEALTH_SECTION_CELL)
@@ -93,6 +100,7 @@ export default function PodHealthPage() {
           }}
         />
         <HoldResumeCard />
+        <NeedsYouProjectionCard />
       </div>
     </PageShell>
   );

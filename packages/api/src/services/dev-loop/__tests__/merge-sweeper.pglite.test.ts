@@ -96,18 +96,17 @@ vi.mock("../../agent-dispatch/binding-call.js", () => ({
   postSessionNotice: async (
     sessionId: string,
     content: string,
-    key: string
+    key: string,
+    opts?: { onlyReplace?: boolean }
   ) => {
+    // A rewrite-only call says nothing in a room with no earlier line.
+    if (opts?.onlyReplace) return false;
     h.notices.push({ sessionId, content, key });
     return true;
   },
 }));
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";

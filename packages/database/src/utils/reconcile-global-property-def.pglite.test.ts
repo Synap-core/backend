@@ -140,6 +140,7 @@ const sourceProp = (enumValues: string[]) => ({
 
 const reconcile = (profiles: unknown[]) =>
   reconcileWorkspaceFromDefinition({
+    accepted: "install",
     workspaceId: WS,
     userId: USER,
     definition: { profiles } as never,
@@ -234,7 +235,7 @@ describe("reconcile never writes a pod-wide global property def", () => {
       },
     ]);
     expect(report.properties.enumsUpdated).toEqual([
-      { profile: "lead", slug: "source" },
+      expect.objectContaining({ profile: "lead", slug: "source" }),
     ]);
     expect((await sourceDefsOf("lead"))[0]!.constraints.enum).toEqual(
       LEAD_ENUM
@@ -320,7 +321,7 @@ describe("reconcile reorders a lifecycle's options to the template order", () =>
 
     const report = await reconcile([leadRole(NEW)]);
     expect(report.properties.enumsUpdated).toEqual([
-      { profile: "lead", slug: "leadStage" },
+      expect.objectContaining({ profile: "lead", slug: "leadStage" }),
     ]);
     const def = await leadStage();
     expect(def.constraints.enum).toEqual(NEW);

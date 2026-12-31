@@ -242,9 +242,11 @@ describe("sessionRunView", () => {
         href: `/settings/review#${GITHUB_PUSH_ANCHOR}`,
       },
     });
-    // A held code whose door has no page here: the line, no link.
     expect(ended("CODE_HOST_NOT_CONNECTED")).toMatchObject({
-      cannotRun: { code: "CODE_HOST_NOT_CONNECTED", href: null },
+      cannotRun: {
+        code: "CODE_HOST_NOT_CONNECTED",
+        href: "/settings/review#code-host",
+      },
     });
     // Transient, unknown or none: nothing beyond "Agent not running".
     expect(ended("GITHUB_MINT_FAILED")).toMatchObject({ cannotRun: null });
@@ -252,12 +254,15 @@ describe("sessionRunView", () => {
     expect(ended(null)).toMatchObject({ cannotRun: null });
   });
 
-  it("every cannot-run door maps to a pod admin page or to none, never a guessed URL", () => {
+  it("every cannot-run door but the hand-off maps to a pod admin page", () => {
     expect(cannotRunDoorHref("pod-admin:settings/review#github-push")).toBe(
       "/settings/review#github-push"
     );
     expect(cannotRunDoorHref("pod-admin:settings/updates")).toBe("/updates");
-    expect(cannotRunDoorHref("cp:mint-enabled")).toBeNull();
+    expect(cannotRunDoorHref("cp:mint-enabled")).toBe(
+      "/settings/review#code-host"
+    );
+    expect(cannotRunDoorHref("session:hand-off")).toBeNull();
     expect(cannotRunDoorHref("pod-admin:nowhere")).toBeNull();
     expect(cannotRunDoorHref(null)).toBeNull();
     for (const door of CANNOT_RUN_DOORS) {
@@ -266,7 +271,7 @@ describe("sessionRunView", () => {
     }
     expect(cannotRunOf("GITHUB_MINT_DISABLED")).toEqual({
       code: "GITHUB_MINT_DISABLED",
-      href: null,
+      href: "/settings/review#code-host",
     });
   });
 

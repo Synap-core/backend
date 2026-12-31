@@ -67,7 +67,9 @@ const isOpen = (status: string): boolean =>
  */
 export async function findFollowingSubSessions(
   root: SessionPlacement & { id: string; userId: string },
-  database: typeof db = db
+  database: Pick<typeof db, "select"> = db,
+  /** The ended ones too: only for taking a filing back (`goal-filing-undo.ts`). */
+  opts: { includeEnded?: boolean } = {}
 ): Promise<string[]> {
   const carried: string[] = [];
   const seen = new Set<string>([root.id]);
@@ -111,7 +113,8 @@ export async function findFollowingSubSessions(
         )
       );
     const followers = children.filter((c) => samePlacement(c, root));
-    for (const c of followers) if (isOpen(c.status)) carried.push(c.id);
+    for (const c of followers)
+      if (opts.includeEnded || isOpen(c.status)) carried.push(c.id);
     frontier = followers.map((c) => c.id);
   }
   return carried;

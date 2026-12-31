@@ -17,6 +17,10 @@
  * small proposals from it):
  *   - the stored operations (`data.operations`, and their copy on
  *     `request.data`) past {@link LIST_LEAN_OPERATIONS_MAX};
+ *   - the apply receipt, one entry per operation
+ *     (`data.materialized.receipt`), past the same bound;
+ *   - a removal's records (`entity/delete_pack`: `items`, and the outcome of
+ *     each) past the same bound; its counts by kind stay, so its title does;
  *   - the review graph's links (`review.graph.relations`) past
  *     {@link LIST_LEAN_RELATIONS_MAX} (its `relationCount` stays).
  * What a list row reads stays: the summary, the review graph's records (a
@@ -37,6 +41,11 @@
  * from list rows (finding 9b2f9d5f).
  */
 
+import {
+  isDeletePackData,
+  readDeletePack,
+} from "@synap-core/types/proposals/item-pack";
+
 /** Operations a list row carries before it leaves them out. */
 export const LIST_LEAN_OPERATIONS_MAX = 100;
 /** Review-graph links a list row carries before it leaves them out. */
@@ -51,14 +60,16 @@ export const LIST_LEAN_RELATIONS_MAX = 100;
 export const LIST_SUMMARY_TEXT_MAX = 16_384;
 
 /**
- * What a lean row left out, by part: operations and links as counts, texts
+ * What a lean row left out, by part: operations, receipt entries and links as counts, texts
  * as the paths they were read at (`data.data.ops[0].content`). A type
  * literal, not an interface: the list's output type spells it out where it
  * is read.
  */
 export type ListOmitted = {
   operations?: number;
+  receipt?: number;
   relations?: number;
+  items?: number;
   texts?: string[];
 };
 
@@ -66,15 +77,56 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj =>
   !!v && typeof v === "object" && !Array.isArray(v);
 
-/** `data` without its operations, when it holds more than the bound. */
-function leanPayload(data: unknown): { data: unknown; operations: number } {
-  if (!isObj(data) || !Array.isArray(data.operations)) {
-    return { data, operations: 0 };
+/** How many items `value` holds past the bound a list row carries, else 0. */
+function pastBound(value: unknown): number {
+  return Array.isArray(value) && value.length > LIST_LEAN_OPERATIONS_MAX
+    ? value.length
+    : 0;
+}
+
+/** `data` without its operations, its receipt and its records to remove, each past the bound. */
+function leanPayload(data: unknown): {
+  data: unknown;
+  operations: number;
+  receipt: number;
+  items: number;
+} {
+  if (!isObj(data)) return { data, operations: 0, receipt: 0, items: 0 };
+  const removal = leanRemoval(data);
+  if (removal) return { ...removal, operations: 0, receipt: 0 };
+  let lean = data;
+  const operations = pastBound(data.operations);
+  if (operations) {
+    const { operations: _left, ...rest } = lean;
+    lean = rest;
   }
-  const n = data.operations.length;
-  if (n <= LIST_LEAN_OPERATIONS_MAX) return { data, operations: 0 };
-  const { operations: _left, ...rest } = data;
-  return { data: rest, operations: n };
+  const record = data.materialized;
+  const receipt = isObj(record) ? pastBound(record.receipt) : 0;
+  if (receipt) {
+    const { receipt: _left, ...rest } = record as Obj;
+    lean = { ...lean, materialized: rest };
+  }
+  return { data: lean, operations, receipt, items: 0 };
+}
+
+/** A removal of many records without them, or null when it is not a large one. */
+export function leanRemoval(data: Obj): { data: Obj; items: number } | null {
+  const pack = isDeletePackData(data) ? data : null;
+  const inner = isDeletePackData(data.data) ? data.data : null;
+  const items = pastBound((pack ?? inner)?.items);
+  if (!items) return null;
+  const { outcomes: _each, ...rest } = data;
+  const read = readDeletePack(data)!;
+  const without = (p: object) => ({
+    ...p,
+    total: read.total,
+    kinds: read.kinds,
+    items: undefined,
+  });
+  return {
+    data: pack ? without(rest) : { ...rest, data: without(inner!) },
+    items,
+  };
 }
 
 /**
@@ -146,18 +198,31 @@ export function leanListRow<
   opts: { whole?: boolean; texts?: boolean } = {}
 ): R & {
   listDetail?: "lean";
-  listOmitted?: { operations?: number; relations?: number; texts?: string[] };
+  listOmitted?: {
+    operations?: number;
+    receipt?: number;
+    relations?: number;
+    items?: number;
+    texts?: string[];
+  };
 } {
   if (opts.whole) return row;
   const omitted: ListOmitted = {};
   const data = leanPayload(row.data);
   if (data.operations) omitted.operations = data.operations;
+  if (data.receipt) omitted.receipt = data.receipt;
+  if (data.items) omitted.items = data.items;
   let request = row.request;
   if (isObj(request)) {
     const inner = leanPayload(request.data);
-    if (inner.operations) {
+    if (inner.operations || inner.receipt || inner.items) {
       request = { ...request, data: inner.data };
+    }
+    if (inner.operations) {
       omitted.operations = Math.max(omitted.operations ?? 0, inner.operations);
+    }
+    if (inner.receipt) {
+      omitted.receipt = Math.max(omitted.receipt ?? 0, inner.receipt);
     }
   }
   let review = row.review;
@@ -181,7 +246,9 @@ export function leanListRow<
   }
   if (
     omitted.operations === undefined &&
+    omitted.receipt === undefined &&
     omitted.relations === undefined &&
+    omitted.items === undefined &&
     omitted.texts === undefined
   ) {
     return row;
@@ -194,4 +261,27 @@ export function leanListRow<
     listDetail: "lean",
     listOmitted: omitted,
   } as R & { listDetail: "lean"; listOmitted: ListOmitted };
+}
+
+/**
+ * A row of a list that answers with whole proposals (Hub `view=full`, MCP
+ * `detail: "full"`), whole but for a large removal's records: thousands of ids
+ * a caller reads through the proposal itself. Marked like a lean row.
+ */
+export function withoutRemovalItems<R extends Record<string, unknown>>(
+  row: R
+): R {
+  const lean = isObj(row.data) ? leanRemoval(row.data) : null;
+  if (!lean) return row;
+  const request = isObj(row.request) ? row.request : null;
+  const asked = request && isObj(request.data) ? request.data : null;
+  return {
+    ...row,
+    data: lean.data,
+    ...(asked
+      ? { request: { ...request, data: leanRemoval(asked)?.data ?? asked } }
+      : {}),
+    listDetail: "lean",
+    listOmitted: { items: lean.items },
+  };
 }

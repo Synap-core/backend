@@ -22,7 +22,13 @@ import {
   type Place,
 } from "@synap-core/types/grants";
 import type { Locale, TFunction } from "@synap-core/types/i18n";
-import { agentHref, computerHref, navHref } from "../../../lib/console-nav";
+import { resolvePlacePhrase } from "@synap-core/types/vocabulary";
+import {
+  agentHref,
+  computerHref,
+  navHref,
+  personHref,
+} from "../../../lib/console-nav";
 import { appHref } from "../../(admin)/applications/_lib/app-inventory";
 import type { StatusKind } from "../../(admin)/components/status-pill";
 import type { en } from "./copy";
@@ -143,7 +149,7 @@ export function sourceHref(source: AccessSource): string | null {
     case "app":
       return appHref("key", source.id);
     case "role":
-      return source.id ? navHref("members", { focus: source.id }) : null;
+      return source.id ? personHref(source.id) : null;
   }
 }
 
@@ -156,6 +162,14 @@ export function whereText(
   if (places.length === 0) return null;
   if (places.some((p) => p.kind === "unbounded"))
     return t("access.panel.where.everywhere");
+  // The pod place (rows in no space) is never "everywhere in your pod": said
+  // on its own, or after the rest.
+  const podPlace = resolvePlacePhrase({ kind: "podPlace" });
+  if (places.some((p) => p.kind === "podPlace")) {
+    const rest = places.filter((p) => p.kind !== "podPlace");
+    const restWords = rest.length > 0 ? whereText(t, rest, names) : null;
+    return restWords ? `${restWords}, ${podPlace}` : podPlace;
+  }
   if (places.every((p) => p.kind === "pod")) return t("access.panel.where.pod");
   const spaces: string[] = [];
   let projects = 0;

@@ -19,6 +19,7 @@ const spies = vi.hoisted(() => {
     overrides: vi.fn(),
     fetch: vi.fn(),
     personality: vi.fn(),
+    nudge: vi.fn(),
   };
 });
 
@@ -78,6 +79,9 @@ vi.mock("./enabled-models.js", async (importOriginal) => {
   };
 });
 
+vi.mock("./proactive-nudge.js", () => ({
+  proactiveWorkspaceSettingsForTurn: (...a: unknown[]) => spies.nudge(...a),
+}));
 vi.mock("../personalities/personalities.js", () => ({
   resolveTurnPersonalityForDoor: (...a: unknown[]) => spies.personality(...a),
 }));
@@ -114,6 +118,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ ok: true, workspaceId: "ws", channelId: "ch" });
   spies.overrides.mockReset().mockResolvedValue(PERSON_OVERRIDES);
+  spies.nudge.mockReset().mockResolvedValue(undefined);
   spies.personality
     .mockReset()
     .mockResolvedValue({ ok: true, personality: null });
@@ -124,6 +129,18 @@ beforeEach(() => {
         new Response(new Blob(["data: [DONE]\n\n"]).stream(), { status: 200 })
     );
   vi.stubGlobal("fetch", spies.fetch);
+});
+
+describe("POST chat/stream nudge density", () => {
+  it("the resolved nudge density reaches the IS as workspaceSettings.proactiveAi", async () => {
+    spies.nudge.mockResolvedValue({ proactiveAi: { nudgeDensity: "minimal" } });
+    const res = await post({});
+    expect(res.status).toBe(200);
+    expect(spies.nudge).toHaveBeenCalledWith("ws");
+    expect(sentBody().workspaceSettings).toEqual({
+      proactiveAi: { nudgeDensity: "minimal" },
+    });
+  });
 });
 
 describe("POST chat/stream with a model", () => {

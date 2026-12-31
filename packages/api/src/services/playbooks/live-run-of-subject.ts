@@ -87,10 +87,31 @@ export async function findLiveRunWithoutSubject(input: {
   return findLiveRun({ ...input, subjectId: null });
 }
 
+/**
+ * The person's live run of `playbookId` with no object that already works ALL
+ * these criteria of this goal, or null. A run started from a goal's check may
+ * have no object to be the one run of; the check is what it is the one run of,
+ * so a second tab or a lost answer finds it instead of starting a twin. The
+ * same playbook on another goal, or another check, is another run. A read
+ * only: no index floors it, so two starts in the same instant both start.
+ */
+export async function findLiveRunOfGoalCriteria(input: {
+  playbookId: string;
+  userId: string;
+  trackId: string;
+  criterionKeys: readonly string[];
+}): Promise<LiveRunOfSubject | null> {
+  const { trackId, criterionKeys, ...run } = input;
+  if (criterionKeys.length === 0) return null;
+  return findLiveRun({ ...run, subjectId: null, trackId, criterionKeys });
+}
+
 async function findLiveRun(input: {
   playbookId: string;
   subjectId: string | null;
   userId: string;
+  trackId?: string;
+  criterionKeys?: readonly string[];
 }): Promise<LiveRunOfSubject | null> {
   const db = await getDb();
   const [session] = await db
@@ -103,6 +124,11 @@ async function findLiveRun(input: {
           ? isNull(focusSessions.subjectEntityId)
           : eq(focusSessions.subjectEntityId, input.subjectId),
         eq(focusSessions.userId, input.userId),
+        input.trackId ? eq(focusSessions.trackId, input.trackId) : undefined,
+        ...(input.criterionKeys ?? []).map(
+          (key) =>
+            drizzleSql`${focusSessions.criteria} @> ${JSON.stringify([{ key }])}::jsonb`
+        ),
         inArray(focusSessions.status, [...LIVE_RUN_SESSION_STATUSES]),
         drizzleSql`NOT (coalesce(${focusSessions.metadata}, '{}'::jsonb) ? ${STAGE_OF_METADATA_KEY})`,
         drizzleSql`NOT (coalesce(${focusSessions.metadata}, '{}'::jsonb) ? 'trial')`
@@ -134,9 +160,11 @@ async function findLiveRun(input: {
 /** The run door's sentence for an `already_running` answer. */
 export function alreadyRunningMessage(
   playbookName: string,
-  reason: AlreadyRunningReason
+  reason: AlreadyRunningReason,
+  /** What the live run is the one run of. */
+  on: "record" | "check" = "record"
 ): string {
   return reason === "draft_awaiting_acceptance"
-    ? `"${playbookName}" already waits for you to accept it on this record, so another run was not started. Open it to accept it, or pass startAnother to start a second run.`
-    : `"${playbookName}" is already running on this record, so another run was not started. Open that run, end it to free the record, or pass startAnother to start a second run.`;
+    ? `"${playbookName}" already waits for you to accept it on this ${on}, so another run was not started. Open it to accept it, or pass startAnother to start a second run.`
+    : `"${playbookName}" is already running on this ${on}, so another run was not started. Open that run, end it to free the ${on}, or pass startAnother to start a second run.`;
 }

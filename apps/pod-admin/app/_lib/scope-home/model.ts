@@ -16,8 +16,8 @@
  *   unbound     nothing is bound: the invitation
  *   hidden      a Home is set that this reader cannot open: said, never the
  *               invitation, and replacing it is asked first
- *   undrawable  a cell is the Home that pod admin cannot draw here
- *               (`isDrawableHomeCell`): EXPLAIN with "Choose another Home",
+ *   undrawable  a cell is the Home that pod admin cannot run here
+ *               (`cellRunsHere`): EXPLAIN with "Choose another Home",
  *               never a dead block and never another surface in its place
  *
  * The store: ONE, the surface attached to the space or the project in its
@@ -36,11 +36,28 @@ import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import type { DrawFailure } from "../object/content/draw-failure";
 import { capRows } from "../picker/model";
 import {
+  cellIsHtmlPage,
+  moduleCellSource,
+} from "../object/content/markdown-model";
+import {
   bundleCellKey,
   type ObjectRendererState,
   type RenderersStatus,
 } from "../object/content/use-object-renderer";
 
+/**
+ * The space a drawn Home reads in. A scope that names `readsIn` reads there
+ * (`null` = the whole pod: a kind's Home counts the kind pod-wide, like its
+ * Records tab; founder, 27 Dec 2026), even when the view it draws was saved
+ * in a space. Otherwise the view's own space, else the scope's.
+ */
+export function homeReadSpace(
+  scope: { workspaceId: string | null; readsIn?: string | null },
+  stored?: string | null
+): string | null {
+  if (scope.readsIn !== undefined) return scope.readsIn;
+  return stored ?? scope.workspaceId;
+}
 /** The Home subject of a space, a project, a goal or a kind. */
 export function homeSubject(of: HomeOwnerKind, id: string): RendererSubject {
   return { kind: "home", of, id };
@@ -65,19 +82,17 @@ export type HomeState =
   | { state: "unbound" };
 
 /**
- * Whether pod admin can DRAW a cell as a Home: a positive check of what this
- * host runs, never "it is installed" (lane H3, finding 5d0bc7be: Builder's
- * Home, a space-package module made for the desktop app, is installed and
- * drew a dead "This block can't be shown here" tile). A Home cell draws here
- * when it is installed AND one of:
+ * Whether the pod-wide renderer status ALONE says pod admin draws a cell as a
+ * Home, with no second read. False is not "cannot": the status lists only
+ * pod-wide cells, and a template installs its Home in ITS space, so the cell's
+ * own row answers then (`homeCellToRead`, `cellRunsHere`). True when it is
+ * listed AND one of:
  *   - an HTML cell (runtime `direct`: `CellByKey` runs its page in the
  *     isolated frame);
  *   - the renderer bundle's own cell (`cell:<bundle slug>:<key>`, e.g. the
  *     space map), which pod admin's frame runs;
  *   - a frame cell that declares it is made for a page (`contentKind`
  *     `entity-detail`).
- * Any other frame module (a space package's, a desktop-era cell) is said,
- * not drawn.
  */
 export function isDrawableHomeCell(
   status: RenderersStatus,
@@ -92,8 +107,38 @@ export function isDrawableHomeCell(
   return ofBundle || cell.contentKind === "entity-detail";
 }
 
+/**
+ * Whether pod admin's frames run this cell: a positive check of its own row
+ * (`widgetDefinitions.get`), the one `CellByKey` makes before it draws. A
+ * module (a space package's Home) or an HTML page runs; a cell with no source
+ * of its own (host code) does not.
+ */
+export function cellRunsHere(row: unknown): boolean {
+  if (!row || typeof row !== "object") return false;
+  return moduleCellSource(row) !== null || cellIsHtmlPage(row);
+}
+
+/** The Home's cell whose own row must be read to know it runs, else null. */
+export function homeCellToRead(read: ObjectRendererState): string | null {
+  if (read.state !== "resolved" || read.resolution.kind !== "cell") return null;
+  const key = read.resolution.ref.cellKey;
+  return typeof key === "string" && !isDrawableHomeCell(read.status, key)
+    ? key
+    : null;
+}
+
+/** The read of that row. */
+export type HomeCellRead =
+  | { state: "loading" }
+  | { state: "failed"; failure: DrawFailure; retry?: () => void }
+  | { state: "ok"; row: unknown };
+
 /** The resolution's state → what the Home draws. */
-export function homeState(read: ObjectRendererState): HomeState {
+export function homeState(
+  read: ObjectRendererState,
+  /** The Home cell's own row, when `homeCellToRead` names one. */
+  cell?: HomeCellRead
+): HomeState {
   if (read.state === "loading") return { state: "loading" };
   if (read.state === "failed") {
     return {
@@ -106,6 +151,11 @@ export function homeState(read: ObjectRendererState): HomeState {
   if (resolution.kind === "cell") {
     const key = resolution.ref.cellKey;
     if (typeof key === "string" && isDrawableHomeCell(status, key)) {
+      return { state: "cell", cellKey: key };
+    }
+    // Unknown is not "cannot be shown": a read under way or failed is said.
+    if (cell && cell.state !== "ok") return cell;
+    if (typeof key === "string" && cell && cellRunsHere(cell.row)) {
       return { state: "cell", cellKey: key };
     }
     const title =
@@ -340,6 +390,8 @@ export type HomeWriteState =
 export const WHITEBOARD_KEY = "new:whiteboard";
 export const MAP_KEY = "map";
 export const AI_KEY = "ai";
+/** The cell the space's template declared as its Home, when it is not the map. */
+export const DECLARED_KEY = "template";
 export const viewKey = (viewId: string) => `view:${viewId}`;
 export const pageKey = (documentId: string) => `page:${documentId}`;
 
@@ -425,10 +477,14 @@ export function preselectedCandidate(input: {
   unbound: boolean;
   declared: HomeChoice | null;
   viewIds: readonly string[];
+  /** The pages and documents the picker lists (`homePageChoices`), by id. */
+  pageIds: readonly string[];
   /** The map's cell key when the bundle carries it, else null. */
   mapCellKey: string | null;
   /** The current Home's row (`currentHomeKey`), when it has one. */
   current?: string | null;
+  /** The declared cell that is listed as its own row (`declaredCellRow`). */
+  declaredCellKey?: string | null;
 }): string | null {
   if (!input.unbound) {
     const c = input.current ?? null;
@@ -443,11 +499,32 @@ export function preselectedCandidate(input: {
   if (d.kind === "view") {
     return input.viewIds.includes(d.viewId) ? viewKey(d.viewId) : null;
   }
-  // A template cannot declare a document (its id means nothing on this pod).
-  if (d.kind === "document") return null;
-  return input.mapCellKey !== null && d.cellKey === input.mapCellKey
-    ? MAP_KEY
+  // A page the template ships (founder, 29 Dec 2026): the pod resolved its
+  // slug to this space's document; pre-selected when the picker lists it.
+  if (d.kind === "document") {
+    return input.pageIds.includes(d.documentId) ? pageKey(d.documentId) : null;
+  }
+  if (input.mapCellKey !== null && d.cellKey === input.mapCellKey)
+    return MAP_KEY;
+  return input.declaredCellKey && d.cellKey === input.declaredCellKey
+    ? DECLARED_KEY
     : null;
+}
+
+/**
+ * The cell a template declared as its Home, when it is a row of its own: any
+ * declared cell but the map (which has its row), and only one this pod can
+ * draw. It is OFFERED whether or not the space has a Home, tagged as coming
+ * with the template; a template never sets a Home through the picker.
+ */
+export function declaredCellRow(
+  declared: HomeChoice | null,
+  mapCellKey: string | null,
+  drawable: (cellKey: string) => boolean
+): string | null {
+  if (!declared || declared.kind !== "cell") return null;
+  if (declared.cellKey === mapCellKey) return null;
+  return drawable(declared.cellKey) ? declared.cellKey : null;
 }
 
 /** Rows shown before "Show all". */

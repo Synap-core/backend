@@ -116,7 +116,6 @@ vi.mock("../../../utils/intelligence-routing.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: () => {},
   getBoss: () => ({ send: async () => {} }),
   // The approved edit owes its `document.update` fact in its transaction;
   // this PGlite has no `event_outbox`, so the owe is a stub here.
@@ -130,13 +129,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import {
-  documents,
-  documentVersions,
-  proposals,
-  lifecycleTransitionOutbox,
-  eventOutbox,
-} from "@synap/database/schema";
 
 const { applyProposalApproval } = await import("../apply-approval.js");
 
@@ -225,15 +217,16 @@ async function state() {
   };
 }
 
+// Every table: approving asks the approver's edit floor on the document, and
+// that read goes through the whole access layer.
 beforeAll(async () => {
-  for (const t of [
-    lifecycleTransitionOutbox,
-    eventOutbox,
-    documents,
-    documentVersions,
-    proposals,
-  ])
-    await h.client!.exec(ddlFor(t as PgTable));
+  const schema = await import("@synap/database/schema");
+  const tables = (Object.values(schema) as unknown[]).filter(
+    (v): v is PgTable =>
+      !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
+  );
+  const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
+  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
 });
 
 // The document: checkpoint v4 (by a person), content revision 9 (human saves

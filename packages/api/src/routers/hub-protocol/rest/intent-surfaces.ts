@@ -57,7 +57,12 @@ import { flowOfSchema } from "../../../services/lifecycle/flow-schema.js";
 import { createHubProtocolCallerContext } from "../utils.js";
 import { lifecycleRouter } from "../../lifecycle.js";
 import { signalsRouter } from "../../signals.js";
-import { lensPageListInput } from "../../../services/signals/lens-page-read.js";
+import {
+  LENS_PAGE_CLASSES,
+  lensPageListInput,
+  splitLensClasses,
+  type LensPageClass,
+} from "../../../services/signals/lens-page-read.js";
 import type { Context } from "../../../types/context.js";
 
 const lensQuery = {
@@ -129,6 +134,17 @@ const lensPageQuery = z.object({
   sessionId: uuidQueryParam.optional(),
   /** Happened from this instant (the viewer's local midnight); absent = the whole history. */
   since: z.string().datetime({ offset: true }).optional(),
+  /** Comma-separated classes to read; absent = all. */
+  classes: z
+    .string()
+    .refine(
+      (raw) =>
+        splitLensClasses(raw).every((c) =>
+          (LENS_PAGE_CLASSES as string[]).includes(c)
+        ),
+      { message: `unknown class; valid: ${LENS_PAGE_CLASSES.join(", ")}` }
+    )
+    .optional(),
 });
 
 const attentionQuery = z.object({
@@ -267,7 +283,7 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
     tags: ["Lifecycle"],
     summary: "The pipeline of a kind or role",
     description:
-      "Things of `profileSlug` grouped by their declared lifecycle status, in option order (`lifecycle.board`). `workedBy=true` adds who is on each card.",
+      "Things of `profileSlug` grouped by their declared lifecycle status, in option order (`lifecycle.board`). `trackId` without `projectId` reads the goal's project across every space the caller may read, and `workspaceId` is then ignored. `workedBy=true` adds who is on each card.",
     request: { query: boardQuery },
     responses: {
       200: { description: "Board", schema: z.object({}).passthrough() },
@@ -293,7 +309,7 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
     tags: ["Lifecycle"],
     summary: "Things into done / lost per bucket",
     description:
-      "The goal line of a kind or role (`lifecycle.throughput`): every bucket, zeros included, oldest first.",
+      "The goal line of a kind or role (`lifecycle.throughput`): every bucket, zeros included, oldest first. `trackId` without `projectId` reads the goal's project across every space the caller may read, and `workspaceId` is then ignored.",
     request: { query: throughputQuery },
     responses: {
       200: { description: "Throughput", schema: z.object({}).passthrough() },
@@ -346,7 +362,7 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
     summary:
       "A lens page, whole: what needs you, what is happening, what was produced",
     description:
-      "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope.",
+      "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope. A key bounded by a grant needs `session.read` (403 otherwise) and reads only what its grant reads: Needs you and Proposed as `GET /needs-you`, Happening, Produced and Happened's ledger through the floors that AND its grant; `withheld` names the halves it did not read (the person's notifications, captures and invites, and Happened's data `events`). `withheld` is absent for the whole read. `classes` (comma-separated: `blocking`, `proposed`, `happening`, `produced`, `happened`; absent = all; any other name is a 400) reads only those: a class left out comes back `notAsked: true` with no rows. `blocking` and `proposed` share one read, so asking either reads both; asking neither skips it (the status banner is still read).",
     request: { query: lensPageQuery },
     responses: {
       200: { description: "Page", schema: z.object({}).passthrough() },
@@ -523,7 +539,15 @@ export function registerIntentSurfacesRoutes(app: HubHono): void {
       "attention.lens-page",
       lensPageQuery,
       // The ONE lens page input, shared with the `lens.page` verb.
-      (ctx, q) => signalsRouter.createCaller(ctx).list(lensPageListInput(q)),
+      (ctx, { classes, ...q }) =>
+        signalsRouter.createCaller(ctx).list(
+          lensPageListInput({
+            ...q,
+            ...(classes
+              ? { classes: splitLensClasses(classes) as LensPageClass[] }
+              : {}),
+          })
+        ),
       // A frame's or pod app's key is a bound key: its page is its space's,
       // never the pod's (the scope axes AND with the workspace).
       { confineWorkspace: true }

@@ -15,6 +15,8 @@ const mockDb = {
   insert: vi.fn(),
   update: vi.fn(),
   delete: vi.fn(),
+  // `delete` first reads the kinds this space installed: none here.
+  execute: vi.fn(async () => []),
   // `delete` runs the link cleanup + row delete in one transaction.
   transaction: vi.fn((fn: (tx: unknown) => unknown) => fn(mockDb)),
 } as any;

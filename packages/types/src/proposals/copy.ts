@@ -63,6 +63,8 @@ export const en = {
     "No LinkedIn profile on file for this person. Add their LinkedIn URL to their record, then approve the message.",
   "proposals.cannotApplyYet.no_provider_id":
     "LinkedIn gave no id for the profile on file. Check the LinkedIn URL on this person’s record, then approve the message.",
+  "proposals.cannotApplyYet.no_account":
+    "No account is connected to send this from, so it was not sent. It is kept here to approve later. Accounts are connected in Sources.",
   "proposals.cannotApplyYet.daily_limit":
     "Your LinkedIn account reached today’s limit. It can go tomorrow.",
   "proposals.cannotApplyYet.needs_setup":
@@ -79,9 +81,18 @@ export const en = {
   // A workspace template's install request (`./readings/market-install.ts`):
   // the space it makes, by the template's name ("Install the Finance space").
   "proposals.reading.install.space": "Install the {name} space",
+  // An extension is added to its base space; a suite makes no space of its own.
+  "proposals.reading.install.extension": "Add {name} to {base}",
+  "proposals.reading.install.suite": "Install {name}",
   // A document release an agent asks for (`document/release`): the version
   // becomes the document's next release once a person approves.
   "proposals.reading.release.heading": 'Release a version of "{name}"',
+  // A copy of a view for one person (`share/create`, `op: "share_view"`).
+  "proposals.reading.viewCopy.heading": 'Send a copy of "{name}" to {email}',
+  // An agent's ask to add or change a capability's credential.
+  "proposals.reading.credential.add": 'Add the connection "{name}"',
+  "proposals.reading.credential.replaceKey": 'Replace the key of "{name}"',
+  "proposals.reading.credential.change": 'Change the credential "{name}"',
   // MOVED SINCE (founder, 4 Dec 2026): the thing moved after the move was
   // asked. Forward along its steps, approving still moves it, from now;
   // otherwise the line says why it cannot and what the person can do.
@@ -108,6 +119,10 @@ export const en = {
   "proposals.reading.capture.twoKinds": "{verb} {first} and {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# item} other {# items}}",
+  // Many records removed at once (`./readings/delete-pack.ts`), of three
+  // kinds or more.
+  "proposals.reading.deletePack.records":
+    "{verb} {n, plural, one {# record} other {# records}}",
   // An import (`./readings/import.ts`): the files it brings in.
   "proposals.reading.import.files":
     "{verb} {n, plural, one {# file} other {# files}}",
@@ -166,9 +181,15 @@ export const en = {
   "proposals.always.reject.pod": "Never let your AIs {verb} {things}",
   "proposals.always.tool.approve": "Always let your AIs use “{name}”",
   "proposals.always.tool.reject": "Never let {agent} use “{name}”",
+  "proposals.always.coversStatus":
+    "This covers every status move it may make, finishing and reopening included.",
   "proposals.always.stillAsks": "Sending, publishing and deleting still ask.",
   "proposals.always.yourAIs": "Your AIs",
   "proposals.always.thisAI": "this AI",
+  // Why an agent's share waits (the ADMIN floor, `governanceReasonMark`).
+  "proposals.reason.share.label": "Sends it outside",
+  "proposals.reason.share.sentence":
+    "This sends something outside, so it waits for you.",
   "proposals.rule.auto.agent": "{agent} may {verb} {things}",
   "proposals.rule.auto.pod": "Your AIs may {verb} {things}",
   "proposals.rule.deny.agent": "{agent} may not {verb} {things}",
@@ -233,6 +254,8 @@ export const fr: Catalog<typeof en> = {
     "Aucun profil LinkedIn enregistré pour cette personne. Ajoutez son URL LinkedIn à sa fiche, puis approuvez le message.",
   "proposals.cannotApplyYet.no_provider_id":
     "LinkedIn n’a donné aucun identifiant pour le profil enregistré. Vérifiez l’URL LinkedIn sur la fiche de cette personne, puis approuvez le message.",
+  "proposals.cannotApplyYet.no_account":
+    "Aucun compte n’est connecté pour envoyer ce message : il n’est pas parti. Il est gardé ici pour être approuvé plus tard. Les comptes se connectent dans Sources.",
   "proposals.cannotApplyYet.daily_limit":
     "Votre compte LinkedIn a atteint sa limite du jour. Le message pourra partir demain.",
   "proposals.cannotApplyYet.needs_setup":
@@ -242,9 +265,19 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.setProperty.heading":
     "{verb} {properties} sur «\u00a0{name}\u00a0»",
   "proposals.reading.install.space": "Installer l’espace {name}",
+  "proposals.reading.install.extension": "Ajouter {name} à {base}",
+  "proposals.reading.install.suite": "Installer {name}",
   // "release" is "version validée" in French (founder decision).
   "proposals.reading.release.heading":
     "Valider une version de «\u00a0{name}\u00a0»",
+  "proposals.reading.viewCopy.heading":
+    "Envoyer une copie de «\u00a0{name}\u00a0» à {email}",
+  "proposals.reading.credential.add":
+    "Ajouter la connexion «\u00a0{name}\u00a0»",
+  "proposals.reading.credential.replaceKey":
+    "Remplacer la clé de «\u00a0{name}\u00a0»",
+  "proposals.reading.credential.change":
+    "Modifier l’identifiant «\u00a0{name}\u00a0»",
   "proposals.reading.move.movedSince":
     "Déplacé depuis vers {now} · approuver le fait passer de {now} à {to}",
   "proposals.reading.move.stale.moved_back":
@@ -264,6 +297,8 @@ export const fr: Catalog<typeof en> = {
   "proposals.reading.capture.twoKinds": "{verb} {first} et {second}",
   "proposals.reading.capture.items":
     "{verb} {n, plural, one {# élément} many {# d’éléments} other {# éléments}}",
+  "proposals.reading.deletePack.records":
+    "{verb} {n, plural, one {# fiche} many {# de fiches} other {# fiches}}",
   "proposals.reading.import.files":
     "{verb} {n, plural, one {# fichier} many {# de fichiers} other {# fichiers}}",
   "proposals.reading.outbound.message.sends": "Message",
@@ -321,10 +356,15 @@ export const fr: Catalog<typeof en> = {
     "Toujours laisser vos IA utiliser «\u00a0{name}\u00a0»",
   "proposals.always.tool.reject":
     "Ne jamais laisser {agent} utiliser «\u00a0{name}\u00a0»",
+  "proposals.always.coversStatus":
+    "Cela couvre tout changement de statut qui lui est permis, y compris terminer et rouvrir.",
   "proposals.always.stillAsks":
     "Envoyer, publier et supprimer vous sont toujours demandés.",
   "proposals.always.yourAIs": "Vos IA",
   "proposals.always.thisAI": "cette IA",
+  "proposals.reason.share.label": "Envoi à l’extérieur",
+  "proposals.reason.share.sentence":
+    "Ceci envoie quelque chose à l’extérieur : votre accord est nécessaire.",
   "proposals.rule.auto.agent": "{agent} peut {verb} les {things}",
   "proposals.rule.auto.pod": "Vos IA peuvent {verb} les {things}",
   "proposals.rule.deny.agent": "{agent} ne peut pas {verb} les {things}",

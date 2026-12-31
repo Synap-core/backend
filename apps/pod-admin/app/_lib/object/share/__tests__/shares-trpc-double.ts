@@ -34,14 +34,34 @@ export function sharesTrpcDouble(
     revokePublication: { useMutation: mutation },
     setPolicy: { useMutation: mutation },
     // Share with a person: a page that draws Share for a view reads these
-    // only once the popover opens, so by default nothing is asked.
-    listShares: {
+    // only once the popover opens, so by default nothing is asked. It also
+    // holds `workspaces.addMember`, which the page's own mock provides.
+    listViewCopies: {
       useQuery: () => ({
         data: undefined,
         error: null,
         refetch: async () => ({}),
       }),
     },
-    share: { useMutation: mutation },
+    viewPerson: {
+      useQuery: () => ({
+        data: undefined,
+        error: null,
+        isFetching: false,
+        refetch: async () => ({}),
+      }),
+    },
+    shareViewCopy: { useMutation: mutation },
+    // A made page shared by name: asked only once Share is open on one.
+    listPageShares: {
+      useQuery: () => ({
+        data: undefined,
+        error: null,
+        refetch: async () => ({ data: undefined }),
+      }),
+    },
+    sharePage: { useMutation: mutation },
+    updatePage: { useMutation: mutation },
+    unsharePage: { useMutation: mutation },
   };
 }

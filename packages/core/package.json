@@ -15,6 +15,11 @@
       "types": "./dist/control-plane-url.d.ts",
       "import": "./dist/control-plane-url.js",
       "default": "./dist/control-plane-url.js"
+    },
+    "./template-level": {
+      "types": "./dist/template-level.d.ts",
+      "import": "./dist/template-level.js",
+      "default": "./dist/template-level.js"
     }
   },
   "files": [

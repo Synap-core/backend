@@ -85,18 +85,18 @@ function Row({
   const rest = row.choices.filter((c) => c !== row.suggested?.value);
   return (
     <li data-repair-field={row.key} className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-baseline gap-2 text-[13px]">
+      <div className="flex flex-wrap items-baseline gap-2 type-caption">
         <span className="font-medium text-foreground/85">{row.label}</span>
         {row.rejected.map((value) => (
           <span
             key={value}
-            className="rounded bg-warning/10 px-1.5 py-0.5 text-[12px] text-warning-700 line-through decoration-warning/60"
+            className="rounded bg-warning/10 px-1.5 py-0.5 type-meta text-warning-700 line-through decoration-warning/60"
           >
             {value}
           </span>
         ))}
       </div>
-      {row.note && <p className="text-[12px] text-foreground/65">{row.note}</p>}
+      {row.note && <p className="type-meta text-foreground/65">{row.note}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {row.suggested && (
           <Button
@@ -177,13 +177,13 @@ export function StoppedGraph({
 }) {
   const t = proposalPageT();
   return (
-    <div data-stopped-graph="" className="flex flex-col gap-3 text-[13px]">
+    <div data-stopped-graph="" className="flex flex-col gap-3 type-caption">
       <p className="font-medium text-foreground/85">
         {stoppedHeader(report, t)}
       </p>
       {report.failedItems.length > 0 && (
         <div data-stopped-failed="" className="flex flex-col gap-2">
-          <span className="text-[12px] text-foreground/70">
+          <span className="type-meta text-foreground/70">
             {t("stopped.failed")}
           </span>
           <ul className="flex flex-col gap-3">
@@ -205,7 +205,7 @@ export function StoppedGraph({
                     <ItemLabel item={item} />
                   </span>
                   {reason && (
-                    <span className="text-[12px] text-foreground/70">
+                    <span className="type-meta text-foreground/70">
                       {reason}
                     </span>
                   )}
@@ -229,7 +229,7 @@ export function StoppedGraph({
                   {waiting.length > 0 && (
                     <div
                       data-stopped-waiting=""
-                      className="flex flex-wrap gap-x-1.5 text-[12px] text-foreground/65"
+                      className="flex flex-wrap gap-x-1.5 type-meta text-foreground/65"
                     >
                       <span>{t("stopped.waitingOn")}</span>
                       {waiting.map((w, i) => (
@@ -248,7 +248,7 @@ export function StoppedGraph({
       )}
       {report.landed.length > 0 && (
         <div data-stopped-landed="" className="flex flex-col gap-1">
-          <span className="text-[12px] text-foreground/70">
+          <span className="type-meta text-foreground/70">
             {t("stopped.landed")}
           </span>
           <ul className="flex flex-col gap-0.5">
@@ -262,14 +262,14 @@ export function StoppedGraph({
       )}
       {report.skipped.length > 0 && (
         <div data-stopped-skipped="" className="flex flex-col gap-1">
-          <span className="text-[12px] text-foreground/70">
+          <span className="type-meta text-foreground/70">
             {t("stopped.skipped")}
           </span>
           <ul className="flex flex-col gap-0.5">
             {report.skipped.map((item) => (
               <li key={item.key}>
                 <ItemLabel item={item} />
-                <span className="text-[12px] text-foreground/70">
+                <span className="type-meta text-foreground/70">
                   {" "}
                   · {item.reason}
                 </span>
@@ -280,7 +280,7 @@ export function StoppedGraph({
       )}
       {report.notRun.length > 0 && (
         <div data-stopped-not-run="" className="flex flex-col gap-1">
-          <span className="text-[12px] text-foreground/70">
+          <span className="type-meta text-foreground/70">
             {t("stopped.notRun")}
           </span>
           <ul className="flex flex-col gap-0.5 text-foreground/65">
@@ -307,17 +307,17 @@ function HandlingLine({
   const action = handling.action;
   return (
     <div data-failure-handling={handling.state} className="flex flex-col gap-2">
-      <p className="flex flex-wrap items-baseline gap-x-1.5 text-[13px] font-medium text-foreground/85">
+      <p className="flex flex-wrap items-baseline gap-x-1.5 type-caption font-medium text-foreground/85">
         <span data-failure-handling-line="">{handling.line}</span>
         {handling.since && (
-          <span className="text-[12px] font-normal text-foreground/60">
+          <span className="type-meta font-normal text-foreground/60">
             <span aria-hidden>· </span>
             {handling.since}
           </span>
         )}
       </p>
       {handling.note && (
-        <p className="text-[12px] text-foreground/70">{handling.note}</p>
+        <p className="type-meta text-foreground/70">{handling.note}</p>
       )}
       {(action === "try_again" || action === "dismiss") &&
         handling.actionLabel && (
@@ -357,6 +357,7 @@ export function FailedApproval({
   data,
   graph,
   handling = null,
+  notTheirs = false,
 }: {
   proposalId: string;
   /** `renderedRevision` of the proposal this page drew: a revise after it refuses the repair. */
@@ -370,6 +371,11 @@ export function FailedApproval({
   graph?: unknown;
   /** Who fixes it now (`failureHandlingView`); null = unstamped, as before. */
   handling?: FailureHandlingView | null;
+  /**
+   * The pod says this reader may not decide it: what went wrong stays, every
+   * fix goes (each ends in an approval). The footer says why.
+   */
+  notTheirs?: boolean;
 }) {
   // Sent back to the AI (or retried by the pod): the fix is theirs, so the
   // card offers no field repair. Items of a capture that could not be filed
@@ -384,7 +390,7 @@ export function FailedApproval({
   const t = proposalPageT();
   const options = trpc.proposals.repairOptions.useQuery(
     { proposalId },
-    { enabled: !handedOff || hasFailedItems }
+    { enabled: !notTheirs && (!handedOff || hasFailedItems) }
   );
   // The person's one action goes through the review's ONE decision path.
   const decision = useProposalDecision(proposalId, onDecided, {
@@ -428,7 +434,7 @@ export function FailedApproval({
     },
     onError: failed(t("fix.failed")),
   });
-  const memberFixes = readMemberFixes(options.data);
+  const memberFixes = notTheirs ? undefined : readMemberFixes(options.data);
   const onFix = (key: string, act: FixAct) => {
     fixMember.mutate(
       memberRepairInput({
@@ -476,7 +482,7 @@ export function FailedApproval({
           )}
           <HandlingLine handling={handling} busy={busy} onAct={() => {}} />
         </div>
-        {reason && <p className="text-[12px] text-foreground/70">{reason}</p>}
+        {reason && <p className="type-meta text-foreground/70">{reason}</p>}
         {stopped && hasFailedItems && (
           <StoppedGraph
             report={stopped}
@@ -489,7 +495,7 @@ export function FailedApproval({
           <a
             href={causeHref}
             data-failure-cause=""
-            className="self-start text-[12px] text-foreground/65 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground/60"
+            className="self-start type-meta text-foreground/65 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground/60"
           >
             {t("repair.cause")}
           </a>
@@ -504,7 +510,8 @@ export function FailedApproval({
       data-failed-approval=""
       className="flex flex-col gap-3 rounded-lg bg-warning/[0.06] px-4 py-3 ring-1 ring-inset ring-warning/25"
     >
-      {handling && (
+      {/* "Needs you: …" and its action are the decider's. */}
+      {handling && !notTheirs && (
         <HandlingLine
           handling={handling}
           busy={busy}
@@ -515,7 +522,7 @@ export function FailedApproval({
           }
         />
       )}
-      <p className="flex items-start gap-2 text-[13px] text-foreground/85">
+      <p className="flex items-start gap-2 type-caption text-foreground/85">
         <TriangleAlert
           aria-hidden
           className="mt-0.5 h-4 w-4 shrink-0 text-warning"
@@ -526,7 +533,7 @@ export function FailedApproval({
         <a
           href={causeHref}
           data-failure-cause=""
-          className="self-start text-[12px] text-foreground/65 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground/60"
+          className="self-start type-meta text-foreground/65 underline decoration-foreground/25 underline-offset-2 hover:text-foreground hover:decoration-foreground/60"
         >
           {t("repair.cause")}
         </a>
@@ -539,14 +546,14 @@ export function FailedApproval({
           onFix={onFix}
         />
       )}
-      {options.isError ? (
+      {notTheirs ? null : options.isError ? (
         <ResourceRowError
           compact
           message={t("repair.loadFailed")}
           onRetry={() => void options.refetch()}
         />
       ) : options.isLoading ? (
-        <p className="text-[12px] text-foreground/70">{t("repair.checking")}</p>
+        <p className="type-meta text-foreground/70">{t("repair.checking")}</p>
       ) : needsInput ? (
         <SetupHandOver
           proposalId={proposalId}
@@ -575,7 +582,7 @@ export function FailedApproval({
           ))}
         </ul>
       ) : options.data?.missingKind ? (
-        <p className="text-[12px] text-foreground/65">
+        <p className="type-meta text-foreground/65">
           {t("repair.missingKind", { kind: options.data.missingKind })}
         </p>
       ) : null}

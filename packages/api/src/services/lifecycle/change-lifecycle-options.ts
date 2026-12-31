@@ -47,6 +47,7 @@ import {
   humanizeToken,
 } from "@synap-core/types/vocabulary";
 import { createLogger } from "@synap-core/core";
+import { lostNeededStates } from "@synap/database";
 import { assertPropertyDefSchemaWrite } from "../pod-hygiene/retire-property-def.js";
 import { describeLifecycleOption } from "./declare-kind-lifecycle.js";
 import { auditLog } from "../../utils/audit-log.js";
@@ -83,10 +84,14 @@ async function loadDef(propertyDefId: string) {
 /** The kinds whose lifecycle the def is. */
 async function kindsOf(
   profileIds: readonly string[]
-): Promise<Array<{ slug: string; displayName: string }>> {
+): Promise<Array<{ slug: string; displayName: string; scope: string }>> {
   if (profileIds.length === 0) return [];
   return db
-    .select({ slug: profiles.slug, displayName: profiles.displayName })
+    .select({
+      slug: profiles.slug,
+      displayName: profiles.displayName,
+      scope: profiles.scope,
+    })
     .from(profiles)
     .where(inArray(profiles.id, [...profileIds]));
 }
@@ -161,6 +166,26 @@ export async function proposeLifecycleOptionsChange(params: {
   if (existing) return { status: "already_pending", proposalId: existing };
 
   const kinds = await kindsOf(plan.profileIds);
+  // A state Synap's own code writes keeps its key (its label, colour and place
+  // stay the person's): removing or re-keying one is refused in plain words.
+  const kept = new Set(plan.options.map((o) => o.key));
+  const lost = lostNeededStates(
+    kinds.filter((k) => k.scope === "system").map((k) => k.slug),
+    plan.slug,
+    kept
+  );
+  if (lost.length > 0) {
+    return {
+      status: "refused",
+      reasons: [
+        `Synap needs the state${lost.length > 1 ? "s" : ""} ${lost
+          .map((k) => `"${k}"`)
+          .join(
+            ", "
+          )}: you can rename ${lost.length > 1 ? "them" : "it"}, but not remove or re-key ${lost.length > 1 ? "them" : "it"}.`,
+      ],
+    };
+  }
   const { proposal } = await insertPendingProposal({
     workspaceId: def.workspaceId ?? null,
     targetType: "property_def",

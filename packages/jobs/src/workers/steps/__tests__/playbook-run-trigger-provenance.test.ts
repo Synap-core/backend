@@ -29,9 +29,8 @@
  * defect: the id existed at the producer and never reached the run row.
  *
  * WHAT THIS DOES NOT COVER, measured: the hop ABOVE the reactor,
- * `recordDomainMutation` setting `eventId` from the awaited `EventRecord`. It
- * lives in @synap/api, which @synap/jobs cannot import (circular dep), and is
- * pinned by `packages/api/src/utils/domain-mutation.event-id.test.ts`. Also not
+ * the delivery setting `eventId` to the fact's id, pinned by
+ * `packages/events/src/__tests__/owed-events.test.ts`. Also not
  * covered: the fingerprint must stay inert to this field — that is its own
  * tripwire, `automation-trigger-matcher.fingerprint-provenance.test.ts`.
  */
@@ -103,12 +102,21 @@ vi.mock("../../entity-query-scope.js", () => ({
 }));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
+    // The owner's pin on the playbook is not this suite's subject
+    // (`automations.playbook-pin.pglite.test.ts` runs the real one).
+    playbookPinHolds: async () => true,
     // The pod-wide branch answers to the event's PERSON (decision 782c862e):
     // the event actor alone here, no person lookup consuming select results.
     actorsOfSamePerson: async (_db: unknown, id: string) => [id],
     personsOfOwners: async () => new Map(),
     podWideAutomationAnswersTo: () => ({}),
     db: {
+      // The run door opens the run, its claim and its job in one transaction.
+      transaction: async function (
+        fn: (tx: unknown) => Promise<unknown>
+      ): Promise<unknown> {
+        return fn(this);
+      },
       query: {
         focusSessions: { findFirst: () => Promise.resolve(null) },
         links: { findMany: () => Promise.resolve([]) },
@@ -327,7 +335,7 @@ describe("the PRODUCER half — the reactor emits the key the matcher reads", ()
   });
 
   it("an emit with no log row claims NO event", async () => {
-    // A bare `emitSideEffects` that fires without a matching append (a facet
+    // An event that fires without a matching log row (a facet
     // change's parent refresh, document re-indexing), or a failed best-effort
     // append. Null means "nothing claimed", never a guessed or stale id.
     const sent: Array<Record<string, unknown>> = [];

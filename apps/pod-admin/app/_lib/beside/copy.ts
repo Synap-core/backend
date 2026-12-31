@@ -15,7 +15,10 @@ export const en = {
   "panel.linkCopied": "Link copied: this page with it beside.",
   "panel.copyFailed": "Couldn’t copy the link.",
   "panel.retry": "Try again",
-  "panel.time": "Time",
+  "panel.time": "History",
+  // The history panel is a rail; this opens it wide, and back.
+  "panel.widen": "Widen the panel",
+  "panel.narrow": "Narrow the panel",
   // The window controls over a cell that is its object's page (the room):
   // the panel's own, and the full screen's (`page-window.ts`).
   "panel.window": "Window",
@@ -44,6 +47,8 @@ export const fr: Catalog<typeof en> = {
   "panel.copyFailed": "Impossible de copier le lien.",
   "panel.retry": "Réessayer",
   "panel.time": "Historique",
+  "panel.widen": "Élargir le panneau",
+  "panel.narrow": "Réduire le panneau",
   "panel.window": "Fenêtre",
   "panel.fullScreen": "Plein écran",
   "panel.sidePanel": "Panneau latéral",

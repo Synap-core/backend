@@ -108,6 +108,7 @@ export const en = {
   "ask.cause.external_approval": "From the external agent's run",
   "ask.cause.param": "From the playbook's inputs",
   "ask.cause.criterion": "From the {job}'s checks",
+  "ask.cause.playbook": "From the playbook",
   // A cause kind a newer pod sends: the ask still lives in a session.
   "ask.cause.unknown": "From the {job}",
   "ask.cause.withDate": "{cause} · {at}",
@@ -146,12 +147,26 @@ export const en = {
   // said where it is shown, from its fate's end time.
   "ask.ends.line": "Ends {date} if nobody decides",
   "ask.closed.room": "“{question}” closed on its own: {why}.",
+  // A permission question its request's Allow closed (`askAllowedRoomLine`).
+  // Never "you allowed": the room is the asker's person's, and a pod admin may
+  // be the one who allowed it.
+  "ask.allowed.room":
+    "“{question}” closed: “{permission}” is now allowed for this key. What it blocked can run again.",
   // A question whose fact had ALREADY happened when it was filed (the birth
   // policy): the door's reply to the asker. It was never put to the person.
   "ask.notAsked": "Not asked: {why}, before the question was filed.",
   // A question nobody answered in time went back to the agent (the lapse).
   "ask.lapsed.room":
     "“{question}” went back to the agent: nobody answered it in {days} days.",
+  // A decision's card in the room, as text an AI reads too (founder, 28 Dec
+  // 2026, `./decision-room.ts`): what is chosen between, then what was decided.
+  "ask.decision.options": "Options:",
+  "ask.decision.recommended": "{label} (recommended)",
+  "ask.decision.decided": "Decided: {title} → {choice}, {date}",
+  "ask.decision.decidedBy": "Decided: {title} → {choice}, by {name}, {date}",
+  // The person's tap on a decision's card, said in the room as them.
+  "ask.decision.tapRoom": "{name} decided “{title}”: {choice}",
+  "ask.decision.tapRoomNoName": "Decided “{title}”: {choice}",
   // A question the person had already answered (same subject, asked the same
   // way, within 30 days; plan §11.4 A4): never asked again, and said in the
   // room so they can answer anew.
@@ -269,6 +284,7 @@ export const fr: Catalog<typeof en> = {
   "ask.cause.external_approval": "De l’exécution de l’agent externe",
   "ask.cause.param": "Des entrées du playbook",
   "ask.cause.criterion": "Des vérifications du {job}",
+  "ask.cause.playbook": "Du playbook",
   "ask.cause.unknown": "Du {job}",
   "ask.cause.withDate": "{cause} · {at}",
   "ask.resolvesWhen.changeMerged": "Se ferme seule quand {pr} est fusionnée",
@@ -299,9 +315,18 @@ export const fr: Catalog<typeof en> = {
   "ask.closed.line": "Fermée d’elle-même : {why}",
   "ask.ends.line": "Se termine le {date} si personne ne décide",
   "ask.closed.room": "« {question} » s’est fermée d’elle-même : {why}.",
+  "ask.allowed.room":
+    "« {question} » est fermée : « {permission} » est maintenant autorisé pour cette clé. Ce qu’elle bloquait peut reprendre.",
   "ask.notAsked": "Pas posée : {why}, avant que la question soit déposée.",
   "ask.lapsed.room":
     "« {question} » est revenue à l’agent : personne n’y a répondu en {days} jours.",
+  "ask.decision.options": "Options :",
+  "ask.decision.recommended": "{label} (recommandé)",
+  "ask.decision.decided": "Décidé : {title} → {choice}, le {date}",
+  "ask.decision.decidedBy":
+    "Décidé : {title} → {choice}, par {name}, le {date}",
+  "ask.decision.tapRoom": "{name} a décidé « {title} » : {choice}",
+  "ask.decision.tapRoomNoName": "Décidé « {title} » : {choice}",
   "ask.notAskedAgain.room":
     "Pas reposée : « {question} ». Vous y avez répondu le {date} : {answer}",
   "ask.notAskedOnFile.room":

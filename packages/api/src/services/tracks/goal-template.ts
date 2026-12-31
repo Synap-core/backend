@@ -26,12 +26,19 @@ import type { TrackWorkKind } from "@synap-core/types/units";
 import {
   goalTemplateStartProblems,
   readGoalTemplate,
+  windowDaysParam,
+  windowDaysProblem,
 } from "../../schemas/goal-template.js";
 import { playbookDefinitionSchema } from "../../schemas/playbook-definition.js";
 import {
   MEASURE_CHECK_VERB,
+  MEASURE_PARAM_KEYS,
+  filterValueParam,
+  measureCheckParams,
+  measureKeyParam,
   type MeasureOp,
 } from "../capabilities/measure-check.js";
+import { VIEW_FILTER_VALUE_SHAPE, ViewFilterSchema } from "@synap-core/types";
 import { parseCommandTemplate } from "../../utils/command-template.js";
 
 /** Is this project-scoped playbook a goal template (copied), not a method? */
@@ -101,6 +108,111 @@ function fillArguments(value: unknown, answers: Answers): unknown {
 }
 
 /**
+ * A check's arguments with the answers written in, ONCE: the template's own
+ * text first (`fillArguments`, so braces in an answer are never read), then
+ * each value that names a param (`windowDays: { param }`, a filter's
+ * `value: { param }`, `period` and `reduce`) takes that answer.
+ */
+function answersIntoCheck(
+  raw: Record<string, unknown>,
+  values: Answers
+): Record<string, unknown> {
+  const filled = fillArguments(raw, values) as Record<string, unknown>;
+  const own = filled.params as Record<string, unknown> | undefined;
+  const windowFrom = windowDaysParam(own?.windowDays);
+  const days = windowFrom !== null ? values[windowFrom] : own?.windowDays;
+  const filters = Array.isArray(filled.filters)
+    ? filled.filters.map((f) => {
+        const name = filterValueParam(f);
+        return name === null ? f : { ...(f as object), value: values[name] };
+      })
+    : undefined;
+  // `period: { param }`, `reduce: { param }`: the person's choice.
+  const chosen = Object.fromEntries(
+    MEASURE_PARAM_KEYS.flatMap((key) => {
+      const name = measureKeyParam(filled[key]);
+      return name === null ? [] : [[key, values[name]] as const];
+    })
+  );
+  return {
+    ...filled,
+    ...(own && days !== undefined
+      ? // A window written as text ("30") is stored as the number it reads.
+        { params: { ...own, windowDays: asNumber(days) } }
+      : {}),
+    ...(filters ? { filters } : {}),
+    ...chosen,
+  };
+}
+
+/** "30" → 30; anything else as it is (the check refuses it by name). */
+function asNumber(value: unknown): unknown {
+  return typeof value === "string" &&
+    value.trim() !== "" &&
+    Number.isFinite(Number(value))
+    ? Number(value)
+    : value;
+}
+
+/** The param a value of the template names, in either form, or `null`. */
+function paramNamed(value: unknown): string | null {
+  if (typeof value === "string")
+    return ONE_PLACEHOLDER.exec(value.trim())?.[1] ?? null;
+  return windowDaysParam(value);
+}
+
+/**
+ * Why a measure the start filled cannot be counted, or `null`. Checked on the
+ * FILLED value, whatever wrote it (a literal, `"{days}"`, `{ param: "days" }`):
+ * a window is a whole number of days in range, a one-value filter has a value,
+ * and the verb's own parse takes the rest. `raw`: the template's, to name the
+ * param to pass.
+ */
+function filledMeasureProblem(
+  filled: Record<string, unknown>,
+  raw: Record<string, unknown>,
+  key: string
+): string | null {
+  const own = filled.params as Record<string, unknown> | undefined;
+  if (own?.windowDays !== undefined) {
+    const name = paramNamed(
+      (raw.params as Record<string, unknown> | undefined)?.windowDays
+    );
+    const bad = windowDaysProblem(own.windowDays);
+    if (bad)
+      return name
+        ? `"${name}" is how many days the check "${key}" looks back over, and it ${bad}. Pass params: ${name}.`
+        : `the check "${key}" looks back over windowDays, which ${bad}.`;
+  }
+  const rawFilters = Array.isArray(raw.filters) ? raw.filters : [];
+  const filters = Array.isArray(filled.filters) ? filled.filters : [];
+  for (const [i, f] of filters.entries()) {
+    const parsed = ViewFilterSchema.safeParse(f);
+    const value = (f as { value?: unknown } | null)?.value;
+    const blank =
+      value === undefined || (typeof value === "string" && !value.trim());
+    if (
+      blank &&
+      (!parsed.success ||
+        VIEW_FILTER_VALUE_SHAPE[parsed.data.operator] === "single")
+    ) {
+      const rawValue = (rawFilters[i] as { value?: unknown } | null)?.value;
+      const name = paramNamed(rawValue);
+      // Blank, it would count nothing, and read as "none yet".
+      return name
+        ? `the check "${key}" counts only what matches "${name}", so it needs an answer. Pass params: ${name}.`
+        : `the check "${key}" has a filter with no value.`;
+    }
+  }
+  const verb = measureCheckParams.safeParse(filled);
+  if (!verb.success)
+    return `the check "${key}" cannot be counted as filled: ${verb.error.issues
+      .map((i) => `${i.path.join(".") || "check"} ${i.message}`)
+      .join("; ")}.`;
+  return null;
+}
+
+/**
  * Write the answers into one text. What the TEMPLATE names and nothing fills
  * is refused: it would stay blank on the goal for good. Read with blank
  * answers, so braces inside a person's own answer are never taken for it.
@@ -121,6 +233,47 @@ function fillText(text: string, answers: Answers): string {
     });
   }
   return template.substituteWithMisses(written(String)).text;
+}
+
+/** What fills `{project}` in a home's name, unless the template asks it. */
+const PROJECT_NAME = "project";
+
+/**
+ * The name of the sub-project a template opens (`metadata.goal.subProject`)
+ * with the start's answers written in, and the answers it names: what makes
+ * two homes of one template different. `{project}` is the chosen project's
+ * name. A name nothing fills, or an answer left out, is refused.
+ */
+export function goalHomeName(
+  playbook: Pick<Playbook, "name" | "params" | "metadata">,
+  answers: Record<string, unknown>,
+  projectName: string
+): { name: string; answers: Record<string, string> } {
+  const read = readGoalTemplate(playbook.metadata);
+  const text = ("goal" in read && read.goal?.subProject?.name) || "";
+  const declared = readPlaybookParams(playbook.params);
+  const { declaredValues } = validatePlaybookParams(declared, answers);
+  const values: Answers = {
+    [PROJECT_NAME]: projectName,
+    ...Object.fromEntries(
+      declared.map((p) => [p.name, String(declaredValues[p.name] ?? "").trim()])
+    ),
+  };
+  const used = parseCommandTemplate(text)
+    .substituteWithMisses({})
+    .misses.map((m) => m.name)
+    .filter((n) => declared.some((p) => p.name === n));
+  const blank = used.find((n) => values[n] === "");
+  if (blank) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: `"${playbook.name}" names its sub-project with "${blank}": answer it (params) before it can start.`,
+    });
+  }
+  return {
+    name: fillText(text, values).trim(),
+    answers: Object.fromEntries(used.map((n) => [n, String(values[n])])),
+  };
 }
 
 /**
@@ -179,6 +332,21 @@ export function goalContentFromTemplate(
   // structuredClone: the goal must share no object with the playbook row.
   const criteria = readCriteria(structuredClone(playbook.criteria)).map((c) => {
     const numberFrom = read.goal?.thresholds?.[c.key];
+    const params = c.check.params
+      ? {
+          ...answersIntoCheck(c.check.params, values),
+          // Checked above: a required number, so it was answered.
+          ...(numberFrom ? { threshold: values[numberFrom] } : {}),
+        }
+      : undefined;
+    if (params && c.check.capability === MEASURE_CHECK_VERB) {
+      const bad = filledMeasureProblem(params, c.check.params!, c.key);
+      if (bad)
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `"${playbook.name}": ${bad}`,
+        });
+    }
     return countInsideGoal(
       {
         ...c,
@@ -186,18 +354,7 @@ export function goalContentFromTemplate(
         check: {
           ...c.check,
           ...(c.check.hint ? { hint: fillText(c.check.hint, values) } : {}),
-          ...(c.check.params
-            ? {
-                params: {
-                  ...(fillArguments(c.check.params, values) as Record<
-                    string,
-                    unknown
-                  >),
-                  // Checked above: a required number, so it was answered.
-                  ...(numberFrom ? { threshold: values[numberFrom] } : {}),
-                },
-              }
-            : {}),
+          ...(params ? { params } : {}),
         },
       },
       trackId

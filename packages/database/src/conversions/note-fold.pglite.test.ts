@@ -29,6 +29,8 @@ import type { Sql } from "postgres";
 import { ensureConversionsLedger, runConversions } from "./engine.js";
 import { ATTACHMENT_FOLD_TEST_SCHEMA } from "./attachment-fold-test-schema.js";
 import type { RunOptions, RunSummary } from "./engine.js";
+import { entities } from "../schema/entities.js";
+import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 import { CONVERSION_MANIFEST } from "./manifest.js";
 
 // ─── postgres.js-shaped `Sql` shim over PGlite ───────────────────────────────
@@ -114,18 +116,7 @@ CREATE TABLE profiles (
   created_at timestamptz DEFAULT now(),
   updated_at timestamptz DEFAULT now()
 );
-CREATE TABLE entities (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  profile_id uuid,
-  user_id uuid,
-  workspace_id uuid,
-  type text,
-  properties jsonb DEFAULT '{}',
-  deleted_at timestamptz,
-  updated_at timestamptz DEFAULT now(),
-  -- retireProjectTwins reads the title and the projects table.
-  title text
-);
+${pgliteTableDdl(entities)}
 CREATE TABLE projects (id uuid PRIMARY KEY);
 CREATE TABLE entity_facets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -93,6 +93,8 @@ import { resolveNotificationCategoryLabel } from "@synap-core/types/vocabulary";
  */
 export const PRODUCERLESS_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   // ── The original ten (pre-S3 audit) ──────────────────────────────────────
+  // Written once by a migration (0605), never by code: nothing to switch off.
+  "system.conversation_files_closed",
   "proposal.auto_approved",
   "ai_request.terminal_exec",
   "entity.created_by_ai",
@@ -114,6 +116,10 @@ export const PRODUCERLESS_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
   "agent.task_complete",
   "agent.insight",
   "pod.update_available",
+
+  // ── 25 Dec 2026: a failed check is never handed to the person (decision
+  // 472bad3b). The row stays for the notifications already written.
+  "session.criterion_escalated",
 ]);
 
 // ---------------------------------------------------------------------------

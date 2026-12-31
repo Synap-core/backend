@@ -42,6 +42,13 @@ function basePlaybook(over: Row = {}): Row {
 
 function makeDb() {
   return {
+    // A run born with a param ask commits its `slot_asked` fact with the row.
+    async transaction(fn: (tx: unknown) => unknown) {
+      return fn(this);
+    },
+    select() {
+      return { from: () => ({ where: () => ({ limit: async () => [] }) }) };
+    },
     query: {
       playbooks: { findFirst: async () => PLAYBOOK },
       entities: { findFirst: async () => undefined },
@@ -71,6 +78,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return { ...actual, getDb: async () => db };
 });
+vi.mock("@synap/events", async (orig) => ({
+  ...(await orig<Record<string, unknown>>()),
+  oweEvent: async () => ({ id: "owed" }),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("@synap-core/core", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   createLogger: () => ({
@@ -567,5 +579,57 @@ describe("a run on a subject answers what the playbook declares the subject answ
 
     expect(metadataOf()[RUN_PARAMS_METADATA_KEY]).toEqual({ touch: POST });
     expect(kindReads).toEqual([]);
+  });
+});
+
+// A run never starts on a placeholder of its own params. The scheduled path's
+// `goalOverride` arrives already "resolved" by the caller's {{mustache}}
+// grammar, which leaves a bare `{audience}` written as it was (two live
+// prospect-list runs, sessions a43c5ed9 and d3cae694).
+describe("a goalOverride that still reads a declared {param} is rendered at the funnel", () => {
+  const PROSPECT = () =>
+    basePlaybook({
+      goalTemplate: "Build a list for {audience}: about {count} accounts.",
+      params: [
+        { name: "audience", type: "text", required: true },
+        { name: "count", type: "number", default: 25 },
+      ],
+    });
+
+  it("the declared default and the supplied value reach the prompt, no brace left", async () => {
+    PLAYBOOK = PROSPECT();
+    await instantiateSession({
+      ...RUN,
+      params: { audience: "founders" },
+      goalOverride: "Build a list for {audience}: about {count} accounts.",
+    });
+    expect(metadataOf()[RUN_PROMPT_METADATA_KEY]).toBe(
+      "Build a list for founders: about 25 accounts."
+    );
+  });
+
+  it("a required input nobody gave is REFUSED naming it (a scheduled run reports, it does not start)", async () => {
+    PLAYBOOK = PROSPECT();
+    await expect(
+      instantiateSession({
+        ...RUN,
+        params: {},
+        goalOverride: "Build a list for {audience}: about {count} accounts.",
+        onMissingRequired: "refuse",
+      })
+    ).rejects.toThrow(/requires .*audience/i);
+    expect(inserted).toHaveLength(0);
+  });
+
+  it("CONTROL — an override with no declared placeholder is kept byte for byte", async () => {
+    PLAYBOOK = PROSPECT();
+    await instantiateSession({
+      ...RUN,
+      params: { audience: "founders" },
+      goalOverride: "Nightly sweep {notAParam} for today",
+    });
+    expect(metadataOf()[RUN_PROMPT_METADATA_KEY]).toBe(
+      "Nightly sweep {notAParam} for today"
+    );
   });
 });

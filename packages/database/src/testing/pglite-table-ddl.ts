@@ -4,8 +4,8 @@
  * database test cannot import from the API). A hand-written `create table`
  * in a test is a second copy of the schema that falls behind silently; this
  * reads the columns from `getTableConfig`, so a new column joins the fixture
- * by existing. Every column and simple defaults only: no NOT NULL, foreign
- * keys, indexes or checks (a test that needs one adds it on purpose). Enums
+ * by existing. Every column, its primary key (one over several columns too)
+ * and simple defaults only: no NOT NULL, foreign keys, indexes or checks (a test that needs one adds it on purpose). Enums
  * and other non-basic types map to `text`.
  */
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -43,5 +43,10 @@ export function pgliteTableDdl(table: PgTable): string {
     const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${defaultFor(c, type)}`;
   });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
+  // A key over several columns, which an ON CONFLICT names. As `unique`, not
+  // `primary key`: the latter would add the NOT NULLs left out on purpose.
+  const keys = cfg.primaryKeys.map(
+    (k) => `unique (${k.columns.map((c) => `"${c.name}"`).join(", ")})`
+  );
+  return `create table if not exists "${cfg.name}" (${[...cols, ...keys].join(", ")});`;
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   accessRequestReviewUrl,
-  accountsConnectUrl,
+  sourcesConnectUrl,
   agentApprovalPageUrl,
   isPodAdminOrigin,
   toPodAdminOrigin,
@@ -98,6 +98,13 @@ describe("approval links and the console origin check", () => {
     expect(isPodAdminOrigin("https://shop.alice.pod.synap.live", req)).toBe(
       false
     );
+    // A UI lab's preview slots run unreleased pod-admin builds: they may read,
+    // never approve a key or an OAuth consent.
+    for (const n of [1, 2, 3]) {
+      expect(
+        isPodAdminOrigin(`https://preview-${n}.alice.pod.synap.live`, req)
+      ).toBe(false);
+    }
   });
 
   it("a flat pod's approval link names its own console", () => {
@@ -131,27 +138,27 @@ describe("accessRequestReviewUrl", () => {
   });
 });
 
-describe("accountsConnectUrl (the Accounts landing an AI's connect ask links)", () => {
+describe("sourcesConnectUrl (the Sources step an AI's connect ask links)", () => {
   const ADMIN = "https://admin.alice.pod.synap.live";
   beforeEach(() => {
     process.env.PUBLIC_URL = "https://alice.pod.synap.live";
   });
 
-  it("is /accounts/connect?service=<id> in the pod's console: not /connect, not /sources", () => {
-    expect(accountsConnectUrl({ service: "gmail" })).toBe(
-      `${ADMIN}/accounts/connect?service=gmail`
+  it("is /sources/add?step=service&service=<id> in the pod's console: not /connect, not /accounts/connect", () => {
+    expect(sourcesConnectUrl({ service: "gmail" })).toBe(
+      `${ADMIN}/sources/add?step=service&service=gmail`
     );
   });
 
   it("encodes the service id", () => {
-    expect(accountsConnectUrl({ service: "a b&c" })).toBe(
-      `${ADMIN}/accounts/connect?service=a+b%26c`
+    expect(sourcesConnectUrl({ service: "a b&c" })).toBe(
+      `${ADMIN}/sources/add?step=service&service=a+b%26c`
     );
   });
 
-  it("carries the owed ask, an install proposal and Back, in the landing's own names", () => {
+  it("carries the owed ask, an install proposal and Back, in the connect page's own names", () => {
     const url = new URL(
-      accountsConnectUrl({
+      sourcesConnectUrl({
         service: "gmail",
         ask: {
           sessionId: "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
@@ -162,8 +169,9 @@ describe("accountsConnectUrl (the Accounts landing an AI's connect ask links)", 
         returnTo: "/sessions/s-1?tab=room",
       })!
     );
-    expect(url.origin + url.pathname).toBe(`${ADMIN}/accounts/connect`);
+    expect(url.origin + url.pathname).toBe(`${ADMIN}/sources/add`);
     expect(Object.fromEntries(url.searchParams)).toEqual({
+      step: "service",
       service: "gmail",
       session: "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8",
       label: "Gmail",
@@ -176,14 +184,38 @@ describe("accountsConnectUrl (the Accounts landing an AI's connect ask links)", 
   it.each(["https://evil.example/x", "//evil.example", "/\\evil", "relative"])(
     "drops a Back that is not a same-site path (%s)",
     (returnTo) => {
-      expect(accountsConnectUrl({ service: "gmail", returnTo })).toBe(
-        `${ADMIN}/accounts/connect?service=gmail`
+      expect(sourcesConnectUrl({ service: "gmail", returnTo })).toBe(
+        `${ADMIN}/sources/add?step=service&service=gmail`
       );
     }
   );
 
+  it("carries an app's already-checked https address with the app's id, never beside a path", () => {
+    const url = new URL(
+      sourcesConnectUrl({
+        service: "gmail",
+        appReturn: { appId: "app_1", url: "https://menteo.example/after" },
+      })!
+    );
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      step: "service",
+      service: "gmail",
+      return: "https://menteo.example/after",
+      app: "app_1",
+    });
+    const both = new URL(
+      sourcesConnectUrl({
+        service: "gmail",
+        returnTo: "/sources",
+        appReturn: { appId: "app_1", url: "https://menteo.example/after" },
+      })!
+    );
+    expect(both.searchParams.get("return")).toBe("/sources");
+    expect(both.searchParams.has("app")).toBe(false);
+  });
+
   it("is null when the pod has no public URL", () => {
     delete process.env.PUBLIC_URL;
-    expect(accountsConnectUrl({ service: "gmail" })).toBeNull();
+    expect(sourcesConnectUrl({ service: "gmail" })).toBeNull();
   });
 });

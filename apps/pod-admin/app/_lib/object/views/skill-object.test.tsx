@@ -47,11 +47,14 @@ const { state, presses, calls, ids } = vi.hoisted(() => ({
     search: "",
     /** `proposals.list` (pending, by target). */
     waiting: [] as unknown[],
+    /** `skills.opening`, and what the row is. */
+    opening: null as unknown,
+    category: "rule",
     /** `proposals.get` by id. */
     proposals: {} as Record<string, unknown>,
   },
   presses: new Map<string, () => void>(),
-  calls: { approve: [] as unknown[] },
+  calls: { approve: [] as unknown[], undo: [] as unknown[] },
   ids: {
     SKILL: "77777777-7777-4777-8777-777777777777",
     CHANGE: "11111111-1111-4111-8111-111111111111",
@@ -104,6 +107,15 @@ vi.mock("../../../../lib/trpc", async () => ({
       list: { useQuery: () => loaded({ personalities: [] }) },
     },
     skills: {
+      // Who opened it to every space (`skill-opened.tsx`).
+      opening: { useQuery: () => loaded(state.opening) },
+      undoOpening: {
+        useMutation: () => ({
+          mutate: (input: unknown) => calls.undo.push(input),
+          isPending: false,
+          error: null,
+        }),
+      },
       // A pod admin's ⋯ menu on a Know-how page (`edit-form.tsx`).
       delete: { useMutation: () => ({ mutate() {}, isPending: false }) },
       // Know-how's rule body (`object-parts.tsx`): what the rule joins and runs.
@@ -124,9 +136,9 @@ vi.mock("../../../../lib/trpc", async () => ({
             skill: {
               id: ids.SKILL,
               name: "ui-start",
-              slug: "rules/ui-start",
+              slug: state.category === "rule" ? "rules/ui-start" : "send-mail",
               kind: "instruction",
-              category: "rule",
+              category: state.category,
               approved: true,
               approvedStatus: "approved",
               workspaceId: null,
@@ -277,6 +289,49 @@ beforeEach(() => {
   state.search = "";
   state.waiting = [];
   state.proposals = {};
+  state.opening = null;
+  state.category = "rule";
+  calls.undo.length = 0;
+});
+
+describe("a skill a person opened to every space", () => {
+  const opening = (more: object = {}) => ({
+    skillName: "send_mail",
+    at: new Date(),
+    by: { id: "p", name: "Ann" },
+    own: false,
+    spaces: [{ id: "s", name: "Mailroom" }],
+    privateSpaces: 0,
+    mayUndo: true,
+    ...more,
+  });
+  const drawn = (o: unknown) => {
+    state.category = "howto";
+    state.opening = o;
+    return text(render());
+  };
+
+  it("says who and from where, and Undo reaches the pod", () => {
+    const out = drawn(opening());
+    expect(out).toContain("Ann opened send_mail to every space");
+    expect(out).toContain("it was in Mailroom");
+    presses.get("Undo")!();
+    expect(calls.undo).toEqual([{ id: ids.SKILL }]);
+  });
+
+  it("a reader who may not undo it gets no button; any other skill says nothing", () => {
+    expect(
+      drawn(opening({ spaces: [], privateSpaces: 1, mayUndo: false }))
+    ).toContain("Ann opened send_mail");
+    expect(presses.has("Undo")).toBe(false);
+    expect(drawn(null)).not.toContain("to every space");
+  });
+
+  it("names no private space, only that there is one", () => {
+    expect(drawn(opening({ spaces: [], privateSpaces: 1 }))).toContain(
+      "it was in a private space"
+    );
+  });
 });
 
 describe("a change waiting on a rule, drawn and decided on its page", () => {

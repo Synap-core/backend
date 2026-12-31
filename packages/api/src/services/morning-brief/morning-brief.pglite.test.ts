@@ -279,6 +279,14 @@ beforeAll(async () => {
   await notification(A, unmet, 1, "s-1");
   await notification(A, unmet, 5, "s-2");
   await notification(A, unmet, 40, "s-3");
+  // The same news about a session that only STOPPED: it did not close.
+  const stopped = randomUUID();
+  await client.query(
+    `insert into focus_sessions (id, user_id, goal, status, created_at, updated_at, started_at)
+     values ($1, $2, 'Quiet', 'stale', now(), now(), now())`,
+    [stopped, A]
+  );
+  await notification(A, unmet, 2, stopped);
 }, 120_000);
 
 describe("composeMorningBrief — plain words, nothing when nothing", () => {

@@ -13,6 +13,7 @@ import { linkUseMetric } from "./link-use.js";
 import { onPlaybookMetric } from "./on-playbook.js";
 import { openWithoutWaitMetric } from "./open-without-wait.js";
 import { owedToPersonMetric } from "./owed-to-person.js";
+import { reconcilerWouldCloseMetric } from "./reconciler-would-close.js";
 import { stuckMetric } from "./stuck.js";
 import { timeInStageMetric } from "./time-in-stage.js";
 
@@ -26,5 +27,6 @@ export const WORK_METRICS: readonly MetricDefinition[] = [
   linkUseMetric,
   holdsWithoutWaitMetric,
   openWithoutWaitMetric,
+  reconcilerWouldCloseMetric,
   asksPerDayMetric,
 ];

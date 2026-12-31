@@ -4,12 +4,15 @@ import {
   FRAME_OPEN_SLUG_KINDS,
 } from "@synap-core/types/cell-bridge";
 import {
+  FRAME_BESIDE_KINDS,
+  handleFrameConnectSource,
   handleFrameLink,
   handleFrameOpen,
   type FrameLinkEnv,
 } from "./html-frame-links";
 import {
   BESIDE_KINDS,
+  PAGE_FIRST_KINDS,
   besideTarget,
   opensBeside,
 } from "../../beside/beside-model";
@@ -24,6 +27,7 @@ function env(over: Partial<FrameLinkEnv> = {}) {
   const e: FrameLinkEnv = {
     ownOrigins: () => [CONSOLE, POD],
     activated: () => true,
+    currentPath: () => "/workspaces/w1?tab=home",
     here: (href) => calls.push(`here ${href}`),
     newTab: (href) => calls.push(`tab ${href}`),
     confirmExternal: (l) => calls.push(`ask ${l.host} ${l.href}`),
@@ -344,9 +348,9 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
   describe("beside the page (the beside host's `beside`)", () => {
     // The real host decision, minus the window: on, wide, listed kind.
     const host = (on: boolean, calls: string[]) =>
-      function beside(kind: string, id: string): boolean {
+      function beside(kind: string, id: string, asked?: boolean): boolean {
         const target = besideTarget(kind, id);
-        if (!opensBeside(target, on, true)) return false;
+        if (!opensBeside(target, on, true, asked)) return false;
         calls.push(`beside ${kind}:${id}`);
         return true;
       };
@@ -354,8 +358,11 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
     // The beside kinds a frame may name (`FRAME_OPEN_KINDS`). A room
     // (`channel`) opens beside from the console's own doors, not yet from a
     // frame: the frame contract does not list it (checked below).
-    const frameBesideKinds = BESIDE_KINDS.filter((kind) =>
-      (FRAME_OPEN_KINDS as readonly string[]).includes(kind)
+    // A document and a view wait to be asked (below).
+    const frameBesideKinds = BESIDE_KINDS.filter(
+      (kind) =>
+        (FRAME_OPEN_KINDS as readonly string[]).includes(kind) &&
+        !PAGE_FIRST_KINDS.includes(kind)
     );
 
     it("a listed kind opens beside, and the page stays where it is", () => {
@@ -400,6 +407,37 @@ describe("handleFrameOpen — a page asks to open an object, the console decides
         });
         expect(calls, kind).toEqual([`here /open/${kind}/${ID}`]);
       }
+    });
+
+    it("a document or a view asked for beside (`placement: side`, frame contract 64) opens beside", () => {
+      for (const kind of ["document", "view"]) {
+        const { e, calls } = env();
+        e.beside = host(true, calls);
+        const data = {
+          type: "synap:surface:open",
+          surface: {
+            kind: "object",
+            objectKind: kind,
+            objectId: ID,
+            placement: "side",
+          },
+        };
+        const done = handleFrameOpen({ source: FRAME, data }, FRAME, e);
+        expect(done?.action, kind).toBe("beside");
+        expect(calls, kind).toEqual([`beside ${kind}:${ID}`]);
+      }
+    });
+
+    it("a frame is told the panel's own kinds it may name, documents and views among them", () => {
+      expect(FRAME_BESIDE_KINDS).toEqual([
+        "entity",
+        "session",
+        "track",
+        "playbook",
+        "channel",
+        "document",
+        "view",
+      ]);
     });
 
     it("switched off, the page opens as before", () => {
@@ -565,11 +603,64 @@ describe("a goal's Home that links to its own goal goes to Progress, never to it
   it("another goal opens as before; nothing runs while the reader did not act", () => {
     const { e, toProgress, beside } = own();
     handleFrameOpen({ source: FRAME, data: open(OTHER_GOAL) }, FRAME, e);
-    expect(beside).toHaveBeenCalledWith("track", OTHER_GOAL);
+    expect(beside).toHaveBeenCalledWith("track", OTHER_GOAL, false);
     handleFrameOpen({ source: FRAME, data: open(GOAL) }, FRAME, {
       ...e,
       activated: () => false,
     });
     expect(toProgress).not.toHaveBeenCalled();
+  });
+});
+
+describe("handleFrameConnectSource: a page asks to connect a source, the console decides where", () => {
+  const ask = (surface: Record<string, unknown>) => ({
+    type: "synap:surface:open",
+    surface: { kind: "connect-source", ...surface },
+  });
+
+  it("opens Add a source on that service, and comes back to this page", () => {
+    const { e, calls } = env();
+    const done = handleFrameConnectSource(
+      {
+        source: FRAME,
+        data: ask({ sourceKind: "record.playlist", provider: "acme-music" }),
+      },
+      FRAME,
+      e
+    );
+    const url = new URL((done as { href: string }).href, CONSOLE);
+    expect(url.pathname).toBe("/sources/add");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      intent: "record.playlist",
+      step: "service",
+      service: "acme-music",
+      return: "/workspaces/w1?tab=home",
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("with no service named, what brings that kind", () => {
+    const { e, calls } = env();
+    handleFrameConnectSource(
+      { source: FRAME, data: ask({ sourceKind: "record.playlist" }) },
+      FRAME,
+      e
+    );
+    expect(calls).toEqual([
+      "here /sources/add?intent=record.playlist&return=%2Fworkspaces%2Fw1%3Ftab%3Dhome",
+    ]);
+  });
+
+  it("another window, or no act of the reader: nothing opens", () => {
+    const data = ask({ sourceKind: "record.playlist" });
+    const other = env();
+    expect(
+      handleFrameConnectSource({ source: OTHER, data }, FRAME, other.e)
+    ).toBeNull();
+    const idle = env({ activated: () => false });
+    expect(
+      handleFrameConnectSource({ source: FRAME, data }, FRAME, idle.e)
+    ).toEqual({ action: "ignore", reason: "not-activated" });
+    expect([...other.calls, ...idle.calls]).toEqual([]);
   });
 });

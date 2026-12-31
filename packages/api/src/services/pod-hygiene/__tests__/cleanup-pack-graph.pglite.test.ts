@@ -28,6 +28,7 @@
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -48,6 +49,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
   const { drizzle } = await import("drizzle-orm/pglite");
+  const { sql } = await import("drizzle-orm");
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const pdb = drizzle(client, {
@@ -76,24 +78,26 @@ vi.mock("@synap/database", async (importOriginal) => {
   return {
     ...actual,
     db: pdb,
-    // The data-plane door: what it does to the loser, and its owner rule.
+    // The data-plane door: what it does to the loser, and its owner rule. It
+    // runs in the caller's transaction, as the real one (PGlite has one
+    // session: a query beside an open transaction would wait for it).
     mergeEntities: async (
-      _db: unknown,
+      tx: Pick<typeof pdb, "execute">,
       input: { winnerId: string; loserId: string; userId: string }
     ) => {
       h.merges.push({ ...input });
-      const { rows } = await client.query<Row>(
-        `select * from entities where id in ($1, $2)`,
-        [input.winnerId, input.loserId]
-      );
+      const rows = (
+        await tx.execute(
+          sql`select * from entities where id in (${input.winnerId}, ${input.loserId})`
+        )
+      ).rows as Row[];
       const w = rows.find((r) => r.id === input.winnerId)!;
       const l = rows.find((r) => r.id === input.loserId)!;
       if (w.user_id !== input.userId || l.user_id !== input.userId) {
         throw new Error("Merge userId does not match entity owners");
       }
-      await client.query(
-        `update entities set deleted_at = now() where id = $1`,
-        [input.loserId]
+      await tx.execute(
+        sql`update entities set deleted_at = now() where id = ${input.loserId}`
       );
       return {
         winnerId: input.winnerId,
@@ -118,14 +122,21 @@ vi.mock("@synap/database", async (importOriginal) => {
     },
     unmergeEntities: async (
       _db: unknown,
-      input: { winnerId: string; loserId: string; userId: string }
+      input: {
+        winnerId: string;
+        loserId: string;
+        userId: string;
+        alsoOwe?: (tx: unknown) => Promise<unknown>;
+      }
     ) => {
-      h.unmerges.push({ ...input });
+      const { alsoOwe, ...asked } = input;
+      h.unmerges.push(asked);
       await client.query(
         `update entities set deleted_at = null where id = $1`,
         [input.loserId]
       );
-      return { winnerId: input.winnerId, loserId: input.loserId };
+      const alsoOwed = await alsoOwe?.(pdb);
+      return { winnerId: input.winnerId, loserId: input.loserId, alsoOwed };
     },
     insertPendingProposal: async (input: {
       workspaceId: string | null;
@@ -168,9 +179,17 @@ vi.mock("../../../utils/workspace-role.js", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async (e: Record<string, unknown>) => {
+  // The merge and its undo owe their facts: each captured, none stored.
+  oweEvent: vi.fn(async (_tx: unknown, e: Record<string, unknown>) => {
     h.emits.push(e);
+    return {
+      id: globalThis.crypto.randomUUID(),
+      at: new Date(),
+      type: `${e.subjectType}.${e.action}.completed`,
+      duplicate: false,
+    };
   }),
+  dispatchOwed: vi.fn(async () => 0),
 }));
 vi.mock(
   "../../../notifications/mark-proposal-notifications-actioned.js",
@@ -245,7 +264,7 @@ vi.mock("../../../routers/relations.js", () => ({
   },
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import {
   proposals,
   profiles,
@@ -287,20 +306,6 @@ const NOW = new Date("2026-09-14T00:00:00Z");
 const OLD = "2026-07-01T00:00:00Z";
 const LATER = "2026-09-13T00:00:00Z";
 const analysis = { verdict: "evidence" as const, claim: "Looks the same" };
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = t.endsWith("[]") && !base.endsWith("[]") ? `${base}[]` : base;
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -514,7 +519,7 @@ beforeAll(async () => {
     playbookRuns,
     apiKeys,
   ]) {
-    await h.client!.exec(ddlFor(t as PgTable));
+    await h.client!.exec(pgliteTableDdl(t as PgTable));
   }
   registerPodHygieneExecutors();
 });
@@ -741,6 +746,15 @@ describe("merge_entities", () => {
       previousLoserSnapshot: { title: "Acme Inc" },
       previousWinnerSnapshot: { title: "Acme Corp" },
     });
+    // One fact each, owed in the merge's transaction.
+    expect(
+      h.emits
+        .filter((e) => e.subjectType === "entity")
+        .map((e) => [e.action, e.subjectId])
+    ).toEqual([
+      ["update", winner],
+      ["delete", loser],
+    ]);
     expect(h.emits).toContainEqual(
       expect.objectContaining({
         subjectType: "entity",

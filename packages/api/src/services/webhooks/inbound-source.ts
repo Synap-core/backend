@@ -39,8 +39,9 @@
  * (or a person's approval of a connect proposal) mints the credential.
  *
  * Every door here takes a workspace the caller has already been checked
- * against: the router's doors are POD ADMIN only (creating a source re-binds
- * other members' automations to a secret its creator holds).
+ * against: the router's doors are POD ADMIN only. Creating a source binds
+ * only its creator's own automations: whoever holds its secret feeds what it
+ * binds (`bindDeclaringAutomations`).
  */
 
 import { randomBytes, randomUUID } from "crypto";
@@ -58,6 +59,8 @@ import {
   readWebhookSourceDeclaration,
   INBOUND_WEBHOOK_SOURCE_COLUMNS,
   WebhookSourceDeclarationError,
+  ownedByPersonSql,
+  type InboundSourceService,
   type InboundWebhookSourceRow,
 } from "@synap/database";
 import {
@@ -79,7 +82,7 @@ export function inboundWebhookAddress(id: string): {
   url: string | null;
 } {
   const path = `${INBOUND_WEBHOOK_PATH_PREFIX}${id}`;
-  const origin = process.env.PUBLIC_URL?.trim().replace(/\/+$/, "");
+  const origin = process.env.PUBLIC_URL?.trim().replace(/(?<!\/)\/+$/, "");
   return { path, url: origin ? `${origin}${path}` : null };
 }
 
@@ -90,6 +93,12 @@ export interface InboundWebhookSource {
   active: boolean;
   createdAt: Date;
   lastTriggeredAt: Date | null;
+  /**
+   * The service the source belongs to (`github`): its deliveries are typed by
+   * that service's package map and recorded as facts in the space (0577).
+   * Null = a plain source.
+   */
+  service: InboundSourceService | null;
   /** The door's path, always known. */
   inboundPath: string;
   /** The full payload URL, or null when the pod has no `PUBLIC_URL`. */
@@ -106,6 +115,7 @@ function toSource(row: InboundWebhookSourceRow): InboundWebhookSource {
     active: row.active,
     createdAt: row.createdAt,
     lastTriggeredAt: row.lastTriggeredAt,
+    service: row.service,
     inboundPath: address.path,
     inboundUrl: address.url,
   };
@@ -162,6 +172,8 @@ export async function createInboundWebhookSource(input: {
   userId: string;
   workspaceId: string;
   name: string;
+  /** Mark the source as a service's (`github`) from the start. */
+  service?: InboundSourceService;
 }): Promise<{
   source: InboundWebhookSource;
   secret: string;
@@ -198,11 +210,16 @@ export async function createInboundWebhookSource(input: {
           eventTypes: [],
           secret: null,
           secretRef,
+          service: input.service ?? null,
           active: true,
         })
         .returning(INBOUND_WEBHOOK_SOURCE_COLUMNS);
       const source = toSource(row!);
-      const boundAutomations = await bindDeclaringAutomations(tx, source);
+      const boundAutomations = await bindDeclaringAutomations(
+        tx,
+        source,
+        input.userId
+      );
       return { source, secret, boundAutomations };
     });
   } catch (err) {
@@ -271,6 +288,34 @@ export async function rotateInboundWebhookSecret(input: {
   return { source: toSource(row), secret };
 }
 
+/**
+ * Mark an existing source as a service's, or clear the mark (`null`): the
+ * one-call "adopt as GitHub" for a hook a person made by hand. From then on
+ * its deliveries are typed (`services/github/github-webhook-delivery.ts`);
+ * deliveries it already received stay as they were (never re-typed). The
+ * secret, the name and the automations bound to it are untouched.
+ */
+export async function setInboundWebhookSourceService(input: {
+  id: string;
+  workspaceId: string;
+  service: InboundSourceService | null;
+}): Promise<InboundWebhookSource> {
+  const [updated] = await db
+    .update(webhookSubscriptions)
+    .set({ service: input.service })
+    .where(
+      and(eq(webhookSubscriptions.id, input.id), isInboundIn(input.workspaceId))
+    )
+    .returning(INBOUND_WEBHOOK_SOURCE_COLUMNS);
+  if (!updated) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "Webhook source not found in this space.",
+    });
+  }
+  return toSource(updated);
+}
+
 /** A refused declaration as the doors' 400. */
 function asBadRequest(err: unknown): never {
   if (err instanceof WebhookSourceDeclarationError) {
@@ -320,7 +365,7 @@ export async function bindDeclaredWebhookSource(input: {
 
 /**
  * The other half of the binding: a source a person just created binds every
- * automation of its space that declared its name — installed before the
+ * automation of its space that declared its name and that is theirs — installed before the
  * source existed, or bound to a source of that name since deleted (the name
  * is unique per space, so the declaration means THIS source). A derived value
  * of the person's own act, written with a version bump like any
@@ -328,7 +373,9 @@ export async function bindDeclaredWebhookSource(input: {
  */
 async function bindDeclaringAutomations(
   tx: WebhookSecretTx,
-  source: InboundWebhookSource
+  source: InboundWebhookSource,
+  /** The person creating the source. */
+  creatorId: string
 ): Promise<number> {
   const bound = await tx
     .update(automations)
@@ -341,7 +388,12 @@ async function bindDeclaringAutomations(
       and(
         eq(automations.workspaceId, source.workspaceId),
         eq(automations.triggerType, "webhook"),
-        drizzleSql`lower(${automations.triggerConfig}->'webhookSource'->>'name') = lower(${source.name})`
+        drizzleSql`lower(${automations.triggerConfig}->'webhookSource'->>'name') = lower(${source.name})`,
+        // Whoever holds the source's secret feeds what it binds, and an
+        // automation runs as its owner: a source binds only its creator's
+        // automations (`owner-rule.ts`). Another member's binds when its
+        // owner saves it (`bindDeclaredWebhookSource` in the update door).
+        ownedByPersonSql(automations.createdBy, creatorId)
       )
     )
     .returning({ id: automations.id });

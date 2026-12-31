@@ -2040,27 +2040,44 @@ async function applyDedupeRelationDefs(
   return counts;
 }
 
+/**
+ * A template's OWN seed record: the onboarding scaffold marker AND a system
+ * author (what the installer stamps; a person's record never carries both).
+ * It sits in its space on purpose, so a team answers it there; the clean-up
+ * that re-nulls a space stamp must neither count it nor touch it, edited or
+ * not (a team's answers must not bring the question back). Records people
+ * made stay in scope. One fragment for the apply and its dry run.
+ */
+function notTemplateSeed(s: Sql) {
+  return s`NOT (COALESCE(e.system_data ->> 'onboardingScaffold', '') = 'true' AND e.created_by_kind IS NOT DISTINCT FROM 'system')`;
+}
+
 async function applyReconcileEntityScope(
   tx: Sql,
   op: ReconcileEntityScopeOp
 ): Promise<OpCounts> {
   // Pod→NULL only: an entity on a pod-scope profile that still carries a stamped
-  // workspace_id gets it re-nulled. Optional slug narrows to one kind.
+  // workspace_id gets it re-nulled. Optional slug narrows to one kind. The space
+  // it leaves becomes its home (0355), so that space's members still read it; a
+  // space that no longer exists is no home (the column has a foreign key).
+  const home = tx`(SELECT w.id FROM workspaces w WHERE w.id = e.workspace_id)`;
   const res = op.slug
     ? await tx`
         UPDATE entities e
-        SET workspace_id = NULL, updated_at = now()
+        SET workspace_id = NULL, home_workspace_id = ${home}, updated_at = now()
         FROM profiles p
         WHERE e.profile_id = p.id AND p.entity_scope = 'pod'
           AND p.slug = ${op.slug}
           AND e.workspace_id IS NOT NULL AND e.deleted_at IS NULL
+          AND ${notTemplateSeed(tx)}
       `
     : await tx`
         UPDATE entities e
-        SET workspace_id = NULL, updated_at = now()
+        SET workspace_id = NULL, home_workspace_id = ${home}, updated_at = now()
         FROM profiles p
         WHERE e.profile_id = p.id AND p.entity_scope = 'pod'
           AND e.workspace_id IS NOT NULL AND e.deleted_at IS NULL
+          AND ${notTemplateSeed(tx)}
       `;
   const n = res.count ?? 0;
   return n > 0 ? { entitiesRescoped: n } : {};
@@ -3227,11 +3244,13 @@ export async function computeCounts(
             JOIN profiles p ON p.id = e.profile_id AND p.entity_scope = 'pod'
               AND p.slug = ${op.slug}
             WHERE e.workspace_id IS NOT NULL AND e.deleted_at IS NULL
+              AND ${notTemplateSeed(sql)}
           `
         : await sql<Array<{ n: number }>>`
             SELECT COUNT(*)::int AS n FROM entities e
             JOIN profiles p ON p.id = e.profile_id AND p.entity_scope = 'pod'
             WHERE e.workspace_id IS NOT NULL AND e.deleted_at IS NULL
+              AND ${notTemplateSeed(sql)}
           `;
       const n = r[0]?.n ?? 0;
       return n > 0 ? { entitiesRescoped: n } : {};

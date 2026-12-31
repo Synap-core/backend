@@ -65,7 +65,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn().mockResolvedValue(undefined),
   // The row's fact is owed in its transaction, then delivered: stubbed here.
   oweEvent: vi.fn(async () => ({
     id: "owed-fact",
@@ -120,7 +119,8 @@ const row = (type: string, n: number): NotificationSignalInput => ({
   type,
   title: `${type} ${n}`,
   category: "system",
-  sourceType: "system",
+  // A readable target: a notification with none is a status, not a card.
+  sourceType: "entity",
   sourceId: `src-${n}`,
   createdAt: new Date("2026-10-19T10:00:00Z"),
 });

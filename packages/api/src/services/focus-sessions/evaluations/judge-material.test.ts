@@ -59,7 +59,10 @@ const SESSION_BASE = {
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   const chain = (_table: unknown, rows: Record<string, unknown>[]) => ({
-    where: () => Promise.resolve(rows),
+    where: () =>
+      Object.assign(Promise.resolve(rows), {
+        orderBy: () => Promise.resolve(rows),
+      }),
   });
   return {
     ...actual,
@@ -117,6 +120,12 @@ vi.mock("../session-outputs.js", () => ({
     if (h.outputsThrow) throw new Error("outputs read failed");
     return { outputs: h.outputs, pendingExpected: h.pending };
   }),
+}));
+// Who else reads the grade runs through the real rules on PGlite in
+// `grade-readers.pglite.test.ts`; here nobody does.
+vi.mock("./grade-readers.js", () => ({
+  otherGradeReaders: async () => [],
+  readByAll: async (_kind: string, ids: string[]) => new Set(ids),
 }));
 vi.mock("./record.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./record.js")>();
@@ -508,7 +517,7 @@ describe("judge rung — an unmeasured over CLIPPED material is marked, so it sp
     });
   });
 
-  it("an unmeasured over a WHOLE material is an ordinary attempt: no mark", async () => {
+  it("an unmeasured over a WHOLE material carries no mark", async () => {
     h.verdict = "unmeasured";
     await evaluateSession({ sessionId: "s-1", userId: "u-1" });
     expect(h.judgeCalls[0]!.material).not.toContain("CLIPPED MATERIAL");

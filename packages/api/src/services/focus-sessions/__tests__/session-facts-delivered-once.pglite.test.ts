@@ -17,8 +17,8 @@
  *    back on the delivery's append, and the count is one.
  *
  * The counting reactor stands for every reactor: it is registered in the
- * one registry the fan-out reads. Negative control: put a door's older
- * `emitSideEffects` back and the reactor counts two.
+ * one registry the fan-out reads. Negative control: owe a door's fact
+ * twice and the reactor counts two.
  * (`stage_changed` is pinned at its door, `advance-stage.test.ts` "FULL".)
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
@@ -63,6 +63,9 @@ const h = vi.hoisted(() => {
   return state;
 });
 
+vi.mock("../needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
 vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
 vi.mock("@synap/database", async (importOriginal) => {

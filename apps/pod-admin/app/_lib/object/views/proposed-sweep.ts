@@ -31,6 +31,8 @@
  * page offers and sends.
  */
 
+import { PresenceDeclined } from "../../presence/presence-model";
+import type { InvitationAnswer } from "../../receipt/decision-receipt";
 import {
   proposalHeading,
   proposalSubjectName,
@@ -83,6 +85,8 @@ export interface SweepRow {
   proposalType: string;
   targetType: string;
   data?: unknown;
+  /** What it is the twin of, as the pod answers this reader. */
+  placeDoubles?: readonly unknown[] | null;
   createdAt?: Date | string | null;
   viewerCanReview?: boolean;
   revisionHistory?: unknown;
@@ -191,12 +195,15 @@ export interface SweepItemResult {
   proposalId: string;
   success: boolean;
   error?: string;
+  /** A share's new invitation: did its email go (`unmailedIn`). */
+  invitation?: InvitationAnswer;
 }
 
 /**
  * Send the plan in calls of at most `PROPOSAL_BATCH_MAX`, in order, each id
  * bound to its revision. A call that throws answers every id in it as not
- * approved (the caller's `onError` says why) and the run goes on.
+ * approved (the caller's `onError` says why) and the run goes on, unless the
+ * person declined to confirm: that ends the run.
  */
 export async function runSweep(
   plan: Pick<SweepPlan<SweepRow>, "sweep" | "expectedRevisions"> &
@@ -228,8 +235,12 @@ export async function runSweep(
       for (const id of chunk) {
         out.push(byId.get(id) ?? { proposalId: id, success: false });
       }
-    } catch {
-      for (const id of chunk) out.push({ proposalId: id, success: false });
+    } catch (err) {
+      // Declined: the person said no to this press, so no later call may ask
+      // again. Nothing from here on is sent.
+      const rest = err instanceof PresenceDeclined ? ids.slice(i) : chunk;
+      for (const id of rest) out.push({ proposalId: id, success: false });
+      if (rest !== chunk) break;
     }
   }
   return out;

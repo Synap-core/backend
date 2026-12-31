@@ -53,9 +53,9 @@
  * does not get a second row. Roles never had that shape and get none.
  *
  * Moved onto the transition already (status-flow W7): process-sync, the
- * `decision-ask` reactor and realtime. The first two skip the dual-emitted
- * update ({@link isDualEmittedStatusUpdate}), so a move reaches them once
- * whatever this flag says. The flag STAYS ON because these still read the
+ * built-in rules and realtime. The first skips the dual-emitted update
+ * ({@link isDualEmittedStatusUpdate}); no rule hears it (it is not an owed
+ * fact). So a move reaches them once whatever this flag says. The flag STAYS ON because these still read the
  * update for a status move, and each needs a decision or a conversion:
  *   1. rules NOT born from an activator: hand-authored "updated" rules
  *      filtering `changed.<lifecycle slug>` / `<slug>` / `previous.<slug>`,
@@ -71,7 +71,7 @@
  *      advertised catalog (`integrations-capabilities.ts`) lists the update,
  *      not the transition — an external contract.
  *   4. reactors matching only `create | update`: `entity-embedding` (embeds
- *      the status projection), `cross-thread-notify`, `entity-media-copy`.
+ *      the status projection), `entity-media-copy`.
  *      Each gains `transition` at the flip (one match line each).
  * Turning it off needs 1 converted, 2 and 3 decided, 4 widened — together.
  *

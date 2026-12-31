@@ -37,6 +37,7 @@
  * (`review-rows.ts`).
  */
 
+import { keepPreviousData } from "@tanstack/react-query";
 import { useViewerId } from "../../../../lib/viewer-id";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -47,7 +48,6 @@ import { navHref } from "../../../../lib/console-nav";
 import { trpc } from "../../../../lib/trpc";
 import { useBatchApproveProposals } from "../../../_lib/presence/use-approve";
 import { needsPresence } from "../../../_lib/presence/presence-model";
-import { runSweep, sweepPlan } from "../../../_lib/object/views/proposed-sweep";
 import { usePodSensitivity } from "../../../_lib/presence/use-sensitivity";
 import { useCreateGovernanceRule } from "../../../_lib/presence/use-sensitive-actions";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
@@ -69,6 +69,7 @@ import {
   isReviewGroupBy,
   type ReviewGroupBy,
 } from "@synap-core/types/proposals/review-package";
+import { readPlaceDoubles } from "@synap-core/types/proposals";
 import { resolveReviewGroupByLabel } from "@synap-core/types/vocabulary";
 import {
   accessRequestPageOf,
@@ -84,9 +85,11 @@ import {
   reviewFilterOf,
   reviewRows,
   NEEDS_YOU_PAGE_LIMIT,
+  unreadProposalIds,
   reviewSessionOf,
   rejectedRows,
   rowsInView,
+  endedNotNeeded,
   summarizeBatch,
   type ProposalFacts,
   type ReviewDetail,
@@ -99,7 +102,14 @@ import {
   type OpenReview,
   type ReviewViewer,
 } from "./review-drawer";
-import { ReviewGroups } from "./review-groups";
+import { ReviewGroups, type SweepScope } from "./review-groups";
+import {
+  runConfirmed,
+  runSweepOf,
+  sweepConfirmOf,
+  type SweepConfirm,
+} from "./review-sweep-confirm";
+import { SweepConfirmBody } from "./review-sweep-confirm-body";
 import { ReviewListRow } from "./review-list-row";
 import { useReviewPreferences } from "./review-preferences";
 import { handOffRuleFor } from "./hand-off-rule";
@@ -112,6 +122,7 @@ import { useAllowRequestFromRow } from "../../../_lib/access/use-allow-request";
 import { SessionFilter } from "./review-session-filter";
 import { ReviewSetPage } from "./review-set";
 import { DecisionSetPage } from "./decision-set";
+import { GuideSetPage } from "./guide-set";
 import { nextRowKey } from "./ask-detail";
 import { reviewReadState } from "./review-read-state";
 import { useT } from "../../../../lib/i18n/locale-provider";
@@ -123,10 +134,14 @@ import {
   batchFailureReceipt,
   batchRejectReceipt,
   failureReceipt,
+  unmailedIn,
 } from "../../../_lib/receipt/decision-receipt";
 import { showReceipt } from "../../../_lib/receipt/decision-receipt-toast";
 
 const CATALOGS = { en, fr };
+
+/** The most one `proposals.list` read answers, by page or by id. */
+const LIST_READ_MAX = 100;
 
 /**
  * What is waiting, or what was decided. The packages replaced the old
@@ -152,13 +167,16 @@ function groupByOf(param: string | null, saved: ReviewGroupBy): ReviewGroupBy {
 
 /**
  * `?ids=` opens a review set an agent handed over, `?decisions=` a set of
- * decisions; anything else, the queue.
+ * decisions, `?guides=` a package's guides that are off; anything else, the
+ * queue.
  */
 export function ReviewPage({ viewer }: { viewer: ReviewViewer }) {
   const params = useSearchParams();
   const set = params.get("ids");
   const decisions = params.get("decisions");
   if (decisions !== null) return <DecisionSetPage param={decisions} />;
+  const guides = params.get("guides");
+  if (guides !== null) return <GuideSetPage slug={guides} />;
   return set !== null ? (
     <ReviewSetPage param={set} />
   ) : (
@@ -196,13 +214,66 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     { staleTime: 15_000, refetchInterval: NEEDS_YOU_POLL_MS }
   );
   const count = useNeedsYouCount();
+  // Group by Project names its sections from the viewer's OWN projects read
+  // (their visibility, ONE call, never one per row): a project they cannot
+  // read is never named. Read only when the grouping needs it.
+  const projectsRead = trpc.projects.list.useQuery(
+    { limit: 200 },
+    { enabled: groupBy === "project", retry: false, staleTime: 60_000 }
+  );
+  const projectNames = useMemo(
+    () =>
+      projectsRead.data
+        ? new Map(projectsRead.data.items.map((p) => [p.id, p.name]))
+        : null,
+    [projectsRead.data]
+  );
   // `summary`: the rows draw a heading and a verdict, never a body; the
   // drawer reads the whole request (`proposals.get`). One pending document
   // edit carried 1.3 MB of body here (finding 9b2f9d5f).
   const pending = trpc.proposals.list.useQuery(
-    { status: "pending", limit: 100, detail: "summary", ...scope },
+    { status: "pending", limit: LIST_READ_MAX, detail: "summary", ...scope },
     { staleTime: 15_000 }
   );
+  // That read stops at its newest page while a row may be an older request:
+  // the ones on screen it did not carry are read by id, so every listed
+  // request has its verdict and "Approve everything" can take it.
+  const unread = useMemo(
+    () =>
+      pending.data
+        ? unreadProposalIds(
+            signals.data?.page?.blocking.rows ?? [],
+            new Set(pending.data.items.map((p) => p.id)),
+            LIST_READ_MAX
+          )
+        : [],
+    [pending.data, signals.data]
+  );
+  const older = trpc.proposals.list.useQuery(
+    {
+      status: "pending",
+      limit: LIST_READ_MAX,
+      detail: "summary",
+      proposalIds: unread,
+      ...scope,
+    },
+    {
+      enabled: unread.length > 0,
+      staleTime: 15_000,
+      // The set changes as requests are decided: rows keep their verdict and
+      // their project while the next set is read.
+      placeholderData: keepPreviousData,
+    }
+  );
+  const pendingItems = useMemo(() => {
+    const first = pending.data?.items ?? [];
+    if (unread.length === 0) return first;
+    const seen = new Set(first.map((p) => p.id));
+    return [
+      ...first,
+      ...(older.data?.items ?? []).filter((p) => !seen.has(p.id)),
+    ];
+  }, [pending.data, older.data, unread]);
 
   useEffect(() => {
     if (signals.isError) redirectToLoginIfUnauthorized(signals.error);
@@ -210,7 +281,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   const facts = useMemo(() => {
     const map = new Map<string, ProposalFacts>();
-    for (const p of pending.data?.items ?? []) {
+    for (const p of pendingItems) {
       map.set(p.id, {
         id: p.id,
         proposalType: p.proposalType,
@@ -219,6 +290,10 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         targetProfileSlug: (p as { targetProfileSlug?: string | null })
           .targetProfileSlug,
         viewerCanReview: p.viewerCanReview,
+        viewerCanReviewReason: p.viewerCanReviewReason,
+        workspaceId: p.workspaceId,
+        sessionId: p.sessionId,
+        projectId: p.projectId,
         appName: p.appName,
         agentName: p.agentName,
         authorName: p.authorName,
@@ -228,6 +303,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         subjectUserId: (p as { subjectUserId?: string | null }).subjectUserId,
         workspaceName: p.workspaceName,
         data: p.data,
+        placeDoubles: readPlaceDoubles(p),
         requestData: p.request?.data,
         ...(Array.isArray(p.revisionHistory)
           ? { revision: p.revisionHistory.length }
@@ -247,7 +323,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       });
     }
     return map;
-  }, [pending.data]);
+  }, [pendingItems]);
 
   const viewerUserId = useViewerId();
   const rows = useMemo(
@@ -389,6 +465,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       batchApproveReceipt({
         approved: outcome.approved,
         failed: outcome.failures.length,
+        notNeeded: outcome.notNeeded,
+        unmailed: unmailedIn(res.results),
       })
     );
     setSelected(new Set());
@@ -400,28 +478,62 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
    * (`sweepPlan` + `runSweep`): only what the sweep rule takes, structure
    * first, each id bound to the revision this page read.
    */
-  async function sweepRows(picked: ReviewRow[]) {
-    const ids = new Set(picked.flatMap((r) => r.batchIds ?? []));
-    const plan = sweepPlan(
-      (pending.data?.items ?? []).filter((p) => ids.has(p.id)),
-      sensitivity
-    );
-    if (plan.sweep.length === 0) return;
-    const results = await runSweep(plan, (input) =>
-      batchApprove.mutateAsync(input)
-    );
+  async function sweepRows(picked: ReviewRow[], confirmed?: SweepConfirm) {
+    const send = (input: Parameters<typeof batchApprove.mutateAsync>[0]) =>
+      batchApprove.mutateAsync(input);
+    const results = confirmed
+      ? await runConfirmed(confirmed, send)
+      : await runSweepOf(picked, pendingItems, sensitivity, send);
+    if (results.length === 0) return;
     const outcome = summarizeBatch(picked, results);
     setFailures(outcome.failures);
-    if (outcome.approved > 0 || outcome.failures.length === 0) {
+    if (confirmed) {
+      // The receipt of an "Approve everything": counted per item the pod
+      // answered, with what stays said (the refused ones remain listed).
+      const done = results.filter((r) => r.success).length;
+      const notNeeded = results.filter(endedNotNeeded).length;
+      showReceipt(
+        batchApproveReceipt({
+          approved: done - notNeeded,
+          failed: results.length - done,
+          notNeeded,
+          needsInput: confirmed.stays,
+          unmailed: unmailedIn(results),
+        })
+      );
+    } else if (outcome.approved > 0 || outcome.failures.length === 0) {
       showReceipt(
         batchApproveReceipt({
           approved: outcome.approved,
           failed: outcome.failures.length,
+          notNeeded: outcome.notNeeded,
+          unmailed: unmailedIn(results),
         })
       );
     }
     setSelected(new Set());
     refresh();
+  }
+
+  // ── "Approve everything" (the page's, or one project's): ONE confirm ─────
+  // Counted once, when the button is pressed: the words the person reads
+  // are the ones they confirm, and the plan they were counted from is the
+  // one sent, whatever the poll reads meanwhile.
+  const [confirmFor, setConfirmFor] = useState<{
+    confirm: SweepConfirm;
+    scope: SweepScope;
+  } | null>(null);
+  function askToSweep(picked: ReviewRow[], scope: SweepScope) {
+    setConfirmFor({
+      confirm: sweepConfirmOf(picked, pendingItems, sensitivity),
+      scope,
+    });
+  }
+  const confirm = confirmFor?.confirm ?? null;
+  async function confirmSweep() {
+    if (!confirm || confirm.total === 0) return;
+    setConfirmFor(null);
+    await sweepRows(confirm.rows, confirm);
   }
 
   async function rejectRows(picked: ReviewRow[], reason: string) {
@@ -430,6 +542,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     try {
       answer = await batchReject.mutateAsync({
         proposalIds,
+        // As batch approve: a request revised since the list read it is kept.
+        expectedRevisions: expectedRevisionsOf(proposalIds, facts),
         ...(reason ? { reason } : {}),
       });
     } catch {
@@ -494,7 +608,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
 
   // ── A request to widen a key (Access P3): its own page, or Allow inline ──
   // Its page decides it (it says when a computer's limit must rise first);
-  // the row's Allow takes exactly what it asks, and a refusal that needs
+  // the row's Allow sends what the row shows, and a refusal that needs
   // the page to say more (PRECONDITION_FAILED) opens the page instead.
   const allowFromRow = useAllowRequestFromRow();
   function openRow(row: ReviewRow) {
@@ -508,8 +622,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
   }
   async function allowRow(row: ReviewRow) {
     const id = accessRequestIdOf(row);
-    if (!id) return;
-    const out = await allowFromRow.allow(id);
+    if (!id || !row.inlineAllow) return;
+    const out = await allowFromRow.allow(id, row.inlineAllow);
     if (out === "review") openRow(row);
     else if (out === "done") refresh();
   }
@@ -575,7 +689,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
         actions={
           filter !== "history" && (
             <>
-              <span className="text-[12px] font-medium text-foreground/65">
+              <span className="type-meta font-medium text-foreground/65">
                 {t("groupBy")}
               </span>
               <SegmentedChoice
@@ -647,7 +761,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                   tab: "h-9 px-1",
                   cursor: "bg-primary",
                   tabContent:
-                    "text-[12.5px] font-medium text-foreground/65 group-data-[selected=true]:text-foreground",
+                    "type-meta font-medium text-foreground/65 group-data-[selected=true]:text-foreground",
                 }}
               >
                 {VIEWS.map((v) => (
@@ -657,7 +771,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                       <span className="inline-flex items-center gap-1.5">
                         {t(v.label)}
                         {v.key === "all" && signals.data && (
-                          <span className="tabular text-[11px] text-foreground/65">
+                          <span className="tabular type-label text-foreground/65">
                             {counts.all}
                           </span>
                         )}
@@ -670,7 +784,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           />
 
           {offerLayout && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 px-1 text-[12.5px] text-foreground/65">
+            <div className="mb-3 flex flex-wrap items-center gap-2 px-1 type-meta text-foreground/65">
               <span className="flex-1">{t("layout.note")}</span>
               <Button
                 size="sm"
@@ -741,7 +855,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
               aria-label="Batch actions"
               className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-foreground/[0.04] px-3 py-2 ring-1 ring-inset ring-foreground/10"
             >
-              <span className="text-[12.5px] text-foreground/85">
+              <span className="type-meta text-foreground/85">
                 {batch.rows.length} changes selected
                 <span className="text-foreground/65">
                   {" "}
@@ -749,7 +863,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                 </span>
               </span>
               {batch.tooMany && (
-                <span className="text-[12px] text-status-down">
+                <span className="type-meta text-status-down">
                   At most 50 proposals in one batch.
                 </span>
               )}
@@ -796,7 +910,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
             >
               <ul className="flex flex-col gap-0.5">
                 {failures.map((f) => (
-                  <li key={f.title} className="text-[12.5px]">
+                  <li key={f.title} className="type-meta">
                     <span className="font-medium">{f.title}</span> — {f.error}
                   </li>
                 ))}
@@ -810,6 +924,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
               groupBy={groupBy}
               layoutOf={reviewPrefs.layoutOf}
               onLayout={reviewPrefs.setLayout}
+              projectNames={projectNames}
+              projectNamesFailed={projectsRead.isError}
               actions={{
                 renderRow: (row, opts) => (
                   <ReviewListRow
@@ -837,6 +953,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
                 ),
                 open: openRow,
                 keep: (picked) => void sweepRows(picked),
+                confirmKeep: askToSweep,
                 busy,
                 renderInline: (row) => {
                   const opened = openOf(row);
@@ -885,7 +1002,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           )}
 
           {filter !== "history" && shownOfTotal && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-foreground/65">
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 type-meta text-foreground/65">
               <span>{shownOfTotal}</span>
             </div>
           )}
@@ -912,6 +1029,22 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
           onAskSettled={askSettled}
         />
       )}
+
+      <ConfirmModal
+        isOpen={confirmFor !== null}
+        onClose={() => setConfirmFor(null)}
+        onConfirm={() => void confirmSweep()}
+        title={t("sweep.confirm.title", { n: confirm?.total ?? 0 })}
+        consequence={
+          confirm && confirmFor ? (
+            <SweepConfirmBody confirm={confirm} scope={confirmFor.scope} />
+          ) : null
+        }
+        confirmLabel={t("sweep.confirm.label", { n: confirm?.total ?? 0 })}
+        confirmColor="primary"
+        isConfirmDisabled={!confirm || confirm.total === 0}
+        isPending={batchApprove.isPending}
+      />
 
       <ConfirmModal
         isOpen={alwaysFor !== null}

@@ -79,6 +79,7 @@ const OVERVIEW: KindOverviewLike[] = [
     ],
     spaceIds: ["w1", "w2"],
     processes: [{ id: "pb1", name: "Qualify a lead", status: "active" }],
+    madeBy: [],
   },
   {
     profileId: "p-task",
@@ -96,6 +97,7 @@ const OVERVIEW: KindOverviewLike[] = [
     ],
     spaceIds: [],
     processes: [],
+    madeBy: [],
   },
 ];
 
@@ -219,6 +221,18 @@ describe("a kind's page", () => {
       ["Owner", "in", "/kinds/deal"],
       ["Manages", "in", "/kinds/deal"],
     ]);
+    // Two relations the same way to one kind (Owner, Manages to Deal) each
+    // name themselves; a lone relation keeps the direction's plain label.
+    expect(kindLinkRows(OVERVIEW[0]!).map((l) => l.shared)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    // The very same link read twice is one row.
+    const twice = {
+      links: [OVERVIEW[1]!.links[0]!, OVERVIEW[1]!.links[0]!],
+    };
+    expect(kindLinkRows(twice)).toHaveLength(1);
     // A relation with no name says its slug, humanized; none when unread.
     expect(kindLinkRows(OVERVIEW[1]!)[0]!.relation).toBe("Blocks");
     expect(kindLinkRows(null)).toEqual([]);

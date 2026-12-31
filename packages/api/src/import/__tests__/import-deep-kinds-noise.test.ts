@@ -101,9 +101,9 @@ const SLUGS = new Set(KINDS.keys());
 
 describe("rule 4 on a whole note: companies need evidence (finding 6dfcf36d)", () => {
   const body = [
-    "GitHub Copilot, Cursor, et leurs cousins promettent de révolutionner le développement.",
-    "Les organisations non gouvernementales agissent sans territoire : Greenpeace influence les politiques environnementales.",
-    "• Souveraineté numérique (Europe vs GAFAM).",
+    "GitHub Copilot, Cursor, et leurs cousins aident à écrire le code du site du club.",
+    "Les organisations non gouvernementales soutiennent la sortie : Greenpeace informe sur les questions environnementales.",
+    "• Indépendance numérique (Europe vs GAFAM).",
     "Jane Roe a rejoint Acme Labs l'an dernier.",
     // Past the atomic size: a shorter note is not split (rule 6).
     "Autre ligne de la note. ".repeat(30),
@@ -116,7 +116,7 @@ describe("rule 4 on a whole note: companies need evidence (finding 6dfcf36d)", (
         title: "Cursor",
         properties: {
           industry: "SaaS",
-          description: "Concurrent direct cité : IDE intégré.",
+          description: "Outil souvent cité : IDE intégré.",
         },
         confidence: 0.9,
       },
@@ -215,7 +215,7 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
     }
   }
 
-  it("drops the unlinked copies, then keeps one record per 400 words, the richest", async () => {
+  it("drops the unlinked copies, then keeps one record per section, the richest", async () => {
     const out = await deepStructureImportItems(
       [item("Livre complet", body)],
       // A long note is read in parts: the first part answers for the note.
@@ -228,14 +228,16 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
       (o) => o.op === "create_entity" && o.ref !== "src0"
     );
     // 68 drawn: 17 copies linked to nothing else are not made (rule 5a),
-    // 51 remain, the cap is ceil(12,988 / 400) = 33 (rule 5b).
+    // 51 remain. The note has 68 sections, so its limit is 68, not the
+    // ceil(12,988 / 400) = 33 of its words (rule 5b follows the sections).
     expect(out.stats.extractedDropped).toEqual({
       "section-copy": 17,
       "no-own-content": 0,
-      "over-note-cap": 18,
+      "over-note-cap": 0,
       "restates-note": 0,
+      "section-limit": 0,
     });
-    expect(drawn).toHaveLength(33);
+    expect(drawn).toHaveLength(51);
     // The richest are kept: every idea with a field or a link.
     const kept = new Set(drawn.map((o) => o.title));
     for (let j = 1; j < SECTIONS; j += 2) {
@@ -261,7 +263,7 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
         o.targetRef === "src0" &&
         o.type === "derived_from"
     );
-    expect(fromNote).toHaveLength(33);
+    expect(fromNote).toHaveLength(51);
   });
 
   it("a short note keeps up to five", async () => {
@@ -270,7 +272,9 @@ describe("rule 5 on a whole note: records of their own, a bounded number (findin
         item(
           "Court",
           // Short, but past the atomic size (rule 6).
-          `Une note courte avec cinq idées et une sixième.\n${"Autre ligne de la note. ".repeat(30)}`
+          // Two sections: with no passage quoted, the one-per-section
+          // rule places none of the ideas, so the cap is what is tested.
+          `Une note courte avec cinq idées et une sixième.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
         ),
       ],
       clientAnswering({
@@ -316,7 +320,7 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
   const body = [
     ...essay(8, 180),
     `Lus ici : ${THINKERS.join(", ")}.`,
-    "Les organisations non gouvernementales agissent sans territoire : Greenpeace influence les politiques.",
+    "Les organisations non gouvernementales soutiennent la sortie : Greenpeace informe les cyclistes.",
   ].join("\n");
   const answer = {
     entities: [
@@ -343,7 +347,7 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
     relations: [],
   } as Answer;
 
-  it("keeps every person and organisation the essay names; the cap bounds the rest", async () => {
+  it("keeps every person and organisation the essay names; the limit follows the sections", async () => {
     const out = await deepStructureImportItems(
       [item("Essai", body)],
       clientAnswering(answer),
@@ -356,20 +360,21 @@ describe("rule 5 counts what a note says, not who it names (finding fd7e758c)", 
     const people = made.filter((o) => o.profileSlug === "person");
     expect(people.map((o) => o.title)).toEqual(THINKERS);
     expect(made.filter((o) => o.profileSlug === "company")).toHaveLength(1);
-    // ceil(about 1,480 / 400) = 4, at least 5: five of the eight ideas. (The
-    // drop count is per part read, so it is not asserted.)
-    expect(made.filter((o) => o.profileSlug === "idea")).toHaveLength(5);
-    expect(out.stats.extractedDropped["over-note-cap"]).toBeGreaterThan(0);
+    // The essay has 8 sections, so its limit is 8 (not the 5 of its words):
+    // all eight ideas are kept. A note of one section keeps the word limit
+    // (extracted-records-note-limit-sections.test.ts). (The drop count is per
+    // part read, so it is not asserted.)
+    expect(made.filter((o) => o.profileSlug === "idea")).toHaveLength(8);
   });
 });
 
 describe("title variants of one record are one record (finding 6dfcf36d)", () => {
   it("folds accents, case, punctuation and a plural, never two different names", () => {
-    expect(variantTitleKey("Fond d'investissement étatique")).toBe(
-      variantTitleKey("Fonds d’investissement Etatique")
+    expect(variantTitleKey("Fond d'entraide fédéré")).toBe(
+      variantTitleKey("Fonds d’entraide Federe")
     );
-    expect(variantTitleKey("Fonds d'investissement étatiques")).toBe(
-      variantTitleKey("fond d investissement etatique")
+    expect(variantTitleKey("Fonds d'entraide fédérés")).toBe(
+      variantTitleKey("fond d entraide federe")
     );
     expect(variantTitleKey("Max Weber")).not.toBe(
       variantTitleKey("Max Webern")
@@ -381,15 +386,17 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
     const out = await deepStructureImportItems(
       [
         item(
-          "Etat investisseur",
-          `Un fonds d'investissement étatique financerait les communs.\n${"Autre ligne de la note. ".repeat(30)}`
+          "Club solidaire",
+          // Two sections, so no idea (none quotes a passage) is folded by the
+          // one-per-section rule before the merge.
+          `Un fonds d'entraide fédéré financerait les réparations.\n## Suite\n${"Autre ligne de la note. ".repeat(30)}`
         ),
       ],
       clientAnswering({
         entities: [
-          "Fond d'investissement étatique",
-          "Fonds d'investissement Etatique",
-          "Fonds d’investissement étatiques",
+          "Fond d'entraide fédéré",
+          "Fonds d'entraide Federe",
+          "Fonds d’entraide fédérés",
         ].map((title, n) => ({
           tempId: `f${n}`,
           profileSlug: "idea",
@@ -405,9 +412,7 @@ describe("title variants of one record are one record (finding 6dfcf36d)", () =>
     const made = (out.operations as unknown as Op[]).filter(
       (o) => o.op === "create_entity" && o.ref !== "src0"
     );
-    expect(made.map((o) => o.title)).toEqual([
-      "Fond d'investissement étatique",
-    ]);
+    expect(made.map((o) => o.title)).toEqual(["Fond d'entraide fédéré"]);
     expect(out.stats.duplicatesMerged).toBe(2);
   });
 });

@@ -65,6 +65,7 @@ import {
   statusSignalRaised,
   type CurrentHold,
   type SessionStageHistoryEntry,
+  liveRelationWhere,
 } from "@synap/database";
 import type { ProjectTrack } from "@synap/database/schema";
 import {
@@ -373,7 +374,10 @@ async function stageEnteredEvents(
       refs: { sessionId },
       stageKey: e.stageKey,
       fromStage: typeof e.fromStage === "string" ? e.fromStage : null,
-      via: e.via === "approval" ? ("approval" as const) : ("advance" as const),
+      via:
+        e.via === "approval" || e.via === "hands_off_window"
+          ? e.via
+          : ("advance" as const),
     };
   });
 }
@@ -680,6 +684,7 @@ export async function readStatusOf(
           eq(relations.type, "works_at"),
           inArray(relations.sourceEntityId, thingIds),
           access.predicate(relations),
+          liveRelationWhere(),
           thingStatusFloor(userId)
         )
       )

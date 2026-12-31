@@ -62,7 +62,7 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...actual,
     getBoss: () => ({ send: async () => "job" }),
     dispatchLifecycleTransition: async () => undefined,
-    emitSideEffects: async () => undefined,
+    dispatchOwed: async () => 0,
   };
 });
 vi.mock("../utils/automation-fire.js", async (importOriginal) => {
@@ -91,6 +91,7 @@ import { executeGuardStep } from "./steps/control-flow.js";
 import { executeOutputStep } from "./steps/output.js";
 import type { StepContext } from "./automation-executor-types.js";
 import { FIXES_FINDING_AUTOMATION as CARD } from "./__fixtures__/fixes-finding-automation.js";
+import { automationsMovingOnFact } from "./move-named-on-fact.js";
 
 const FOUNDER = randomUUID();
 const AGENT = randomUUID(); // an agent the founder created (posts dev facts)
@@ -148,6 +149,10 @@ beforeAll(async () => {
     tables.map((t) => [getTableConfig(t).name, t])
   ).values())
     await h.client!.exec(pgliteTableDdl(t));
+  // The producer key's index (0502): what makes a second owe of it a no-op.
+  await h.client!.exec(
+    `create unique index event_outbox_dedupe on event_outbox (dedupe_key) where dedupe_key is not null`
+  );
   await h.client!.query(
     `insert into users (id, email, user_type, created_by_user_id) values
        ($1, 'founder@example.test', 'human', null),
@@ -226,6 +231,111 @@ describe("a merged PR closes the findings it names (stored automation)", () => {
     expect(fired.map((f) => [f.automationId, f.runWorkspaceId])).toEqual([
       [RULE, BUILDER],
     ]);
+  });
+
+  it("an unverified run (a code-host delivery) moves nothing and says why (finding 56960c4a)", async () => {
+    const ctx = {
+      trigger: { payload: { data: fact() }, subject: null },
+      steps: {},
+      automation: { id: RULE, state: CARD.state },
+    } as unknown as StepContext;
+    const close = CARD.flowDefinition.nodes.find((n) => n.id === "close")!;
+    const out = await executeOutputStep(
+      close.data as never,
+      ctx,
+      BUILDER,
+      {
+        automationRunId: "run-0",
+        automationId: RULE,
+        chainDepth: 0,
+        rootRunId: "run-0",
+        chainAutomationIds: [],
+        unverified: true,
+      } as never,
+      FOUNDER,
+      FOUNDER,
+      { nodeId: "close", stepRunId: "sr-0" }
+    );
+    expect(out).toMatchObject({
+      status: "unverified",
+      moved: 0,
+      outcomes: [{ entityId: FINDING, result: "unverified" }],
+    });
+    const { rows } = await h.client!.query<{
+      status: string;
+      properties: Record<string, unknown>;
+    }>(`select status, properties from entities where id = $1`, [FINDING]);
+    expect(rows[0]!.status).toBe("fixing");
+    expect(rows[0]!.properties.evidence).toBe("9 Dec: 8 findings still open");
+  });
+
+  it("the person's automation is the one an unverified merge would set off, only when its body names a record", async () => {
+    expect(
+      await automationsMovingOnFact({
+        userId: FOUNDER,
+        eventType: "dev.pr_merged",
+        data: fact(),
+      })
+    ).toEqual([CARD.name]);
+    expect(
+      await automationsMovingOnFact({
+        userId: FOUNDER,
+        eventType: "dev.pr_merged",
+        data: fact({ body: "No finding named here." }),
+      })
+    ).toEqual([]);
+    expect(
+      await automationsMovingOnFact({
+        userId: FOUNDER,
+        eventType: "dev.pr_closed",
+        data: fact(),
+      })
+    ).toEqual([]);
+  });
+
+  it("an automation with any other step an unverified run holds is asked about too, a read-only one is not", async () => {
+    const flow = (outputType: string) => ({
+      nodes: [
+        { id: "t", type: "trigger", data: { label: "t" } },
+        {
+          id: "x",
+          type: "output",
+          data: { label: "x", outputType, config: {} },
+        },
+      ],
+      edges: [{ id: "e", source: "t", target: "x" }],
+    });
+    const ids: string[] = [];
+    for (const [name, outputType] of [
+      ["Writes on merge", "entity_update"],
+      ["Only notes state", "set_state"],
+    ] as const) {
+      const id = randomUUID();
+      ids.push(id);
+      await h.client!.query(
+        `insert into automations (id, name, workspace_id, created_by, status, trigger_type, trigger_config, flow_definition, state)
+         values ($1, $2, $3, $4, 'active', 'event', $5::jsonb, $6::jsonb, '{}'::jsonb)`,
+        [
+          id,
+          name,
+          BUILDER,
+          FOUNDER,
+          JSON.stringify(CARD.triggerConfig),
+          JSON.stringify(flow(outputType)),
+        ]
+      );
+    }
+    try {
+      const names = await automationsMovingOnFact({
+        userId: FOUNDER,
+        eventType: "dev.pr_merged",
+        data: fact({ body: "No finding named here." }),
+      });
+      expect(names).toEqual(["Writes on merge"]);
+    } finally {
+      for (const id of ids)
+        await h.client!.query(`delete from automations where id = $1`, [id]);
+    }
   });
 
   it("its steps move the named finding to fixed, with the PR in its evidence", async () => {

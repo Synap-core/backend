@@ -106,6 +106,7 @@ async function reviewOf(over: Record<string, unknown>) {
   const [enriched] = await enrichProposalsForDisplay([row as never], VIEWER);
   return {
     row,
+    enriched: enriched as unknown as { targetName?: string },
     review: (enriched as unknown as { review: ProposalReviewModel }).review,
   };
 }
@@ -533,7 +534,7 @@ describe("delete removal — what disappears", () => {
     for (const c of review.changes) expect(c).not.toHaveProperty("drift");
   });
 
-  it("a document delete is hard: recoverable false (same as the planner), no entity counts", async () => {
+  it("a document delete is soft: recoverable (same as the planner), no entity counts", async () => {
     const { review, row } = await reviewOf({
       proposalType: "delete",
       targetType: "document",
@@ -542,7 +543,7 @@ describe("delete removal — what disappears", () => {
     });
     expect(review.removal).toMatchObject({
       kind: "document",
-      recoverable: false,
+      recoverable: true,
     });
     expect(review.removal!.recoverable).toBe(revertableForRow(row as never));
     expect(review.removal).not.toHaveProperty("propertyCount");
@@ -550,12 +551,15 @@ describe("delete removal — what disappears", () => {
   });
 
   it("an entity the viewer cannot read gets NO counts — absent, never 0", async () => {
-    const { review } = await reviewOf({
+    const { review, enriched } = await reviewOf({
       proposalType: "delete",
       targetId: ENTITY_HIDDEN,
-      data: { changeType: "delete" },
+      data: { changeType: "delete", targetName: "Hidden thing" },
     });
     expect(review.removal).toEqual({ kind: "entity", recoverable: true });
+    expect(enriched.targetName).toBe("a record you cannot open");
+    // Neither its title now nor the one stored on the request, anywhere.
+    expect(JSON.stringify(enriched)).not.toContain("Hidden thing");
   });
 
   it("a non-delete carries no removal", async () => {

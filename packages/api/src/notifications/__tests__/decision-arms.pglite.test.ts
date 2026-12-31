@@ -1,5 +1,5 @@
 /**
- * DECISION ARMS (P5) — on PGlite: the REAL `session-unblock-notify` reactor,
+ * DECISION ARMS (P5) — on PGlite: the REAL unblock rule,
  * the REAL arm settle (`decision-arms.ts`) and the REAL dependency reads
  * (`openBlockerIds`, `readDependencyState` → `deriveOpenBlockers`, the
  * `notTaken` record read as `skipped`). Captured, and why: the notification
@@ -35,7 +35,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("@synap/events", () => ({
   registerReactor: () => {},
-  emitSideEffects: async () => {},
 }));
 
 vi.mock("../NotificationService.js", () => ({
@@ -63,7 +62,7 @@ vi.mock("../../services/focus-sessions/complete-session.js", () => ({
 }));
 
 import { allSchemaTables, pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
-import { sessionUnblockNotifyReactor } from "../session-unblock-reactor.js";
+import { hearUnblock, unblockHears } from "../../__tests__/hear-unblock.js";
 import { resolveDecisionArms } from "../../services/focus-sessions/decision-arms.js";
 
 const OWNER = "user-owner";
@@ -139,8 +138,8 @@ async function accepted(decisionId: string) {
       category: "done",
     },
   } as never;
-  expect(sessionUnblockNotifyReactor.match!(ev)).toBe(true);
-  await sessionUnblockNotifyReactor.handler(ev, {} as never);
+  expect(unblockHears(ev)).toBe(true);
+  await hearUnblock(ev);
 }
 
 /** The close door's emit (`focus_session.closed`) for a session. */
@@ -153,8 +152,8 @@ async function closed(sessionId: string) {
     workspaceId: null,
     data: { sessionId },
   } as never;
-  expect(sessionUnblockNotifyReactor.match!(ev)).toBe(true);
-  await sessionUnblockNotifyReactor.handler(ev, {} as never);
+  expect(unblockHears(ev)).toBe(true);
+  await hearUnblock(ev);
 }
 
 const statusOf = async (id: string) =>

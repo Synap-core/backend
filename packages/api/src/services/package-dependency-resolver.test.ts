@@ -80,6 +80,12 @@ vi.mock("./template-apply/layer-one.js", () => ({
   applyLayerOne: mockCreateWorkspace,
 }));
 
+// Which space holds a template by identity is SQL, driven on PGlite by
+// `template-apply/template-apply.contract.pglite.test.ts`. Here: none does.
+vi.mock("./installed-template-space.js", () => ({
+  spaceHoldingTemplate: vi.fn(async () => null),
+}));
+
 vi.mock("./compose-overlay.js", () => ({
   composeOntoBaseWorkspace: mockComposeOntoBase,
 }));
@@ -110,8 +116,9 @@ vi.mock("../routers/hub-protocol/utils.js", () => ({
 // A capability dependency's presence check (pod-wide, or in the target
 // space). Nothing is installed in these scenarios; the `found` path is pinned
 // on PGlite by `capabilities/addon.lifecycle.pglite.test.ts`.
-vi.mock("./capabilities/container-address.js", () => ({
-  findContainerByAddress: vi.fn(async () => undefined),
+vi.mock("./capabilities/container-address.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  findInstalledFor: vi.fn(async () => undefined),
 }));
 
 import { resolvePackageDependencies } from "./package-dependency-resolver.js";
@@ -518,6 +525,7 @@ describe("resolvePackageDependencies", () => {
         definition: { slug: "grants" },
         // W3a: the transitive overlay is recorded in the base's installedPacks.
         overlay: { slug: "grants", version: undefined },
+        fromCatalog: true,
       });
 
       // The ONLY workspace created is the BASE (operations) — never grants.
@@ -1168,6 +1176,7 @@ describe("resolvePackageDependencies", () => {
         userId: USER,
         definition: { slug: "enterprise-os" },
         overlay: { slug: "enterprise-os", version: undefined },
+        fromCatalog: true,
       });
       // Its playbooks are seeded into the primary domain.
       expect(mockApplyPostWorkspace).toHaveBeenCalledWith(

@@ -46,7 +46,12 @@
  * as it is where the change belongs.
  */
 
-import { useMemo, type ReactNode } from "react";
+import {
+  useContext,
+  useMemo,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { Button } from "@heroui/react";
 import type {
   AttachedSurfaceRef,
@@ -78,6 +83,8 @@ import {
   type ModuleCellSource,
 } from "./markdown-model";
 import { HtmlFrame, NotRun } from "./html-frame";
+import { keepsPageStarts, pageStartsOf, type PageStarts } from "./page-starts";
+import { trpc } from "../../../../lib/trpc";
 import { humanizeBytes } from "../../../../lib/format";
 import { moduleFrameAnchor } from "./use-frame-context";
 import {
@@ -89,6 +96,7 @@ import {
   type CellFramePageInit,
   type ModuleFrameIdentity,
 } from "./module-frame";
+import { FillRegionContext } from "./fill-height";
 import { useHostModules, type HostModuleSource } from "./use-host-modules";
 import {
   localCellFrameHost,
@@ -243,6 +251,7 @@ export function ModuleCell({
   local,
   bundleSlug,
   pageInit,
+  pageStarts,
   narrow,
 }: {
   source: ModuleCellSource;
@@ -305,6 +314,8 @@ export function ModuleCell({
   bundleSlug?: string;
   /** A page cell's place, for its init (`ModuleFrame`). */
   pageInit?: CellFramePageInit | null;
+  /** Synap's own board only (`page-starts.ts`). */
+  pageStarts?: PageStarts;
   /** The host's search and stage filter (`ModuleFrame`): not part of the frame's key. */
   narrow?: CellFrameViewNarrow | null;
 }) {
@@ -374,10 +385,37 @@ export function ModuleCell({
           readOnly={localHost.readOnly}
           {...(!local && bundleSlug ? { bundleSlug } : {})}
           {...(pageInit ? { pageInit } : {})}
+          {...(pageStarts ? { pageStarts } : {})}
           {...(narrow ? { narrow } : {})}
         />
       );
   }
+}
+
+/**
+ * Synap's own board: a `ModuleCell` whose frame keeps the notes of its pages'
+ * starts for the person reading (`page-starts.ts`). It waits to know who that
+ * is; when that read fails the board runs without the notes.
+ */
+function BoardCell(props: ComponentProps<typeof ModuleCell>) {
+  const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
+  const userId = me.data?.id;
+  const pageStarts = useMemo(
+    () => (userId ? pageStartsOf(userId) : undefined),
+    [userId]
+  );
+  if (me.isLoading)
+    return (
+      <>
+        {props.cover ?? (
+          <RendererSkeleton
+            fill={props.fill}
+            subject={props.subject ?? "cell"}
+          />
+        )}
+      </>
+    );
+  return <ModuleCell {...props} {...(pageStarts ? { pageStarts } : {})} />;
 }
 
 /**
@@ -487,6 +525,8 @@ export function CellByKey({
    */
   narrow?: CellFrameViewNarrow | null;
 }) {
+  // In a bounded region a filling cell's box stretches with its frame.
+  const stretch = useContext(FillRegionContext) && fill;
   // The pod's cell, or a local pack's (`local:<slug>:<key>`): the seam.
   const query = useCellDefinition(cellKey);
   // How the cell is presented is the CELL's declaration (`presentation`,
@@ -578,9 +618,10 @@ export function CellByKey({
       </div>
     );
   }
+  const boxClass = `flex flex-col gap-2${stretch ? " min-h-0 flex-1" : ""}`;
   if (htmlPage) {
     return (
-      <div className="flex flex-col gap-2">
+      <div className={boxClass}>
         <HtmlFrame
           html={htmlPage.html}
           // The host's lens (the record's space); else the cell's own.
@@ -598,9 +639,17 @@ export function CellByKey({
     );
   }
   if (!source) return <>{fallback}</>;
+  const Cell = keepsPageStarts({
+    cellKey,
+    row: query.data,
+    review: !!review,
+    local: !!query.local,
+  })
+    ? BoardCell
+    : ModuleCell;
   return (
-    <div className="flex flex-col gap-2">
-      <ModuleCell
+    <div className={boxClass}>
+      <Cell
         source={source}
         identity={{ ...identity, typeKey: cellKey }}
         workspaceId={workspaceId}
@@ -655,6 +704,21 @@ export function useDrawsCell(
 }
 
 /**
+ * Whether the cell drawing `subject` declared it draws a document edit over
+ * the document (`proposed-edit`, frame contract 54): the check `CellByKey`
+ * makes before it hands one over, from the same read. False while it is read.
+ */
+export function useDrawsProposedEdit(
+  subject: RendererSubject,
+  workspaceId: string | null
+): boolean {
+  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
+  const cellKey = state.state === "resolved" ? drawn.cellKey : null;
+  const cell = useCellDefinition(cellKey ?? "");
+  return cellKey !== null && cellDeclaresInput(cell.data, "proposed-edit");
+}
+
+/**
  * A frame identity naming only its anchor (none: an empty identity), and,
  * when the page shows the selected step beside the flow (`hostSelects`), the
  * host filter that asks the frame for it (`MAP_HOST_SELECTS`: a frame that
@@ -668,6 +732,29 @@ export function frameAnchorIdentity(
     ...(anchor ? { anchor } : {}),
     ...(hostSelects ? { filters: { ...MAP_HOST_SELECTS } } : {}),
   };
+}
+
+/** What a cell drawing `subject` is told it draws. */
+export function subjectIdentity(
+  subject: RendererSubject,
+  anchor?: FrameAnchor | null,
+  hostSelects = false
+): Omit<ModuleFrameIdentity, "typeKey"> {
+  switch (subject.kind) {
+    case "view":
+      return { viewId: subject.viewId };
+    case "document":
+      // A document a request would create has no id yet: its frame is anchored
+      // to nothing and draws its proposed body.
+      return subject.documentId ? { documentId: subject.documentId } : {};
+    case "entity":
+      return { entityId: subject.entityId, profileSlug: subject.profileSlug };
+    default:
+      return frameAnchorIdentity(
+        subjectFrameAnchor(subject, anchor),
+        hostSelects
+      );
+  }
 }
 
 /** A surface the object opens on, as the page is handed it to draw. */
@@ -790,7 +877,11 @@ export function RenderedObject({
    */
   narrow?: CellFrameViewNarrow | null;
 }) {
-  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
+  const { state, drawn } = useDrawnRenderer(
+    subject,
+    { workspaceId },
+    { asChosen: Boolean(proposed) }
+  );
   const words: RendererWordSubject =
     subject.kind === "view"
       ? "view"
@@ -848,21 +939,7 @@ export function RenderedObject({
   // The one resolution's cell, or the one the person picked over it.
   const cellKey = drawn.cellKey;
   if (cellKey) {
-    const identity: Omit<ModuleFrameIdentity, "typeKey"> =
-      subject.kind === "view"
-        ? { viewId: subject.viewId }
-        : subject.kind === "document"
-          ? // A document a request would create has no id yet: its frame
-            // is anchored to nothing and draws its proposed body.
-            subject.documentId
-            ? { documentId: subject.documentId }
-            : {}
-          : subject.kind === "entity"
-            ? { entityId: subject.entityId, profileSlug: subject.profileSlug }
-            : frameAnchorIdentity(
-                subjectFrameAnchor(subject, anchor),
-                hostSelects
-              );
+    const identity = subjectIdentity(subject, anchor, hostSelects);
     const fallbackNode = own(false);
     return (
       <div className="flex flex-col gap-3">

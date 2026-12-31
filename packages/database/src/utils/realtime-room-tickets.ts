@@ -15,8 +15,8 @@
  *            the loser of a race, a replay, another document or an expired
  *            ticket all get null.
  *   live   → the sweep: which connections behind open ticket sockets still
- *            stand (the key, or for a pod app's rotating key its connection
- *            slot, and the person still on the pod); for a session's ticket
+ *            stand (the key, or for a pod app's rotating key its sign-in's
+ *            live successor, and the person still on the pod); for a session's ticket
  *            (0470), whether its Kratos session has not expired and its
  *            person is still on the pod (`liveSessionTickets`).
  *
@@ -365,6 +365,7 @@ interface KeyRow {
   userId: string;
   keyType: string;
   instanceId: string | null;
+  oauthFamilyId: string | null;
   isActive: boolean;
   revokedAt: Date | null;
   expiresAt: Date | null;
@@ -378,8 +379,11 @@ const keyIsLive = (k: KeyRow, now: Date) =>
 /**
  * Of these connection keys, the ones whose connection still stands: the key
  * itself is live, or — a pod app's person key rotates every hour
- * (`mintPodAppPersonToken` revokes the slot's previous key) — another live
- * `app_person` key holds the same connection slot (person × `instance_id`).
+ * (`mintPodAppPersonToken` revokes the family's previous key) — another live
+ * `app_person` key holds the same SIGN-IN: the same connection slot (person ×
+ * `instance_id`) and the same refresh family (0592). A browser signed out is
+ * not kept open by the person's other browser. A key from before 0592 names no
+ * family: its socket closes once and the app takes a new ticket.
  * Either way the person must still hold access to the pod. A failed read
  * throws: an unanswered question is not "ended".
  */
@@ -403,6 +407,7 @@ export async function liveTicketConnections(
       userId: apiKeys.userId,
       keyType: apiKeys.keyType,
       instanceId: apiKeys.instanceId,
+      oauthFamilyId: apiKeys.oauthFamilyId,
       isActive: apiKeys.isActive,
       revokedAt: apiKeys.revokedAt,
       expiresAt: apiKeys.expiresAt,
@@ -422,6 +427,7 @@ export async function liveTicketConnections(
         userId: apiKeys.userId,
         keyType: apiKeys.keyType,
         instanceId: apiKeys.instanceId,
+        oauthFamilyId: apiKeys.oauthFamilyId,
         isActive: apiKeys.isActive,
         revokedAt: apiKeys.revokedAt,
         expiresAt: apiKeys.expiresAt,
@@ -436,13 +442,13 @@ export async function liveTicketConnections(
           ])
         )
       )) as KeyRow[];
-    const slots = new Set(
-      successors
-        .filter((s) => keyIsLive(s, now))
-        .map((s) => `${s.userId}\u0000${s.instanceId}`)
+    const signIn = (k: KeyRow) =>
+      `${k.userId}\u0000${k.instanceId}\u0000${k.oauthFamilyId ?? ""}`;
+    const signIns = new Set(
+      successors.filter((s) => keyIsLive(s, now)).map(signIn)
     );
     for (const k of rotated) {
-      if (slots.has(`${k.userId}\u0000${k.instanceId}`)) standing.push(k);
+      if (signIns.has(signIn(k))) standing.push(k);
     }
   }
 

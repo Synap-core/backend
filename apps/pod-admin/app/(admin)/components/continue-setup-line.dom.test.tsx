@@ -132,6 +132,7 @@ vi.mock("../../../lib/kratos-flow", () => ({
 }));
 
 import { AdminShell } from "./admin-shell";
+import { DesktopWindowProvider } from "../../_lib/desktop-window";
 import { en } from "./copy";
 import type { ConsoleRole } from "../../../lib/route-policy";
 
@@ -175,6 +176,22 @@ const warningMark = () =>
   host.querySelector("header button span[data-keep-access-mark]") !== null;
 
 describe("the console shell's Continue setup line", () => {
+  it("in a desktop app window: the page and the line, no top bar", async () => {
+    h.start = answered({ due: true, next: "start:access" });
+    await act(async () => {
+      root.render(
+        <DesktopWindowProvider value>
+          <AdminShell role="admin" operations={null}>
+            <p data-page>The members page</p>
+          </AdminShell>
+        </DesktopWindowProvider>
+      );
+    });
+    expect(host.querySelector("[data-page]")).not.toBeNull();
+    expect(host.querySelector("header")).toBeNull();
+    expect(line(), "what waits for the person stays").not.toBeNull();
+  });
+
   it("on a deep page, while setup is due, names the step and leads to it; the ⚠ waits", async () => {
     h.start = answered({ due: true, next: "start:access" });
     await mount();
@@ -188,7 +205,7 @@ describe("the console shell's Continue setup line", () => {
     expect(drawn!.dataset.continueSetup).toBe("start:access");
     expect(drawn!.closest("main")).not.toBeNull();
     expect(drawn!.textContent).toContain(
-      "Setup isn’t finished. Step 5 of 5: Keep your access"
+      "Setup isn’t finished. Step 6 of 6: Keep your access"
     );
     const doors = drawn!.querySelectorAll("a");
     expect(doors.length, "one action").toBe(1);
@@ -212,7 +229,7 @@ describe("the console shell's Continue setup line", () => {
     expect(line()?.querySelector("a")?.getAttribute("href")).toBe(
       "/start/tools"
     );
-    expect(line()?.textContent).toContain("Step 2 of 5");
+    expect(line()?.textContent).toContain("Step 2 of 6");
     expect(warningMark()).toBe(true);
   });
 

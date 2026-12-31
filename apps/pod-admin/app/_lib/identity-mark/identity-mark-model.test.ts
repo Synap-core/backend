@@ -57,12 +57,11 @@ describe("identityMarkFace", () => {
 
 describe("glyphIcon", () => {
   it("maps a kebab lucide name to the bundled icon, and an unknown one to null", () => {
-    expect(glyphIcon("briefcase")).toBe(null);
+    expect(glyphIcon("briefcase")).toBe(Briefcase);
     expect(glyphIcon("building-2")).not.toBe(null);
     expect(glyphIcon("git-pull-request")).not.toBe(null);
-    expect(glyphIcon("no-such-glyph")).toBe(null);
     // Not carried by this bundle: the mark draws the initials, never a cube.
-    expect(glyphIcon("briefcase")).not.toBe(Briefcase);
+    expect(glyphIcon("no-such-glyph")).toBe(null);
   });
 });
 

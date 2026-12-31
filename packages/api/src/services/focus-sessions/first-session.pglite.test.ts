@@ -115,10 +115,6 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   broadcastNotification: vi.fn(async () => undefined),
 }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
-}));
 vi.mock("../../utils/ai-feedback-events.js", () => ({
   emitAiDecision: vi.fn(async () => undefined),
 }));

@@ -64,10 +64,19 @@ export const WAIT_EFFECT_KINDS = [
   "settle_stage_child",
   "settle_arms",
   "regrade_gate",
+  // Criteria the AI judge could not grade, on a session that is not paused.
+  "regrade_checks",
   "meet_outcome",
   "close_proposal",
   "stale_session",
   "notify",
+  // A cron automation's slot came (S5b): its run starts through the run door
+  // with the slot's claim, the poll's own (`schedule:<automationId>:<slotMs>`).
+  "run_flow",
+  // A record's declared date came: one `entity.date_reached` fact is owed.
+  "record_date",
+  // An unverified fact no verified copy settled in time: the person is asked.
+  "ask_about_fact",
 ] as const;
 export type WaitEffectKind = (typeof WAIT_EFFECT_KINDS)[number];
 
@@ -122,13 +131,32 @@ export const WAIT_EVENT_TYPES = {
 /** The `events.subject_type` of a Wait's history rows. */
 export const WAIT_EVENT_SUBJECT_TYPE = "wait";
 
+/**
+ * What may wait beyond the transition subjects: an `automation` waits for its
+ * next cron slot (origin `schedule`, S5b). It is no transition subject (its
+ * status moves leave no transition), so it is added HERE, for Waits only,
+ * never to `TRANSITION_SUBJECT_TYPES`. The door's allowlist is both lists.
+ * An `observation` waits for a verified copy of itself (origin
+ * `unverified_fact`) before a person is asked about it.
+ */
+export const WAIT_ONLY_SUBJECT_TYPES = ["automation", "observation"] as const;
+export type WaitOnlySubjectType = (typeof WAIT_ONLY_SUBJECT_TYPES)[number];
+export type WaitSubjectType = TransitionSubjectType | WaitOnlySubjectType;
+
+/** Does it only wait? Then it has no status, and is never paused on a hold. */
+export function isWaitOnlySubjectType(
+  subjectType: string
+): subjectType is WaitOnlySubjectType {
+  return (WAIT_ONLY_SUBJECT_TYPES as readonly string[]).includes(subjectType);
+}
+
 /** A Wait as the door reads and returns it (one `waits` row). */
 export interface WaitRecord {
   id: string;
   /** The owner: the person the Wait acts for (its facts are read under them). */
   userId: string;
   workspaceId: string | null;
-  subjectType: TransitionSubjectType;
+  subjectType: WaitSubjectType;
   subjectId: string;
   /** A part of the subject: a question's key, a stage; null = the subject itself. */
   subjectPart: string | null;

@@ -59,7 +59,8 @@ export async function POST(req: Request) {
   } else if (
     body?.action === "tools" ||
     body?.action === "projects" ||
-    body?.action === "apps"
+    body?.action === "apps" ||
+    body?.action === "ai"
   ) {
     procedure = "onboarding.recordStartStep";
     input = { step: body.action, patch: {} };
@@ -69,7 +70,8 @@ export async function POST(req: Request) {
   } else {
     return Response.json(
       {
-        error: "action must be intent, tools, projects, apps, access or skip",
+        error:
+          "action must be intent, tools, projects, apps, ai, access or skip",
       },
       { status: 400 }
     );

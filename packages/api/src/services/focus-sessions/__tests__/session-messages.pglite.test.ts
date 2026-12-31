@@ -42,6 +42,9 @@ const h = vi.hoisted(() => ({
   mentions: [] as Array<Record<string, unknown>>,
 }));
 
+vi.mock("../needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const schema = await import("@synap/database/schema");
@@ -56,10 +59,6 @@ vi.mock("@synap/database", async (importOriginal) => {
     oweMessageEvent: async () => null,
     dispatchMessageEvent: async () => undefined,
   };
-});
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
 });
 vi.mock("../../../notifications/expo-push.js", () => ({
   sendExpoPush: async () => ({ sent: 1, revoked: 0, failed: 0 }),

@@ -70,9 +70,9 @@ const GUARDED: ReadonlyArray<{ name: string; home: string; door: string }> = [
 const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
   {
     [`${FOCUS}/block-output.ts`]: {
-      count: 4,
+      count: 3,
       reaches:
-        "block (the writer behind fileAsk: its stamp, and the slot as stamped for the push and the guidance)",
+        "block (the writer behind fileAsk: its stamp, and the slot as stamped for the guidance)",
     },
     [`${FOCUS}/param-slots.ts`]: {
       count: 2,
@@ -81,7 +81,7 @@ const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
     },
     [`${FOCUS}/evaluations/record.ts`]: {
       count: 1,
-      reaches: "criterion_grade, criterion_escalation",
+      reaches: "criterion_grade, criterion_question",
     },
     [`${FOCUS}/start-orchestrator.ts`]: {
       count: 1,
@@ -95,6 +95,10 @@ const HUMAN_SLOT_BUILDERS: Record<string, { count: number; reaches: string }> =
       count: 1,
       reaches:
         "output_mutations (updateFocusSession), session_start (createFocusSession)",
+    },
+    [`${FOCUS}/slotless-room-question.ts`]: {
+      count: 1,
+      reaches: "output_mutations (updateFocusSession)",
     },
     "packages/api/src/services/document-patch/ask-slots.ts": {
       count: 1,

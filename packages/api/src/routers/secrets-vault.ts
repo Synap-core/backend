@@ -66,8 +66,9 @@ import type {
 } from "@synap-core/types";
 import { makeVaultReference } from "@synap-core/types/vault";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
+import { displayNameForUser } from "./proposals/helper-functions.js";
 import { auditLog } from "../utils/audit-log.js";
-import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
+import { softDeleteSecret } from "../services/vault-secret-delete.js";
 import {
   assertMayDecideProposal,
   assertMayDecideProposalAt,
@@ -250,7 +251,7 @@ function usesRemaining(
 
 /**
  * Batched `users` lookup for a set of ids → best-effort display label
- * (name → email → raw id) + agent/user kind. One query for N grants/audit
+ * (`displayNameForUser` → raw id) + agent/user kind. One query for N grants/audit
  * rows rather than N queries.
  */
 async function resolveActorLabels(
@@ -260,12 +261,21 @@ async function resolveActorLabels(
   if (ids.length === 0) return new Map();
   const rows = await db.query.users.findMany({
     where: inArray(users.id, ids),
-    columns: { id: true, name: true, email: true, userType: true },
+    columns: {
+      id: true,
+      name: true,
+      email: true,
+      userType: true,
+      agentMetadata: true,
+    },
   });
   return new Map(
     rows.map((u) => [
       u.id,
-      { label: u.name ?? u.email ?? u.id, isAgent: u.userType === "agent" },
+      {
+        label: displayNameForUser(u) ?? u.id,
+        isAgent: u.userType === "agent",
+      },
     ])
   );
 }
@@ -689,46 +699,19 @@ export const secretsVaultRouter = router({
   /**
    * Soft-delete a secret via the capability write-gate (used by the headless
    * Hub `DELETE /vault/secrets/:id` door). Unlike `delete` (owner-only), this
-   * keys off the LOADED row's workspaceId through `assertWorkspaceWrite`
+   * keys off the LOADED row's workspaceId through `softDeleteSecret`
    * (editor+ member of the row's workspace, or the owner for an ownerless
    * pod-wide secret). NEVER hard-deletes — grants/audit reference the row, and
    * `resolveVaultSecret` already returns null for a soft-deleted secret (lazy
    * grant death). Active grants therefore need no cascade.
+   *
+   * It deletes at once, so it is only ever run for the person: the Hub door
+   * asks the gate first and files an agent's call as a `secret/delete` proposal.
    */
   deleteSecret: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
-      const userId = ctx.userId;
-      const secret = await db.query.secrets.findFirst({
-        where: eq(secrets.id, input.id),
-        columns: { id: true, workspaceId: true, userId: true, deletedAt: true },
-      });
-      if (!secret || secret.deletedAt) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Secret not found" });
-      }
-
-      // Write-gate on the LOADED row's workspaceId (never a request-supplied
-      // one). For an ownerless pod-wide secret the owner is the secret's userId.
-      await assertWorkspaceWrite(db, userId, {
-        workspaceId: secret.workspaceId,
-        ownerId: secret.userId,
-      });
-
-      await db
-        .update(secrets)
-        .set({ deletedAt: new Date(), deletedBy: userId })
-        .where(eq(secrets.id, input.id));
-
-      auditLog({
-        subjectType: "secret",
-        action: "delete",
-        phase: "completed",
-        subjectId: input.id,
-        userId,
-        workspaceId: secret.workspaceId ?? undefined,
-        data: { id: input.id },
-      });
-
+      await softDeleteSecret(ctx.userId, input.id);
       return { success: true as const };
     }),
 
@@ -1384,7 +1367,7 @@ export const secretsVaultRouter = router({
       const grants: SecretGrantView[] = grantRows.map((g) => toGrantView(g));
 
       // Resolve actor type (user vs agent) for the audit rows — one batched
-      // users lookup, best-effort label (name → email → raw id).
+      // users lookup, best-effort label (`displayNameForUser` → raw id).
       const actorById = await resolveActorLabels(
         auditRows.map((r) => r.userId)
       );

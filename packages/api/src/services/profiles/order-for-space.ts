@@ -31,6 +31,7 @@ export async function orderProfilesForSpace<
 ): Promise<{
   profiles: Array<P & { relevance?: KindRelevance }>;
   relevanceError?: string;
+  hiddenByExtensions?: number;
 }> {
   const read = await withKindRelevance(reader, workspaceId, profiles);
   // The rule's answer decides, always. Only an UNTOLD row falls back: to its

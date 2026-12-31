@@ -19,6 +19,7 @@
  * locked re-check keeps the second from inserting) — not Postgres' lock wait.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { eventOutboxDedupeIndexDdl } from "../../../__tests__/pglite-ddl.js";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => {
@@ -230,11 +231,16 @@ beforeAll(async () => {
       }
     }
   }
+  await h.client!.exec(eventOutboxDedupeIndexDdl());
   // A KNOWN principal (Sites W2 S2): an id with no `users` row is an unknown
   // principal and reads no pod-level row (pod-wide globals, pod-visible
-  // workspaces) — `podReaderWhere`. This fixture models provisioned users.
+  // workspaces) — `podReaderWhere`. Nor does a person with no seat, so this
+  // fixture's people are pod members.
   await h.client!.exec(
     `insert into users (id, email) values ('${USER}', '${USER}@example.test')`
+  );
+  await h.client!.exec(
+    `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), '${USER}', 'member')`
   );
 }, 120_000);
 

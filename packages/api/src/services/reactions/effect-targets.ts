@@ -9,6 +9,8 @@
  */
 import {
   and,
+  automationRuns,
+  automations,
   db,
   entities,
   eq,
@@ -160,6 +162,43 @@ export async function readEffectTarget(
             ownerUserId: row.userId,
             workspaceId: row.workspaceId,
             name: slot.label?.trim() || null,
+          }
+        : null;
+    }
+    case "automation": {
+      const [row] = await db
+        .select({
+          userId: automations.createdBy,
+          workspaceId: automations.workspaceId,
+          name: automations.name,
+        })
+        .from(automations)
+        .where(eq(automations.id, target.subjectId))
+        .limit(1);
+      return row
+        ? {
+            ownerUserId: row.userId,
+            workspaceId: row.workspaceId,
+            name: row.name?.trim() || null,
+          }
+        : null;
+    }
+    case "automation_run": {
+      const [row] = await db
+        .select({
+          userId: automations.createdBy,
+          workspaceId: automationRuns.workspaceId,
+          name: automations.name,
+        })
+        .from(automationRuns)
+        .innerJoin(automations, eq(automations.id, automationRuns.automationId))
+        .where(eq(automationRuns.id, target.subjectId))
+        .limit(1);
+      return row
+        ? {
+            ownerUserId: row.userId,
+            workspaceId: row.workspaceId,
+            name: row.name?.trim() || null,
           }
         : null;
     }

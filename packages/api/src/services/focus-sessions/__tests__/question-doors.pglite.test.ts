@@ -26,6 +26,9 @@ const h = vi.hoisted(() => ({
   notified: 0,
 }));
 
+vi.mock("../needs-you-raised.js", async () => ({
+  ...(await import("../../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -54,7 +57,6 @@ vi.mock("@synap/events", async (importOriginal) => {
     ...actual,
     getBoss: () => ({ send: async () => "job" }),
     dispatchLifecycleTransition: vi.fn(async () => true),
-    emitSideEffects: vi.fn(async () => undefined),
     registerReactor: vi.fn(),
   };
 });

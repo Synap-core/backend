@@ -133,7 +133,7 @@ const storyUrlOf = (
   storyId: string | undefined
 ) =>
   source.url && storyId
-    ? `${source.url.replace(/\/+$/, "")}/?path=/story/${encodeURIComponent(storyId)}`
+    ? `${source.url.replace(/(?<!\/)\/+$/, "")}/?path=/story/${encodeURIComponent(storyId)}`
     : undefined;
 
 interface Group {

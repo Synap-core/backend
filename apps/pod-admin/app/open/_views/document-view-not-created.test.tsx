@@ -111,6 +111,7 @@ vi.mock("../../../lib/trpc", async () => ({
         approvalProgress: { invalidate() {} },
       },
       activity: { list: { invalidate() {} } },
+      documents: { versions: { list: { invalidate() {} } } },
       signals: { invalidate() {} },
     }),
     surfaces: { context: { useQuery: () => ({ data: { brand: null } }) } },
@@ -175,7 +176,29 @@ vi.mock("../../../lib/trpc", async () => ({
       repair: { useMutation: () => ({ mutate() {}, isPending: false }) },
     },
     documents: {
-      // The header's release mark (versions plan b24e4f1a): none read here.
+      // "Make a page": the door's mutation and a made page's source note
+      // (not under test here; a page made from no document says nothing).
+      madePages: {
+        useQuery: () => ({ data: undefined, isError: false, refetch() {} }),
+      },
+      makePage: {
+        useMutation: () => ({
+          mutate() {},
+          reset() {},
+          isPending: false,
+          isError: false,
+          error: null,
+          data: undefined,
+        }),
+      },
+      pageSource: {
+        useQuery: () => ({
+          data: { madeFrom: null },
+          isError: false,
+          refetch() {},
+        }),
+      },
+      // The version line under the title: still loading here, none drawn.
       versions: {
         list: {
           useQuery: () => ({ data: undefined, isError: false, refetch() {} }),

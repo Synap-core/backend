@@ -283,8 +283,10 @@ export function stirlingCallFor<V extends PdfVerb>(
     case "pdf.info":
       return std("/api/v1/security/get-info-on-pdf", {}, "json");
     case "pdf.from_document":
-      // A document is sent as its readable Markdown (`run-pdf-verb.ts`).
-      return std(toPdfRouteFor("text/markdown")!.path);
+      // A document is sent as its readable Markdown, a page as its HTML
+      // (`run-pdf-verb.ts` picks the route).
+      if (!toPdf) throw new Error("pdf.from_document needs its route");
+      return std(toPdf.path, toPdf.fields);
   }
   throw new Error(`No engine call for ${String(verb)}`);
 }
@@ -363,7 +365,7 @@ export async function callStirling(
   return { bytes, mimeType: sniffOutput(bytes, spec.output) };
 }
 
-function transportRefusal(err: unknown, timeoutMs: number): VerbRefusal {
+export function transportRefusal(err: unknown, timeoutMs: number): VerbRefusal {
   if ((err as { name?: unknown } | null)?.name === "TimeoutError") {
     return refuse(
       pdfText("pdf.refusal.engine_timeout", {
@@ -400,7 +402,7 @@ function fileBodyRefusal(err: unknown): unknown {
 }
 
 /** A short reason out of the engine's error body (Spring problem JSON or text). */
-async function engineErrorDetail(res: Response): Promise<string> {
+export async function engineErrorDetail(res: Response): Promise<string> {
   let text = "";
   try {
     text = (await res.text()).slice(0, 2000);
@@ -435,7 +437,10 @@ function tooLargeRefusal(): VerbRefusal {
 }
 
 /** Read the body, refusing (and cancelling) past the cap. */
-async function readCapped(res: Response, timeoutMs: number): Promise<Buffer> {
+export async function readCapped(
+  res: Response,
+  timeoutMs: number
+): Promise<Buffer> {
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > STIRLING_RESPONSE_MAX_BYTES) {
     await res.body?.cancel().catch(() => undefined);
@@ -470,7 +475,7 @@ const ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
  * The type the bytes really are, checked against what the verb expects. An
  * engine answering 200 with an HTML error page must not be stored as a PDF.
  */
-function sniffOutput(bytes: Buffer, expected: PdfOutputKind): string {
+export function sniffOutput(bytes: Buffer, expected: PdfOutputKind): string {
   const isPdf = bytes.subarray(0, PDF_MAGIC.length).equals(PDF_MAGIC);
   const isZip = bytes.subarray(0, ZIP_MAGIC.length).equals(ZIP_MAGIC);
   switch (expected) {

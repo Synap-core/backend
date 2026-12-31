@@ -36,6 +36,12 @@ describe("computeRevisedEnvelope: an install request's package and reach are pin
     // so a revise must not rename what the person approves.
     ["name", "Totally harmless"],
     ["description", "Does nothing."],
+    // The title and the first line of the card, and what it says it runs.
+    ["targetName", "Another title"],
+    ["_summary", "Another line."],
+    ["risks", []],
+    // A field added later.
+    ["somethingNew", "x"],
   ])("refuses a revise that changes %s", (field, value) => {
     expect(() =>
       computeRevisedEnvelope({
@@ -44,6 +50,16 @@ describe("computeRevisedEnvelope: an install request's package and reach are pin
         patch: { kind: "envelope", fields: { [field]: value } },
       })
     ).toThrow(new RegExp(field));
+  });
+
+  it("refuses the summary the card shows first", () => {
+    expect(() =>
+      computeRevisedEnvelope({
+        proposalType: "capability.install",
+        envelope: INSTALL,
+        summary: "Another line.",
+      })
+    ).toThrow(/_summary/);
   });
 
   it("refuses it at the nested level a patch's own `data` reaches", () => {
@@ -76,5 +92,43 @@ describe("computeRevisedEnvelope: an install request's package and reach are pin
     expect(merged.params).toEqual({ channel: "b" });
     expect(merged.kind).toBe("automation");
     expect(merged.installReach).toBe("space");
+  });
+});
+
+describe("computeRevisedEnvelope: a removal of many records is pinned whole", () => {
+  const REMOVAL = {
+    changeType: "delete_pack",
+    targetType: "entity",
+    data: {
+      schema: "delete_pack/1",
+      batchId: "b",
+      filedAt: "2026-12-29T00:00:00.000Z",
+      total: 1,
+      kinds: [{ kind: "note", count: 1 }],
+      items: [{ ref: "r1", name: "Old", kind: "note" }],
+    },
+  };
+
+  it.each([
+    ["items", [{ ref: "r2", name: "Mine", kind: "note" }]],
+    ["filedAt", "2026-12-30T00:00:00.000Z"],
+    ["total", 0],
+    ["kinds", []],
+  ])("refuses a revise that changes %s, with why", (field, value) => {
+    for (const kind of ["inner", "envelope"] as const) {
+      expect(() =>
+        computeRevisedEnvelope({
+          proposalType: "delete_pack",
+          envelope: REMOVAL,
+          patch: {
+            kind,
+            fields:
+              kind === "inner"
+                ? { [field]: value }
+                : { data: { ...REMOVAL.data, [field]: value } },
+          },
+        })
+      ).toThrow(/what the person approves: which records are deleted/);
+    }
   });
 });

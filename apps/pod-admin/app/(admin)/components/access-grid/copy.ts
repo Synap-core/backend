@@ -29,6 +29,13 @@ export const en = {
   "filter.space": "Space",
   "filter.anySpace": "All",
 
+  "group.label": "Group by",
+  "group.role": "Role",
+
+  // Grouped by role.
+  "role.none": "No role",
+  "role.ofPod": "{role} of the pod",
+
   // Holder types: the groups and the Type chip's values.
   "kind.computer": "Computers",
   "kind.agent": "Agents",
@@ -43,6 +50,10 @@ export const en = {
   "grid.cell.held": "{holder}, {area}: {level}, held by {source}",
   "grid.cell.unread": "{holder}, {area}: couldn’t read",
   "grid.ended": "Ended",
+  "grid.role.aria": "Roles and what each allows in every area",
+  "grid.differs.customised": "customised",
+  "grid.differs.narrowed": "narrowed",
+  "grid.cell.differs": "{cell}, {state} from its role",
   "grid.hosted": "on {computer}",
   "grid.capped": "Capped by {name}",
 
@@ -93,6 +104,12 @@ export const fr: Catalog<typeof en> = {
   "filter.space": "Espace",
   "filter.anySpace": "Tous",
 
+  "group.label": "Grouper par",
+  "group.role": "Rôle",
+
+  "role.none": "Sans rôle",
+  "role.ofPod": "{role} du pod",
+
   "kind.computer": "Ordinateurs",
   "kind.agent": "Agents",
   "kind.device": "Appareils",
@@ -105,6 +122,10 @@ export const fr: Catalog<typeof en> = {
   "grid.cell.held": "{holder}, {area} : {level}, retenu par {source}",
   "grid.cell.unread": "{holder}, {area} : lecture impossible",
   "grid.ended": "Terminé",
+  "grid.role.aria": "Les rôles et ce que chacun permet dans chaque domaine",
+  "grid.differs.customised": "personnalisé",
+  "grid.differs.narrowed": "restreint",
+  "grid.cell.differs": "{cell}, {state} par rapport à son rôle",
   "grid.hosted": "sur {computer}",
   "grid.capped": "Limité par {name}",
 

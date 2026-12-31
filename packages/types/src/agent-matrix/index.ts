@@ -94,10 +94,13 @@ export const GOVERNANCE_RUNGS = [
   "denied-by-rule",
   "admin-actions",
   "force-propose",
+  "home-space-change",
   "project-filing",
   "agent-set-off-automation",
   "withdraws-persons-ask",
   "releases-blocker-not-its-own",
+  "whole-rewrite",
+  "page-code",
   "approved-skill-edit",
   "criteria-change",
   "possible-duplicate",
@@ -119,13 +122,14 @@ export const GOVERNANCE_RUNGS = [
   "lifecycle-terminal",
   "born-final",
   "lifecycle-reopen",
+  "reopens-finished",
   "host-asks-first",
 ] as const;
 export type GovernanceRung = (typeof GOVERNANCE_RUNGS)[number];
 
 /**
  * The rungs a new `auto` rule can change: those decided BELOW the rules store
- * (rung 2.8 of `decideAgentPolicy` — 2.85 closing a thing, which a rule naming
+ * (rung 2.8 of `decideAgentPolicy` — 2.85 closing or reopening a thing, which a rule naming
  * the exact write may widen; 5 "writes require proposal"; 9 the ask-first
  * default). Everything above it (the floors, an untrusted source,
  * the daily limit, kind / tool / channel gates) no rule reaches, so the
@@ -137,6 +141,7 @@ export const RULE_WIDENABLE_RUNGS = [
   "writes-require-proposal",
   "lifecycle-terminal",
   "born-final",
+  "reopens-finished",
 ] as const satisfies ReadonlyArray<GovernanceRung>;
 
 /**

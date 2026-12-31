@@ -28,6 +28,7 @@ import {
   type PackageUpdateApplyResult,
   type PackageUpdateChange,
   type PackageUpdateChoice,
+  type PackageUpdateReceipt,
 } from "@synap-core/types/package-updates";
 
 import {
@@ -35,16 +36,22 @@ import {
   MARKET_SOURCE_COMPARATOR_VERSION,
 } from "../capabilities/market-source.js";
 import {
+  isPersonsKind,
   loadInstalledStandaloneRows,
   loadStandaloneRows,
+  mayWriteStandalone,
   writeStandaloneRow,
   type StandaloneKind,
   type WriteOutcome,
 } from "../capabilities/reconcile-standalone-configs-to-templates.js";
 import type { Context } from "../../types/context.js";
-import { planPackageRows, type PlannedRow } from "./plan.js";
+import { planPackageRows, type PlannedRow, type UpdateViewer } from "./plan.js";
 import { applyWholePackageUpdate } from "./apply-whole.js";
-import { actingAgentOf, packageUpdateRefusal } from "./refusals.js";
+import {
+  actingAgentOf,
+  packageUpdateRefusal,
+  refuseAgentCaller,
+} from "./refusals.js";
 import { listInstalledPackages } from "./standing.js";
 import {
   getPackageUpdateReceipt,
@@ -121,6 +128,7 @@ function buildRowWrites(
     const merged: Record<string, unknown> = {};
     const nextBaseline: Record<string, unknown> = { ...merge.nextBaseline };
     const changes: PackageUpdateChange[] = [];
+    const saidNo = new Set(resolved.source.saidNo);
 
     for (const field of p.fields) {
       const key = `${rowId}:${field.key}`;
@@ -135,6 +143,8 @@ function buildRowWrites(
       const value = valueFor(choice, field, key);
       // Decided: the catalog's value is the new starting point (D4).
       nextBaseline[field.key] = field.desired;
+      if (choice === "mine") saidNo.add(field.key);
+      else saidNo.delete(field.key);
       if (value && !deepEqual(value.write, resolved.live[field.key])) {
         merged[field.key] = value.write;
         changes.push({
@@ -154,6 +164,7 @@ function buildRowWrites(
         ...resolved.source,
         packageVersion: version,
         comparatorVersion: MARKET_SOURCE_COMPARATOR_VERSION,
+        saidNo: [...saidNo],
         baseline: nextBaseline,
       },
     };
@@ -184,15 +195,18 @@ function buildRowWrites(
 
 export async function applyPackageUpdate(
   ctx: Context,
-  rawInput: ApplyPackageUpdateInput
+  rawInput: ApplyPackageUpdateInput,
+  viewer: UpdateViewer = { userId: ctx.userId as string }
 ): Promise<PackageUpdateApplyResult> {
   const input = applyPackageUpdateInputSchema.parse(rawInput);
+  if (viewer.own)
+    refuseAgentCaller(ctx, "Only a person accepts the update of their items.");
   // A space or capability package is applied as a whole, through its own
   // door (`apply-whole.ts`); `acceptDataChanges` is that space update's.
   const installed = await loadInstalledStandaloneRows({
     packageSlugs: [input.slug],
   });
-  if (installed.length === 0) {
+  if (installed.length === 0 && !viewer.own) {
     const whole = (await listInstalledPackages()).find(
       (p) =>
         p.slug === input.slug && packageUpdateComparedBy(p.kind) === "package"
@@ -201,7 +215,8 @@ export async function applyPackageUpdate(
   }
   // The rows this door applies field by field (view, skill, automation,
   // agent template) change no records.
-  const planned = await planPackageRows(input.slug);
+  // Only what they may write: every write below is one its door lets through.
+  const planned = await planPackageRows(input.slug, viewer);
   refuseUngovernedAgentWrite(
     ctx,
     input.slug,
@@ -219,16 +234,35 @@ export async function applyPackageUpdate(
   const writes = buildRowWrites(input.slug, planned, input.choices);
   const proposalIds: string[] = [];
   const landed: PackageUpdateChange[] = [];
+  const head = planned[0]!.resolved;
+  const record = () =>
+    recordPackageUpdateReceipt({
+      slug: head.source.packageSlug,
+      kind: head.adapter.catalogKind,
+      name: head.catalogName,
+      fromVersion: head.source.packageVersion,
+      toVersion: head.catalogVersion,
+      userId: ctx.userId as string,
+      changes: landed,
+      source: "person",
+    });
   for (const w of writes) {
     if (!w.needed) continue;
     const { resolved } = w.planned;
-    const outcome: WriteOutcome = await writeStandaloneRow({
-      kind: resolved.adapter.kind,
-      ctx,
-      id: resolved.row.id as string,
-      merged: w.merged,
-      metadata: w.metadata,
-    });
+    let outcome: WriteOutcome;
+    try {
+      outcome = await writeStandaloneRow({
+        kind: resolved.adapter.kind,
+        ctx,
+        id: resolved.row.id as string,
+        merged: w.merged,
+        metadata: w.metadata,
+      });
+    } catch (err) {
+      // What landed before it is in History, with its Undo.
+      if (landed.length > 0) await record();
+      throw err;
+    }
     if (outcome.status === "proposed") {
       if (outcome.proposalId) proposalIds.push(outcome.proposalId);
     } else {
@@ -236,19 +270,33 @@ export async function applyPackageUpdate(
     }
   }
 
-  const head = planned[0]!.resolved;
-  const receipt = await recordPackageUpdateReceipt({
-    slug: head.source.packageSlug,
-    kind: head.adapter.catalogKind,
-    name: head.catalogName,
-    fromVersion: head.source.packageVersion,
-    toVersion: head.catalogVersion,
-    userId: ctx.userId as string,
-    changes: landed,
-    source: "person",
-  });
+  const receipt = await record();
   if (proposalIds.length > 0) return { status: "proposed", proposalIds };
   return { status: "applied", receipt };
+}
+
+/**
+ * Not a pod admin (now): only their own yes, and only over items they may
+ * write themselves. What an admin's yes changed for the pod stays an admin's
+ * to take back, also once they are none.
+ */
+async function mayTakeBack(
+  viewer: UpdateViewer,
+  receipt: PackageUpdateReceipt
+): Promise<boolean> {
+  if (receipt.appliedBy?.id !== viewer.userId || receipt.changes.length === 0)
+    return false;
+  for (const c of receipt.changes)
+    if (
+      !isPersonsKind(c.rowKind) ||
+      !(await mayWriteStandalone({
+        kind: c.rowKind,
+        id: c.rowId,
+        userId: viewer.userId,
+      }))
+    )
+      return false;
+  return true;
 }
 
 /**
@@ -262,10 +310,16 @@ export async function applyPackageUpdate(
  */
 export async function undoPackageUpdate(
   ctx: Context,
-  receiptId: string
+  receiptId: string,
+  viewer: UpdateViewer = { userId: ctx.userId as string }
 ): Promise<PackageUpdateApplyResult> {
+  if (viewer.own)
+    refuseAgentCaller(
+      ctx,
+      "Only a person takes back the update of their items."
+    );
   const receipt = await getPackageUpdateReceipt(receiptId);
-  if (!receipt) {
+  if (!receipt || (viewer.own && !(await mayTakeBack(viewer, receipt)))) {
     throw new TRPCError({
       code: "NOT_FOUND",
       message: "No such update receipt.",
@@ -275,6 +329,12 @@ export async function undoPackageUpdate(
     throw new TRPCError({
       code: "CONFLICT",
       message: `This update was already undone (${receipt.undoneAt}).`,
+    });
+  }
+  if (receipt.whole) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "This update was applied as one, so it can't be undone.",
     });
   }
   if (Date.now() > Date.parse(receipt.undoUntil)) {

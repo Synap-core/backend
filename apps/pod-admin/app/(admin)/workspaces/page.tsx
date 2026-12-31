@@ -41,10 +41,10 @@ import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { PageFallback, PageHeader, PageShell } from "../components/page-header";
 import {
   navHref,
-  navLabel,
   objectHrefFor,
   type NavAudience,
 } from "../../../lib/console-nav";
+import { navWord } from "../components/copy";
 import { useConsoleRole } from "../components/side-nav-role";
 import { useFocusRow } from "../components/use-focus-row";
 import {
@@ -133,12 +133,12 @@ function WorkspacesInner() {
   return (
     <PageShell width="wide">
       <PageHeader
-        title={navLabel("spaces")}
+        title={navWord("spaces")}
         description={t("page.description")}
         actions={
           <>
             {query.isSuccess && (
-              <span className="text-[11.5px] tabular-nums text-foreground/65">
+              <span className="type-meta tabular-nums text-foreground/65">
                 {t("summary.line", {
                   total: counts.all,
                   active: counts.active,
@@ -260,6 +260,8 @@ function SpaceCard({
       href={spaceHref(space.id)}
       mark={
         <IdentityMark
+          kind="workspace"
+          flush
           place={{
             id: space.id,
             name: space.name,
@@ -383,7 +385,7 @@ function WorkspaceRowActions({
                 variant="light"
                 size="sm"
                 radius="sm"
-                className="w-full justify-start text-[12.5px] text-success"
+                className="w-full justify-start type-meta text-success"
                 startContent={<ArchiveRestore className="h-3.5 w-3.5" />}
                 isDisabled={archiveMutation.isPending}
                 onPress={() =>
@@ -403,7 +405,7 @@ function WorkspaceRowActions({
                     size="sm"
                     radius="sm"
                     isDisabled
-                    className="w-full justify-start text-[12.5px] text-warning"
+                    className="w-full justify-start type-meta text-warning"
                   >
                     Archive
                   </Button>
@@ -414,7 +416,7 @@ function WorkspaceRowActions({
                 variant="light"
                 size="sm"
                 radius="sm"
-                className="w-full justify-start text-[12.5px] text-warning"
+                className="w-full justify-start type-meta text-warning"
                 onPress={() => setConfirmArchive(true)}
               >
                 Archive
@@ -425,7 +427,7 @@ function WorkspaceRowActions({
                 variant="light"
                 size="sm"
                 radius="sm"
-                className="w-full justify-start text-[12.5px] text-danger"
+                className="w-full justify-start type-meta text-danger"
                 startContent={<Trash2 className="h-3.5 w-3.5" />}
                 onPress={() => setConfirmDelete(true)}
               >
@@ -592,10 +594,10 @@ function CreateWorkspaceModal({
     >
       <ModalContent>
         <ModalHeader className="flex flex-col gap-1 border-b border-foreground/[0.06] px-6 py-4">
-          <h2 className="text-[15px] font-medium text-foreground">
+          <h2 className="type-body font-medium text-foreground">
             Create space
           </h2>
-          <p className="text-[12px] text-foreground/65">
+          <p className="type-meta text-foreground/65">
             You'll be added as the owner. Profiles and members are set up in the
             app.
           </p>
@@ -604,7 +606,7 @@ function CreateWorkspaceModal({
           <div className="flex flex-col gap-1.5">
             <label
               htmlFor="ws-name"
-              className="text-[12px] font-medium text-foreground/70"
+              className="type-meta font-medium text-foreground/70"
             >
               Name
             </label>
@@ -621,7 +623,7 @@ function CreateWorkspaceModal({
           <div className="flex flex-col gap-1.5">
             <label
               htmlFor="ws-desc"
-              className="text-[12px] font-medium text-foreground/70"
+              className="type-meta font-medium text-foreground/70"
             >
               Description (optional)
             </label>

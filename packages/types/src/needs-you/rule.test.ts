@@ -73,16 +73,17 @@ describe("from_system: no real asker", () => {
   });
 
   // M3: each producer left after be#295 asks on someone's behalf. The slot
-  // shapes are the producers' own (api `fileCriterionSlot`,
-  // `askToContinueRun`, `paramOwedSlots`); a rule that sends a cause to the
+  // shapes are the producers' own (an agent's ask, `askToContinueRun`,
+  // `paramOwedSlots`); a rule that sends a cause to the
   // system fold turns its row red.
   it.each([
     [
-      "evaluate_session's criterion escalation (fileCriterionSlot)",
+      "a criterion's grade the agent asked",
       {
         owner: "human",
         kind: "criterion",
         criterionKey: "tests-pass",
+        askedBy: AGENT,
         blockedReason: "decision",
         owedSince: ago(DAY),
         ask: { mode: "choose", options: [{ label: "Met" }] },
@@ -112,6 +113,73 @@ describe("from_system: no real asker", () => {
     ],
   ])("needs you: %s", (_name, slot) => {
     expect(classifyOwedAsk(slot, live, NOW)).toBe("needs_you");
+  });
+
+  // Decision 472bad3b (24 Dec 2026): "The agent keeps it. No card."
+  describe("a check the AI failed twice", () => {
+    /** As the pod filed it until 25 Dec 2026 (session b1cf0714). */
+    const oldCard: NeedsYouSlotFacts & { key: string; label: string } = {
+      key: "check-reviewed",
+      label: "Check: A review is recorded",
+      kind: "criterion",
+      owner: "human",
+      status: "pending",
+      criterionKey: "reviewed",
+      blockedReason: "decision",
+      owedSince: ago(DAY),
+      ask: {
+        mode: "choose",
+        options: [
+          { label: "Pass", value: "pass" },
+          { label: "Fail", value: "fail" },
+        ],
+      },
+    };
+
+    it("a card filed before the change is in no list, whatever the session does", () => {
+      for (const session of [
+        live,
+        { ...live, turnInFlight: true },
+        { ...live, blocksOpenPr: true },
+        { ...live, status: "closed" },
+      ])
+        expect(classifyOwedAsk(oldCard, session, NOW)).toBeNull();
+    });
+
+    it("a grade addressed to the person stays: declared on its output, or asked by an agent", () => {
+      const made = { key: "review", label: "Review", status: "done" };
+      expect(
+        classifyOwedAsk(
+          { ...oldCard, outputKey: "review" },
+          { ...live, expectedOutputs: [made] },
+          NOW
+        )
+      ).toBe("needs_you");
+      expect(classifyOwedAsk({ ...oldCard, askedBy: AGENT }, live, NOW)).toBe(
+        "needs_you"
+      );
+    });
+
+    it("it never hides a question folded behind it", () => {
+      const folded = {
+        ...ask,
+        key: "q",
+        label: "Which account?",
+        foldedInto: { key: "head" },
+      };
+      const card = {
+        ...oldCard,
+        owedSince: ago(2 * DAY),
+        foldedInto: { key: "head" },
+      };
+      expect(
+        classifyOwedAsk(
+          folded,
+          { ...live, expectedOutputs: [card, folded] },
+          NOW
+        )
+      ).toBe("needs_you");
+    });
   });
 
   it("an agent's decision ask, a gate and an external approval are real", () => {
@@ -362,6 +430,59 @@ describe("working: an agent is on it right now", () => {
         NOW
       )
     ).toBe("needs_you");
+  });
+
+  // A person deliverable is the person's whatever the agent does (as it is
+  // never Stopped): an agent that files one and keeps its turn open must not
+  // hide it from the headline (finding 676aa58e).
+  describe("a person deliverable is never Working", () => {
+    const deliverables: Array<[string, NeedsYouSlotFacts]> = [
+      ["act", { ...ask, ask: { mode: "act" } }],
+      ["provide", { ...ask, ask: { mode: "provide" } }],
+      ["form", { ...ask, ask: { mode: "form" } }],
+      [
+        "plain work (no ask)",
+        { owner: "human", askedBy: AGENT, owedSince: ago(DAY) },
+      ],
+      [
+        "criterion grade",
+        {
+          ...ask,
+          kind: "criterion",
+          criterionKey: "k",
+          ask: { mode: "choose", options: [{ label: "A" }] },
+        },
+      ],
+      ["kept-owed confirm", { ...ask, keptOwedAt: ago(DAY) }],
+    ];
+    const states: Array<[string, NeedsYouSessionFacts]> = [
+      ["a turn in flight", { ...live, turnInFlight: true }],
+      [
+        "agent work 1 minute ago",
+        { ...live, lastAgentActivityAt: ago(60_000) },
+      ],
+    ];
+    for (const [name, slot] of deliverables) {
+      for (const [state, session] of states) {
+        it(`${name} with ${state} needs you; the agent's confirm / choose is Working`, () => {
+          expect(classifyOwedAsk(slot, session, NOW)).toBe("needs_you");
+          expect(classifyOwedAsk(ask, session, NOW)).toBe("working");
+          expect(
+            classifyOwedAsk({ ...ask, ask: { mode: "confirm" } }, session, NOW)
+          ).toBe("working");
+        });
+      }
+    }
+
+    it("it still ages into Review later like any ask", () => {
+      expect(
+        classifyOwedAsk(
+          { ...ask, ask: { mode: "act" }, owedSince: ago(9 * DAY) },
+          { ...live, turnInFlight: true },
+          NOW
+        )
+      ).toBe("review_later");
+    });
   });
 
   it("an agent that asked and stopped is not working: the asking is not work (E2)", () => {

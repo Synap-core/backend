@@ -42,6 +42,7 @@ import {
   toolNotRetiredWhere,
 } from "./tools/visibility.js";
 import { presenceFactorCounts } from "./presence/proof.js";
+import { countConnectedAgentKeys } from "../routers/api-keys.js";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
 
 const logger = createLogger({ module: "onboarding-start" });
@@ -206,7 +207,7 @@ export async function readCloudAnswers(
 
   const cpUrl = (link.url ?? controlPlaneBaseUrl() ?? "")
     .trim()
-    .replace(/\/+$/, "");
+    .replace(/(?<!\/)\/+$/, "");
   if (!cpUrl) return { status: "not-linked" };
 
   let auth: Awaited<ReturnType<typeof podCpAuthHeaders>>;
@@ -307,11 +308,20 @@ export async function gatherStartFacts(input: {
   } catch (err) {
     logger.warn({ err }, "could not count the person's projects");
   }
+  // Connected AIs: the SAME keys and predicate `apiKeys.list` marks
+  // `connectedAgent` with. Null on failure, never 0.
+  let agentsConnected: number | null = null;
+  try {
+    agentsConnected = await countConnectedAgentKeys(input.userId);
+  } catch (err) {
+    logger.warn({ err }, "could not count the AIs connected for the person");
+  }
   return {
     values: input.values,
     waysIn,
     toolsInstalled,
     projectsCount,
+    agentsConnected,
     journeyStatus: input.journeyStatus,
   };
 }

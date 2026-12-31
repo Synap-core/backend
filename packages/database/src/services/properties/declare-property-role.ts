@@ -57,6 +57,8 @@ export async function declarePropertyRole(
     propertySlug: string;
     role: PropertyRole | null;
     keepExisting?: boolean;
+    /** Answer what it would do, and write nothing. */
+    dryRun?: boolean;
   }
 ): Promise<DeclarePropertyRoleResult> {
   if (input.role !== null && !isPropertyRole(input.role)) {
@@ -78,6 +80,7 @@ export async function declarePropertyRole(
       propertySlug: input.propertySlug,
       role: input.role,
       ...(input.keepExisting ? { keepExisting: true } : {}),
+      ...(input.dryRun ? { dryRun: true } : {}),
     });
   }
 
@@ -208,6 +211,12 @@ export async function declarePropertyRole(
     };
   }
 
+  if (input.dryRun)
+    return {
+      status: "declared",
+      propertyDefId: link.propertyDefId,
+      indexRows: 0,
+    };
   return db.transaction(async (tx) => {
     const t = tx as unknown as Db;
     // Move the role: the partial unique index allows one per (profile, role).

@@ -70,7 +70,10 @@ export async function fetchFederationMetadata(
   controlPlaneUrl: string
 ): Promise<FederationMetadata> {
   const target = await resolvePublicIssuerEndpoint(controlPlaneUrl);
-  const basePath = new URL(target.issuerUrl).pathname.replace(/\/+$/, "");
+  const basePath = new URL(target.issuerUrl).pathname.replace(
+    /(?<!\/)\/+$/,
+    ""
+  );
   const path = `${basePath}/federation/metadata`;
 
   let body: unknown;

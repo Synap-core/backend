@@ -35,16 +35,17 @@
  * gate.
  */
 
-import { randomUUID } from "node:crypto";
 import { db, and, eq, liveLinkWhere } from "@synap/database";
-import { cellInstances, links } from "@synap/database/schema";
+import { links } from "@synap/database/schema";
 import { sql as drizzleSql } from "drizzle-orm";
 import type { SurfaceRef, SurfaceRow } from "@synap-core/types/surfaces";
 
 import type { AccessContext } from "../../access/context.js";
 import {
   anchorWorkspaceId,
+  homeDocumentProblem,
   readAttachedSurfaces,
+  replaceDetailCellLook,
   replaceSlot,
 } from "./attach.js";
 import {
@@ -122,31 +123,17 @@ export async function setScopeHome(
         `A cell Home needs a space to live in: this ${anchor.kind === "track" ? "goal's project" : "project"} has none. Choose a view or a document.`
       );
     }
-    // A new instance of the cell becomes THE Home, replacing whatever look
-    // the slot held (a view, a document or another cell): not only cells,
-    // as an entity's cell look does (`replaceDetailCellLook`).
-    const surface: SurfaceRef = { type: "cell_instance", id: randomUUID() };
-    const out = await replaceSlot({
+    const { surface, removed } = await replaceDetailCellLook({
       anchor,
-      slot: "detail",
-      surface,
-      makeSurface: async (tx) => {
-        await tx.insert(cellInstances).values({
-          id: surface.id,
-          workspaceId,
-          userId,
-          cellType: choice.cellKey,
-          config: choice.props ?? {},
-          createdByKind: attribution.agentUserId ? "agent" : "user",
-          trustLevel: attribution.agentUserId ? "generated" : "trusted",
-        });
-      },
+      cellKey: choice.cellKey,
+      props: choice.props,
       workspaceId,
-      userId,
-      attribution,
+      ownerUserId: userId,
+      ...attribution,
+      wholeSlot: true,
       alsoInTx: input.alsoInTx,
     });
-    return { surface, removed: out.removed };
+    return { surface: surface ?? null, removed };
   }
   if (choice?.kind === "link") {
     // A website or an app: a link document, made (or found again by scope +
@@ -179,6 +166,11 @@ export async function setScopeHome(
       alsoInTx: input.alsoInTx,
     });
     return { surface, removed: out.removed };
+  }
+  if (choice?.kind === "document") {
+    // Only an HTML page or a markdown document is a Home (founder, 29 Dec 2026).
+    const notAHome = await homeDocumentProblem(choice.documentId);
+    if (notAHome) throw new Error(notAHome);
   }
   const surface: SurfaceRef | null =
     choice?.kind === "view"

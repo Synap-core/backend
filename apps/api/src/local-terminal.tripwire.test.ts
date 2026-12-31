@@ -45,28 +45,17 @@ vi.mock("@synap-core/core", () => ({
 }));
 vi.mock("@synap/database/schema", () => ({ workspaces: {} }));
 vi.mock("@synap/database", () => ({
-  // The WHERE is opaque here: `and(eq(id), eq(ownerId))` is captured as the
-  // two values, so the fake answers "does this caller own this workspace".
+  // The WHERE is opaque here: `eq(id)` is captured as its value.
   eq: (_col: unknown, value: unknown) => value,
-  and: (...values: unknown[]) => values,
+  isNamedOwner: async (_db: unknown, workspaceId: string, userId: string) =>
+    state.ownerOf.has(`${userId}:${workspaceId}`),
   db: {
     query: {
       workspaces: {
-        findFirst: vi.fn(async ({ where }: { where: unknown }) => {
-          const [workspaceId, userId] = Array.isArray(where)
-            ? (where as string[])
-            : [where as string, undefined];
-          if (
-            userId !== undefined &&
-            !state.ownerOf.has(`${userId}:${workspaceId}`)
-          ) {
-            return undefined;
-          }
-          return {
-            id: workspaceId,
-            settings: { devplane: { localTerminalEnabled: true } },
-          };
-        }),
+        findFirst: vi.fn(async ({ where }: { where: unknown }) => ({
+          id: where,
+          settings: { devplane: { localTerminalEnabled: true } },
+        })),
       },
     },
   },

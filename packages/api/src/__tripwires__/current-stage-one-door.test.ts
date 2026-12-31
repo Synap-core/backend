@@ -99,6 +99,9 @@ const ACKNOWLEDGED: Record<string, string> = {
   "api:routers/proposals/executors/dev-approval.ts":
     "dev-loop gate approval advances to the stage AFTER the gate stage (stageAfterDevGate; no stage names it: no move) — the approval IS the gate",
 
+  "api:services/proposals/hands-off-window.ts":
+    "the person's hands-off window answers a deploy approval at its own awaits stage and enters the stage after it (stageAfterDevGate); it refuses when that stage is itself a gate",
+
   // DELEGATION — passes `currentStage` to the service door rather than writing the
   // column. The heuristic below cannot distinguish an argument from a column write.
   "api:services/event-end/run-event-end.ts":
@@ -421,7 +424,7 @@ describe("tripwire: currentStage advances go through ONE door", () => {
  * wave 5: gate executor + routers, with L7.
  *
  * NOT counted (named in the door's header, not debt): a subject that already
- * holds the value, a failed subject write, a kind with no declared lifecycle.
+ * holds the value, a refused subject write, a kind with no declared lifecycle.
  */
 describe("shrink-only: direct current_stage writers that bypass step = status", () => {
   /** Lower these when a writer is retired; never raise them. */

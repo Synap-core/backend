@@ -49,7 +49,7 @@ export const closeAskEffect: TargetedEffect<"close_ask"> = {
     if (!slot || !isOwedByYouIn(slot, outputs)) return null;
     const name = questionWords(slot);
     return {
-      target,
+      target: { subjectType: "slot", subjectId: target.subjectId },
       to: "retired",
       toCategory: "lost",
       expectedFrom: "owed",
@@ -84,7 +84,6 @@ export const closeAskEffect: TargetedEffect<"close_ask"> = {
         cause: ctx.cause,
         now: new Date(),
         ownerUserId: write.ownerUserId,
-        lineKey: `${ctx.reaction.id}:${t.transitionId}`,
       });
       afterCommit = r.afterCommit;
       return r.closed;

@@ -13,7 +13,7 @@
  *
  * DB-FREE, like the sibling access suites (two-user-floor / pod-members): the
  * predicate is compiled with PgDialect and asserted structurally. That proves the
- * three properties the widening must have — a bound `pod_members` EXISTS on the
+ * three properties the widening must have — the presence gate bound to the
  * CALLER, an explicit-facet requirement, and a `workspace_id IS NULL` guard on
  * every branch that mentions the facet subquery — which is exactly what makes
  * (a)/(b)/(c) below true at runtime. It does NOT execute Postgres, so it cannot
@@ -25,7 +25,9 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
 import { entities } from "@synap/database/schema";
 import { accessScopeWhere } from "../utils/project-scope.js";
+import { podMemberPersonWhere } from "@synap/database";
 import { podParticipantWhere } from "../utils/user-visible-where.js";
+import { presentParticipantWhere } from "@synap/database";
 
 const dialect = new PgDialect();
 const compile = (sql: SQL) => dialect.sqlToQuery(sql);
@@ -48,7 +50,7 @@ const entityScope = (
   });
 
 describe("podShared floor — pod members see pod-wide SHARED entities (Wave 2)", () => {
-  it("(a) under scope:pod the predicate carries a pod_members EXISTS bound to the CALLER", () => {
+  it("(a) under scope:pod the shared branch asks that the CALLER be present in the pod", () => {
     const q = compile(entityScope(B, null));
     const sql = q.sql.toLowerCase();
 
@@ -60,20 +62,21 @@ describe("podShared floor — pod members see pod-wide SHARED entities (Wave 2)"
     expect(sql).toContain("entity_facets");
     expect(sql).toContain('"deleted_at" is null');
 
-    // The pod-membership EXISTS binds the caller, not a row owner. Since Sites
-    // W2 S2 it is a query-BUILDER subquery (lower-case `exists (select 1 …)`),
-    // not a raw template: a relational query re-qualified the raw template's
-    // column with the OUTER alias (`"entities"."user_id" = <caller>`). Anchor on
-    // the pod-SHARED branch itself (the pod-wide facet subquery it gates) and
-    // resolve its bound value — it must be the caller.
     // Decision B (2026-09-27): the facet must ALSO wear a role granted to a
-    // space the caller belongs to — `space_access` is in the arm.
+    // space the caller belongs to (`space_access` is in the arm), and the caller
+    // must be a present participant. That gate is compared with the text its own
+    // builder renders for the CALLER; who it lets through is asked of a database
+    // in `seat-sees-shared-roles.pglite.test.ts`, the pod lens included.
     expect(sql).toContain("space_access");
-    const podSharedArm = q.sql.match(
-      /"entity_facets"\."profile_id" in \(select "id" from "profiles" where .*?\) and exists \(select 1 from "pod_members" where \("pod_members"\."user_id" = \$(\d+) and "pod_members"\."removed_at" is null\)\)\) and "entity_facets"\."deleted_at" is null/
+    const norm = (s: string) => s.toLowerCase().replace(/\$\d+/g, "$");
+    const gate = compile(presentParticipantWhere(B));
+    expect(gate.params.filter((p) => String(p).startsWith("user-"))).toContain(
+      B
     );
-    expect(podSharedArm).not.toBeNull();
-    expect(q.params[Number(podSharedArm![1]) - 1]).toBe(B);
+    const arm = norm(q.sql).split('"entity_facets"."profile_id" in (')[1] ?? "";
+    expect(arm).toContain(
+      ` and ${norm(gate.sql)}) and "entity_facets"."deleted_at" is null`
+    );
     // Every USER id bound anywhere in the predicate is B's own — B's predicate
     // never carries A's. (The other params are relation-type literals.)
     const userParams = q.params.filter(
@@ -137,7 +140,12 @@ describe("podShared floor — pod members see pod-wide SHARED entities (Wave 2)"
     const probe = norm(compile(podParticipantWhere(B)).sql);
     expect(probe).toContain("pod_members");
     expect(norm(q.sql)).toContain(probe);
-    expect(norm(q.sql).split(probe).join("")).not.toContain("pod_members");
+    // The open spaces ask for a member of the pod by the same rule.
+    const member = norm(compile(podMemberPersonWhere(B)).sql);
+    expect(norm(q.sql)).toContain(member);
+    expect(
+      norm(q.sql).split(probe).join("").split(member).join("")
+    ).not.toContain("pod_members");
     expect(sql).not.toContain("entity_facets");
   });
 

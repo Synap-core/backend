@@ -29,10 +29,13 @@ import {
   eq,
   and,
   or,
+  inArray,
+  isNotNull,
   isNull,
   drizzleSql,
   entities,
   entityExternalLinks,
+  proposals,
   relations,
   secrets,
   registerIdentitySignals,
@@ -60,7 +63,42 @@ function movedAwayImportKeySql(externalId: unknown) {
 }
 
 /** nangoConnectionId sentinel for non-OAuth imports (mirrors entity-upsert-service). */
-const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
+export const DIRECT_IMPORT_CONNECTION_ID = "direct-import";
+
+/**
+ * The other half of `lookup`, which answers for LIVE records only: of these
+ * external ids, the ones whose record was removed from the pod (a link the
+ * user's record or this connection holds, onto a deleted row). Not a record
+ * removed because the import that made it was UNDONE: that may be asked again.
+ */
+export async function removedExternalIds(
+  database: typeof db,
+  args: {
+    provider: string;
+    externalIds: readonly string[];
+    userId: string;
+    connectionId: string;
+  }
+): Promise<Set<string>> {
+  if (args.externalIds.length === 0) return new Set();
+  const rows = await database
+    .select({ externalId: entityExternalLinks.externalId })
+    .from(entityExternalLinks)
+    .innerJoin(entities, eq(entities.id, entityExternalLinks.entityId))
+    .where(
+      and(
+        eq(entityExternalLinks.provider, args.provider),
+        inArray(entityExternalLinks.externalId, [...new Set(args.externalIds)]),
+        isNotNull(entities.deletedAt),
+        or(
+          eq(entities.userId, args.userId),
+          eq(entityExternalLinks.nangoConnectionId, args.connectionId)
+        ),
+        drizzleSql`NOT EXISTS (SELECT 1 FROM ${proposals} WHERE ${proposals.id} = ${entities.sourceProposalId} AND ${proposals.status} = 'reverted')`
+      )
+    );
+  return new Set(rows.map((r) => r.externalId));
+}
 
 export interface EntityLinkIdempotency {
   namespace: string;
@@ -71,7 +109,13 @@ export interface EntityLinkIdempotency {
     provider: string,
     externalId: string,
     /** Source-app url + producing connection (secrets row id) for a mirrored record. */
-    link?: { url?: string | null; connectionId?: string | null }
+    link?: {
+      url?: string | null;
+      connectionId?: string | null;
+      syncHash?: string | null;
+      /** Universal codes the record carries, as identity-signal values (`same-as.ts`). */
+      sameAs?: string[];
+    }
   ) => Promise<void>;
   /**
    * Relation-retry idempotency: entities are keyed via external-links, but
@@ -231,6 +275,7 @@ export function makeExternalLinkIdempotency(
       // produced it; an op-keyed idempotency key carries neither (sentinel).
       const linkFields = {
         ...(link?.url ? { url: link.url } : {}),
+        ...(link?.syncHash ? { syncHash: link.syncHash } : {}),
         nangoConnectionId: link?.connectionId ?? DIRECT_IMPORT_CONNECTION_ID,
       };
       await database
@@ -276,6 +321,21 @@ export function makeExternalLinkIdempotency(
           "entity-link-idempotency: external_id identity-signal write failed — the external link exists but is invisible to resolveIdentity"
         );
       });
+      // The universal codes the record carries (`same-as.ts`): a code another
+      // record already holds is left with it (never moved, never merged).
+      if (link?.sameAs?.length) {
+        await registerIdentitySignals(
+          database,
+          entityId,
+          link.sameAs.map((value) => ({ type: "external_id", value })),
+          "import"
+        ).catch((error) => {
+          logger.warn(
+            { err: error, entityId, provider: p, externalId },
+            "entity-link-idempotency: same-as identity-signal write failed — a record of another service with this code will not land on this one"
+          );
+        });
+      }
     },
     relationExists: async (sourceEntityId, targetEntityId, type) => {
       const existing = await database.query.relations.findFirst({

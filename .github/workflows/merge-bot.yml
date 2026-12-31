@@ -67,6 +67,9 @@ concurrency:
   # ONE group: two passes never run at once, so a PR is never enqueued twice
   # and a victim never run twice. A newer pending pass replaces an older one;
   # a PR's own pass lost that way is judged by the next sweep (<= 15 min).
+  # The same rule can replace every waiting sweep on a busy day, so a PR's own
+  # pass is a sweep when none has finished in the last 15 min (merge-bot.mjs,
+  # sweepIsDue).
   # A comment's pass (only dequeues, never enqueues) has its own group per
   # PR: every PR comment starts a run, most skipped by the job's `if`, and a
   # skipped run would otherwise take the one pending slot of the enqueue
@@ -127,7 +130,7 @@ jobs:
         id: reader-token
         if: ${{ vars.SYNAP_READER_APP_ID != '' }}
         continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.SYNAP_READER_APP_ID }}
           private-key: ${{ secrets.SYNAP_READER_APP_KEY }}
@@ -146,7 +149,7 @@ jobs:
         id: bot-token
         if: ${{ env.MERGE_BOT_CONFIGURED == 'true' }}
         continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.SYNAP_MERGE_BOT_APP_ID }}
           private-key: ${{ secrets.SYNAP_MERGE_BOT_KEY }}

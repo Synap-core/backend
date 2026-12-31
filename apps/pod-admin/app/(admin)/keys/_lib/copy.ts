@@ -6,6 +6,9 @@
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
+  "detail.prefix": "Key prefix",
+  "detail.unnamedSpace": "Unnamed space",
+  "detail.someone": "someone",
   "edit.open": "Change what it may do",
   "edit.title": "Change what {name} may do",
   "edit.intro":
@@ -43,6 +46,9 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
+  "detail.prefix": "Préfixe de la clé",
+  "detail.unnamedSpace": "Espace sans nom",
+  "detail.someone": "quelqu’un",
   "edit.open": "Modifier ce qu’elle peut faire",
   "edit.title": "Modifier ce que peut faire {name}",
   "edit.intro":

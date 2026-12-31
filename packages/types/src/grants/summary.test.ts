@@ -4,13 +4,17 @@
  * a key list's three access states. Each row names the wrong rule it rules out.
  */
 import { describe, expect, it } from "vitest";
-import { resolveObjectNounPlural } from "../vocabulary/index.js";
+import {
+  resolveObjectNoun,
+  resolveObjectNounPlural,
+} from "../vocabulary/index.js";
 import {
   AGENT_ALWAYS_ALLOWED,
   AGENT_GRANT_CATALOG,
   describeKeyAccess,
   KEY_ACCESS_ENDED_SENTENCE,
   KEY_ACCESS_UNGRANTED_SENTENCE,
+  NO_SPACE_ID,
   summarizeGrant,
   type GrantDraft,
 } from "./index.js";
@@ -33,6 +37,22 @@ describe("summarizeGrant — the consent line of Add to my pod", () => {
     expect(summarizeGrant(draft("package.install", "vault.redeem")).what).toBe(
       "Add packs and templates to your pod; +1 more"
     );
+  });
+});
+
+describe("summarizeGrant — the pod place (decision 097415a5)", () => {
+  // Rules out: the reserved id counted as "1 space".
+  it("names the pod place, never a count of one space", () => {
+    const s = summarizeGrant({
+      permissions: ["view.create"],
+      workspaceIds: [NO_SPACE_ID],
+    });
+    expect(s.where).toEqual(["Your pod (outside any space)"]);
+    // CONTROL: a real space is still counted.
+    expect(
+      summarizeGrant({ permissions: ["view.create"], workspaceIds: ["w1"] })
+        .where
+    ).toEqual([`1 ${resolveObjectNoun("workspace")}`]);
   });
 });
 

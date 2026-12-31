@@ -61,6 +61,23 @@ export const WORKSPACE_ROW_STEP = "workspace";
 export const RESYNC_FAILED_STEP = "reconcile";
 
 /**
+ * The same, when what threw was a space's FIRST install of the template (an
+ * adoption, or a build that never got to its kinds): the retry is a first
+ * install again, until one has succeeded.
+ */
+export const FIRST_INSTALL_FAILED_STEP = "first-install";
+
+/** Is this re-sync the template's first install onto the space? */
+export function isFirstInstall(action: TemplateApplyAction): boolean {
+  return (
+    action.kind === "resync" &&
+    (action.reason === "adopt" ||
+      action.reason === "failed-no-ledger" ||
+      action.reason === "abandoned-build")
+  );
+}
+
+/**
  * The LAST step `createWorkspaceFromDefinition` records: a ledger holding it
  * is a complete build, never resumed. Pinned to the core's source by
  * `plan.test.ts` (its last `completedSteps.push(...)`).
@@ -134,6 +151,8 @@ export function planTemplateApply(
   if (state?.state === "failed") {
     if (isFailedInLayerTwo(state))
       return { kind: "resync", reason: "failed-layer-2", reopen: true };
+    if (state.failedStep === FIRST_INSTALL_FAILED_STEP)
+      return { kind: "resync", reason: "adopt", reopen: true };
     if (state.failedStep === RESYNC_FAILED_STEP)
       return { kind: "resync", reason: "failed-resync", reopen: true };
     return resumeOrResync(state.completedSteps, "failed-no-ledger");

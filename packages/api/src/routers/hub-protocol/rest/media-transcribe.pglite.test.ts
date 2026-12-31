@@ -215,8 +215,8 @@ describe("/api/hub/media/transcribe", () => {
     const body = (await res.json()) as Body;
     expect(res.status, JSON.stringify(body)).toBe(200);
     expect(body).toMatchObject({ available: true, provider: "groq" });
-    // Asked as the key's person, not as the key's principal.
-    expect(h.sources).toHaveBeenLastCalledWith(OWNER);
+    // The routing reads the pod's engines, not a person's computers: no user.
+    expect(h.sources).toHaveBeenLastCalledWith();
   });
 
   it("GET never names the person's engines or computers to an app", async () => {
@@ -282,6 +282,14 @@ describe("/api/hub/media/transcribe", () => {
       else expect(res.status).toBe(200);
     }
     expect(limited).not.toBeNull();
+    // It says so the way a turn's error frame does: the code and the wait.
+    const body = (await limited!.clone().json()) as Record<string, unknown>;
+    expect(body.code).toBe("rate_limited");
+    expect(body.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    expect(body.retryAfterSeconds).toBeLessThanOrEqual(300);
+    expect(limited!.headers.get("Retry-After")).toBe(
+      String(body.retryAfterSeconds)
+    );
     const spent = fetchMock.mock.calls.length;
     expect((await post("chat")).status).toBe(429);
     expect(fetchMock).toHaveBeenCalledTimes(spent);

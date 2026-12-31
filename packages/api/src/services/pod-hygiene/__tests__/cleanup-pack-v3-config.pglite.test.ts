@@ -68,7 +68,6 @@ vi.mock("../../../utils/audit-log.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../notifications/notify-proposal-created-ordered.js", () => ({
@@ -122,12 +121,15 @@ vi.mock("../../governance/widen-cell.js", async () => {
 });
 vi.mock("../../../utils/profile-schema-write-access.js", async () => {
   const { TRPCError } = await import("@trpc/server");
+  const writer = async (_db: unknown, userId: string) => {
+    if (!h.schemaWriters.has(userId)) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "Not yours" });
+    }
+  };
   return {
-    assertProfileSchemaWrite: vi.fn(async (_db: unknown, userId: string) => {
-      if (!h.schemaWriters.has(userId)) {
-        throw new TRPCError({ code: "FORBIDDEN", message: "Not yours" });
-      }
-    }),
+    assertProfileSchemaWrite: vi.fn(writer),
+    // The parent kind's schema, asked for a reaction: the same writers here.
+    assertRelationReactionsWrite: vi.fn(writer),
   };
 });
 vi.mock("../../profiles/link-profile-relation.js", async () => {

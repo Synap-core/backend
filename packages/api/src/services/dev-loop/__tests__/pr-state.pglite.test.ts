@@ -435,6 +435,48 @@ describe("readPullRequestStates — the load it puts on the events hypertable", 
   });
 });
 
+describe("readPullRequestStates — a read that never settles", () => {
+  it("is joined up to 30 s, then left behind: the next read queries for itself", async () => {
+    let selects = 0;
+    // The first query never answers, however it is chained.
+    const hung: unknown = new Proxy(function () {}, {
+      get: (_t, prop) => (prop === "then" ? () => {} : () => hung),
+    });
+    const stuckOnce = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === "select") {
+          return (...args: unknown[]) =>
+            ++selects === 1 ? hung : Reflect.apply(target.select, target, args);
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const read = () =>
+      readPullRequestStates(
+        [{ repo: REPO, number: 285 }],
+        reader,
+        stuckOnce,
+        SINCE
+      );
+    const t0 = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(t0);
+    try {
+      void read();
+      clock.mockReturnValue(t0 + 30_000);
+      void read();
+      await new Promise((r) => setImmediate(r));
+      expect(selects).toBe(1);
+      clock.mockReturnValue(t0 + 30_001);
+      const states = await read();
+      expect(
+        states.get(pullRequestKey({ repo: REPO, number: 285 }))?.state
+      ).toBe("merged");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});
+
 describe("readPullRequestStates — one read per request, bounded, projected", () => {
   const DAY = 24 * 60 * 60 * 1000;
   const counting = () => {
@@ -839,6 +881,60 @@ describe("liveOnPod — the build this pod runs, measured by the producer's newe
       liveOnPod: null,
       liveOnPodUnknown: "no_measure",
     });
+  });
+
+  it("podRecorded: a newer snapshot the pod did not record does not hide an older one it did", async () => {
+    const CLI = "Synap-core/synap-cli";
+    const CLI_BUILD = "6".repeat(40);
+    const CLI_MERGE = "7".repeat(40);
+    await event(T.prMerged, 45, {
+      repo: CLI,
+      number: 601,
+      url: `https://github.com/${CLI}/pull/601`,
+      sha: CLI_MERGE,
+      intoDefault: true,
+      trust: "system",
+    });
+    const cliSnapshot = async (
+      agoMs: number,
+      notLive: string[],
+      trust: string
+    ) => {
+      const when = new Date(Date.now() - agoMs).toISOString();
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, data, user_id, workspace_id)
+         values ($1, $2, $3, $4, 'repo', $5::jsonb, $6, $7)`,
+        [
+          randomUUID(),
+          when,
+          T.repoSnapshot,
+          randomUUID(),
+          JSON.stringify({
+            repo: CLI,
+            observedAt: when,
+            trust,
+            live: { kind: "pod", sha: CLI_BUILD, notLive },
+          }),
+          OWNER,
+          WS,
+        ]
+      );
+    };
+    await cliSnapshot(90_000, [], "system");
+    // Keyed with no producer-key stamp: it may act, so it moves the repo's
+    // pointer (0559), but the pod did not record it.
+    await cliSnapshot(30_000, [CLI_MERGE.slice(0, 12)], "keyed");
+    const key = pullRequestKey({ repo: CLI, number: 601 });
+    const read = (podRecorded: boolean) =>
+      readPullRequestStates([{ repo: CLI, number: 601 }], reader, db, {
+        ...SINCE,
+        podRecorded,
+        runningBuild: { sha: CLI_BUILD, repo: CLI },
+      });
+    // Without the floor the newest snapshot answers; with it, the newest the
+    // pod recorded.
+    expect((await read(false)).get(key)?.liveOnPod).toBe(false);
+    expect((await read(true)).get(key)?.liveOnPod).toBe(true);
   });
 
   it("the session's work units carry it, from the build this process runs (SYNAP_GIT_SHA / SYNAP_GIT_REPO)", async () => {

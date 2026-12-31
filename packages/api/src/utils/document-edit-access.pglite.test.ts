@@ -34,6 +34,7 @@
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -89,19 +90,6 @@ const PORTAL_ENTITY = randomUUID();
 const CANVAS_DOC = randomUUID();
 const POD_CANVAS_DOC = randomUUID();
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 async function codeOf(p: Promise<unknown>): Promise<string> {
@@ -119,7 +107,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   await q(
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor'),($4,$2,$5,'viewer')`,
@@ -158,7 +146,9 @@ beforeAll(async () => {
     [PROJECT_ENTITY, OWNER, PROJECT_DOC, PORTAL_ENTITY, PORTAL_DOC]
   );
   await q(
-    `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project'),($5,$2,$6,$7,'visible_to')`,
+    // `state` is written out here; the shared DDL would default it to 'active'
+    // as well, so a row without it is live too.
+    `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state) values ($1,$2,$3,$4,'belongs_to_project','active'),($5,$2,$6,$7,'visible_to','active')`,
     [
       randomUUID(),
       OWNER,
@@ -403,7 +393,9 @@ describe("resolveDocumentRoomAccess = the Yjs room floor", () => {
     expect(await resolveDocumentRoomAccess(PROJ_VIEWER, PROJECT_DOC)).toBe(
       "read"
     );
-    expect(await resolveDocumentRoomAccess(CLIENT, PORTAL_DOC)).toBe("read");
+    // A portal GUEST reads released versions only; the live room carries the
+    // working draft, so a guest is not admitted to it.
+    expect(await resolveDocumentRoomAccess(CLIENT, PORTAL_DOC)).toBe("none");
     expect(await resolveDocumentRoomAccess(POD_MEMBER, SHARED_BODY_DOC)).toBe(
       "edit"
     );

@@ -30,10 +30,13 @@ const SEARCH_DELAY_MS = 250;
 export function NewRecordSheet({
   slug,
   name,
+  workspaceId,
   onClose,
 }: {
   slug: string;
   name: string;
+  /** The space it is made from (its Home, or the kind's page opened in it). */
+  workspaceId?: string;
   onClose: () => void;
 }) {
   const t = kindsT();
@@ -42,9 +45,12 @@ export function NewRecordSheet({
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
   const create = trpc.entities.create.useMutation({
+    // The caller's lens, never a pin: a pod-wide kind stays pod-wide.
+    ...(workspaceId ? { trpc: { context: { workspaceId } } } : {}),
     onSuccess: (out) => {
       void utils.entities.adminList.invalidate();
       void utils.entities.adminListProfiles.invalidate();
+      void utils.entities.countByProfileAll.invalidate();
       void utils.lifecycle.board.invalidate();
       onClose();
       const id = (out as { entity?: { id?: string } | null }).entity?.id;
@@ -82,10 +88,13 @@ export function NewRecordSheet({
 export function MarkSheet({
   slug,
   name,
+  workspaceId,
   onClose,
 }: {
   slug: string;
   name: string;
+  /** The space the role is worn in; none leaves the pod's own rule. */
+  workspaceId?: string;
   onClose: () => void;
 }) {
   const t = kindsT();
@@ -129,7 +138,11 @@ export function MarkSheet({
       onSubmit={() => {
         if (!picked) return;
         setError(null);
-        attach.mutate({ entityId: picked, profileSlug: slug });
+        attach.mutate({
+          entityId: picked,
+          profileSlug: slug,
+          ...(workspaceId ? { workspaceId } : {}),
+        });
       }}
     >
       <Input
@@ -166,12 +179,12 @@ export function MarkSheet({
                   role="radio"
                   aria-checked={picked === r.id}
                   onClick={() => setPicked(r.id)}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] hover:bg-foreground/[0.05] aria-checked:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left type-caption hover:bg-foreground/[0.05] aria-checked:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-focus"
                 >
                   <span className="min-w-0 flex-1 truncate">
                     {r.title?.trim() || t("records.untitled")}
                   </span>
-                  <span className="shrink-0 text-[12px] text-foreground/55">
+                  <span className="shrink-0 type-meta text-foreground/55">
                     {r.profileSlug}
                   </span>
                 </button>

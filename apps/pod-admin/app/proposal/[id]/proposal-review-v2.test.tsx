@@ -22,7 +22,10 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { GOVERNANCE_POLICY_SENTENCES } from "@synap-core/types/proposals";
+import {
+  GOVERNANCE_POLICY_SENTENCES,
+  placeDoubleSentence,
+} from "@synap-core/types/proposals";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
 
 vi.mock("../../(admin)/components/side-nav-role", () => ({
@@ -120,6 +123,12 @@ vi.mock("../../../lib/trpc", async () => ({
           isFetching: false,
           refetch() {},
         }),
+      },
+    },
+    // Not for this reader to do: the card keeps the request's own line.
+    tracks: {
+      requestedMove: {
+        useQuery: () => ({ data: undefined, isLoading: false }),
       },
     },
     profiles: {
@@ -451,13 +460,13 @@ describe("Advanced (ids and the raw request) is a pod admin's", () => {
   it("a pod admin sees it", () => {
     state.role = "admin";
     state.proposal = personCreate(null);
-    expect(text(render())).toMatch(/\bAdvanced\b/);
+    expect(text(render())).toMatch(/\bDetails\b/);
   });
 
   it("a member does not: no ids, no raw JSON", () => {
     state.role = "member";
     state.proposal = personCreate(null);
-    expect(text(render())).not.toMatch(/\bAdvanced\b/);
+    expect(text(render())).not.toMatch(/\bDetails\b/);
   });
 });
 
@@ -510,6 +519,54 @@ describe("a capture graph with a twin", () => {
   });
 });
 
+describe("a plan with a project that is the twin of a space", () => {
+  const plan = (doubles?: unknown) => {
+    const data = {
+      operations: [
+        {
+          op: "create_project",
+          ref: "p",
+          name: "Plongée & océan",
+        },
+      ],
+    };
+    return {
+      ...personCreate(null),
+      proposalType: "import.graph",
+      targetName: "Plongée & océan",
+      data,
+      // The pod's answer for this reader, beside the request.
+      ...(doubles ? { placeDoubles: [doubles] } : {}),
+      request: { targetType: "entity", changeType: "create", data },
+      // The pod's projection of the steps (`routers/proposals/display.ts`).
+      review: {
+        reasoning: undefined,
+        changes: [],
+        graph: {
+          isPlan: true,
+          planStepCount: 1,
+          entities: [],
+          relations: [],
+          projects: [{ ref: "p", name: "Plongée & océan" }],
+        },
+      },
+    };
+  };
+  const space = { why: "doubles_space", id: "s1", name: "Voile & océan" };
+
+  it("says so where the person approves, in the pod's words", () => {
+    state.proposal = plan(space);
+    expect(text(render())).toContain(
+      placeDoubleSentence(space as Parameters<typeof placeDoubleSentence>[0])
+    );
+  });
+
+  it("a plan with none says nothing", () => {
+    state.proposal = plan();
+    expect(render()).not.toContain("data-place-double");
+  });
+});
+
 describe("the record card", () => {
   it("one record is named once, by the page header, and drawn without a box", () => {
     state.proposal = personCreate(null);
@@ -526,6 +583,61 @@ describe("the record card", () => {
     expect(card).not.toContain("data-record-kind");
     expect(html).not.toContain('data-record-field="title"');
     expect(html).not.toContain('data-record-field="profileSlug"');
+  });
+
+  it("says in one sentence what approving does", () => {
+    state.proposal = personCreate(null);
+    const html = render();
+    const said = html.slice(html.indexOf("data-change-sentence"));
+    expect(text(said.slice(0, said.indexOf("</p>")))).toContain(
+      "Adds the person “Ada Lovelace”"
+    );
+  });
+
+  it("a capture's summary is its author's note, by name, never the title", () => {
+    const summary = "Harmless note about Ada Lovelace";
+    const data = {
+      summary,
+      graphSource: "capture",
+      operations: [
+        {
+          op: "create_entity",
+          ref: "e0",
+          profileSlug: "person",
+          title: "Ada Lovelace",
+        },
+      ],
+    };
+    state.proposal = {
+      ...personCreate(null),
+      proposalType: "import.graph",
+      targetName: null,
+      data,
+      request: { targetType: "entity", changeType: "create", data },
+      review: {
+        changes: [],
+        graph: {
+          entities: [
+            {
+              ref: "e0",
+              profileSlug: "person",
+              title: "Ada Lovelace",
+              propertyCount: 0,
+              hasContent: false,
+            },
+          ],
+          relations: [],
+        },
+      },
+    };
+    const html = render();
+    const note = html.slice(html.indexOf("data-review-note"));
+    expect(text(note.slice(0, note.indexOf("</figure>")))).toMatch(
+      /Note from Claude-code Harmless note about Ada Lovelace/
+    );
+    expect(
+      text(html.slice(html.indexOf("<h1"), html.indexOf("</h1>")))
+    ).not.toContain("Harmless");
   });
 
   it("machine keys and empty values never show", () => {
@@ -997,7 +1109,7 @@ describe("a tool run (founder dogfood 2026-10-30, proposal 4b5e040e)", () => {
 describe("the decision bar on a phone: one row of verbs, nothing else", () => {
   const barOf = (html: string) => {
     const at = html.indexOf("data-review-decision");
-    return html.slice(at, html.indexOf("Advanced", at));
+    return html.slice(at, html.indexOf("Details", at));
   };
   /** The one verb row's own markup, up to its own closing tag (each split
    *  button is a nested `div role="group"`, so the row ends where the div
@@ -1529,6 +1641,44 @@ describe("a session update reads as what it changes", () => {
     expect(page).not.toMatch(
       /ExpectedOutputs|CompleteOutput|pull-request|"key"/
     );
+    expect(html).not.toContain("data-proposed-record");
+  });
+});
+
+describe("an agent's request to move a goal", () => {
+  it("is drawn as the move, in the reader's words, never as a field of the payload", () => {
+    const says =
+      "Moves this goal to a project you cannot see. With 3 jobs, 1 worker.";
+    const payload = { id: ids.NEW, name: "Ship it", movesTo: says };
+    state.proposal = {
+      ...(sessionUpdate() as Record<string, unknown>),
+      targetType: "track",
+      targetId: ids.NEW,
+      targetName: "Ship it",
+      before: undefined,
+      data: { data: payload, changeType: "update", targetType: "track" },
+      request: {
+        targetType: "track",
+        targetId: ids.NEW,
+        changeType: "update",
+        data: payload,
+      },
+      review: {
+        changes: [
+          {
+            path: "movesTo",
+            label: "MovesTo",
+            operation: "update",
+            after: says,
+          },
+        ],
+      },
+    };
+    const html = render();
+    const page = text(html);
+    expect(page).toContain(says);
+    expect(page).toContain("couldn\u2019t be shown to you");
+    expect(page).not.toContain("MovesTo");
     expect(html).not.toContain("data-proposed-record");
   });
 });

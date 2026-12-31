@@ -7,26 +7,25 @@
  * agent's page says it). Its action gives the AI's key Normal (the preset
  * every new AI starts with, the chooser's own default: `defaultConnectGrants`)
  * through the one writer of an AI's grant (`useAgentGrants`: the agent door
- * `access.change`, with the proof of presence); Customise opens the ONE
- * access chooser (`AgentAccessChooser`).
+ * `access.change`, with the proof of presence). The tap connects, it does not
+ * edit: Customise is the door to its page's May do, where access is set.
  */
 
 import { addToast, Button } from "@heroui/react";
 import { Sparkles } from "lucide-react";
-import { useState } from "react";
+import Link from "next/link";
+import { agentAccessHref } from "../../../../lib/console-nav";
 import { readableError } from "../../../../lib/format";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { trpc } from "../../../../lib/trpc";
 import { useAgentGrants } from "../../../_lib/access/use-agent-grants";
-import { AgentAccessChooser } from "../../../_lib/access/agent-access-chooser";
 import { defaultConnectGrants } from "../../../_lib/access/agent-access-model";
 import { PERMISSIONS_CATALOGS } from "./copy";
 
 export function SynapAiBanner() {
   const t = useT(PERMISSIONS_CATALOGS);
   const utils = trpc.useUtils();
-  const [choosing, setChoosing] = useState(false);
   const status = trpc.synapAi.status.useQuery(undefined, { staleTime: 30_000 });
   const writer = useAgentGrants();
   async function connect(keyId: string, agentUserId: string) {
@@ -66,10 +65,10 @@ export function SynapAiBanner() {
         <Sparkles className="h-3.5 w-3.5" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col">
-        <p className="text-[13px] font-medium text-foreground">
+        <p className="type-caption font-medium text-foreground">
           {t("banner.title")}
         </p>
-        <p className="text-[12.5px] text-foreground/70">{t("banner.body")}</p>
+        <p className="type-meta text-foreground/70">{t("banner.body")}</p>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <Button
@@ -82,23 +81,15 @@ export function SynapAiBanner() {
           {t("banner.connect")}
         </Button>
         <Button
+          as={Link}
+          href={agentAccessHref(s.agentUserId)}
           size="sm"
           radius="md"
           variant="light"
-          onPress={() => setChoosing(true)}
         >
           {t("banner.customise")}
         </Button>
       </div>
-      <AgentAccessChooser
-        isOpen={choosing}
-        keyId={s.keyId}
-        agentUserId={s.agentUserId}
-        name="Synap AI"
-        grants={s.grants}
-        onClose={() => setChoosing(false)}
-        onSaved={() => void utils.access.list.invalidate()}
-      />
     </div>
   );
 }

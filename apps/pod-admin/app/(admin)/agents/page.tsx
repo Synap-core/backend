@@ -33,7 +33,7 @@ import {
   resolveObjectNounPlural,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
-import { agentHref, navHref } from "../../../lib/console-nav";
+import { agentHref, navHref, personHref } from "../../../lib/console-nav";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { formatRelative } from "../../../lib/format";
@@ -59,6 +59,7 @@ import type { SynapAiStatusLike } from "../intelligence/_lib/intelligence-model"
 import {
   AGENT_EXCEPTIONS,
   agentListMark,
+  agentListName,
   agentOwnerKey,
   agentOwnerOf,
   agentReviewHref,
@@ -96,8 +97,6 @@ const GROUP_DOOR: Partial<
   managed: { href: navHref("intelligence"), key: "group.managed.door" },
   computer: { href: navHref("computers"), key: "group.computer.door" },
 };
-
-const memberHref = (userId: string) => navHref("members", { focus: userId });
 
 export default function AgentsPage() {
   return (
@@ -165,16 +164,11 @@ function AgentsInner() {
   const router = useRouter();
   const openAgent = (id: string) => router.push(agentHref(id));
 
-  /** A person's Synap AI is named for them, never by its generated address. */
-  const nameOf = (v: AgentRowView): string => {
-    if (v.row.isPersonalAgent) {
-      const owner = ownerName(v.row.createdByUserId);
-      return owner && v.row.createdByUserId !== viewerId
-        ? t("synapAi.of", { owner })
-        : t("synapAi.name");
-    }
-    return v.row.name ?? v.row.email ?? t("synapAi.name");
-  };
+  const nameOf = (v: AgentRowView): string =>
+    agentListName(v.row, viewerId, ownerName, {
+      synapAi: t("synapAi.name"),
+      synapAiOf: (owner) => t("synapAi.of", { owner }),
+    });
 
   const ownerFace = (v: AgentRowView): AgentOwnerFace => {
     const o = agentOwnerOf(v.row);
@@ -191,7 +185,7 @@ function AgentsInner() {
       kind: "person",
       name,
       label: userId === viewerId ? t("owner.you") : name,
-      href: memberHref(userId),
+      href: personHref(userId),
     };
   };
 
@@ -367,7 +361,7 @@ function AgentsInner() {
           // and sets it up to start its agents (the computers' empty list
           // says the same).
           <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
-            <p className="text-[12.5px] text-foreground/65">{t("list.none")}</p>
+            <p className="type-meta text-foreground/65">{t("list.none")}</p>
             <CommandLine command={SETUP_COMMAND} />
           </div>
         ) : found.length === 0 && filtered ? (
@@ -388,7 +382,7 @@ function AgentsInner() {
                   door ? (
                     <Link
                       href={door.href}
-                      className="text-[12.5px] font-medium text-primary underline-offset-2 hover:underline"
+                      className="type-meta font-medium text-primary underline-offset-2 hover:underline"
                     >
                       {t(door.key)}
                     </Link>

@@ -2749,8 +2749,8 @@ export class HubRestClient {
    * Run a playbook. Returns `running`, `proposed` (agent launch awaiting
    * review), `blocked` (nothing ran: it uses skills that are not enabled —
    * `enableProposals` holds the requests filed to enable them), or
-   * `already_running` (nothing started: your live run of it on the subject is
-   * `session`; pass `startAnother` for a second run).
+   * `already_running` (nothing started: your live run of it on the subject, or
+   * on the goal criteria named, is `session`; pass `startAnother` for a second run).
    */
   async runPlaybook(
     playbookId: string,

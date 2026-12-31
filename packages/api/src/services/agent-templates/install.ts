@@ -75,6 +75,8 @@ export const AGENT_TEMPLATE_FIELDS = [
   "launch",
   "reopen",
   "doors",
+  "mark",
+  "connect",
 ] as const;
 
 /**
@@ -86,8 +88,12 @@ export const AGENT_TEMPLATE_FIELDS = [
  * the pod's key is written (`mcp.config`, a file under ~/) and which
  * program home its agents run in (`home`); or which
  * harness's commands and account door a template supplies (`aliases`,
- * `doors`: `resolveHarnessFacts` reads them); or `tried`, which the pod
- * writes and a person may apply from Synap's catalog, never an agent.
+ * `doors`: `resolveHarnessFacts` reads them); or `connect`, the copy text a
+ * person is shown to connect the agent (a deeplink, a command, steps: a
+ * person pastes or opens it, so a stranger's is never applied by an agent);
+ * or `tried`, which the pod writes and a person may apply from Synap's
+ * catalog, never an agent. `mark` (a logo id) is not here: it is a name,
+ * never text a person runs.
  */
 export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = [
   "wake",
@@ -101,6 +107,7 @@ export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = [
   "doors",
   "mcp",
   "home",
+  "connect",
 ] as const satisfies ReadonlyArray<(typeof AGENT_TEMPLATE_FIELDS)[number]>;
 
 /**
@@ -122,6 +129,9 @@ export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = [
  *                file) and `home` are the same, or the template had no `mcp`
  *                yet. The CLI writes an MCP entry only under the pinned
  *                program's own home (synap-cli#200, #204).
+ *  - `connect`   the copy text a person is shown to connect it, on any
+ *                official template (it runs nothing: no program to keep the
+ *                same, and a template with no wake has `connect` too).
  *
  * Not here, on purpose: `harness` and `aliases` (the join key of which agents
  * run this program), `launch`, `reopen`, `doors`, `home`, `run` (what a
@@ -162,8 +172,11 @@ export function agentTemplateHeldFields(
   // (a row listed by the official source but published by another vendor is
   // never converged on its own word, #1754).
   if (row.official !== true || !isOfficialAgentTemplate(entry)) return held;
-  if (program === null) return held;
-  if (program !== wakeProgramOf(desired.wake)) return held;
+  // `connect` is copy text, not a program: it applies on its own whatever
+  // the wake does.
+  const withoutConnect = held.filter((k) => k !== "connect");
+  if (program === null) return withoutConnect;
+  if (program !== wakeProgramOf(desired.wake)) return withoutConnect;
   const free = new Set<string>(["wake"]);
   if (loginProgramOf(live.requires) === loginProgramOf(desired.requires))
     free.add("requires");
@@ -174,7 +187,9 @@ export function agentTemplateHeldFields(
       (liveCfg !== null && liveCfg === mcpConfigOf(desired.mcp)))
   )
     free.add("mcp");
-  return held.filter((k) => !SAME_PROGRAM_FIELDS.includes(k) || !free.has(k));
+  return withoutConnect.filter(
+    (k) => !SAME_PROGRAM_FIELDS.includes(k) || !free.has(k)
+  );
 }
 
 /** `slug:key` pairs already logged, so a key a newer catalog adds is named once. */
@@ -272,6 +287,8 @@ export async function installAgentTemplate(input: {
     launch: spec.launch,
     reopen: spec.reopen,
     doors: spec.doors,
+    mark: spec.mark,
+    connect: spec.connect,
   };
   const metadata = stampMarketSource(
     undefined,

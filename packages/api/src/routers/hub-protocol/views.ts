@@ -510,7 +510,8 @@ export const hubViewsRouter = router({
   /**
    * Update whiteboard content (shapes/elements/storage)
    * Requires: hub-protocol.write scope
-   * Governance: view.updateContent is NOT auto-approved — generates a proposal
+   * Governance: replacing a board's content is a proposal by default (class
+   * `disruptive`); a person's own rule can let it apply at once.
    */
   updateContent: scopedProcedure(["hub-protocol.write"])
     .input(
@@ -521,6 +522,12 @@ export const hubViewsRouter = router({
         elements: z.array(z.unknown()).optional(),
         embeddedEntities: z.array(z.string().uuid()).optional(),
         version: z.number().int().positive(),
+        /**
+         * The board's `contentVersion` as the caller read it: a board changed
+         * since is refused (CONFLICT) at filing AND at approval, never
+         * overwritten (`assertBoardUnchanged`).
+         */
+        baseContentVersion: z.string().min(1).max(64).optional(),
         agentUserId: z.string().uuid().optional(),
         reasoning: z.string().optional(),
         workspaceId: z.string().uuid().optional(),
@@ -545,6 +552,7 @@ export const hubViewsRouter = router({
           workspaceId: true,
           type: true,
           documentId: true,
+          yjsRoomId: true,
           name: true,
         },
       });
@@ -602,7 +610,15 @@ export const hubViewsRouter = router({
         });
       }
 
-      // Governance check — view.updateContent is NOT in auto-approve whitelist
+      // A board changed since the caller read it is refused BEFORE anything
+      // is filed or written (and again at the write, and at approval).
+      if (input.baseContentVersion !== undefined) {
+        const { assertBoardUnchanged } = await import("../views.js");
+        await assertBoardUnchanged(view, input.baseContentVersion);
+      }
+
+      // Governance check — replacing a board's content is a proposal by default
+      // (`view/updateContent` is class `disruptive`), unless a rule allows it.
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId,
@@ -621,6 +637,9 @@ export const hubViewsRouter = router({
           store: input.store,
           elements: input.elements,
           embeddedEntities: input.embeddedEntities,
+          ...(input.baseContentVersion !== undefined
+            ? { baseContentVersion: input.baseContentVersion }
+            : {}),
         },
       });
 
@@ -659,6 +678,9 @@ export const hubViewsRouter = router({
         elements: input.elements,
         embeddedEntities: input.embeddedEntities,
         version: input.version,
+        ...(input.baseContentVersion !== undefined
+          ? { baseContentVersion: input.baseContentVersion }
+          : {}),
       });
 
       // OUTPUT LEDGER — record that this view content was updated for the session

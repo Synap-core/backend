@@ -145,7 +145,9 @@ export function diffStatementCounters(
   cur: StatementReading,
   keep: number = PERF_TOP_KEPT
 ): StatementDiff {
-  const allRestarted = prev.statsResetMs !== cur.statsResetMs;
+  // Postgres reports microseconds; the stored baseline keeps milliseconds.
+  const ms = (v: number | null) => (v === null ? null : Math.floor(v));
+  const allRestarted = ms(prev.statsResetMs) !== ms(cur.statsResetMs);
   let resetStatements = 0;
   const byQuery = new Map<string, StatementDelta>();
   for (const [entry, [calls, execMs, planMs]] of Object.entries(cur.counters)) {
@@ -583,6 +585,9 @@ export interface PerfReport {
       totalExecMs: number | null;
       totalPlanMs: number | null;
       totalCalls: number | null;
+      /** Compare totals only when both windows measured about as much. */
+      measuredIntervals: number;
+      unavailableIntervals: number;
     };
     /**
      * Each interval keeps its top 200 statements, so a statement's sum here
@@ -687,7 +692,14 @@ async function statementSums(
     })
     .from(s)
     .innerJoin(perfIntervals, eq(perfIntervals.id, s.intervalId))
-    .where(only ? and(inWindow(w), inArray(s.queryid, only)) : inWindow(w))
+    // An interval marked unavailable keeps its rows (0589): never summed.
+    .where(
+      and(
+        inWindow(w),
+        eq(perfIntervals.status, "measured"),
+        only ? inArray(s.queryid, only) : undefined
+      )
+    )
     .groupBy(s.queryid)
     .orderBy(sql`sum(${s.execMs} + ${s.planMs}) DESC`, s.queryid)
     .limit(only ? only.length : PERF_REPORT_TOP);
@@ -909,6 +921,8 @@ export async function readPerfReport(
         totalExecMs: prevSummary.totalExecMs,
         totalPlanMs: prevSummary.totalPlanMs,
         totalCalls: prevSummary.totalCalls,
+        measuredIntervals: prevSummary.measured,
+        unavailableIntervals: prevSummary.unavailable,
       },
       top: top.map((s) => {
         const timeMs = s.execMs + s.planMs;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { buildObjectActionTitle } from "../../vocabulary/index.js";
 import { setAmbientCatalogLocale } from "../../i18n/ambient.js";
 import { proposalHeading } from "./title.js";
@@ -28,6 +28,37 @@ const payload = {
 };
 
 describe("the review page heading", () => {
+  it("a goal's request that moves it or opens a sub-project says so, in the pod's words for this reader", () => {
+    const row = (summary: string | null) => ({
+      targetType: "track",
+      targetName: "Ship it",
+      proposalType: "update",
+      request: { summary },
+    });
+    const asked = 'Move "Ship it" from Synap to a project you cannot see';
+    const read = proposalHeading(row(asked), {
+      name: "Ship it",
+      movesTo: "Moves this goal to a project you cannot see.",
+    });
+    expect(read).toMatchObject({
+      heading: asked,
+      title: asked,
+      generic: false,
+    });
+    const opens = 'Start "Ship it" and open the sub-project "Synap: page"';
+    expect(
+      proposalHeading(
+        { ...row(opens), proposalType: "create" },
+        { name: "Ship it", subProject: "Opens the sub-project." }
+      ).title
+    ).toBe(opens);
+    // Any other update of a goal keeps the generic title.
+    expect(
+      proposalHeading(row("anything"), { name: "Ship it", direction: "x" })
+        .title
+    ).toBe('Update "Ship it"');
+  });
+
   it("a tool run reads as its action and its tool, never 'Run Tool'", () => {
     const row = {
       targetType: "capability",
@@ -471,5 +502,77 @@ describe("an update says what it changes and to what", () => {
       {}
     );
     expect(h.heading).toContain('"Unfold a thought"');
+  });
+});
+
+describe("a removal of many records is titled by what goes", () => {
+  const titleOf = (kinds: Array<{ kind: string | null; count: number }>) =>
+    proposalHeading({
+      targetType: "entity",
+      targetName: null,
+      proposalType: "delete_pack",
+      // As a list row carries it: the counts, without the records.
+      data: {
+        data: {
+          schema: "delete_pack/1",
+          batchId: "b",
+          total: kinds.reduce((n, k) => n + k.count, 0),
+          kinds,
+        },
+      },
+    } as never).heading;
+
+  afterEach(() => setAmbientCatalogLocale("en"));
+
+  it("one kind, two kinds, more", () => {
+    expect(titleOf([{ kind: "note", count: 6400 }])).toBe("Delete 6,400 notes");
+    expect(
+      titleOf([
+        { kind: "note", count: 12 },
+        { kind: "task", count: 1 },
+      ])
+    ).toBe("Delete 12 notes and 1 task");
+    expect(
+      titleOf([
+        { kind: "note", count: 2 },
+        { kind: "task", count: 1 },
+        { kind: "person", count: 1 },
+      ])
+    ).toBe("Delete 4 records");
+  });
+
+  it("in French", () => {
+    setAmbientCatalogLocale("fr");
+    expect(titleOf([{ kind: "note", count: 6400 }])).toMatch(
+      /^Supprimer 6\s400 notes$/
+    );
+  });
+});
+
+describe("a copy of a view for one person", () => {
+  const row = { targetType: "share", targetName: null, proposalType: "create" };
+  const asked = {
+    op: "share_view",
+    viewName: "Open deals",
+    inviteEmail: "zoe@example.com",
+  };
+  afterEach(() => setAmbientCatalogLocale("en"));
+
+  it("says what goes and to whom", () => {
+    expect(proposalHeading(row, asked)).toMatchObject({
+      heading: 'Send a copy of "Open deals" to zoe@example.com',
+      title: 'Send a copy of "Open deals" to zoe@example.com',
+      generic: false,
+    });
+    setAmbientCatalogLocale("fr");
+    expect(proposalHeading(row, asked).heading).toBe(
+      "Envoyer une copie de «\u00a0Open deals\u00a0» à zoe@example.com"
+    );
+  });
+
+  it("another share keeps its own title", () => {
+    expect(
+      proposalHeading(row, { ...asked, op: "share_page" }).heading
+    ).not.toContain("copy");
   });
 });

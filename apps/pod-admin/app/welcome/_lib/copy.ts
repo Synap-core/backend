@@ -11,11 +11,13 @@ export const en = {
   "page.title": "Finish setting up",
   "page.lead": "A few short steps. Skip any of them and come back later.",
   "state.loading": "Checking what is left to do",
+  "state.ready": "Ready. Step {n} of {of}: {title}",
   "done.title": "You’re all set",
   "done.line": "Everything here is done or set aside. Your home is ready.",
   "done.home": "Go to your home",
   "step.accounts.title": "Connect your accounts",
   "step.apps.title": "The apps your admin trusts",
+  "step.ai.title": "Connect your AI",
   "step.access.title": "Keep your access",
   "step.next": "Next",
   "step.later": "Later",
@@ -40,6 +42,8 @@ export const en = {
   "apps.none": "Your admin hasn’t approved an app for everyone yet.",
   "apps.open": "Open",
   "apps.open.named": "Open {name}",
+  "ai.lead":
+    "Connect the AI you use, so it can work with you here. It only does what you allow, and you can remove it any time.",
   "list.showAll": "Show all {n}",
 } as const;
 
@@ -48,11 +52,13 @@ export const fr: Catalog<typeof en> = {
   "page.lead":
     "Quelques courtes étapes. Passez celles que vous voulez, vous y reviendrez plus tard.",
   "state.loading": "Vérification de ce qu’il reste à faire",
+  "state.ready": "Prêt. Étape {n} sur {of} : {title}",
   "done.title": "Tout est prêt",
   "done.line": "Tout est fait ou mis de côté ici. Votre accueil est prêt.",
   "done.home": "Aller à votre accueil",
   "step.accounts.title": "Connectez vos comptes",
   "step.apps.title": "Les apps de confiance de votre admin",
+  "step.ai.title": "Connectez votre IA",
   "step.access.title": "Gardez votre accès",
   "step.next": "Ensuite",
   "step.later": "Plus tard",
@@ -77,6 +83,8 @@ export const fr: Catalog<typeof en> = {
   "apps.none": "Votre admin n’a pas encore approuvé d’app pour tout le monde.",
   "apps.open": "Ouvrir",
   "apps.open.named": "Ouvrir {name}",
+  "ai.lead":
+    "Connectez l’IA que vous utilisez, pour qu’elle travaille avec vous ici. Elle ne fait que ce que vous autorisez, et vous pouvez la retirer à tout moment.",
   "list.showAll": "Tout afficher ({n})",
 };
 

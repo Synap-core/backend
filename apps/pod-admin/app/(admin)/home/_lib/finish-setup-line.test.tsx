@@ -22,6 +22,7 @@ import { FinishSetupLine } from "./finish-setup-line";
 
 const done = { state: "read", data: { passkeys: 1 } } as const;
 const noApps = { state: "read", data: { offered: 0, connected: 0 } } as const;
+const aiConnected = { state: "read", data: { connected: 1 } } as const;
 const noAccounts = {
   state: "read",
   data: { kind: "read", offered: [] },
@@ -31,6 +32,7 @@ function draw(over: Partial<MemberSetupFacts>): string {
   facts.current = {
     accounts: noAccounts,
     apps: noApps,
+    ai: aiConnected,
     access: done,
     ...over,
   } as MemberSetupFacts;
@@ -43,6 +45,11 @@ describe("FinishSetupLine", () => {
     expect(html).toContain('href="/welcome"');
     expect(html).toContain("Finish setting up");
     expect(html).not.toContain("<button");
+  });
+
+  it("links to /welcome while no AI is connected", () => {
+    const html = draw({ ai: { state: "read", data: { connected: 0 } } });
+    expect(html).toContain('href="/welcome"');
   });
 
   it("draws nothing when everything is done", () => {

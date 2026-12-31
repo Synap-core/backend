@@ -22,24 +22,27 @@ import type { AppRouter } from "@synap-core/api-types";
 import {
   APP_ACCESS_VERSION,
   expandAppAccess,
-  FULL_ACCESS_LABEL,
   candidateAccess,
-  grantKindLabel,
   isPodWideReadPermission,
   isReadPermission,
   liftApprovedRequests,
+  NO_SPACE_ID,
+  NO_SPACE_PLACE,
   pairsOfRequests,
   type AccessAllOrIds,
   type AccessPair,
   type AppAccess,
 } from "@synap-core/types/grants";
 import {
+  resolvePlaceLabel,
+  resolvePlacePhrase,
+} from "@synap-core/types/vocabulary";
+import {
   ALSO_SEE,
   groupByObject,
   isDecisionPermission,
   isReadOnlyPermission,
   levelWords,
-  permissionLabel,
   PRESELECT_DECISIONS,
   type AccessLevel,
   type ActsAs,
@@ -47,7 +50,11 @@ import {
   type OfferedPermission,
   type OfferedSpace,
 } from "./consent-model";
-import { consentT } from "./copy";
+import { permissionLabelNamed } from "@synap-core/types/grants";
+import { consentT, kindNamesNow, kindWordsOf } from "./copy";
+/** A permission in words, with the pod's own names for the kinds it defined. */
+const labelOfPermission = (permission: string) =>
+  permissionLabelNamed(permission, kindNamesNow());
 
 // ─── The offer ───────────────────────────────────────────────────────────────
 
@@ -78,6 +85,11 @@ export interface OfferItem {
   projects: OfferedProject[];
   /** It may be given everywhere in the pod (the server's `podWide`). */
   podWide: boolean;
+  /**
+   * It may be given at the pod place (rows in no space): declared there by
+   * the app, and the viewer owns the pod (decision 097415a5). Absent: no.
+   */
+  podPlace?: boolean;
 }
 
 /** The consent context's `app`, as much of it as this model reads. */
@@ -114,6 +126,11 @@ export interface ConsentOffer {
    * Absent or empty: such a read is not given under "All spaces".
    */
   declaredReadSpaces?: string[];
+  /**
+   * The writes the app declared for the pod place, offered only to the pod's
+   * owner (`places.write.podPlace`). Absent or empty: no pod-place row.
+   */
+  podPlaceWrites?: string[];
 }
 
 const trimmed = (s: string | null | undefined) => {
@@ -162,7 +179,12 @@ export function offerOf(app: ConsentAppWire): ConsentOffer {
 
 /** It may be given somewhere: a space, a project or the whole pod. */
 export function givable(item: OfferItem): boolean {
-  return item.podWide || item.spaces.length > 0 || item.projects.length > 0;
+  return (
+    item.podWide ||
+    item.podPlace === true ||
+    item.spaces.length > 0 ||
+    item.projects.length > 0
+  );
 }
 
 /** A write tier permission: anything but a read (AppAccess v2's own split). */
@@ -187,6 +209,8 @@ export interface TierChoices {
   projects: OfferedProject[];
   /** A read of this tier may be given everywhere (pod-wide), so "All spaces" is offered. */
   everywhere: boolean;
+  /** The writes that may be given at the pod place (only a write tier has any). */
+  podPlace: string[];
 }
 
 /** Where its reads may be given: "All spaces" needs a pod-wide read on offer. */
@@ -202,6 +226,7 @@ export function readChoices(offer: ConsentOffer): TierChoices {
       (p) => p.projectId
     ),
     everywhere: reads.some((i) => i.podWide),
+    podPlace: [],
   };
 }
 
@@ -218,7 +243,18 @@ export function writeChoices(offer: ConsentOffer): TierChoices {
       (p) => p.projectId
     ),
     everywhere: false,
+    podPlace: podPlaceWritesOn(offer),
   };
+}
+
+/** The declared pod-place writes the offer carries that are write permissions on offer. */
+function podPlaceWritesOn(offer: ConsentOffer): string[] {
+  const on = new Set(
+    offer.items.filter((i) => i.podPlace === true).map((i) => i.permission)
+  );
+  return [...new Set(offer.podPlaceWrites ?? [])].filter(
+    (p) => isWriteTier(p) && on.has(p)
+  );
 }
 
 /**
@@ -249,7 +285,12 @@ export interface ConsentDraft {
   /** The permissions it may use, a subset of the offer's. */
   permissions: ReadonlySet<string>;
   read: { spaces: AccessAllOrIds; projects: AccessAllOrIds };
-  write: { spaces: readonly string[]; projects: readonly string[] };
+  write: {
+    spaces: readonly string[];
+    projects: readonly string[];
+    /** The pod place ("Your pod, outside any space") is ticked: never by default. */
+    podPlace: boolean;
+  };
   /**
    * The spaces its pinned reads hold in, as the connection HOLDS them (the
    * app page, a re-consent): never the app's declared spaces of today, so
@@ -309,7 +350,7 @@ export function firstDraft(
               : reads.spaces.map((s) => s.workspaceId),
           projects: [],
         },
-    write: { spaces: writeTemplates, projects: [] },
+    write: { spaces: writeTemplates, projects: [], podPlace: false },
   };
 }
 
@@ -331,6 +372,7 @@ export function draftOf(access: AppAccess): ConsentDraft {
     write: {
       spaces: [...access.write.spaces],
       projects: [...access.write.projects],
+      podPlace: (access.write.podPlace?.length ?? 0) > 0,
     },
   };
 }
@@ -401,6 +443,11 @@ export function toAccess(draft: ConsentDraft, offer: ConsentOffer): AppAccess {
   const readsSent =
     permissions.some((p) => !isWriteTier(p)) || pinned.length > 0;
   const writesSent = permissions.some(isWriteTier);
+  // The pod place: the writes the app declared there that are also chosen,
+  // and only when the row is ticked. A write it did not declare never lands.
+  const podPlace = draft.write.podPlace
+    ? writes.podPlace.filter((p) => permissions.includes(p))
+    : [];
   const readSpaces: AccessAllOrIds = !readsSent
     ? []
     : draft.read.spaces === "all"
@@ -444,6 +491,7 @@ export function toAccess(draft: ConsentDraft, offer: ConsentOffer): AppAccess {
             draft.write.projects,
             writes.projects.map((p) => p.projectId)
           ),
+          ...(podPlace.length > 0 ? { podPlace } : {}),
         }
       : { spaces: [], projects: [] },
   };
@@ -577,6 +625,14 @@ export function toggleWritePlace(
   };
 }
 
+/** The pod place ticked or unticked: its own row, never a space or a project. */
+export function toggleWritePodPlace(draft: ConsentDraft): ConsentDraft {
+  return {
+    ...draft,
+    write: { ...draft.write, podPlace: !draft.write.podPlace },
+  };
+}
+
 /** One permission turned on or off (a re-consent's narrowing door, its Undo). */
 export function setPermission(
   draft: ConsentDraft,
@@ -633,7 +689,7 @@ export function canRows(offer: ConsentOffer, actsAs: ActsAs): CanRow[] {
     const permissions = asOffered(grouped);
     out.push({
       key: KINDS_ROW,
-      label: "Records",
+      label: consentT()("object.records"),
       kind: null,
       decisions: false,
       levels: [
@@ -649,7 +705,7 @@ export function canRows(offer: ConsentOffer, actsAs: ActsAs): CanRow[] {
       members: [],
       kinds: [...kinds.entries()].map(([kind, perms]) => ({
         kind,
-        label: grantKindLabel(kind),
+        label: kindWordsOf(kind),
         permissions: perms,
       })),
     });
@@ -900,9 +956,12 @@ export function writeRows(
 
 // ─── In / It changes things in: the answers ──────────────────────────────────
 
-/** One place named by a line: a space or a project, never a bare id. */
+/**
+ * One place named by a line: a space, a project or the pod place (id
+ * `NO_SPACE_ID`, never shown as a space: no door), never a bare id.
+ */
 export interface PlacePart {
-  kind: "workspace" | "project";
+  kind: "workspace" | "project" | "podPlace";
   id: string;
   name: string;
   /** The pod no longer names it: `name` is already a full phrase. */
@@ -953,6 +1012,15 @@ export function writeParts(
   names: Readonly<Record<string, string>>
 ): PlacePart[] {
   return [
+    ...(draft.write.podPlace
+      ? [
+          {
+            kind: "podPlace" as const,
+            id: NO_SPACE_ID,
+            name: resolvePlaceLabel(NO_SPACE_PLACE),
+          },
+        ]
+      : []),
     ...draft.write.spaces.map((id) => partOf("workspace", id, names)),
     ...draft.write.projects.map((id) => partOf("project", id, names)),
   ];
@@ -1017,7 +1085,7 @@ function permissionNoun(rows: readonly CanRow[], p: string): string {
   const row = rows
     .flatMap((r): ConsentObject[] => [r, ...r.members])
     .find((r) => r.key !== ALSO_SEE && rowPermissions(r).includes(p));
-  return row ? midSentence(row.label) : permissionLabel(p);
+  return row ? midSentence(row.label) : labelOfPermission(p);
 }
 
 /**
@@ -1197,7 +1265,10 @@ export function draftBlockedReason(
   const writes = access.permissions.some(isWriteTier);
   if (
     writes &&
-    access.write.spaces.length + access.write.projects.length === 0
+    access.write.spaces.length +
+      access.write.projects.length +
+      (access.write.podPlace?.length ?? 0) ===
+      0
   ) {
     const names = writeRows(draft, rows).map((r) => r.label);
     const toView = writeRows(draft, rows).every((r) =>
@@ -1245,7 +1316,7 @@ export function cantGive(
   for (const s of ignoredScopes) {
     out.push({
       permission: s,
-      label: s === "*" ? FULL_ACCESS_LABEL : s,
+      label: s === "*" ? t("object.fullAccess") : s,
       reason: t("cant.ignored"),
       why: "never",
     });
@@ -1254,7 +1325,7 @@ export function cantGive(
     if (givable(i)) continue;
     out.push({
       permission: i.permission,
-      label: permissionLabel(i.permission),
+      label: labelOfPermission(i.permission),
       reason: isWriteTier(i.permission)
         ? t("cant.noWriteSpace")
         : t("cant.noReadSpace"),
@@ -1277,6 +1348,8 @@ export function wherePhrase(
       return t("place.everywhere");
     case "all-projects":
       return t("place.everyProject");
+    case "podPlace":
+      return resolvePlacePhrase(NO_SPACE_PLACE);
     case "space":
       return t("place.in", {
         name: names[pair.where.id] ?? t("place.goneSpace"),
@@ -1377,6 +1450,8 @@ export function reconsentChanges(
       parts.push(t("place.inProject", { name: andList(projects) }));
     if (pairs.some((p) => p.where.kind === "all-projects"))
       parts.push(t("place.everyProject"));
+    if (pairs.some((p) => p.where.kind === "podPlace"))
+      parts.push(resolvePlacePhrase(NO_SPACE_PLACE));
     return andList(parts);
   };
   const wasOf = (permission: string) => {
@@ -1398,7 +1473,7 @@ export function reconsentChanges(
           r.key !== KINDS_ROW &&
           rowPermissions(r).includes(permission)
       );
-    return midSentence(row ? row.label : permissionLabel(permission));
+    return midSentence(row ? row.label : labelOfPermission(permission));
   };
   const out: ReconsentChange[] = [];
   if (held.kind === "reconsent") {
@@ -1413,7 +1488,7 @@ export function reconsentChanges(
       out.push({
         key: `wider:${permission}`,
         mark: "wider",
-        what: permissionLabel(permission),
+        what: labelOfPermission(permission),
         now: phraseOf(now),
         was: wasOf(permission) ?? t("reconsent.nowhere"),
         permission,
@@ -1433,7 +1508,7 @@ export function reconsentChanges(
       out.push({
         key: `narrower:${permission}`,
         mark: "narrower",
-        what: permissionLabel(permission),
+        what: labelOfPermission(permission),
         now: t("reconsent.noLonger", { where: phraseOf(lost) }),
         was: phraseOf(lost),
         permission,
@@ -1449,7 +1524,7 @@ export function reconsentChanges(
       out.push({
         key: `new:${i.permission}`,
         mark: "new",
-        what: permissionLabel(i.permission),
+        what: labelOfPermission(i.permission),
         now: "",
         was: null,
         permission: i.permission,
@@ -1520,7 +1595,8 @@ export function sameDraft(a: ConsentDraft, b: ConsentDraft): boolean {
     sameIds(a.read.spaces, b.read.spaces) &&
     sameIds(a.read.projects, b.read.projects) &&
     sameIds(a.write.spaces, b.write.spaces) &&
-    sameIds(a.write.projects, b.write.projects)
+    sameIds(a.write.projects, b.write.projects) &&
+    a.write.podPlace === b.write.podPlace
   );
 }
 
@@ -1608,12 +1684,16 @@ export function offerOfContract(
         spaces: a.offerable ? ordered(tier.spaces).map(space) : [],
         projects: a.offerable ? tier.projects.map(project) : [],
         podWide: a.offerable && a.tier === "read" && a.allSpaces,
+        ...(a.offerable && a.podPlace === true ? { podPlace: true } : {}),
       };
     }),
     templates: [...c.asked.templates],
     projectsOffered: true,
     // An older pod sends none: no read is pinned (as before).
     declaredReadSpaces: [...(c.places.read.declaredSpaceIds ?? [])],
+    // An older pod sends none, and a pod owner's offer only carries it when
+    // the app declared it: no row otherwise.
+    podPlaceWrites: [...(c.places.write.podPlace ?? [])],
   };
 }
 
@@ -1638,6 +1718,9 @@ export function accessOfNamed(a: NamedAppAccess): AppAccess {
     write: {
       spaces: a.write.spaces.map((s) => s.id),
       projects: a.write.projects.map((p) => p.id),
+      ...((a.write.podPlace?.length ?? 0) > 0
+        ? { podPlace: [...a.write.podPlace!] }
+        : {}),
     },
   };
 }
@@ -1664,7 +1747,7 @@ export function wasPairs(
   r: ContractReconsent
 ): Array<{ permission: string; workspaceId: string | null }> {
   return r.was
-    .filter((w) => w.place.kind !== "project")
+    .filter((w) => w.place.kind !== "project" && w.place.kind !== "podPlace")
     .map((w) => ({
       permission: w.permission,
       workspaceId: w.place.kind === "pod" ? null : w.place.id,
@@ -1713,6 +1796,7 @@ export function contractDraft(
       spaces:
         opts.verified === false ? [] : [...c.places.write.suggestedSpaceIds],
       projects: [],
+      podPlace: false,
     },
   };
 }

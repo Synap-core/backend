@@ -19,7 +19,7 @@
  *   • Why its agent's run cannot run (`cannotRunOf`): the held code of the
  *     one cannot-run vocabulary the holder's runner carries (`reasonCode`,
  *     0557), its line, and the ONE pod admin page its door opens
- *     (`cannotRunDoorHref`; a door with no page here shows the line only).
+ *     (`cannotRunDoorHref`; `session:hand-off` shows the line only).
  *   • Who else could take a session nobody runs, and takes its work
  *     (`handOffCandidates`), which act leads (`notRunningActs`: another
  *     agent when one can take it, else resuming a paused agent in place, else
@@ -30,6 +30,7 @@
  * Pure: no React, no tRPC. Words through the vocabulary door.
  */
 import {
+  CANNOT_RUN_DOORS,
   ROUTE_REFUSAL_REASONS,
   cannotRunDoor,
   heldCannotRunCode,
@@ -41,7 +42,7 @@ import {
   type CannotRunDoor,
   type RouteRefusalReason,
 } from "@synap-core/types/vocabulary";
-import { navHref } from "../../../lib/console-nav";
+import { GITHUB_PUSH_ANCHOR, needsYouDoorHref } from "../needs-you/door-route";
 import type { Locale } from "@synap-core/types/i18n";
 import { resolveWaitKindState, type UnitTone } from "@synap-core/types/units";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
@@ -187,32 +188,18 @@ export interface CannotRunWhy {
   href: string | null;
 }
 
-/** The anchor of the review settings' "agents may push to GitHub" card. */
-export const GITHUB_PUSH_ANCHOR = "github-push";
+export { GITHUB_PUSH_ANCHOR };
 
 /**
- * THE pod admin page each cannot-run door opens (`CANNOT_RUN_DOORS`, keys,
- * never URLs). Exhaustive on purpose: a new door decides here whether pod
- * admin has its page; null = none yet, and the reason shows its line with
- * no button (never a dead link).
+ * The page a cannot-run door opens in pod admin (THE door map,
+ * `needsYouDoorHref`), or null: an unknown door, and `session:hand-off`, which
+ * is done on the session the line is drawn about.
  */
-const CANNOT_RUN_DOOR_PAGES: Record<CannotRunDoor, (() => string) | null> = {
-  "pod-admin:settings/review#github-push": () =>
-    `${navHref("settings")}#${GITHUB_PUSH_ANCHOR}`,
-  "pod-admin:code-host/connect": null,
-  "pod-admin:settings/control-plane": null,
-  "pod-admin:settings/updates": () => navHref("updates"),
-  "cp:mint-enabled": null,
-  // Handing a session to another agent is done on the session, not on a
-  // settings page.
-  "session:hand-off": null,
-};
-
-/** The page a cannot-run door opens in pod admin, or null when it has none. */
 export function cannotRunDoorHref(door: unknown): string | null {
-  if (typeof door !== "string" || !Object.hasOwn(CANNOT_RUN_DOOR_PAGES, door))
-    return null;
-  return CANNOT_RUN_DOOR_PAGES[door as CannotRunDoor]?.() ?? null;
+  if (door === "session:hand-off") return null;
+  return (CANNOT_RUN_DOORS as readonly unknown[]).includes(door)
+    ? needsYouDoorHref(door as CannotRunDoor, { rowKey: "" })
+    : null;
 }
 
 /**

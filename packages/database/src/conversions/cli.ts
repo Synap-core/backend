@@ -15,6 +15,7 @@
 import postgres from "postgres";
 import {
   CONVERSION_MANIFEST,
+  describeConversionOp,
   runConversions,
   parseOnlyArgs,
   selectManifestOps,
@@ -159,6 +160,17 @@ export async function runConversionsCli(
     console.log(
       "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
     );
+
+    // What this step means for people, before `--apply` and after it.
+    for (const op of manifest.ops) {
+      if (op.op !== "reconcileEntityScope") continue;
+      const run = summary.results.find((r) => r.opKey === op.opKey);
+      if (!run?.counts.entitiesRescoped) continue;
+      console.log(
+        `${op.opKey}: ${describeConversionOp(op)} ` +
+          "Search keeps the old copy of these records until it is rebuilt.\n"
+      );
+    }
 
     for (const r of summary.results) {
       if (r.planDetail) printFieldPlan(r.opKey, r.planDetail);

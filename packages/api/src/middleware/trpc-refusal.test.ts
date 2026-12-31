@@ -108,7 +108,7 @@ const corsStandIn: MiddlewareHandler = async (c, next) => {
   return next();
 };
 
-/** `requestSizeLimit`: reads Content-Length only. */
+/** `requestSizeLimit`, for a body that declares its length. */
 const sizeLimitStandIn: MiddlewareHandler = async (c, next) => {
   if (Number(c.req.header("content-length")) > BODY_LIMIT) {
     return c.json(

@@ -366,6 +366,20 @@ const IS_RUN_IS_QUIET = and(
 /** A run the sweeps below judge: past its holder's window, session quiet. */
 const RUN_IS_REAPABLE = or(RUN_IS_STALE, IS_RUN_IS_QUIET)!;
 
+/**
+ * The api's sweep of the blocks nothing else raises or lifts
+ * (`sweepSessionBlocks`: a handed session no run started, an AI wait that
+ * ended), filled at boot. Unfilled, this tick skips it.
+ */
+export type SessionBlockSweeper = () => Promise<{
+  raised: number;
+  lifted: number;
+}>;
+let sessionBlockSweeper: SessionBlockSweeper | null = null;
+export function registerSessionBlockSweeper(fn: SessionBlockSweeper): void {
+  sessionBlockSweeper = fn;
+}
+
 /** Called by the cron scheduler every 5 minutes. */
 export async function handlePlaybookRunReaper(): Promise<void> {
   try {
@@ -381,6 +395,16 @@ export async function handlePlaybookRunReaper(): Promise<void> {
       }
     } catch (err) {
       logger.error({ err }, "Playbook run reaper: the unclaimed sweep failed");
+    }
+
+    // 1b. The session blocks a clock raises or lifts, on the same tick.
+    try {
+      const swept = await sessionBlockSweeper?.();
+      if (swept && (swept.raised > 0 || swept.lifted > 0)) {
+        logger.info(swept, "Session blocks swept");
+      }
+    } catch (err) {
+      logger.error({ err }, "Playbook run reaper: the block sweep failed");
     }
 
     // 2. UNPARK: a waiting run whose session no longer owes the person

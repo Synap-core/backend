@@ -20,6 +20,9 @@
  *           declared it) or its fields, one line saying who asked, the bar;
  *           no request frame around them.
  *           "Show as it is now" goes back to the object.
+ *   itself  a page whose own editor draws the oldest change opens it by
+ *           itself (`opensItself`; a document, founder 27 Dec 2026): the
+ *           person's own toggle or close wins from then on.
  *   several one at a time, oldest first, never merged; a picker ("2 of 3")
  *           and the overlap said when two touch the same part.
  *   decided the panel closes, the object, the waiting list AND the request
@@ -67,12 +70,14 @@ import {
 import { requestReadFailure } from "../../../proposal/[id]/request-read-failure";
 import { RequestUnreadable } from "../../../proposal/[id]/RequestUnreadable";
 import { PROPOSED_CHANGES_CATALOGS } from "./copy";
+import { leaveBy } from "../content/leave-holds";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import {
   OpenChangeProvider,
   type OpenChangeInPlace,
 } from "./open-change-context";
 import {
+  invalidateAfterDecision,
   oldestFirst,
   openedChange,
   overlapping,
@@ -128,6 +133,8 @@ export function useProposedChanges(
     onLanded,
     historyLine = false,
     enabled = true,
+    opensItself,
+    ownAddress = true,
   }: {
     onLanded?: () => void;
     /** The page draws the object's history line: a decided request is its entry. */
@@ -138,6 +145,13 @@ export function useProposedChanges(
      * is drawn above it.
      */
     enabled?: boolean;
+    /** Whether the page opens on this waiting change without being asked. */
+    opensItself?: (change: PendingChange) => boolean;
+    /**
+     * The page's address is this object's. Off in the beside panel: the
+     * `?change=` there names a request of the page it sits beside.
+     */
+    ownAddress?: boolean;
   } = {}
 ): ProposedChanges {
   const list = trpc.proposals.list.useQuery(pendingChangesInput(targetId), {
@@ -146,8 +160,12 @@ export function useProposedChanges(
   });
   const utils = trpc.useUtils();
   // `/proposal/<id>` sends a request about this object here with `?change=`.
-  const named = useSearchParams()?.get("change") ?? null;
-  const [open, setOpen] = useState(named !== null);
+  const inAddress = useSearchParams()?.get("change") ?? null;
+  const named = ownAddress ? inAddress : null;
+  // Null until the person (or the address) said: then the page's own rule.
+  const [asked, setOpen] = useState<boolean | null>(
+    named !== null ? true : null
+  );
   const [picked, setPicked] = useState<string | null>(named);
   const [looking, setLooking] = useState<string | null>(named);
   // Decided HERE, through the chip or the address alike: one result.
@@ -170,6 +188,7 @@ export function useProposedChanges(
       : { status: "loading" };
   const items = read.status === "ok" ? read.items : [];
   const shown = shownChange(items, picked);
+  const open = asked ?? (shown !== null && (opensItself?.(shown) ?? false));
   const opened = openedChange(looking, {
     status: read.status,
     ids: items.map((c) => c.id),
@@ -181,12 +200,14 @@ export function useProposedChanges(
     read,
     open: open && shown !== null,
     shown,
-    toggle: () => setOpen((o) => !o),
-    pick: (id) => {
-      setPicked(id);
-      setLooking(id);
-      setOpen(true);
-    },
+    // The change is drawn in place of the body: an editor there may hold it.
+    toggle: () => leaveBy(() => setOpen(!open)),
+    pick: (id) =>
+      leaveBy(() => {
+        setPicked(id);
+        setLooking(id);
+        setOpen(true);
+      }),
     close: () => {
       setOpen(false);
       setLooking(null);
@@ -195,15 +216,14 @@ export function useProposedChanges(
       setOpen(false);
       setPicked(null);
       setJustDecided(id);
-      void utils.proposals.list.invalidate();
-      void utils.activity.list.invalidate();
+      invalidateAfterDecision(utils, targetId);
       onLanded?.();
     },
   };
 }
 
 const CHIP =
-  "inline-flex h-7 items-center gap-1.5 rounded-full border border-dashed border-primary/70 px-2.5 text-[12.5px] rq-ink transition-colors hover:bg-primary/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
+  "inline-flex h-7 items-center gap-1.5 rounded-full border border-dashed border-primary/70 px-2.5 type-meta rq-ink transition-colors hover:bg-primary/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 /**
  * The chip: how many changes wait, whether they overlap; it opens the
@@ -217,7 +237,7 @@ export function ProposedChangesChip({ changes }: { changes: ProposedChanges }) {
       <div
         data-proposed-changes="failed"
         role="alert"
-        className="flex flex-wrap items-center gap-2 text-[12.5px] text-status-stale"
+        className="flex flex-wrap items-center gap-2 type-meta text-status-stale"
       >
         <span>{t("read.failed")}</span>
         <Button
@@ -367,7 +387,7 @@ function ProposedChangePanel({
       {...(takeFocus ? { tabIndex: -1, "data-took-focus": "" } : {})}
       className="flex flex-col gap-4 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary/60"
     >
-      <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-foreground/70">
+      <div className="flex flex-wrap items-center gap-2 type-meta text-foreground/70">
         {items.length > 1 && (
           <>
             <Button
@@ -420,7 +440,7 @@ function ProposedChangePanel({
                 data-proposed-pick={c.id}
                 aria-current={c.id === shown.id ? "true" : undefined}
                 onClick={() => changes.pick(c.id)}
-                className={`w-full rounded-md px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                className={`w-full rounded-md px-2.5 py-1.5 text-left type-meta transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                   c.id === shown.id
                     ? "bg-primary/[0.08] text-foreground"
                     : "text-foreground/70"
@@ -435,7 +455,7 @@ function ProposedChangePanel({
       {overlaps && (
         <p
           data-proposed-overlap-note=""
-          className="text-[12.5px] text-foreground/80"
+          className="type-meta text-foreground/80"
         >
           {t("panel.overlap")}
         </p>
@@ -520,11 +540,15 @@ function NamedRequest({
   if (decidedAs === "history") return <>{children}</>;
   return (
     <>
-      <ObjectRequest
-        proposalId={proposalId}
-        onDecided={changes.decided}
-        decided={decidedAs}
-      />
+      {/* Its own line, 8px clear of the object under it: a board drawn
+          right below it never touches it (whiteboard report, problem 13). */}
+      <div className="mb-2" data-testid="object-request-line">
+        <ObjectRequest
+          proposalId={proposalId}
+          onDecided={changes.decided}
+          decided={decidedAs}
+        />
+      </div>
       {children}
     </>
   );

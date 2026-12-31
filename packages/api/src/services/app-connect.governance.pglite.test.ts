@@ -49,8 +49,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   // The key row lands in PGlite like any other; the real repository also
   // emits through the postgres-js `sql` client, which this harness has not.
   class PgliteApiKeyRepository {
+    static hashKey = async () => "hash";
+    // The mint's own transaction: PGlite has one connection.
+    constructor(private readonly tx: unknown) {}
     async create(input: Record<string, unknown>) {
-      const [row] = await (h.db as any)
+      const [row] = await (this.tx as any)
         .insert(schema.apiKeys)
         .values({
           keyName: input.keyName,
@@ -74,6 +77,10 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  dispatchOwed: async () => 0,
+}));
 // The lab pod's apply-at-filing is spied; nothing else here reaches it.
 vi.mock("../routers/proposals/apply-approval.js", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();

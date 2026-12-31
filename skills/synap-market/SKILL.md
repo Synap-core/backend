@@ -57,7 +57,6 @@ catalog installs all of them on every pod, an agent links to its template by its
 type (on connect, by itself when the type is clear, or after one question to the
 person), and linking attaches the template's `practices.skills`. Whether the pod
 can get an agent working is its wake (`synap_list_agents`, `agentUsers.roster`).
-Guide: pod document `645e384c-1dfb-4dca-957c-422245f2e5af` ("Connect your own agent").
 
 **Words** (template, pack, workspace/work/track/rule template) are defined once
 in the `synap` skill's `concepts` topic. In short: a template's kind is DERIVED
@@ -252,7 +251,7 @@ Installs are **workspace-first**: a `workspace`/`template` package spins up
 automation, cell) route you to the right surface (`synap capability add`,
 etc.) rather than being force-fit into a workspace install.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. Reinstalling reuses the live space. A template is installed **once per pod**, and a space name is held by **one** active space — whoever owns it, human or agent alike: a second copy is refused (`409` — `status: "exists"` + the space to use, or `WORKSPACE_IDENTITY_CONFLICT` naming the space that holds it). There are no named copies: `--as <name>` / `instanceName` answers `400`, and a package with no `_meta.slug` (and no `--onto` target) answers `400` instead of minting a second space.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client. Reinstalling reuses the live space. A template is installed **once per pod**, and a space name is held by **one** active space — whoever owns it, human or agent alike: a second copy is refused (`409` — `status: "exists"` + the space to use, or `WORKSPACE_IDENTITY_CONFLICT` naming the space that holds it). There are no named copies: `--as <name>` / `instanceName` answers `400`, and a package with no `_meta.slug` (and no `--onto` target) answers `400` instead of minting a second space.
 
 ## Pod verb — `market.install` (MCP / agent / automation)
 
@@ -284,7 +283,7 @@ they can approve it — don't retry, don't report it as a failure. See
 
 ## Project packs — a suite of workspaces, linked to a project
 
-A **project** is a cross-cutting lens over workspaces, not a package kind. A
+A **project** can use several spaces; it is not a package kind. A
 "project pack" is a **suite**: an ordinary `workspace`-category package tagged
 `suite`, whose `dependencies[]` **`require`** each constituent workspace package
 (never `compose` — re-applying must not duplicate workspaces). Installing a
@@ -396,7 +395,7 @@ end (human, or an AI driving the CLI on the user's behalf — always say what yo
   market publish — it installs the AI-authored template into the user's pod, governed.
   Use it when the user wants a whole workspace set up as a reviewable proposal.
 
-**One space per domain:** A space is a domain, installed once (Content, Brand, CRM…). A project is a filter across spaces. To make something “for project X”: file it into X inside the domain's space (`file_into_project`), and link X to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
+**One space per main thing:** A space is the home of ONE main thing and moves it from state to state (posts, clients, software). It never ends, and there is one per main thing. A project can use several spaces: file each thing into the project (`file_into_project`) and link the project to the space (`project_use_workspace`). Never create a space named after a project, a brand or a client.
 
 ## The loop
 
@@ -833,7 +832,7 @@ At the first call (the pod):
 - "Unsupported provider scheme. Supported: nango://, vault://, mcp://, code-host://. Got: <ref>" The install now refuses such a ref, so this comes from a tool installed before that check or made another way: fix the definition and install it again.
 - "Tool kind "<kind>" is not executable for <scheme>://. Expected one of: ..." The tool's `kind` does not fit its scheme (table above).
 - "No connection broker is configured on this pod" No Nango key: the customer brings their own (B).
-- "No connection found for provider "<key>". Ask the user to connect it here: <connect link>" (the pod admin's `/accounts/connect?service=<key>`), or "Sources › Add a source" when the pod has no public URL.
+- "No connection found for provider "<key>". Ask the user to connect it here: <connect link>" (the pod admin's `/sources/add?step=service&service=<key>`), or "Sources › Add a source" when the pod has no public URL.
 - "Your "<key>" connection needs to be reconnected — its credential could not be refreshed (...)." The person signs in again.
 - "Vault secret "<id>" could not be resolved (missing or deleted)." The key was deleted: get a new one and run `capability.rotate_key`.
 - "Vault grant check failed: ..." An agent used a key that is not the capability's own and holds no grant for it.

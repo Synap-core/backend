@@ -482,6 +482,7 @@ describe("the read allowlist", () => {
       [
         "entities.list",
         "entities.count",
+        "entities.aggregate",
         "entities.get",
         "views.list",
         "profiles.list",
@@ -497,9 +498,13 @@ describe("the read allowlist", () => {
         "lifecycle.moving",
         "lens.page",
         "documents.get",
+        // Frame contract 68.
+        "comments.threads",
         "flow.of",
         "sessions.get",
         "sessions.ask",
+        // Frame contract 63.
+        "sessions.openAsks",
         "proposals.get",
         "playbook.process",
         "playbook.scorecard",
@@ -539,6 +544,10 @@ describe("the read allowlist", () => {
         "intelligence.commands",
         "ask.answer",
         "relations.from",
+        // Frame contract 61.
+        "relations.types",
+        // Frame contract 71.
+        "relations.members",
         "events.window",
         "entities.window",
         "chat.channel",
@@ -559,8 +568,33 @@ describe("the read allowlist", () => {
         "chat.memberCandidates",
         // Frame contract 51: the palette door.
         "palette.search",
+        // Frame contract 69: where a typed line could be sent.
+        "palette.route",
+        // Frame contract 60: what a board places.
+        "cellInstances.get",
+        "page.read",
+        // Frame contract 62: a live source.
+        "source.live",
+        "source.image",
+        // Frame contract 66: a deck edited by hand.
+        "slides.get",
+        // Frame contract 67: the picture of an HTML page.
+        "documents.picture",
       ].sort()
     );
+  });
+
+  it("a page's own read keeps its whole params, and no other op's text grows", () => {
+    const long = JSON.stringify({ ids: "x".repeat(900) });
+    const asked = { documentId: "d1", op: "entities.get", params: long };
+    expect(pickBridgeParams("page.read", asked)).toEqual(asked);
+    // Past the cap it is dropped: the pod then refuses the read (no params).
+    expect(
+      pickBridgeParams("page.read", { ...asked, params: "x".repeat(4_001) })
+    ).toEqual({ documentId: "d1", op: "entities.get" });
+    expect(
+      pickBridgeParams("page.read", { ...asked, op: "x".repeat(201) })
+    ).toEqual({ documentId: "d1", params: long });
   });
 
   it("the count door carries the list's filters, never a page or the lens", () => {

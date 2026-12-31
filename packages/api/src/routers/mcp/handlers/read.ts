@@ -8,7 +8,10 @@
  * captured locals → `ctx` fields) changed.
  */
 
-import { hiddenViewsNote } from "../../../services/extensions/hidden.js";
+import {
+  hiddenKindsNote,
+  hiddenViewsNote,
+} from "../../../services/extensions/hidden.js";
 import { ask } from "../../../services/knowledge/ask.js";
 import {
   echoRecallWindow,
@@ -31,6 +34,7 @@ import {
 import {
   synthesizeAnswer,
   type AskDetail,
+  partialSearchNotice,
 } from "../../../services/knowledge/synthesize.js";
 import { capBriefEnvelope } from "../../../services/knowledge/brief-envelope.js";
 import { resolveKnowledgeLens } from "../../../services/knowledge/resolve-lens.js";
@@ -41,7 +45,7 @@ import {
 } from "../../hub-protocol/rest/_shared.js";
 import { entitiesRouter as regularEntitiesRouter } from "../../entities.js";
 import { documents, eq, getDb } from "@synap/database";
-import { classifyRoomAuthor } from "../../../services/focus-sessions/room-messages.js";
+import { isTypedByOwner } from "../../../services/focus-sessions/room-messages.js";
 import { AccessContext, scopedDb } from "../../../access/index.js";
 import {
   lastInteractionWindowWhere,
@@ -93,6 +97,7 @@ import {
   PROFILES_PAGE_DEFAULT,
   ENTITIES_PAGE_MAX,
 } from "./shared.js";
+import { askCouldStart } from "./ask-could-start.js";
 import type { ToolArgs } from "../define-tool.js";
 
 /**
@@ -300,6 +305,28 @@ export const readHandlers = {
       : {};
     // A queue question's answer (what is waiting on the person), additive.
     const queueBlock = retrieved.queue ? { queue: retrieved.queue } : {};
+    // What these words could start (`ask-could-start.ts`), additive.
+    const couldStart = await askCouldStart({
+      query: args.query,
+      userId,
+      agentUserId,
+      sources: capped.sources,
+    });
+    const startBlock = couldStart ? { couldStart } : {};
+
+    // First in the reply: with no prose answer nothing else says it in words.
+    const notice = await partialSearchNotice(
+      retrieved.degraded,
+      {
+        userId,
+        query: args.query,
+        workspaceId,
+        projectId,
+        sessionId: ctx.sessionId,
+      },
+      "mcp"
+    );
+    const noticeFirst = notice ? { notice } : {};
 
     // Surface synthesis outages loudly instead of returning a null answer that
     // looks like "no results". Retrieval/sources still stand.
@@ -314,12 +341,14 @@ export const readHandlers = {
         envelope,
       });
       return ok({
+        ...noticeFirst,
         ...shown,
         ...sourcesBlock,
         ...pendingBlock,
         ...spacesBlock,
         ...librariesBlock,
         ...queueBlock,
+        ...startBlock,
         degraded: retrieved.degraded,
         lens: retrieved.lens,
         ...windowBlock,
@@ -348,6 +377,7 @@ export const readHandlers = {
     // degraded one. `truncated` rides along inside `...synthesis`, and under
     // brief `sourcesBlock` replaces it with the capped one.
     return ok({
+      ...noticeFirst,
       ...synthesis,
       ...(fromLibrary
         ? {
@@ -362,6 +392,7 @@ export const readHandlers = {
       ...spacesBlock,
       ...librariesBlock,
       ...queueBlock,
+      ...startBlock,
       degraded: retrieved.degraded,
       lens: retrieved.lens,
       ...windowBlock,
@@ -682,7 +713,7 @@ export const readHandlers = {
     // Only the caller's own typing is theirs. A teammate's, an agent's, an
     // external contact's (WhatsApp, email, Telegram) or the pod's own message
     // is fenced (`untrusted`, audit F5), by the ONE room rule
-    // (`classifyRoomAuthor`) judged against the caller. Each message is
+    // (`isTypedByOwner`) judged against the caller. Each message is
     // clipped to THREAD_MESSAGE_MAX_CHARS first (`truncated`, `contentChars`).
     const messages = result.messages.map((m) => {
       const long =
@@ -695,10 +726,15 @@ export const readHandlers = {
         ? { truncated: true, contentChars: m.content.length }
         : {};
       return m.userId &&
-        classifyRoomAuthor(
-          { role: m.role, authorType: m.authorType, userId: m.userId },
+        isTypedByOwner(
+          {
+            role: m.role,
+            authorType: m.authorType,
+            userId: m.userId,
+            direction: m.direction,
+          },
           userId
-        ) === "person"
+        )
         ? { ...m, content, ...clip }
         : {
             ...m,
@@ -912,7 +948,8 @@ export const readHandlers = {
    * THE board read — the twin of Hub `GET /whiteboards/:viewId/scene`: both
    * call `readBoardScene`. A failed read is a tool error naming its `reason`,
    * never an empty board. Shape and arrow text is what anyone on the board
-   * wrote, so it reaches the model fenced as untrusted data.
+   * wrote, so it reaches the model fenced as untrusted data: ONE fence per
+   * reply (`read-board-reply.ts`).
    */
   synap_read_board: async (ctx) => {
     const { toolName, args, userId, apiKeyScopes, keyWorkspaceId } = ctx;
@@ -943,46 +980,10 @@ export const readHandlers = {
           limit: Math.min(60, Math.max(1, num(args.limit) ?? 15)),
         },
       });
-      // Every string a person or agent typed on the board reaches the model
-      // fenced as data: titles, text, page names, the board's name, urls.
-      const fence =
-        "text on a whiteboard (anyone on the board may have written it)";
-      const u = <T extends string | null | undefined>(t: T) =>
-        t ? untrusted(t, fence) : t;
-      const shapes = read.scene.shapes.map((s) => ({
-        ...s,
-        ...(s.title ? { title: u(s.title) } : {}),
-        ...(s.text ? { text: u(s.text) } : {}),
-        ...(s.refs?.url ? { refs: { ...s.refs, url: u(s.refs.url) } } : {}),
-      }));
-      // Fit under the reply cap like `synap_get_thread_context`: the list
-      // keeps its head (shapes are in reading order), so the next page starts
-      // right after the last shape that SURVIVED the fit, never after the
-      // last one read.
-      const fitted = fitReply(
-        {
-          ...read,
-          title: u(read.title),
-          scene: {
-            ...read.scene,
-            pages: read.scene.pages.map((p) =>
-              p.name ? { ...p, name: u(p.name) } : p
-            ),
-            shapes,
-            arrows: read.scene.arrows.map((a) =>
-              a.text ? { ...a, text: u(a.text) } : a
-            ),
-          },
-        },
-        {
-          how: "This reply was fitted under the reply cap: `fit.omitted` names the lists that kept only their first items (shapes: read on with `offset: scene.window.nextOffset`; arrows left out are those of the shapes not shown), `fit.clipped` the strings that kept their start.",
-        }
-      );
-      const kept = fitted.scene.shapes.length;
-      const win = fitted.scene.window;
-      if (win && kept < shapes.length) {
-        fitted.scene.window = { ...win, nextOffset: offset + kept };
-      }
+      // Everything typed on the board reaches the model in ONE fence, fitted
+      // under the reply cap (`boardReadReply`).
+      const { boardReadReply } = await import("./read-board-reply.js");
+      const fitted = boardReadReply(read, { offset });
       return ok(fitted);
     } catch (err) {
       if (err instanceof BoardSceneReadError) {
@@ -1531,15 +1532,21 @@ export const readHandlers = {
       const relationTypes = await relationTypesFor([null, wsId]);
       // The space's own kinds, then the ones it uses, then every other:
       // ordered BEFORE the page is cut.
-      const { profiles, relevanceError } = await orderProfilesForSpace(
-        { userId },
-        wsId,
-        (Array.isArray(result)
-          ? result
-          : ((result as unknown as { profiles?: unknown[] }).profiles ??
-            [])) as Array<Record<string, unknown>>
-      );
-      const unread = relevanceError ? { relevanceError } : {};
+      const { profiles, relevanceError, hiddenByExtensions } =
+        await orderProfilesForSpace(
+          { userId },
+          wsId,
+          (Array.isArray(result)
+            ? result
+            : ((result as unknown as { profiles?: unknown[] }).profiles ??
+              [])) as Array<Record<string, unknown>>
+        );
+      const unread = {
+        ...(relevanceError ? { relevanceError } : {}),
+        ...(hiddenByExtensions
+          ? { hiddenKinds: hiddenKindsNote(hiddenByExtensions) }
+          : {}),
+      };
       const { page, paging } = pageSlice(
         profiles,
         args,

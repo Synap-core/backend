@@ -35,6 +35,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     ...actual,
     db: { select: () => chain },
     reconcileWorkspaceFromDefinition: reconcileMock,
+    // No type was deleted here (its own suite: removed-type-left-out).
+    leaveOutDeletedTypes: async (_db: unknown, i: { definition: unknown }) => ({
+      definition: i.definition,
+      types: new Set(),
+      known: new Set(),
+      lines: [],
+      keys: [],
+    }),
     // The template-state writer, applied to the stored row with the REAL
     // merge (`withPack`) so the ledger it would write is asserted.
     upsertPack: upsertPackMock.mockImplementation(
@@ -105,7 +113,8 @@ describe("composeOntoBaseWorkspace — overlay identity", () => {
     ).toBeUndefined();
     // Additive layers still travel.
     expect(def.profiles).toEqual([{ slug: "convention" }]);
-    expect(upsertPackMock).toHaveBeenCalledTimes(1);
+    // Once as it starts, once when its layer landed.
+    expect(upsertPackMock).toHaveBeenCalledTimes(2);
     expect(recorded.packs.map((p) => p.slug).sort()).toEqual([
       "business-model",
       "other",

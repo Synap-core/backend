@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  groupByPrimaryRole,
+  groupByRole,
   inviteExpiry,
-  rolePillKind,
+  POD_ROLES,
   type PodMember,
   memberSpaces,
   membersOfSpace,
@@ -19,26 +19,28 @@ const member = (id: string, primaryRole: PodMember["primaryRole"]) =>
     workspaces: [],
   }) satisfies PodMember;
 
-describe("groupByPrimaryRole", () => {
-  it("buckets every member under its primary role, keeping order", () => {
-    const g = groupByPrimaryRole([
+describe("groupByRole", () => {
+  it("groups by the role asked, in order, leaving empty roles out", () => {
+    const people = [
       member("a", "editor"),
       member("b", "owner"),
       member("c", "editor"),
+    ];
+    // By pod role: the highest space role ("owner" of one space) says nothing.
+    const podRole: Record<string, string> = {
+      a: "owner",
+      b: "member",
+      c: "member",
+    };
+    expect(
+      groupByRole(people, POD_ROLES, (m) => podRole[m.id]!).map((g) => [
+        g.role,
+        g.members.map((m) => m.id),
+      ])
+    ).toEqual([
+      ["owner", ["a"]],
+      ["member", ["b", "c"]],
     ]);
-    expect(g.owner.map((m) => m.id)).toEqual(["b"]);
-    expect(g.editor.map((m) => m.id)).toEqual(["a", "c"]);
-    expect(g.admin).toEqual([]);
-    expect(g.viewer).toEqual([]);
-  });
-});
-
-describe("rolePillKind", () => {
-  it("owner is healthy, admin stands out, the rest are neutral", () => {
-    expect(rolePillKind("owner")).toBe("healthy");
-    expect(rolePillKind("admin")).toBe("stale");
-    expect(rolePillKind("editor")).toBe("unknown");
-    expect(rolePillKind("something-new")).toBe("unknown");
   });
 });
 

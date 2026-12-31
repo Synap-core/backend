@@ -13,22 +13,27 @@
  *              (`grantRoles.update`, through `setAreaLevel`: the shared
  *              model narrows or widens exactly one area); Duplicate; Delete
  *              (`grantRoles.archive`), which never changes what was already
- *              given (a role is copied when it is given)
+ *              given (a role is copied when it is given). While agents hold
+ *              it exactly, "Also update the N agents that hold it" (on by
+ *              default) gives them a changed level too (`grantRoles.reapply`,
+ *              founder decision D2); customised agents are never touched
  *
  * Who holds it: the agents whose limits equal it today (`roles.ts`); a
  * failed read says so. The id is a preset id or a stored role's uuid; one
  * that is neither is "No such role" (gone), never an empty page.
  */
 
-import { addToast, Button, Input } from "@heroui/react";
+import { addToast, Button, Checkbox, Input } from "@heroui/react";
 import { ArrowLeft, ChevronRight, LayoutGrid, Lock, X } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ACCESS_AREAS,
   AREA_LEVELS,
   areaLevelLabel,
+  parsePlace,
+  placeSpaceIds,
   setAreaLevel,
   toGrantRoleInput,
   type AccessAreaId,
@@ -70,6 +75,7 @@ import {
   PageSkeleton,
 } from "../../../components/page-header";
 import { ResourceRowError } from "../../../components/resource-row";
+import { useReapplyRole } from "../../../../_lib/presence/use-sensitive-actions";
 import { PERMISSIONS_CATALOGS } from "../../_lib/copy";
 import { useCreateRole } from "../../_lib/use-create-role";
 import { useRolesData } from "../../_lib/use-roles";
@@ -122,7 +128,7 @@ function BackToRoles() {
   return (
     <Link
       href={navHref("permRoles")}
-      className="mb-5 flex w-fit items-center gap-1.5 text-[12.5px] text-foreground/65 transition-colors hover:text-foreground"
+      className="mb-5 flex w-fit items-center gap-1.5 type-meta text-foreground/65 transition-colors hover:text-foreground"
     >
       <ArrowLeft className="h-3.5 w-3.5" />
       {t("roles.title")}
@@ -167,8 +173,89 @@ function RoleBody({
   const [description, setDescription] = useState(role.description);
   useEffect(() => setName(role.name), [role.name]);
   useEffect(() => setDescription(role.description), [role.description]);
+  const entry = data.holders.get(role.id);
+  const holders = entry?.holders ?? [];
+  // The agents an edit can follow: those that hold the role exactly.
+  const following = holders.filter(
+    (h) => h.kind === "agent" && h.state === "holds"
+  ).length;
+  const [alsoAgents, setAlsoAgents] = useState(true);
+  // Read at save time: the level control can call an earlier `save`, which
+  // would still see the box as it was when that render ran.
+  const alsoAgentsNow = useRef(true);
+  const chooseAlsoAgents = (on: boolean) => {
+    alsoAgentsNow.current = on;
+    setAlsoAgents(on);
+  };
+  const reapply = useReapplyRole();
+  // What the agents still hold when giving them the edit did not go through.
+  const [behind, setBehind] = useState<GrantRole["grant"] | null>(null);
+  const giveToAgents = async (previous: GrantRole["grant"]) => {
+    setBehind(null);
+    // Read through the one parse (a stored empty list is no place: none).
+    let previousSpaces: readonly string[] = [];
+    try {
+      previousSpaces = placeSpaceIds(parsePlace(previous, "key"));
+    } catch {
+      previousSpaces = [];
+    }
+    try {
+      const out = await reapply.mutateAsync({
+        id: role.id,
+        previous: {
+          permissions: [...previous.permissions],
+          ...(previousSpaces.length
+            ? { workspaceIds: [...previousSpaces] }
+            : {}),
+          ...(previous.projectIds?.length
+            ? { projectIds: [...previous.projectIds] }
+            : {}),
+          ...(previous.entityIds?.length
+            ? { entityIds: [...previous.entityIds] }
+            : {}),
+        },
+      });
+      const said = [
+        out.updated > 0 ? t("role.reapplied", { n: out.updated }) : null,
+        out.proposed > 0
+          ? t("role.reapply.proposed", { n: out.proposed })
+          : null,
+      ].filter((line): line is string => line !== null);
+      if (said.length > 0)
+        addToast({ title: said.join(" · "), color: "default" });
+      if (out.failed.length > 0)
+        addToast({
+          title: t("role.reapply.notUpdated", {
+            names: andList(
+              ta,
+              out.failed.map((a) => a.name ?? "")
+            ),
+          }),
+          color: "warning",
+        });
+    } catch (e) {
+      if (
+        redirectToLoginIfUnauthorized(
+          e as Parameters<typeof redirectToLoginIfUnauthorized>[0]
+        )
+      )
+        return;
+      setBehind(previous);
+      addToast({
+        title: t("role.reapply.failed"),
+        description: readableError((e as Error).message),
+        color: "danger",
+      });
+    } finally {
+      void utils.grantRoles.holders.invalidate();
+      void utils.access.invalidate();
+    }
+  };
   const update = trpc.grantRoles.update.useMutation({
-    onSuccess: () => void utils.grantRoles.list.invalidate(),
+    onSuccess: () => {
+      void utils.grantRoles.list.invalidate();
+      void utils.grantRoles.holders.invalidate();
+    },
     onError: (e) => {
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
@@ -195,11 +282,17 @@ function RoleBody({
       next.description ?? description,
       { ...role.grant, permissions }
     );
-    update.mutate({
-      id: role.id,
-      ...input,
-      ...(role.uses ? { uses: [...role.uses] } : {}),
-    });
+    // A new name or line changes what nobody holds.
+    const previous = role.grant;
+    const follow = !!next.permissions && alsoAgentsNow.current && following > 0;
+    update.mutate(
+      {
+        id: role.id,
+        ...input,
+        ...(role.uses ? { uses: [...role.uses] } : {}),
+      },
+      follow ? { onSuccess: () => void giveToAgents(previous) } : undefined
+    );
   };
 
   const [deleting, setDeleting] = useState(false);
@@ -224,8 +317,6 @@ function RoleBody({
     AREA_LEVELS.map((l) => [l, areaLevelLabel(l, locale)])
   ) as Record<AreaLevel, string>;
   const shownName = roleName(tr, role);
-  const entry = data.holders.get(role.id);
-  const holders = entry?.holders ?? [];
 
   return (
     <PageShell>
@@ -267,7 +358,7 @@ function RoleBody({
               variant="underlined"
               classNames={{
                 input:
-                  "font-heading text-[22px] font-medium tracking-tight text-foreground",
+                  "font-heading type-title font-medium tracking-tight text-foreground",
               }}
             />
             <Input
@@ -281,7 +372,7 @@ function RoleBody({
               }}
               variant="underlined"
               size="sm"
-              classNames={{ input: "text-[13px] text-foreground/70" }}
+              classNames={{ input: "type-caption text-foreground/70" }}
             />
             <RoleMeta where={where.chip} madeBy={madeBy} />
           </div>
@@ -319,7 +410,7 @@ function RoleBody({
               key={a.id}
               className="flex min-h-12 flex-wrap items-center gap-3 px-4 py-2"
             >
-              <span className="min-w-[9rem] flex-1 text-[13px] text-foreground">
+              <span className="min-w-[9rem] flex-1 type-caption text-foreground">
                 {areaWord(ta, a.id)}
               </span>
               {!editable ? (
@@ -335,7 +426,7 @@ function RoleBody({
                   words={levelWords}
                   quiet="none"
                   mark={(l) => <LevelBars level={l} inherit />}
-                  isDisabled={update.isPending}
+                  isDisabled={update.isPending || reapply.isPending}
                   onChange={(l) =>
                     save({
                       permissions: setAreaLevel(
@@ -350,6 +441,22 @@ function RoleBody({
             </div>
           ))}
         </div>
+        {editable && following > 0 ? (
+          <Checkbox
+            size="sm"
+            isSelected={alsoAgents}
+            onValueChange={chooseAlsoAgents}
+            isDisabled={update.isPending || reapply.isPending}
+          >
+            {t("role.reapply", { n: following })}
+          </Checkbox>
+        ) : null}
+        {editable && behind ? (
+          <ResourceRowError
+            message={t("role.reapply.failed")}
+            onRetry={() => void giveToAgents(behind)}
+          />
+        ) : null}
         <div className="flex flex-col divide-y divide-foreground/[0.06] rounded-2xl ring-1 ring-inset ring-foreground/10">
           {/* A role that changes nothing has no writes to ask about. */}
           {changes ? (
@@ -381,7 +488,7 @@ function RoleBody({
           className="mb-8 flex flex-col gap-3"
         >
           <SectionTitle as="h2" title={tr("role.where")} />
-          <div className="flex min-h-11 items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-2.5 text-[13px] ring-1 ring-inset ring-foreground/10">
+          <div className="flex min-h-11 items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-2.5 type-caption ring-1 ring-inset ring-foreground/10">
             <span className="min-w-[9rem] text-foreground/65">
               {tr("role.where.spaces")}
             </span>
@@ -400,7 +507,7 @@ function RoleBody({
             {never.map((n) => (
               <li
                 key={n}
-                className="inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 text-[12.5px] text-foreground/80"
+                className="inline-flex items-center gap-1.5 rounded-md bg-foreground/[0.05] px-2 py-1 type-meta text-foreground/80"
               >
                 <X aria-hidden className="h-3 w-3 text-foreground/50" />
                 {n}
@@ -422,7 +529,7 @@ function RoleBody({
         {entry?.match === "value" && holders.length > 0 ? (
           // Held by value: a built-in role leaves no trace, so these are the
           // holders whose access matches it. One quiet line says how.
-          <p className="-mt-1 text-[12px] text-foreground/55">
+          <p className="-mt-1 type-meta text-foreground/55">
             {fixed
               ? tr("role.holders.byAccess")
               : tr("role.holders.sameAccess", { role: shownName })}
@@ -438,7 +545,7 @@ function RoleBody({
         ) : holders.length === 0 ? (
           // INVITE: a role is given from an agent's page.
           <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-3 ring-1 ring-inset ring-foreground/10">
-            <span className="flex-1 text-[12.5px] text-foreground/70">
+            <span className="flex-1 type-meta text-foreground/70">
               {t("role.holders.empty")}
             </span>
             <Button
@@ -504,17 +611,17 @@ function RoleMeta({
   const tr = useT(ROLES_CATALOGS);
   return (
     <span className="flex flex-col gap-0.5">
-      <span className="flex flex-wrap items-center gap-2 text-[11.5px] text-foreground/55">
+      <span className="flex flex-wrap items-center gap-2 type-meta text-foreground/55">
         {tr("role.origin.custom")}
         {where ? (
-          <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 text-[11.5px] text-foreground/75 ring-1 ring-inset ring-foreground/10">
+          <span className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.06] px-1.5 py-0.5 type-meta text-foreground/75 ring-1 ring-inset ring-foreground/10">
             <LayoutGrid aria-hidden className="h-3 w-3" />
             {where}
           </span>
         ) : null}
       </span>
       {madeBy ? (
-        <span className="text-[11.5px] text-foreground/45">
+        <span className="type-meta text-foreground/45">
           {tr("role.madeBy", { name: madeBy })}
         </span>
       ) : null}
@@ -539,7 +646,7 @@ function BoundLine({
   return (
     <Link
       href={href}
-      className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[12.5px] transition-colors hover:bg-foreground/[0.03]"
+      className="flex min-h-11 items-center gap-3 px-4 py-2.5 type-meta transition-colors hover:bg-foreground/[0.03]"
     >
       {lock ? (
         <Lock aria-hidden className="h-3.5 w-3.5 shrink-0 text-foreground/55" />
@@ -584,7 +691,7 @@ function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
             />
             <span className="flex-1 truncate">{h.name}</span>
             {h.kind !== "agent" ? (
-              <span className="text-[12px] text-foreground/55">
+              <span className="type-meta text-foreground/55">
                 {tr(`role.holderKind.${h.kind}`)}
               </span>
             ) : null}
@@ -594,7 +701,7 @@ function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
           <Link
             key={`${h.kind}:${h.id}`}
             href={href}
-            className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground transition-colors hover:bg-foreground/[0.03]"
+            className="flex min-h-11 items-center gap-3 px-4 py-2.5 type-caption text-foreground transition-colors hover:bg-foreground/[0.03]"
           >
             {body}
             <ChevronRight aria-hidden className="h-4 w-4 text-foreground/40" />
@@ -602,7 +709,7 @@ function HolderList({ holders }: { holders: readonly RoleHolderLike[] }) {
         ) : (
           <div
             key={`${h.kind}:${h.id}`}
-            className="flex min-h-11 items-center gap-3 px-4 py-2.5 text-[13px] text-foreground"
+            className="flex min-h-11 items-center gap-3 px-4 py-2.5 type-caption text-foreground"
           >
             {body}
           </div>

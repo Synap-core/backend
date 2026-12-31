@@ -290,6 +290,37 @@ describe("the pointer (/receive-file)", () => {
   });
 });
 
+describe("what a body was written from goes with it", () => {
+  const deck = { kind: "slides", version: 1 };
+  const structureOf = async (table: string, id: string) =>
+    (await one<{ structure: unknown }>(
+      `select structure from ${table} where id = $1`,
+      [id]
+    ))!.structure;
+
+  it("arrives with the document, and never outlives the body it wrote", async () => {
+    const id = randomUUID();
+    await post("/receive-file", WHOLE_TOKEN, file(id, { structure: deck }));
+    expect(await structureOf("documents", id)).toEqual(deck);
+    // A body sent alone (a sender from before structures) leaves none.
+    const res = await post("/receive-file", WHOLE_TOKEN, file(id));
+    expect(res.status).toBe(200);
+    expect(await structureOf("documents", id)).toBeNull();
+  });
+
+  it("arrives with a version", async () => {
+    const id = randomUUID();
+    const v = randomUUID();
+    await post("/receive-file", WHOLE_TOKEN, file(id));
+    await post(
+      "/receive-file-version",
+      WHOLE_TOKEN,
+      version(id, v, { structure: deck })
+    );
+    expect(await structureOf("document_versions", v)).toEqual(deck);
+  });
+});
+
 describe("a release marked after its row was sent (/receive-file-release)", () => {
   it("marks the draft held here: the peer serves the release, not a draft", async () => {
     const R = randomUUID();

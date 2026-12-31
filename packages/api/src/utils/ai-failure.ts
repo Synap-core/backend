@@ -41,11 +41,13 @@
  *   timeout          — the call was aborted on our deadline
  *   circuit          — our client refused to call out (breaker open after repeated failures)
  *   entitlement_unavailable — the IS could not read the account's entitlement (Control Plane unreachable)
+ *   no_service       — no AI service was ever connected to this pod
  *   upstream         — 5xx from the AI service
  *   bad_request      — 4xx: the request itself was rejected as invalid
  *   invalid_response — the call succeeded but the payload was unusable
  *   unknown          — no usable evidence. Say exactly that.
  */
+import { isUnsetIntelligenceEndpoint } from "@synap-core/core";
 import type {
   IsFailureAction,
   IsFailureActor,
@@ -76,6 +78,7 @@ export type AiFailureClass =
   | "timeout"
   | "circuit"
   | "entitlement_unavailable"
+  | "no_service"
   | "upstream"
   | "bad_request"
   | "invalid_response"
@@ -314,9 +317,11 @@ export function classifyAiFailure(error: unknown): AiFailureClass {
 
   if (status !== undefined && status >= 500) return "upstream";
 
-  // Transport-level failures are outages of the same shape as a 5xx.
+  // Transport-level failures are outages of the same shape as a 5xx, unless
+  // the address called was only the built-in default: then nobody ever set up
+  // an AI service here, and asking again can never work.
   if (/ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|fetch failed/i.test(text)) {
-    return "upstream";
+    return isUnsetIntelligenceEndpoint(text) ? "no_service" : "upstream";
   }
 
   if (status !== undefined && status >= 400) return "bad_request";
@@ -431,6 +436,13 @@ const COPY: Record<
   },
   // The breaker opened on repeated failures: the deck's `service_down`.
   circuit: { code: "circuit_open", retryable: true, needsOperator: false },
+  no_service: {
+    code: "no_ai_service",
+    retryable: false,
+    needsOperator: true,
+    message:
+      "No AI service is connected to this pod. Asking again will not help until one is set up.",
+  },
   // The account service (Control Plane) could not be reached, so the IS could
   // not tell whether AI is included: no operator or payer acts, a retry may pass.
   entitlement_unavailable: {
@@ -552,6 +564,8 @@ export function describeAiFailure(
     reference?: string | null;
     envelope?: IsFailureEnvelope | null;
     action?: IsFailureAction | null;
+    /** `false`: the cause alone, for a caller that says itself what comes next. */
+    advice?: boolean;
   } = {}
 ): AiFailureDescription {
   const failureClass =
@@ -584,13 +598,16 @@ export function describeAiFailure(
   // words stop inviting a retry too. A request-shaped class that is not
   // retryable says so in its own sentence; the deck's words never do (they
   // describe a state, not a request), so a state class says it here.
-  const advice = retryable
-    ? retryAfter || " Sending again may work."
-    : copy.message === undefined
-      ? " Retrying will not help."
-      : copy.retryable
-        ? " The AI service reports that retrying will not help."
-        : "";
+  const advice =
+    options.advice === false
+      ? ""
+      : retryable
+        ? retryAfter || " Sending again may work."
+        : copy.message === undefined
+          ? " Retrying will not help."
+          : copy.retryable
+            ? " The AI service reports that retrying will not help."
+            : "";
 
   // The concrete reason, when the caller vetted one. Placed BEFORE the advice
   // and reference so the sentence reads cause-then-consequence, and only for

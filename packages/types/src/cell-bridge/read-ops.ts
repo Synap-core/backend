@@ -40,6 +40,24 @@ export const CELL_BRIDGE_READ_OPS = {
     "statuses",
     "statusCategories",
   ],
+  // ONE NUMBER over a kind's records (frame contract 65): the count door's
+  // WHERE (`entities.aggregate`, beside `entities.count`), one SQL aggregate
+  // (`fn`: `ENTITY_AGGREGATE_FNS`) of a number `field` the kind declares,
+  // only values stored as numbers counted. `dateField` (a date field of the
+  // kind; left out: when the record was made) is what `windowDays` and
+  // `latest` read. `trackId` reads the goal's project across every space the
+  // reader may read. The answer: `{ value, counted, skipped }`, `skipped`
+  // the records it reads that hold no number (or, where the date is read, no
+  // date). `fn: "count"` reads no field: how many records match, each once.
+  "entities.aggregate": [
+    "profileSlug",
+    "field",
+    "fn",
+    "statuses",
+    "dateField",
+    "windowDays",
+    "trackId",
+  ],
   // `ids` (frame contract 30): several records in ONE read, answered per id
   // (`CellBridgeBatchAnswer`): a whiteboard of 69 cards asked 69 reads.
   "entities.get": ["id", "ids"],
@@ -80,6 +98,14 @@ export const CELL_BRIDGE_READ_OPS = {
   "lifecycle.home": [],
   "lifecycle.moving": ["limit"],
   "documents.get": ["documentId", "format"],
+  // The comment threads of THE document the frame is drawn for (frame
+  // contract 68, `document-threads.ts`): the viewer's own `comments.list`,
+  // LEAN (`documentThreadsAnswer`): each thread's place, author, text,
+  // replies and the question it asks. The document is the surface's (an html
+  // page's own id, or the one the host draws a cell for), never a param: a
+  // frame does not read another object's comments. `state`: `open` (the
+  // default) or `resolved`.
+  "comments.threads": ["state"],
   // A lens page, WHOLE (`signals.list({ lens: "page" })`, the read every lens
   // host makes): a space package's overview. The page may only bound
   // Happened (`since`, an ISO instant); the host stamps the space and project.
@@ -98,6 +124,13 @@ export const CELL_BRIDGE_READ_OPS = {
   // label, as a `:::synap-ask` directive names it. A session or a slot the
   // viewer cannot read is an error, never an empty answer.
   "sessions.ask": ["id", "slot"],
+  // The questions waiting on the viewer (frame contract 63,
+  // `session-open-asks.ts`): the owed slots of the sessions they own that
+  // carry an ask (`focusSessions.owed`, drafts left out), oldest first, LEAN
+  // (`sessionOpenAsksAnswer`): each row names its session and slot, and a
+  // list cell draws it with `sessions.ask`. `limit`: at most
+  // `SESSION_OPEN_ASKS_MAX_LIMIT` rows. On a project, read once over it.
+  "sessions.openAsks": ["limit"],
   // One REQUEST (frame contract 36, `proposals/card.ts`): the read a
   // proposal card draws from, the viewer's own `proposals.get` (its
   // visibility floor and review verdict) projected lean by the pod to a
@@ -289,6 +322,14 @@ export const CELL_BRIDGE_READ_OPS = {
   // of the words (`parseKindWords`). Lean (`paletteSearchAnswer`). The lens is
   // the host's: the page's space, a project, or pod-wide (command bar only).
   "palette.search": ["query", "kinds", "viewTypes", "limit"],
+  // WHERE a typed line could be sent (frame contract 69): at most three of
+  // the viewer's live work sessions that line fits, each with a reason a
+  // person can read (`PaletteRouteAnswer`). `anchorKind` / `anchorId` name
+  // what the page shows (its anchor), so a session about it or linked to it
+  // is offered. It only suggests: nothing is sent. The line may run to
+  // `PALETTE_ROUTE_QUERY_MAX_CHARS` (a sentence, not a search word); the lens
+  // is the host's, as `palette.search`'s.
+  "palette.route": ["query", "anchorKind", "anchorId"],
   // The person's AI commands (frame contract 39): `intelligence.listCommands`
   // (the commands the viewer may see in the lens, newest first), lean
   // (`intelligenceCommandsAnswer`: each its id, title, a short preview and
@@ -310,6 +351,17 @@ export const CELL_BRIDGE_READ_OPS = {
   // At most `RELATIONS_FROM_PAGE_MAX` edges a page (`limit`, `offset`); the
   // answer's `hasMore` says when a page was full. The host's space lens.
   "relations.from": ["sourceIds", "type", "limit", "offset"],
+  // The relation types a link may carry (frame contract 61): the answer of
+  // `relations.listTypes` (the space's definitions and the pod-wide ones),
+  // what a frame's board offers when an arrow between two records is saved as
+  // a relation. No params. The host's space lens.
+  "relations.types": [],
+  // The MEMBERS of one record, in the order a service lists them (frame
+  // contract 71: a playlist's songs): `relations.members`' answer, one page of
+  // at most `RELATIONS_MEMBERS_PAGE_MAX` rows (`limit`, `offset`; each row
+  // carries up to three of its own fields), the total counting only what the
+  // viewer may read. `id`: the record. The host's space lens.
+  "relations.members": ["id", "limit", "offset"],
   // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
   // required, at most their scope's cap wide (`TIME_READ_CAPS`, the founder's
   // ladder), so a read of time is always bounded. `events.window`: what happened, newest first, through the events
@@ -416,12 +468,108 @@ export const CELL_BRIDGE_READ_OPS = {
   "attention.needsYouCount": [],
   "resources.recentOpened": ["limit", "kinds"],
   "launcher.get": [],
+  // What a board places (frame contract 60). `cellInstances.get` is ONE
+  // placed cell by its id (`cellInstanceAnswer`: its type, config, name and
+  // page), on the viewer's own floor. `page.read` is one read of an HTML
+  // page drawn inside a Synap frame: `op` with `params` (a JSON object, always
+  // sent) answered AS the page `documentId`, by the frame read door itself:
+  // the page's own declaration, space and log, never the outer frame's.
+  "cellInstances.get": ["id"],
+  "page.read": ["documentId", "op", "params"],
+  // A LIVE source of the viewer (frame contract 62; `source-reads.ts`): the
+  // list of a service that may only be shown live (`mode: "live"`), or with
+  // `parentId` the items of one of its records, and the picture of one listed
+  // item. The page names the service (`provider`) and the `kind`, never a
+  // connection and never an address. A signed-in PERSON only
+  // (`CELL_BRIDGE_PERSON_ONLY_READ_OPS`); nothing of it is kept.
+  "source.live": ["provider", "kind", "parentId", "cursor"],
+  "source.image": ["provider", "kind", "parentId", "id"],
+  // A deck a person edits by hand (frame contract 66; `documents.slides`):
+  // `{ state: "ready", deck, revision }`, or why it only reads as a page.
+  // Answered to who may EDIT the document alone: it holds the notes its page
+  // does not print. `revision` goes back in `save_slides`.
+  "slides.get": ["documentId"],
+  // The picture of an HTML page (frame contract 67; `page-picture.ts`): what
+  // the pod drew of the version the viewer reads now, by the document's id,
+  // on the document's own read floor. `theme`: `light` or `dark`, the
+  // reader's mode (absent: dark, the console's default).
+  "documents.picture": ["documentId", "theme"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
+
+/**
+ * The longest `params` a `page.read` carries (JSON characters): room for a
+ * list param of `CELL_BRIDGE_BATCH_MAX` ids. Longer is dropped, and the pod
+ * refuses a `page.read` with no `params` (never a read with none).
+ */
+export const PAGE_READ_PARAMS_MAX_CHARS = 4_000;
+
+/** The longest `cursor` a `source.live` carries: a service writes its own. */
+export const SOURCE_LIVE_CURSOR_MAX_CHARS = 2_000;
+
+/**
+ * The longest `query` a `palette.route` carries (frame contract 69): the line
+ * a person typed, a sentence that may name a session's work, not a search
+ * word. Longer is dropped, as any param over its cap.
+ */
+export const PALETTE_ROUTE_QUERY_MAX_CHARS = 2_000;
+
+/** `cellInstances.get`' answer: what draws one placed cell, nothing of who made it. */
+export interface CellInstanceAnswer {
+  id: string;
+  cellType: string;
+  config: Record<string, unknown>;
+  name: string | null;
+  /** The HTML page an html cell places, else null. */
+  sourceDocumentId: string | null;
+}
+
+/** One `cell_instances` row, lean: never its owner, provenance or trust. */
+export function cellInstanceAnswer(row: {
+  id: string;
+  cellType: string;
+  config?: Record<string, unknown> | null;
+  name?: string | null;
+  sourceDocumentId?: string | null;
+}): CellInstanceAnswer {
+  return {
+    id: row.id,
+    cellType: row.cellType,
+    config: row.config ?? {},
+    name: row.name ?? null,
+    sourceDocumentId: row.sourceDocumentId ?? null,
+  };
+}
 
 /** The most messages one `chat.messages` page carries. */
 export const CHAT_MESSAGES_FRAME_MAX_LIMIT = 50;
 
 export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
+
+/**
+ * What `entities.aggregate` makes of the numbers it reads (frame contract
+ * 65): their sum, their mean, the least, the most, or the one of the record
+ * dated last (`dateField`, else when it was made). `count` reads no number:
+ * how many records match (its statuses, filters, and the dates read), each
+ * once, so `field` is not needed with it.
+ */
+export const ENTITY_AGGREGATE_FNS = [
+  "sum",
+  "avg",
+  "min",
+  "max",
+  "latest",
+  "count",
+] as const;
+export type EntityAggregateFn = (typeof ENTITY_AGGREGATE_FNS)[number];
+
+/** `entities.aggregate`'s answer: `value` is null when nothing was counted. */
+export interface EntityAggregateAnswer {
+  value: number | null;
+  /** The records whose number went into `value`. */
+  counted: number;
+  /** The records read that hold no number in the field (or no date read). */
+  skipped: number;
+}
 
 /** Every allowed read op, in table order. */
 export const CELL_BRIDGE_READ_OP_NAMES = Object.freeze(
@@ -481,11 +629,39 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // theirs. A third-party pack or a generated cell never reads it.
     "resources.recentOpened",
     "launcher.get",
+    // Frame contract 60: a placed cell's config is the space's, and only a
+    // frame of ours may ask as a page it draws. A page or a third-party cell
+    // that could ask as another page would read past its own declaration.
+    "cellInstances.get",
+    "page.read",
+    // Frame contract 63: the questions waiting on the person are their work,
+    // listed only by Synap's own cells (each drawn by the ask card).
+    "sessions.openAsks",
+    // Frame contract 66: a deck's structure and its notes, for the editor.
+    "slides.get",
+    // Frame contract 68: what was said about a document is the person's
+    // conversation, read only by Synap's own document page.
+    "comments.threads",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
 export function isCellBridgeSynapOnlyReadOp(op: unknown): boolean {
   return (CELL_BRIDGE_SYNAP_ONLY_READ_OPS as ReadonlySet<unknown>).has(op);
+}
+
+/**
+ * Reads only a signed-in PERSON makes (frame contract 62): what a service
+ * lets the pod SHOW and forbids it to keep or give to an AI. The frame read
+ * door refuses an agent, any key (Hub REST included) and a surface that does
+ * not declare the read; a published page never carries one
+ * (`CELL_BRIDGE_PUBLISHABLE_READ_OPS`); a host keeps no answer of one.
+ */
+export const CELL_BRIDGE_PERSON_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
+  new Set<CellBridgeReadOp>(["source.live", "source.image"]);
+
+/** True only for a read a signed-in person alone may make. */
+export function isCellBridgePersonOnlyReadOp(op: unknown): boolean {
+  return (CELL_BRIDGE_PERSON_ONLY_READ_OPS as ReadonlySet<unknown>).has(op);
 }
 
 /**
@@ -564,6 +740,10 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     // spaces the caller reads, what is filed in the project, read once.
     "data.spaces",
     "entities.count",
+    // One number over what is filed in the project (frame contract 65): read
+    // once over the caller's floor; a per-space sum, mean or latest would be
+    // another number, and count a pod-wide thing once per space.
+    "entities.aggregate",
     "engine.map",
     "graph.skeleton",
     "work.graph",
@@ -574,7 +754,12 @@ export const CELL_BRIDGE_PROJECT_MERGED_OPS: ReadonlySet<CellBridgeReadOp> =
     "find.things",
     "search.records",
     "palette.search",
+    // The sessions a typed line could go to, on a project's page (contract 69).
+    "palette.route",
     "ask.answer",
+    // The questions waiting on the viewer in the project's sessions (frame
+    // contract 63): read once by the sessions' own project, never per space.
+    "sessions.openAsks",
   ]);
 
 /**
@@ -603,6 +788,7 @@ export const CELL_BRIDGE_POD_LENS_OPS: ReadonlySet<CellBridgeReadOp> =
     "find.things",
     "search.records",
     "palette.search",
+    "palette.route",
   ]);
 
 /** True only for a read a command bar's host may stamp pod-wide. */
@@ -680,15 +866,23 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "entities.list": "filters",
   // The list's own WHERE, counted (frame contract 29): narrows as it does.
   "entities.count": "filters",
+  // The count door's WHERE, aggregated (frame contract 65): narrows as it does.
+  "entities.aggregate": "filters",
   // A KIND's board; a ROLE's board reads the project across spaces
   // (`roleVisibilityConditions` drops the space lens), so the door refuses it.
   "lifecycle.board": "filters",
   "entities.get": "unaffected",
   "profiles.list": "unaffected",
   "documents.get": "unaffected",
+  // One document's threads, by the surface's document (frame contract 68).
+  "comments.threads": "unaffected",
   "sessions.get": "unaffected",
   // One question of one session by its id (frame contract 23).
   "sessions.ask": "unaffected",
+  // The questions waiting on the viewer (frame contract 63): the owed read
+  // ANDs the space and the session's own project (`sessionScopeConditions`),
+  // so it answers their intersection, never the whole space.
+  "sessions.openAsks": "filters",
   // One request by its id (frame contract 36).
   "proposals.get": "unaffected",
   "playbook.process": "unaffected",
@@ -754,6 +948,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "find.things": "refused",
   "search.records": "refused",
   "palette.search": "refused",
+  // The viewer's live sessions a line could go to: not proven to narrow to a
+  // project inside a space, so refused like the search (contract 69).
+  "palette.route": "refused",
   // Frame contract 39: what the words name is the vocabulary's, not a set of
   // records; the AI commands are what the space runs.
   "query.understand": "unaffected",
@@ -763,6 +960,10 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The links leaving things the frame names by id (frame contract 32): not
   // a set of the space's records, like `graph.of`.
   "relations.from": "unaffected",
+  // Frame contract 61: the vocabulary of links, not a set of records.
+  "relations.types": "unaffected",
+  // Frame contract 71: one record's members, not a set of the space's records.
+  "relations.members": "unaffected",
   // Frame contract 33: events carry no project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
   // what is dated narrows to the project inside the space, as the list does.
   "events.window": "refused",
@@ -797,6 +998,17 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "attention.needsYouCount": "unaffected",
   "resources.recentOpened": "unaffected",
   "launcher.get": "unaffected",
+  // One placed cell by its id; a page reads in its own space (frame contract
+  // 60): neither is a set of the space's records.
+  "cellInstances.get": "unaffected",
+  "page.read": "unaffected",
+  // The viewer's own service, live (frame contract 62): no pod record.
+  "source.live": "unaffected",
+  "source.image": "unaffected",
+  // One deck by its document's id.
+  "slides.get": "unaffected",
+  // One document by its id (frame contract 67), like `documents.get`.
+  "documents.picture": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */
@@ -2367,7 +2579,7 @@ export interface ConnectionsListUnavailable {
 export interface ConnectionsListParts {
   /** `workspaces.get` of the space (its settings and `usedByProjectIds`). */
   workspace: PromiseSettledResult<unknown>;
-  /** `webhooks.listForWorkspace`: the space's active outbound webhooks. */
+  /** `webhooks.listForWorkspace`: the active outbound webhooks the viewer may see. */
   webhooks: PromiseSettledResult<unknown>;
 }
 
@@ -2387,7 +2599,8 @@ export interface ConnectionsListAnswer {
   usedByProjectIds: string[];
   /**
    * Its active outbound webhooks: where its events go, WITHOUT the address
-   * (a frame knows no URL) or the secret.
+   * (a frame knows no URL) or the secret. Somebody who does not manage the
+   * space gets their own alone.
    */
   webhooks: Array<{
     id: string;
@@ -2935,7 +3148,9 @@ export interface CellBridgeBatchAnswer {
 /**
  * The frame's params narrowed to the op's own list: unknown names, the lens
  * (`workspaceId`, `projectId`), and every non-primitive value are dropped.
- * Strings are capped at 200 characters (an id, a slug, a cursor). A list
+ * Strings are capped at 200 characters (an id, a slug, a cursor; a
+ * `source.live` cursor at `SOURCE_LIVE_CURSOR_MAX_CHARS`, a `palette.route`
+ * line at `PALETTE_ROUTE_QUERY_MAX_CHARS`). A list
  * param (`CELL_BRIDGE_LIST_PARAMS`) is forwarded as one comma-separated
  * string of its keys (`cellBridgeListKeys`).
  */
@@ -2959,7 +3174,15 @@ export function pickBridgeParams(
       continue;
     }
     if (typeof value === "string") {
-      if (value.length > 0 && value.length <= 200) out[name] = value;
+      const max =
+        op === "page.read" && name === "params"
+          ? PAGE_READ_PARAMS_MAX_CHARS
+          : op === "source.live" && name === "cursor"
+            ? SOURCE_LIVE_CURSOR_MAX_CHARS
+            : op === "palette.route" && name === "query"
+              ? PALETTE_ROUTE_QUERY_MAX_CHARS
+              : 200;
+      if (value.length > 0 && value.length <= max) out[name] = value;
     } else if (typeof value === "number") {
       if (Number.isFinite(value)) out[name] = value;
     } else if (typeof value === "boolean") {

@@ -33,6 +33,7 @@
 import { TRPCError } from "@trpc/server";
 import type {
   DuplicateCheck,
+  PlaceDouble,
   PlanProjectEvidence,
 } from "@synap-core/types/proposals";
 import { findDuplicateCandidates } from "../duplicates/find-duplicate-candidates.js";
@@ -66,6 +67,7 @@ import {
   resolveProjectHomeChange,
   stampProjectHomeUse,
 } from "./project-home.js";
+import { projectDoublesSpace } from "./place-double.js";
 import { setProjectWorkspaceMembershipGoverned } from "./project-workspace-membership.js";
 import {
   assertNameFreeUnderParent,
@@ -114,6 +116,11 @@ export interface CreateProjectGovernedInput {
   settings?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
   evidenceEntityIds?: string[];
+  /**
+   * The agent whose plan a person approved. Provenance only: the approval is
+   * the decision, so no guardrail and no gate reads it.
+   */
+  askedByAgentUserId?: string | null;
   source?: string;
   reasoning?: string;
   /**
@@ -154,6 +161,8 @@ export type CreateProjectGovernedOutcome =
       reviewPath?: string;
       reviewUrl?: string;
       duplicateCheck?: DuplicateCheck;
+      /** The space it is the twin of. */
+      doubles?: PlaceDouble;
     }
   | {
       status: "created";
@@ -164,6 +173,8 @@ export type CreateProjectGovernedOutcome =
       subjectBound?: boolean;
       /** Present ONLY when used spaces were requested — one entry each. */
       usedWorkspaces?: UsedWorkspaceOutcome[];
+      /** The space it is the twin of: said, never refused. */
+      doubles?: PlaceDouble;
     };
 
 /**
@@ -316,6 +327,16 @@ export async function createProjectGoverned(
     // refuses (B2a): the create is FILED for review, with "looks like X".
   }
 
+  // The twin of a space, whoever asks. An agent's waits for a person, who is
+  // told on the card (`placeDoublesOfPage`, asked for whoever looks); a person's
+  // own goes through and the reply says it. Never stored on the request.
+  const doubles = await projectDoublesSpace(db, {
+    userId,
+    name,
+    spaceIds: [workspaceId, ...usedWorkspaceIds],
+    evidenceIds: input.evidenceEntityIds,
+  });
+
   // 3. Governance. The FULL create payload rides the proposal: the
   // `project/create` executor replays it, and a reviewer cannot judge a create
   // they are shown only the name of. `!== undefined`, not truthiness — an
@@ -329,7 +350,9 @@ export async function createProjectGoverned(
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.source ? { source: input.source } : {}),
     ...(input.reasoning ? { reasoning: input.reasoning } : {}),
-    ...(evidence?.belowAgentFloor ? { forcePropose: true } : {}),
+    ...(evidence?.belowAgentFloor || (isAgent && doubles)
+      ? { forcePropose: true }
+      : {}),
     ...(duplicateCheck
       ? {
           duplicateCheck,
@@ -375,6 +398,7 @@ export async function createProjectGoverned(
       ...(duplicateCheck && duplicateCheck.status !== "clear"
         ? { duplicateCheck }
         : {}),
+      ...(doubles ? { doubles } : {}),
     };
   }
 
@@ -382,6 +406,7 @@ export async function createProjectGoverned(
   const written = await writeGovernedProject(db, {
     userId,
     agentUserId,
+    askedByAgentUserId: input.askedByAgentUserId,
     workspaceId,
     door: input.door,
     name,
@@ -425,7 +450,8 @@ export async function createProjectGoverned(
       userId,
     });
   }
-  if (usedWorkspaceIds.length === 0) return written;
+  const said = doubles ? { doubles } : {};
+  if (usedWorkspaceIds.length === 0) return { ...written, ...said };
   const usedWorkspaces: UsedWorkspaceOutcome[] = [];
   for (const usedId of usedWorkspaceIds) {
     try {
@@ -454,12 +480,13 @@ export async function createProjectGoverned(
       });
     }
   }
-  return { ...written, usedWorkspaces };
+  return { ...written, ...said, usedWorkspaces };
 }
 
 export interface WriteGovernedProjectInput {
   userId: string;
   agentUserId?: string;
+  askedByAgentUserId?: string | null;
   workspaceId: string | null;
   door: CreateProjectGovernedInput["door"];
   name: string;
@@ -478,6 +505,9 @@ export interface WriteGovernedProjectInput {
   sessionId?: string | null;
 }
 
+/** The project's own insert transaction. */
+export type ProjectWriteTx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
 /**
  * Step 4 of `createProjectGoverned` on its own: insert → subject bind → audit →
  * `project.create` side effects. The ONE project write.
@@ -487,9 +517,20 @@ export interface WriteGovernedProjectInput {
  * its own executor, so running the `project.create` gate again would
  * re-propose an approved spawn. Every other caller uses `createProjectGoverned`.
  */
-export async function writeGovernedProject(
+export async function writeGovernedProject<T = undefined>(
   db: Db,
-  input: WriteGovernedProjectInput
+  input: WriteGovernedProjectInput & {
+    /**
+     * What is born WITH the project, in its own transaction (a goal and the
+     * home it opens): both commit or neither. Not run for a deduped name.
+     */
+    within?: (tx: ProjectWriteTx, project: CreatedRow) => Promise<T>;
+    /**
+     * A last look once the project tree is locked, before anything is
+     * written: throw to write nothing.
+     */
+    underLock?: (tx: ProjectWriteTx) => Promise<void>;
+  }
 ): Promise<
   | { status: "deduped"; projectId: string; row: CreatedRow }
   | {
@@ -497,6 +538,8 @@ export async function writeGovernedProject(
       projectId: string;
       row: CreatedRow;
       subjectBound?: boolean;
+      /** What `within` returned. */
+      within?: T;
     }
 > {
   const { userId, workspaceId } = input;
@@ -505,8 +548,9 @@ export async function writeGovernedProject(
   // delivery adopts the echo as the ONE events row of that type.
   const fact = { id: randomUUID(), at: new Date() };
   const echoes = holdEchoes(new EventRepository(sql));
-  const { row, owed, parentMove } = await db.transaction(async (tx) => {
+  const { row, owed, parentMove, within } = await db.transaction(async (tx) => {
     if (input.parentProjectId) await lockProjectTree(tx);
+    await input.underLock?.(tx);
     const created = await new ProjectRepository(tx, echoes.repo).create(
       {
         name: input.name,
@@ -522,7 +566,7 @@ export async function writeGovernedProject(
         workspaceId,
         provenance: buildProjectProvenance({
           door: input.door,
-          agentUserId: input.agentUserId,
+          agentUserId: input.agentUserId ?? input.askedByAgentUserId,
           evidenceEntityIds: input.evidenceEntityIds,
         }),
       },
@@ -531,7 +575,12 @@ export async function writeGovernedProject(
     );
     // Idempotent reuse (exact-name match inside the repo) owes nothing.
     if (created.deduped) {
-      return { row: created, owed: null, parentMove: undefined };
+      return {
+        row: created,
+        owed: null,
+        parentMove: undefined,
+        within: undefined,
+      };
     }
     // Born in its place, or not at all.
     const parentMove = input.parentProjectId
@@ -556,7 +605,8 @@ export async function writeGovernedProject(
       data: {},
       delivery: "full",
     });
-    return { row: created, owed: owedFact, parentMove };
+    const within = await input.within?.(tx, created);
+    return { row: created, owed: owedFact, parentMove, within };
   });
   await echoes.flush();
 
@@ -602,5 +652,6 @@ export async function writeGovernedProject(
     projectId: row.id,
     row,
     ...(subjectBound !== undefined ? { subjectBound } : {}),
+    ...(within !== undefined ? { within } : {}),
   };
 }

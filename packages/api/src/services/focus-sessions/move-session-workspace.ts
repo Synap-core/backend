@@ -36,12 +36,15 @@ import {
   and,
   focusSessions,
   getWorkspaceMembership,
+  inArray,
   SESSION_WORKSPACE_PLACEMENT_KEY,
   users,
   workspacePlacementPatch,
   workspaces,
   type SessionWorkspaceRung,
+  type SQL,
 } from "@synap/database";
+import type { SQLWrapper } from "drizzle-orm";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { SESSION_ROOM_CONTEXT_TYPE } from "../../utils/channel-visibility.js";
 
@@ -123,6 +126,17 @@ export async function checkSessionWorkspaceMove(args: {
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
+ * The rooms these sessions OWN: minted for them, not one they borrowed. A
+ * session that moves takes its own room only; a shared one stays with whoever
+ * it is about.
+ */
+export const ownSessionRoomWhere = (sessionIds: string[] | SQLWrapper): SQL =>
+  and(
+    eq(channels.contextObjectType, SESSION_ROOM_CONTEXT_TYPE),
+    inArray(channels.contextObjectId, sessionIds)
+  )!;
+
+/**
  * Re-home the session, its room and its artifacts. Call inside a transaction
  * (`tx`) so the three never disagree; the produced entities are not touched.
  */
@@ -157,13 +171,7 @@ export async function applySessionWorkspaceMove(
         workspaceId,
         scope: workspaceId ? ChannelScope.WORKSPACE : ChannelScope.POD,
       })
-      .where(
-        and(
-          eq(channels.id, channelId),
-          eq(channels.contextObjectType, SESSION_ROOM_CONTEXT_TYPE),
-          eq(channels.contextObjectId, sessionId)
-        )
-      );
+      .where(and(eq(channels.id, channelId), ownSessionRoomWhere([sessionId])));
   }
   await tx
     .update(artifacts)

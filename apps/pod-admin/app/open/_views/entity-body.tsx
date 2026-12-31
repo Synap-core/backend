@@ -33,11 +33,12 @@
  * Its detail (the fields and prose) is the entity-detail SLOT: when the one
  * renderer resolution picks a detail cell the pod can run (`RenderedObject`),
  * that cell draws it in the module frame; otherwise the planned fields below.
- * When it opens on a PAGE attached to it (an HTML page in its `detail` slot,
- * or its kind's attached page: `presentation.detail: attached-page`, a
- * design's variants), the page RUNS full width in the isolated frame
- * (`AttachedPageLook`), between its facts and its prose: the status and the
- * facts first, the page, then the long text.
+ * A page chosen for it (an HTML page in its `detail` slot, or its kind's
+ * attached page: `presentation.detail: attached-page`, a design's variants) is
+ * its whole page (`ObjectVersions`), never drawn here on its full page. Where
+ * an object has one version only (the beside panel, an approved request), that
+ * page RUNS here in the isolated frame (`AttachedPageLook`), between the facts
+ * and the prose.
  *
  * Its surfaces (`SurfacesSection`, `surfaces.forObject`): the views,
  * boards, documents, HTML artifacts and cells attached to it, each a door;
@@ -68,6 +69,8 @@ import { prepareContent } from "../../_lib/object/content/markdown-model";
 import { useDocumentContent } from "../../_lib/object/content/use-document-content";
 import { entityPageMedia, entitySummary } from "../open-model";
 import { ConnectedObjects } from "../../_lib/object/connected-objects";
+import { MembersSection } from "../../_lib/object/members-section";
+import { ServiceDoors } from "../../_lib/object/service-doors";
 import { useWorkRead, WorkSection } from "../../_lib/object/views/work-section";
 import { NextStepBlock } from "../../_lib/object/next-step";
 import { nextStepOf } from "../../_lib/object/next-step-model";
@@ -114,6 +117,12 @@ export type EntityPayload = {
   };
   effectiveProperties?: WirePropertyDef[];
   facets?: Array<{ profile?: Record<string, unknown> }>;
+  /** The services the record lives on (`url`: an http(s) address, when known). */
+  externalLinks?: Array<{
+    provider?: string;
+    externalId?: string;
+    url?: string | null;
+  }>;
 };
 
 type LoadedEntity = NonNullable<EntityPayload["entity"]>;
@@ -280,34 +289,6 @@ export function entityBodyDocumentId(
   return bodyIsMedia ? null : entity.documentId;
 }
 
-/**
- * The record's own look with no page around it: its planned fields, then
- * the fields that read in full. What stands in for an entity's PAGE cell
- * that does not draw it or cannot run (`EntityView`), as the fields stand
- * in for any detail cell in `EntityBody`.
- */
-export function EntityOwnLook({
-  entity,
-  data,
-}: {
-  entity: LoadedEntity;
-  data: EntityPayload;
-}) {
-  const { plan, prose, proseKeys } = entityPageOf(entity, data);
-  return (
-    <>
-      <FieldList plan={plan} omit={proseKeys} />
-      {prose.map((field) => (
-        <ContentBlock
-          key={field.key}
-          title={field.label}
-          prepared={prepareContent(field.text, "markdown")}
-        />
-      ))}
-    </>
-  );
-}
-
 export function EntityBody({
   id,
   entity,
@@ -384,6 +365,8 @@ export function EntityBody({
           ))}
         </div>
       )}
+      {/* The services it lives on, each a door; nothing when none. */}
+      <ServiceDoors links={data.externalLinks} />
       {/* Work waiting on the reader leads the fields; omitted when none. */}
       <WorkSection
         subjectId={id}
@@ -428,6 +411,8 @@ export function EntityBody({
           what it is connected to: each opens its own page, or this page on
           it. Omitted when none. */}
       <SurfacesSection anchor={{ kind: "entity", id }} />
+      {/* What a service lists inside it, in order; omitted when none. */}
+      <MembersSection key={`members:${id}`} entityId={id} />
       {/* With a body of its own, what it is connected to follows the body. */}
       <ConnectedObjects
         key={id}

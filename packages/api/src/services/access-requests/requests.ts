@@ -18,7 +18,11 @@
  *  - a key its computer holds back: Allow raises the computer's limit in the
  *    same save only when the person said so (`raiseComputer`), and the
  *    preview says it first (decision 4, accepted default 3). Without it the
- *    facade refuses (PRECONDITION_FAILED) and nothing is written;
+ *    facade refuses (PRECONDITION_FAILED) and nothing is written. Reads
+ *    count: a hosted agent's key is written within its computer's keys;
+ *  - `allowed` is said only once the key holds what was allowed: it is read
+ *    back after the write, and an Allow that did not reach the key is refused
+ *    and leaves the request open;
  *  - nothing saved unseen: every read carries the preview (what Allow
  *    changes, in the editor's change keys, and whether the limit rises);
  *  - one approval widens EVERY gate it crosses (founder, 7 Dec 2026: "an
@@ -34,7 +38,17 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { and, db, desc, eq, gt, inArray, or } from "@synap/database";
+import {
+  and,
+  db,
+  desc,
+  drizzleSql,
+  eq,
+  gt,
+  inArray,
+  or,
+} from "@synap/database";
+import { dispatchOwed, oweEvent } from "@synap/events";
 import {
   accessRefusals,
   accessRequests,
@@ -47,14 +61,17 @@ import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import {
   areaLevelsOfPermissions,
-  ceilingRaiseFor,
   describeAccessChange,
   grantsWithPermissions,
   levelAbove,
   levelMapOf,
   levelsAbove,
-  requestedAreaLevels,
+  missingPermissions,
+  normalizeRequestPermissions,
+  permissionLabel,
+  permissionWithin,
   requestLines,
+  requestPermissionsKey,
   type AccessAreaId,
   type AccessChangeLine,
   type AccessSource,
@@ -66,6 +83,7 @@ import { sessionReadableWhere } from "../../access/session-visibility.js";
 import {
   agentLimitVerdict,
   changeHolderAccess,
+  keyGrantsAt,
   liveGrantsOf,
   toGrantInput,
   widenAgentLimit,
@@ -78,9 +96,12 @@ import {
   type AccessReading,
 } from "../access-reading.js";
 import { accessRequestDecider, isAdminFloorPermission } from "./decider.js";
+import { heldAt, type GrantPlace } from "./host-needs.js";
 import {
   accessGapOf,
   keyAccessGap,
+  keyPlaces,
+  loadKeyGates,
   loadKeyGatesMany,
   type KeyAccessGap,
   type KeyGates,
@@ -107,7 +128,8 @@ export interface AccessRequestPreview {
   /** The computer's limit that must rise with it; null = it already allows. */
   readonly ceilingRaise: {
     readonly computer: AccessSource;
-    readonly levels: AreaLevelInput;
+    /** Exactly what it gains: the asked permissions it does not allow yet. */
+    readonly permissions: readonly string[];
   } | null;
   /** The key's areas after Allow ("Allow less…" starts from these). */
   readonly levels: Readonly<Record<AccessAreaId, AreaLevel>>;
@@ -202,9 +224,22 @@ async function widenedGrants(keyId: string, missing: readonly string[]) {
 }
 
 /**
- * What Allow would change, for this reading of the key. The computer's limit
- * rises where the key's areas pass its keys (the ceiling) AND where the
- * request names a write the computer's own limit refuses (`gap.hostLimit`).
+ * What the computer gains if all of it is allowed: what its keys lack where
+ * the key works, and what its stored limit refuses.
+ */
+function computerGains(
+  gap: KeyAccessGap,
+  only: (permission: string) => boolean = () => true
+): string[] {
+  return normalizeRequestPermissions([
+    ...gap.hostNeeds.flatMap((n) => n.permissions),
+    ...(gap.hostLimit?.missing ?? []),
+  ]).filter(only);
+}
+
+/**
+ * What Allow would change, for this reading of the key. The computer gains
+ * exactly what it lacks of the request ({@link computerGains}), never an area.
  */
 async function previewOf(
   keyId: string,
@@ -217,22 +252,13 @@ async function previewOf(
   const before = levelMapOf(reading.areas);
   const own = areaLevelsOfPermissions(next.flatMap((g) => g.permissions));
   const after = { ...before, ...levelsAbove(own, before) };
-  const raise = reading.ceiling
-    ? {
-        ...requestedAreaLevels(gap.hostLimit?.missing ?? []),
-        ...ceilingRaiseFor(own, reading.ceiling.levels),
-      }
-    : {};
-  const ceilingRaise =
-    reading.ceiling && Object.keys(raise).length > 0
-      ? { computer: reading.ceiling.source, levels: raise }
-      : null;
+  const gains = computerGains(gap);
   return {
-    described: describeAccessChange(before, after, {
-      ceilingRaise,
-      sameKey: true,
-    }),
-    ceilingRaise,
+    described: describeAccessChange(before, after, { sameKey: true }),
+    ceilingRaise:
+      reading.ceiling && gains.length > 0
+        ? { computer: reading.ceiling.source, permissions: gains }
+        : null,
     levels: after,
   };
 }
@@ -443,20 +469,45 @@ async function decide(
   id: string,
   status: "allowed" | "dismissed",
   actorId: string,
-  now: number
+  now: number,
+  /** Decide only while it still asks exactly this (as stored). */
+  asked?: string[]
 ): Promise<boolean> {
-  const moved = await db
-    .update(accessRequests)
-    .set({
-      status,
-      decidedByUserId: actorId,
-      decidedAt: new Date(now),
-      updatedAt: new Date(now),
-    })
-    .where(and(eq(accessRequests.id, id), eq(accessRequests.status, "open")))
-    .returning({ id: accessRequests.id });
+  // The decision and its fact commit together: the sessions that wait on this
+  // request are lifted from the fact (`access-block.ts`).
+  const owed = await db.transaction(async (tx) => {
+    const moved = await tx
+      .update(accessRequests)
+      .set({
+        status,
+        decidedByUserId: actorId,
+        decidedAt: new Date(now),
+        updatedAt: new Date(now),
+      })
+      .where(
+        and(
+          eq(accessRequests.id, id),
+          eq(accessRequests.status, "open"),
+          asked ? eq(accessRequests.permissions, asked) : undefined
+        )
+      )
+      .returning({ id: accessRequests.id });
+    if (moved.length === 0) return null;
+    return oweEvent(tx, {
+      subjectType: "access_request",
+      action: "decided",
+      subjectId: id,
+      userId: actorId,
+      workspaceId: null,
+      source: "api",
+      at: new Date(now),
+      data: { requestId: id, status, decidedByUserId: actorId },
+      delivery: "full",
+    });
+  });
+  if (owed) await dispatchOwed(owed);
   // Compare-and-set: true for the ONE decision that closed it.
-  return moved.length > 0;
+  return owed !== null;
 }
 
 function assertOpen(row: AccessRequestRow): void {
@@ -518,19 +569,78 @@ function reachedAfter(
   };
 }
 
+/** What of the request the key holds once set to these levels ("Allow less…"). */
+async function promisedAtLevels(
+  row: AccessRequestRow,
+  levels: AreaLevelInput
+): Promise<string[]> {
+  const planned = keyGrantsAt(await liveGrantsOf(row.apiKeyId), levels).flatMap(
+    (g) => g.permissions
+  );
+  return row.permissions.filter(
+    (p) => missingPermissions([p], planned).length === 0
+  );
+}
+
+const conflict = (message: string) =>
+  new TRPCError({ code: "CONFLICT", message });
+
+/**
+ * The key, read back after EVERY write of this Allow, holds what it promised:
+ * what it gained, everywhere the key works. Its computer's keys bound what a
+ * hosted agent's key may store, and they can change while the person decides:
+ * an Allow that did not reach the key is never recorded as allowed (the
+ * request stays open), and the refusal says what was saved all the same.
+ */
+async function assertKeyHolds(args: {
+  keyId: string;
+  promised: readonly string[];
+  /** What this Allow adds, and the places the key worked in before it. */
+  added: readonly string[];
+  places: readonly GrantPlace[];
+  change: AccessChangeResult | null;
+  limitWidened: boolean;
+}): Promise<void> {
+  const grants = (await loadKeyGates(args.keyId))?.grants ?? [];
+  const lacking = args.promised.filter((p) =>
+    args.added.includes(p)
+      ? !args.places.every((place) => heldAt(p, place, grants))
+      : !grants.some((g) => permissionWithin(p, g.permissions))
+  );
+  if (lacking.length === 0) return;
+  const words = (ps: readonly string[]) =>
+    ps.map((p) => permissionLabel(p)).join(", ");
+  const saved = args.added.filter((p) => !lacking.includes(p));
+  const raised = args.change?.ceilingRaised;
+  throw conflict(
+    [
+      `This did not reach its key: ${words(lacking)}. The request stays open: read it again, then allow it.`,
+      ...(saved.length > 0 ? [`Its key did get: ${words(saved)}.`] : []),
+      ...(raised
+        ? [`${raised.computer.name}'s limit did rise, and stays raised.`]
+        : []),
+      ...(args.limitWidened ? ["Its stored limit did widen."] : []),
+    ].join(" ")
+  );
+}
+
 /**
  * Widen the limits the request still crosses, for what the key now holds of
  * it (an "Allow less…" key holds less than was asked): the agent's own limit,
- * then its computer's when the person raised it. null = every limit allows it;
- * a proposal id = the limits change waits for a review.
+ * then its computer's when the person raised it. `proposed` = the limits
+ * change waits for a review; `widened` = a stored limit was written.
  */
 async function widenRequestLimits(
   row: AccessRequestRow,
   actorId: string,
   raiseComputer: boolean | undefined
-): Promise<{ proposalId: string | null } | null> {
+): Promise<{
+  widened: boolean;
+  proposed: { proposalId: string | null } | null;
+}> {
+  let any = false;
   const gap = await keyAccessGap(row.apiKeyId, row.permissions);
-  if (!gap) return null;
+  if (!gap) return { widened: any, proposed: null };
   const heldNow = (missing: readonly string[]) =>
     missing.filter((p) => !gap.key.includes(p));
   for (const step of limitSteps(gap, raiseComputer)) {
@@ -542,14 +652,15 @@ async function widenRequestLimits(
       actorId,
       // The person pressing Allow decides this limit too (all-or-nothing).
       byApproval: true,
-      // A computer's keys bound the agents it hosts: widening its limit
-      // never re-grants them (a widening narrows nothing).
-      regrantKeys: step === gap.limit,
+      // A widening narrows nothing. A re-grant would cut the key to the
+      // stored list, which names no read: what this Allow just gave is lost.
+      regrantKeys: false,
     });
     if (widened.status === "proposed")
-      return { proposalId: widened.proposalId };
+      return { widened: any, proposed: { proposalId: widened.proposalId } };
+    if (widened.status === "applied") any = true;
   }
-  return null;
+  return { widened: any, proposed: null };
 }
 
 /**
@@ -569,6 +680,18 @@ export async function allowAccessRequest(args: {
   actorId: string;
   levels?: AreaLevelInput;
   raiseComputer?: boolean;
+  /**
+   * What the person was shown: what the request asked, and what its computer
+   * would gain. The Allow is refused (CONFLICT, nothing written) when either
+   * is no longer so: a later ask merges into the open request, and a consent
+   * is to a list.
+   */
+  shown: {
+    readonly permissions: readonly string[];
+    readonly computer: readonly string[];
+    /** "Allow less…": the areas it said rise on the computer. */
+    readonly areas?: AreaLevelInput;
+  };
   now?: number;
   /** The actor's language, for the reading the change returns. */
   locale?: Parameters<typeof changeHolderAccess>[0]["locale"];
@@ -583,6 +706,14 @@ export async function allowAccessRequest(args: {
   // Who: the same reading as the key's page (NOT_FOUND for anyone else).
   const before = await viewOne(row, args.actorId, now);
   assertOpen(row);
+  const changed = () =>
+    conflict(
+      "This request changed since you read it. Nothing was saved: read it again, then allow it."
+    );
+  const setKey = (permissions: readonly string[]) =>
+    requestPermissionsKey(normalizeRequestPermissions(permissions));
+  if (setKey(args.shown.permissions) !== setKey(row.permissions))
+    throw changed();
   // Who decides (founder, 17 Dec 2026, `accessRequestDecider`): a permission
   // whose floor is the pod-admin role is allowed by a pod admin only; the key's
   // person allowing it would change nothing (the read still refuses them).
@@ -600,12 +731,24 @@ export async function allowAccessRequest(args: {
       code: "PRECONDITION_FAILED",
       message: "Its key ended: this can't be allowed.",
     });
-  const gap = await keyAccessGap(row.apiKeyId, row.permissions);
-  if (!gap)
+  const gates = await loadKeyGates(row.apiKeyId);
+  if (!gates)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: "Its key ended: this can't be allowed.",
     });
+  const gap = accessGapOf(gates, row.permissions);
+  /** Close it, unless it came to ask more while this Allow was at work. */
+  const close = async () => {
+    if (await decide(row.id, "allowed", args.actorId, now, row.permissions)) {
+      await args.onAllowed?.();
+      return;
+    }
+    if ((await requestRow(row.id)).status === "open")
+      throw conflict(
+        "Its key has what you allowed, but the request changed meanwhile and stays open: read it again."
+      );
+  };
   const answer = async (
     status: AllowAccessRequestResult["status"],
     change: AccessChangeResult | null,
@@ -619,16 +762,28 @@ export async function allowAccessRequest(args: {
   });
   const levelsChange = !!args.levels && Object.keys(args.levels).length > 0;
   if (!levelsChange && gap.all.length === 0) {
-    if (await decide(row.id, "allowed", args.actorId, now))
-      await args.onAllowed?.();
+    await close();
     return answer("already", null, null);
   }
   const reached = reachedAfter(gap, levelsChange ? args.levels : undefined);
-  // The computer's own limit refuses part of what the key will hold: the
-  // same consent as its keys' limit (`raiseComputer`), asked BEFORE anything
-  // is written. "Allow less…" that never reaches it asks nothing.
+  // What the key must hold of the request once this Allow has written it:
+  // all of it, or ("Allow less…") what the chosen levels give.
+  const promised = levelsChange
+    ? await promisedAtLevels(row, args.levels!)
+    : row.permissions;
+  const raiseExactly = gap.hostNeeds
+    .map((n) => ({
+      ...n,
+      permissions: n.permissions.filter((p) => promised.includes(p)),
+    }))
+    .filter((n) => n.permissions.length > 0);
+  // Its computer refuses part of what the key will hold, by its own limit or
+  // because its keys do not hold it: one consent (`raiseComputer`), asked
+  // BEFORE anything is written. "Allow less…" that never reaches it asks
+  // nothing.
   if (
-    (gap.hostLimit?.missing.filter(reached).length ?? 0) > 0 &&
+    ((gap.hostLimit?.missing.filter(reached).length ?? 0) > 0 ||
+      raiseExactly.length > 0) &&
     !args.raiseComputer
   )
     throw new TRPCError({
@@ -636,6 +791,16 @@ export async function allowAccessRequest(args: {
       message:
         "This goes beyond its computer's limit. Raise the computer's limit in the same save (raiseComputer), or ask for less.",
     });
+  // The consent covers what was shown, nothing the computer came to lack since.
+  const shownGains = args.shown.computer;
+  if (
+    args.raiseComputer &&
+    missingPermissions(
+      computerGains(gap, (p) => promised.includes(p) || reached(p)),
+      shownGains
+    ).length > 0
+  )
+    throw changed();
   // Each limit's verdict first: refused = FORBIDDEN here, nothing written.
   for (const step of limitSteps(gap, args.raiseComputer)) {
     const add = step.missing.filter(reached);
@@ -654,6 +819,8 @@ export async function allowAccessRequest(args: {
         kind: "areas",
         levels: args.levels!,
         raiseComputer: args.raiseComputer,
+        raiseExactly,
+        raiseAreasShown: args.shown.areas ?? {},
       },
       actorId: args.actorId,
       now,
@@ -672,6 +839,7 @@ export async function allowAccessRequest(args: {
         kind: "grants",
         grants,
         raiseComputer: args.raiseComputer,
+        raiseExactly,
       },
       actorId: args.actorId,
       now,
@@ -685,9 +853,18 @@ export async function allowAccessRequest(args: {
     args.actorId,
     args.raiseComputer
   );
-  if (limits) return answer("proposed", change, limits.proposalId);
-  if (await decide(row.id, "allowed", args.actorId, now))
-    await args.onAllowed?.();
+  // Last, after every write above.
+  await assertKeyHolds({
+    keyId: row.apiKeyId,
+    promised,
+    added: gap.key.filter((p) => promised.includes(p)),
+    places: keyPlaces(gates),
+    change,
+    limitWidened: limits.widened,
+  });
+  if (limits.proposed)
+    return answer("proposed", change, limits.proposed.proposalId);
+  await close();
   return answer("applied", change, null);
 }
 
@@ -718,6 +895,11 @@ export interface RefusedLatelyRow {
   readonly door: string;
   /** The key's open request, the row's Allow and its door; null = none open. */
   readonly requestId: string | null;
+  /**
+   * What that request asks: it can be more than this refusal (a later ask
+   * merges in), so a row allows only when it shows all of it.
+   */
+  readonly requestPermissions: readonly string[] | null;
 }
 
 /**
@@ -754,7 +936,11 @@ export async function refusedLately(args: {
       .orderBy(desc(accessRefusals.lastSeenAt))
       .limit(REFUSED_LATELY_MAX),
     db
-      .select({ id: accessRequests.id, apiKeyId: accessRequests.apiKeyId })
+      .select({
+        id: accessRequests.id,
+        apiKeyId: accessRequests.apiKeyId,
+        permissions: accessRequests.permissions,
+      })
       .from(accessRequests)
       .where(
         and(
@@ -773,6 +959,7 @@ export async function refusedLately(args: {
     const missing = accessGapOf(gates, r.permissions).all;
     if (missing.length === 0) continue;
     const key = live.find((k) => k.id === r.apiKeyId)!;
+    const request = open.find((o) => o.apiKeyId === r.apiKeyId);
     out.push({
       id: r.id,
       key: { id: key.id, name: key.keyName },
@@ -782,7 +969,8 @@ export async function refusedLately(args: {
       firstSeenAt: r.firstSeenAt.toISOString(),
       lastSeenAt: r.lastSeenAt.toISOString(),
       door: r.door,
-      requestId: open.find((o) => o.apiKeyId === r.apiKeyId)?.id ?? null,
+      requestId: request?.id ?? null,
+      requestPermissions: request?.permissions ?? null,
     });
   }
   return out;
@@ -950,6 +1138,28 @@ async function blockedWorkOf(
         goal: hit?.goal ?? null,
       });
       if (hit && words) out.set(r.id, words);
+    }
+    // A request filed by a permission QUESTION has no refusal on file: its
+    // work is the session whose question joined it (`access_request:<id>`).
+    for (const r of requests) {
+      if (out.has(r.id)) continue;
+      // SESSION-KIND-LENS-EXEMPT: reads one session's title for a request's card, floored by `sessionReadableWhere`; no session row reaches a consumer.
+      const [joined] = await db
+        .select({ title: focusSessions.title, goal: focusSessions.goal })
+        .from(focusSessions)
+        .where(
+          and(
+            drizzleSql`${focusSessions.expectedOutputs} @> ${JSON.stringify([{ resolvedBy: { ref: `access_request:${r.id}` } }])}::jsonb`,
+            sessionReadableWhere({ userId: viewerId, roster: true })
+          )
+        )
+        .orderBy(desc(focusSessions.updatedAt))
+        .limit(1);
+      const words = resolveSessionTitle({
+        title: joined?.title ?? null,
+        goal: joined?.goal ?? null,
+      });
+      if (joined && words) out.set(r.id, words);
     }
   } catch (err) {
     console.warn(

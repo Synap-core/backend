@@ -177,8 +177,12 @@ const POD_DOORS: Record<string, { inputs: number; doors: string[] }> = {
     doors: ["tRPC applicationConnections.approveRequest"],
   },
   "capabilities.ts": {
-    inputs: 2,
-    doors: ["tRPC capabilities.enableMany", "tRPC capabilities.setToolEnabled"],
+    inputs: 3,
+    doors: [
+      "tRPC capabilities.enableMany",
+      "tRPC capabilities.setToolEnabled",
+      "action capabilities.putBackBuiltIn",
+    ],
   },
   "hub-protocol/rest/skills-crud.ts": {
     inputs: 1,
@@ -328,6 +332,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action access.change",
         // Access P3: a refusal's request widens its existing key.
         "action access.requests.allow",
+        // D2: an edited role written to the agents that hold it.
+        "action grantRoles.reapply",
         "action apps.setWriteMode",
         // W3b: a pod app's access on its page (`apps.updateAccess`).
         "action apps.updateAccess",
@@ -359,6 +365,8 @@ describe("TRIPWIRE: pod admin approves only through the proof-of-presence helper
         "action machines.addAgent",
         // A tool installed or changed on a computer (founder, 6 Dec 2026).
         "action installations.request",
+        // A removed built-in tool made again, on (Tools › Removed).
+        "action capabilities.putBackBuiltIn",
       ].sort()
     );
   });

@@ -48,21 +48,81 @@ describe("GET /admin/code-host (pod host)", () => {
     expect(res.status).toBe(302);
   });
 
-  it("302s to this pod's console code-host card", async () => {
+  it("302s to this pod's console Sources by default", async () => {
     const res = await app().request("/admin/code-host");
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(
-      "https://console.example.org/settings/review#code-host"
+      "https://console.example.org/sources"
     );
     expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
-  it("drops any query: nothing of the hop is forwarded", async () => {
+  it("drops any query but returnTo: nothing else of the hop is forwarded", async () => {
     const res = await app().request(
       "/admin/code-host?code=leak&next=https://evil.example"
     );
     expect(res.headers.get("location")).toBe(
-      "https://console.example.org/settings/review#code-host"
+      "https://console.example.org/sources"
+    );
+  });
+
+  it("forwards the CP's result (connected) onto the console URL", async () => {
+    const res = await app().request("/admin/code-host?codeHost=connected");
+    expect(res.headers.get("location")).toBe(
+      "https://console.example.org/sources?codeHost=connected"
+    );
+  });
+
+  it("forwards a refusal with its code, next to the returnTo query", async () => {
+    const res = await app().request(
+      "/admin/code-host?codeHost=error&codeHostError=INSTALL_NOT_VERIFIED&returnTo=" +
+        encodeURIComponent("/marketplace/capability/github?tab=connect")
+    );
+    expect(res.headers.get("location")).toBe(
+      "https://console.example.org/marketplace/capability/github?tab=connect&codeHost=error&codeHostError=INSTALL_NOT_VERIFIED"
+    );
+  });
+
+  it.each([
+    "codeHost=weird",
+    "codeHost=error&codeHostError=lower_case",
+    "codeHost=error&codeHostError=" + "A".repeat(65),
+    "codeHost=error&codeHostError=A%20B",
+    "codeHostError=ORPHAN",
+  ])("refuses to forward %s", async (q) => {
+    const res = await app().request("/admin/code-host?" + q);
+    const loc = res.headers.get("location") ?? "";
+    expect(loc).not.toContain("codeHost=weird");
+    expect(loc).not.toContain("lower_case");
+    expect(loc).not.toContain("ORPHAN");
+    expect(loc).not.toMatch(/codeHostError=A{65}/);
+    expect(loc).not.toContain("A+B");
+    expect(loc).not.toContain("A%20B");
+  });
+
+  it("returns to the page the connect was started from", async () => {
+    const res = await app().request(
+      "/admin/code-host?returnTo=" +
+        encodeURIComponent("/marketplace/capability/github?tab=connect")
+    );
+    expect(res.headers.get("location")).toBe(
+      "https://console.example.org/marketplace/capability/github?tab=connect"
+    );
+  });
+
+  it.each([
+    "//evil.example/x",
+    "https://evil.example",
+    "/\\evil.example",
+    "/sources//evil",
+    "/not-an-area",
+    "sources",
+  ])("refuses %s as a return page and lands on Sources", async (bad) => {
+    const res = await app().request(
+      "/admin/code-host?returnTo=" + encodeURIComponent(bad)
+    );
+    expect(res.headers.get("location")).toBe(
+      "https://console.example.org/sources"
     );
   });
 

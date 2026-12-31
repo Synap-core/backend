@@ -12,7 +12,14 @@
  *   - the scan is floored on `created_by` (never a teammate's review queue).
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+vi.mock("../services/proposals/record-gate.js", (importOriginal) =>
+  import("../__tests__/open-record-gate.js").then((m) =>
+    m.openRecordGate(importOriginal)
+  )
+);
+
 import { proposals } from "@synap/database";
 import {
   extractQueryTerms,

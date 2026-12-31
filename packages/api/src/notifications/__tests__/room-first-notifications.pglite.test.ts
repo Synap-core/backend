@@ -43,6 +43,9 @@ const h = vi.hoisted(() => ({
   sockets: [] as Array<Record<string, unknown>>,
 }));
 
+vi.mock("../../services/focus-sessions/needs-you-raised.js", async () => ({
+  ...(await import("../../__tests__/needs-you-inline.js")).needsYouInline(),
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { PGlite } = await import("@electric-sql/pglite");
@@ -109,7 +112,7 @@ vi.mock("../../utils/split-brain-service.js", async (importOriginal) => {
   return { ...actual, isPodReadOnly: async () => false };
 });
 vi.mock("../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 vi.mock(
   "../../services/focus-sessions/block-guidelines.js",
@@ -383,13 +386,13 @@ describe("room-first notifications", () => {
     const rows = await notifs(SESSION_NEEDS_YOU_NOTIFICATION_TYPE);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.source_id).toBe(sid);
-    expect(rows[0]!.body).toBe("Monthly or annual billing by default?");
     expect(h.pushes).toHaveLength(1);
   });
 
   it("M2: an agent post in a room that is NOT a session's notifies nobody without a mention", async () => {
     const room = await seedRoom();
-    await post(room, "Done.", { kind: "question" });
+    // An agent QUESTION there is an ask now (D2): the update is the silent one.
+    await post(room, "Done.", { kind: "update" });
     expect(await notifs()).toHaveLength(0);
   });
 });

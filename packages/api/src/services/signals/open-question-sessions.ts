@@ -25,8 +25,12 @@ import {
   desc,
   drizzleSql,
   eq,
+  gte,
   inArray,
+  isNull,
+  MessageAuthorType,
 } from "@synap/database";
+import { NEEDS_YOU_STOPPED_AFTER_MS } from "@synap-core/types/needs-you/rule";
 import { ASK_LIMITS } from "@synap-core/types/ask";
 import { openRoomQuestionConditions } from "../focus-sessions/session-answer.js";
 
@@ -76,4 +80,64 @@ export async function openQuestionsOfSessions(
     });
   }
   return out;
+}
+
+/** A last line as a card says it: one line, at most this long. */
+const LAST_LINE_MAX = 140;
+/** How far back a room's last line is read: older says nothing about now. */
+const LAST_LINE_WINDOW_MS = NEEDS_YOU_STOPPED_AFTER_MS;
+
+/** The newest line an agent wrote in one session's room. */
+export interface LastAgentLine {
+  text: string;
+  /** The teammate that wrote it (`routed_teammate_id`), when stamped. */
+  agentUserId: string | null;
+}
+
+/** One line, clipped; a cut ends with `…`. Pure. */
+export function lastLineText(content: string | null | undefined): string {
+  const t = (content ?? "").replace(/\s+/g, " ").trim();
+  return t.length > LAST_LINE_MAX
+    ? `${t.slice(0, LAST_LINE_MAX - 1).trimEnd()}…`
+    : t;
+}
+
+/**
+ * The last agent line of each of these sessions' rooms, in ONE read bounded in
+ * time: why a session whose agent is not running stopped, when nothing
+ * recorded says so. No access floor of its own, like `readOpenBlocks`.
+ */
+export async function lastAgentLinesOfSessions(
+  sessionIds: readonly string[],
+  database: typeof db = db,
+  now: Date = new Date()
+): Promise<Map<string, LastAgentLine>> {
+  const ids = [...new Set(sessionIds)];
+  if (ids.length === 0) return new Map();
+  const rows = await database
+    .selectDistinctOn([focusSessions.id], {
+      sessionId: focusSessions.id,
+      // More than the cap, so collapsing white space still shows a cut.
+      text: drizzleSql<string>`left(${messages.content}, ${LAST_LINE_MAX * 3})`,
+      agentUserId: messages.routedTeammateId,
+    })
+    .from(focusSessions)
+    .innerJoin(messages, eq(messages.channelId, focusSessions.channelId))
+    .where(
+      and(
+        inArray(focusSessions.id, ids),
+        eq(messages.authorType, MessageAuthorType.AI_AGENT),
+        isNull(messages.deletedAt),
+        gte(messages.timestamp, new Date(now.getTime() - LAST_LINE_WINDOW_MS))
+      )
+    )
+    .orderBy(focusSessions.id, desc(messages.timestamp), desc(messages.id));
+  return new Map(
+    rows.flatMap((r) => {
+      const text = lastLineText(r.text);
+      return text
+        ? [[r.sessionId, { text, agentUserId: r.agentUserId }] as const]
+        : [];
+    })
+  );
 }

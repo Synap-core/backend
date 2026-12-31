@@ -31,7 +31,7 @@
  * one of the doors below, so a new door joins this contract by existing.
  * Assertions read the stored rows (reachability), never a door's reply alone.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 // The acting person owns the pod: a template install is a pod admin's
 // (finding e5d12f7d). Under test here is the apply, not who may run it.
@@ -50,6 +50,8 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
+  /** The definition the last create built from. */
+  createdFrom: null as null | { views?: Array<{ name?: string }> },
   /** Spaces the layer-1 re-sync ran on. */
   resynced: [] as string[],
   /** Make layer 2 throw as a whole (a whole-layer failure). */
@@ -128,12 +130,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     // by @synap/database `create-workspace-hands-back-stamp.pglite.test.ts`):
     // the space is left "pending", the version handed back, never written.
     createWorkspaceFromDefinition: async (input: {
+      definition: { views?: Array<{ name?: string }> };
       userId: string;
       workspaceName?: string;
       packageSlug?: string;
       packageVersion?: string;
       resumeFrom?: { workspaceId: string; completedSteps: string[] };
     }) => {
+      h.createdFrom = input.definition;
       const { randomUUID: uuid } = await import("node:crypto");
       let workspaceId = input.resumeFrom?.workspaceId;
       if (
@@ -291,7 +295,8 @@ vi.mock("../../utils/split-brain-service.js", () => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),
-  emitSideEffects: async () => {},
+  // Owed for real, in the write's transaction; delivery is the outbox's.
+  dispatchOwed: async () => 0,
 }));
 vi.mock("@synap/storage", () => ({ storage: {} }));
 vi.mock("../playbooks/playbook-activators.js", () => ({
@@ -319,7 +324,15 @@ import {
 import { registerWorkspaceExecutors } from "../../routers/proposals/executors/workspace.js";
 import { applyMarketInstall } from "../capabilities/marketplace-install.js";
 import { applyTemplate } from "./index.js";
+import {
+  applyItemChoices,
+  itemChoices,
+  readSpaceTemplateItems,
+} from "./template-items.js";
 import { appliedPackageVersion } from "../applied-package-version.js";
+import { catalogVersionNow } from "./given-version.js";
+import { leaveAsIsAtStart } from "./start-left-as-is.js";
+import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import { db as testDb } from "@synap/database";
 import { router } from "../../trpc.js";
 import { definitionEngineProcedures } from "../../routers/workspaces/definition-engine.js";
@@ -501,6 +514,23 @@ function publish(pkg: Pkg): void {
     packageDefinition: body(pkg),
     workspaceDefinition: body(pkg),
   });
+}
+
+/** What installing something that `require`s `slug` does first, for real. */
+async function requiring(slug: string) {
+  const { resolvePackageDependencies } =
+    await import("../package-dependency-resolver.js");
+  h.realResolver = true;
+  try {
+    return await resolvePackageDependencies({
+      definition: {
+        dependencies: [{ slug, kind: "workspace", relation: "require" }],
+      },
+      userId: OWNER,
+    });
+  } finally {
+    h.realResolver = false;
+  }
 }
 
 async function caught(fn: () => Promise<DoorRun>): Promise<DoorRun> {
@@ -1208,6 +1238,42 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
     expect(state?.failedLayer).toBeUndefined();
   });
 
+  it("a pack with an automation that could not be created: the reply names it, with why", async () => {
+    const id = await base("overlay-base-e", {
+      version: "b-1",
+      state: "active",
+    });
+    const reply = await applyTemplate({
+      definition: {
+        ...body(pack),
+        automations: [
+          {
+            name: "Weekly run",
+            triggerType: "manual",
+            triggerConfig: {},
+            flowDefinition: {
+              nodes: [
+                {
+                  id: "run",
+                  type: "playbook_run",
+                  position: { x: 0, y: 0 },
+                  data: { playbookName: "Nowhere" },
+                },
+              ],
+              edges: [],
+            },
+          },
+        ],
+      } as never,
+      actor: { userId: OWNER },
+      source: "contract",
+      targetWorkspaceId: id,
+      catalogVersion: pack.version,
+      identity: { packageSlug: pack.slug },
+    });
+    expect(reply.warning).toMatch(/automations:Weekly run: /);
+  });
+
   it("a pack whose layer 2 throws: the base's own record is untouched", async () => {
     const id = await base("overlay-base-b", {
       version: "b-1",
@@ -1230,6 +1296,25 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
       state: "active",
       version: "b-1",
     });
+    // The pack's own entry says it began, until an apply of it ends.
+    const entry = async () =>
+      (await stateOf(id))?.packs?.find((p) => p.slug === pack.slug);
+    expect(await entry()).toMatchObject({
+      version: null,
+      started: true,
+      // Taken by the first write: a change to records never holds the retry.
+      firstInstall: "o-1",
+    });
+    await applyTemplate({
+      definition: body(pack) as never,
+      actor: { userId: OWNER },
+      source: "contract",
+      targetWorkspaceId: id,
+      catalogVersion: pack.version,
+      identity: { packageSlug: pack.slug },
+    });
+    expect(await entry()).toMatchObject({ version: "o-1" });
+    expect(await entry()).not.toHaveProperty("started");
   });
 
   it("a pack that converges onto an UNFINISHED base records its version and never marks the base active", async () => {
@@ -1287,6 +1372,37 @@ describe("an overlay pack's outcome is the pack's, never the base's own record",
 // whose layer 1 never ran.
 
 describe("a failed layer-1 re-sync", () => {
+  it("an update is recorded as unfinished from its start, so one that stops is offered again", async () => {
+    const slug = "update-began";
+    const apply = (version: string, beforeLayerTwo?: () => Promise<void>) =>
+      applyTemplate({
+        definition: body({ slug, version, playbooks: ["Play"] }) as never,
+        actor: { userId: OWNER },
+        source: "contract",
+        catalogVersion: version,
+        identity: { packageSlug: slug, proposalId: slug },
+        ...(beforeLayerTwo ? { beforeLayerTwo } : {}),
+      });
+    const { workspaceId } = await apply("b-1");
+    const read = async () => {
+      const { rows } = await q<{ settings: unknown }>(
+        `select settings from workspaces where id = $1`,
+        [workspaceId]
+      );
+      return readTemplateState(rows[0]!.settings);
+    };
+    let during: Awaited<ReturnType<typeof read>> = null;
+    await apply("b-2", async () => {
+      during = await read();
+    });
+    expect(during).toMatchObject({
+      state: "layer-2-not-run",
+      version: "b-1",
+      pendingVersion: "b-2",
+    });
+    expect(await read()).toMatchObject({ state: "active", version: "b-2" });
+  });
+
   it("is re-synced by the next apply, and only that re-sync earns the stamp", async () => {
     const slug = "resync-fails-once";
     const apply = (pkg: Pkg) =>
@@ -1584,24 +1700,16 @@ describe("a pending template data change holds the stamp on every door", () => {
     const slug = "dep-held";
     const profiles = ["lead"];
     publish({ slug, version: "r-1", playbooks: ["Qualify"], profiles });
-    const resolve = async () => {
-      const { resolvePackageDependencies } =
-        await import("../package-dependency-resolver.js");
-      h.realResolver = true;
-      try {
-        return await resolvePackageDependencies({
-          definition: {
-            dependencies: [{ slug, kind: "workspace", relation: "require" }],
-          },
-          userId: OWNER,
-        });
-      } finally {
-        h.realResolver = false;
-      }
-    };
+    const resolve = () => requiring(slug);
     await resolve();
     const { id, state } = await theSpace(slug);
     expect(state).toMatchObject({ state: "active", version: "r-1" });
+    // No apply of it ever ended: what needs it finishes it. (One that did is
+    // left as it is, see "what an install only needs" below.)
+    await q(
+      `update workspaces set settings = jsonb_set(settings, '{template}', (settings->'template') || '{"state":"layer-2-not-run","version":null}'::jsonb) - 'packageVersion' where id = $1`,
+      [id]
+    );
     publish({
       slug,
       version: "r-2",
@@ -1624,9 +1732,9 @@ describe("a pending template data change holds the stamp on every door", () => {
     }
     expect(await playbooksIn(id)).toEqual(["Close", "Qualify"]);
     const held = (await theSpace(slug)).state;
-    expect(held?.version).toBe("r-1");
+    expect(held?.version).toBeNull();
     expect(held?.heldForDataChanges).toEqual(["lead-to-facet"]);
-    await resolve();
+    await catalogTrpc().installFromCatalog({ slug, workspaceId: id });
     expect((await theSpace(slug)).state).toMatchObject({
       state: "active",
       version: "r-2",
@@ -2046,5 +2154,677 @@ describe("an approved template update converges the existing playbooks", () => {
     expect(state?.state).toBe("partial");
     expect(state?.version).toBe(appliedPackageVersion(v2));
     expect((await draftRow(spaceId)).goal_template).not.toContain("{campaign}");
+  });
+});
+
+describe("a template installed fresh takes over items another one holds", () => {
+  const FROM = randomUUID();
+  const PLAYBOOK_ID = randomUUID();
+  const VIEW_ID = randomUUID();
+  const OLD = "old-home";
+  const NEW = "new-home";
+  const definition = {
+    _meta: { slug: NEW, version: "h-new" },
+    workspaceName: "New home",
+    profiles: [],
+    views: [
+      { name: "Campaigns", type: "table", movedFrom: OLD },
+      { name: "Its own", type: "table" },
+    ],
+    playbooks: [
+      { ...PLAYBOOK("Run a campaign"), movedFrom: OLD },
+      PLAYBOOK("Its own work"),
+    ],
+  };
+  const install = (itemChoicesMade?: boolean) =>
+    applyTemplate({
+      definition: definition as never,
+      actor: { userId: OWNER, scopes: [] },
+      source: "test",
+      catalogVersion: "h-new",
+      identity: { packageSlug: NEW, workspaceName: "New home" },
+      itemChoicesMade,
+    });
+  const playbooksNamed = async (name: string) =>
+    (
+      await q<{ id: string; workspace_id: string }>(
+        `select id, workspace_id from playbooks where name = $1`,
+        [name]
+      )
+    ).rows;
+  let spaceId = "";
+
+  beforeAll(async () => {
+    h.catalog.set(NEW, {
+      source: "cache",
+      version: "h-new",
+      dependencies: [],
+      packageDefinition: definition,
+      workspaceDefinition: definition,
+    });
+    await q(
+      `insert into workspaces (id, name, owner_id, package_slug, settings) values ($1,'Old home',$2,$3,'{}'::jsonb)`,
+      [FROM, OWNER, OLD]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+      [randomUUID(), FROM, OWNER]
+    );
+    await q(
+      `insert into playbooks (id, workspace_id, created_by, name, goal_template, status, metadata) values ($1,$2,$3,'Run a campaign','Do it','active',$4::jsonb)`,
+      [
+        PLAYBOOK_ID,
+        FROM,
+        OWNER,
+        JSON.stringify({
+          marketSource: {
+            packageSlug: OLD,
+            packageVersion: "h-1",
+            installedAt: "",
+            baseline: { name: "Run a campaign", goalTemplate: "Do it" },
+          },
+        }),
+      ]
+    );
+    await q(
+      `insert into views (id, workspace_id, user_id, name, type, metadata) values ($1,$2,$3,'Campaigns','table',$4::jsonb)`,
+      [
+        VIEW_ID,
+        FROM,
+        OWNER,
+        JSON.stringify({
+          installedByPackage: OLD,
+          nameFromTemplate: "Campaigns",
+        }),
+      ]
+    );
+  });
+
+  it("makes no double of them, moves nothing unseen, and says what waits", async () => {
+    const applied = await install();
+    spaceId = applied.workspaceId;
+    expect(h.createdFrom!.views!.map((v) => v.name)).toEqual(["Its own"]);
+    expect(await playbooksNamed("Run a campaign")).toEqual([
+      { id: PLAYBOOK_ID, workspace_id: FROM },
+    ]);
+    expect(await playbooksNamed("Its own work")).toHaveLength(1);
+    // Unfinished, so the update stays offered with its tick boxes.
+    const { state } = await theSpace(NEW);
+    expect(state?.state).toBe("partial");
+    expect(state?.version ?? null).toBeNull();
+    expect((state?.failures ?? []).join(" ")).toContain("Run a campaign");
+  });
+
+  it("ticked, both come over with their rows, and the install is finished", async () => {
+    const waits = await readSpaceTemplateItems(NEW, spaceId, OWNER);
+    const ids = itemChoices(waits.items).map((c) => c.id);
+    expect(ids).toEqual([
+      `move:playbook:${PLAYBOOK_ID}`,
+      `move:view:${VIEW_ID}`,
+    ]);
+    await applyItemChoices({
+      userId: OWNER,
+      ids,
+      spaces: [waits],
+    });
+    await install(true);
+    expect(await playbooksNamed("Run a campaign")).toEqual([
+      { id: PLAYBOOK_ID, workspace_id: spaceId },
+    ]);
+    const { rows } = await q(
+      `select id, workspace_id from views where name = 'Campaigns'`
+    );
+    expect(rows).toEqual([{ id: VIEW_ID, workspace_id: spaceId }]);
+    // Its fact is recorded with the move, once, as its own update door does.
+    expect(
+      (
+        await q(
+          `select type, workspace_id from event_outbox where payload->>'subjectId' = $1`,
+          [VIEW_ID]
+        )
+      ).rows
+    ).toEqual([{ type: "view.update.completed", workspace_id: spaceId }]);
+    expect((await theSpace(NEW)).state).toMatchObject({
+      state: "active",
+      version: "h-new",
+    });
+  });
+});
+
+// ── A space ahead of the catalog this pod knows ────────────────────────────
+//
+// A new template file was sent twice. The first send built the space and its
+// layer 2 did not finish; the second one found the space, and applied the
+// PUBLISHED version instead of the file: the old playbooks came back.
+
+describe("a template sent again never goes back to the catalog's version", () => {
+  const send = (def: Record<string, unknown>) =>
+    hubApp().request("/packages/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(def),
+    });
+  /** In the catalog this pod knows: its row, and what it resolves to. */
+  async function published(slug: string, version = "old-1") {
+    publish({ slug, version, playbooks: ["Old way"] });
+    await q(`delete from cp_catalog_cache where slug = $1`, [slug]);
+    await q(
+      `insert into cp_catalog_cache (source, kind, slug, name, version) values ($1,'template',$2,$2,$3)`,
+      [officialCatalogUrl(), slug, version]
+    );
+  }
+  const sent = (slug: string) =>
+    body({ slug, version: "new", playbooks: ["New way"] });
+  /** What the LIVE catalog gives by name; a slug not in it: it does not answer. */
+  const live = new Map<string, string>();
+  beforeAll(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) => {
+        const slug = decodeURIComponent(String(url).split("/").pop()!);
+        const version = live.get(slug);
+        return version
+          ? new Response(JSON.stringify({ package: { version } }))
+          : new Response("down", { status: 503 });
+      })
+    );
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+  /** Sent once, over an older catalog, and its layer 2 stopped. */
+  async function stopped(slug: string) {
+    await published(slug);
+    h.failLayerTwo = true;
+    try {
+      expect((await send(sent(slug))).status).toBe(201);
+    } finally {
+      h.failLayerTwo = false;
+    }
+    const at = await theSpace(slug);
+    expect(at.state).toMatchObject({ state: "failed", failedLayer: 2 });
+    expect(await playbooksIn(at.id)).toEqual([]);
+    return at.id;
+  }
+
+  it.each([
+    ["with a version", (slug: string) => sent(slug)],
+    ["without one", (slug: string) => ({ ...sent(slug), _meta: { slug } })],
+  ])("the retry applies the file that was sent, %s", async (name, file) => {
+    const slug = `ahead-retry-${name.replace(/ /g, "-")}`;
+    const id = await stopped(slug);
+    expect((await send(file(slug))).status).toBe(201);
+    const after = await theSpace(slug);
+    expect(after.id).toBe(id);
+    expect(await playbooksIn(id)).toEqual(["New way"]);
+    expect(after.state).toMatchObject({
+      state: "active",
+      version: appliedPackageVersion(sent(slug)),
+    });
+  });
+
+  it("an update sent before this pod's catalog has it lands, and a third send changes nothing", async () => {
+    const slug = "ahead-update";
+    await published(slug);
+    await catalogTrpc().installFromCatalog({ slug });
+    const { id, state } = await theSpace(slug);
+    expect(state?.version).toBe("old-1");
+    expect((await send(sent(slug))).status).toBe(201);
+    expect(await playbooksIn(id)).toContain("New way");
+    const version = appliedPackageVersion(sent(slug));
+    expect((await theSpace(slug)).state).toMatchObject({
+      state: "active",
+      version,
+    });
+    const third = (await (await send(sent(slug))).json()) as any;
+    expect(third.workspace.outcome).toBe("unchanged");
+  });
+
+  it("the preview says what the send will do, not what the catalog holds", async () => {
+    const slug = "ahead-preview";
+    await published(slug);
+    await catalogTrpc().installFromCatalog({ slug });
+    const res = await hubApp().request("/packages/preflight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(sent(slug)),
+    });
+    expect(((await res.json()) as any).apply.action).toMatchObject({
+      kind: "resync",
+      reason: "stale",
+    });
+  });
+
+  it("finishing it from the catalog is refused while the catalog has nothing newer, and writes nothing", async () => {
+    const slug = "ahead-finish";
+    const id = await stopped(slug);
+    const before = (await theSpace(slug)).state;
+    h.resynced.length = 0;
+    await expect(
+      catalogTrpc().installFromCatalog({ slug, workspaceId: id })
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("Nothing was written"),
+    });
+    // Nor from the copy built into the image, which has no version.
+    h.catalog.set(slug, {
+      source: "bundle",
+      dependencies: [],
+      packageDefinition: body({ slug, version: "", playbooks: ["Old way"] }),
+      workspaceDefinition: body({ slug, version: "", playbooks: ["Old way"] }),
+    });
+    await expect(
+      catalogTrpc().installFromCatalog({ slug, workspaceId: id })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(h.resynced).toEqual([]);
+    expect(await playbooksIn(id)).toEqual([]);
+    expect((await theSpace(slug)).state).toEqual(before);
+
+    // Published since: newer than what the space was given.
+    publish({ slug, version: "newer-3", playbooks: ["Newest way"] });
+    await catalogTrpc().installFromCatalog({ slug, workspaceId: id });
+    expect(await playbooksIn(id)).toEqual(["Newest way"]);
+    expect((await theSpace(slug)).state).toMatchObject({
+      state: "active",
+      version: "newer-3",
+    });
+  });
+
+  it("a door that only makes sure the space exists never puts its caller's old copy on it", async () => {
+    const slug = "ahead-ensure";
+    await published(slug);
+    await catalogTrpc().installFromCatalog({ slug });
+    expect((await send(sent(slug))).status).toBe(201);
+    const { id, state } = await theSpace(slug);
+    const has = await playbooksIn(id);
+    const older = body({ slug, version: "x", playbooks: ["Oldest way"] });
+    const ensure = (definition: Record<string, unknown>) =>
+      trpc().createFromDefinition({
+        definition: definition as never,
+        packageVersion: "x",
+      });
+    const reply = (await ensure(older)) as { warning?: string | null };
+    expect(reply.warning).toMatch(/left as it is/);
+    // Nor when the catalog lists it and its body is out of reach.
+    h.catalog.delete(slug);
+    await ensure(older);
+    // Nor when what the catalog lists cannot be read at all.
+    await q(`alter table cp_catalog_cache rename to cp_catalog_cache_away`);
+    try {
+      await ensure(older);
+    } finally {
+      await q(`alter table cp_catalog_cache_away rename to cp_catalog_cache`);
+    }
+    // Nor when the space is what the catalog offers.
+    publish({ slug, version: state!.version!, playbooks: ["New way"] });
+    await ensure(older);
+    expect(await playbooksIn(id)).toEqual(has);
+    expect((await theSpace(slug)).state).toMatchObject({
+      state: "active",
+      version: state!.version!,
+      given: { [slug]: { version: state!.version! } },
+    });
+  });
+
+  it.each(["hub POST /pod/adopt", "approve workspace/adopt"])(
+    "%s does not take back a space that holds it already, unfinished and ahead",
+    async (name) => {
+      const slug = `ahead-${name.replace(/[^a-z]+/gi, "-").toLowerCase()}`;
+      const id = await stopped(slug);
+      const before = (await theSpace(slug)).state;
+      const run = await DOORS.find((d) => d.name === name)!.apply({
+        slug,
+        version: "old-1",
+        playbooks: ["Old way"],
+      });
+      expect(
+        String((run.threw as Error | undefined)?.message ?? JSON.stringify(run))
+      ).toContain("Nothing was written");
+      expect(await playbooksIn(id)).toEqual([]);
+      expect((await theSpace(slug)).state).toEqual(before);
+    }
+  );
+
+  describe("what an install only needs", () => {
+    /** Built from the sent file, once, and finished, over an older catalog. */
+    async function ahead(slug: string) {
+      await published(slug);
+      expect((await send(sent(slug))).status).toBe(201);
+      return theSpace(slug);
+    }
+
+    it.each([
+      ["the catalog is behind it", "old-1"],
+      ["the catalog has a newer one", "newer-3"],
+    ])("finished: it is left untouched when %s", async (name, version) => {
+      const slug = `needed-${version}`;
+      const { id, state } = await ahead(slug);
+      const has = await playbooksIn(id);
+      await published(slug, version);
+      h.resynced.length = 0;
+      const { installed } = await requiring(slug);
+      expect(installed, name).toMatchObject([
+        { slug, action: "found", workspaceId: id },
+      ]);
+      expect(h.resynced).toEqual([]);
+      expect(await playbooksIn(id)).toEqual(has);
+      expect((await theSpace(slug)).state).toEqual(state);
+    });
+
+    it.each([
+      ["its former template", true],
+      ["one nobody named", false],
+    ])(
+      "a space switched to it whose first setup failed: not there, although it was finished with %s",
+      async (_name, named) => {
+        const former = `needed-switch-former-${named}`;
+        const slug = `needed-switch-${named}`;
+        publish({ slug: former, version: "f-1", playbooks: ["Former way"] });
+        await catalogTrpc().installFromCatalog({ slug: former });
+        const { id, state } = await theSpace(former);
+        expect(state).toMatchObject({ state: "active", version: "f-1" });
+        if (!named)
+          await q(
+            `update workspaces set package_slug = null, settings = jsonb_set(settings - 'packageSlug', '{template,slug}', 'null'::jsonb) where id = $1`,
+            [id]
+          );
+        await published(slug);
+        h.failResync = true;
+        try {
+          await podAdoptApp().request("/pod/adopt", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ workspaceId: id, templateSlug: slug }),
+          });
+        } finally {
+          h.failResync = false;
+        }
+        expect((await theSpace(slug)).state).toMatchObject({
+          slug,
+          state: "failed",
+          version: null,
+        });
+        await requiring(slug);
+        const after = await theSpace(slug);
+        expect(after.id).toBe(id);
+        expect(after.state).toMatchObject({
+          state: "active",
+          version: "old-1",
+        });
+        expect(await playbooksIn(id)).toContain("Old way");
+      }
+    );
+
+    it("unfinished, with a catalog that may be behind it: left as it is, said, and the install goes on", async () => {
+      const slug = "needed-unfinished";
+      const id = await stopped(slug);
+      const before = (await theSpace(slug)).state;
+      const { installed } = await requiring(slug);
+      expect(installed).toMatchObject([
+        {
+          slug,
+          action: "found",
+          workspaceId: id,
+          message: expect.stringContaining("left as it is"),
+        },
+      ]);
+      expect((await theSpace(slug)).state).toEqual(before);
+    });
+
+    it.each([
+      ["with nothing left", false],
+      ["whose later update failed", true],
+    ])(
+      "a finished extension, when the catalog gives no version, %s: found, and the install goes on",
+      async (_name, updateFailed) => {
+        const base = `needed-pack-base${updateFailed ? "-failed" : ""}`;
+        publish({ slug: base, version: "b-1", playbooks: [] });
+        await catalogTrpc().installFromCatalog({ slug: base });
+        const { id } = await theSpace(base);
+        const slug = `needed-pack${updateFailed ? "-failed" : ""}`;
+        await published(slug);
+        expect(
+          (await send({ ...sent(slug), targetWorkspaceId: id })).status
+        ).toBe(201);
+        if (updateFailed) {
+          h.failLayerTwo = true;
+          try {
+            await send({
+              ...body({ slug, version: "n2", playbooks: ["Next way"] }),
+              targetWorkspaceId: id,
+            });
+          } finally {
+            h.failLayerTwo = false;
+          }
+          const pack = (await theSpace(base)).state?.packs?.[0];
+          expect(pack).toMatchObject({
+            version: appliedPackageVersion(sent(slug)),
+            started: true,
+          });
+          expect(pack?.notAdded?.items).toHaveLength(1);
+        }
+        const before = (await theSpace(base)).state;
+        h.catalog.set(slug, {
+          source: "bundle",
+          dependencies: [{ slug: base, relation: "compose" }],
+          packageDefinition: body({
+            slug,
+            version: "",
+            playbooks: ["Old way"],
+          }),
+          workspaceDefinition: body({
+            slug,
+            version: "",
+            playbooks: ["Old way"],
+          }),
+        });
+        const { installed } = await requiring(slug);
+        expect(installed).toMatchObject([
+          { slug, action: "found", workspaceId: id },
+        ]);
+        expect(await playbooksIn(id)).toEqual(["New way"]);
+        expect((await theSpace(base)).state).toEqual(before);
+      }
+    );
+  });
+
+  it("approving an install asked by name is refused like the install itself, on a space that is ahead", async () => {
+    const slug = "ahead-approve-by-name";
+    const id = await stopped(slug);
+    const before = (await theSpace(slug)).state;
+    await expect(
+      approve(
+        "workspace/create",
+        {
+          name: slug,
+          definition: body({ slug, version: "old-1", playbooks: ["Old way"] }),
+          packageSlug: slug,
+          packageVersion: "old-1",
+          proposalId: slug,
+          createdBy: "provisioning",
+          source: "packages.apply",
+          bodyFromCatalog: true,
+          catalogVersionThen: "old-1",
+        },
+        null
+      )
+    ).rejects.toThrow(/Nothing was written/);
+    expect(await playbooksIn(id)).toEqual([]);
+    expect((await theSpace(slug)).state).toEqual(before);
+  });
+
+  describe("a space built from an OLD copy of the template gets the catalog's version like any other", () => {
+    /** The copy an old marketplace page still holds: it carries its own hash. */
+    const oldCopy = (slug: string) => {
+      const def = body({ slug, version: "", playbooks: ["Oldest way"] });
+      return { ...def, _meta: { slug, version: appliedPackageVersion(def) } };
+    };
+    async function listedNow(slug: string) {
+      await published(slug, "v-2");
+      live.set(slug, "v-2");
+    }
+    const takes = async (slug: string, workspaceId: string) => {
+      await catalogTrpc().installFromCatalog({ slug, workspaceId });
+      expect(await playbooksIn(workspaceId)).toContain("Old way");
+    };
+
+    it("sent by a page opened before the new version", async () => {
+      const slug = "old-copy-page";
+      await listedNow(slug);
+      expect((await send(oldCopy(slug))).status).toBe(201);
+      const { id, state } = await theSpace(slug);
+      const version = appliedPackageVersion(oldCopy(slug));
+      expect(state).toMatchObject({ state: "active", version });
+      expect(state?.given?.[slug]).toEqual({ version });
+      await takes(slug, id);
+      expect((await theSpace(slug)).state?.version).toBe("v-2");
+    });
+
+    it("approved after the catalog moved", async () => {
+      const slug = "old-copy-approved";
+      await listedNow(slug);
+      const definition = oldCopy(slug);
+      await approve(
+        "workspace/create",
+        {
+          name: slug,
+          definition,
+          packageSlug: slug,
+          packageVersion: definition._meta.version,
+          proposalId: slug,
+          createdBy: "provisioning",
+          source: "packages.apply",
+          catalogVersionThen: "v-1",
+        },
+        null
+      );
+      const { id, state } = await theSpace(slug);
+      expect(state?.given?.[slug]?.catalog).toBeUndefined();
+      await takes(slug, id);
+    });
+
+    it("an extension", async () => {
+      const base = "old-copy-pack-base";
+      publish({ slug: base, version: "b-1", playbooks: [] });
+      await catalogTrpc().installFromCatalog({ slug: base });
+      const { id } = await theSpace(base);
+      const slug = "old-copy-pack";
+      await listedNow(slug);
+      expect(
+        (await send({ ...oldCopy(slug), targetWorkspaceId: id })).status
+      ).toBe(201);
+      expect(
+        (await theSpace(base)).state?.given?.[slug]?.catalog
+      ).toBeUndefined();
+      await takes(slug, id);
+    });
+
+    it("but the live catalog giving the very version that was sent says it is newer", async () => {
+      const slug = "copy-behind";
+      await published(slug, "v-1");
+      const next = sent(slug);
+      const version = appliedPackageVersion(next);
+      live.set(slug, version);
+      expect((await send(next)).status).toBe(201);
+      expect((await theSpace(slug)).state?.given?.[slug]).toEqual({
+        version,
+        catalog: "v-1",
+        newer: true,
+      });
+    });
+  });
+
+  it("an app finishing the very version that was sent keeps it held back, and a start leaves it alone", async () => {
+    const slug = "ahead-app-finishes";
+    const id = await stopped(slug);
+    const { given } = (await theSpace(slug)).state!;
+    const version = appliedPackageVersion(sent(slug));
+    expect(given?.[slug]).toEqual({ version, catalog: "old-1" });
+    await trpc().createFromDefinition({
+      definition: sent(slug) as never,
+      packageVersion: "new",
+    });
+    expect(await playbooksIn(id)).toEqual(["New way"]);
+    const { state } = await theSpace(slug);
+    expect(state).toMatchObject({ state: "active", version, given });
+    expect(
+      leaveAsIsAtStart({
+        workspaceId: id,
+        slug,
+        resolved: { source: "cache", version: "old-1", catalogReached: true },
+        recordedVersion: state!.version,
+        state,
+      })
+    ).toBe(true);
+  });
+
+  it("a finished space that is ahead is not taken back by the catalog's update either", async () => {
+    const slug = "ahead-update-back";
+    await published(slug);
+    expect((await send(sent(slug))).status).toBe(201);
+    const { id, state } = await theSpace(slug);
+    await expect(
+      catalogTrpc().installFromCatalog({ slug, workspaceId: id })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await playbooksIn(id)).toEqual(["New way"]);
+    expect((await theSpace(slug)).state).toEqual(state);
+  });
+
+  it("an extension sent over an older catalog is not finished from it either", async () => {
+    const base = "ahead-pack-base";
+    await catalogTrpc().installFromCatalog(
+      (publish({ slug: base, version: "b-1", playbooks: [] }), { slug: base })
+    );
+    const { id } = await theSpace(base);
+    const slug = "ahead-pack";
+    await published(slug);
+    h.failLayerTwo = true;
+    try {
+      await send({ ...sent(slug), targetWorkspaceId: id });
+    } finally {
+      h.failLayerTwo = false;
+    }
+    await expect(
+      catalogTrpc().installFromCatalog({ slug, workspaceId: id })
+    ).rejects.toThrow(/Nothing was written/);
+    expect(await playbooksIn(id)).toEqual([]);
+    expect((await send({ ...sent(slug), targetWorkspaceId: id })).status).toBe(
+      201
+    );
+    expect(await playbooksIn(id)).toEqual(["New way"]);
+  });
+
+  it.each([
+    ["the catalog has not moved: the approved file", "old-1", "New way"],
+    ["the catalog moved since: its version", "older-0", "Old way"],
+  ])("an approval, %s", async (name, then, expected) => {
+    const slug = `ahead-approve-${then}`;
+    // A space that holds the template from before this version was published.
+    await published(slug, "older-0");
+    await applyTemplate({
+      definition: body({ slug, version: "x", playbooks: [] }) as never,
+      actor: { userId: OWNER },
+      source: "contract",
+      identity: { packageSlug: slug, packageVersion: "x", proposalId: slug },
+    });
+    const { id } = await theSpace(slug);
+    await published(slug);
+    expect(await catalogVersionNow(slug), name).toBe("old-1");
+    const definition = sent(slug);
+    await approve(
+      "workspace/create",
+      {
+        name: slug,
+        definition,
+        packageSlug: slug,
+        packageVersion: "new",
+        proposalId: slug,
+        createdBy: "provisioning",
+        source: "packages.apply",
+        catalogVersionThen: then,
+      },
+      null
+    );
+    expect(await playbooksIn(id)).toEqual([expected]);
   });
 });

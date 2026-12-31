@@ -26,7 +26,6 @@ export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
   "GET /apps",
   "GET /apps/:id",
   "GET /attention/count",
-  "GET /attention/lens-page",
   "GET /attention/needs-you",
   "GET /auth/key-state",
   "GET /automations/:automationId",
@@ -119,7 +118,6 @@ export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
   "GET /vault/request/:proposalId",
   "GET /vault/secrets",
   "GET /vector-search",
-  "GET /whiteboards/:viewId/state",
   "GET /workflows/:kind/:id/feed",
   "GET /workflows/:kind/:id/place",
   "GET /workspaces/:workspaceId",
@@ -130,4 +128,4 @@ export const UNCLASSIFIED_READ_ROUTES: readonly string[] = [
 ];
 
 /** The baseline's size when it was cut; it only goes down. */
-export const UNCLASSIFIED_READ_ROUTES_CAP = 110;
+export const UNCLASSIFIED_READ_ROUTES_CAP = 109;

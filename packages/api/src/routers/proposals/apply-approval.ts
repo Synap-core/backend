@@ -46,7 +46,7 @@ import {
 } from "@synap/database";
 import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
-import { markProposalNotificationsActioned } from "../../notifications/mark-proposal-notifications-actioned.js";
+import { deliverOwedProposalMove } from "../../notifications/proposal-settle-reactor.js";
 import type { PropertyDecisionMap } from "@synap/database";
 import {
   storedSessionSource,
@@ -60,6 +60,7 @@ import {
   normalizeProposalSource,
   isRequestShapedProposalData,
   opRef,
+  PROPOSAL_ITEM_FILED_OFF,
   buildApprovalComment,
   buildRequestFromProposal,
   type Proposal,
@@ -85,6 +86,10 @@ import {
   assertPresenceForApproval,
   type ApprovalSetProof,
 } from "../../services/presence/gate.js";
+import {
+  decidesAsRecordOwner,
+  stampDecidedAsRecordOwner,
+} from "../../services/proposals/record-gate.js";
 import type { PresenceProof } from "@synap-core/types/presence";
 import {
   redactDeepForStorage,
@@ -92,6 +97,11 @@ import {
 } from "../../utils/redact-secrets.js";
 import { registerApproveExecutors } from "./approve-executors.js";
 import { assertAppSignInMayApprove } from "../../services/app-sign-in-policy.js";
+import {
+  ordinaryPassHolds,
+  type OrdinaryApprovalPass,
+} from "../../services/proposals/ordinary-pass.js";
+import { liveKindsOfImport } from "../../services/capabilities/connection-live.js";
 import {
   assertMayDecideProposal,
   assertMayDecideProposalAt,
@@ -129,13 +139,17 @@ import {
 } from "../../utils/materialize-composite.js";
 import { buildPlanCallers } from "../../utils/plan-callers.js";
 import { approvalIdempotency } from "../../services/proposals/approval-idempotency.js";
+import { DELETE_PACK_PROPOSAL_TYPE } from "@synap-core/types/proposals/item-pack";
 import { handOffBackgroundApproval } from "../../services/proposals/approval-runs.js";
 import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../../services/proposals/proposal-class.js";
 import {
   buildMaterializedRecord,
+  failedPlanRecord,
   resumeStoppedOperations,
   stampMaterialized,
+  stampStoppedReceipt,
   stoppedRunRecordOf,
+  type ReviewedPlan,
 } from "../../services/proposals/stamp-materialized.js";
 import { partialApplyOf } from "../../services/proposals/member-fixes.js";
 import { stampLanded } from "../../services/proposals/stamp-landed.js";
@@ -157,7 +171,8 @@ import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { relationsRouter } from "../relations.js";
 import { emitChatEvent } from "../../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../../realtime/socket-events.js";
-import { dispatchOwed, getBoss, oweEvent } from "@synap/events";
+import { dispatchOwed, oweEvent } from "@synap/events";
+import { documentWriteActor } from "../../services/document-patch/document-write-actor.js";
 import { messages } from "@synap/database/schema";
 import { getDefaultActiveService } from "../../utils/intelligence-routing.js";
 import {
@@ -241,6 +256,11 @@ export function emitProposalReviewed(
   if (status === "approved" || status === "rejected") {
     void deliverOwedReview(proposalId, status);
   }
+  // The bell settle and the waiting channel's message are reactions on the
+  // move itself (`settle-proposal-effect.ts`), owed with it for every door;
+  // this only delivers them now. A pause that waits on this decision is
+  // checked by hold-resume on the same move.
+  void deliverOwedProposalMove(proposalId);
   // A null-workspace (pod-wide) proposal still needs its reviewed event so the
   // bell clears — route it to the user's room instead of a workspace room.
   // Workspace is an optional lens, never a delivery requirement.
@@ -250,24 +270,6 @@ export function emitProposalReviewed(
     data: { proposalId, status, ...(workspaceId ? { workspaceId } : {}) },
     ...(workspaceId ? { workspaceId } : { userId: userId! }),
   });
-  // "reopened" (rejected → pending) and "withdrawn" (proposer retracts a pending
-  // proposal) must NOT fire the approve/reject automation triggers or notify a
-  // waiting agent of a terminal review. A reopen leaves the pending notification
-  // (the proposal is actionable again); a withdrawal is terminal, so its pending
-  // notification is cleared. The realtime event above moves it out of / back
-  // into the pending queue on every client.
-  if (status === "reopened") return;
-  if (status === "withdrawn") {
-    markProposalNotificationsActioned([proposalId]);
-    return;
-  }
-  // Mark the corresponding notification as actioned (fire-and-forget)
-  markProposalNotificationsActioned([proposalId]);
-  // Notify the originating channel so waiting agents can continue (fire-and-forget)
-  enqueueProposalReviewedNotify(proposalId, status);
-  // A pause that waits on this decision (`until.moves: proposal:<id>`) is
-  // checked by hold-resume on the proposal's transition, which every move
-  // owes (an expiry and a withdrawal too): one check per move, not two.
 }
 
 /**
@@ -298,27 +300,6 @@ export async function deliverOwedReview(
     );
     return 0;
   }
-}
-
-/**
- * Fire-and-forget: enqueue a pg-boss job that posts a status message back to
- * the channel where the proposal originated, so agents waiting for approval
- * can resume work.
- */
-function enqueueProposalReviewedNotify(
-  proposalId: string,
-  status: string
-): void {
-  void (async () => {
-    try {
-      await getBoss().send("proposal-reviewed-notify", { proposalId, status });
-    } catch (err) {
-      logger.warn(
-        { err, proposalId },
-        "Failed to enqueue proposal-reviewed-notify (non-fatal)"
-      );
-    }
-  })();
 }
 
 /**
@@ -392,27 +373,42 @@ export function reportProposalOutcome(params: {
  * whatsapp / telegram / slack). Reads the `messaging_accounts` table. Returns
  * null when no account is connected for that platform.
  *
+ * `named` is the account the request was filed for: that one of the user's, or
+ * null, never another. With none named and several on the platform it refuses:
+ * the pod does not choose which mailbox speaks.
+ *
  * `externalId` is the PROVIDER's account id (e.g. the Unipile `account_id`) —
  * the one a connector sends with; `id` is only the pod's row id.
  */
 export async function resolveMessagingAccountForPlatform(
   database: typeof db,
   userId: string,
-  platform?: string
+  platform?: string,
+  named?: string | null
 ): Promise<{ id: string; externalId: string } | null> {
-  if (!platform) return null;
+  if (!platform && !named) return null;
   await import("@synap/database/schema");
-  const acct = await database.query.messagingAccounts.findFirst({
+  const accounts = await database.query.messagingAccounts.findMany({
     where: (fields, { and, eq }) =>
       and(
         eq(fields.userId, userId),
         // The column is 'provider' (e.g. 'linkedin', 'gmail'); we resolve from
         // the proposal's `data.platform` which matches the same value.
-        eq(fields.provider, platform)
+        named
+          ? eq(fields.externalId, named)
+          : eq(fields.provider, platform as string)
       ),
     columns: { id: true, externalId: true },
+    limit: 2,
   });
-  return acct ?? null;
+  if (!named && accounts.length > 1) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Couldn't apply — several accounts of yours are connected and this message names none. Nothing was sent; ask for it again, naming the account to send from.",
+    });
+  }
+  return accounts[0] ?? null;
 }
 
 /**
@@ -670,6 +666,11 @@ export async function applyProposalApproval(args: {
   /** Which door approves, for the presence audit. */
   door?: string;
   /**
+   * The pass of an ordinary approval inside a trusted app (`ordinary-pass.ts`),
+   * issued only by `approve-in-app.ts`. Nothing else may pass it.
+   */
+  ordinary?: OrdinaryApprovalPass;
+  /**
    * The ONE door that checked the proof itself, for a request it decides in
    * the same call (the OAuth consent's `app/connect`, W3 slice 2). Nothing
    * else may pass it: the tripwire `presence-gate-every-door` pins its callers.
@@ -687,16 +688,22 @@ export async function applyProposalApproval(args: {
   // Approval is the human step — an agent caller (agent key, the IS internal
   // key, or an acting agent in the ALS) never applies one, whichever door.
   refuseAgentProposalApprover(args.ctx);
-  assertMayDecideProposal("approve");
-  // D3: this door has the proposal, so it NAMES it — a key bounded to some
-  // spaces / projects / objects approves only there (a person's app sign-in
-  // token "cannot approve outside these spaces"). A signed-in session holds
-  // no grant and is unaffected.
-  assertMayDecideProposalAt(
-    "approve",
-    "approve",
-    await withProposalTargetPlace(args.proposal)
-  );
+  // An ORDINARY approval inside a trusted pod app (`approve-in-app.ts`) already
+  // asked the narrower `proposal.approve_ordinary` right on this proposal's own
+  // space; its pass is the only way past `proposal.approve`, and is bound to
+  // this one proposal (`ordinary-pass.ts`).
+  if (!ordinaryPassHolds(args.ordinary, args.proposal.id)) {
+    assertMayDecideProposal("approve");
+    // D3: this door has the proposal, so it NAMES it — a key bounded to some
+    // spaces / projects / objects approves only there (a person's app sign-in
+    // token "cannot approve outside these spaces"). A signed-in session holds
+    // no grant and is unaffected.
+    assertMayDecideProposalAt(
+      "approve",
+      "approve",
+      await withProposalTargetPlace(args.proposal)
+    );
+  }
   // A person signed in to an app may approve its OWN AI's proposals unless
   // the app's owner turned that off (PR #29 M2, app-sign-in-policy.ts).
   const viaApp = await assertAppSignInMayApprove(args.proposal);
@@ -704,6 +711,8 @@ export async function applyProposalApproval(args: {
   // Before it, approving a rejected, withdrawn, expired or reverted proposal
   // re-ran its executor and flipped it to approved.
   assertProposalMayBeApproved(args.proposal);
+  // A source switched to live after this import was filed keeps nothing.
+  await assertImportNotLive(args.proposal);
   // Proof of presence (W3): a sensitive approval needs the person's fresh
   // signature over a challenge naming THIS proposal — before anything applies,
   // and before a large graph is handed to the background job.
@@ -728,14 +737,15 @@ export async function applyProposalApproval(args: {
   // approval keeps this one, and nothing else in `data` can pose as it.
   args = await withoutKeptApproval(args);
 
-  // A LARGE graph, or a run of a verb that declares itself async (report
+  // A LARGE graph, a removal of many records, or a run of a verb that declares itself async (report
   // 48dbf93b: the run outlived the approve request), is applied by the
   // background job — every gate above has already run, here, in the request.
   // One being applied right now is joined (background caller) or refused
   // (synchronous caller), never applied a second time alongside.
   if (
     isCompositeProposalData(args.proposal.data as StoredProposalData) ||
-    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE
+    args.proposal.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE ||
+    args.proposal.proposalType === DELETE_PACK_PROPOSAL_TYPE
   ) {
     const handedOff = await handOffBackgroundApproval({
       proposal: args.proposal,
@@ -749,6 +759,21 @@ export async function applyProposalApproval(args: {
   }
 
   return completeProposalApproval(args, viaApp);
+}
+
+/**
+ * Refuse the approval of a connection's import for a kind the source now reads
+ * live: nothing of a live source is copied into the pod, so the person rejects
+ * the request instead (PRECONDITION_FAILED).
+ */
+async function assertImportNotLive(proposal: { data: unknown }): Promise<void> {
+  const live = await liveKindsOfImport(proposal.data);
+  if (live.length === 0) return;
+  throw new TRPCError({
+    code: "PRECONDITION_FAILED",
+    message:
+      "This source is read live now, so what it found earlier is not kept in the pod. Reject this request.",
+  });
 }
 
 /** {@link applyProposalApproval}'s args, the row without `data.autoApply`. */
@@ -777,6 +802,8 @@ export async function completeProposalApproval(
   viaApp: { publicId: string; name: string } | null,
   options?: { onProgress?: MaterializeOptions["onProgress"] }
 ): Promise<ProposalExecutorResult> {
+  // Read before it applies: a delete takes the record this right hangs on.
+  const asRecordOwner = await decidesAsRecordOwner(args.proposal, args.userId);
   const result = await applyProposalApprovalInner(args, options?.onProgress);
 
   // THE POSTCONDITION: an approval that applied leaves the proposal approved
@@ -785,6 +812,10 @@ export async function completeProposalApproval(
   if (result.success && !result.queued) {
     await assertApprovalLanded(args.proposal, args.userId);
     await stampLanded(args.proposal.id, result);
+  }
+
+  if (asRecordOwner && result.success && !result.alreadyApproved) {
+    await stampDecidedAsRecordOwner(args.proposal.id);
   }
 
   // VISIBLE: an approval made inside an app is recorded as such on the
@@ -1060,13 +1091,21 @@ async function recordPartialApply(args: {
   userId: string;
   err: unknown;
   older: unknown;
+  /** The plan as filed, when the reviewer left some of it out. */
+  reviewed?: ReviewedPlan;
   /** The approve input, kept for a run without the person (`auto-apply-failed.ts`). */
   input: unknown;
 }): Promise<ProposalExecutorResult> {
   const { proposal, userId, err } = args;
   const meta = classifyThrownFailure(err);
   const sentence = safeFailureSentence(err, meta);
-  const materialized = stoppedRunRecordOf(err, meta, sentence, args.older);
+  const materialized = stoppedRunRecordOf(
+    err,
+    meta,
+    sentence,
+    args.older,
+    args.reviewed
+  );
   const errorId = await recordProposalFault({
     proposalId: proposal.id,
     err,
@@ -1253,10 +1292,23 @@ async function applyProposalApprovalInner(
           payload.operations,
           (payload as { materialized?: unknown }).materialized
         );
-    const operationsToMaterialize =
-      !isPlanApproval && dispositions && Object.keys(dispositions).length > 0
-        ? applyGraphDispositions(sourceOperations, dispositions)
-        : sourceOperations;
+    // The plan as filed, when per-item choices drop ops from the run: the
+    // receipt still names every op the reviewer saw.
+    let reviewedPlan: ReviewedPlan | undefined;
+    let operationsToMaterialize = sourceOperations;
+    if (
+      !isPlanApproval &&
+      dispositions &&
+      Object.keys(dispositions).length > 0
+    ) {
+      const keptIndexes: number[] = [];
+      operationsToMaterialize = applyGraphDispositions(
+        sourceOperations,
+        dispositions,
+        keptIndexes
+      );
+      reviewedPlan = { operations: payload.operations, keptIndexes };
+    }
 
     // Per-ENTITY property reconciliation (composite path) — the SAME orchestrator
     // the single-entity entity/create executor uses. For each ACCEPTED
@@ -1500,10 +1552,21 @@ async function applyProposalApprovalInner(
           userId,
           err,
           older: (payload as { materialized?: unknown }).materialized,
+          ...(reviewedPlan ? { reviewed: reviewedPlan } : {}),
           input,
         });
       }
-      if (!(err instanceof CompositePlanApplyError)) throw err;
+      if (!(err instanceof CompositePlanApplyError)) {
+        // An import or a rebuild that stopped (or a twin to answer): the
+        // request stays undecided, and says how far this attempt got.
+        await stampStoppedReceipt({
+          proposalId: proposal.id,
+          err,
+          older: (payload as { materialized?: unknown }).materialized,
+          ...(reviewedPlan ? { reviewed: reviewedPlan } : {}),
+        });
+        throw err;
+      }
       // ALL-OR-NONE failed: every step that had applied was compensated. The
       // proposal is recorded APPROVAL_FAILED (the actionable queue — a retry is
       // allowed) with the per-step reasons and what compensation did, so the
@@ -1536,6 +1599,11 @@ async function applyProposalApprovalInner(
           rejectionReason: safePlanMessage,
           data: {
             ...((proposal.data as Record<string, unknown> | null) ?? {}),
+            materialized: failedPlanRecord(
+              err,
+              reconciledOperations,
+              (payload as { materialized?: unknown }).materialized
+            ),
             failure: failureRecord({ ...planMeta, errorId: planErrorId }),
             planFailure: {
               at: new Date().toISOString(),
@@ -1641,7 +1709,12 @@ async function applyProposalApprovalInner(
     // this. The disposition map is persisted alongside (below) so the
     // partial-apply decision is durable (drives the review UI's post-approve
     // state + the item-scoped flywheel).
-    const compositeMaterialized = buildMaterializedRecord(materializeResult);
+    //
+    // Its `receipt` does name every op of the plan, those left out included.
+    const compositeMaterialized = buildMaterializedRecord(
+      materializeResult,
+      reviewedPlan ? { reviewed: reviewedPlan } : undefined
+    );
 
     // Provenance: record `session --produced--> entity` for every entity this
     // session created (the composite/AI-capture path doesn't flow through the
@@ -1664,6 +1737,16 @@ async function applyProposalApprovalInner(
           }))
         )
         .onConflictDoNothing();
+      // This path records no artifact, so it says what it created itself.
+      const { recordCreatedLine } =
+        await import("../../services/focus-sessions/session-record-line.js");
+      for (const refId of producedEntityIds) {
+        await recordCreatedLine({
+          sessionId: proposal.sessionId,
+          kind: "entity",
+          refId,
+        });
+      }
     }
     // Membership: project lens (entity → belongs_to_project → project).
     await stampProjectMembership(proposal, producedEntityIds, userId);
@@ -1793,6 +1876,8 @@ async function applyProposalApprovalInner(
     if (dispositions) {
       for (const [itemRef, disp] of Object.entries(dispositions)) {
         if (disp.status !== "reject") continue;
+        // Filed off by the producer: nobody denied it.
+        if (disp.reasonCode === PROPOSAL_ITEM_FILED_OFF) continue;
         if (!disp.reason && !disp.reasonCode) continue;
         await emitAiCorrection({
           action: "reject",
@@ -1841,6 +1926,11 @@ async function applyProposalApprovalInner(
     isDocumentContentProposalData(payload)
   ) {
     const { documents } = await import("@synap/database/schema");
+    // The approver writes the document: their own edit floor on it, as the
+    // patch path asks.
+    const { loadEditableDocument } =
+      await import("../../utils/document-edit-access.js");
+    await loadEditableDocument(userId, proposal.targetId);
 
     const document = await db.query.documents.findFirst({
       columns: { workingState: false },
@@ -1875,8 +1965,34 @@ async function applyProposalApprovalInner(
     // the accepting human as author erases the agent from the rail and makes
     // the checkpoint a lie about who wrote the words. The row records the
     // AUTHOR only; the accepting human lives on the proposal (`reviewedBy`).
-    // The new text and its fact commit together (durable events W-d1).
+    // The new text and its fact commit together (durable events W-d1). The
+    // fact names the person as owner and the drafting agent as actor; who
+    // decided it rides in `data.reviewedBy`.
+    const actor = await documentWriteActor(
+      db,
+      document.userId,
+      proposal.agentUserId
+        ? { kind: "ai", id: proposal.agentUserId }
+        : { kind: "user", id: userId }
+    );
     const { claimed, owed } = await db.transaction(async (tx) => {
+      // Owed BEFORE the claim, whose body upload is the last step.
+      const owedUpdate = await oweEvent(tx, {
+        subjectType: "document",
+        action: "update",
+        subjectId: proposal.targetId,
+        userId: actor.userId,
+        agentUserId: actor.agentUserId,
+        workspaceId: document.workspaceId ?? null,
+        sessionId: proposal.sessionId ?? null,
+        data: {
+          id: proposal.targetId,
+          title: document.title,
+          proposalId: input.proposalId,
+          reviewedBy: userId,
+        },
+        delivery: "full",
+      });
       const revision = await claimDocumentRevision(
         tx,
         proposal.targetId,
@@ -1895,18 +2011,7 @@ async function applyProposalApprovalInner(
           },
         }
       );
-      return {
-        claimed: revision,
-        owed: await oweEvent(tx, {
-          subjectType: "document",
-          action: "update",
-          subjectId: revision.documentId,
-          userId,
-          workspaceId: revision.workspaceId,
-          data: { id: revision.documentId, title: document.title },
-          delivery: "full",
-        }),
-      };
+      return { claimed: revision, owed: owedUpdate };
     });
 
     // Open editors hold the pre-approval text and would autosave it over this
@@ -2662,8 +2767,8 @@ async function applyProposalApprovalInner(
     emitProposalReviewed,
     reportProposalOutcome,
     stampProjectMembership,
-    resolveMessagingAccountForPlatform: (uid, platform) =>
-      resolveMessagingAccountForPlatform(db, uid, platform),
+    resolveMessagingAccountForPlatform: (uid, platform, named) =>
+      resolveMessagingAccountForPlatform(db, uid, platform, named),
     isRequestShapedProposalData,
   };
 
@@ -2686,6 +2791,10 @@ async function applyProposalApprovalInner(
       input,
       ctx,
       deps: approveDeps,
+      ...(ordinaryPassHolds(args.ordinary, proposal.id)
+        ? { thisRunOnly: true as const }
+        : {}),
+      ...(onProgress ? { onProgress } : {}),
     },
     async (proposalId, errorMessage, failure, err) => {
       // Guard against a concurrent winner: if another approval attempt already
@@ -2719,11 +2828,16 @@ async function applyProposalApprovalInner(
             agentUserId: proposal.agentUserId,
           })
         : undefined;
+      //
+      // No receipt here: a graph (the only payload with a plan of ops) returned
+      // or threw in the composite branch above and never reaches this dispatch.
+      //
+      // Merged into the row as it is NOW, never the copy this approval read:
+      // an item pack wrote what it applied (`data.outcomes`) while it ran, and
+      // writing the old copy back lost it, so neither a second approval nor an
+      // undo knew what the first had done.
       const nextData = failure
-        ? {
-            ...((proposal.data as Record<string, unknown> | null) ?? {}),
-            failure: failureRecord({ ...failure, errorId }),
-          }
+        ? drizzleSql`COALESCE(${proposals.data}, '{}'::jsonb) || ${JSON.stringify({ failure: failureRecord({ ...failure, errorId }) })}::jsonb`
         : undefined;
       await transitionProposal(db, {
         to: ProposalStatus.APPROVAL_FAILED,

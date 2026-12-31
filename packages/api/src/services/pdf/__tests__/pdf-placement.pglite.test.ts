@@ -27,9 +27,16 @@
  *  - a person who only READS the document's space is refused
  *    (`PDF_RESULT_NOT_KEPT`) before the engine converts anything, and the
  *    Export menu's read (`pdfOfDocumentKeep`) says so before any run;
+ *  - a person who reads released versions only: a document never released is
+ *    refused before anything is sent (and by the Export menu's read), and a
+ *    released one prints its release;
  *  - the engine off returns `PDF_ENGINE_OFF` and writes nothing;
  *  - the `.md` the engine receives has no `:::synap` directive: embeds are
- *    their prose, section fences are gone, a code fence keeps its text.
+ *    their prose, section fences are gone, a code fence keeps its text;
+ *  - an HTML page (no owning entity, as "Make a page" writes it) goes as
+ *    stored to the HTML route and its PDF is kept in the page's space; an
+ *    engine that stops answering is `PDF_ENGINE_DOWN` with nothing written; a
+ *    whiteboard is still refused.
  *
  * NOT covered: a real Stirling (its Markdown rendering), production Postgres
  * (tables come from the Drizzle definitions without FKs/NOT NULL/enums), the
@@ -121,7 +128,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
   // Not about events: the fact an entity door owes in its write's
   // transaction is stubbed (durable events E-gamma).
   ...(await import("../../../__tests__/owed-facts.js")).stubOwedFacts(),
-  emitSideEffects: async () => {},
 }));
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -138,7 +144,12 @@ const OWNER = randomUUID();
 const MEMBER = randomUUID(); // an editor of TEAM, never the owner of the sources
 const STRANGER = randomUUID(); // owns a private document OWNER cannot read
 const VIEWER = randomUUID(); // reads TEAM, may not add to it
+// Reads PROJECT's shared documents, as released; has a seat in ELSEWHERE, so a
+// PDF they make is theirs to keep.
+const GUEST = randomUUID();
+const ELSEWHERE = randomUUID();
 const AGENT = randomUUID();
+const PROJECT = randomUUID();
 const TEAM = randomUUID();
 const ENGINE = "http://stirling.test:8080";
 const PDF = Buffer.from("%PDF-1.7\nprinted\n%%EOF");
@@ -216,6 +227,16 @@ async function documentWithEntity(opts: {
   return { documentId, entityId };
 }
 
+/** The pod's own browser, which prints web pages. */
+const BROWSER = "http://page-render:3000";
+/** What the browser was asked to print. */
+const printed = (i = 0) =>
+  JSON.parse(engine.converts[i]!.body) as {
+    html: string;
+    setJavaScriptEnabled: boolean;
+    options: { headerTemplate?: string };
+  };
+
 /** The engine: answers UP, records each convert call, returns a PDF. */
 const engine = {
   converts: [] as Array<{ url: string; body: string }>,
@@ -223,6 +244,7 @@ const engine = {
     if (url.endsWith("/api/v1/info/status")) {
       return new Response(JSON.stringify({ status: "UP" }), { status: 200 });
     }
+    if (url === `${BROWSER}/pressure`) return new Response("{}");
     const body = init?.body ? await new Response(init.body).text() : "";
     engine.converts.push({ url, body });
     return new Response(PDF, {
@@ -286,6 +308,7 @@ async function refusalOf(p: Promise<unknown>) {
 }
 
 const ORIGINAL_URL = process.env.STIRLING_URL;
+const ORIGINAL_BROWSER = process.env.PAGE_RENDER_URL;
 
 beforeAll(async () => {
   const tables = (Object.values(schema) as unknown[]).filter(
@@ -307,6 +330,19 @@ beforeAll(async () => {
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner'),($4,$2,$5,'editor'),($6,$2,$7,'viewer')`,
     [randomUUID(), TEAM, OWNER, randomUUID(), MEMBER, randomUUID(), VIEWER]
   );
+  await q(`insert into users (id, email) values ($1,'guest@x.test')`, [GUEST]);
+  await q(
+    `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest')`,
+    [randomUUID(), PROJECT, GUEST]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, workspace_type, settings) values ($1,'Elsewhere',$2,'personal','{}'::jsonb)`,
+    [ELSEWHERE, GUEST]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
+    [randomUUID(), ELSEWHERE, GUEST]
+  );
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints)
      values (gen_random_uuid(),'file','File','kind','system','pod',null,true,'{}'::jsonb),
@@ -316,6 +352,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   process.env.STIRLING_URL = ENGINE;
+  process.env.PAGE_RENDER_URL = BROWSER;
   engine.converts.length = 0;
   engine.fetch.mockClear();
   edges.length = 0;
@@ -323,6 +360,8 @@ beforeEach(() => {
 afterEach(() => {
   if (ORIGINAL_URL === undefined) delete process.env.STIRLING_URL;
   else process.env.STIRLING_URL = ORIGINAL_URL;
+  if (ORIGINAL_BROWSER === undefined) delete process.env.PAGE_RENDER_URL;
+  else process.env.PAGE_RENDER_URL = ORIGINAL_BROWSER;
 });
 
 describe("placement: the PDF is readable by exactly its source's readers", () => {
@@ -527,6 +566,61 @@ describe("pdf.from_document: who runs it and what it sends", () => {
     expect(engine.fetch).not.toHaveBeenCalled();
   });
 
+  describe("a person who reads released versions only", () => {
+    const shared = async (title: string, content: string) => {
+      const src = await documentWithEntity({
+        title,
+        content,
+        workspaceId: null,
+      });
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'visible_to')`,
+        [randomUUID(), OWNER, src.entityId, PROJECT]
+      );
+      return src;
+    };
+    const print = (documentId: string, userId: string) =>
+      runPdfFromDocument(
+        { documentId },
+        ctx({ userId, workspaceId: null }),
+        { caller },
+        { fetch: engine.fetch }
+      );
+
+    it("never released: refused, nothing is sent and nothing is written; the Export menu's read says so too", async () => {
+      const src = await shared("Unreleased", "WORKING DRAFT");
+      const before = await counts();
+      const err = await refusalOf(print(src.documentId, GUEST));
+      expect(engine.converts).toEqual([]);
+      expect(err.code).toBe("DOCUMENT_NOT_READABLE");
+      expect(err.errorClass).toBe("permission");
+      expect(await counts()).toEqual(before);
+      expect(
+        (await refusalOf(pdfOfDocumentKeep(GUEST, src.documentId))).code
+      ).toBe("DOCUMENT_NOT_READABLE");
+      // The owner of the same document still prints it.
+      await print(src.documentId, OWNER);
+      expect(engine.converts[0]!.body).toContain("WORKING DRAFT");
+    });
+
+    it("released: the release is printed, never the newer draft", async () => {
+      const src = await shared("Released", "NEWER DRAFT");
+      const release = randomUUID();
+      await q(
+        `insert into document_versions (id, document_id, version, content, size, author, author_id, kind, release_number, released_by, released_at)
+         values ($1,$2,2,'AGREED TEXT',11,'user',$3,'release',1,$3,now())`,
+        [release, src.documentId, OWNER]
+      );
+      await q(`update documents set released_version_id = $2 where id = $1`, [
+        src.documentId,
+        release,
+      ]);
+      await print(src.documentId, GUEST);
+      expect(engine.converts[0]!.body).toContain("AGREED TEXT");
+      expect(engine.converts[0]!.body).not.toContain("NEWER DRAFT");
+    });
+  });
+
   it("the Export menu's read never says ok for a trashed document (the run would refuse it)", async () => {
     const gone = await documentWithEntity({
       title: "Trashed",
@@ -603,6 +697,142 @@ describe("pdf.from_document: who runs it and what it sends", () => {
     const outsideFences = call!.body.replace(/```md[\s\S]*?```/g, "");
     expect(outsideFences).not.toMatch(/:{3,}synap-/);
     expect(call!.body).toContain(':::synap-cell{cellKey="kept-as-code"}');
+  });
+});
+
+describe("pdf.from_document prints an HTML page", () => {
+  const PAGE =
+    "<!doctype html><html><head><style>h1{color:var(--synap-primary)}</style></head><body><h1>Offer</h1></body></html>";
+
+  /** A document with no owning entity, stored as given. */
+  async function bareDocument(type: string, mime: string, content: string) {
+    const id = randomUUID();
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, mime_type, size, content_revision)
+       values ($1,$2,$3,'Offer',$4,$5,$6,1)`,
+      [id, OWNER, TEAM, type, mime, content.length]
+    );
+    await q(
+      `insert into document_versions (id, document_id, version, content, size, author, author_id)
+       values ($1,$2,1,$3,$4,'user',$5)`,
+      [randomUUID(), id, content, content.length, OWNER]
+    );
+    return id;
+  }
+
+  it("goes on the paper asked for, its own words kept; paper that is none is refused unsent", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    const run = (paper: Record<string, string>) =>
+      runPdfFromDocument(
+        { documentId, paper },
+        ctx({ workspaceId: null }),
+        { caller },
+        { fetch: engine.fetch }
+      );
+    await run({ paper: "letter", header: "title" });
+    expect(printed().html).toContain("<h1>Offer</h1>");
+    expect(printed().html).toContain("@page{size:letter portrait;margin:20mm;");
+    expect(printed().options.headerTemplate).toContain(">Offer<");
+    await expect(run({ paper: "a9" })).rejects.toThrow();
+    expect(engine.converts).toHaveLength(1);
+  });
+
+  it("slides go as stored, whatever paper is asked", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    await q(`update documents set metadata = $2::jsonb where id = $1`, [
+      documentId,
+      JSON.stringify({ madeFrom: { recipe: { type: "slides" } } }),
+    ]);
+    await runPdfFromDocument(
+      { documentId, paper: { paper: "letter" } },
+      ctx({ workspaceId: null }),
+      { caller },
+      { fetch: engine.fetch }
+    );
+    expect(printed().html).toContain("<h1>Offer</h1>");
+    expect(printed().html).not.toContain("@page");
+  });
+
+  it("needs the pod's browser, never Stirling", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    const run = () =>
+      runPdfFromDocument(
+        { documentId },
+        ctx({ workspaceId: null }),
+        { caller },
+        { fetch: engine.fetch }
+      );
+    delete process.env.STIRLING_URL;
+    expect((await run()).status).toBe("created");
+    process.env.STIRLING_URL = ENGINE;
+    delete process.env.PAGE_RENDER_URL;
+    expect((await refusalOf(run())).code).toBe("PDF_ENGINE_OFF");
+  });
+
+  it("goes with its own design to the pod's browser, its scripts off; the PDF is kept in the page's space with nothing to link to", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    const out = await runPdfFromDocument(
+      { documentId },
+      ctx({ workspaceId: null }),
+      { caller },
+      { fetch: engine.fetch }
+    );
+    expect(engine.converts).toHaveLength(1);
+    expect(engine.converts[0]!.url).toBe(`${BROWSER}/pdf`);
+    expect(printed().html).toContain("h1{color:var(--synap-primary)}");
+    expect(printed().html).toContain("@page{size:A4 portrait");
+    expect(printed().setJavaScriptEnabled).toBe(false);
+    expect(out).toMatchObject({
+      status: "created",
+      title: "Offer (PDF)",
+      mimeType: "application/pdf",
+      sourceDocumentId: documentId,
+      link: "none",
+    });
+    expect(await placement(out.fileEntityId!)).toEqual({
+      workspace: null,
+      home: TEAM,
+    });
+  });
+
+  it("an engine that stops answering is PDF_ENGINE_DOWN, never an empty PDF", async () => {
+    const documentId = await bareDocument("html", "text/html", PAGE);
+    const before = await counts();
+    const err = await refusalOf(
+      runPdfFromDocument(
+        { documentId },
+        ctx(),
+        { caller },
+        {
+          fetch: async (url: string, init?: RequestInit) => {
+            if (url.endsWith("/pressure")) {
+              return engine.fetch(url, init);
+            }
+            throw new TypeError("fetch failed");
+          },
+        }
+      )
+    );
+    expect(err.code).toBe("PDF_ENGINE_DOWN");
+    expect(await counts()).toEqual(before);
+  });
+
+  it("a whiteboard is still refused before the engine converts anything", async () => {
+    const documentId = await bareDocument(
+      "whiteboard",
+      "application/json",
+      "{}"
+    );
+    const err = await refusalOf(
+      runPdfFromDocument(
+        { documentId },
+        ctx(),
+        { caller },
+        { fetch: engine.fetch }
+      )
+    );
+    expect(err.code).toBe("NOT_A_TEXT_DOCUMENT");
+    expect(engine.converts).toEqual([]);
   });
 });
 

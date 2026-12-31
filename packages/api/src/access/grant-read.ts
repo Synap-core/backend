@@ -106,6 +106,8 @@ import {
   sessionRunners,
   sourceConfigs,
   sourceSubscriptions,
+  codeHostLandings,
+  handsOffWindows,
   tools,
   userPreferences,
   userResourceState,
@@ -119,6 +121,8 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import {
   allowedQualifiers,
   isNarrowedScope,
+  isPodPlaceSpaceList,
+  NO_SPACE_ID,
   patternMatches,
   QUALIFIED_GRANT_SUBJECTS,
   type GrantScope,
@@ -341,7 +345,10 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
   [
     channels,
     spec("channel", channels, {
-      // A channel bound to a person FOLLOWS the person (channels wave,
+      // Which of its PERSON'S channels a key reads. The person's own floor
+      // (`channelVisibilityWhere`: an outside conversation is private to
+      // whoever has it) is ANDed with this, which only ever narrows it.
+      // A channel bound to a person FOLLOWS the person here (channels wave,
       // founder decision 3, 2026-11-02): a key granted `channel.read` in a
       // space reads the channel of every record that SAME scope reads there,
       // as a document follows its entity. The channel's own stamp is not
@@ -423,6 +430,17 @@ export const GRANT_READ_SPECS = new Map<object, GrantReadSpec>([
   // the owner floor (registry.ts); a space grant reads the deliveries of the
   // sources that fire into its spaces.
   [inboundDeliveries, spec("source", inboundDeliveries)],
+  // Where a person's GitHub installation brings its facts (0574): read under
+  // SOURCES like the sources it serves. No id column (the key is the person and
+  // the installation): an id-restricted grant reads none; a space grant reads
+  // the landings in its spaces.
+  [
+    codeHostLandings,
+    spec("source", { workspaceId: codeHostLandings.workspaceId }),
+  ],
+  // A person's hands-off windows (0595): no column a grant narrows by, so an
+  // id- or space-restricted grant reads none.
+  [handsOffWindows, spec("preference", {})],
   [userPreferences, spec("preference", {})], // no id / workspace column
   [userResourceState, spec("preference", {})], // no id / workspace column
   [agentConfigs, spec("agent", agentConfigs)],
@@ -604,11 +622,22 @@ export function grantReadClause(
 
   if (grant.workspaceIds) {
     if (!s.workspaceColumn) return NONE;
-    const spaces = [...grant.workspaceIds];
-    const stamped = inArray(s.workspaceColumn, spaces);
-    parts.push(
-      s.spaceReach ? or(stamped, s.spaceReach(spaces, grant, userId)) : stamped
-    );
+    if (grant.workspaceIds.includes(NO_SPACE_ID)) {
+      // The POD PLACE (`[NO_SPACE_ID]`, decision 097415a5): the rows in NO
+      // space, and only those. Never handed to `spaceReach` (no space reaches
+      // through it); the reserved id beside anything else reads nothing (fail
+      // closed, as `permits`).
+      if (!isPodPlaceSpaceList(grant.workspaceIds)) return NONE;
+      parts.push(isNull(s.workspaceColumn));
+    } else {
+      const spaces = [...grant.workspaceIds];
+      const stamped = inArray(s.workspaceColumn, spaces);
+      parts.push(
+        s.spaceReach
+          ? or(stamped, s.spaceReach(spaces, grant, userId))
+          : stamped
+      );
+    }
   }
   if (grant.entityIds) {
     if (!s.idColumn) return NONE;

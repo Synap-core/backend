@@ -14,6 +14,13 @@ import { unfilteredAiFanoutError } from "@synap-core/types/automations";
 import { TRPCError } from "@trpc/server";
 import {
   createWorkspaceFromDefinition,
+  hasTemplateRecord,
+  leaveOutDeletedTypes,
+  leftOutItems,
+  type LeftOutItems,
+  recordTemplateGiven,
+  sayLeftOut,
+  type LeftOutOfInstall,
   reconcileWorkspaceFromDefinition,
   writeTemplateState,
   db,
@@ -26,22 +33,42 @@ import {
   type WorkspaceDefinitionInput,
   type WorkspaceSettings,
 } from "@synap/database";
+import {
+  dispatchOwed,
+  oweEvent,
+  type OwedEvent,
+  type OweExecutor,
+} from "@synap/events";
 import { getBoss } from "@synap/jobs";
 import { createLogger } from "@synap-core/core";
+import "./write-template-document-body.js";
 import {
   resolveWorkspaceTemplate,
   type ResolvedWorkspaceTemplate,
 } from "../capabilities/resolve-workspace-template.js";
-import { reopenFailedLayerTwo } from "../template-apply-finisher.js";
+import {
+  reopenFailedLayerTwo,
+  takeTemplateIdentity,
+} from "../template-apply-finisher.js";
 import { resolveDependencyProfiles } from "../dependency-profiles.js";
 import { applyDeclaredStartPage } from "../workspace-start-page.js";
 import { reconcileBaseDefaults } from "./base-defaults.js";
+import { planItemMoves, withoutItemsElsewhere } from "./template-item-moves.js";
 import {
   planTemplateApply,
+  FIRST_INSTALL_FAILED_STEP,
+  isFirstInstall,
   RESYNC_FAILED_STEP,
   type TemplateApplyAction,
 } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
+import {
+  catalogVersionNow,
+  mayBeOlder,
+  OlderCatalogError,
+  recordGiven,
+} from "./given-version.js";
+import { isChosen, type FromCatalog } from "./chosen-version.js";
 
 const logger = createLogger({ module: "template-apply/layer-one" });
 
@@ -56,6 +83,8 @@ export interface LayerOneInput {
   definition: WorkspaceDefinitionInput;
   /** Owning user — the space becomes member-owned by this user. */
   userId: string;
+  /** The agent that applies it, when one does (the creation fact names it). */
+  agentUserId?: string | null;
   /** Stable idempotency key (`provisioning_proposal_id`). */
   proposalId?: string;
   /** Name override (defaults to `definition.workspaceName`). */
@@ -72,6 +101,21 @@ export interface LayerOneInput {
    * the pod's anonymous cache never sees) — then it re-syncs `definition`.
    */
   packageVersion?: string;
+  /**
+   * The caller sent `definition` to be applied, and this is its version: it is
+   * what a space that exists is re-synced to, whatever the catalog holds.
+   */
+  sentVersion?: string;
+  /** With it: the version label it came with (`SentBody.label`). */
+  sentLabel?: string;
+  /**
+   * `definition` was read from the catalog (or, when it gave none, from the
+   * copy built into the image): a space given something newer is left as it is,
+   * unless a person chose this very version for it.
+   */
+  fromCatalog?: FromCatalog;
+  /** A person approved `definition`, and nothing says the catalog moved since. */
+  approvedBody?: boolean;
   workspaceType?: "personal" | "agent" | "project" | "operational";
   linkedAgentId?: string;
   /** Audit field — who/what triggered this creation. */
@@ -85,6 +129,15 @@ export interface LayerOneInput {
    * is re-synced, its own capabilities kept (merged, not replaced).
    */
   adoptWorkspaceId?: string;
+  /** Do not set the declared Home here: the caller applies it after layer two. */
+  deferHome?: boolean;
+  /**
+   * The owner of this space accepts its update: only this space is written
+   * (`ReconcileOptions.withinSpace`), and only when the template is held by it.
+   */
+  withinSpace?: string;
+  /** With it: a pod admin agreed to what other spaces read, so all is written. */
+  forEverySpaceToo?: boolean;
 }
 
 export interface LayerOneResult {
@@ -100,6 +153,13 @@ export interface LayerOneResult {
   outcome: "created" | "reconciled" | "unchanged";
   /** What the plan decided. */
   action: TemplateApplyAction;
+  /**
+   * `"unchanged"` only: the space has something else than `definition`, so no
+   * part of `definition` may be applied to it.
+   */
+  otherBody?: boolean;
+  /** `otherBody`, because what the catalog offers could not replace it either. */
+  leftAsIs?: string;
   /** Set on `"reconciled"`: the re-sync's report. */
   reconciled?: ReconcileReport;
   /**
@@ -119,7 +179,15 @@ export interface LayerOneResult {
    * Built just now (create / resume) only: what the create core made, in the
    * definition's order — a door's seed step reads the entities positionally.
    */
-  built?: { profileIds: string[]; viewIds: string[]; entityIds: string[] };
+  built?: {
+    profileIds: string[];
+    viewIds: string[];
+    entityIds: string[];
+    /** What the build left out, and why. */
+    notAdded?: string[];
+  };
+  /** What a first install left out: its types were deleted on this pod. */
+  leftOut?: LeftOutItems;
 }
 
 /**
@@ -167,6 +235,41 @@ async function stampKey(workspaceId: string, key: string): Promise<void> {
   }
 }
 
+/**
+ * The birth of a space built from a template: `owe` runs in the transaction
+ * that inserts its row (`createWorkspaceFromDefinition`), whatever door applied
+ * the template; `deliver` once it returned.
+ */
+function birthOf(by: {
+  userId: string;
+  agentUserId: string | null | undefined;
+  packageSlug: string | undefined;
+  createdBy: string;
+}) {
+  let owed: OwedEvent | undefined;
+  return {
+    owe: async (tx: OweExecutor, workspaceId: string) => {
+      owed = await oweEvent(tx, {
+        subjectType: "workspace",
+        action: "create",
+        subjectId: workspaceId,
+        userId: by.userId,
+        agentUserId: by.agentUserId ?? null,
+        workspaceId,
+        data: {
+          id: workspaceId,
+          packageSlug: by.packageSlug,
+          createdBy: by.createdBy,
+        },
+        delivery: "full",
+      });
+    },
+    deliver: async () => {
+      if (owed) await dispatchOwed(owed);
+    },
+  };
+}
+
 /** The catalog's freshest copy of the template; a failed read = unknown. */
 async function resolveFresh(
   packageSlug: string | undefined
@@ -183,15 +286,34 @@ async function resolveFresh(
   }
 }
 
+/**
+ * The definition without the views that still sit in another template: a copy
+ * made here would double them. The person brings them over from the update.
+ */
+async function withoutViewsElsewhere<T extends WorkspaceDefinitionInput>(
+  definition: T,
+  packageSlug: string | undefined,
+  workspaceId: string | null
+): Promise<T> {
+  const { moves } = await planItemMoves({
+    workspaceId,
+    packageSlug,
+    views: definition.views,
+  });
+  return withoutItemsElsewhere(definition, moves);
+}
+
 function builtOf(result: {
   profileIds: string[];
   viewIds: string[];
   entityIds: string[];
+  notAdded?: string[];
 }): NonNullable<LayerOneResult["built"]> {
   return {
     profileIds: result.profileIds,
     viewIds: result.viewIds,
     entityIds: result.entityIds,
+    ...(result.notAdded ? { notAdded: result.notAdded } : {}),
   };
 }
 
@@ -228,12 +350,7 @@ async function adoptTarget(
   const state = readTemplateState(settings, row);
   const adopting = state?.slug !== packageSlug;
   if (adopting) {
-    await writeTemplateState(
-      db,
-      workspaceId,
-      { slug: packageSlug },
-      { userId }
-    );
+    await takeTemplateIdentity(workspaceId, userId, packageSlug);
     await stampKey(workspaceId, packageSlug);
   }
   return {
@@ -254,12 +371,82 @@ export async function applyLayerOne(
     templateName,
     packageSlug,
     packageVersion,
+    sentVersion,
+    sentLabel,
+    fromCatalog,
+    approvedBody,
     workspaceType,
     linkedAgentId,
     createdBy = "user",
     onProgress,
     adoptWorkspaceId,
   } = input;
+
+  // What the template gave a space being born: what is THERE once it is built,
+  // read by the re-sync itself (dry), so birth and update name an item the same
+  // way. An item the build did not make is left off: listed, it would read as
+  // removed and stay hidden; left off, the next pass brings it as new. A
+  // failure costs only the record: the next pass writes it, as on an older space.
+  // What a deleted type kept out is listed as unsure, so an update asks.
+  const recordBirth = async (
+    workspaceId: string,
+    leftOut?: LeftOutItems
+  ): Promise<void> => {
+    if (!packageSlug) return;
+    try {
+      const { items } = await reconcileWorkspaceFromDefinition({
+        validateFlow: unfilteredAiFanoutError,
+        workspaceId,
+        userId,
+        definition,
+        installedByPackage: packageSlug,
+        accepted: "install",
+        dryRun: true,
+      });
+      await recordTemplateGiven(db, {
+        workspaceId,
+        packageSlug,
+        seen: {
+          ...items,
+          added: {},
+          left: {},
+          passedOver: [...(items.passedOver ?? []), ...(leftOut?.keys ?? [])],
+        },
+        install: true,
+      });
+    } catch (err) {
+      logger.warn(
+        { err, workspaceId, packageSlug },
+        "template apply: what the template gave was not recorded (non-fatal)"
+      );
+    }
+  };
+
+  // What this space is given, beside what the catalog offers now.
+  const keepGiven = async (
+    workspaceId: string,
+    version: string | undefined,
+    offered?: string
+  ): Promise<void> => {
+    if (!packageSlug || !version) return;
+    await recordGiven(workspaceId, {
+      slug: packageSlug,
+      version,
+      sent: sentVersion === undefined ? undefined : { label: sentLabel },
+      offered,
+    });
+  };
+  const ownVersion = sentVersion ?? packageVersion;
+
+  const findTarget = () =>
+    resolveTarget({
+      userId,
+      proposalId,
+      packageSlug,
+      workspaceName:
+        workspaceName ??
+        (definition as { workspaceName?: string }).workspaceName,
+    });
 
   return withWorkspaceProposalIdLock(userId, proposalId, async () => {
     let adopting = false;
@@ -268,14 +455,17 @@ export async function applyLayerOne(
           adopting = t.adopting;
           return t.target;
         })
-      : await resolveTarget({
-          userId,
-          proposalId,
-          packageSlug,
-          workspaceName:
-            workspaceName ??
-            (definition as { workspaceName?: string }).workspaceName,
-        });
+      : await findTarget();
+
+    if (
+      input.withinSpace &&
+      (!target.found || target.workspaceId !== input.withinSpace)
+    )
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "This space no longer holds this template. Nothing was written.",
+      });
 
     // ── No space: build one ───────────────────────────────────────────────
     if (!target.found) {
@@ -285,8 +475,14 @@ export async function applyLayerOne(
       // passes the catalog version itself). A kind the definition borrows
       // from a dependency it `require`s resolves from that dependency's
       // declaration (Synap report ad4b96dc: crm → foundation's `offer`).
+      const birth = birthOf({
+        userId,
+        agentUserId: input.agentUserId,
+        packageSlug,
+        createdBy,
+      });
       const result = await createWorkspaceFromDefinition({
-        definition,
+        definition: await withoutViewsElsewhere(definition, packageSlug, null),
         dependencyProfiles: await resolveDependencyProfiles(definition, {
           source: input.catalogSource,
         }),
@@ -300,13 +496,32 @@ export async function applyLayerOne(
         linkedAgentId,
         createdBy,
         onProgress,
+        oweBirth: birth.owe,
+      }).catch(async (err: unknown) => {
+        // A build that stopped half way left a space: its retry must know what
+        // it was given too.
+        try {
+          const left = await findTarget();
+          if (left.found) await keepGiven(left.workspaceId, ownVersion);
+        } catch (lookupErr) {
+          logger.warn(
+            { err: lookupErr, packageSlug },
+            "template apply: a build stopped, and what it was given could not be recorded"
+          );
+        }
+        throw err;
       });
       if (proposalId) await stampKey(result.workspaceId, proposalId);
-      await applyDeclaredStartPage({
-        workspaceId: result.workspaceId,
-        startPage: result.startPage,
-        userId,
-      });
+      await birth.deliver();
+      await keepGiven(result.workspaceId, ownVersion);
+      // `deferHome`: the caller applies it after layer two (`template-home.ts`).
+      if (!input.deferHome)
+        await applyDeclaredStartPage({
+          workspaceId: result.workspaceId,
+          startPage: result.startPage,
+          userId,
+        });
+      await recordBirth(result.workspaceId, result.leftOut);
       // The universal `base` defaults at birth (boot re-converges them).
       await reconcileBaseDefaults({ workspaceId: result.workspaceId, userId });
       try {
@@ -327,6 +542,7 @@ export async function applyLayerOne(
         outcome: "created",
         action: { kind: "create" },
         built: builtOf(result),
+        ...(result.leftOut ? { leftOut: result.leftOut } : {}),
         ...(result.pendingVersionStamp
           ? { pendingVersionStamp: result.pendingVersionStamp }
           : {}),
@@ -342,12 +558,69 @@ export async function applyLayerOne(
     // applied (incident 2026-10-27: an approved CRM update ran layer 2 off the
     // 0.11 bundle, its playbooks never converged, and the stamp moved anyway).
     // With a version of its own, the caller's body is the one applied.
+    // A body SENT to be applied is applied, the second time too: the catalog
+    // this pod knows may be behind it (a retry right after a publish put the
+    // old playbooks back).
     const fresh = await resolveFresh(packageSlug);
+    const given = packageSlug ? target.state?.given?.[packageSlug] : undefined;
+    const recordedVersion =
+      target.state?.version ?? target.state?.pendingVersion ?? null;
+    // Listed, though its body may be out of reach (then `fresh` has no version).
+    // `null` = the catalog lists none; `undefined` = that could not be read.
+    const listed =
+      fresh?.version ??
+      (fromCatalog
+        ? packageVersion
+        : packageSlug
+          ? await catalogVersionNow(packageSlug)
+          : null);
+    const offered = listed ?? undefined;
+    const chosen = isChosen(fromCatalog, offered);
+    const older =
+      !!packageSlug &&
+      !chosen &&
+      mayBeOlder({
+        slug: packageSlug,
+        state: target.state,
+        recordedVersion,
+        offered,
+      });
+    // Any other body may be a copy its caller has carried for months. When the
+    // catalog cannot be used (behind the space, or its body out of reach), such
+    // a copy is applied only when it IS what the space was given; an approved
+    // one, as it was approved; a template the catalog does not list has no
+    // other source than the caller.
+    const callersOwn = sentVersion === undefined && !fromCatalog;
+    const catalogUsable = fresh?.version !== undefined && !older;
+    if (
+      callersOwn &&
+      !approvedBody &&
+      !adopting &&
+      listed !== null &&
+      !catalogUsable &&
+      (given || recordedVersion) &&
+      packageVersion !== (given?.version ?? recordedVersion)
+    ) {
+      logger.info(
+        { workspaceId, packageSlug, offered },
+        "template apply: left as it is, neither the catalog nor the caller's copy is known to be as new"
+      );
+      return {
+        workspaceId,
+        created: false,
+        outcome: "unchanged",
+        action: { kind: "unchanged", checked: false },
+        otherBody: true,
+        leftAsIs: `"${packageSlug}" was left as it is on this space: what the catalog offers may be older than what the space was given.`,
+      };
+    }
     const resolved =
-      fresh?.version !== undefined || packageVersion === undefined
-        ? fresh
-        : null;
-    const version = resolved?.version ?? packageVersion;
+      sentVersion !== undefined || (older && !fromCatalog)
+        ? null
+        : fresh?.version !== undefined || packageVersion === undefined
+          ? fresh
+          : null;
+    const version = resolved?.version ?? ownVersion;
     const action = planTemplateApply({
       target: { state: target.state },
       version,
@@ -368,11 +641,35 @@ export async function applyLayerOne(
     );
 
     if (action.kind === "unchanged")
-      return { workspaceId, created: false, outcome: "unchanged", action };
+      return {
+        workspaceId,
+        created: false,
+        outcome: "unchanged",
+        action,
+        ...(ownVersion && recordedVersion && ownVersion !== recordedVersion
+          ? { otherBody: true }
+          : {}),
+      };
+
+    // A catalog that may be behind the space: said, and nothing written.
+    if (older && fromCatalog && !adopting)
+      throw new OlderCatalogError(packageSlug!, workspaceId);
 
     if (action.kind === "resume-layer1") {
+      if (input.withinSpace)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "This space's first setup did not finish: a pod admin finishes it. Nothing was written.",
+        });
+      const birth = birthOf({
+        userId,
+        agentUserId: input.agentUserId,
+        packageSlug,
+        createdBy,
+      });
       const result = await createWorkspaceFromDefinition({
-        definition,
+        definition: await withoutViewsElsewhere(definition, packageSlug, null),
         dependencyProfiles: await resolveDependencyProfiles(definition, {
           source: input.catalogSource,
         }),
@@ -387,19 +684,26 @@ export async function applyLayerOne(
         linkedAgentId,
         createdBy,
         onProgress,
+        oweBirth: birth.owe,
         resumeFrom: { workspaceId, completedSteps: action.completedSteps },
       });
-      await applyDeclaredStartPage({
-        workspaceId: result.workspaceId,
-        startPage: result.startPage,
-        userId,
-      });
+      await birth.deliver();
+      await keepGiven(workspaceId, ownVersion, fresh?.version);
+      await recordBirth(result.workspaceId, result.leftOut);
+      // `deferHome`: the caller applies it after layer two (`template-home.ts`).
+      if (!input.deferHome)
+        await applyDeclaredStartPage({
+          workspaceId: result.workspaceId,
+          startPage: result.startPage,
+          userId,
+        });
       return {
         workspaceId: result.workspaceId,
         created: true,
         outcome: "created",
         action,
         built: builtOf(result),
+        ...(result.leftOut ? { leftOut: result.leftOut } : {}),
         ...(result.pendingVersionStamp
           ? { pendingVersionStamp: result.pendingVersionStamp }
           : {}),
@@ -412,23 +716,50 @@ export async function applyLayerOne(
         "template apply: plan answered create for an existing space"
       );
 
-    // resync — additive, never destructive. Leave "failed" first (the
-    // finisher never overwrites it); a layer 2 that throws again re-marks it.
-    if (action.reopen) await reopenFailedLayerTwo(workspaceId, userId, version);
+    // resync — additive, never destructive. Recorded as unfinished before the
+    // first write: one that stops half way is offered again, and says so. It
+    // also leaves "failed", which the finisher never overwrites; a layer 2 that
+    // throws again re-marks it.
+    await reopenFailedLayerTwo(workspaceId, userId, version);
+    // A chosen version is only given once it is whole (`givenWhole`).
+    if (!chosen) await keepGiven(workspaceId, version, fresh?.version);
     const resyncDefinition = (resolved?.workspaceDefinition ??
       definition) as WorkspaceDefinitionInput;
+    const firstInstall =
+      isFirstInstall(action) &&
+      !hasTemplateRecord(target.settings, packageSlug);
     let report: ReconcileReport;
+    let leftOut: LeftOutOfInstall | undefined;
     try {
+      const here = await withoutViewsElsewhere(
+        resyncDefinition,
+        packageSlug,
+        workspaceId
+      );
+      if (firstInstall)
+        leftOut = await leaveOutDeletedTypes(db, {
+          definition: here,
+          workspaceId,
+          userId,
+        });
       report = await reconcileWorkspaceFromDefinition({
         validateFlow: unfilteredAiFanoutError,
         workspaceId,
         userId,
-        definition: resyncDefinition,
+        definition: leftOut?.definition ?? here,
+        movedViewsChecked: true,
         installedByPackage: packageSlug,
         // An adopted space keeps the capabilities it had before it was this
         // template's; a later update converges them to the template.
         ...(action.reason === "adopt" ? { mergeCapabilities: true } : {}),
+        ...(input.withinSpace && !input.forEverySpaceToo
+          ? { withinSpace: true }
+          : {}),
+        // An update of a built space shares nothing new with it.
+        accepted: firstInstall ? "install" : "update",
       });
+      if (leftOut)
+        await sayLeftOut(db, { report, leftOut, workspaceId, packageSlug });
     } catch (err) {
       // The space exists: record the layer-1 failure honestly, then surface
       // it. The next apply plans a re-sync of it (`RESYNC_FAILED_STEP`); the
@@ -440,7 +771,9 @@ export async function applyLayerOne(
         {
           state: "failed",
           failedLayer: 1,
-          failedStep: RESYNC_FAILED_STEP,
+          failedStep: isFirstInstall(action)
+            ? FIRST_INSTALL_FAILED_STEP
+            : RESYNC_FAILED_STEP,
           completedSteps: null,
           error: (err instanceof Error ? err.message : String(err)).slice(
             0,
@@ -462,6 +795,7 @@ export async function applyLayerOne(
       outcome: "reconciled",
       action,
       reconciled: report,
+      ...leftOutItems(leftOut),
       resyncedDefinition: resyncDefinition,
       ...(resolved?.packageDefinition
         ? { packageDefinition: resolved.packageDefinition }

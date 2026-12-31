@@ -15,10 +15,12 @@
  *      rule (`listableEntityWhere`: probe and demo rows left out) and without
  *      soft-deleted rows;
  *   4. the processes that work each kind: playbooks whose subject
- *      (`subject_profile.profileSlug`) is the kind, archived ones left out.
+ *      (`subject_profile.profileSlug`) is the kind, archived ones left out;
+ *   5. the processes that MAKE it: playbooks whose declared outputs name it
+ *      (`playbookOutputKinds`, THE union rule), archived ones left out.
  *
  * A constant number of queries whatever the number of kinds (read-performance:
- * no N+1, no whole JSONB in a list: only the subject slug is projected).
+ * no N+1; of a playbook only its subject slug and its output slots are read).
  * Spaces and processes are a property of the SLUG (records carry a slug, not a
  * profile row), so twins on one slug share them; lifecycle and links are the
  * row's own.
@@ -41,7 +43,9 @@ import {
   profiles,
   relationDefs,
 } from "@synap/database";
+import { playbookOutputKinds } from "@synap-core/types/cell-bridge";
 import type { LifecycleCategory } from "@synap-core/types/lifecycle";
+import { playbookStageOutputSlotsSql } from "../playbooks/output-slots-sql.js";
 
 export interface AdminKindLifecycleStep {
   key: string;
@@ -77,6 +81,8 @@ export interface AdminKindOverview {
   spaceIds: string[];
   /** Processes (playbooks, archived left out) whose subject is this slug. */
   processes: AdminKindProcess[];
+  /** Processes (archived left out) that declare this slug as an output. */
+  madeBy: AdminKindProcess[];
 }
 
 export async function readAdminKindsOverview(): Promise<AdminKindOverview[]> {
@@ -129,14 +135,11 @@ export async function readAdminKindsOverview(): Promise<AdminKindOverview[]> {
           slug: drizzleSql<
             string | null
           >`${playbooks.subjectProfile} ->> 'profileSlug'`,
+          expectedOutputs: playbooks.expectedOutputs,
+          stages: playbookStageOutputSlotsSql(),
         })
         .from(playbooks)
-        .where(
-          and(
-            ne(playbooks.status, "archived"),
-            drizzleSql`${playbooks.subjectProfile} ->> 'profileSlug' is not null`
-          )
-        )
+        .where(ne(playbooks.status, "archived"))
         .orderBy(asc(playbooks.name), asc(playbooks.id)),
     ]
   );
@@ -185,11 +188,13 @@ export async function readAdminKindsOverview(): Promise<AdminKindOverview[]> {
   }
 
   const processes = new Map<string, AdminKindProcess[]>();
+  const madeBy = new Map<string, AdminKindProcess[]>();
   for (const r of processRows) {
-    if (!r.slug) continue;
-    const list = processes.get(r.slug) ?? [];
-    list.push({ id: r.id, name: r.name, status: r.status });
-    processes.set(r.slug, list);
+    const process = { id: r.id, name: r.name, status: r.status };
+    if (r.slug)
+      processes.set(r.slug, [...(processes.get(r.slug) ?? []), process]);
+    for (const kind of playbookOutputKinds(r))
+      madeBy.set(kind, [...(madeBy.get(kind) ?? []), process]);
   }
 
   return profileRows.map((p) => {
@@ -208,6 +213,7 @@ export async function readAdminKindsOverview(): Promise<AdminKindOverview[]> {
       links: links.get(p.id) ?? [],
       spaceIds: spaces.get(p.slug) ?? [],
       processes: processes.get(p.slug) ?? [],
+      madeBy: madeBy.get(p.slug) ?? [],
     };
   });
 }

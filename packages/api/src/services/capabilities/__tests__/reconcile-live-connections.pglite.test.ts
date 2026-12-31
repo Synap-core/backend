@@ -9,7 +9,7 @@
  * `enqueueConnectionSync`, and a repeat refetch enqueues nothing more.
  *
  * ENGINE: PGlite; `secrets`, `tools`, `links`, `entity_external_links` and
- * `connection_sync_state` are created FROM THEIR DRIZZLE
+ * `connection_sync_state` and `secret_audit_log` are created FROM THEIR DRIZZLE
  * DEFINITIONS (enums mapped to text, constraints dropped).
  *
  * Stubbed, and why: `encryptServerSide` (needs VAULT_SERVER_KEY; the pointer row
@@ -30,7 +30,7 @@ import { dirname, join } from "node:path";
 const holder = vi.hoisted(() => ({
   db: undefined as unknown,
   enqueued: [] as Array<Record<string, unknown>>,
-  // The broker the reconcile supersedes through; none configured by default.
+  // The broker a reconnect revokes through; none configured by default.
   broker: { ok: false, reason: "not-configured", error: "none" } as unknown,
 }));
 
@@ -71,8 +71,17 @@ import {
   links,
   entityExternalLinks,
   connectionSyncState,
+  secretAuditLog,
 } from "@synap/database/schema";
-import { reconcileLiveConnections } from "../capability-nango-sync.js";
+import {
+  reconcileLiveConnections,
+  resolveRowSyncProvider,
+} from "../capability-nango-sync.js";
+import {
+  cancelConnectionReplacements,
+  requestConnectionReplacement,
+} from "../connection-replacement.js";
+import { resolveNangoCall } from "../../../connectors/external-dispatch.js";
 
 /** CREATE TABLE from the drizzle definition — columns, types and literal defaults. */
 function ddlFor(table: PgTable): string {
@@ -110,6 +119,7 @@ async function freshDb() {
     links,
     entityExternalLinks,
     connectionSyncState,
+    secretAuditLog,
   ]) {
     await client.exec(ddlFor(table as unknown as PgTable));
   }
@@ -130,6 +140,34 @@ async function seedGoogleCapability(client: PGlite): Promise<string> {
     [randomUUID(), toolId, capabilityId]
   );
   return capabilityId;
+}
+
+/**
+ * A tool with a way to connect: the ANCHOR is named for the provider and holds
+ * the `member_of` link (and the sync config); the credentialRef sits on a METHOD
+ * row (`method_of` = the anchor, name `<tool>:<key>`).
+ */
+async function seedMethodCapability(
+  client: PGlite,
+  provider = "spotify"
+): Promise<{ capabilityId: string; anchorId: string }> {
+  const anchorId = randomUUID();
+  const capabilityId = randomUUID();
+  await client.query(`insert into tools (id, name) values ($1, $2)`, [
+    anchorId,
+    provider,
+  ]);
+  await client.query(
+    `insert into tools (id, name, credential_ref, method_of, auth_method)
+     values ($1, $2, $3, $4, 'synap_app')`,
+    [randomUUID(), `${provider}:synap_app`, `nango://${provider}`, anchorId]
+  );
+  await client.query(
+    `insert into links (id, from_type, from_id, to_type, to_id, link_type)
+     values ($1, 'tool', $2, 'capability', $3, 'member_of')`,
+    [randomUUID(), anchorId, capabilityId]
+  );
+  return { capabilityId, anchorId };
 }
 
 const live = (connectionId: string, provider = "google") => ({
@@ -202,68 +240,259 @@ describe("reconcileLiveConnections — a client refetch mirrors a new connection
   });
 });
 
-describe("reconcileLiveConnections — a reconnect leaves one connection", () => {
-  const dated = (
-    connectionId: string,
-    iso: string,
-    over: Record<string, unknown> = {}
-  ) => ({ ...live(connectionId), createdAt: new Date(iso), ...over });
-
-  function brokerRevoking(revoke: (id: string) => Promise<void>) {
-    const revokeConnection = vi.fn(async (id: string) => revoke(id));
-    holder.broker = { ok: true, broker: { revokeConnection }, source: "env" };
-    return revokeConnection;
-  }
-
-  it("revokes the dead connection a reconnect left behind and keeps the new one", async () => {
+describe("reconcileLiveConnections — a tool with a way to connect", () => {
+  it("mirrors the connection onto the anchor's capability and enqueues its first sync once", async () => {
     const client = await freshDb();
-    await seedGoogleCapability(client);
-    // Before the reconnect: the old connection is mirrored.
-    await reconcileLiveConnections(USER, [dated("conn-old", "2026-09-13")]);
-    const revokeConnection = brokerRevoking(async () => {});
+    const { capabilityId, anchorId } = await seedMethodCapability(client);
 
     const outcome = await reconcileLiveConnections(USER, [
-      dated("conn-new", "2026-10-28"),
-      dated("conn-old", "2026-09-13", { hasError: true }),
+      live("conn-1", "spotify"),
     ]);
 
-    expect(revokeConnection).toHaveBeenCalledWith("conn-old", "google", USER);
-    expect(outcome).toMatchObject({ ok: true, superseded: ["conn-old"] });
-    expect((await pointerRows(client)).map((r) => r.account_hint)).toEqual([
-      "conn-new",
-    ]);
-  });
-
-  it("a revoke that fails keeps the connection for the next reconcile", async () => {
-    const client = await freshDb();
-    await seedGoogleCapability(client);
-    brokerRevoking(async () => {
-      throw new Error("CP unreachable");
+    expect(outcome).toMatchObject({ ok: true, capabilities: 1 });
+    const rows = await pointerRows(client);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      capability_id: capabilityId,
+      account_hint: "conn-1",
+      user_id: USER,
     });
-
-    const outcome = await reconcileLiveConnections(USER, [
-      dated("conn-new", "2026-10-28"),
-      dated("conn-old", "2026-09-13", { hasError: true }),
+    expect(holder.enqueued).toEqual([
+      {
+        provider: "spotify",
+        connectionId: rows[0]!.id,
+        workspaceId: null,
+        reason: "connect",
+      },
     ]);
 
-    expect(outcome).toMatchObject({ ok: true, superseded: [] });
-    expect(
-      (await pointerRows(client)).map((r) => r.account_hint).sort()
-    ).toEqual(["conn-new", "conn-old"]);
+    // The sync door then finds the ANCHOR (where `metadata.sync` lives) for it.
+    const synced = await resolveRowSyncProvider(capabilityId, rows[0]!.id);
+    expect(synced?.provider).toBe("spotify");
+    expect(synced?.tool.id).toBe(anchorId);
   });
 
-  it("revokes nothing when the broker gave no dates and nothing is dead", async () => {
+  it("is idempotent — a second call creates nothing and enqueues nothing", async () => {
     const client = await freshDb();
-    await seedGoogleCapability(client);
-    const revokeConnection = brokerRevoking(async () => {});
+    await seedMethodCapability(client);
+
+    await reconcileLiveConnections(USER, [live("conn-1", "spotify")]);
+    await reconcileLiveConnections(USER, [live("conn-1", "spotify")]);
+
+    expect(await pointerRows(client)).toHaveLength(1);
+    expect(holder.enqueued).toHaveLength(1);
+  });
+
+  it("a plain package beside it still mirrors, once each", async () => {
+    const client = await freshDb();
+    const google = await seedGoogleCapability(client);
+    const spotify = await seedMethodCapability(client);
 
     await reconcileLiveConnections(USER, [
-      { ...live("conn-a"), createdAt: null },
-      { ...live("conn-b"), createdAt: null },
+      live("conn-g"),
+      live("conn-s", "spotify"),
     ]);
 
-    expect(revokeConnection).not.toHaveBeenCalled();
+    const byHint = new Map(
+      (await pointerRows(client)).map((r) => [r.account_hint, r.capability_id])
+    );
+    expect(byHint.get("conn-g")).toBe(google);
+    expect(byHint.get("conn-s")).toBe(spotify.capabilityId);
+    expect(holder.enqueued).toHaveLength(2);
+  });
+});
+
+const dated = (
+  connectionId: string,
+  iso: string,
+  over: Record<string, unknown> = {}
+) => ({ ...live(connectionId), createdAt: new Date(iso), ...over });
+
+function brokerWith(list: Array<ReturnType<typeof dated>> = []) {
+  const revokeConnection = vi.fn(async (_id: string) => {});
+  holder.broker = {
+    ok: true,
+    broker: {
+      revokeConnection,
+      listConnectionsResult: async () => ({ ok: true, connections: list }),
+    },
+    source: "env",
+  };
+  return revokeConnection;
+}
+
+async function rowsByHint(client: PGlite) {
+  const { rows } = await client.query<{
+    account_hint: string;
+    user_id: string;
+    is_default: boolean;
+  }>(
+    `select account_hint, user_id, is_default from secrets where deleted_at is null order by account_hint`
+  );
+  return rows.map((r) => [r.account_hint, r.user_id, r.is_default]);
+}
+
+// Dates relative to now: the reconnect window is measured from the request.
+const ago = (days: number) =>
+  new Date(Date.now() - days * 86_400_000).toISOString();
+
+describe("reconcileLiveConnections — several accounts of one service", () => {
+  it("keeps both healthy accounts; the first stays the default", async () => {
+    const client = await freshDb();
+    await seedGoogleCapability(client);
+    const revoke = brokerWith();
+    const first = dated("conn-first", ago(30));
+    await reconcileLiveConnections(USER, [first]);
+
+    await reconcileLiveConnections(USER, [dated("conn-second", ago(1)), first]);
+
+    expect(revoke).not.toHaveBeenCalled();
+    expect(await rowsByHint(client)).toEqual([
+      ["conn-first", USER, true],
+      ["conn-second", USER, false],
+    ]);
+  });
+
+  it("keeps a dead account listed beside a live one", async () => {
+    const client = await freshDb();
+    await seedGoogleCapability(client);
+    const revoke = brokerWith();
+
+    await reconcileLiveConnections(USER, [
+      dated("conn-dead", ago(30), { hasError: true }),
+      dated("conn-live", ago(1)),
+    ]);
+
+    expect(revoke).not.toHaveBeenCalled();
     expect(await pointerRows(client)).toHaveLength(2);
+  });
+
+  it("a second member's first connection is their own default", async () => {
+    const client = await freshDb();
+    await client.exec(
+      readFileSync(
+        join(
+          dirname(fileURLToPath(import.meta.url)),
+          "../../../../../database/migrations/0585_secrets_capability_default_per_person.sql"
+        ),
+        "utf8"
+      )
+    );
+    await seedGoogleCapability(client);
+
+    await reconcileLiveConnections(USER, [live("conn-mine")]);
+    await reconcileLiveConnections("user-2", [
+      { ...live("conn-theirs"), userId: "user-2" },
+    ]);
+
+    expect(await rowsByHint(client)).toEqual([
+      ["conn-mine", USER, true],
+      ["conn-theirs", "user-2", true],
+    ]);
+  });
+});
+
+describe("reconnect — replaces only the named account", () => {
+  const first = dated("conn-a", ago(30));
+  const second = dated("conn-b", ago(20));
+
+  async function twoAccounts() {
+    const client = await freshDb();
+    await seedGoogleCapability(client);
+    await reconcileLiveConnections(USER, [first, second]);
+    return client;
+  }
+
+  it("revokes the replaced one once the new one appears, and hands it the default", async () => {
+    const client = await twoAccounts();
+    const revoke = brokerWith();
+    expect(
+      await requestConnectionReplacement(USER, "conn-a", [first, second])
+    ).toBe(true);
+    // Nothing new yet: nothing is revoked.
+    await reconcileLiveConnections(USER, [first, second]);
+    expect(revoke).not.toHaveBeenCalled();
+
+    await reconcileLiveConnections(USER, [
+      first,
+      second,
+      dated("conn-new", new Date().toISOString()),
+    ]);
+
+    expect(revoke.mock.calls).toEqual([["conn-a", "google", USER]]);
+    expect(await rowsByHint(client)).toEqual([
+      ["conn-b", USER, false],
+      ["conn-new", USER, true],
+    ]);
+  });
+
+  it("never revokes another user's connection named as replaces", async () => {
+    const client = await twoAccounts();
+    await reconcileLiveConnections("user-2", [
+      { ...live("conn-theirs"), userId: "user-2" },
+    ]);
+    const revoke = brokerWith();
+
+    expect(
+      await requestConnectionReplacement(USER, "conn-theirs", [first, second])
+    ).toBe(false);
+    await reconcileLiveConnections(USER, [
+      first,
+      second,
+      dated("conn-new", new Date().toISOString()),
+    ]);
+
+    expect(revoke).not.toHaveBeenCalled();
+    expect((await rowsByHint(client)).map((r) => r[0])).toContain(
+      "conn-theirs"
+    );
+  });
+
+  it("a later add-account cancels an abandoned reconnect", async () => {
+    await twoAccounts();
+    const revoke = brokerWith();
+    await requestConnectionReplacement(USER, "conn-a", [first, second]);
+    await cancelConnectionReplacements(USER, "google");
+
+    await reconcileLiveConnections(USER, [
+      first,
+      second,
+      dated("conn-new", new Date().toISOString()),
+    ]);
+
+    expect(revoke).not.toHaveBeenCalled();
+  });
+});
+
+describe("a call naming no account", () => {
+  const first = dated("conn-a", ago(30));
+  const second = dated("conn-b", ago(20));
+
+  async function twoAccounts() {
+    const client = await freshDb();
+    await seedGoogleCapability(client);
+    await reconcileLiveConnections(USER, [first, second]);
+    brokerWith([second, first]);
+    return client;
+  }
+
+  const ran = async () => {
+    const r = await resolveNangoCall(USER, "google", undefined);
+    return r.ok ? r.connection.connectionId : r.result.error;
+  };
+
+  it("runs as the account the person marked default", async () => {
+    const client = await twoAccounts();
+    await client.query(
+      `update secrets set is_default = (account_hint = 'conn-b')`
+    );
+    expect(await ran()).toBe("conn-b");
+  });
+
+  it("with no default, runs as the first account", async () => {
+    const client = await twoAccounts();
+    await client.query(`update secrets set is_default = false`);
+    expect(await ran()).toBe("conn-a");
   });
 });
 

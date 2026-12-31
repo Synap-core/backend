@@ -54,7 +54,12 @@ export type SynapAiCeiling =
   | { status: "none" }
   | { status: "not-applicable" }
   | { status: "refused"; reason: "paused" }
-  | { status: "ok"; grant: KeyGrant };
+  | {
+      status: "ok";
+      grant: KeyGrant;
+      /** The pod-held key those grants are on: a refusal asks to widen it. */
+      keyId: string;
+    };
 
 /** The agent a delegation names, as the operator's Synap AI: its ceiling, nothing, or a refusal. */
 export async function resolveSynapAiCeiling(
@@ -76,9 +81,13 @@ export async function resolveSynapAiCeiling(
     return { status: "not-applicable" };
   if (agent.pausedAt) return { status: "refused", reason: "paused" };
 
-  const scopes = await liveSynapAiScopes(agentUserId);
-  if (scopes.length === 0) return { status: "none" };
-  return { status: "ok", grant: { scopes, clientId: SYNAP_AI_CLIENT_ID } };
+  const { scopes, keyId } = await liveSynapAiGrants(agentUserId);
+  if (!keyId) return { status: "none" };
+  return {
+    status: "ok",
+    grant: { scopes, clientId: SYNAP_AI_CLIENT_ID },
+    keyId,
+  };
 }
 
 /**
@@ -89,9 +98,17 @@ export async function resolveSynapAiCeiling(
 async function liveSynapAiScopes(
   agentUserId: string
 ): Promise<KeyGrant["scopes"]> {
+  return (await liveSynapAiGrants(agentUserId)).scopes;
+}
+
+/** {@link liveSynapAiScopes} with the key they are on (null: no live grant). */
+async function liveSynapAiGrants(
+  agentUserId: string
+): Promise<{ scopes: KeyGrant["scopes"]; keyId: string | null }> {
   const now = new Date();
   const rows = await db
     .select({
+      keyId: apiKeys.id,
       permissions: grantRows.permissions,
       workspaceIds: grantRows.workspaceIds,
       projectIds: grantRows.projectIds,
@@ -111,15 +128,19 @@ async function liveSynapAiScopes(
         isNull(grantRows.revokedAt),
         or(isNull(grantRows.expiresAt), gt(grantRows.expiresAt, now))
       )
-    );
-  return rows
-    .filter((r) => r.permissions.length > 0)
-    .map((r) => ({
+    )
+    // The oldest held key is THE Synap AI key (`ensureSynapAiKey`).
+    .orderBy(asc(apiKeys.createdAt), asc(apiKeys.id));
+  const live = rows.filter((r) => r.permissions.length > 0);
+  return {
+    keyId: live[0]?.keyId ?? null,
+    scopes: live.map((r) => ({
       permissions: [...r.permissions],
       workspaceIds: r.workspaceIds,
       projectIds: r.projectIds,
       entityIds: r.entityIds,
-    }));
+    })),
+  };
 }
 
 /**

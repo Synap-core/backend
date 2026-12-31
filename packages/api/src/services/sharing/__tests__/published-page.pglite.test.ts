@@ -363,13 +363,18 @@ describe("publishing an html page snapshots its declared reads as the publisher"
     ]);
   });
 
-  it("a page that declares no reads publishes with an empty snapshot: every read errors", async () => {
+  it("a page that declares no reads publishes with an empty snapshot: every read errors; its link is the console's page, which draws it", async () => {
     h.frameReads.length = 0;
+    vi.stubEnv("SYNAP_SHARE_PAGE_URL", "");
+    vi.stubEnv("PUBLIC_URL", "https://pod.acme.io");
+    vi.stubEnv("POD_ADMIN_URL", "https://console.acme.io");
     const res = await publishResource(publisher, {
       resourceType: "document",
       resourceId: BARE,
     });
+    vi.unstubAllEnvs();
     if (res.status === "proposed") throw new Error("unreachable");
+    expect(res.pageUrl).toBe(`https://console.acme.io/d/${res.token}`);
     expect(res.page).toEqual({ reads: 0, failed: 0 });
     expect(h.frameReads).toEqual([]);
     const { body } = await readPublic(res.token!);

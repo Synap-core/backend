@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { OWN_READER_EVENT_TYPES } from "../../events/read-events.js";
 import { EventRepository } from "../event-repository.js";
 
 /**
@@ -190,12 +191,14 @@ describe("EventRepository.activityStats — pulse-band aggregate", () => {
     expect(sql).toContain("today_total");
     expect(sql).toContain("week_total");
     // week bounds the scan; both instants are passed as ISO params.
-    // The last is the read door's window (the week's bound, `since`).
+    // The last are the read door's: its window (the week's bound, `since`)
+    // and the records it leaves to their own reader.
     expect(params).toEqual([
       "user-1",
       week.toISOString(),
       today.toISOString(),
       week.toISOString(),
+      ...OWN_READER_EVENT_TYPES,
     ]);
   });
 
@@ -256,12 +259,14 @@ describe("EventRepository.activityStats — pulse-band aggregate", () => {
       "COALESCE(workspace_id, data->>'workspaceId') IS NULL"
     );
     // null adds no param — the clamp is a literal IS NULL.
-    // The last is the read door's window (the week's bound, `since`).
+    // The last are the read door's: its window (the week's bound, `since`)
+    // and the records it leaves to their own reader.
     expect(params).toEqual([
       "user-1",
       week.toISOString(),
       today.toISOString(),
       week.toISOString(),
+      ...OWN_READER_EVENT_TYPES,
     ]);
   });
 

@@ -194,7 +194,7 @@ export function MapSectionPage({ id }: { id: MapSectionId }) {
     return (
       <PageShell>
         <PageHeader title={dash.title} description={dash.about} />
-        <p className="text-[13px] text-foreground/65">
+        <p className="type-caption text-foreground/65">
           {th("empty.member", { section: dash.title })}
         </p>
       </PageShell>

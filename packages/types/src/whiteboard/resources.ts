@@ -34,6 +34,25 @@ export const BOARD_PLACE_MAX_NEW_CELLS = 100;
 /** Largest serialized request body the doors take (bytes). */
 export const BOARD_PLACE_MAX_BODY_BYTES = 8 * 1024 * 1024;
 
+// ── Image pieces ────────────────────────────────────────────────────────────
+// A STORED FILE is placed as the file entity's card (`entityCard`): each
+// viewer reads it through their own access, its still drawn by the board's
+// one media door; nothing is copied. An inline SVG is tldraw's own `image`
+// shape over an `asset` record whose source is a `data:` URL (drawn as an
+// `<img>`: no script runs, nothing is fetched).
+
+/** Longest SVG an image piece carries (chars). */
+export const BOARD_SVG_MAX_CHARS = 100_000;
+/** Most SVG one call copies onto the board (bytes). */
+export const BOARD_IMAGE_CALL_MAX_BYTES = 1024 * 1024;
+/** The stored-file types an image piece takes (the board's own drop rule). */
+export const BOARD_IMAGE_FILE_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+] as const;
+
 /** Props that point at something else: set when a shape is placed, never
  * patched (placing a new shape is the way to point elsewhere). */
 export const BOARD_REFERENCE_PROP_KEYS = [
@@ -60,6 +79,45 @@ function jsonSize(v: unknown): number {
     return Infinity;
   }
 }
+
+/** Longest text a sticky or a text piece carries (chars). */
+export const BOARD_TEXT_MAX_CHARS = 5_000;
+/** synap-app's sticky hues (`STICKY_PALETTE`): any other breaks its card. */
+export const BOARD_STICKY_COLORS = [
+  "yellow",
+  "pink",
+  "blue",
+  "green",
+  "orange",
+  "purple",
+] as const;
+/** tldraw 2.4.6 `defaultColorNames`. */
+export const BOARD_TEXT_COLORS = [
+  "black",
+  "grey",
+  "light-violet",
+  "violet",
+  "blue",
+  "light-blue",
+  "yellow",
+  "orange",
+  "green",
+  "light-green",
+  "light-red",
+  "red",
+  "white",
+] as const;
+
+const pieceText = z.string().min(1).max(BOARD_TEXT_MAX_CHARS);
+/** A name other resources of the same call point at (`ref:<key>`). */
+const ref = z.string().min(1).max(100);
+/** A section of the same call to go into. */
+const parent = z.string().max(104).startsWith("ref:");
+/** A shape on the board (`shape:…`) or a resource of this call (`ref:<key>`). */
+const arrowEnd = z
+  .string()
+  .max(200)
+  .regex(/^(shape|ref):./, "Use a shape id (shape:…) or ref:<key>.");
 
 export const AUTOMATION_EMBED_MODES = [
   "flow",
@@ -178,6 +236,68 @@ export const BoardResourceRefSchema = z.discriminatedUnion("kind", [
     url: z.string().url().max(2048),
     title: title.optional(),
   }),
+  z.object({
+    /**
+     * A picture: EITHER a stored file the caller can read (`fileId`: the
+     * file entity's id; PNG, JPEG, GIF or WebP), placed as its file card, OR
+     * an `svg` (no script, no event handler, no outside reference; at most
+     * `BOARD_SVG_MAX_CHARS`), copied onto the board as tldraw's `image`
+     * shape. Exactly one of the two.
+     */
+    kind: z.literal("image"),
+    fileId: z.string().uuid().optional(),
+    svg: z.string().min(1).max(BOARD_SVG_MAX_CHARS).optional(),
+    /** The picture's name (its alt text); default the file's name. */
+    title: title.optional(),
+  }),
+  z.object({
+    /**
+     * A card of another board the caller can read (`boardCard` shape: its
+     * name and live counts; a double-click opens it). Never its canvas.
+     */
+    kind: z.literal("board"),
+    viewId: z.string().uuid(),
+    title: title.optional(),
+  }),
+  z.object({
+    /**
+     * A card of a document the caller can read: a `cell` shape drawn by the
+     * `document` cell (`cellProps.documentId`). Its title is the document's.
+     */
+    kind: z.literal("document"),
+    documentId: z.string().uuid(),
+    title: title.nullable().optional(),
+  }),
+  z.object({
+    /** A sticky note, as the board's own sticky tool makes it. */
+    kind: z.literal("note"),
+    text: pieceText,
+    color: z.enum(BOARD_STICKY_COLORS).optional(),
+    ref: ref.optional(),
+    parent: parent.optional(),
+  }),
+  z.object({
+    /** Free text (tldraw `text`). */
+    kind: z.literal("text"),
+    text: pieceText,
+    color: z.enum(BOARD_TEXT_COLORS).optional(),
+    size: z.enum(["s", "m", "l", "xl"]).optional(),
+    ref: ref.optional(),
+    parent: parent.optional(),
+  }),
+  z.object({
+    /** A titled section (tldraw `frame`). */
+    kind: z.literal("section"),
+    title,
+    ref: ref.optional(),
+  }),
+  z.object({
+    /** An arrow bound to two shapes. */
+    kind: z.literal("arrow"),
+    from: arrowEnd,
+    to: arrowEnd,
+    label: title.optional(),
+  }),
 ]);
 export type BoardResourceRef = z.infer<typeof BoardResourceRefSchema>;
 
@@ -203,10 +323,17 @@ export const BoardShapeUpdateSchema = z.object({
 });
 export type BoardShapeUpdate = z.infer<typeof BoardShapeUpdateSchema>;
 
+/** Why an image piece was refused for naming no source, or two. */
+export const BOARD_IMAGE_ONE_SOURCE_MESSAGE =
+  "An image piece names exactly one source: `fileId` (a stored file) or `svg`.";
+
 /** The most a single call may create, change or remove (each). */
 export const BOARD_PLACE_LIMIT = 50;
 
-/** Cells a resource list creates (entity, view and cellInstance create none). */
+/**
+ * Cells a resource list creates (entity, view, cellInstance, image, document,
+ * board, note, text, section and arrow create none).
+ */
 export function placementCellCount(
   resources: ReadonlyArray<{ kind: string; slides?: unknown[] }>
 ): number {
@@ -215,7 +342,16 @@ export function placementCellCount(
       n +
       (r.kind === "artboard-deck"
         ? (r.slides?.length ?? 0)
-        : r.kind === "entity" || r.kind === "view" || r.kind === "cellInstance"
+        : r.kind === "entity" ||
+            r.kind === "view" ||
+            r.kind === "cellInstance" ||
+            r.kind === "image" ||
+            r.kind === "document" ||
+            r.kind === "board" ||
+            r.kind === "note" ||
+            r.kind === "text" ||
+            r.kind === "section" ||
+            r.kind === "arrow"
           ? 0
           : 1),
     0
@@ -265,7 +401,19 @@ export const PlaceOnBoardRequestSchema = PlaceOnBoardRequestObject.refine(
     {
       path: ["options"],
       message:
-        "options.x and options.y go together: the anchor is a point (the CENTRE of the first shape). Send both, or neither to place to the right of what the board holds.",
+        "options.x and options.y go together: the anchor is a point (the top-left corner of the first shape). Send both, or neither to place to the right of what the board holds.",
+    }
+  )
+  .refine(
+    (r) =>
+      (r.resources ?? []).every(
+        (x) =>
+          x.kind !== "image" ||
+          (x.fileId === undefined) !== (x.svg === undefined)
+      ),
+    {
+      path: ["resources"],
+      message: BOARD_IMAGE_ONE_SOURCE_MESSAGE,
     }
   )
   .refine(
@@ -332,6 +480,11 @@ export const BOARD_PLACE_FAILURES = {
   /** An `update`/`remove` names a shape the board does not hold. */
   shape_not_found: 400,
   /**
+   * The call changed only the agent's own pending pieces when it was checked,
+   * and no longer did when it was written (the person kept one meanwhile).
+   */
+  not_own_pending: 409,
+  /**
    * An entity, view, cell or automation the call names does not exist, is not
    * readable by the person, or is not in the board's space.
    */
@@ -358,5 +511,11 @@ export const BOARD_PLACE_FAILURES = {
    * `@synap-core/types/embed-url`): not https, a stored file, the pod itself.
    */
   embed_refused: 400,
+  /**
+   * An image piece the board cannot take: an SVG with a script, an event
+   * handler or an outside reference, or too much SVG in one call; a stored
+   * file that is not a PNG, JPEG, GIF or WebP, or is in the trash.
+   */
+  image_refused: 400,
 } as const;
 export type BoardPlaceFailure = keyof typeof BOARD_PLACE_FAILURES;

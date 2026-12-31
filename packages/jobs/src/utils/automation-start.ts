@@ -26,6 +26,7 @@ import type {
   RunChainContext,
   RunRideAlong,
 } from "../workers/automation-executor-types.js";
+import type { JobDb } from "./send-in-transaction.js";
 
 /** The queue an automation run executes on. Sent to only by {@link startAutomationRun}. */
 export const AUTOMATION_EXECUTE_QUEUE = "automation-execute";
@@ -89,12 +90,7 @@ export function nextRunCause(
 export interface AutomationStart {
   runId: string;
   automationId: string;
-  /**
-   * The run's space. `null` is what a pod-wide automation's cron tick or
-   * "run now" has sent since before R2 (the matcher refuses one instead,
-   * `fireAutomation`); the executor cannot scope it. Kept as it was here:
-   * the fix is the executor's (`ExecutionPayload.workspaceId`).
-   */
+  /** The run's space. Null: the run is in no space. */
   workspaceId: string | null;
   /** This run's own link in its chain (`rootRunCause` / `nextRunCause`). */
   cause: TransitionCause;
@@ -110,7 +106,7 @@ export interface AutomationStartSender {
   send(
     queue: string,
     data: object,
-    options?: { startAfter?: Date | number | string }
+    options?: { startAfter?: Date | number | string; db?: JobDb }
   ): Promise<unknown>;
 }
 
@@ -119,11 +115,14 @@ export interface AutomationStartSender {
  * automation, naming this run and this automation, or the chain would be
  * attributed to another run. A mismatch is a programming error and throws
  * before anything is sent.
+ *
+ * With `db` (`sendIn(tx)`) the job commits with the caller's rows; one that
+ * wrote no job (no such queue) throws, so those rows are not kept without it.
  */
 export async function startAutomationRun(
   boss: AutomationStartSender,
   start: AutomationStart,
-  options?: { startAfter?: Date }
+  options?: { startAfter?: Date; db?: JobDb }
 ): Promise<void> {
   const { cause } = start;
   if (
@@ -143,7 +142,7 @@ export async function startAutomationRun(
   const payload: ExecutionPayload = {
     runId: start.runId,
     automationId: start.automationId,
-    workspaceId: start.workspaceId as string,
+    workspaceId: start.workspaceId,
     cause,
     ...(rideAlong ? { runContext: rideAlong } : {}),
     // ROLLBACK, one release: the same chain and ride-alongs under the older
@@ -162,10 +161,14 @@ export async function startAutomationRun(
   };
   // One send; the options argument only when given, so a job with no
   // schedule is sent exactly as before (two arguments).
-  const job: [data: ExecutionPayload, options?: { startAfter?: Date }] = options
-    ? [payload, options]
-    : [payload];
-  await boss.send(AUTOMATION_EXECUTE_QUEUE, ...job);
+  const job: [
+    data: ExecutionPayload,
+    options?: { startAfter?: Date; db?: JobDb },
+  ] = options ? [payload, options] : [payload];
+  const sent = await boss.send(AUTOMATION_EXECUTE_QUEUE, ...job);
+  if (options?.db && sent === null) {
+    throw new Error(`run ${start.runId}: no job was written for it`);
+  }
 }
 
 /**

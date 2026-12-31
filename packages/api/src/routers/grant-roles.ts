@@ -13,6 +13,9 @@
  *  - `create` / `update` / `archive`: a POD ADMIN, signed in as themself. An
  *    agent key never authors or edits one — a role a person later picks by
  *    name must say what a person last saw it say.
+ *  - `reapply`: an edited role written to the agents that held it exactly
+ *    (`services/grant-role-reapply.ts`); a sensitive action, like
+ *    `access.change`.
  *  - `holders`: who holds each role (`services/grant-role-holders.ts`).
  */
 
@@ -26,7 +29,19 @@ import {
 } from "@synap/database";
 import { users, type GrantRoleRecord } from "@synap/database/schema";
 import { isKeyUseId } from "@synap-core/types/grants";
-import { router, protectedProcedure, assertPodAdmin } from "../trpc.js";
+import {
+  router,
+  protectedProcedure,
+  credentialProcedure,
+  assertPodAdmin,
+} from "../trpc.js";
+import { presenceInput } from "../utils/presence-input.js";
+import { assertSignedIn } from "./access-shared.js";
+import {
+  agentHoldersOfRole,
+  namedSpaces,
+  reapplyGrantRole,
+} from "../services/grant-role-reapply.js";
 import { listGrantRoleHolders } from "../services/grant-role-holders.js";
 import {
   GrantInputSchema,
@@ -160,13 +175,19 @@ export const grantRolesRouter = router({
       return (await toRoles([row]))[0]!;
     }),
 
-  /** Replace a role's content. Keys made from it keep what they were given. */
+  /**
+   * Replace a role's content. Keys made from it keep what they were given.
+   * `holders` counts the agents that held it before this edit, by how:
+   * `reapply` can give the `holds` ones the new content.
+   */
   update: protectedProcedure
     .input(RoleInputSchema.extend({ id: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       await assertManager(ctx);
       assertGrantInput(input.grant);
       const { expiresInDays, ...grant } = input.grant;
+      // Read BEFORE the write: afterwards every holder differs from the role.
+      const before = await agentHoldersOfRole(ctx.userId, input.id);
       const row = await sameNameIsConflict(() =>
         repo().update(ctx.userId, input.id, {
           name: input.name,
@@ -177,7 +198,47 @@ export const grantRolesRouter = router({
         })
       );
       if (!row) throw new TRPCError({ code: "NOT_FOUND" });
-      return (await toRoles([row]))[0]!;
+      const count = (state: string) =>
+        before.filter((h) => h.state === state).length;
+      return {
+        ...(await toRoles([row]))[0]!,
+        holders: {
+          holds: count("holds"),
+          customised: count("customised"),
+          narrowed: count("narrowed"),
+        },
+      };
+    }),
+
+  /**
+   * Write a saved role to the agents that held it exactly before its last
+   * edit (`previous` = what it gave then), through `access.change`'s role
+   * door. A pod admin, signed in, with the proof of presence.
+   */
+  reapply: credentialProcedure
+    .input(presenceInput)
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        previous: GrantInputSchema.pick({
+          permissions: true,
+          workspaceIds: true,
+          projectIds: true,
+          entityIds: true,
+        }),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertSignedIn(ctx);
+      await assertManager(ctx);
+      const role = await repo().findUsable(ctx.userId, input.id);
+      if (!role) throw new TRPCError({ code: "NOT_FOUND" });
+      return reapplyGrantRole({
+        roleId: role.id,
+        previous: input.previous,
+        roleNamesSpaces: namedSpaces(role).length > 0,
+        actorId: ctx.userId,
+      });
     }),
 
   /** Delete (archive) a role. Keys made from it keep what they were given. */

@@ -50,6 +50,7 @@ export const needsYouProjectionReactor: Reactor = {
         factType: factTypeOf(payload),
         subjectId: payload.subjectId,
         factId,
+        userId: payload.userId,
       } satisfies NeedsYouProjectionJob,
       factId
         ? {

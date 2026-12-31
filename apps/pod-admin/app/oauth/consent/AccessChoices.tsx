@@ -10,6 +10,8 @@
 import { useId, useState, type ReactNode } from "react";
 import { Checkbox, Chip, Radio, RadioGroup } from "@heroui/react";
 import { Check, ChevronRight } from "lucide-react";
+import { NO_SPACE_PLACE } from "@synap-core/types/grants";
+import { resolvePlaceLabel } from "@synap-core/types/vocabulary";
 import {
   KINDS_ROW,
   andList,
@@ -32,6 +34,7 @@ import {
   toggleReadProject,
   toggleReadSpace,
   toggleWritePlace,
+  toggleWritePodPlace,
   viewOnlySpaces,
   writeChoices,
   type CanRow,
@@ -555,11 +558,36 @@ export function WriteChoices({
     asked
       ? asked.includes(s.workspaceId)
       : !!s.templateSlug && offer.templates.includes(s.templateSlug);
-  if (spaces.length + projects.length === 0) {
+  // The pod place (rows in no space): offered when the app declared it and
+  // the viewer owns the pod, never in a short ask, unticked until ticked.
+  const podPlaceRow = !within && choices.podPlace.length > 0;
+  const podPlaceReason =
+    offer.items.find((i) => i.podPlace === true && i.reason)?.reason ?? null;
+  if (spaces.length + projects.length === 0 && !podPlaceRow) {
     return <p className={CAPTION}>{t("write.noPlace")}</p>;
   }
   return (
     <div className="flex flex-col gap-3">
+      {podPlaceRow ? (
+        <div
+          role="group"
+          aria-label={resolvePlaceLabel(NO_SPACE_PLACE)}
+          className="flex flex-col"
+        >
+          <Checkbox
+            size="sm"
+            classNames={CONSENT_CHECKBOX}
+            isDisabled={isDisabled}
+            isSelected={draft.write.podPlace}
+            onValueChange={() => onChange(toggleWritePodPlace(draft))}
+          >
+            <span className="text-sm text-foreground/85">
+              {resolvePlaceLabel(NO_SPACE_PLACE)}
+            </span>
+          </Checkbox>
+          {podPlaceReason ? <p className={CAPTION}>{podPlaceReason}</p> : null}
+        </div>
+      ) : null}
       {spaces.length > 0 ? (
         <div
           role="group"

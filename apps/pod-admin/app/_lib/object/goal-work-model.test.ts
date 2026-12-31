@@ -33,6 +33,11 @@ describe("goalWork", () => {
       "no wait"
     );
     expect(w.needsYou.map((r) => r.id)).toEqual(["a"]);
+    // It waits on the person, and says so: never the session's "Active".
+    expect(w.needsYou[0]!.status).toEqual({
+      kind: "stale",
+      label: "Waiting on you",
+    });
     expect(w.moving.flatMap((g) => g.rows.map((r) => r.id))).toEqual(["b"]);
   });
 

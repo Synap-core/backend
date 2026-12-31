@@ -4,7 +4,7 @@
  * The reads every Permissions page shares: the roles (the built-in ones and
  * the pod's custom ones, `grantRoles.list`), who holds each and whether the
  * viewer may make and edit roles (`grantRoles.holders`: its `canManage`),
- * and people's roles (`workspaces.listPodMembers`). Each read keeps its own
+ * and people by pod role (`access.list`'s `role`). Each read keeps its own
  * state: a failed one is said where it is drawn, never folded into "no
  * one"; while `canManage` is unread, no editing door is drawn.
  */
@@ -15,21 +15,26 @@ import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import {
   holdersByRole,
-  memberRoleViews,
   orderedRoles,
+  podRoleViews,
 } from "../../../_lib/access/roles";
 
-export function useRolesData(opts: { people?: boolean } = {}) {
+export function useRolesData(
+  opts: { people?: boolean; enabled?: boolean } = {}
+) {
+  const enabled = opts.enabled !== false;
   const stored = trpc.grantRoles.list.useQuery(undefined, {
     staleTime: 30_000,
+    enabled,
   });
   const held = trpc.grantRoles.holders.useQuery(undefined, {
     staleTime: 30_000,
+    enabled,
   });
-  const members = trpc.workspaces.listPodMembers.useQuery(undefined, {
-    staleTime: 60_000,
-    enabled: opts.people !== false,
-  });
+  const members = trpc.access.list.useQuery(
+    { kind: "member" },
+    { staleTime: 60_000, enabled: enabled && opts.people !== false }
+  );
 
   useEffect(() => {
     const err = stored.error ?? held.error ?? members.error;
@@ -68,7 +73,7 @@ export function useRolesData(opts: { people?: boolean } = {}) {
   /** Only a pod admin signed in as themself makes and edits roles. */
   const canManage = held.data?.canManage === true;
   const people = useMemo(
-    () => memberRoleViews(members.data ?? []),
+    () => podRoleViews(members.data?.holders ?? []),
     [members.data]
   );
 

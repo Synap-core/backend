@@ -33,6 +33,8 @@ import {
   workspaces,
   type getDb,
   setAutomationStatus,
+  db,
+  ownsSpace,
 } from "@synap/database";
 import { isPodAdmin } from "./workspace-role.js";
 
@@ -43,10 +45,10 @@ import { isPodAdmin } from "./workspace-role.js";
  * can preview a restore are exactly the people who can run it.
  */
 export async function canArchiveWorkspace(
-  workspace: { ownerId: string | null },
+  workspace: { id: string },
   userId: string
 ): Promise<boolean> {
-  if (workspace.ownerId === userId) return true;
+  if (await ownsSpace(db, workspace.id, userId)) return true;
   return isPodAdmin(userId);
 }
 

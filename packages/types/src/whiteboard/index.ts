@@ -5,8 +5,13 @@
  *   one `BoardResourceRef` union), what it gets back, why it can be refused.
  * - `records.ts`: the tldraw 2.4.6 records a placement writes (pure builder),
  *   the frozen persisted names (shape types, meta keys, room and map names).
+ * - `spacing.ts`: the ONE table of gaps and readable sizes.
+ * - `layout-check.ts`: what is wrong with a board's layout (pure).
  * - `apply.ts`: what a write does to the records the board holds NOW (pure;
  *   the realtime server runs it on the live map).
+ * - `own-pending.ts`: which pieces are an agent's own and not kept yet, and the
+ *   undo of a change to them.
+ * - `stored-body.ts`: which stored bodies are a board, and its records.
  * - `fractional-index.ts`: tldraw's index key, "the one above".
  * - `proposed-board.ts`: a pending board change (`update_shapes`,
  *   `delete_shapes`) as the board's cell draws it (`CellFrameProposedField`).
@@ -20,7 +25,11 @@
 
 export * from "./resources.js";
 export * from "./records.js";
+export * from "./spacing.js";
+export * from "./layout-check.js";
+export { readStoredBoardBody, type StoredBoardBody } from "./stored-body.js";
 export * from "./apply.js";
+export * from "./own-pending.js";
 export { indexAbove, isValidIndexKey } from "./fractional-index.js";
 export * from "./proposed-board.js";
 export * from "./place.js";

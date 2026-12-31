@@ -164,11 +164,11 @@ export function bounceReceipt(
 }
 
 /**
- * The bounce kinds whose `/open` page draws their map (decision 2fc8b713,
- * 3 Dec 2026: members see the map too). A pod admin is sent to the console
- * page, which opens on the same map (`openRedirect`); everyone else gets it
- * on `/open` itself, within what they can read. A project is hosted since
- * lane G2: its page (`ProjectView`) opens on its Home, its map a tab away.
+ * The bounce kinds whose `/open` page draws their Home and map (decision
+ * 0aff1d8a: a member lands on the space's Home). A pod admin is sent to the
+ * console page, which opens on the same Home (`openRedirect`); everyone else
+ * gets it on `/open` itself, within what they can read. A project is hosted
+ * since lane G2: its page (`ProjectView`) does the same.
  */
 export const MAP_OPEN_TYPES = ["workspace"] as const;
 export type MapOpenType = (typeof MAP_OPEN_TYPES)[number];
@@ -261,7 +261,9 @@ export function withLinkTab(
  * (or its slug is not a safe token).
  */
 export function packageUpdateOpenPath(
-  segments: readonly string[]
+  segments: readonly string[],
+  /** `?space=<id>`: the same update, for the owner of that space. */
+  space?: string | string[]
 ): string | null {
   const [first, slug, ...rest] = segments.map((s) => s.trim());
   if (rest.length > 0) return null;
@@ -269,7 +271,9 @@ export function packageUpdateOpenPath(
     return "/marketplace?tab=updates";
   }
   if (first === "update" && slug !== undefined && isSafeOpenId(slug)) {
-    return `/marketplace/updates/${encodeURIComponent(slug)}`;
+    return typeof space === "string" && isUuid(space)
+      ? `/workspaces/${space}/updates/${encodeURIComponent(slug)}`
+      : `/marketplace/updates/${encodeURIComponent(slug)}`;
   }
   return null;
 }

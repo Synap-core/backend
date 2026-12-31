@@ -95,7 +95,10 @@ beforeAll(async () => {
       schema.secrets,
       schema.automations,
       schema.workspaces,
+      schema.profiles,
       schema.links,
+      // A source binds its creator's automations (`ownedByPersonSql` reads users).
+      schema.users,
     ])
   );
   // The CHECKs and the one-source-per-name index, as the migrations write them.

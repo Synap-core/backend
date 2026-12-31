@@ -144,8 +144,14 @@ export function installConnectionOf(result: unknown): InstallConnection | null {
 }
 
 export interface InstallSummary {
+  /** The guides it brought that are off; absent = none. */
+  guidesOff?: InstalledGuides;
   tone: InstallTone;
   sentence: string;
+  /** All of a template is there but these keys or accounts of the person's. */
+  waitsForSetup?: string[];
+  /** With it: a part also waits on somebody's approval. */
+  waitsForApproval?: boolean;
   /** The space a template built or brought up to date. */
   workspaceId: string | null;
   /** Set when the install became a proposal someone must approve. */
@@ -190,6 +196,18 @@ function done(sentence: string, tone: InstallTone = "healthy"): InstallSummary {
 function describeTemplate(result: Bag): InstallSummary {
   const workspaceId =
     typeof result.workspaceId === "string" ? result.workspaceId : null;
+  const waitsForSetup = strings(result.waitsForSetup);
+  if (waitsForSetup.length > 0) {
+    return {
+      ...done(
+        `The space is there. It waits for: ${waitsForSetup.join(", ")}.`,
+        "stale"
+      ),
+      waitsForSetup,
+      waitsForApproval: result.waitsForApproval === true,
+      workspaceId,
+    };
+  }
   const failed = list(result.layers).find((l) => l.status === "failed");
   if (failed) {
     return {
@@ -301,6 +319,29 @@ function describeCapability(result: Bag): InstallSummary {
  * fields, never inferred from the absence of an error.
  */
 export function describeInstall(outcome: InstallOutcome): InstallSummary {
+  const guidesOff =
+    outcome.status === "proposed" ? null : installedGuidesOf(outcome.result);
+  return { ...describeOutcome(outcome), ...(guidesOff ? { guidesOff } : {}) };
+}
+
+/** The guides the install left off, as the pod reports them (`guidesOff`). */
+export interface InstalledGuides {
+  guides: Array<{ id: string; name: string }>;
+  /** The pod's sentence on the ones the reader may not turn on. */
+  forOthers: string | null;
+}
+
+function installedGuidesOf(result: unknown): InstalledGuides | null {
+  const raw = (result as Bag | null)?.guidesOff as
+    { guides?: unknown; forOthers?: unknown } | undefined;
+  if (!raw || !Array.isArray(raw.guides)) return null;
+  return {
+    guides: raw.guides as InstalledGuides["guides"],
+    forOthers: typeof raw.forOthers === "string" ? raw.forOthers : null,
+  };
+}
+
+function describeOutcome(outcome: InstallOutcome): InstallSummary {
   if (outcome.status === "proposed") {
     return {
       tone: "stale",

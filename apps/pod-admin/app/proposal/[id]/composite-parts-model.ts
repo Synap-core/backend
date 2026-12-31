@@ -40,6 +40,7 @@ import {
   buildObjectActionTitle,
   humanizeToken,
   resolveObjectNoun,
+  resolveRecordKind,
   resolveStatusLabel,
   resolveVerbStepLabel,
 } from "@synap-core/types/vocabulary";
@@ -225,7 +226,7 @@ function newRoles(
     (roles ?? [])
       .filter((r) => r.isNew)
       .map((r) => {
-        const noun = resolveObjectNoun(r.profileSlug);
+        const noun = resolveRecordKind(r.profileSlug);
         return r.status ? `${noun} · ${resolveStatusLabel(r.status)}` : noun;
       })
   );
@@ -361,7 +362,7 @@ const DRAWERS = {
                 kind: "ref",
                 objectKind: e.profileSlug,
                 id: e.existingEntityId,
-                name: e.title || resolveObjectNoun(e.profileSlug),
+                name: e.title || resolveRecordKind(e.profileSlug),
               }),
               { ...roles[0]!, op: "change" as const },
             ],
@@ -433,7 +434,7 @@ const DRAWERS = {
           text(
             p.noSubject
               ? proposalPageT()("playbook.noSubject")
-              : resolveObjectNoun(p.subjectProfileSlug)
+              : resolveRecordKind(p.subjectProfileSlug)
           )
         ),
         // Each start becomes a live rule once approved: read them all.
@@ -456,12 +457,12 @@ const DRAWERS = {
         ...field("viewType", text(humanizeToken(v.viewType))),
         ...field(
           "kinds",
-          tags((v.scopeProfileSlugs ?? []).map((k) => resolveObjectNoun(k)))
+          tags((v.scopeProfileSlugs ?? []).map((k) => resolveRecordKind(k)))
         ),
         ...field("members", text(String(v.memberCount))),
         ...field(
           "lifecycleOf",
-          v.lifecycleOf ? text(resolveObjectNoun(v.lifecycleOf)) : null
+          v.lifecycleOf ? text(resolveRecordKind(v.lifecycleOf)) : null
         ),
         ...field("widgets", tags(v.widgets)),
         ...field("workspace", space(graph, v)),
@@ -585,6 +586,7 @@ const DRAWERS = {
         buildObjectActionTitle({
           action: "update",
           objectKind: kind,
+          ofRecord: !!u.profileSlug,
           objectName: u.targetName,
         }),
         // The row it rewrites is named by the heading and opened by the
@@ -596,9 +598,25 @@ const DRAWERS = {
     }),
   projects: ({ graph }) =>
     (graph.projects ?? []).map((p) =>
-      record("projects", p.ref, "project", p.name, [
-        ...field("description", text(p.description)),
-      ])
+      // A project the pod holds is reused: said as a change to it (the
+      // records filed there), never as a project to create.
+      p.existingProjectId
+        ? record(
+            "projects",
+            p.ref,
+            "project",
+            p.name,
+            field("target", {
+              kind: "ref",
+              objectKind: "project",
+              id: p.existingProjectId,
+              name: p.name,
+            }),
+            "update"
+          )
+        : record("projects", p.ref, "project", p.name, [
+            ...field("description", text(p.description)),
+          ])
     ),
   tracks: ({ graph }) =>
     (graph.tracks ?? []).map((t) =>
@@ -631,6 +649,7 @@ const DRAWERS = {
   documents: ({ graph, opByRef }) =>
     (graph.documents ?? []).map((d) =>
       record("documents", d.ref, "document", d.title, [
+        ...(d.storedIn ? field("storedIn", text(d.storedIn)) : []),
         ...field("content", text(str(opByRef.get(d.ref)?.content))),
       ])
     ),

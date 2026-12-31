@@ -38,6 +38,8 @@ import {
   vi,
 } from "vitest";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -72,10 +74,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 vi.mock("../utils/audit-log.js", () => ({ auditLog: async () => null }));
-vi.mock("@synap/events", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: async () => undefined,
-}));
 vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (id: string) => h.admins.has(id),
@@ -122,9 +120,13 @@ import {
 import { accessRouter } from "./access.js";
 import {
   noteAccessRefusal,
+  registerSessionRefusalBlocker,
   resetRefusalWindow,
   REFUSAL_WINDOW_MS,
 } from "../services/access-requests/refusals.js";
+import { raiseAccessBlock } from "../services/access-requests/access-block.js";
+import { liftAccessBlockReactionEffect } from "../services/reactions/lift-access-block-effect.js";
+import { readOpenBlocks } from "../services/focus-sessions/session-blocks.js";
 import { listOpenAccessRequestRows } from "../services/access-requests/requests.js";
 import { accessHandlers } from "./mcp/handlers/access.js";
 import { refusalWithRequest } from "./mcp/refusal-request.js";
@@ -179,6 +181,25 @@ const as = (userId: string, extra: Record<string, unknown> = {}) =>
     userId,
     session: { identity: { id: userId } },
     ...extra,
+  } as never);
+
+/** An Allow as a page sends it: `shown` = what the request reads now. */
+const allowAs = async (
+  userId: string,
+  args: {
+    id: string;
+    levels?: Record<string, string>;
+    raiseComputer?: boolean;
+    shown?: {
+      permissions: string[];
+      computer: string[];
+      areas?: Record<string, string>;
+    };
+  }
+) =>
+  as(userId).requests.allow({
+    ...args,
+    shown: args.shown ?? shownIn(await as(ADMIN).requests.get({ id: args.id })),
   } as never);
 
 const repo = () =>
@@ -303,11 +324,34 @@ async function world() {
   return { mac, agent, macKey, agentKey, device };
 }
 
+/** What the request's page showed: sent back with Allow. */
+const shownIn = (r: {
+  lines: readonly { permission: string }[];
+  preview: {
+    ceilingRaise: { permissions: readonly string[] } | null;
+  } | null;
+}) => ({
+  permissions: r.lines.map((l) => l.permission),
+  computer: [...(r.preview?.ceilingRaise?.permissions ?? [])],
+});
+
 const T0 = Date.parse("2026-11-29T08:00:00Z");
 
 beforeAll(async () => {
   for (const value of Object.values(schema)) {
+    // The outbox and the session blocks are their migrations': their ids,
+    // order and open-row uniqueness are what an owe and a block rely on.
+    if (value === schema.eventOutbox || value === schema.sessionBlocks)
+      continue;
     if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
+  }
+  for (const file of ["0502_event_outbox.sql", "0572_session_blocks.sql"]) {
+    await h.client!.exec(
+      readFileSync(
+        resolve(__dirname, "../../../database/migrations", file),
+        "utf8"
+      )
+    );
   }
   // The one-open-request rule is the partial unique index, not the code.
   await h.client!.exec(
@@ -681,7 +725,7 @@ describe("access.requests", () => {
       ])
     ).rows;
 
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(res.request).toMatchObject({ status: "allowed", missing: [] });
     // The key keeps what it had (stored as `entity.*.read`) and gains these.
@@ -694,7 +738,7 @@ describe("access.requests", () => {
       ])
     ).rows;
     expect(keysAfter).toEqual(keysBefore);
-    await expect(as(OWNER).requests.allow({ id })).rejects.toMatchObject({
+    await expect(allowAs(OWNER, { id })).rejects.toMatchObject({
       code: "CONFLICT",
     });
   });
@@ -729,7 +773,7 @@ describe("access.requests", () => {
     const read = await as(OWNER).requests.get({ id });
     expect(read.missing).toEqual(["document.update"]);
 
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(res.request).toMatchObject({ status: "allowed", missing: [] });
     expect(await livePerms(w.macKey)).toContain("document.update");
@@ -750,7 +794,7 @@ describe("access.requests", () => {
     expect(read.missing).toEqual(["document.update"]);
     const keyBefore = await livePerms(w.macKey);
 
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(res.change).toBeNull();
     expect(await livePerms(w.macKey)).toEqual(
@@ -778,22 +822,252 @@ describe("access.requests", () => {
     const read = await as(ADMIN).requests.get({ id });
     expect(read.preview?.ceilingRaise).toMatchObject({
       computer: { kind: "computer", id: w.mac },
-      levels: { agents: "see" },
+      permissions: ["agent.read"],
     });
-    expect(read.preview?.described).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ key: "ceiling", areas: ["agents"] }),
-      ])
-    );
-    await expect(as(ADMIN).requests.allow({ id })).rejects.toMatchObject({
+    await expect(allowAs(ADMIN, { id })).rejects.toMatchObject({
       code: "PRECONDITION_FAILED",
     });
     expect(await livePerms(w.agentKey)).not.toContain("agent.read");
     expect(await livePerms(w.macKey)).not.toContain("agent.read");
 
-    const res = await as(ADMIN).requests.allow({ id, raiseComputer: true });
+    const res = await allowAs(ADMIN, {
+      id,
+      raiseComputer: true,
+      shown: shownIn(read),
+    });
     expect(res.status).toBe("applied");
     expect(await livePerms(w.macKey)).toContain("agent.read");
+    expect(await livePerms(w.agentKey)).toContain("agent.read");
+  });
+
+  it("a read its computer's keys lack is asked for as such, and Allow raises exactly it, so the key keeps it", async () => {
+    // `perf.read`: no area names it. `tool.read`: its area is already at See
+    // on the computer (it holds `agent.read`), so no area level says it.
+    for (const permission of ["perf.read", "tool.read"]) {
+      const w = await world();
+      await grant(w.macKey, w.mac, [
+        "entity.read",
+        "entity.create",
+        "agent.read",
+      ]);
+      const id = await filed(w.agentKey, [permission]);
+      const read = await as(ADMIN).requests.get({ id });
+      expect(read.preview?.ceilingRaise).toMatchObject({
+        computer: { kind: "computer", id: w.mac },
+        permissions: [permission],
+      });
+      const macBefore = await livePerms(w.macKey);
+      await expect(allowAs(ADMIN, { id })).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+      });
+      expect(await livePerms(w.macKey)).toEqual(macBefore);
+      expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
+
+      const res = await allowAs(ADMIN, {
+        id,
+        raiseComputer: true,
+        shown: shownIn(read),
+      });
+      expect(res.request).toMatchObject({ status: "allowed", missing: [] });
+      expect(await livePerms(w.agentKey)).toContain(permission);
+      // The computer gains that permission and nothing else.
+      expect((await livePerms(w.macKey)).sort()).toEqual(
+        [...macBefore, permission].sort()
+      );
+    }
+  });
+
+  it("Allow less asks the same consent for a read its computer's keys lack", async () => {
+    const w = await world();
+    await grant(w.macKey, w.mac, [
+      "entity.read",
+      "entity.create",
+      "agent.read",
+    ]);
+    const id = await filed(w.agentKey, ["tool.read", "document.update"]);
+    const less = { id, levels: { agents: "see" as const } };
+    await expect(allowAs(ADMIN, less)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    const res = await allowAs(ADMIN, {
+      ...less,
+      raiseComputer: true,
+      shown: shownIn(await as(ADMIN).requests.get({ id })),
+    });
+    expect(res.request.status).toBe("allowed");
+    expect(await livePerms(w.agentKey)).toContain("tool.read");
+    expect(await livePerms(w.macKey)).not.toContain("document.update");
+  });
+
+  it("an Allow that did not reach the key is refused and stays open", async () => {
+    const w = await world();
+    await grant(w.macKey, w.mac, [
+      "entity.read",
+      "entity.create",
+      "agent.read",
+    ]);
+    const id = await filed(w.agentKey, ["agent.read"]);
+    // The computer's key loses it after the Allow read it (its first write).
+    const attachMany = GrantRepository.prototype.attachMany;
+    const spy = vi
+      .spyOn(GrantRepository.prototype, "attachMany")
+      .mockImplementationOnce(async function (this: GrantRepository, rows) {
+        spy.mockRestore();
+        await attachMany.call(this, [
+          {
+            apiKeyId: w.macKey,
+            principalUserId: w.mac,
+            onBehalfOf: OWNER,
+            permissions: ["entity.read"],
+            expiresAt: null,
+            createdBy: OWNER,
+          },
+        ]);
+        return attachMany.call(this, rows);
+      });
+    await expect(allowAs(ADMIN, { id })).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("did not reach its key"),
+    });
+    expect(await livePerms(w.agentKey)).not.toContain("agent.read");
+    expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
+  });
+
+  it("an agent held by its stored list keeps the read an Allow gives with a write", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["perf.read", "document.update"]);
+    const res = await allowAs(ADMIN, { id });
+    expect(res.request).toMatchObject({ status: "allowed", missing: [] });
+    expect(await livePerms(w.macKey)).toEqual(
+      expect.arrayContaining(["perf.read", "document.update"])
+    );
+  });
+
+  it("what the computer lacks is read where the key works, and it gains it only there", async () => {
+    const w = await world();
+    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    const at = (
+      keyId: string,
+      principal: string,
+      workspaceId: string,
+      permissions: string[]
+    ) => ({
+      apiKeyId: keyId,
+      principalUserId: principal,
+      onBehalfOf: OWNER,
+      permissions,
+      workspaceIds: [workspaceId],
+      expiresAt: null,
+      createdBy: OWNER,
+    });
+    await repo().attachMany([
+      at(w.macKey, w.mac, a!, ["entity.read", "perf.read"]),
+      {
+        ...at(w.macKey, w.mac, b!, ["entity.read"]),
+        workspaceIds: [b!, c!],
+      },
+    ]);
+    await repo().attachMany([at(w.agentKey, w.agent, b!, ["entity.read"])]);
+    const id = await filed(w.agentKey, ["perf.read"]);
+    const read = await as(ADMIN).requests.get({ id });
+    expect(read.preview?.ceilingRaise?.permissions).toEqual(["perf.read"]);
+
+    const res = await allowAs(ADMIN, {
+      id,
+      raiseComputer: true,
+      shown: shownIn(read),
+    });
+    expect(res.request.status).toBe("allowed");
+    const placesOf = async (keyId: string) =>
+      ((await repo().reachForKeys([keyId])).get(keyId)?.grants ?? [])
+        .filter((g) => g.permissions.includes("perf.read"))
+        .flatMap((g) => [...(g.workspaceIds ?? ["anywhere"])])
+        .sort();
+    expect(await placesOf(w.agentKey)).toEqual([b]);
+    expect(await placesOf(w.macKey)).toEqual([a!, b!].sort());
+  });
+
+  it("a plain Allow gives the computer exactly what was asked, never the area around it", async () => {
+    const w = await world();
+    const macBefore = await livePerms(w.macKey);
+    const id = await filed(w.agentKey, ["agent.read"]);
+    const read = await as(ADMIN).requests.get({ id });
+    await allowAs(ADMIN, {
+      id,
+      raiseComputer: true,
+      shown: shownIn(read),
+    });
+    expect((await livePerms(w.macKey)).sort()).toEqual(
+      [...macBefore, "agent.read"].sort()
+    );
+  });
+
+  it("a request that asks more than the person was shown is not allowed: nothing is written", async () => {
+    const w = await world();
+    const id = await filed(w.agentKey, ["agent.read"]);
+    const shown = shownIn(await as(ADMIN).requests.get({ id }));
+    await filed(w.agentKey, ["document.delete"]);
+    const before = [await livePerms(w.macKey), await livePerms(w.agentKey)];
+    await expect(
+      allowAs(ADMIN, { id, raiseComputer: true, shown })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect([await livePerms(w.macKey), await livePerms(w.agentKey)]).toEqual(
+      before
+    );
+    expect((await as(ADMIN).requests.get({ id })).status).toBe("open");
+    // A consent names what it was given for.
+    await expect(
+      as(ADMIN).requests.allow({ id, raiseComputer: true } as never)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("Allow without what was shown is refused, and a list read before a later ask is not allowed", async () => {
+    const w = await world();
+    const id = await filed(w.macKey, ["agent.read"]);
+    const before = await livePerms(w.macKey);
+    await expect(
+      as(OWNER).requests.allow({ id } as never)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // A row drawn now, then a later ask merges into the same open request.
+    const [row] = await as(OWNER).refused({
+      holder: { kind: "device", id: w.device },
+    });
+    expect(row!.requestPermissions).toEqual(["agent.read"]);
+    await filed(w.macKey, ["document.delete"]);
+    await expect(
+      as(OWNER).requests.allow({
+        id,
+        shown: { permissions: [...row!.requestPermissions!], computer: [] },
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await livePerms(w.macKey)).toEqual(before);
+    const rows = await as(OWNER).refused({
+      holder: { kind: "device", id: w.device },
+    });
+    for (const r of rows)
+      expect([...r.requestPermissions!].sort()).toEqual([
+        "agent.read",
+        "document.delete",
+      ]);
+  });
+
+  it("Allow less raises the computer's areas only as far as was shown", async () => {
+    const w = await world();
+    const id = await filed(w.agentKey, ["agent.read"]);
+    const shown = shownIn(await as(ADMIN).requests.get({ id }));
+    const before = [await livePerms(w.macKey), await livePerms(w.agentKey)];
+    const allowLess = (areas: { agents?: "see" }) =>
+      allowAs(ADMIN, {
+        id,
+        levels: { agents: "see" },
+        raiseComputer: true,
+        shown: { ...shown, areas },
+      });
+    await expect(allowLess({})).rejects.toMatchObject({ code: "CONFLICT" });
+    expect([await livePerms(w.macKey), await livePerms(w.agentKey)]).toEqual(
+      before
+    );
+    await allowLess({ agents: "see" });
     expect(await livePerms(w.agentKey)).toContain("agent.read");
   });
 
@@ -803,7 +1077,7 @@ describe("access.requests", () => {
     // The limit check proposes for anyone who is not deciding the request
     // (agent.updateCapabilities is an admin-floor act).
     h.limitVerdict = "propose";
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res).toMatchObject({
       status: "applied",
       keyChanged: true,
@@ -860,7 +1134,7 @@ describe("access.requests", () => {
     const w = await world();
     const id = await filed(w.macKey, ["document.update"]);
     h.limitVerdict = "deny";
-    await expect(as(OWNER).requests.allow({ id })).rejects.toMatchObject({
+    await expect(allowAs(OWNER, { id })).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
     expect(await livePerms(w.macKey)).not.toContain("document.update");
@@ -872,7 +1146,7 @@ describe("access.requests", () => {
     // The computer's key allows seeing agents: only its LIMIT refuses the write.
     await grant(w.macKey, w.mac, ["agent.read"]);
     const id = await filed(w.agentKey, ["agent.read", "document.update"]);
-    const res = await as(ADMIN).requests.allow({
+    const res = await allowAs(ADMIN, {
       id,
       levels: { agents: "see" },
     });
@@ -918,7 +1192,7 @@ describe("access.requests", () => {
   it("Allow less: the levels the person chose in the editor", async () => {
     const w = await world();
     const id = await filed(w.macKey, ["agent.read", "document.update"]);
-    const res = await as(OWNER).requests.allow({
+    const res = await allowAs(OWNER, {
       id,
       levels: { content: "see" },
     });
@@ -968,7 +1242,7 @@ describe("access.requests", () => {
     await expect(as(OTHER).requests.get({ id })).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
-    await expect(as(OTHER).requests.allow({ id })).rejects.toMatchObject({
+    await expect(allowAs(OTHER, { id })).rejects.toMatchObject({
       code: "NOT_FOUND",
     });
     await expect(as(OTHER).requests.dismiss({ id })).rejects.toMatchObject({
@@ -1036,12 +1310,12 @@ describe("who decides a request: the person if they hold it, else the admin (fou
     expect(open!.permissions).toEqual(["health.read"]);
     expect((await read(ADMIN)).map((r) => r.id)).toContain(open!.id);
     expect((await read(OWNER)).map((r) => r.id)).not.toContain(open!.id);
-    await expect(
-      as(OWNER).requests.allow({ id: open!.id })
-    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(allowAs(OWNER, { id: open!.id })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
     expect(await livePerms(w.macKey)).not.toContain("health.read");
     // The admin allows it: the same key gets it.
-    await as(ADMIN).requests.allow({ id: open!.id });
+    await allowAs(ADMIN, { id: open!.id });
     expect(await livePerms(w.macKey)).toContain("health.read");
   });
 
@@ -1089,7 +1363,7 @@ describe("access.refused — Refused lately", () => {
       as(OTHER).refused({ holder: { kind: "device", id: w.device } })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
 
-    await as(OWNER).requests.allow({ id: rows[0]!.requestId! });
+    await allowAs(OWNER, { id: rows[0]!.requestId! });
     expect(
       await as(OWNER).refused({ holder: { kind: "device", id: w.device } })
     ).toEqual([]);
@@ -1159,7 +1433,7 @@ describe("one limit per AI (founder decision 5): on a folded pod, Allow widens O
     expect(read.missing).toEqual(["document.update"]);
     const capsBefore = await capsOf(folded.mac);
 
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(res.request).toMatchObject({ status: "allowed", missing: [] });
     expect(await livePerms(folded.macKey)).toContain("document.update");
@@ -1177,7 +1451,7 @@ describe("one limit per AI (founder decision 5): on a folded pod, Allow widens O
     expect((await as(OWNER).requests.get({ id })).missing).toEqual([
       "document.update",
     ]);
-    const res = await as(OWNER).requests.allow({ id });
+    const res = await allowAs(OWNER, { id });
     expect(res.status).toBe("applied");
     expect(await capsOf(held.mac)).toContain("document.update");
     expect((await gate(held.mac, "document", "update")).verdict).not.toBe(
@@ -1467,6 +1741,7 @@ describe("one card per missing permission (plan aad5dabc S1)", () => {
       allowAccessRequest({
         id: open!.id,
         actorId: OWNER,
+        shown: { permissions: ["agent.read"], computer: [] },
         onAllowed: async () => {
           ran += 1;
         },
@@ -1581,5 +1856,91 @@ describe("one card per missing permission (plan aad5dabc S1)", () => {
       ]);
       expect(await rerun(w.macKey)).toEqual([]);
     });
+  });
+});
+
+describe("a session refused access is blocked until the person decides", () => {
+  const decidedFacts = async (requestId: string) =>
+    (
+      await h.client!.query<{ payload: { data: Record<string, unknown> } }>(
+        `select payload from event_outbox
+          where type = 'access_request.decided.completed'
+            and payload -> 'data' ->> 'requestId' = $1`,
+        [requestId]
+      )
+    ).rows.map((r) => r.payload.data);
+  // The built-in rule's own effect (the job that runs it is proven by
+  // `converted-notice-reactors.pglite.test.ts`).
+  const hear = async (data: Record<string, unknown>) => {
+    const writes = await liftAccessBlockReactionEffect.planFact!(
+      { data, userId: OWNER } as never,
+      {} as never
+    );
+    for (const w of writes) {
+      await liftAccessBlockReactionEffect.apply(w, {} as never);
+    }
+  };
+  const liftedCauses = async (sessionId: string) =>
+    (
+      await h.client!.query<{ lifted_cause: string | null }>(
+        `select lifted_cause from session_blocks where session_id = $1`,
+        [sessionId]
+      )
+    ).rows.map((r) => r.lifted_cause);
+
+  beforeAll(() => registerSessionRefusalBlocker(raiseAccessBlock));
+  afterAll(() => registerSessionRefusalBlocker(null));
+
+  async function refused() {
+    const w = await world();
+    const sid = await sessionOf(OWNER);
+    const note = () =>
+      runWithNamedSession(sid, () =>
+        noteAccessRefusal({
+          keyId: w.agentKey,
+          permissions: ["agent.read"],
+          door: "synap_list_agents",
+        })
+      );
+    const id = (await note())!;
+    return { ...w, sid, id, note };
+  }
+
+  it("Allow lifts the block; a repeated refusal and a redelivered decision change nothing", async () => {
+    const r = await refused();
+    const [block] = await readOpenBlocks([r.sid]);
+    expect(block).toMatchObject({
+      what: "access_refused",
+      agentUserId: r.agent,
+      liftedBy: "person",
+      fix: { door: "access-request:allow", ref: r.id },
+    });
+    expect("reason" in block!.why && block!.why.reason).toContain(
+      "Access refused"
+    );
+    resetRefusalWindow();
+    await r.note();
+    expect(await readOpenBlocks([r.sid])).toHaveLength(1);
+
+    // Its computer lacks the permission too: the Allow raises its limit.
+    await allowAs(OWNER, {
+      id: r.id,
+      raiseComputer: true,
+      shown: shownIn(await as(OWNER).requests.get({ id: r.id })),
+    });
+    const [fact] = await decidedFacts(r.id);
+    expect(fact).toMatchObject({ status: "allowed", decidedByUserId: OWNER });
+    await hear(fact!);
+    await hear(fact!);
+    expect(await readOpenBlocks([r.sid])).toEqual([]);
+    expect(await liftedCauses(r.sid)).toEqual(["door_used"]);
+  });
+
+  it("Not now lifts it too: its door is gone", async () => {
+    const r = await refused();
+    await as(OWNER).requests.dismiss({ id: r.id });
+    const [fact] = await decidedFacts(r.id);
+    await hear(fact!);
+    expect(await liftedCauses(r.sid)).toEqual(["cleared_by_fact"]);
   });
 });

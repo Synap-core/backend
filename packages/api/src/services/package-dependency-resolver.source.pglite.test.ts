@@ -128,6 +128,7 @@ vi.mock("./capabilities/create-from-definition.js", () => ({
 
 import { officialCatalogUrl } from "@synap/jobs/workers/cp-catalog-sync.js";
 import {
+  capabilities,
   podSettings,
   cpCatalogCache,
   skills,
@@ -136,6 +137,7 @@ import {
 } from "@synap/database/schema";
 import { pgliteSchemaDdl } from "../__tests__/pglite-ddl.js";
 import type { TemplateDependency } from "@synap/database";
+import { planPackInstall } from "./capabilities/pack-install-plan.js";
 import {
   resolvePackageDependencies,
   type PackageDependencyResolverDefinition,
@@ -148,6 +150,7 @@ const q = <T>(sql: string, params?: unknown[]) =>
 beforeAll(async () => {
   await h.client!.exec(
     pgliteSchemaDdl([
+      capabilities,
       podSettings,
       cpCatalogCache,
       skills,
@@ -167,6 +170,7 @@ const listed = (source: string, kind: string, slug: string) =>
 beforeEach(async () => {
   await h.client!.exec(`
     delete from pod_settings; delete from cp_catalog_cache; delete from skills;
+    delete from capabilities;
     delete from workspaces; delete from workspace_members;
   `);
   h.installs.length = 0;
@@ -255,6 +259,45 @@ describe("a pack from an added source resolves its dependencies from it", () => 
     expect(again.installed[0]?.action).toBe("found");
     expect(h.installs).toHaveLength(1);
   });
+
+  it.each([
+    ["listed by it still", true, null],
+    ["no longer listed", false, null],
+    ["in the space it installs into", true, randomUUID()],
+  ])(
+    "a capability installed from the source, %s, is found by the plan and by the install",
+    async (_what, isListed, home) => {
+      if (isListed) await listed("acme", "capability", "mailer");
+      await q(
+        `insert into capabilities (id, name, created_by, workspace_id, template_key, metadata) values ($1, 'Mailer', $2, $3, 'mailer', '{"templateKey":"mailer","catalogSource":"acme"}'::jsonb)`,
+        [randomUUID(), USER, home]
+      );
+      const deps: TemplateDependency[] = [
+        { slug: "mailer", kind: "capability", relation: "require" },
+      ];
+      const plan = await planPackInstall({
+        definition: PACK(deps),
+        userId: USER,
+        source: "acme",
+        workspaceId: home,
+        selfSlug: "acme/pack",
+      });
+      expect(plan.failures).toEqual([]);
+      expect(JSON.stringify(plan)).toContain('"action":"found"');
+      const res = await resolvePackageDependencies({
+        definition: PACK(deps),
+        userId: USER,
+        source: "acme",
+        workspaceId: home,
+        selfSlug: "acme/pack",
+      });
+      expect(res.installed[0]).toMatchObject({
+        slug: "mailer",
+        action: "found",
+      });
+      expect(h.installs).toEqual([]);
+    }
+  );
 
   it("an official skill wins over the same slug in the source", async () => {
     await listed(officialCatalogUrl(), "skill", "seo");

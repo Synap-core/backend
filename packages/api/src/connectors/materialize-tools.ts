@@ -17,19 +17,26 @@
  * tool already carries verbs.
  */
 
-import { db, eq, and, isNull, drizzleSql } from "@synap/database";
+import { db, eq, and, inArray, isNull, drizzleSql } from "@synap/database";
 import {
   tools,
   capabilities as capabilitiesTable,
   proposals,
 } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
+import { isCodeHostProvider } from "@synap-core/types/service-marks";
+import { SYNAP_CATALOG } from "../services/capabilities/container-address.js";
 import { createCapabilityFromDefinition } from "../services/capabilities/create-from-definition.js";
 import {
   fetchCPCapabilityTemplate,
   fetchCPCapabilityTemplates,
 } from "../services/capabilities/cp-template-client.js";
 import { pickProviderTemplate } from "./provider-template.js";
+import {
+  enableInstalledActions,
+  installEnableMode,
+} from "../services/capabilities/enable-on-install.js";
+import { isPodAdmin } from "../utils/workspace-role.js";
 import { capabilityContainersRouter } from "../routers/capability-containers.js";
 import type { Context } from "../types/context.js";
 
@@ -189,6 +196,49 @@ export function annotateProviderPendingInstall<
 }
 
 /**
+ * Does this provider row's package carry verbs, i.e. is it installed? A tool
+ * with ways to connect keeps its verb catalog on its anchor, while the
+ * credentialRef sits on the way row (`methodOf` = the anchor, `tool-methods.ts`):
+ * read there. Reading the way row's own, always empty, list re-applied the
+ * catalog's newest version at every refresh, with no update approved.
+ */
+async function carriesVerbs(row: {
+  capabilities: unknown;
+  methodOf?: string | null;
+}): Promise<boolean> {
+  let verbs = row.capabilities;
+  if (row.methodOf) {
+    const [anchor] = await db
+      .select({ capabilities: tools.capabilities })
+      .from(tools)
+      .where(eq(tools.id, row.methodOf))
+      .limit(1);
+    verbs = anchor?.capabilities;
+  }
+  return Array.isArray(verbs) && verbs.length > 0;
+}
+
+/** Of these `nango://` refs, the ones whose pod-wide provider tool is installed with verbs. */
+export async function installedProviderRefs(
+  refs: string[]
+): Promise<Set<string>> {
+  if (refs.length === 0) return new Set();
+  const rows = await db
+    .select({
+      ref: tools.credentialRef,
+      capabilities: tools.capabilities,
+      methodOf: tools.methodOf,
+    })
+    .from(tools)
+    .where(and(inArray(tools.credentialRef, refs), isNull(tools.workspaceId)));
+  const installed = new Set<string>();
+  for (const row of rows) {
+    if (row.ref && (await carriesVerbs(row))) installed.add(row.ref);
+  }
+  return installed;
+}
+
+/**
  * The pending install of a family template: the governed apply files the
  * template's container as a `capability.create` proposal carrying its address
  * (`templateKey`). While one is pending the install waits on review, so it is
@@ -209,6 +259,74 @@ async function findPendingTemplateInstall(
     )
     .limit(20);
   return rows.map((r) => r.id);
+}
+
+/**
+ * Of these connected providers, the ones whose family-template install waits
+ * on an approval (a pending `capability.create` at the template's address).
+ * READ-ONLY: files and applies nothing, so a door that only reports (an app's
+ * provider list) can say "connected, waiting for an admin" without the side
+ * effects of {@link materializeConnectorTools}. A provider with no catalog
+ * template installs nothing, so it never waits.
+ */
+export async function providersAwaitingInstall(
+  providers: string[]
+): Promise<Set<string>> {
+  const waiting = new Set<string>();
+  const wanted = providers.filter((p) => !isCodeHostProvider(p));
+  if (wanted.length === 0) return waiting;
+  const catalog = await fetchCPCapabilityTemplates();
+  for (const provider of wanted) {
+    const resolved = pickProviderTemplate(provider, catalog);
+    if (resolved.status !== "found") continue;
+    if ((await findPendingTemplateInstall(resolved.key)).length > 0) {
+      waiting.add(provider);
+    }
+  }
+  return waiting;
+}
+
+/**
+ * Does the person who just connected a tool turn on what they connected?
+ * Only a pod owner or admin, signed in as themselves (a person's session: no
+ * key, no acting agent, not a Hub caller). A member never turns on something
+ * the whole pod then uses, and an agent or an app's key never gains anything.
+ * Turning on changes no per-use rule: a verb that sends, deletes or pays still
+ * asks before each run.
+ */
+async function connectEnables(ctx: Context, userId: string): Promise<boolean> {
+  if (installEnableMode(ctx) !== "all") return false;
+  return isPodAdmin(userId);
+}
+
+/**
+ * Turn on the provider tool the owner or admin just connected, and the verbs
+ * its apply seeded. Its own failure is logged as itself: the install DID land,
+ * only turning it on did not, and the person can still turn it on in Tools.
+ */
+async function turnOnWhatWasConnected(
+  ctx: Context,
+  userId: string,
+  toolId: string,
+  created: Parameters<typeof enableInstalledActions>[0]["created"]
+): Promise<void> {
+  try {
+    if (!(await connectEnables(ctx, userId))) return;
+    await enableInstalledActions({
+      userId,
+      mode: "all",
+      created: {
+        ...created,
+        tools: (created.tools ?? []).filter((t) => t.toolId === toolId),
+      },
+      door: "connectProvider",
+    });
+  } catch (err) {
+    logger.warn(
+      { toolId, err: String(err) },
+      "connect: installed, but turning on what was connected failed; it stays off"
+    );
+  }
 }
 
 /**
@@ -242,8 +360,14 @@ export async function materializeConnectorTools(
   const displayNameByProvider = new Map(
     integrations.map((i) => [i.uniqueKey, i.displayName])
   );
+  // GitHub is never brokered (finding 63c42dc7): the Control Plane's verified
+  // code-host connection serves it. A leftover Nango GitHub connection (an
+  // older sign-in) makes NO tool: a second pod-wide `github` row made every
+  // read by name fail as "not unique" next to the catalog's own GitHub tool.
   const connectedProviders = Array.from(
-    new Set(connections.map((c) => c.provider))
+    new Set(
+      connections.map((c) => c.provider).filter((p) => !isCodeHostProvider(p))
+    )
   );
 
   const toolIds: string[] = [];
@@ -262,7 +386,12 @@ export async function materializeConnectorTools(
     const displayName = displayNameByProvider.get(provider) ?? provider;
 
     const existing = await db
-      .select({ id: tools.id, capabilities: tools.capabilities })
+      .select({
+        id: tools.id,
+        capabilities: tools.capabilities,
+        methodOf: tools.methodOf,
+        approved: tools.approved,
+      })
       .from(tools)
       .where(
         and(eq(tools.credentialRef, credentialRef), isNull(tools.workspaceId))
@@ -273,12 +402,15 @@ export async function materializeConnectorTools(
     // Whether the resolved tool already carries a verb catalog — gates the
     // connect↔apply family-template application so re-syncs don't re-run it.
     let hasVerbs = false;
+    // Was the provider tool ON before this apply? A row this run inserts is
+    // born approved; an existing one counts only when it is approved. A tool a
+    // person turned off is never turned back on here.
+    let wasOn = false;
 
     if (existing[0]) {
+      wasOn = existing[0].approved === true;
       toolId = existing[0].id;
-      hasVerbs = Array.isArray(existing[0].capabilities)
-        ? existing[0].capabilities.length > 0
-        : false;
+      hasVerbs = await carriesVerbs(existing[0]);
     } else {
       const inserted = await db
         .insert(tools)
@@ -302,11 +434,16 @@ export async function materializeConnectorTools(
 
       if (inserted[0]) {
         toolId = inserted[0].id;
+        wasOn = true;
       } else {
         // Lost the race — the row exists now; pick it up so the caller still
         // gets its id (and the next sync/refetch surfaces it).
         const found = await db
-          .select({ id: tools.id, capabilities: tools.capabilities })
+          .select({
+            id: tools.id,
+            capabilities: tools.capabilities,
+            methodOf: tools.methodOf,
+          })
           .from(tools)
           .where(
             and(
@@ -317,9 +454,7 @@ export async function materializeConnectorTools(
           .limit(1);
         if (found[0]) {
           toolId = found[0].id;
-          hasVerbs = Array.isArray(found[0].capabilities)
-            ? found[0].capabilities.length > 0
-            : false;
+          hasVerbs = await carriesVerbs(found[0]);
         }
       }
     }
@@ -380,7 +515,9 @@ export async function materializeConnectorTools(
       // Pod-wide apply: no workspace lens (the connected provider tool is
       // pod-wide). The acting user owns the seeded vault/grants.
       const applyCtx = { ...ctx, workspaceId: null } as unknown as Context;
-      const result = await createCapabilityFromDefinition(def, {}, applyCtx);
+      const result = await createCapabilityFromDefinition(def, {}, applyCtx, {
+        catalogSource: SYNAP_CATALOG,
+      });
       if (result.proposals.length > 0) {
         // Governed: the caller could not install it directly. Nothing is
         // applied yet — report it, never as `applied`.
@@ -388,6 +525,13 @@ export async function materializeConnectorTools(
         continue;
       }
       applied.push(provider);
+      // The owner or an admin connected this tool for themselves: what they
+      // just connected goes on, with no second approval to file and wait for.
+      // Only a tool that was on before the apply (see `wasOn`) and only the
+      // tool this connection owns, never a row someone turned off.
+      if (wasOn) {
+        await turnOnWhatWasConnected(ctx, userId, toolId, result.created);
+      }
     } catch (err) {
       // Graceful degrade — keep the bare tool; the connection still works, it
       // just lacks the structured verb catalog until applied explicitly.

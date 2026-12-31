@@ -24,9 +24,10 @@ export interface ApprovalRun {
   proposalId: string;
   /**
    * `run`: one approved verb's run (an async verb, report 48dbf93b), said as
-   * a run, never as records. Absent from a pod older than this field: records.
+   * a run, never as records. `removal`: many records deleted at once, `failed`
+   * those it kept. Absent from a pod older than this field: records.
    */
-  kind?: "records" | "run";
+  kind?: "records" | "run" | "removal";
   state: "queued" | "running" | "succeeded" | "failed" | "stalled";
   phase: "entities" | "relations" | "finishing" | null;
   total: number;
@@ -171,11 +172,41 @@ function runCopy(run: ApprovalRun, t: T): ApprovalProgressCopy {
   }
 }
 
+/** Many records deleted at once: how far, then how many went and stayed. */
+function removalCopy(run: ApprovalRun, t: T): ApprovalProgressCopy {
+  const of = { done: n(run.done), total: n(run.total) };
+  const kept = run.failed > 0 ? t("removal.kept", num(run.failed)) : null;
+  const stopped = run.state === "failed" || run.state === "stalled";
+  const succeeded = run.state === "succeeded";
+  return {
+    tone: stopped ? "danger" : succeeded ? "success" : "default",
+    busy: !stopped && !succeeded,
+    title:
+      run.state === "queued"
+        ? t("removal.queued", num(run.total))
+        : succeeded
+          ? t("removal.done", num(run.total - run.failed))
+          : t(stopped ? "stopped.title" : "removal.running", of),
+    detail: stopped
+      ? (readableError(run.error) ?? t("removal.stoppedDetail"))
+      : run.state === "queued"
+        ? t("queued.detail")
+        : kept,
+    percent: run.state === "queued" ? null : percentOf(run),
+    door: succeeded
+      ? { kind: "object", objectKind: "proposal", id: run.proposalId }
+      : null,
+    ...(succeeded ? { doorLabel: t("removal.door") } : {}),
+    resumable: stopped,
+  };
+}
+
 export function approvalProgressCopy(
   run: ApprovalRun,
   t: T = approvalProgressT()
 ): ApprovalProgressCopy {
   if (run.kind === "run") return runCopy(run, t);
+  if (run.kind === "removal") return removalCopy(run, t);
   const counts = countsLine(run, t);
   const of = { done: n(run.done), total: n(run.total) };
   switch (run.state) {

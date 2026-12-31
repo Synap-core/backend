@@ -48,6 +48,18 @@ describe("buildImportTitle", () => {
     );
   });
 
+  it("says a project the pod holds is reused, never created", () => {
+    expect(
+      buildImportTitle([
+        ...ents("note", 2),
+        {
+          op: "create_project",
+          existingProjectId: "40c8eae1-9612-4ea1-906a-e9dcdd32f099",
+        },
+      ])
+    ).toBe("Import 2 notes, reusing 1 project");
+  });
+
   it("folds kinds past three into a counted remainder and counts files", () => {
     expect(
       buildImportTitle(

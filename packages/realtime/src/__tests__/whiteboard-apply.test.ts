@@ -398,6 +398,66 @@ describe("applyWhiteboardRecords: a CLOSED board", () => {
   });
 });
 
+describe("applyWhiteboardRecords: an agent's OWN PENDING pieces", () => {
+  const own = (x: number): YjsRoomApplyRequest => ({
+    documentId: BOARD,
+    own: { by: AGENT, patch: [{ shapeId: "shape:b", x }] },
+    origin: "synap-place:agent-1",
+  });
+
+  // Reverting line: yjs-server `own: request.own` (and `restore: request.restore`).
+  it("changes the live piece, says what it changed, and puts it back", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    await s.applyWhiteboardRecords(ROOM, put(pendingShape("shape:b", 1)));
+    const reply = await s.applyWhiteboardRecords(ROOM, own(70));
+    expect(doc.getMap(MAP).toJSON()["shape:b"]).toEqual(
+      pendingShape("shape:b", 70)
+    );
+    expect(reply.undo).toHaveLength(1);
+    const undone = await s.applyWhiteboardRecords(ROOM, {
+      documentId: BOARD,
+      restore: reply.undo,
+      origin: "synap-undo:u",
+    });
+    expect(undone).toMatchObject({ restored: ["shape:b"], left: [] });
+    expect(doc.getMap(MAP).toJSON()["shape:b"].x).toBe(1);
+    // Saved, not only live.
+    expect(storedRecords()["shape:b"].x).toBe(1);
+  });
+
+  // Reverting line: apply.ts, the `if (ops.own)` block that throws.
+  it("judged on the board as it is at the write: a piece kept since is not touched", async () => {
+    const s = server();
+    const doc = roomDoc();
+    await s.persistence.bindState(ROOM, doc);
+    await s.applyWhiteboardRecords(ROOM, put(pendingShape("shape:b", 1)));
+    // The door read it pending; the person keeps it before the write arrives.
+    const kept = { ...pendingShape("shape:b", 1), meta: { placedBy: AGENT } };
+    doc.getMap(MAP).set("shape:b", kept);
+    await expect(s.applyWhiteboardRecords(ROOM, own(70))).rejects.toMatchObject(
+      { reason: "not_own_pending", status: 409 }
+    );
+    expect(doc.getMap(MAP).toJSON()["shape:b"]).toEqual(kept);
+  });
+
+  // Reverting line: bridge `if (own === null)`.
+  it("the bridge takes own and restore, and refuses an own that names nobody", () => {
+    const read = (body: object) =>
+      parseYjsApplyRequest(ROOM, { documentId: BOARD, origin: "o", ...body });
+    expect(read(own(5))).toMatchObject({
+      ok: true,
+      request: { own: { by: AGENT, patch: [{ shapeId: "shape:b", x: 5 }] } },
+    });
+    for (const by of [undefined, { userId: "u" }])
+      expect(read({ own: { by, remove: ["shape:b"] } }).ok).toBe(false);
+    expect(
+      read({ restore: [{ id: "page:p", before: {}, after: null }] }).ok
+    ).toBe(false);
+  });
+});
+
 describe("the join race: a person opens the board while the door writes", () => {
   it("write first, join during it → the join loads the written file", async () => {
     const s = server();
@@ -519,7 +579,51 @@ describe("parseYjsApplyRequest (the bridge's body check)", () => {
         put: [{ ...shape("shape:big"), props: { x: "a".repeat(300_000) } }],
       },
     ],
+    [
+      "an asset larger than the record cap",
+      ROOM,
+      {
+        documentId: BOARD,
+        origin: "o",
+        put: [
+          {
+            id: "asset:big",
+            typeName: "asset",
+            props: { src: "a".repeat(300_000) },
+          },
+        ],
+      },
+    ],
+    [
+      "an asset whose id is not an asset id",
+      ROOM,
+      {
+        documentId: BOARD,
+        origin: "o",
+        put: [{ id: "shape:a", typeName: "asset" }],
+      },
+    ],
   ])("refuses %s", (_n, room, body) => {
     expect(parseYjsApplyRequest(room, body).ok).toBe(false);
+  });
+
+  it("takes an image piece's asset record (an SVG at its 100 000-char cap)", () => {
+    // 100 000 chars of SVG as base64 is ~134 000 chars: under the record cap.
+    const r = parseYjsApplyRequest(ROOM, {
+      documentId: BOARD,
+      origin: "o",
+      put: [
+        {
+          id: "asset:synap-placed-x-0",
+          typeName: "asset",
+          type: "image",
+          props: {
+            src: `data:image/svg+xml;base64,${"A".repeat(133_336)}`,
+          },
+        },
+        shape("shape:img"),
+      ],
+    });
+    expect(r.ok).toBe(true);
   });
 });

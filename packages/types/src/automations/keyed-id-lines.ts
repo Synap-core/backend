@@ -20,6 +20,24 @@ export const KEYED_ID_MIN_PREFIX = 6;
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const ID_TOKEN_RE = /^[0-9a-f][0-9a-f-]*$/;
 
+const LEAD_MARKS = new Set(["`", "*", "_", "("]);
+const TRAIL_MARKS = new Set(["`", "*", "_", ")", "."]);
+
+/**
+ * The token without the backticks, emphasis and brackets around it: one pass
+ * from each end. Not a regex: an unanchored `[...]+$` is retried from every
+ * position, so one long token of marks took time in the square of its length
+ * (security review 24 Dec, finding f37c7b95: 65k backticks in a merged PR
+ * body held the jobs worker about 6.6 s).
+ */
+function stripMarks(raw: string): string {
+  let start = 0;
+  let end = raw.length;
+  while (start < end && LEAD_MARKS.has(raw[start] as string)) start++;
+  while (end > start && TRAIL_MARKS.has(raw[end - 1] as string)) end--;
+  return raw.slice(start, end);
+}
+
 /** Is `key` a key the grammar can read? */
 export function isKeyedLineKey(key: unknown): key is string {
   return typeof key === "string" && KEY_RE.test(key);
@@ -40,7 +58,7 @@ export function parseKeyedIdLines(
   const ids = new Set<string>();
   for (const match of text.matchAll(line)) {
     for (const raw of (match[1] ?? "").split(/[\s,;]+/)) {
-      const token = raw.replace(/^[`*_(]+|[`*_).]+$/g, "").toLowerCase();
+      const token = stripMarks(raw).toLowerCase();
       if (
         token.length >= KEYED_ID_MIN_PREFIX &&
         token.length <= 36 &&

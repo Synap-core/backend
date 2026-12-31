@@ -18,6 +18,8 @@ import {
   offerOfContract,
   setPermission,
   toggleWritePlace,
+  toggleWritePodPlace,
+  writeChoices,
   type ConsentAppWire,
   type ConsentContract,
 } from "./consent-access";
@@ -169,7 +171,11 @@ describe("what Allow sends", () => {
     // Filtered to the offer: a place it may not change things in is never sent (N4).
     const outside = {
       ...askWrite,
-      write: { spaces: ["w-a", "w-elsewhere"], projects: ["p-x"] },
+      write: {
+        spaces: ["w-a", "w-elsewhere"],
+        projects: ["p-x"],
+        podPlace: false,
+      },
     };
     expect(
       allowPayload({
@@ -226,6 +232,149 @@ describe("what Allow sends", () => {
     expect(showsErrorScreen({ kind: "error" }, { ask: null })).toBe(false);
     expect(showsErrorScreen({ kind: "error" }, null)).toBe(true);
     expect(showsErrorScreen({ kind: "idle" }, null)).toBe(false);
+  });
+});
+
+describe("the pod place (decision 097415a5)", () => {
+  const write = (permission: string, podPlace: boolean) => ({
+    permission,
+    tier: "write" as const,
+    reason: podPlace ? "To keep your pod board." : null,
+    kindGroup: null,
+    allSpaces: false,
+    offerable: true,
+    ...(podPlace ? { podPlace: true as const } : {}),
+  });
+  /** post.create declared at the pod place; post.update is not. */
+  const WITH_POD_PLACE: ConsentContract = {
+    ...CONTRACT,
+    asked: {
+      ...CONTRACT.asked,
+      permissions: [
+        CONTRACT.asked.permissions[0]!,
+        write("entity.post.create", true),
+        write("entity.post.update", false),
+      ],
+    },
+    places: {
+      ...CONTRACT.places,
+      write: { ...CONTRACT.places.write, podPlace: ["entity.post.create"] },
+    },
+  };
+
+  it("an offer without it posts exactly as before: no podPlace key anywhere", () => {
+    const offer = offerOfContract(CONTRACT);
+    const draft = toggleWritePlace(firstDraft(offer), "space", "w-a");
+    const p = allowPayload({
+      app: { ask: null },
+      contract: CONTRACT,
+      offer,
+      draft,
+      askWrite: null,
+    });
+    expect(p.access?.write).toEqual({ spaces: ["w-a"], projects: [] });
+    expect(JSON.stringify(p)).not.toContain("podPlace");
+  });
+
+  it("the row is offered and unticked: nothing is sent for it until it is ticked", () => {
+    const offer = offerOfContract(WITH_POD_PLACE);
+    expect(writeChoices(offer).podPlace).toEqual(["entity.post.create"]);
+    const draft = firstDraft(offer);
+    expect(draft.write.podPlace).toBe(false);
+    const p = allowPayload({
+      app: { ask: null },
+      contract: WITH_POD_PLACE,
+      offer,
+      draft: toggleWritePlace(draft, "space", "w-a"),
+      askWrite: null,
+    });
+    expect(p.access?.write).toEqual({ spaces: ["w-a"], projects: [] });
+  });
+
+  it("ticking posts access.write.podPlace = the declared writes that are also chosen", () => {
+    const offer = offerOfContract(WITH_POD_PLACE);
+    const ticked = toggleWritePodPlace(
+      toggleWritePlace(firstDraft(offer), "space", "w-a")
+    );
+    const p = allowPayload({
+      app: { ask: null },
+      contract: WITH_POD_PLACE,
+      offer,
+      draft: ticked,
+      askWrite: null,
+    });
+    // post.update is chosen but never declared there: it stays in the space.
+    expect(p.access?.permissions).toContain("entity.post.update");
+    expect(p.access?.write).toEqual({
+      spaces: ["w-a"],
+      projects: [],
+      podPlace: ["entity.post.create"],
+    });
+    // Unchoosing the declared write drops it from the pod place too.
+    const off = allowPayload({
+      app: { ask: null },
+      contract: WITH_POD_PLACE,
+      offer,
+      draft: setPermission(ticked, "entity.post.create", false),
+      askWrite: null,
+    });
+    expect(off.access?.write).toEqual({ spaces: ["w-a"], projects: [] });
+  });
+
+  it("a write the app did not flag never lands there, even if the list names it", () => {
+    const sloppy: ConsentContract = {
+      ...WITH_POD_PLACE,
+      places: {
+        ...WITH_POD_PLACE.places,
+        write: {
+          ...WITH_POD_PLACE.places.write,
+          podPlace: ["entity.post.create", "entity.post.update"],
+        },
+      },
+    };
+    const offer = offerOfContract(sloppy);
+    expect(writeChoices(offer).podPlace).toEqual(["entity.post.create"]);
+  });
+
+  it("a short ask never reaches the pod place", () => {
+    const offer = offerOfContract(WITH_POD_PLACE);
+    const askWrite = toggleWritePodPlace(firstDraft(offer));
+    const p = allowPayload({
+      app: { ask: PAIRS },
+      contract: {
+        ...WITH_POD_PLACE,
+        ask: {
+          title: "",
+          adds: [],
+          needsWritePlace: true,
+          unavailable: [],
+          connectionPublicId: "app_1",
+        },
+      } as unknown as ConsentContract,
+      offer,
+      draft: null,
+      askWrite,
+    });
+    expect(p).toEqual({ askWritePlace: { spaces: [], projects: [] } });
+  });
+
+  it("accessInput carries the pod place only when it holds some", () => {
+    const base = {
+      permissions: ["entity.post.create"],
+      read: { spaces: [] as string[], projects: [] as string[] },
+    };
+    expect(
+      accessInput({
+        ...base,
+        write: { spaces: [], projects: [], podPlace: [] },
+      }).write
+    ).toEqual({ spaces: [], projects: [] });
+    expect(
+      accessInput({
+        ...base,
+        write: { spaces: [], projects: [], podPlace: ["entity.post.create"] },
+      }).write
+    ).toEqual({ spaces: [], projects: [], podPlace: ["entity.post.create"] });
   });
 });
 

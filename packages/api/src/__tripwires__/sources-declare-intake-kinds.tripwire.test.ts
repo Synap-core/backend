@@ -23,6 +23,11 @@
  *      (`landInboundMessage(` / `recordInboundMessage(`), found by a scan; each
  *      such file is classified in `MESSAGE_DOORS` below, and an unclassified
  *      caller, or a classification whose file no longer calls, is red.
+ *   4. the declared-record engine (`declared-record-kinds.ts`, design D7): a
+ *      tool row's `record.<kind>` keys run with no kind registered in code;
+ *      the runner asks `syncKindsFor`, which builds one handler per key
+ *      (`declaredRecordHandlers`), so a tool whose row it builds a handler for
+ *      is landed by that door (Spotify's tracks and playlists, app-bases #231).
  * Then, against the catalog checked out beside this repo (in CI: app-bases at
  * its `sibling-pins.json` pin): every tool those doors land through declares a
  * kind, and every tool that declares a kind is one of them (a declared kind
@@ -63,6 +68,7 @@ import {
 } from "@synap-core/types/capability-intents";
 import { INBOUND_WEBHOOK_PROVIDERS } from "../services/webhooks/inbound-webhook-providers.js";
 import { toolsForProvider } from "../connectors/provider-template.js";
+import { declaredRecordHandlers } from "../services/event-sync/declared-record-kinds.js";
 
 const API_SRC = join(import.meta.dirname, "..");
 
@@ -209,6 +215,17 @@ describe("sources declare their intake kinds", () => {
       for (const { cap, tool } of tools)
         needTool(cap, tool, `messages via ${file}`);
     }
+
+    // 4. The declared-record engine: the handlers it builds from a row.
+    for (const c of CAPS)
+      for (const tool of c.definition.tools ?? [])
+        if (
+          declaredRecordHandlers(
+            String(tool.name),
+            (tool.metadata ?? null) as Record<string, unknown> | null
+          ).length > 0
+        )
+          needTool(c.key, tool, "declared records");
 
     // Non-vacuity: the derived set covers the doors this was written against.
     expect(required.size).toBeGreaterThanOrEqual(8);

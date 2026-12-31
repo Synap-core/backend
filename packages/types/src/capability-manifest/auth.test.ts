@@ -525,3 +525,24 @@ describe("deriveCapabilityAuth: several ways to connect", () => {
     ).toEqual({ required: true, kind: "vault", binding: "static", scopes: [] });
   });
 });
+
+describe("deriveCapabilityAuth: code-host://github", () => {
+  it("is a connection to make (provider github), not 'nothing needed'", () => {
+    expect(
+      deriveCapabilityAuth({
+        tools: [{ name: "github", credentialRef: "code-host://github" }],
+      })
+    ).toMatchObject({ required: true, kind: "provider", provider: "github" });
+  });
+
+  it("an OAuth provider ref still wins over it (precedence unchanged)", () => {
+    expect(
+      deriveCapabilityAuth({
+        tools: [
+          { name: "a", credentialRef: "code-host://github" },
+          { name: "b", credentialRef: "nango://slack" },
+        ],
+      })
+    ).toMatchObject({ kind: "provider", provider: "slack" });
+  });
+});

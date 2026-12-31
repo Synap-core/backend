@@ -9,7 +9,8 @@
  * column in an INSERT (`default` for the ones not given). Deriving the DDL from
  * `getTableConfig` means a new column joins the fixture by existing.
  *
- * Kept deliberately small: every column, its primary key, and simple defaults
+ * Kept deliberately small: every column, its primary key (one over several
+ * columns too: writers name it in their ON CONFLICT), and simple defaults
  * (numbers, booleans, strings, `gen_random_uuid()` for uuid, `now()` for
  * timestamps, `'{}'` for jsonb). Enums and other non-basic types map to `text`.
  * NOT emitted: NOT NULL, foreign keys, indexes, checks — a test that needs a
@@ -72,7 +73,12 @@ export function pgliteTableDdl(table: PgTable): string {
     }
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  // A key over several columns, which an ON CONFLICT names. As `unique`, not
+  // `primary key`: the latter would add the NOT NULLs left out on purpose.
+  const keys = cfg.primaryKeys.map(
+    (k) => `unique (${k.columns.map((c) => `"${c.name}"`).join(", ")})`
+  );
+  return `create table "${cfg.name}" (${[...cols, ...keys].join(", ")});`;
 }
 
 /**
@@ -96,7 +102,8 @@ const OWING_TABLES: readonly PgTable[] = [
  * `reportRunnerState`: `focus_session.agent_handed` / `.run_ended`), a
  * proposal's review (`transitionProposal` owes `proposal.approved` /
  * `.rejected` in its move's statement, E-β2), a notification
- * (`NotificationService.create` owes `notification.created`). A fixture that
+ * (`NotificationService.create` owes `notification.created`), an access
+ * request's decision (`access_request.decided`). A fixture that
  * stands one of them up gets `event_outbox` with it, so the write does not
  * fail on a missing outbox (and roll back).
  */
@@ -106,6 +113,8 @@ const EVENT_OWING_TABLES: readonly PgTable[] = [
   schema.focusSessions,
   schema.proposals,
   schema.notifications,
+  // A person's decision on it owes `access_request.decided`.
+  schema.accessRequests,
 ];
 
 /**
@@ -175,6 +184,29 @@ export function linksUniqueEdgeDdl(): string {
   return m[0];
 }
 
+const CHANNEL_MEMBERS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0036_channel_members.sql"
+);
+
+/**
+ * The migration's `channel_members_channel_member_unique` statement (one seat
+ * per member of a room), as written there: seating somebody names it in its ON
+ * CONFLICT. Throws when the migration no longer has it.
+ */
+export function channelMembersUniqueDdl(): string {
+  const sql = readFileSync(CHANNEL_MEMBERS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "channel_members_channel_member_unique"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${CHANNEL_MEMBERS_MIGRATION} has no channel_members_channel_member_unique index statement.`
+    );
+  }
+  return m[0];
+}
+
 const VIEWS_SCOPED_SURFACE_MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
   "../../../database/migrations/0573_views_scoped_surface_per_person_pod.sql"
@@ -227,9 +259,85 @@ export function accessRequestsUniqueIndexDdl(): string {
     .join("\n");
 }
 
-/** A table's DDL, plus its index when the fixture must carry one (`waits`). */
+const EVENT_OUTBOX_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0502_event_outbox.sql"
+);
+
+/**
+ * The migration's `event_outbox_dedupe_uq` statement: an owe with a dedupe key
+ * is an upsert on it, so without it that owe fails (and rolls its write back).
+ * Throws when the migration no longer has it.
+ */
+export function eventOutboxDedupeIndexDdl(): string {
+  const sql = readFileSync(EVENT_OUTBOX_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "event_outbox_dedupe_uq"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${EVENT_OUTBOX_MIGRATION} has no event_outbox_dedupe_uq index statement.`
+    );
+  }
+  return m[0];
+}
+
+const SESSION_BLOCKS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0572_session_blocks.sql"
+);
+
+/**
+ * The migration's `uq_session_blocks_open` statement: the block door's dedup
+ * IS that index (`ON CONFLICT DO NOTHING`). Throws when the migration no
+ * longer has it.
+ */
+export function sessionBlocksOpenIndexDdl(): string {
+  const sql = readFileSync(SESSION_BLOCKS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "uq_session_blocks_open"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${SESSION_BLOCKS_MIGRATION} has no uq_session_blocks_open index statement.`
+    );
+  }
+  return m[0];
+}
+
+const EXTERNAL_LINKS_MIGRATION = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../database/migrations/0261_entity_external_links_unique_per_connection.sql"
+);
+
+/**
+ * The migration's one-row-per-outside-id index: a capture notes under which key
+ * it made each record with an upsert on it (`makeExternalLinkIdempotency`).
+ * Throws when the migration no longer has it.
+ */
+export function externalLinksUniqueIndexDdl(): string {
+  const sql = readFileSync(EXTERNAL_LINKS_MIGRATION, "utf8");
+  const m = sql.match(
+    /CREATE UNIQUE INDEX IF NOT EXISTS "entity_external_links_provider_external_id_connection_idx"[\s\S]*?;/
+  );
+  if (!m) {
+    throw new Error(
+      `pglite-ddl: ${EXTERNAL_LINKS_MIGRATION} has no entity_external_links_provider_external_id_connection_idx index statement.`
+    );
+  }
+  return m[0];
+}
+
+/** A table's DDL, plus its index when the fixture must carry one. */
 function tableWithIndexDdl(table: PgTable, ddl: string): string {
-  return table === schema.waits ? `${ddl}\n${waitsUniqueIndexDdl()}` : ddl;
+  if (table === schema.waits) return `${ddl}\n${waitsUniqueIndexDdl()}`;
+  if (table === schema.sessionBlocks) {
+    return `${ddl}\n${sessionBlocksOpenIndexDdl()}`;
+  }
+  if (table === schema.eventOutbox) {
+    return `${ddl}\n${eventOutboxDedupeIndexDdl()}`;
+  }
+  return ddl;
 }
 
 /**
@@ -281,6 +389,33 @@ export function pgliteWaitsDdl(): string {
       )
     )
     .join("\n");
+}
+
+/**
+ * What asking "may this person read the record a request names" reads
+ * (`services/proposals/record-gate.ts`): every door that lists, shows or
+ * decides requests asks it. Each table only if it is not there yet: run it
+ * AFTER the suite's own tables.
+ */
+const RECORD_RULE_TABLES: readonly PgTable[] = [
+  schema.entities,
+  schema.entityFacets,
+  schema.profiles,
+  schema.users,
+  schema.workspaces,
+  schema.workspaceMembers,
+  schema.podMembers,
+  schema.projects,
+  schema.projectMembers,
+  schema.relations,
+  schema.links,
+  schema.spaceAccess,
+];
+
+export function pgliteRecordRuleDdl(): string {
+  return RECORD_RULE_TABLES.map((t) =>
+    pgliteTableDdl(t).replace(/^create table /, "create table if not exists ")
+  ).join("\n");
 }
 
 /**

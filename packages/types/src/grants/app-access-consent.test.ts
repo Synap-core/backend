@@ -28,6 +28,8 @@ import {
   appAccessGivesAnything,
   ceilingScopes,
   clampAppAccess,
+  compareAppScopes,
+  NO_SPACE_ID,
   documentScopes,
   grantScopesForAccess,
   liftApprovedRequests,
@@ -980,5 +982,206 @@ describe("pinned reads — All spaces keeps a read with no pod-wide form in the 
       spaces: [A],
     });
     expect(clampAppAccess(access, CEILING).read.pinned).toBeUndefined();
+  });
+});
+
+// The pod place (decision 097415a5): rule 5 of the ceiling, and every
+// derived form (pairs, pre-fill, short ask, clamp, token narrowing) keeps it
+// exact or drops it, never widens it.
+describe("the pod place — what the consent may store", () => {
+  const MAKE_VIEW = "view.create";
+  const EDIT_VIEW = "view.update_content";
+  const MAKE_PERSON = "entity.person.create";
+  const DELETE_VIEW = "view.delete";
+  const READ_VIEW = "view.read";
+  const PP_CEILING: AppAccessCeiling = {
+    permissions: [
+      R_NOTE,
+      MAKE_VIEW,
+      EDIT_VIEW,
+      MAKE_PERSON,
+      DELETE_VIEW,
+      READ_VIEW,
+    ],
+    allSpacesReads: [R_NOTE, READ_VIEW],
+    read: { spaces: [A, B], projects: [] },
+    write: { spaces: [A], projects: [] },
+    // EDIT_VIEW is asked but NOT declared at the pod place; DELETE_VIEW and
+    // READ_VIEW are "declared" but are no pod-place write (the list wins).
+    podPlaceWrites: [MAKE_VIEW, MAKE_PERSON, DELETE_VIEW, READ_VIEW],
+  };
+  const at = (...podPlace: string[]): AppAccess => ({
+    version: 2,
+    permissions: [R_NOTE, MAKE_VIEW],
+    read: { spaces: "all", projects: [] },
+    write: { spaces: [A], projects: [], podPlace },
+  });
+  const reasons = (access: AppAccess, ceiling = PP_CEILING) =>
+    appAccessBeyond(access, ceiling).map((b) => `${b.reason}:${b.permission}`);
+
+  it("a declared pod-place write passes", () => {
+    expect(reasons(at(MAKE_VIEW, MAKE_PERSON))).toEqual([]);
+  });
+
+  it("refuses an undeclared write, a read, a delete and an unasked write at the pod place", () => {
+    expect(reasons(at(EDIT_VIEW))).toEqual([`not-pod-place:${EDIT_VIEW}`]);
+    expect(reasons(at(READ_VIEW))).toEqual([`not-pod-place:${READ_VIEW}`]);
+    expect(reasons(at(DELETE_VIEW))).toEqual([`not-pod-place:${DELETE_VIEW}`]);
+    expect(reasons(at("document.create"))).toEqual([
+      "not-asked:document.create",
+    ]);
+    const [b] = appAccessBeyond(at(EDIT_VIEW), PP_CEILING);
+    expect(b).toEqual({
+      reason: "not-pod-place",
+      permission: EDIT_VIEW,
+      where: { kind: "podPlace" },
+      tier: "write",
+    });
+  });
+
+  // Rules out: the pod place given by a person who may not give it (the api
+  // passes no podPlaceWrites for a member who is not the owner).
+  it("with no pod place in the ceiling, every pod-place write is refused", () => {
+    const { podPlaceWrites: _none, ...noPodPlace } = PP_CEILING;
+    expect(reasons(at(MAKE_VIEW), noPodPlace)).toEqual([
+      `not-pod-place:${MAKE_VIEW}`,
+    ]);
+  });
+
+  it("never beyond the ceiling's scopes, and the document is its grants (no phantom)", () => {
+    const access = at(MAKE_VIEW, MAKE_PERSON);
+    const grants = grantScopesForAccess(access);
+    expect(compareAppScopes(ceilingScopes(PP_CEILING), grants).widens).toEqual(
+      []
+    );
+    const both = compareAppScopes(grants, documentScopes(access));
+    expect(both).toEqual({ widens: [], narrows: [] });
+    expect(ceilingScopes(PP_CEILING)).toContainEqual({
+      permissions: [MAKE_VIEW, MAKE_PERSON],
+      workspaceIds: [NO_SPACE_ID],
+    });
+  });
+
+  it("gives something with only the pod place", () => {
+    expect(
+      appAccessGivesAnything({
+        version: 2,
+        permissions: [],
+        read: { spaces: [], projects: [] },
+        write: { spaces: [], projects: [], podPlace: [MAKE_VIEW] },
+      })
+    ).toBe(true);
+  });
+
+  it("the old pairs carry it as scope podPlace, exactly, and lift back to the same access", () => {
+    const access = at(MAKE_VIEW, MAKE_PERSON);
+    const { pairs, exact } = pairsOfAccess(access);
+    expect(exact).toBe(true);
+    expect(pairs.filter((p) => p.scope === "podPlace")).toEqual([
+      { permission: MAKE_VIEW, workspaceId: null, scope: "podPlace" },
+      { permission: MAKE_PERSON, workspaceId: null, scope: "podPlace" },
+    ]);
+    const lifted = liftApprovedRequests(
+      pairs.map((p) =>
+        p.workspaceId === null && p.scope === undefined
+          ? { ...p, scope: "pod" as const }
+          : p
+      )
+    );
+    expect("access" in lifted, JSON.stringify(lifted)).toBe(true);
+    if ("access" in lifted)
+      expect(sameAppAccess(lifted.access, access)).toBe(true);
+  });
+
+  it("a re-consent pre-fill keeps the pod-place writes, clamped to the ceiling", () => {
+    const pairs = pairsOfRequests([
+      { permission: R_NOTE, workspaceId: null, scope: "pod" },
+      { permission: MAKE_VIEW, workspaceId: null, scope: "podPlace" },
+      { permission: MAKE_PERSON, workspaceId: null, scope: "podPlace" },
+    ]).pairs;
+    expect(reconsentProposal(pairs).write.podPlace).toEqual([
+      MAKE_VIEW,
+      MAKE_PERSON,
+    ]);
+    // A pod-place write alone never lands in `permissions` (no space holds it).
+    expect(reconsentProposal(pairs).permissions).toEqual([R_NOTE]);
+    const narrower = { ...PP_CEILING, podPlaceWrites: [MAKE_VIEW] };
+    expect(reconsentProposal(pairs, narrower).write.podPlace).toEqual([
+      MAKE_VIEW,
+    ]);
+  });
+
+  it("clamp drops what the ceiling does not offer at the pod place", () => {
+    const clamped = clampAppAccess(at(MAKE_VIEW, MAKE_PERSON, EDIT_VIEW), {
+      ...PP_CEILING,
+      podPlaceWrites: [MAKE_PERSON],
+    });
+    expect(clamped.write.podPlace).toEqual([MAKE_PERSON]);
+    const { podPlaceWrites: _none, ...noPodPlace } = PP_CEILING;
+    expect(clampAppAccess(at(MAKE_VIEW), noPodPlace).write.podPlace).toBe(
+      undefined
+    );
+  });
+
+  // Rules out: the short ask widening the pod place (only the full consent
+  // adds it, this round).
+  it("the short ask: an added write never joins the pod place, and the pod place stays", () => {
+    const base = at(MAKE_VIEW);
+    const added = addPermissionsToAccess(base, [EDIT_VIEW]);
+    expect("access" in added).toBe(true);
+    if ("access" in added) {
+      expect(added.access.write.podPlace).toEqual([MAKE_VIEW]);
+      expect(added.access.permissions).toContain(EDIT_VIEW);
+    }
+    // An app whose only write place is the pod place picks a write place for
+    // a new write: the pod place is no write place for it.
+    const onlyPod: AppAccess = {
+      version: 2,
+      permissions: [R_NOTE],
+      read: { spaces: "all", projects: [] },
+      write: { spaces: [], projects: [], podPlace: [MAKE_VIEW] },
+    };
+    expect(addPermissionsToAccess(onlyPod, [EDIT_VIEW])).toEqual({
+      needsWritePlace: true,
+    });
+    const picked = addPermissionsToAccess(onlyPod, [EDIT_VIEW], {
+      spaces: [A],
+      projects: [],
+    });
+    expect("access" in picked).toBe(true);
+    if ("access" in picked)
+      expect(picked.access.write).toEqual({
+        spaces: [A],
+        projects: [],
+        podPlace: [MAKE_VIEW],
+      });
+  });
+
+  // Rules out: a token refresh dropping the pod place (no probe at no space)
+  // or keeping it beyond the bound.
+  it("token narrowing keeps a pod-place scope within the bound, and drops it beyond", () => {
+    const access = at(MAKE_VIEW, MAKE_PERSON);
+    const minted = grantScopesForAccess(access);
+    expect(scopesWithinBound(minted, minted)).toEqual(minted);
+    const pod = { permissions: [MAKE_VIEW], workspaceIds: [NO_SPACE_ID] };
+    expect(
+      scopesWithinBound(
+        [pod],
+        [{ permissions: [MAKE_VIEW], workspaceIds: [A] }]
+      )
+    ).toEqual([]);
+    expect(scopesWithinBound([pod], [{ permissions: [R_NOTE] }])).toEqual([]);
+    // CONTROL: the bound narrower at the pod place keeps only that piece.
+    expect(
+      scopesWithinBound(
+        [
+          {
+            permissions: [MAKE_VIEW, MAKE_PERSON],
+            workspaceIds: [NO_SPACE_ID],
+          },
+        ],
+        [pod]
+      )
+    ).toEqual([pod]);
   });
 });

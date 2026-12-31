@@ -29,7 +29,11 @@
  *   - one already deleted (not found, as every read says).
  *
  * WHO APPROVES: the document's owner, an owner or admin of its space, or (a
- * pod-wide document) a pod admin: {@link documentDeleteApprovalRefusal}.
+ * pod-wide document) a pod admin: {@link documentDeleteApprovalRefusal}. Anyone
+ * else who may edit it ASKS (`requestDocumentDelete` files a proposal).
+ *
+ * THE WAY BACK is `restore-document.ts` (the same people), and the end of the
+ * 30 days is `purge-deleted-documents.ts`.
  */
 
 import { randomUUID } from "node:crypto";
@@ -93,7 +97,7 @@ function nameOf(title: string | null | undefined): string {
   return t ? `«${t}»` : "(untitled)";
 }
 
-function isLibraryItem(metadata: unknown): boolean {
+export function isLibraryItem(metadata: unknown): boolean {
   return (
     !!metadata &&
     typeof metadata === "object" &&
@@ -159,7 +163,7 @@ export async function documentDeleteRefusal(
   // not revoked: the pod refuses to unpin a live one (0276), so the delete
   // is refused here with the way out.
   const [share] = await db
-    .select({ id: resourceShares.id })
+    .select({ id: resourceShares.id, audience: resourceShares.audience })
     .from(resourceShares)
     .where(
       and(
@@ -181,6 +185,12 @@ export async function documentDeleteRefusal(
     )
     .limit(1);
   if (share) {
+    if (share.audience === "person") {
+      return {
+        code: "published",
+        message: `${nameOf(doc.title)} is shared with a person by name: stop sharing it first, then delete it. Nothing was deleted.`,
+      };
+    }
     return {
       code: "published",
       message: `${nameOf(doc.title)} is published: unpublish it first, then delete it. Nothing was deleted.`,
@@ -217,20 +227,24 @@ export async function documentDeleteApprovalRefusal(
   userId: string,
   doc: Pick<DeletableDocument, "workspaceId" | "userId">
 ): Promise<string | null> {
-  if (doc.userId === userId) return null;
-  if (doc.workspaceId) {
-    const membership = await getWorkspaceMembership(
-      db,
-      doc.workspaceId,
-      userId
-    );
-    return isSpaceManageRole(membership?.role)
-      ? null
-      : "Only the owner of this document or an owner or admin of its space can approve deleting it. Nothing was deleted.";
-  }
-  return (await isPodAdmin(userId))
-    ? null
+  if (await mayDecideOnDocument(userId, doc)) return null;
+  return doc.workspaceId
+    ? "Only the owner of this document or an owner or admin of its space can approve deleting it. Nothing was deleted."
     : "Only the owner of this document (or a pod admin) can approve deleting it. Nothing was deleted.";
+}
+
+/**
+ * May this person decide that a document goes, or comes back? The one rule of
+ * the delete's approval and of the restore.
+ */
+export async function mayDecideOnDocument(
+  userId: string,
+  doc: Pick<DeletableDocument, "workspaceId" | "userId">
+): Promise<boolean> {
+  if (doc.userId === userId) return true;
+  if (!doc.workspaceId) return isPodAdmin(userId);
+  const membership = await getWorkspaceMembership(db, doc.workspaceId, userId);
+  return isSpaceManageRole(membership?.role);
 }
 
 export interface ApplyDocumentDeleteInput {
@@ -310,6 +324,22 @@ export async function applyDocumentDelete(
   return { documentId: doc.id, title: doc.title };
 }
 
+/**
+ * The undo of an approved document CREATE: the same soft delete, as the person
+ * undoing. False when the document was already gone (nothing left to undo).
+ */
+export async function deleteCreatedDocument(input: {
+  documentId: string;
+  userId: string;
+}): Promise<boolean> {
+  const doc = await loadDeletableDocument(input.documentId);
+  if (!doc || doc.deletedAt) return false;
+  const refusal = await documentDeleteApprovalRefusal(input.userId, doc);
+  if (refusal) throw new TRPCError({ code: "FORBIDDEN", message: refusal });
+  await applyDocumentDelete(input);
+  return true;
+}
+
 export interface RequestDocumentDeleteInput {
   /** The person the call acts for (the key's person, for an agent). */
   userId: string;
@@ -369,6 +399,9 @@ export async function requestDocumentDelete(
 
   const agentUserId = input.agentUserId ?? getActingAgentUserId() ?? null;
   const reasoning = input.reasoning?.trim() || undefined;
+  // A person who may edit it but not decide on it asks whoever may.
+  const asksFirst =
+    Boolean(agentUserId) || !(await mayDecideOnDocument(input.userId, doc));
   const requestedEvent = await auditLog({
     subjectType: "document",
     action: "delete",
@@ -389,7 +422,7 @@ export async function requestDocumentDelete(
     // An agent's delete is always a proposal, whatever a rule or the pod's
     // mode says (rung 2.5 floors `delete` already; this holds it for the
     // optimistic pod's soft-delete yield too).
-    ...(agentUserId ? { forcePropose: true } : {}),
+    ...(asksFirst ? { forcePropose: true } : {}),
     reasoning,
     correlationId,
     requestedEventId: requestedEvent?.id,

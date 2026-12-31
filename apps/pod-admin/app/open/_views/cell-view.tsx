@@ -21,6 +21,10 @@
  * binding), and where it is placed (`surfaces.usageHealth` for its key, each
  * place a door; a store that could not be read is said, never "nowhere").
  *
+ * In a window of the desktop app the cell is drawn alone, edge to edge
+ * (`CellWindow`): same frames, same link door, none of the page around them.
+ * A cell with nothing to draw there keeps the page that says so.
+ *
  * Not visible to the reader, or gone: the pod answers `null` for both, and
  * the page says it could not be found. A failed read is a failure, never
  * "not found".
@@ -28,7 +32,11 @@
 
 import { cellKeyName } from "@synap-core/types/renderables";
 import { humanizeToken, resolveObjectNoun } from "@synap-core/types/vocabulary";
+import { useContext, type ReactNode } from "react";
 import { trpc } from "../../../lib/trpc";
+import { useDesktopWindow } from "../../_lib/desktop-window";
+import { FillRegionContext } from "../../_lib/object/content/fill-height";
+import { RendererSkeleton } from "../../_lib/object/content/module-frame";
 import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
 import { loadFailure, notFound } from "../../_lib/object/load-failure";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
@@ -88,8 +96,18 @@ export function CellView({
   );
   useReauthOnUnauthorized(query.error);
 
+  const alone = useDesktopWindow();
+
   const noun = resolveObjectNoun("cell");
-  if (query.isLoading) return <OpenLoading />;
+  if (query.isLoading) {
+    return alone ? (
+      <CellWindow title={noun}>
+        <RendererSkeleton fill />
+      </CellWindow>
+    ) : (
+      <OpenLoading />
+    );
+  }
   const fail = loadFailure(query.error, noun);
   if (fail) {
     return (
@@ -201,6 +219,14 @@ export function CellView({
     );
   }
 
+  if (alone) {
+    return (
+      <CellWindow title={title}>
+        <CellRun typeKey={typeKey} data={query.data} title={title} fill />
+      </CellWindow>
+    );
+  }
+
   return (
     <OpenObject
       width="lg"
@@ -220,6 +246,25 @@ export function CellView({
   );
 }
 
+/** The whole window is the cell's: it stretches to every edge and owns its scroll. */
+function CellWindow({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <main
+      aria-label={title}
+      data-cell-window=""
+      className="flex h-dvh flex-col overflow-hidden"
+    >
+      <FillRegionContext.Provider value>{children}</FillRegionContext.Provider>
+    </main>
+  );
+}
+
 /**
  * For a pod admin, the door from this reader page (any device, read-only) to
  * the cell's page in Display, where it is managed (founder, 7 Dec 2026: one
@@ -232,7 +277,7 @@ function ManageInBlocks({ cellKey }: { cellKey: string }) {
   return (
     <Link
       href={consoleItemHref("cells", cellKey)}
-      className="rounded-sm text-[12.5px] font-medium text-foreground/70 underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+      className="rounded-sm type-meta font-medium text-foreground/70 underline decoration-foreground/30 underline-offset-2 hover:text-foreground hover:decoration-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
     >
       {t("cell.manageInBlocks")}
     </Link>
@@ -264,6 +309,8 @@ export function CellRun({
   title: string;
   fill?: boolean;
 }) {
+  // A page keeps its own height in a page, and takes a bounded window whole.
+  const bounded = useContext(FillRegionContext);
   const source = moduleCellSource(data);
   if (source) {
     return (
@@ -283,6 +330,7 @@ export function CellRun({
         workspaceId={read.workspaceId}
         title={title}
         surface={{ kind: "cell", typeKey }}
+        fill={fill && bounded}
       />
     );
   }
@@ -353,7 +401,7 @@ export function CellPlacements({
       ) : (
         <>
           {placed.items.length === 0 ? (
-            <p className="text-[12.5px] text-foreground/65">
+            <p className="type-meta text-foreground/65">
               {t("cell.placed.none")}
             </p>
           ) : (
@@ -361,7 +409,7 @@ export function CellPlacements({
               {placed.items.map((item) => (
                 <li
                   key={item.key}
-                  className="flex items-baseline justify-between gap-3 py-2 text-[13px]"
+                  className="flex items-baseline justify-between gap-3 py-2 type-caption"
                 >
                   {item.href ? (
                     <Link
@@ -376,7 +424,7 @@ export function CellPlacements({
                       {item.name}
                     </span>
                   )}
-                  <span className="shrink-0 text-[11.5px] text-foreground/65">
+                  <span className="shrink-0 type-meta text-foreground/65">
                     {what[item.what]}
                   </span>
                 </li>
@@ -384,7 +432,7 @@ export function CellPlacements({
             </ul>
           )}
           {placed.partial && (
-            <p className="mt-2 text-[12px] text-foreground/65" role="status">
+            <p className="mt-2 type-meta text-foreground/65" role="status">
               {t("cell.placed.partial")}
             </p>
           )}

@@ -34,6 +34,28 @@
 export interface MarketSource {
   /** The CP package slug this config was installed from — the reconcile key. */
   packageSlug: string;
+  /**
+   * Playbooks: the item's key in that package, when it declares one. It stays
+   * the same when the name changes, so an app finds its playbook by
+   * `{packageSlug, key}`.
+   */
+  key?: string;
+  /**
+   * Playbooks: this package's install CREATED the row. Absent on one it
+   * adopted (the person's, taken by its name) and on one older than this.
+   */
+  created?: true;
+  /**
+   * Playbooks: created, and its permissions not wired yet. An install that
+   * stops in between owes them; nothing else gives one back.
+   */
+  grantsOwed?: true;
+  /**
+   * Playbooks: the identity of the page this template last gave it
+   * (`playbooks/playbook-page.ts`). It stays when a person takes the page off,
+   * which is what says they did.
+   */
+  page?: string;
   /** The package version the row last converged to (install, or a reconcile
    *  pass whose managed fields all matched it), or null when unknown. */
   packageVersion: string | null;
@@ -45,6 +67,8 @@ export interface MarketSource {
    * honesty `metadata.comparatorVersion` gives a capability's `contentHash`.
    */
   comparatorVersion?: number;
+  /** The fields whose catalog value a person said no to on an update's page. */
+  saidNo?: string[];
   /** ISO timestamp of install. Supplied by the caller (this module reads no clock). */
   installedAt: string;
   /**
@@ -56,7 +80,7 @@ export interface MarketSource {
   baseline: Record<string, unknown>;
 }
 
-const MARKET_SOURCE_KEY = "marketSource";
+export const MARKET_SOURCE_KEY = "marketSource";
 
 /**
  * Bump when `threeWayMergeFields` changes what it calls converged, so a stamp
@@ -107,10 +131,16 @@ export function buildMarketSource(
     packageSlug: string;
     packageVersion?: string | null;
     installedAt: string;
+    key?: string;
+    created?: true;
+    grantsOwed?: true;
   }
 ): MarketSource {
   return {
     packageSlug: opts.packageSlug,
+    ...(opts.key ? { key: opts.key } : {}),
+    ...(opts.created ? { created: true as const } : {}),
+    ...(opts.grantsOwed ? { grantsOwed: true as const } : {}),
     packageVersion: opts.packageVersion ?? null,
     installedAt: opts.installedAt,
     baseline: jsonClone(fields),
@@ -141,10 +171,17 @@ export function readMarketSource(
   }
   return {
     packageSlug: s.packageSlug,
+    ...(typeof s.key === "string" ? { key: s.key } : {}),
+    ...(s.created === true ? { created: true as const } : {}),
+    ...(s.grantsOwed === true ? { grantsOwed: true as const } : {}),
+    ...(typeof s.page === "string" ? { page: s.page } : {}),
     packageVersion:
       typeof s.packageVersion === "string" ? s.packageVersion : null,
     ...(typeof s.comparatorVersion === "number"
       ? { comparatorVersion: s.comparatorVersion }
+      : {}),
+    ...(Array.isArray(s.saidNo) && s.saidNo.length > 0
+      ? { saidNo: s.saidNo.filter((k) => typeof k === "string") }
       : {}),
     installedAt: typeof s.installedAt === "string" ? s.installedAt : "",
     baseline: s.baseline as Record<string, unknown>,

@@ -17,7 +17,7 @@ import { missingRunArgs } from "../executors/playbook.js";
 describe("missingRunArgs — approve or refuse a proposed run", () => {
   const base = {
     declaredParamCount: 0,
-    hasSubjectProfile: false,
+    subjectProfile: null as unknown,
     carriedParams: undefined as Record<string, unknown> | undefined,
     carriedSubjectId: undefined as string | undefined,
   };
@@ -46,16 +46,29 @@ describe("missingRunArgs — approve or refuse a proposed run", () => {
   });
 
   it("a subject-profile playbook without a carried subject is refused", () => {
-    const r = missingRunArgs({ ...base, hasSubjectProfile: true });
+    const r = missingRunArgs({
+      ...base,
+      subjectProfile: { profileSlug: "post" },
+    });
     expect(r.refuse).toBe(true);
     expect(r.needsSubject).toBe(true);
+  });
+
+  it("a schedule with no subject kind needs no subject", () => {
+    // Activators live in the same column. Read as "has a subject", every
+    // scheduled playbook's run was un-approvable.
+    const r = missingRunArgs({
+      ...base,
+      subjectProfile: { activators: [{ on: "schedule", cron: "0 6 * * 1" }] },
+    });
+    expect(r.refuse).toBe(false);
   });
 
   it("…and is approvable once the subject rides along", () => {
     expect(
       missingRunArgs({
         ...base,
-        hasSubjectProfile: true,
+        subjectProfile: { profileSlug: "post" },
         carriedSubjectId: "e1",
       }).refuse
     ).toBe(false);
@@ -68,7 +81,7 @@ describe("missingRunArgs — approve or refuse a proposed run", () => {
       ...base,
       declaredParamCount: 1,
       carriedParams: { a: 1 },
-      hasSubjectProfile: true,
+      subjectProfile: { profileSlug: "post" },
     });
     expect(r.refuse).toBe(true);
     expect(r.needsParams).toBe(false);

@@ -22,13 +22,15 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../lib/trpc", async () => {
-  const { connectorsTrpcDouble } = await import("./__tests__/trpc-double");
+  const { connectorsTrpcDouble, codeHostTrpcDouble, codeHostDoubleState } =
+    await import("./__tests__/trpc-double");
   return {
     trpc: {
       useUtils: () => ({
         connectors: { connections: { fetch: async () => undefined } },
       }),
       connectors: connectorsTrpcDouble(() => h.state),
+      preferences: codeHostTrpcDouble(codeHostDoubleState()),
     },
   };
 });

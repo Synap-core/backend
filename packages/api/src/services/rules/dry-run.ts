@@ -73,10 +73,12 @@ import {
   like,
   desc,
   isNull,
+  notInArray,
   or,
   actorsOfSamePerson,
   type AutomationTriggerConfig,
 } from "@synap/database";
+import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import type { automations } from "@synap/database";
 import { readAutomationAudience } from "@synap-core/types/automations";
 import type { SQL } from "drizzle-orm";
@@ -100,12 +102,21 @@ import {
   matchingTriggerView,
   resolveEventSampleProjectIds,
   eventTriggerPayload,
+  // A creation's field values, read as the live matcher reads them.
+  loadCreationJudgingData,
+  loadRecordClauseMatches,
+  hasRecordClause,
 } from "@synap/jobs/workers/automation-trigger-matcher.js";
 // THE dispatcher (reactions plan R2) and THE executor in its dry mode: the
 // automation dry run decides and walks through them, never a copy.
 import { decideDispatch } from "@synap/jobs/utils/reactions.js";
+import {
+  recordClauseRefusal,
+  recordClauseWhere,
+} from "../../utils/record-clause-where.js";
 import { deriveEventSubjectEntityId } from "@synap/jobs/utils/run-subject.js";
 import { previewAutomationRun } from "@synap/jobs/workers/automation-executor.js";
+import { noSpaceEventReachesEverySpace } from "@synap/jobs/workers/automation-trigger-matcher.js";
 import type {
   DryRunReport,
   DryRunStepPreview,
@@ -335,18 +346,28 @@ export async function matchStoredRows<
     data: Record<string, unknown> | null;
     subjectId?: string | null;
     source?: string | null;
+    workspaceId?: string | null;
   },
 >(
   rows: readonly R[],
   config: AutomationTriggerConfig,
-  resolveProjectIds: ProjectIdsResolver = resolveEventProjectIds
+  resolveProjectIds: ProjectIdsResolver = resolveEventProjectIds,
+  /**
+   * Whose rule it is: a creation filtered on a field is judged on the record
+   * that owner may read ({@link loadCreationJudgingData}). Absent: the stored
+   * facts alone.
+   */
+  owner?: { createdBy: string; workspaceId: string | null }
 ): Promise<{
   matched: R[];
   unreadableCount: number;
   /** Rows that match but came from a sync the rule did not opt in to. */
   originSkippedCount: number;
+  /** The data a row was judged on, where its record was read. */
+  judged: Map<R, Record<string, unknown>>;
 }> {
   const matched: R[] = [];
+  const judged = new Map<R, Record<string, unknown>>();
   let unreadableCount = 0;
   let originSkippedCount = 0;
   // The matcher's FIRST gate: an origin the rule did not opt in to fires
@@ -367,7 +388,25 @@ export async function matchStoredRows<
   for (const row of rows) {
     // One row per message: a physical twin's `message.*` row is the one counted.
     if (TWINNED_PHYSICAL_MESSAGE_TYPES.has(row.type)) continue;
-    if (!eventMatchesTrigger(row, withoutProject)) continue;
+    let read: R = row;
+    if (owner) {
+      const physical = toPhysicalEvent(row);
+      // No origin here: a sync's row that matches is counted as skipped.
+      const data = (
+        await loadCreationJudgingData({
+          eventType: physical.eventType,
+          subjectId: row.subjectId ?? "",
+          data: physical.data,
+          workspaceId: row.workspaceId ?? null,
+          automations: [{ id: "replay", ...owner, triggerConfig: config }],
+        })
+      ).get("replay");
+      if (data) {
+        judged.set(row, data);
+        read = { ...row, data };
+      }
+    }
+    if (!eventMatchesTrigger(read, withoutProject)) continue;
     if (!projectScoped) {
       admit(row);
       continue;
@@ -396,9 +435,59 @@ export async function matchStoredRows<
       unreadableCount += 1;
       continue;
     }
-    if (eventMatchesTrigger(row, config, projectIds)) admit(row);
+    if (eventMatchesTrigger(read, config, projectIds)) admit(row);
   }
-  return { matched, unreadableCount, originSkippedCount };
+  return {
+    matched: await keepRecordMatches(matched, config, owner),
+    unreadableCount,
+    originSkippedCount,
+    judged,
+  };
+}
+
+/**
+ * Last, as live: "...and the record matches", read as it is now. One read per
+ * space the rows happened in, never one per row (a replay holds up to
+ * {@link DRY_RUN_SCAN_LIMIT}).
+ */
+async function keepRecordMatches<
+  R extends {
+    type: string;
+    data: Record<string, unknown> | null;
+    subjectId?: string | null;
+    workspaceId?: string | null;
+  },
+>(
+  rows: R[],
+  config: AutomationTriggerConfig,
+  owner: { createdBy: string; workspaceId: string | null } | undefined
+): Promise<R[]> {
+  if (!hasRecordClause(config)) return rows;
+  if (!owner) return [];
+  const bySpace = new Map<string | null, R[]>();
+  for (const row of rows) {
+    const space = row.workspaceId ?? null;
+    const inSpace = bySpace.get(space);
+    if (inSpace) inSpace.push(row);
+    else bySpace.set(space, [row]);
+  }
+  const kept = new Set<R>();
+  for (const [workspaceId, inSpace] of bySpace) {
+    const met = await loadRecordClauseMatches({
+      events: inSpace.map((row) => ({
+        ...toPhysicalEvent(row),
+        subjectId: row.subjectId ?? "",
+      })),
+      workspaceId,
+      automations: [{ id: "replay", ...owner, triggerConfig: config }],
+      compile: recordClauseWhere,
+      onRefused: (_id, reason) => {
+        throw new Error(reason);
+      },
+    });
+    inSpace.forEach((row, i) => met[i]!.has("replay") && kept.add(row));
+  }
+  return rows.filter((row) => kept.has(row));
 }
 
 /**
@@ -651,6 +740,8 @@ export async function readReplayRows(input: {
   const conditions: SQL[] = [
     inArray(events.userId, personActorIds),
     gte(events.timestamp, input.since),
+    // Kept for one reader of its own, never replayed to anyone.
+    notInArray(events.type, [...OWN_READER_EVENT_TYPES]),
   ];
   const prefilter = eventTypePrefilter(input.eventPattern);
   if (prefilter) conditions.push(prefilter);
@@ -722,8 +813,11 @@ export async function runRuleDryRun(
     workspaceId: input.workspaceId,
   });
 
-  const { matched, unreadableCount, originSkippedCount } =
-    await matchStoredRows(rows, input.triggerConfig);
+  const { matched, unreadableCount, originSkippedCount, judged } =
+    await matchStoredRows(rows, input.triggerConfig, resolveEventProjectIds, {
+      createdBy: input.userId,
+      workspaceId: input.workspaceId ?? null,
+    });
   let matchingEventCount = 0;
   const samples: RuleDryRunMatch["samples"] = [];
   for (const row of matched) {
@@ -754,6 +848,11 @@ export async function runRuleDryRun(
       ...scopeReplayCaveats(input.triggerConfig, unreadableCount),
       ...audienceReplayCaveats(input.triggerConfig),
       ...originReplayCaveats(originSkippedCount),
+      ...(judged.size > 0
+        ? [
+            "A new record's fields are checked as they are today, not as they were when it was created.",
+          ]
+        : []),
     ],
   };
 
@@ -886,15 +985,13 @@ export async function runAutomationDryRun(
     automation.triggerType === "cron" ||
     automation.triggerType === "manual"
   ) {
-    const workspaceId = automation.workspaceId ?? input.workspaceId ?? null;
+    // Where the live run happens: the scheduler hands the automation's own
+    // space, none for an all-spaces one; a person may run it from a space.
+    const workspaceId =
+      automation.triggerType === "cron"
+        ? automation.workspaceId
+        : (automation.workspaceId ?? input.workspaceId ?? null);
     const now = new Date().toISOString();
-    if (!workspaceId) {
-      return {
-        status: "not_replayable",
-        reason:
-          "This automation belongs to no space, so a run has nowhere to happen.",
-      };
-    }
     const triggerPayload: Record<string, unknown> =
       automation.triggerType === "cron"
         ? {
@@ -942,6 +1039,10 @@ export async function runAutomationDryRun(
     };
   }
 
+  // As live, a clause that cannot be read is said, never counted as "none".
+  const unreadable = await recordClauseRefusal(config, automation.createdBy);
+  if (unreadable) return { status: "not_replayable", reason: unreadable };
+
   const since = new Date(Date.now() - windowDays * DAY_MS);
   // A space's automation answers only its space's events and pod-wide ones
   // (the matcher's workspace match): read those. A lens elsewhere reads none.
@@ -962,8 +1063,11 @@ export async function runAutomationDryRun(
     since,
     workspaceId: automation.workspaceId ?? input.workspaceId,
   });
-  const { matched, unreadableCount, originSkippedCount } =
-    await matchStoredRows(rows, config);
+  const { matched, unreadableCount, originSkippedCount, judged } =
+    await matchStoredRows(rows, config, resolveEventProjectIds, {
+      createdBy: automation.createdBy,
+      workspaceId: automation.workspaceId,
+    });
 
   const projectScoped = typeof config.projectId === "string";
   const runs: AutomationDryRunRun[] = [];
@@ -1005,15 +1109,22 @@ export async function runAutomationDryRun(
       automations: [
         {
           id: automation.id,
-          match: () =>
-            matchingTriggerView({
+          match: () => {
+            const view = matchingTriggerView({
               eventType: physical.eventType,
-              data: physical.data,
+              data: judged.get(row) ?? physical.data,
               config,
               messageEnvelope,
               scopeFacts,
               origin: originOfStoredRow(row),
-            }),
+              // `matchStoredRows` kept only rows whose record meets it.
+              recordMet: true,
+            });
+            // As live: the run is handed the fact, never the record's fields.
+            return view && judged.has(row)
+              ? { ...view, data: physical.data }
+              : view;
+          },
         },
       ],
     });
@@ -1028,18 +1139,37 @@ export async function runAutomationDryRun(
       });
       continue;
     }
-    // Where the matcher runs it: the event's space, else the automation's.
-    const workspaceId = row.workspaceId ?? automation.workspaceId ?? null;
-    if (!workspaceId) {
+    // The matcher's no-space rule: such an event starts only an all-spaces
+    // automation, and only its own person's (`everyone` included).
+    let noSpaceRefusal: string | null = null;
+    if (!row.workspaceId) {
+      if (
+        automation.workspaceId &&
+        !noSpaceEventReachesEverySpace({ eventType: physical.eventType })
+      ) {
+        noSpaceRefusal =
+          "This belongs to no space, so only an automation that covers all spaces starts on it.";
+      } else if (
+        !automation.workspaceId &&
+        !(await actorsOfSamePerson(db, row.userId ?? input.userId)).includes(
+          automation.createdBy
+        )
+      ) {
+        noSpaceRefusal =
+          "This belongs to no space and to another person, so it does not start this automation.";
+      }
+    }
+    if (noSpaceRefusal) {
       runs.push({
         ...base,
         outcome: "not_started",
-        reason:
-          "Neither the event nor the automation belongs to a space, so the run would not start.",
+        reason: noSpaceRefusal,
         steps: [],
       });
       continue;
     }
+    // Where the matcher runs it: the event's space, else the automation's.
+    const workspaceId = row.workspaceId ?? automation.workspaceId ?? null;
     const report = await previewAutomationRun({
       automation,
       workspaceId,

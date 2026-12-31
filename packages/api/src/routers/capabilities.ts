@@ -22,7 +22,9 @@ import {
   router,
   publicProcedure,
   protectedProcedure,
+  assertPodAdmin,
   credentialProcedure,
+  podAdminProcedure,
 } from "../trpc.js";
 import {
   db,
@@ -39,8 +41,6 @@ import {
   entityExternalLinks,
   entities,
   capabilities as capabilitiesTable,
-  notifications,
-  NotificationStatus,
   openRunSession,
   resolveIdentity,
   signalsFromExplicit,
@@ -104,6 +104,7 @@ import {
   applyCapabilityDefinition,
   capabilityInstallParamsSchema,
 } from "../services/capabilities/marketplace-install.js";
+import { SYNAP_CATALOG } from "../services/capabilities/container-address.js";
 import { assertMayApplyCapabilityDefinition } from "../services/capabilities/install-scope.js";
 import { executeCapability } from "../services/capabilities/execute-capability.js";
 import { CapabilityExecuteInput } from "../contracts/capability-execute.js";
@@ -116,18 +117,20 @@ import {
   shadowRetireAuthority,
 } from "../services/capabilities/capability-shadows.js";
 import { reconcileCapabilitiesToTemplates } from "../services/capabilities/reconcile-capabilities-to-templates.js";
-import { CAPABILITY_UPDATE_GROUP_KEY } from "../services/capabilities/notify-capability-updates.js";
+import { POD_WIDE_UPDATES_ARE_ADMINS } from "../services/package-updates/refusals.js";
+import { isPodAdmin } from "../utils/workspace-role.js";
 import {
-  addCredential,
+  putBackBuiltInTool,
+  removedBuiltInTools,
+} from "../services/capabilities/ensure-synap-core.js";
+import {
+  addCredentialWithKeyUse,
   listCredentials,
   removeCredential,
   updateCredential,
   disconnectConnection,
 } from "../services/capabilities/capability-connections.js";
-import {
-  NO_KEY_REPOINT,
-  repointStaleToolKeys,
-} from "../services/capabilities/repoint-stale-key.js";
+import { checkCredentialKey } from "../services/capabilities/credential-key-check.js";
 
 const logger = createLogger({ module: "capabilities" });
 
@@ -170,7 +173,7 @@ async function closeRunSessionViaDoor(
 
 async function pingServiceHealth(webhookUrl: string): Promise<boolean> {
   try {
-    const healthUrl = `${webhookUrl.replace(/\/+$/, "")}/health`;
+    const healthUrl = `${webhookUrl.replace(/(?<!\/)\/+$/, "")}/health`;
     const res = await fetchIntelligenceService(healthUrl, {
       signal: AbortSignal.timeout(5000),
       method: "GET",
@@ -190,7 +193,7 @@ async function pingServiceHealth(webhookUrl: string): Promise<boolean> {
  */
 function titleFromLinkedinUrl(url: string): string {
   try {
-    const path = new URL(url).pathname.replace(/\/+$/, "");
+    const path = new URL(url).pathname.replace(/(?<!\/)\/+$/, "");
     const slug = path.split("/").filter(Boolean).pop() ?? "";
     const cleaned = decodeURIComponent(slug)
       .replace(/-[a-z0-9]{6,}$/i, "") // trailing linkedin id hash
@@ -722,25 +725,30 @@ export const capabilitiesRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         const userId = requireUserId(ctx.userId);
-        const view = await addCredential({ ...input, actorUserId: userId });
-        // A vault key with no context of its own may replace a tool's GONE
-        // fixed key (never a live one): one governed `tools.update` each.
-        const keyUse =
-          input.value &&
-          !input.accountHint &&
-          !input.contextType &&
-          !input.contextId
-            ? await repointStaleToolKeys({
-                capabilityId: input.capabilityId,
-                actorUserId: userId,
-                newSecretId: view.id,
-                updateTool: async (patch) => {
-                  const { toolsRouter } = await import("./tools.js");
-                  return toolsRouter.createCaller(ctx).update(patch);
-                },
-              })
-            : NO_KEY_REPOINT;
-        return { ...view, keyUse };
+        return addCredentialWithKeyUse(
+          { ...input, actorUserId: userId },
+          async (patch) => {
+            const { toolsRouter } = await import("./tools.js");
+            return toolsRouter.createCaller(ctx).update(patch);
+          }
+        );
+      }),
+
+    /**
+     * Test a saved key (decision 746c54ba): runs the package's declared cheap
+     * read (`metadata.keyCheck`) with THIS credential. A read: no write, no
+     * proposal. `none` when the package declares no check.
+     */
+    check: protectedProcedure
+      .input(
+        z.object({
+          capabilityId: z.string().uuid(),
+          credentialId: z.string().uuid(),
+        })
+      )
+      .query(async ({ ctx, input }) => {
+        const userId = requireUserId(ctx.userId);
+        return checkCredentialKey({ ...input, actorUserId: userId });
       }),
 
     update: protectedProcedure
@@ -991,10 +999,12 @@ export const capabilitiesRouter = router({
         workspaceId: input.workspaceId,
       });
 
-      return applyCapabilityDefinition(definition, input.params, {
-        ...ctx,
-        workspaceId: input.workspaceId,
-      });
+      return applyCapabilityDefinition(
+        definition,
+        input.params,
+        { ...ctx, workspaceId: input.workspaceId },
+        input.definition ? {} : { catalogSource: SYNAP_CATALOG }
+      );
     }),
 
   /**
@@ -1077,7 +1087,8 @@ export const capabilitiesRouter = router({
    * but in-process with `dryRun:false`. This is `protectedProcedure`, so tRPC's
    * Kratos-cookie transport gates it to the operator — agent keys can NEVER reach
    * tRPC. That is the governance floor: NO re-implemented `agentUserId` block
-   * (that guard belongs only to the Hub/agent-key REST transport). Optional
+   * (that guard belongs only to the Hub/agent-key REST transport). A pod
+   * admin's alone, as on the Updates page. Optional
    * `containerIds` scopes the apply to just those containers.
    */
   applyUpdates: credentialProcedure
@@ -1088,6 +1099,11 @@ export const capabilitiesRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
+      if (!(await isPodAdmin(userId)))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: POD_WIDE_UPDATES_ARE_ADMINS,
+        });
       const report = await reconcileCapabilitiesToTemplates({
         dryRun: false,
         containerIds: input?.containerIds,
@@ -1095,25 +1111,39 @@ export const capabilitiesRouter = router({
         applyNotifyPolicy: true,
       });
 
-      // Clear the "updates available" bell item ONLY when nothing is left to
-      // apply — `report.updatesAvailable` is what STILL needs a human after this
-      // pass (e.g. param-requiring templates the reconcile can't apply, or a
-      // subset apply that left other drift). Dismissing unconditionally would
-      // hide remaining updates until the next redeploy (pods restart rarely).
-      if (report.updatesAvailable.length === 0) {
-        await db
-          .update(notifications)
-          .set({ status: NotificationStatus.DISMISSED })
-          .where(
-            and(
-              eq(notifications.userId, userId),
-              eq(notifications.groupKey, CAPABILITY_UPDATE_GROUP_KEY),
-              eq(notifications.status, NotificationStatus.UNREAD)
-            )
-          );
-      }
+      const { recordCapabilitiesApplied } =
+        await import("../services/package-updates/receipts.js");
+      await recordCapabilitiesApplied(userId, report.applied);
+      // The line on Home counts what still waits.
+      const { syncSpaceUpdateNotices } =
+        await import("../services/package-updates/space-update-notices.js");
+      await syncSpaceUpdateNotices();
 
       return report;
+    }),
+
+  /** The built-in tools somebody removed from this pod. A pod admin's page. */
+  removedBuiltIns: podAdminProcedure.query(async () => ({
+    tools: await removedBuiltInTools(),
+  })),
+
+  /** Put one of them back, switched on. A pod admin's act, with their proof of presence. */
+  putBackBuiltIn: credentialProcedure
+    .input(
+      z.object({
+        name: z.string().min(1).max(200),
+        /** Read by the gate (`SENSITIVE_ACTIONS`). */
+        presence: presenceProofSchema.optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      await assertPodAdmin(requireUserId(ctx.userId));
+      if (!(await putBackBuiltInTool(input.name)))
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: `"${input.name}" is not a removed built-in tool. Nothing was changed.`,
+        });
+      return { status: "put_back" as const, name: input.name };
     }),
 
   /**

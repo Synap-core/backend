@@ -23,16 +23,24 @@
 import { describe, it, expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
-vi.mock("../../../utils/domain-mutation.js", () => ({
-  recordDomainMutation: vi.fn(async () => null),
+// The undo owes its facts for real (`event_outbox`); the delivery is not run.
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  dispatchOwed: async () => 0,
 }));
 vi.mock("../../../utils/property-relation-sync.js", () => ({
   syncRelationToPropertyOnDelete: vi.fn(async () => undefined),
 }));
 
 import { PGlite } from "@electric-sql/pglite";
+import type { PgTable } from "drizzle-orm/pg-core";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import { drizzle } from "drizzle-orm/pglite";
-import { proposals, type db as DatabaseHandle } from "@synap/database";
+import {
+  eventOutbox,
+  proposals,
+  type db as DatabaseHandle,
+} from "@synap/database";
 import type {
   CompositeProposalOperation,
   CompositeUpdateOperation,
@@ -67,7 +75,8 @@ const DDL = `
   create table relations (
     id uuid primary key, user_id text not null, workspace_id uuid,
     source_entity_id uuid, target_entity_id uuid, type text not null,
-    source_proposal_id uuid, created_at timestamptz not null default now()
+    source_proposal_id uuid, created_at timestamptz not null default now(),
+    state text not null default 'active', replaced_by_link_id uuid
   );
   create table entity_facets (
     id uuid primary key, entity_id uuid not null, user_id text not null,
@@ -115,6 +124,7 @@ type Database = typeof DatabaseHandle;
 async function freshDb() {
   const client = new PGlite();
   await client.exec(DDL);
+  await client.exec(pgliteTableDdl(eventOutbox as unknown as PgTable));
   const database = drizzle(client, {
     schema: { proposals },
   }) as unknown as Database;
@@ -460,6 +470,32 @@ describe("a rebuild's update ops are undone by revert", () => {
       )
     ).toEqual({ preview: "Your group note: old", deleted_at: null });
     expect(outcome.remaining.rowPatches).toEqual([]);
+  });
+
+  it("owes one update fact per restored row, so its rules and webhooks hear the undo", async () => {
+    const { client, database } = await freshDb();
+    const { ids, proposalId } = await fileAndApply(client, database);
+    await revertWhole(client, database, proposalId);
+    const { rows } = await client.query<{
+      type: string;
+      subject_key: string;
+      payload: { delivery: string; data: Record<string, unknown> };
+    }>(`select type, subject_key, payload from event_outbox`);
+    const configFacts = rows.filter((r) => !r.type.startsWith("entity."));
+    expect(configFacts.map((r) => `${r.type} ${r.subject_key}`).sort()).toEqual(
+      [
+        `automation.update.completed automation:${ids.automation}`,
+        `playbook.update.completed playbook:${ids.playbook}`,
+        `skill.update.completed skill:${ids.rule}`,
+        `skill.update.completed skill:${ids.skill}`,
+        `view.update.completed view:${ids.view}`,
+      ].sort()
+    );
+    for (const r of configFacts)
+      expect(r.payload).toMatchObject({
+        delivery: "full",
+        data: { reason: "proposal.revert", proposalId },
+      });
   });
 
   it("keeps a field somebody edited after the update — and says why", async () => {

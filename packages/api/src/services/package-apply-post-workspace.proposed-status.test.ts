@@ -43,7 +43,10 @@ vi.mock("@synap/database", async (importOriginal) => {
     db: {
       select: () => ({
         from: () => ({
-          where: () => ({ limit: async () => h.existingAutomation }),
+          where: () => ({
+            limit: async () => h.existingAutomation,
+            orderBy: () => ({ limit: async () => h.existingAutomation }),
+          }),
         }),
       }),
     },

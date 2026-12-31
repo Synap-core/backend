@@ -14,6 +14,8 @@ import {
   createT,
   type Catalog,
 } from "@synap-core/types/i18n";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
+import { navItem, navLabel, type NavId } from "../../../lib/console-nav";
 
 export const en = {
   "nav.group.work": "Your work",
@@ -37,6 +39,10 @@ export const en = {
   "nav.section.updates": "Updates",
   "nav.section.show": "Show the pages in {section}",
   "nav.section.hide": "Hide the pages in {section}",
+  "nav.page.home": "Home",
+  "nav.page.permissions": "Permissions",
+  "nav.page.computers": "Devices",
+  "nav.page.marketplace": "Marketplace",
   "nav.page.kinds": "Kinds",
   "nav.page.views": "Views",
   "nav.page.pages": "Pages",
@@ -91,7 +97,7 @@ export const en = {
   "user.connections": "My connections",
   "user.devices": "My devices",
   "user.notifications": "My notifications",
-  "user.vault": "Accounts and secrets",
+  "user.vault": "My secrets",
   "user.review": "How I review",
   "user.plan": "Plan",
   "user.billing": "Billing",
@@ -128,6 +134,7 @@ export const en = {
   "setup.step.tools": "Add your tools",
   "setup.step.projects": "Start your first projects",
   "setup.step.apps": "The apps you can use now",
+  "setup.step.ai": "Connect your AI",
   "setup.step.access": "Keep your access",
   "setup.continue": "Continue setup",
 } as const;
@@ -154,6 +161,10 @@ export const fr: Catalog<typeof en> = {
   "nav.section.updates": "Mises à jour",
   "nav.section.show": "Afficher les pages de {section}",
   "nav.section.hide": "Masquer les pages de {section}",
+  "nav.page.home": "Accueil",
+  "nav.page.permissions": "Autorisations",
+  "nav.page.computers": "Appareils",
+  "nav.page.marketplace": "Catalogue",
   "nav.page.kinds": "Types",
   "nav.page.views": "Vues",
   "nav.page.pages": "Pages",
@@ -207,7 +218,7 @@ export const fr: Catalog<typeof en> = {
   "user.connections": "Mes connexions",
   "user.devices": "Mes appareils",
   "user.notifications": "Mes notifications",
-  "user.vault": "Comptes et secrets",
+  "user.vault": "Mes secrets",
   "user.review": "Ma façon de valider",
   "user.plan": "Abonnement",
   "user.billing": "Facturation",
@@ -243,6 +254,7 @@ export const fr: Catalog<typeof en> = {
   "setup.step.tools": "Ajouter vos outils",
   "setup.step.projects": "Lancer vos premiers projets",
   "setup.step.apps": "Les apps que vous pouvez utiliser maintenant",
+  "setup.step.ai": "Connecter votre IA",
   "setup.step.access": "Garder votre accès",
   "setup.continue": "Reprendre la configuration",
 };
@@ -250,4 +262,18 @@ export const fr: Catalog<typeof en> = {
 /** The words' translator, in the ambient catalog locale. */
 export function shellT() {
   return createT(ambientCatalogLocale(), { en, fr });
+}
+
+/**
+ * A console page's name in the person's language: for a title, a crumb, a tab
+ * or an "Open {page}" sentence. English is the nav table's word (`navLabel`);
+ * otherwise what the side nav draws (the kind's plural, else `nav.page.<id>`).
+ * Read it while drawing, never into a module constant.
+ */
+export function navWord(id: NavId): string {
+  if (ambientCatalogLocale() === "en") return navLabel(id);
+  const { kind } = navItem(id);
+  return kind
+    ? resolveObjectNounPlural(kind)
+    : shellT()(`nav.page.${id}` as keyof typeof en);
 }

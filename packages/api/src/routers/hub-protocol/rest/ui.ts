@@ -1,15 +1,15 @@
 /**
  * Hub Protocol REST — UI surface gateway
  *
- * Allows IS agents and the CLI to tell the browser to open any surface
- * (entity, view, cell, document, channel, or app) for a given user.
+ * Allows IS agents and the CLI to put something on the calling person's screen.
+ * Who may, what they may show and the receipt: `services/surfaces/show.ts`.
  *
  * Routes:
- *   POST /ui/focus — emit a ui:focus event to the user's browser
+ *   POST /ui/focus — emit a ui:focus event to the person's screen
  */
 
 import { z } from "@hono/zod-openapi";
-import { emitTyped } from "../../../utils/event-emit.js";
+import { showSurface } from "../../../services/surfaces/show.js";
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import { hasScope, logger, type HubHono } from "./_shared.js";
@@ -17,7 +17,26 @@ import { hasScope, logger, type HubHono } from "./_shared.js";
 // ── Wire schemas ───────────────────────────────────────────────────────────
 
 const SurfaceSchema = z.object({
-  kind: z.enum(["cell", "view", "entity", "document", "channel", "app"]),
+  kind: z.enum([
+    "cell",
+    "view",
+    "entity",
+    "document",
+    "channel",
+    "app",
+    "session",
+    "proposal",
+    "playbook",
+    "project",
+    "marketplace",
+    "place",
+  ]),
+  sessionId: z.string().optional(),
+  proposalId: z.string().optional(),
+  playbookId: z.string().optional(),
+  projectId: z.string().optional(),
+  slug: z.string().optional(),
+  place: z.string().optional(),
   cellKey: z.string().optional(),
   props: z.record(z.string(), z.unknown()).optional(),
   viewId: z.string().optional(),
@@ -26,6 +45,7 @@ const SurfaceSchema = z.object({
   channelId: z.string().optional(),
   appId: z.string().optional(),
   placement: z.enum(["main", "side"]).optional(),
+  /** Accepted and dropped: the pod titles the window from the object. */
   title: z.string().optional(),
   workspaceId: uuidQueryParam.optional(),
 });
@@ -36,6 +56,7 @@ const FocusBodySchema = z.object({
 
 const FocusResponseSchema = z.object({
   ok: z.literal(true),
+  shown: z.enum(["sent_to_screen", "no_screen", "unknown"]),
 });
 
 // ── Registration ───────────────────────────────────────────────────────────
@@ -45,9 +66,9 @@ export function registerUiRoutes(app: HubHono): void {
     method: "post",
     path: "/ui/focus",
     tags: ["UI"],
-    summary: "Open a surface in the user's browser",
+    summary: "Show something on the person's screen",
     description:
-      "Emits a ui:focus event to the authenticated user's browser, instructing it to open the specified surface (entity, view, cell, document, channel, or app).",
+      "Emits a ui:focus event to the caller's own person, to open an object they can read or a named place. Refused for apps, and above 5 a minute per key. `shown` says whether their desktop app is connected, not that they saw it.",
     request: {
       body: FocusBodySchema,
     },
@@ -58,12 +79,14 @@ export function registerUiRoutes(app: HubHono): void {
       },
       400: { description: "Bad request", schema: ErrorSchema },
       403: { description: "Forbidden", schema: ErrorSchema },
+      404: { description: "Nothing readable to show", schema: ErrorSchema },
+      429: { description: "Too many in a minute", schema: ErrorSchema },
     },
   });
 
   /**
    * POST /ui/focus
-   * Emit a ui:focus realtime event to the calling user's browser.
+   * Emit a ui:focus realtime event to the calling person's screen.
    */
   app.post("/ui/focus", async (c) => {
     if (!hasScope(c.get("scopes") as string[], "hub-protocol.write")) {
@@ -94,10 +117,17 @@ export function registerUiRoutes(app: HubHono): void {
     const userId = c.get("userId") as string;
     const { surface } = parsed.data;
 
-    logger.info({ userId, surface }, "ui:focus emitted");
+    const result = await showSurface(
+      {
+        userId,
+        agentUserId: c.get("agentUserId") as string | undefined,
+        keyType: c.get("keyType") as string | undefined,
+      },
+      surface
+    );
+    if (!result.ok) return c.json({ error: result.message }, result.status);
 
-    await emitTyped("ui:focus", { surface }, { userId });
-
-    return c.json({ ok: true as const });
+    logger.info({ userId, surface, shown: result.shown }, "ui:focus emitted");
+    return c.json({ ok: true as const, shown: result.shown });
   });
 }

@@ -73,6 +73,10 @@ import { readDependencyFacts } from "../links/dependency-links.js";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
 import type { PermissionSessionSignalInput } from "./needs-you-union.js";
+import { readOpenBlocks } from "../focus-sessions/session-blocks.js";
+import { blockLine, type SessionBlock } from "@synap-core/types/blocked";
+import { heldCannotRunCode } from "@synap-core/types/vocabulary";
+import { lastAgentLinesOfSessions } from "./open-question-sessions.js";
 import {
   listSessionsNobodyRuns,
   type NobodyRunningSession,
@@ -334,6 +338,16 @@ export async function listSessionsWithDroppedDependency(
   return { sessions, truncated };
 }
 
+/** A block's reason can be a whole error: a card says this much of it. */
+const BLOCK_WHY_MAX = 200;
+
+function blockWhyText(block: SessionBlock): string {
+  const t = blockLine(block, "en").replace(/\s+/g, " ").trim();
+  return t.length > BLOCK_WHY_MAX
+    ? `${t.slice(0, BLOCK_WHY_MAX - 1).trimEnd()}…`
+    : t;
+}
+
 /**
  * The whole PERMISSION population of needs-you: the sessions waiting at the
  * terminal ({@link listSessionsWaitingForPermission}) and, beside them, the
@@ -345,7 +359,10 @@ export async function listSessionsWithDroppedDependency(
  * ({@link listSessionsWithDroppedDependency}: the person re-plans). One row
  * per session: a terminal wait outranks the rest, then a dropped dependency
  * (re-plan before starting an agent on a broken plan). The reads run
- * together; a failed one THROWS.
+ * together; a failed one THROWS. A session nobody runs also carries the fix
+ * of its newest open block that has one and the sentence of its newest block,
+ * read once for all of them; else, with no held cannot-run code, the last
+ * line an agent wrote in its room.
  */
 export async function listSessionsWaitingOnYouToRun(
   q: Parameters<typeof listSessionsWaitingForPermission>[0]
@@ -358,6 +375,42 @@ export async function listSessionsWaitingOnYouToRun(
   const drawn = new Set(terminal.sessions.map((r) => r.id));
   const replan = dropped.sessions.filter((r) => !drawn.has(r.id));
   for (const r of replan) drawn.add(r.id);
+  // Newest first, so the first fix seen per session is the one kept.
+  const blocks = await readOpenBlocks(
+    notRunning.sessions.filter((r) => !drawn.has(r.id)).map((r) => r.id),
+    q.database
+  );
+  const whys = new Map<string, string>();
+  const fixes = new Map<string, NonNullable<(typeof blocks)[number]["fix"]>>();
+  for (const b of blocks) {
+    if (!whys.has(b.sessionId)) whys.set(b.sessionId, blockWhyText(b));
+    if (b.fix && !fixes.has(b.sessionId)) fixes.set(b.sessionId, b.fix);
+  }
+  // Where neither a block nor a held code says why, the room's last word.
+  const lines = await lastAgentLinesOfSessions(
+    notRunning.sessions
+      .filter(
+        (r) =>
+          !drawn.has(r.id) && !whys.has(r.id) && !heldCannotRunCode(r.cannotRun)
+      )
+      .map((r) => r.id),
+    q.database
+  );
+  const authors = [...lines.values()].flatMap((l) =>
+    l.agentUserId ? [l.agentUserId] : []
+  );
+  let names = new Map<string, string>();
+  if (authors.length > 0) {
+    const { participantDisplayNames } =
+      await import("../tracks/track-participant-store.js");
+    names = await participantDisplayNames(authors);
+  }
+  const lastLineOf = (sessionId: string) => {
+    const line = lines.get(sessionId);
+    if (!line) return undefined;
+    const from = line.agentUserId ? names.get(line.agentUserId) : undefined;
+    return { from: from ?? "the agent", text: line.text };
+  };
   const handed = (
     r: NobodyRunningSession,
     by: "notRunning" | "finished"
@@ -375,6 +428,9 @@ export async function listSessionsWaitingOnYouToRun(
               ...agent,
               // Why its run cannot run (0557): the row says it, with its door.
               ...(r.cannotRun ? { cannotRun: r.cannotRun } : {}),
+              ...(fixes.has(r.id) ? { blockFix: fixes.get(r.id) } : {}),
+              ...(whys.has(r.id) ? { blockWhy: whys.get(r.id) } : {}),
+              ...(lines.has(r.id) ? { lastLine: lastLineOf(r.id) } : {}),
             },
           }),
       since: r.since,

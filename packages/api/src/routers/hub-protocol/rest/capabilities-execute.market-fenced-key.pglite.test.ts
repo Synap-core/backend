@@ -79,7 +79,6 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   getBoss: () => ({ send: async () => null }),
 }));
 vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
@@ -213,8 +212,8 @@ beforeAll(async () => {
     `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
     [randomUUID(), WS, OWNER]
   );
-  // The two marketplace verbs, as the pod's core seeds them (builtins).
-  for (const name of ["market.search", "market.install"])
+  // The marketplace verbs and the web search, as the pod's core seeds them (builtins).
+  for (const name of ["market.search", "market.install", "web.search"])
     await q(
       `insert into skills (id, user_id, name, kind, scope, status, approved)
        values ($1,$2,$3,'builtin','pod','active',true)`,
@@ -346,6 +345,39 @@ describe("an install through ANY limited key is a proposal (review of #2225)", (
     });
 });
 
+describe("a Standard Synap AI key searches the web through /capabilities/execute", () => {
+  const search = (key: KeyName) =>
+    run(key, {
+      verbId: "web.search",
+      parameters: { query: "taux de TVA rénovation" },
+      workspaceId: WS,
+    });
+
+  it("runs, and with no provider installed says so instead of refusing", async () => {
+    const r = await search("standard");
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.status).toBe("run");
+    expect(r.body.result).toMatchObject({
+      search: { status: "blocked", reason: "no_provider" },
+    });
+  });
+
+  it("a key that does not hold it is refused, naming web.search", async () => {
+    const r = await search("searchOnly");
+    expect(r.status).toBe(403);
+    expect(String(r.body.error)).toContain("web.search");
+  });
+
+  it("opening a page the AI names stays outside the default", async () => {
+    const r = await run("standard", {
+      verbId: "web.read",
+      parameters: { url: "https://example.test" },
+      workspaceId: WS,
+    });
+    expect(r.status).toBe(400);
+  });
+});
+
 describe("the door opens only what the key holds", () => {
   it("a key holding market.search only is refused the install, naming market.install", async () => {
     const r = await run("searchOnly", {
@@ -385,6 +417,6 @@ describe("the door opens only what the key holds", () => {
     // It names what would open the door: a permission to ask for, never a
     // dead end (22 Dec 2026).
     expect(r.body.code).toBe("GRANT_PERMISSION_MISSING");
-    expect(r.body.missing).toEqual(["capability.run"]);
+    expect(r.body.missing).toEqual(["market.search"]);
   });
 });

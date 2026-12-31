@@ -115,22 +115,22 @@ vi.mock("../../agent-dispatch/binding-call.js", () => ({
   postSessionNotice: async (
     sessionId: string,
     content: string,
-    key: string
+    key: string,
+    opts?: { onlyReplace?: boolean }
   ) => {
+    // A rewrite-only call says nothing in a room with no earlier line.
+    if (opts?.onlyReplace) return false;
     h.notices.push({ sessionId, content, key });
     return true;
   },
 }));
-vi.mock("@synap/events", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, emitSideEffects: async () => undefined };
-});
 vi.mock("../../../lib/event-helpers.js", () => ({
-  logEvent: async () => undefined,
+  logRequested: async () => undefined,
 }));
 
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
+  automations,
   events,
   focusSessions,
   lifecycleTransitionOutbox,
@@ -142,7 +142,11 @@ import {
   registerReactionStateSource,
 } from "@synap/jobs/utils/reactions.js";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
-import { runDevLoopObservation } from "../run-observation.js";
+import { FIXES_FINDING_AUTOMATION as CARD } from "../../../../../jobs/src/workers/__fixtures__/fixes-finding-automation.js";
+import {
+  askAboutUnverifiedFact,
+  runDevLoopObservation,
+} from "../run-observation.js";
 import {
   proposeAcceptFact,
   retireAcceptFactProposals,
@@ -195,18 +199,13 @@ const merged = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const job = (
-  eventType: string,
-  trust: string | undefined,
-  over: Record<string, unknown> = {}
-) => ({
+const job = (eventType: string, over: Record<string, unknown> = {}) => ({
   eventType,
   data: merged(),
   userId: USER,
   producerAgentUserId: null,
   eventId: "ev-1",
   grant: null,
-  ...(trust ? { trust } : {}),
   factKey: "dev.pr_merged:synap-core/backend#255@2026-12-21T10:00:00.000Z",
   ...over,
 });
@@ -232,6 +231,7 @@ beforeAll(async () => {
   await h.client!.exec(pgliteTableDdl(events as unknown as PgTable));
   await h.client!.exec(pgliteTableDdl(proposals as unknown as PgTable));
   await h.client!.exec(pgliteTableDdl(waits as unknown as PgTable));
+  await h.client!.exec(pgliteTableDdl(automations as unknown as PgTable));
 }, 120_000);
 afterAll(async () => {
   await h.client?.close();
@@ -242,6 +242,7 @@ beforeEach(async () => {
   // names the same PR would be swept (or proposed) too.
   await q(`delete from proposals`);
   await q(`delete from focus_sessions`);
+  await q(`delete from automations`);
   h.perm.length = 0;
   registerReactionStateSource(
     async () => new Map([[OUTCOME_MET_REACTION_ID, false]])
@@ -251,10 +252,10 @@ beforeEach(async () => {
 describe("an asserted pr_merged files ONE accept proposal and completes nothing", () => {
   it("leaves the slot open, never reaches the governed door, and files one proposal naming the unverified source", async () => {
     const id = await seed([prSlot(255)]);
-    const r = await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    const r = await askAboutUnverifiedFact(job("dev.pr_merged"));
     expect(r).toMatchObject({
-      status: "swept",
       outcomes: [{ sessionId: id, result: "proposed" }],
+      proposal: { created: true },
     });
     expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
     expect(h.perm).toHaveLength(0);
@@ -282,8 +283,8 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
 
   it("a closed-unmerged asserted fact files its own accept proposal and retires nothing", async () => {
     const id = await seed([prSlot(255)]);
-    await runDevLoopObservation(
-      job("dev.pr_closed", "asserted", { factKey: "dev.pr_closed:k1" })
+    await askAboutUnverifiedFact(
+      job("dev.pr_closed", { factKey: "dev.pr_closed:k1" })
     );
     expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
     const rows = await acceptProposals();
@@ -295,21 +296,17 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
 
   it("re-delivery, a retried job and a corroborating copy file no second proposal", async () => {
     await seed([prSlot(255), prSlot(256)]);
-    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
-    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
-    await runDevLoopObservation(
-      job("dev.pr_merged", "asserted", { eventId: "ev-2" })
-    );
+    await askAboutUnverifiedFact(job("dev.pr_merged"));
+    await askAboutUnverifiedFact(job("dev.pr_merged"));
+    await askAboutUnverifiedFact(job("dev.pr_merged", { eventId: "ev-2" }));
     expect(await acceptProposals()).toHaveLength(1);
   });
 
   it("two deliveries racing file ONE proposal (the lock on the fact key)", async () => {
     await seed([prSlot(255)]);
     await Promise.all([
-      runDevLoopObservation(job("dev.pr_merged", "asserted")),
-      runDevLoopObservation(
-        job("dev.pr_merged", "asserted", { eventId: "ev-2" })
-      ),
+      askAboutUnverifiedFact(job("dev.pr_merged")),
+      askAboutUnverifiedFact(job("dev.pr_merged", { eventId: "ev-2" })),
     ]);
     expect(await acceptProposals()).toHaveLength(1);
   });
@@ -317,8 +314,8 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
   it("five forged times for ONE PR file ONE proposal", async () => {
     await seed([prSlot(255)]);
     for (let i = 0; i < 5; i++) {
-      await runDevLoopObservation(
-        job("dev.pr_merged", "asserted", {
+      await askAboutUnverifiedFact(
+        job("dev.pr_merged", {
           factKey: `dev.pr_merged:synap-core/backend#255@2026-12-21T10:0${i}:00.000Z`,
           eventId: `e-forged-${i}`,
         })
@@ -376,9 +373,9 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
 
   it("a fact about ANOTHER PR files its own proposal", async () => {
     await seed([prSlot(255), prSlot(256)]);
-    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
-    await runDevLoopObservation(
-      job("dev.pr_merged", "asserted", {
+    await askAboutUnverifiedFact(job("dev.pr_merged"));
+    await askAboutUnverifiedFact(
+      job("dev.pr_merged", {
         factKey:
           "dev.pr_merged:synap-core/backend#256@2026-12-21T10:00:00.000Z",
         eventId: "e3",
@@ -393,8 +390,8 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
 
   it("a merge into a feature branch files nothing, as the sweep delivers nothing", async () => {
     await seed([prSlot(255)]);
-    const r = await runDevLoopObservation(
-      job("dev.pr_merged", "asserted", {
+    const r = await askAboutUnverifiedFact(
+      job("dev.pr_merged", {
         data: merged({ intoDefault: false, base: "feat/x" }),
       })
     );
@@ -406,39 +403,65 @@ describe("an asserted pr_merged files ONE accept proposal and completes nothing"
 
   it("a fact no slot and no hold waits on files nothing", async () => {
     await seed([]);
-    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    await askAboutUnverifiedFact(job("dev.pr_merged"));
     expect(await acceptProposals()).toHaveLength(0);
   });
 
-  it("a level the pod does not know is unverified too (fails closed)", async () => {
-    const id = await seed([prSlot(255)]);
-    await runDevLoopObservation(job("dev.pr_merged", "somebody-else"));
-    expect((await stored(id))[0]!.status ?? "pending").toBe("pending");
-    expect(await acceptProposals()).toHaveLength(1);
+  it("the person's automation that would move the records a merged body names files ONE proposal, and moves nothing (finding 56960c4a)", async () => {
+    await seed([]);
+    await q(
+      `insert into automations (id, name, workspace_id, created_by, status, trigger_type, trigger_config, flow_definition, state)
+       values ($1, $2, null, $3, 'active', 'event', $4::jsonb, $5::jsonb, $6::jsonb)`,
+      [
+        randomUUID(),
+        CARD.name,
+        USER,
+        JSON.stringify(CARD.triggerConfig),
+        JSON.stringify(CARD.flowDefinition),
+        JSON.stringify(CARD.state),
+      ]
+    );
+    await askAboutUnverifiedFact(
+      job("dev.pr_merged", {
+        data: merged({ body: "Fixes-finding: 630ff4f7" }),
+      })
+    );
+    const filed = await acceptProposals();
+    expect(filed).toHaveLength(1);
+    expect(JSON.stringify(filed[0]!.data)).toContain(CARD.name);
+
+    // A body that names nothing asks nothing.
+    await q(`delete from proposals`);
+    await askAboutUnverifiedFact(
+      job("dev.pr_merged", {
+        data: merged({ body: "No finding named." }),
+        factKey:
+          "dev.pr_merged:synap-core/backend#255@2026-12-21T11:00:00.000Z",
+        eventId: "ev-2",
+      })
+    );
+    expect(await acceptProposals()).toHaveLength(0);
   });
 });
 
-describe("a keyed or system fact acts as before", () => {
-  it.each([["keyed"], ["system"], [undefined]])(
-    "trust %s completes the outcome through the governed door and files no proposal",
-    async (trust) => {
-      const id = await seed([prSlot(255)]);
-      const r = await runDevLoopObservation(
-        job("dev.pr_merged", trust, { producerAgentUserId: AGENT })
-      );
-      expect(r).toMatchObject({
-        outcomes: [{ sessionId: id, result: "completed" }],
-      });
-      expect((await stored(id))[0]!.status).toBe("done");
-      expect(await acceptProposals()).toHaveLength(0);
-    }
-  );
+describe("a fact the pod trusts acts as before", () => {
+  it("completes the outcome through the governed door and files no proposal", async () => {
+    const id = await seed([prSlot(255)]);
+    const r = await runDevLoopObservation(
+      job("dev.pr_merged", { producerAgentUserId: AGENT })
+    );
+    expect(r).toMatchObject({
+      outcomes: [{ sessionId: id, result: "completed" }],
+    });
+    expect((await stored(id))[0]!.status).toBe("done");
+    expect(await acceptProposals()).toHaveLength(0);
+  });
 });
 
 describe("a keyed copy settles the fact first", () => {
   it("withdraws the pending accept proposal: no stale question", async () => {
     await seed([prSlot(255)]);
-    await runDevLoopObservation(job("dev.pr_merged", "asserted"));
+    await askAboutUnverifiedFact(job("dev.pr_merged"));
     expect((await acceptProposals())[0]!.status).toBe("pending");
     // Another fact's key leaves it alone.
     expect(
@@ -457,8 +480,8 @@ describe("a keyed copy settles the fact first", () => {
     expect(row!.status).toBe("withdrawn");
     expect(row!.data.ended).toMatchObject({ reason: "record_landed" });
     // The proposal being approved right now is never withdrawn by its own write.
-    await runDevLoopObservation(
-      job("dev.pr_merged", "asserted", { factKey: "k2", eventId: "e9" })
+    await askAboutUnverifiedFact(
+      job("dev.pr_merged", { factKey: "k2", eventId: "e9" })
     );
     const [, second] = await acceptProposals();
     expect(

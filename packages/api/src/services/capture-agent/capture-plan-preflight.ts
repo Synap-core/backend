@@ -10,6 +10,8 @@
  *     same owner floor the edge producers apply at approval, raised at propose
  *     time so a proposal that approval would refuse is never filed;
  *   - every existing entity / project id is visible to that owner;
+ *   - every existing goal id is visible to that owner AND readable by the
+ *     calling key's grant;
  *   - an arm (`option`) on an EXISTING decision names one of its options;
  *   - each `create_project` step's EVIDENCE: in-plan entity refs + visible
  *     existing ids, against the agent floor `projects.create` enforces. Below
@@ -32,8 +34,10 @@ import {
 import {
   isPlanOperation,
   type CompositeProposalOperation,
+  type PlanDocumentHome,
   type PlanProjectEvidence,
 } from "@synap-core/types/proposals";
+import { grantReadPredicate } from "../../access/grant-read.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
 import { isSubjectEntityVisible } from "../../utils/project-subject.js";
 import { entityBodyDocumentIdFrom } from "../../utils/store-entity-source-blob.js";
@@ -41,6 +45,7 @@ import {
   bodyReplaceRefusal,
   loadExistingBody,
 } from "../entity-body/body-replace-guard.js";
+import { documentHomeFor } from "../document-home/document-home.js";
 import { armOptionProblem } from "../links/arm-option.js";
 import {
   planRefKinds,
@@ -58,6 +63,8 @@ export interface PlanPreflightResult {
    * by the pod (any caller-supplied value is overwritten).
    */
   operations: CompositeProposalOperation[];
+  /** Each stamped document's `ref`, and the sentence for the AI that wrote it. */
+  documentHomes: Array<{ ref: string; said: string }>;
 }
 
 export async function preflightPlanOperations(
@@ -65,7 +72,11 @@ export async function preflightPlanOperations(
   operations: CompositeProposalOperation[],
   userId: string,
   /** Where the batch will be filed — see `validatePlanOperations`. */
-  placement?: { workspaceId: string | null }
+  placement?: {
+    workspaceId: string | null;
+    /** The agent that wrote the plan; absent = a person's own. */
+    agentUserId?: string | null;
+  }
 ): Promise<PlanPreflightResult> {
   const problems = validatePlanOperations(operations, placement);
   const push = (opIndex: number, message: string) => {
@@ -159,7 +170,9 @@ export async function preflightPlanOperations(
     }
   }
 
-  // ── Existing goals: visible (a goal is visible iff its project is) ─────
+  // ── Existing goals: visible (a goal is visible iff its project is), and
+  // readable by the calling key, as `getTrack` asks on every other door that
+  // takes a goal's id. The floor below carries no grant, so it is added.
   const trackIdsByOp = new Map<string, number[]>();
   const noteTrack = (id: string | undefined, opIndex: number) => {
     if (!id) return;
@@ -183,6 +196,7 @@ export async function preflightPlanOperations(
       .where(
         and(
           inArray(projectTracks.id, trackIds),
+          grantReadPredicate(projectTracks),
           ownerPrivateVisibleWhere(
             projects.workspaceId,
             projects.userId,
@@ -318,7 +332,43 @@ export async function preflightPlanOperations(
   const minimum = operations.some((op) => op.op === "create_project")
     ? await readPodNumberSetting(database, "governance.project_evidence_min")
     : 0;
-  const stamped = operations.map((op): CompositeProposalOperation => {
+  // ── Documents: where each goes, stamped (never a caller's value) ───────
+  // A record's body follows its record, and a plan in a space stays there.
+  const homes = new Map<number, PlanDocumentHome>();
+  const documentHomes: PlanPreflightResult["documentHomes"] = [];
+  for (const [i, op] of operations.entries()) {
+    if (
+      op.op !== "create_document" ||
+      !op.sessionId ||
+      !isUuid(op.sessionId) ||
+      op.entityId ||
+      op.entityRef ||
+      placement?.workspaceId ||
+      !placement?.agentUserId
+    )
+      continue;
+    const home = await documentHomeFor({
+      userId,
+      agentUserId: placement.agentUserId,
+      named: undefined,
+      sessionId: op.sessionId,
+      sessionNamed: true,
+      focus: null,
+    });
+    homes.set(i, {
+      workspaceId: home.workspaceId,
+      ...(home.space
+        ? { space: home.space.name, openToPod: home.space.open }
+        : {}),
+    });
+    if (home.said) documentHomes.push({ ref: op.ref, said: home.said });
+  }
+  const stamped = operations.map((op, i): CompositeProposalOperation => {
+    if (op.op === "create_document") {
+      const { home: _sent, ...rest } = op;
+      const home = homes.get(i);
+      return home ? { ...rest, home } : rest;
+    }
     if (op.op !== "create_project") return op;
     const inPlan = new Set(
       (op.evidenceRefs ?? []).filter((ref) => kinds.get(ref) === "entity")
@@ -335,5 +385,5 @@ export async function preflightPlanOperations(
     return { ...op, evidence };
   });
 
-  return { problems, operations: stamped };
+  return { problems, operations: stamped, documentHomes };
 }

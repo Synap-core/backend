@@ -99,15 +99,24 @@ beforeAll(async () => {
     pgliteSchemaDdl([
       schema.webhookSubscriptions,
       schema.webhookDeliveries,
+      schema.inboundDeliveries,
       schema.secrets,
       schema.automations,
+      // The person's role in the space is read through these.
+      schema.workspaceMembers,
+      schema.users,
+      schema.apiKeys,
     ])
+  );
+  await h.client!.query(
+    `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'owner')`,
+    [WS, OWNER]
   );
 });
 
 beforeEach(async () => {
   await h.client!.exec(
-    `delete from webhook_subscriptions; delete from secrets;`
+    `delete from inbound_deliveries; delete from webhook_subscriptions; delete from secrets;`
   );
   // Both rows carry BOTH columns (no CHECK here): whichever a door projects,
   // a leak shows.
@@ -124,6 +133,15 @@ beforeEach(async () => {
       [id, OWNER, WS, direction, `source ${direction}`, url, secret, ref]
     );
   }
+  // One delivery the inbound source received, carrying a sentinel in its
+  // payload: adminListInboundDeliveries answers a real row, not an empty
+  // list, and leaks if it ever projects the payload.
+  await h.client!.query(
+    `insert into inbound_deliveries
+       (subscription_id, user_id, workspace_id, delivery_id, event, payload)
+     values ($1, $2, $3, 'd-1', 'push', $4::jsonb)`,
+    [IN, OWNER, WS, JSON.stringify({ token: SENTINELS[1] })]
+  );
 });
 
 /** Every leak in an answer; `once`: a create/replace answer's top-level `secret` is allowed. */
@@ -185,6 +203,7 @@ const PROCEDURES: Record<
     input: { id: IN, workspaceId: WS, active: false },
   },
   adminListInboundSources: { input: { workspaceId: WS }, lists: [IN] },
+  adminListInboundDeliveries: { input: { id: IN, workspaceId: WS } },
   adminCreateInboundSource: {
     input: { workspaceId: WS, name: "New source" },
     once: true,
@@ -192,6 +211,9 @@ const PROCEDURES: Record<
   adminRotateInboundSourceSecret: {
     input: { id: IN, workspaceId: WS },
     once: true,
+  },
+  adminSetInboundSourceService: {
+    input: { id: IN, workspaceId: WS, service: "github" },
   },
   deliveriesForSubscription: { input: { subscriptionId: IN } },
   deliveries: { input: { subscriptionId: OUT } },

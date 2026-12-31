@@ -16,10 +16,12 @@
  * used here as the "add an existing part" picker.
  */
 import { invalidateUrlReaderCache } from "../services/capabilities/url-reader-cache.js";
+import { CAPABILITY_DEFINITION_APPLIER } from "../services/capabilities/definition-applier.js";
 import { z } from "zod";
 import { router, protectedProcedure } from "../trpc.js";
 import { TRPCError } from "@trpc/server";
 import { db, eq, and, or, isNull, inArray, desc } from "@synap/database";
+import { DELIVERY_FACTS_METADATA_KEY } from "../services/delivery-facts/read-declared-delivery-facts.js";
 import { resolveOrCreateContainer } from "../services/capabilities/container-address.js";
 import {
   capabilities,
@@ -254,6 +256,19 @@ export const capabilityContainersRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
+      if (
+        input.metadata &&
+        DELIVERY_FACTS_METADATA_KEY in input.metadata &&
+        (ctx as unknown as Record<symbol, unknown>)[
+          CAPABILITY_DEFINITION_APPLIER
+        ] !== true
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message:
+            "The event map of a source comes only from an installed package.",
+        });
+      }
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: input.agentUserId,

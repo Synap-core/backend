@@ -78,6 +78,7 @@ import {
   type ProfilePresentation,
 } from "@synap-core/types/presentation";
 import { isLikelyUUID } from "@synap-core/types/proposals";
+import { homeDocumentTypeProblem } from "@synap-core/types/workspaces";
 import { createLogger } from "@synap-core/core";
 import { RENDERER_SLOTS } from "../profiles/renderer-slots.js";
 import { scopedDb } from "../../access/scoped-db.js";
@@ -607,6 +608,23 @@ export function hasHome(anchor: SurfaceAnchor): boolean {
 }
 
 /**
+ * Why this document cannot be a Home, or null: only an HTML page or a
+ * markdown document is (`HOME_DOCUMENT_TYPES`, founder, 29 Dec 2026). An id
+ * with no row answers null: the floor (`validateSurfaceLink`) refuses it in
+ * its own words.
+ */
+export async function homeDocumentProblem(
+  documentId: string
+): Promise<string | null> {
+  const [doc] = await db
+    .select({ type: documents.type })
+    .from(documents)
+    .where(eq(documents.id, documentId))
+    .limit(1);
+  return doc ? homeDocumentTypeProblem(doc.type) : null;
+}
+
+/**
  * Who may set, replace or clear the Home of a project, or of a goal in it,
  * when the project has NO SPACE: whoever may edit the project (its owner, the
  * write floor of `assertMayBindProjectRenderer` and of the goals doors). The
@@ -714,6 +732,14 @@ export async function attachSurface(
     actor.userId
   );
   if (!("ok" in valid)) return valid;
+  if (
+    hasHome(input.anchor) &&
+    input.slot === "detail" &&
+    input.surface.type === "document"
+  ) {
+    const notAHome = await homeDocumentProblem(input.surface.id);
+    if (notAHome) return refuse(400, notAHome);
+  }
   const homeRefusal = await homeWriteRefusal(
     input.anchor,
     input.slot,
@@ -1499,7 +1525,8 @@ export async function replaceSlot(input: {
           and not exists (select 1 from links l
             where l.to_type = 'cell_instance' and l.to_id = c.id::text)
           and not exists (select 1 from relations r
-            where r.source_cell_id = c.id or r.target_cell_id = c.id)`);
+            where (r.source_cell_id = c.id or r.target_cell_id = c.id)
+              and r.state = 'active' and r.replaced_by_link_id is null)`);
     }
     await input.alsoInTx?.(tx);
     return { linkId, removed, writes, inserted, moved };
@@ -1523,6 +1550,9 @@ export async function replaceSlot(input: {
  * (`entities.setEntityRenderer` → `entities.system_data.renderer`; the
  * per-object targets of `synap_promote_cell_to_renderer`). Callers have
  * floored the object and passed their own gate: this does no authorization.
+ * A Home (`setScopeHome`) and a playbook's page given by a template
+ * (`playbooks/playbook-page.ts`) are this same write; a Home takes the
+ * `wholeSlot`, whatever kind of look it held.
  * A cell lives in a space: with no `workspaceId` nothing is attached and the
  * answer says so (`attached: false`).
  */
@@ -1534,6 +1564,10 @@ export async function replaceDetailCellLook(input: {
   ownerUserId: string;
   agentUserId?: string | null;
   proposalId?: string | null;
+  /** Replace every look of the slot (a view, a document), not only a cell. */
+  wholeSlot?: true;
+  /** The caller's own write on the same transaction (`replaceSlot`). */
+  alsoInTx?: (tx: DbOrTx) => Promise<void>;
 }): Promise<{ attached: boolean; surface?: SurfaceRef; removed: number }> {
   const { cellKey, workspaceId } = input;
   const surface: SurfaceRef | null =
@@ -1542,7 +1576,7 @@ export async function replaceDetailCellLook(input: {
     anchor: input.anchor,
     slot: "detail",
     surface,
-    toType: "cell_instance",
+    ...(input.wholeSlot ? {} : { toType: "cell_instance" as const }),
     makeSurface: async (tx) => {
       await tx.insert(cellInstances).values({
         id: surface!.id,
@@ -1560,6 +1594,7 @@ export async function replaceDetailCellLook(input: {
       agentUserId: input.agentUserId ?? null,
       proposalId: input.proposalId ?? null,
     },
+    alsoInTx: input.alsoInTx,
   });
   return surface
     ? { attached: true, surface, removed }

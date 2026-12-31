@@ -176,6 +176,8 @@ export const ALLOWLIST = {
     "the pod side of the Control Plane's close-a-report door, which takes the merged PR number ({pr}); a builtin verb because it needs a pod-signed CP token, so it cannot be catalog config (founder, 21 Dec 2026)",
   "packages/api/src/services/capabilities/ensure-synap-core.ts":
     "declares the agent_report.mark_fixed builtin verb (its description names the PR number the CP door takes); the other verbs carry no dev token (founder, 21 Dec 2026)",
+  "packages/api/src/services/focus-sessions/evaluations/session-facts.ts":
+    "the readers of the built-in session.facts check: the plan the founder validated (pod document 54c5b2d0-15dd-4c73-9f3b-3d544655989b, section 1) asks for this check in the backend, because its pass stands after the two tries and so must be read from the pod's own record, never from config an agent can write (founder's choice of option A, 24 Dec 2026)",
 };
 
 /** Split an identifier or text into lowercase words. */

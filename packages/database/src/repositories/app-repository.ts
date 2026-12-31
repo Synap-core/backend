@@ -91,6 +91,8 @@ export const APP_EVENT_ACTIONS = {
   revoked: "revoke",
   renamed: "rename",
   removed: "remove_for_good",
+  /** A sign-in on a new browser went through on an earlier consent, no screen. */
+  reusedConsent: "reuse_consent",
 } as const;
 
 /** The `app/connect` proposal coordinates (`POST /apps/:id/connect`). */
@@ -101,9 +103,12 @@ export const APP_CONNECT_PROPOSAL_TYPE = "connect";
  * Read `[{ permission, workspaceId, scope }]` off an `app/connect` proposal
  * payload (`data` or `data.data`). The ONE reader: the approval executor
  * records exactly what the pending projection shows. Each pair's place is
- * parsed once (`parseRequestPlace`, as an app's): a pair in a space, or a
- * pod-wide READ; anything else (a write with no space, a blank id, a scope
- * that contradicts its space) is dropped.
+ * parsed once (`parseRequestPlace`, as an app's): a pair in a space, a
+ * pod-wide READ, or a write at the POD PLACE (`scope: "podPlace"`, decision
+ * 097415a5); anything else (a write with no space and no such scope, a blank
+ * id, a scope that contradicts its space) is dropped. Reading a pod-place
+ * pair is not approving it: the pairs executor still refuses it
+ * (`assertPodWideReadsOnly`); only the consent's v2 access gives it.
  */
 export function readAppConnectRequests(raw: unknown): AppApprovedRequest[] {
   const outer = (raw ?? {}) as Record<string, unknown>;
@@ -116,7 +121,13 @@ export function readAppConnectRequests(raw: unknown): AppApprovedRequest[] {
     const { permission, workspaceId, scope } = item as Record<string, unknown>;
     if (typeof permission !== "string" || !permission.trim()) continue;
     if (workspaceId !== null && typeof workspaceId !== "string") continue;
-    if (scope != null && scope !== "space" && scope !== "pod") continue;
+    if (
+      scope != null &&
+      scope !== "space" &&
+      scope !== "pod" &&
+      scope !== "podPlace"
+    )
+      continue;
     let place: Place;
     try {
       place = parseRequestPlace({ permission, workspaceId, scope }, "app");
@@ -130,6 +141,9 @@ export function readAppConnectRequests(raw: unknown): AppApprovedRequest[] {
         break;
       case "pod":
         out.push({ permission, workspaceId: null, scope: "pod" });
+        break;
+      case "podPlace":
+        out.push({ permission, workspaceId: null, scope: "podPlace" });
         break;
       case "unbounded":
         // An app never holds a part with no space beyond a pod-wide read.
@@ -164,13 +178,15 @@ export function approvedAccessOf(
 
 /**
  * The old pairs of a v2 access, as stored beside it (W3d): its space part
- * (`pairsOfAccess`), each pair with its explicit place.
+ * (`pairsOfAccess`), each pair with its explicit place, its pod-place writes
+ * as `scope: "podPlace"` pairs.
  */
 export function compatPairsOf(access: AppAccess): AppApprovedRequest[] {
   return pairsOfAccess(access).pairs.map((r) =>
     withAppRequestScope({
       permission: r.permission,
       workspaceId: r.workspaceId,
+      ...(r.scope ? { scope: r.scope } : {}),
     })
   );
 }
@@ -258,11 +274,15 @@ function makePublicId(): string {
  * roster: true for any user that is NOT some app's `agent_user_id`. An app
  * agent is shown only as its app (Connected), never as an agent.
  *
- * Pass the users-id column of the query's own `users` reference (in a
- * relational `findMany`, the callback's aliased column).
+ * Pass the users-id column of the query's own `users` reference.
+ *
+ * The `apps` column is written by NAME, not as a column object: a relational
+ * `findMany` gives every column object of its `where` the alias of its own
+ * table, so `apps.agentUserId` became a column that table does not have and
+ * the whole read failed.
  */
 export function notAnAppAgent(userIdColumn: AnyPgColumn) {
-  return sql`NOT EXISTS (SELECT 1 FROM ${apps} WHERE ${apps.agentUserId} = ${userIdColumn})`;
+  return sql`NOT EXISTS (SELECT 1 FROM ${apps} WHERE ${apps}.${sql.identifier(apps.agentUserId.name)} = ${userIdColumn})`;
 }
 
 export class AppRepository {
@@ -709,13 +729,17 @@ export class AppRepository {
       const seen = new Set<string>();
       const merged: AppApprovedRequest[] = [];
       for (const r of [...(current.approvedRequests ?? []), ...requests]) {
-        const key = `${r.permission}\u0000${r.workspaceId}`;
+        // A pod-place pair (decision 097415a5) keeps its scope: without it a
+        // write with no space is no place an app may hold.
+        const podPlace = r.scope === "podPlace";
+        const key = `${r.permission}\u0000${podPlace ? "podPlace" : r.workspaceId}`;
         if (seen.has(key)) continue;
         seen.add(key);
         merged.push(
           withAppRequestScope({
             permission: r.permission,
             workspaceId: r.workspaceId,
+            ...(podPlace ? { scope: "podPlace" as const } : {}),
           })
         );
       }
@@ -943,12 +967,33 @@ export class AppRepository {
    */
   async setConsentedDocument(
     appId: string,
-    documentSha256: string
+    documentSha256: string,
+    /**
+     * What else the consent recorded (founder, 28 Dec 2026): the structural
+     * hash (`structuralDocumentSha256`), the name the person saw, and what the
+     * app asked then (`consentedAsk`). Merged into the same `metadata`.
+     */
+    consented: {
+      structuralSha256?: string | null;
+      clientName?: string | null;
+      asked?: {
+        permissions: string[];
+        podWide: string[];
+        podPlace: string[];
+        templates: string[];
+      } | null;
+    } = {}
   ): Promise<AppRecord | null> {
+    const extra: Record<string, unknown> = {};
+    if (consented.structuralSha256)
+      extra.consentedStructuralSha256 = consented.structuralSha256;
+    if (consented.clientName) extra.consentedClientName = consented.clientName;
+    // Null is written: it forgets what an earlier consent recorded.
+    if (consented.asked !== undefined) extra.consentedAsk = consented.asked;
     const [row] = await this.db
       .update(apps)
       .set({
-        metadata: sql`COALESCE(${apps.metadata}, '{}'::jsonb) || jsonb_build_object('consentedDocumentSha256', ${documentSha256}::text)`,
+        metadata: sql`COALESCE(${apps.metadata}, '{}'::jsonb) || jsonb_build_object('consentedDocumentSha256', ${documentSha256}::text) || ${JSON.stringify(extra)}::jsonb`,
       })
       .where(eq(apps.id, appId))
       .returning();

@@ -35,6 +35,18 @@ const CARD_DOORS = [
   "access-request:allow",
   "invite:accept",
   "goals:convert",
+  /** The row's own `target` (an object-nav address), opened as it is. */
+  "target:open",
+  /** The row's own `link`: a page of the pod, for a row about no object. */
+  "link:open",
+  /** Accept the `target` decision (the person's own status move). */
+  "decision:accept",
+  /** Pod admin's Pod health page. */
+  "pod-admin:health",
+  /** The person's connections page (a named account is opened by `target`). */
+  "connections:open",
+  /** The capabilities page, where an update is applied. */
+  "capabilities:updates",
 ] as const;
 
 export type NeedsYouDoor = CannotRunReasonDoor | (typeof CARD_DOORS)[number];
@@ -69,6 +81,11 @@ export type NeedsYouAction =
       door: NeedsYouDoor;
       label: string;
       secondary?: NeedsYouDoor[];
+      /**
+       * What the PRIMARY door opens when the row's `target` is not it (an
+       * access request's id on a session's row). Mirrors `SessionBlock.fix.ref`.
+       */
+      ref?: string;
     };
 
 declare const needsYouCardBrand: unique symbol;

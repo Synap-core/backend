@@ -40,6 +40,7 @@ export type {
   WorkspaceJsonValue,
   WorkspacePrimarySurface,
   WorkspacePrimarySurfaceViewReference,
+  WorkspacePrimarySurfaceDocumentReference,
   WorkspacePrimarySurfaceDefinition,
   WorkspaceLayoutConfig,
   WorkspaceLayoutDefinition,
@@ -240,14 +241,34 @@ export const podMembers = pgTable(
   })
 );
 
-/** What an invite admits to: one space, the whole pod, or one project as a guest. */
-export type InviteType = "workspace" | "pod" | "project";
+/**
+ * What an invite admits to: one space, the whole pod, one project as a guest,
+ * or one page and nothing else (`page`, 0588).
+ */
+export type InviteType = "workspace" | "pod" | "project" | "page";
+
+/**
+ * The invites that let somebody READ one thing and make them no member of
+ * anything: never drawn as "Join this pod", never told to the Control Plane.
+ */
+export const READ_ONLY_INVITE_TYPES = [
+  "project",
+  "page",
+] as const satisfies readonly InviteType[];
+
+export function isReadOnlyInviteType(
+  type: InviteType
+): type is (typeof READ_ONLY_INVITE_TYPES)[number] {
+  return (READ_ONLY_INVITE_TYPES as readonly InviteType[]).includes(type);
+}
 
 export const invites = pgTable("invites", {
   id: uuid("id").defaultRandom().primaryKey(),
 
   // Type: 'workspace' (scoped to one workspace) | 'pod' (all workspaces) |
-  // 'project' (a GUEST seat on one project, made by the share door: 0529).
+  // 'project' (a GUEST seat on one project, made by the share door: 0529) |
+  // 'page' (one page shared with one person, no seat at all: 0588; its
+  // `resource_id` is the page and the share is the `resource_shares` row).
   type: text("type").notNull().$type<InviteType>(),
 
   // Only set for workspace invites

@@ -16,6 +16,7 @@ import {
   type PackageCellRendererType,
 } from "@synap/database/schema";
 import { controlPlaneBaseUrl } from "@synap-core/core/control-plane-url";
+import { TEMPLATE_LEVEL_HEADERS } from "@synap-core/core/template-level";
 import { canWrite, userPrincipal } from "../../access/door.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { admitOfficialDefinition } from "../capabilities/official-catalog-trust.js";
@@ -175,7 +176,8 @@ export async function installMarketplaceCell(input: {
   }
 
   const resp = await fetch(
-    `${cpUrl}/api/marketplace/cells?q=${encodeURIComponent(cellKey)}`
+    `${cpUrl}/api/marketplace/cells?q=${encodeURIComponent(cellKey)}`,
+    { headers: TEMPLATE_LEVEL_HEADERS }
   );
   if (!resp.ok) {
     return {

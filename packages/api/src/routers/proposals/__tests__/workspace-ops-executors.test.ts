@@ -80,12 +80,20 @@ vi.mock("../../../services/workspace-materialization-service.js", () => {
     ComposeOverlayError: E,
   };
 });
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/events")>()),
+  oweEvent: async () => ({ id: "owed-1", at: new Date(0) }),
+  dispatchOwed: async () => 0,
+}));
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@synap/database")>();
   return {
     ...actual,
-    getDb: async () => ({}),
-    eventRepository: {},
+    getDb: async () => ({
+      transaction: async (write: (tx: unknown) => Promise<unknown>) =>
+        write({}),
+    }),
+    eventRepository: { append: async () => undefined },
     WorkspaceRepository: class {
       setHealthIgnore(...a: unknown[]) {
         return h.setIgnore(...a);

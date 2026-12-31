@@ -61,7 +61,10 @@ import {
 import { PLANNED_SESSION_STATUS } from "@synap-core/types/focus-sessions";
 import { SESSION_POST_META_KEY } from "@synap-core/types/agents";
 import { MessageAuthorType } from "../schema/messages.js";
-import { owedSlotPredicateIn } from "./owed-slot-predicate.js";
+import {
+  checkTheAgentKeepsClause,
+  owedSlotPredicateIn,
+} from "./owed-slot-predicate.js";
 import { awaitedGatePendingIn } from "./awaited-gate-wait.js";
 
 function literals(values: readonly string[]): SQL {
@@ -599,8 +602,8 @@ function commitmentSql(): SQL {
  * aliased `s`, at `now` — `'needs_you' | 'from_system' | 'stopped' |
  * 'working' | 'review_later'`, or NULL when the slot is not owed. On a
  * PARKED slot (A4 check 3, `parkedAt`) is in no list; on a
- * stopped session only an ask that ends with it is Stopped
- * ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
+ * stopped or working session only an ask that ends with it is Stopped /
+ * Working ({@link SLOT_ENDS_WITH_SESSION_SQL}); on an ENDED one every other ask is
  * Review later (decision a93a7086) unless it blocks an open PR; a deliverable
  * on a quiet one goes on to the age arm.
  */
@@ -625,7 +628,10 @@ export function needsYouSlotClassSql(
   ).toISOString();
   const session = needsYouSessionClassSql(s, now, clocks);
   return drizzleSql`(CASE
-      WHEN NOT (${owedSlotPredicateIn(col(s, "expected_outputs"))}) THEN NULL
+      -- IS NOT TRUE, never NOT (...): an open slot with no \`owner\` (an agent's
+      -- own deliverable) makes the predicate NULL, and NOT NULL is NULL, so the
+      -- WHEN would fall through to 'needs_you' (the count read 5, the list 1).
+      WHEN (${owedSlotPredicateIn(col(s, "expected_outputs"))}) IS NOT TRUE THEN NULL
       WHEN ${plannedSessionSql(s)} THEN NULL
       -- Parked (A4 check 3, \`isParked\`): owed, in no list.
       WHEN coalesce(jsonb_typeof(slot->'parkedAt') = 'string'
@@ -633,6 +639,13 @@ export function needsYouSlotClassSql(
       -- Folded under a head still asked (A5, \`isFoldedHidden\`): no card.
       WHEN ${foldedHiddenSql(col(s, "expected_outputs"))} THEN NULL
       WHEN NOT ${realAskerSql()} THEN 'from_system'
+      -- The person's own Later wins until its time (\`isSetAside\`). Only the
+      -- stamp every server door writes (toISOString) is read; any other string
+      -- is no Later, like an unreadable stamp in the rule. A NULL or failed
+      -- match is not true, so the WHEN falls through.
+      WHEN slot->>'laterUntil' ~ ${ISO_STAMP_PATTERN}
+        AND (slot->>'laterUntil') COLLATE "C" > (${now.toISOString()}::text COLLATE "C")
+        THEN 'review_later'
       WHEN ${session} = 'stopped' AND ${SLOT_ENDS_WITH_SESSION_SQL}
         AND NOT coalesce(${blocksOpenPr}, false) THEN 'stopped'
       -- An ask on ENDED work is never the headline (decision a93a7086),
@@ -640,7 +653,7 @@ export function needsYouSlotClassSql(
       WHEN coalesce(${col(s, "status")} IN (${ENDED_STATUSES}), false)
         AND NOT coalesce(${blocksOpenPr}, false)
         THEN 'review_later'
-      WHEN ${session} = 'working' THEN 'working'
+      WHEN ${session} = 'working' AND ${SLOT_ENDS_WITH_SESSION_SQL} THEN 'working'
       WHEN slot->>'owedSince' ~ ${ISO_STAMP_PATTERN}
         AND NOT ${commitmentSql()}
         AND NOT coalesce(${blocksOpenPr}, false)
@@ -667,6 +680,7 @@ export function foldedHiddenSql(outputs: SQL): SQL {
           AND o->'answer' IS NULL
           AND coalesce(o->>'retiredAt', '') = ''
           AND o->>'status' IS DISTINCT FROM 'done'
+          AND NOT ${drizzleSql.raw(checkTheAgentKeepsClause("o"))}
           AND o IS DISTINCT FROM slot
           AND (o->>'key' = slot->'foldedInto'->>'key'
             OR (o->'foldedInto'->>'key' = slot->'foldedInto'->>'key'
@@ -755,7 +769,14 @@ export function sessionStoppedOnItsAsksWhere(
     AND EXISTS (SELECT 1 FROM ${slotsOf(s)} WHERE ${owedSlotPredicateIn(col(s, "expected_outputs"))})
     AND NOT EXISTS (
       SELECT 1 FROM ${slotsOf(s)}
-      WHERE ${owedSlotPredicateIn(col(s, "expected_outputs"))} AND NOT ${SLOT_ENDS_WITH_SESSION_SQL}
+      WHERE ${owedSlotPredicateIn(col(s, "expected_outputs"))}
+        AND (NOT ${SLOT_ENDS_WITH_SESSION_SQL}
+          -- The person's Later holds until its time (\`isSetAside\`): an ask
+          -- set aside is theirs, not the reaper's, and keeps its session. Only
+          -- a readable toISOString stamp counts, as in the rule; an unreadable
+          -- one protects nothing, so it never keeps an ask forever.
+          OR (slot->>'laterUntil' ~ ${ISO_STAMP_PATTERN}
+            AND (slot->>'laterUntil') COLLATE "C" > (${now.toISOString()}::text COLLATE "C")))
     )
     AND NOT ${awaitedGatePendingIn(col(s, "id"))})`;
 }

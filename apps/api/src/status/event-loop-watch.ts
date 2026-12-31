@@ -14,8 +14,8 @@
  * What this adds:
  *   1. a watchdog timer (every `tickMs`, unref'd): when it fires later than
  *      `stallMs`, the loop was blocked, and ONE warn line `event loop blocked`
- *      names the requests that were running across the stall, longest first,
- *      capped at 10 — method, path (no query string, secret path segments
+ *      names the requests that were running across the stall, those that ended
+ *      inside it first, capped at 10 — method, path (no query string, secret path segments
  *      redacted), how long each had run, its API key id and agent user id when
  *      the auth doors set them. Never a body, a header or a query string.
  *   2. `perf_hooks.monitorEventLoopDelay` (p50 / p99 / max) and
@@ -28,6 +28,13 @@
  * gone before the late timer can run. Entries that ended since the previous
  * tick are therefore kept until the next one (the same objects, bounded) and
  * count as "running across the stall" when they ended after it began.
+ *
+ * Order of the names: requests that ENDED inside the stall come first (most
+ * overlap with it first), then those still running, longest first. Synchronous
+ * work finishes right before the late timer fires, while the longest-running
+ * requests are usually long-open calls waiting on I/O: on a live pod (2026-12-29)
+ * a 4 s stall had 34 in flight and "longest first, top 10" named only 21-29 s
+ * `POST /mcp` calls, cutting the likely culprit.
  *
  * Overhead: one object per request, in a Set, removed in the caller's
  * `finally` (`usage-telemetry.ts`); a stall reads the registry only when it
@@ -68,7 +75,7 @@ const BOUNDS: Record<
   SYNAP_EVENT_LOOP_WINDOW_MS: { default: 60_000, min: 1_000, max: 3_600_000 },
 };
 
-/** The `envInt` rule (`@synap/shared-utils`, not a dependency of this app). */
+/** Mirrors `envInt` (`@synap/shared-utils`). */
 function intFromEnv(
   env: Record<string, string | undefined>,
   name: (typeof EVENT_LOOP_WATCH_KEYS)[number]
@@ -118,6 +125,8 @@ export interface NamedRequest {
   runningMs: number;
   /** true: it finished inside the stall (often the one that caused it). */
   ended: boolean;
+  /** Set when it ended after the stall began: listed first. */
+  endedInStall?: true;
   apiKeyId?: string;
   agentUserId?: string;
 }
@@ -283,29 +292,46 @@ export function createEventLoopWatch(opts: {
    * long before the tick, wherever its start fell against the ticks (a
    * reference to the due time would miss one that started after a tick that
    * was itself late); a request that arrived after the block started only
-   * the few callbacks the loop ran before its timers ago. Longest-running
-   * first.
+   * the few callbacks the loop ran before its timers ago. Order: see the
+   * header. The stall is counted from when the late tick was due.
    */
-  const nameRequests = (t: number) => {
+  const nameRequests = (t: number, blockedMs: number) => {
+    const stallStart = t - blockedMs;
     const startedBy = t - config.stallMs / 2;
-    const across: Array<{ r: InFlightEntry; runningMs: number }> = [];
+    const across: Array<{
+      r: InFlightEntry;
+      runningMs: number;
+      /** Time run inside the stall if it ended there, else 0. */
+      endedOverlapMs: number;
+    }> = [];
     const consider = (r: InFlightEntry) => {
       if (r.startedAt <= startedBy) {
-        across.push({ r, runningMs: (r.endedAt ?? t) - r.startedAt });
+        const endedOverlapMs =
+          r.endedAt !== undefined && r.endedAt > stallStart
+            ? r.endedAt - Math.max(r.startedAt, stallStart)
+            : 0;
+        across.push({
+          r,
+          runningMs: (r.endedAt ?? t) - r.startedAt,
+          endedOverlapMs,
+        });
       }
     };
     inFlight.forEach(consider);
     recentlyEnded.forEach(consider);
-    across.sort((a, b) => b.runningMs - a.runningMs);
+    across.sort(
+      (a, b) => b.endedOverlapMs - a.endedOverlapMs || b.runningMs - a.runningMs
+    );
     const requests = across
       .slice(0, MAX_NAMED)
-      .map(({ r, runningMs }): NamedRequest => {
+      .map(({ r, runningMs, endedOverlapMs }): NamedRequest => {
         const agentUserId = r.ctx?.get("agentUserId");
         return {
           method: r.method,
           path: redact(r.path),
           runningMs,
           ended: r.endedAt !== undefined,
+          ...(endedOverlapMs > 0 ? { endedInStall: true as const } : {}),
           ...(r.slot?.apiKeyId ? { apiKeyId: r.slot.apiKeyId } : {}),
           ...(typeof agentUserId === "string" && agentUserId
             ? { agentUserId }
@@ -320,7 +346,7 @@ export function createEventLoopWatch(opts: {
     const blockedMs = t - lastTick - config.tickMs;
     if (blockedMs > config.stallMs) {
       try {
-        const named = nameRequests(t);
+        const named = nameRequests(t, blockedMs);
         stallCount += 1;
         lastStall = { at: new Date(t).toISOString(), blockedMs, ...named };
         warn(

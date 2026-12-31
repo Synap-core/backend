@@ -40,6 +40,16 @@ export const en = {
   "add.self.body":
     "Run this on the computer where the AI app runs. The agent then waits for your OK here.",
   "add.close": "Done",
+  "add.title": "Add an agent",
+  "add.custom": "Another kind of agent",
+  "add.onComputer.title": "Where it runs",
+  "add.onComputer.pick": "Computer",
+  "add.onComputer.submit": "Add to {computer}",
+  "add.onComputer.added":
+    "Added. {computer} will start it, and it then waits for your OK in Requests.",
+  "add.onComputer.failed": "Couldn’t add it to {computer}.",
+  "add.onComputer.open": "Open {computer}",
+  "add.onComputer.listFailed": "Couldn’t load your computers.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -76,4 +86,14 @@ export const fr: Catalog<typeof en> = {
   "add.self.body":
     "Exécutez ceci sur l’ordinateur où tourne l’app d’IA. L’agent attend ensuite votre accord ici.",
   "add.close": "Terminé",
+  "add.title": "Ajouter un agent",
+  "add.custom": "Un autre type d’agent",
+  "add.onComputer.title": "Où il fonctionne",
+  "add.onComputer.pick": "Ordinateur",
+  "add.onComputer.submit": "Ajouter à {computer}",
+  "add.onComputer.added":
+    "Ajouté. {computer} va le démarrer, puis il attend votre accord dans Demandes.",
+  "add.onComputer.failed": "Impossible de l’ajouter à {computer}.",
+  "add.onComputer.open": "Ouvrir {computer}",
+  "add.onComputer.listFailed": "Impossible de charger vos ordinateurs.",
 };

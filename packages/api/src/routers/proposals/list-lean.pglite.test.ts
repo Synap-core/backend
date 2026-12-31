@@ -41,6 +41,13 @@ const WS = randomUUID();
 const BIG = randomUUID();
 const SMALL = randomUUID();
 const DOC = randomUUID();
+/**
+ * The document the edit targets, in the viewer's space: a request shows a
+ * document's text only to a reader who may read it, so the body rows need one.
+ */
+const DOC_ID = randomUUID();
+/** The same edit aimed at a document that does not exist. */
+const GONE = randomUUID();
 
 /**
  * A pending document edit as an agent files it (the shape of 23c77e7e, 19 Dec
@@ -169,10 +176,20 @@ beforeAll(async () => {
     );
   }
   await q(
-    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, agent_user_id, created_by, created_at, updated_at)
-     values ($1, $2, 'document', $3, 'update', 'pending', $4::jsonb, $5, $5, now(), now())`,
-    [DOC, WS, randomUUID(), JSON.stringify(documentEdit), AGENT]
+    `insert into documents (id, user_id, workspace_id, title, type, storage_key, size, mime_type, current_version, last_saved_version, content_revision)
+     values ($1, $2, $3, 'Engine map', 'markdown', 'k', 1, 'text/markdown', 1, 0, 7)`,
+    [DOC_ID, VIEWER, WS]
   );
+  for (const [id, target] of [
+    [DOC, DOC_ID],
+    [GONE, randomUUID()],
+  ] as const) {
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, status, data, agent_user_id, created_by, created_at, updated_at)
+       values ($1, $2, 'document', $3, 'update', 'pending', $4::jsonb, $5, $5, now(), now())`,
+      [id, WS, target, JSON.stringify(documentEdit), AGENT]
+    );
+  }
 }, 120_000);
 
 const byId = (items: Row[], id: string) => items.find((r) => r.id === id)!;
@@ -249,6 +266,15 @@ describe("proposals.list — summary leaves out long texts (finding 9b2f9d5f)", 
     expect(JSON.stringify(doc).length).toBeLessThan(
       JSON.stringify(whole).length / 10
     );
+  });
+
+  it("an edit of a document that does not exist shows no text", async () => {
+    for (const detail of ["summary", "full"] as const) {
+      const gone = byId((await list({ detail })).items, GONE);
+      expect(gone, "the row stays listed").toBeDefined();
+      expect(JSON.stringify(gone)).not.toContain("A line of the engine map.");
+      expect(JSON.stringify(gone)).not.toContain("What round three says.");
+    }
   });
 
   it("the default list and detail full still carry the body whole", async () => {

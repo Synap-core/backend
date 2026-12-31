@@ -77,7 +77,6 @@ vi.mock("../services/agent-identity-service.js", async (importOriginal) => ({
 }));
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  emitSideEffects: vi.fn(async () => undefined),
   // A door owes its fact for real (`event_outbox`); the after-commit
   // delivery is not run.
   dispatchOwed: async () => 0,
@@ -800,6 +799,16 @@ describe("re-applying a capability definition over an approved skill", () => {
     expect(after.approved).toBe(true);
     if (more.code) expect(after.code).toBe(more.code);
     if (more.agentTypes) expect(after.agent_types).toEqual(more.agentTypes);
+  });
+
+  it("by an agent, over a scope the person narrowed: held, then approved", async () => {
+    const { id, name } = await install();
+    await q(`update skills set scope = 'user' where id = $1`, [id]);
+    const before = await snapshot(id);
+    await asAgent(() => apply(name));
+    const pid = await expectHeld(id, before);
+    await approve(pid);
+    expect(await skillRow(id)).toMatchObject({ scope: "pod", approved: true });
   });
 
   it("by an agent, the same definition or a reworded description: applied", async () => {

@@ -49,6 +49,7 @@ import {
   automations,
   bindWebhookSourceDeclaration,
   db,
+  followOwnersPlaybookMove,
   readWebhookSourceDeclaration,
   drizzleSql,
   eq,
@@ -57,6 +58,7 @@ import {
   isNotNull,
   ne,
   notInArray,
+  ownedByPerson,
   playbookAutomations,
   playbooks,
   revokeSpaceAccess,
@@ -262,6 +264,16 @@ async function playbookDependants(
     if (!usableAt(a.workspaceId!))
       out.push(`automation ${quoted(a.name)} (runs it)`);
   const lower = playbook.name.toLowerCase();
+  // A link may name it by its template key (`playbook-links.ts`).
+  const [keyed] = await db
+    .select({
+      key: drizzleSql<
+        string | null
+      >`${playbooks.metadata} #>> '{marketSource,key}'`,
+    })
+    .from(playbooks)
+    .where(eq(playbooks.id, playbook.id));
+  const key = keyed?.key ?? null;
   const users = await db
     .select({
       name: playbooks.name,
@@ -275,7 +287,7 @@ async function playbookDependants(
         ne(playbooks.id, playbook.id),
         ne(playbooks.status, "archived"),
         isNotNull(playbooks.workspaceId),
-        drizzleSql`(${playbooks.stages}::text like ${mention} or lower(${playbooks.subjectProfile}::text) like ${`%${lower}%`} or ${playbooks.subjectProfile}::text like ${mention})`
+        drizzleSql`(${playbooks.stages}::text like ${mention} or lower(${playbooks.subjectProfile}::text) like ${`%${lower}%`} or ${playbooks.subjectProfile}::text like ${mention} or ${playbooks.subjectProfile}::text like ${key ? `%"${key}"%` : mention})`
       )
     );
   for (const p of users) {
@@ -289,7 +301,12 @@ async function playbookDependants(
       );
     const linksIt = linkRefsOf(
       readPlaybookProcess(p.subjectProfile).activators
-    ).some((r) => r === playbook.id || r.toLowerCase() === lower);
+    ).some(
+      (r) =>
+        r === playbook.id ||
+        r.toLowerCase() === lower ||
+        (key !== null && r === key)
+    );
     if (usesIt || linksIt)
       out.push(`playbook ${quoted(p.name)} (${usesIt ? "uses" : "links"} it)`);
   }
@@ -496,6 +513,13 @@ async function planAutomationLandings(
       }
     }
 
+    // A space's automation saves in its space: the choice does not travel.
+    if (config.saveWorkspaceId !== undefined) {
+      const { saveWorkspaceId: _gone, ...kept } =
+        landing.triggerConfig ?? config;
+      landing.triggerConfig = kept;
+    }
+
     for (const scoped of await scopeLivingElsewhere(
       {
         triggerType: row.triggerType,
@@ -584,6 +608,11 @@ interface MoveInput {
    * lives there is not left behind.
    */
   movingWith?: string;
+  /**
+   * Automations linked to a moving playbook that stay where they are. The
+   * playbook is then shared with the space it leaves, so they keep running it.
+   */
+  leave?: readonly string[];
   /** The agent asking for the move, when one is: it never carries an approval. */
   agentUserId?: string | null;
 }
@@ -592,6 +621,8 @@ interface MovePlan {
   input: MoveInput;
   object: ObjectRow;
   carried: string[];
+  /** Some linked automation stays: the old space keeps access. */
+  sharesBack: boolean;
   landings: AutomationLanding[];
   warnings: string[];
 }
@@ -603,6 +634,18 @@ async function planMove(
 ): Promise<MovePlan> {
   const { objectType, workspaceId } = input;
   await assertMayPlace(input.userId, objectType, object, workspaceId);
+  // Where an automation runs decides where it writes and which webhook
+  // source feeds it, and it runs as its owner: only the owner moves it
+  // (`owner-rule.ts`).
+  if (
+    objectType === "automation" &&
+    !(await ownedByPerson(db, object.ownerId, input.userId))
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: `Only the owner of the automation "${object.name}" moves it: it runs as them. Nothing was moved.`,
+    });
+  }
   if (objectType === "automation" && object.workspaceId === null) {
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -633,15 +676,23 @@ async function planMove(
             )
           )
       : [];
-  const carried = carriedRows.filter(
+  const linkedHere = carriedRows.filter(
     (a) => a.workspaceId === object.workspaceId
   );
+  const carried = linkedHere.filter((a) => !input.leave?.includes(a.id));
+  const sharesBack = carried.length < linkedHere.length;
   for (const a of carried) {
     await assertWrites(
       input.userId,
       a,
       `The playbook "${object.name}" would take the automation "${a.name}" with it, and you cannot change that automation.`
     );
+    if (!(await ownedByPerson(db, a.ownerId, input.userId))) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: `The playbook "${object.name}" would take the automation "${a.name}" with it, and only that automation's owner moves it. Leave it where it is, or ask its owner. Nothing was moved.`,
+      });
+    }
   }
   const carriedIds = carried.map((a) => a.id);
 
@@ -668,6 +719,7 @@ async function planMove(
       workspaceId,
       ...withGrants!.sharedWith,
       ...(input.movingWith ? [input.movingWith] : []),
+      ...(sharesBack && object.workspaceId ? [object.workspaceId] : []),
     ]);
     broken = await playbookDependants(object, carriedIds, (home) =>
       reach.has(home)
@@ -690,6 +742,7 @@ async function planMove(
     input,
     object,
     carried: carriedIds,
+    sharesBack,
     landings: landed.landings,
     warnings: landed.warnings,
   };
@@ -710,6 +763,13 @@ async function writeMove(plan: MovePlan): Promise<MoveToSpaceResult> {
         objectId: object.id,
         workspaceId: input.workspaceId,
       });
+      if (plan.sharesBack && object.workspaceId)
+        await grantSpaceAccess(tx, {
+          objectType: "playbook",
+          objectId: object.id,
+          workspaceId: object.workspaceId,
+          grantedBy: input.userId,
+        });
     }
     for (const landing of plan.landings) {
       await tx
@@ -739,6 +799,12 @@ async function writeMove(plan: MovePlan): Promise<MoveToSpaceResult> {
         .where(eq(views.id, object.id));
     }
   });
+  // The owner moving a playbook takes their automations' pins on it along;
+  // anyone else's move leaves them, and those automations lapse to asking
+  // (`automation-playbook-pin.ts`).
+  if (input.objectType === "playbook") {
+    await followOwnersPlaybookMove(db, object.id, input.userId);
+  }
   return moveResult(plan.input, "moved", carried, plan.warnings);
 }
 
@@ -765,6 +831,22 @@ export async function applyMoveToSpace(
     return moveResult(input, "unchanged");
   }
   return writeMove(await planMove(input, object));
+}
+
+/** What this person's move would do: why it is refused, or what it lets lapse. Writes nothing. */
+export async function moveOutlook(
+  input: MoveInput
+): Promise<{ refused: string | null; warnings: string[] }> {
+  try {
+    const object = await loadPlacedObject(input.objectType, input.objectId);
+    if (object.workspaceId === input.workspaceId)
+      return { refused: null, warnings: [] };
+    const { warnings } = await planMove(input, object);
+    return { refused: null, warnings };
+  } catch (err) {
+    if (err instanceof TRPCError) return { refused: err.message, warnings: [] };
+    throw err;
+  }
 }
 
 export interface ShareWithSpaceResult {

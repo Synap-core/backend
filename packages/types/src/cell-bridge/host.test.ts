@@ -10,6 +10,7 @@ import {
   CELL_BRIDGE_MAX_ANSWER_CHARS,
   CELL_BRIDGE_MAX_IN_FLIGHT,
   CELL_BRIDGE_WRITE_REFUSED,
+  CELL_FRAME_MAX_BYTES,
   GRAPH_SKELETON_ANSWER_MAX_CHARS,
   GRAPH_SKELETON_MAX_LINKS,
   GRAPH_SKELETON_MAX_NODES,
@@ -287,10 +288,12 @@ describe("the page bridge host — what it answers", () => {
     const { posted, send } = setup(async () => ({
       text: "x".repeat(CELL_BRIDGE_MAX_ANSWER_CHARS),
     }));
-    await send(query("documents.get", { documentId: "d" }));
+    // `documents.get` carries a whole page, so it has a cap of its own.
+    await send(query("entities.list", { profileSlug: "note" }));
     expect(posted[0]!.message).toMatchObject({
       type: "synap:query:result",
       id: "q1",
+      code: "ANSWER_TOO_LARGE",
     });
     expect(String(posted[0]!.message.error)).toContain("too large");
     expect(posted[0]!.message).not.toHaveProperty("data");
@@ -469,6 +472,28 @@ describe("cellBridgeAnswer — what crosses into the page", () => {
     );
     // A write's result (no op) keeps the 1 M cap.
     expect(cellBridgeAnswer("w", two)).not.toHaveProperty("data");
+  });
+
+  it("documents.get hands over the largest page, even one made of quotes and line breaks; past its cap the refusal is typed", () => {
+    const page = '"\n'.repeat(CELL_FRAME_MAX_BYTES / 2);
+    expect(
+      cellBridgeAnswer(
+        "p",
+        { document: { id: "d", title: "Page" }, content: page },
+        "documents.get"
+      )
+    ).toHaveProperty("data.content", page);
+    expect(
+      cellBridgeAnswer(
+        "q",
+        '"'.repeat(CELL_FRAME_MAX_BYTES * 2),
+        "documents.get"
+      )
+    ).toMatchObject({ code: "ANSWER_TOO_LARGE" });
+    // Any other read keeps its cap, and its refusal is typed too.
+    expect(cellBridgeAnswer("r", page, "entities.list")).toMatchObject({
+      code: "ANSWER_TOO_LARGE",
+    });
   });
 
   it("a skeleton at its ceilings (things, titles, links) fits its cap", () => {

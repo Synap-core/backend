@@ -1,0 +1,274 @@
+/**
+ * A Hub route reads a body's `sessionId` through `sessionOfWrite` or
+ * `resolveVerifiedSessionId`: the person's own, or none.
+ *
+ * Reads the code of every Hub route file, whatever the body is called there,
+ * and follows the body field by field. The files where another rule decides
+ * stand in AS_SENT with their count and that rule.
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+
+const REST = join(__dirname, "../routers/hub-protocol/rest");
+
+const AS_SENT: Record<string, [count: number, why: string]> = {
+  "artifacts.ts": [
+    3,
+    "`assertMayRecordOutput` first: the people of the work may record there too",
+  ],
+  "capture.ts": [
+    2,
+    "the import's reading step: `resolveImportSession` checks it, and reports one it left out",
+  ],
+  "events.ts": [1, "a label in the log of the caller's own agent run"],
+  "memory.ts": [3, "a grouping label in the text of the caller's own notes"],
+  "playbooks.ts": [
+    1,
+    "a playbook made from a session: `playbooks.promote` finds only the caller's own",
+  ],
+};
+
+const CHECKS = new Set(["sessionOfWrite", "resolveVerifiedSessionId"]);
+
+/** The expression under its casts, awaits and parentheses. */
+function bare(e: ts.Expression): ts.Expression {
+  while (
+    ts.isParenthesizedExpression(e) ||
+    ts.isAsExpression(e) ||
+    ts.isSatisfiesExpression(e) ||
+    ts.isNonNullExpression(e) ||
+    ts.isAwaitExpression(e)
+  )
+    e = e.expression;
+  return e;
+}
+
+/**
+ * Every place a route uses the session id of its body without a check, as
+ * `line: code`. Follows the body from where it is read (`c.req.json()`,
+ * `c.req.valid("json")`, a `parse` of it) through its names, its `.data` and
+ * its fields taken out by name, renamed or not. Asking only whether there is one
+ * (`!body.sessionId`, `typeof`) is no use.
+ */
+function rawUses(source: string): string[] {
+  const file = ts.createSourceFile(
+    "route.ts",
+    source,
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const out: string[] = [];
+  const said = (n: ts.Node) => {
+    const { line } = file.getLineAndCharacterOfPosition(n.getStart(file));
+    out.push(`${line + 1}: ${file.text.split("\n")[line]!.trim()}`);
+  };
+
+  /** One function at a time: a name means what it means there. */
+  const scan = (fn: ts.Node) => {
+    const body = new Set<string>();
+    const named = new Set<string>();
+
+    const isBody = (raw: ts.Expression): boolean => {
+      const e = bare(raw);
+      if (ts.isIdentifier(e)) return body.has(e.text);
+      if (ts.isPropertyAccessExpression(e))
+        return e.name.text === "data" && isBody(e.expression);
+      if (ts.isBinaryExpression(e)) return isBody(e.left) || isBody(e.right);
+      if (ts.isConditionalExpression(e))
+        return isBody(e.whenTrue) || isBody(e.whenFalse);
+      if (!ts.isCallExpression(e)) return false;
+      const callee = e.expression;
+      if (!ts.isPropertyAccessExpression(callee)) return false;
+      const method = callee.name.text;
+      const on = callee.expression.getText(file);
+      if (on.endsWith(".req") && method === "json") return true;
+      if (on.endsWith(".req") && method === "valid")
+        return e.arguments[0]?.getText(file) === '"json"';
+      if (method === "parse" || method === "safeParse")
+        return e.arguments.some(isBody);
+      return (
+        (method === "catch" || method === "then") && isBody(callee.expression)
+      );
+    };
+    const take = (name: ts.BindingName) => {
+      if (ts.isIdentifier(name)) body.add(name.text);
+      else if (ts.isObjectBindingPattern(name))
+        for (const el of name.elements) {
+          const field = (el.propertyName ?? el.name).getText(file);
+          if (el.dotDotDotToken || field === "data") take(el.name);
+          else if (field === "sessionId" && ts.isIdentifier(el.name))
+            named.add(el.name.text);
+        }
+    };
+    const learn = (n: ts.Node): void => {
+      if (ts.isVariableDeclaration(n) && n.initializer && isBody(n.initializer))
+        take(n.name);
+      if (
+        ts.isBinaryExpression(n) &&
+        n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(n.left) &&
+        isBody(n.right)
+      )
+        body.add(n.left.text);
+      ts.forEachChild(n, learn);
+    };
+    learn(fn);
+    learn(fn);
+
+    const harmless = (n: ts.Node): boolean => {
+      if (
+        ts.isTypeOfExpression(n.parent) ||
+        ts.isPrefixUnaryExpression(n.parent) ||
+        (ts.isConditionalExpression(n.parent) && n.parent.condition === n)
+      )
+        return true;
+      let at = n;
+      while (
+        ts.isPropertyAccessExpression(at.parent) ||
+        ts.isParenthesizedExpression(at.parent) ||
+        ts.isBinaryExpression(at.parent) ||
+        ts.isConditionalExpression(at.parent) ||
+        ts.isAsExpression(at.parent) ||
+        ts.isNonNullExpression(at.parent)
+      )
+        at = at.parent;
+      return (
+        ts.isCallExpression(at.parent) &&
+        CHECKS.has(at.parent.expression.getText(file))
+      );
+    };
+    const look = (n: ts.Node): void => {
+      if (
+        ts.isPropertyAccessExpression(n) &&
+        n.name.text === "sessionId" &&
+        isBody(n.expression) &&
+        !harmless(n)
+      )
+        said(n);
+      if (
+        ts.isIdentifier(n) &&
+        named.has(n.text) &&
+        !ts.isBindingElement(n.parent) &&
+        !(ts.isPropertyAssignment(n.parent) && n.parent.name === n) &&
+        !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) &&
+        !harmless(n)
+      )
+        said(n);
+      ts.forEachChild(n, look);
+    };
+    look(fn);
+  };
+
+  const routes = (n: ts.Node): void => {
+    if (
+      ts.isCallExpression(n) &&
+      n.arguments.some(
+        (a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a)
+      ) &&
+      /^(app|hub|router)\.\w+$/.test(n.expression.getText(file))
+    ) {
+      scan(n);
+      return;
+    }
+    if (
+      ts.isFunctionDeclaration(n) &&
+      !/^register\w*Routes?$/.test(n.name?.text ?? "")
+    ) {
+      scan(n);
+      return;
+    }
+    ts.forEachChild(n, routes);
+  };
+  routes(file);
+  return out;
+}
+
+const route = (code: string) => `app.post("/x", async (c) => { ${code} });`;
+
+describe("a body's session id is checked before it is used", () => {
+  const files = readdirSync(REST).filter(
+    (f) => f.endsWith(".ts") && !f.includes(".test.")
+  );
+  const sourceOf = (f: string) => readFileSync(join(REST, f), "utf8");
+
+  it("in every Hub route", () => {
+    const wrong = files.flatMap((f) => {
+      const uses = rawUses(sourceOf(f));
+      const allowed = AS_SENT[f]?.[0] ?? 0;
+      return uses.length === allowed
+        ? []
+        : [`${f}, ${allowed} allowed:\n  ${uses.join("\n  ")}`];
+    });
+    expect(wrong, wrong.join("\n")).toEqual([]);
+  });
+
+  it("the doors that file into a session do check it", () => {
+    const checked = files.filter((f) =>
+      /(?:sessionOfWrite|resolveVerifiedSessionId)\(/.test(sourceOf(f))
+    );
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        "capabilities-execute.ts",
+        "capture.ts",
+        "connectors.ts",
+        "documents.ts",
+        "entities.ts",
+        "installations.ts",
+        "proposals.ts",
+      ])
+    );
+  });
+
+  it.each([
+    [
+      "read off the body",
+      `const body = await c.req.json(); f({ sessionId: body.sessionId ?? null });`,
+    ],
+    [
+      "whatever the body is called",
+      `const req = c.req.valid("json"); f({ sessionId: req.sessionId });`,
+    ],
+    [
+      "renamed",
+      `const { sessionId: named } = c.req.valid("json"); f({ sessionId: named });`,
+    ],
+    [
+      "by its short name",
+      `const { sessionId } = (await c.req.json()) as T; f({ sessionId });`,
+    ],
+    ["at once", `f(c.req.valid("json").sessionId);`],
+    [
+      "parsed first",
+      `const p = S.safeParse(await c.req.json().catch(() => null)); f(p.data.sessionId);`,
+    ],
+    [
+      "given its name later",
+      `let raw; raw = await c.req.json(); const input = S.parse(raw); f(input.sessionId);`,
+    ],
+  ])("sees one used as sent, %s", (_how, code) => {
+    expect(rawUses(route(code))).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "checked",
+      `const b = c.req.valid("json"); f(await sessionOfWrite(c, b.sessionId));`,
+    ],
+    [
+      "checked under another name",
+      `const { sessionId: s } = c.req.valid("json"); f(await resolveVerifiedSessionId(u, null, s));`,
+    ],
+    [
+      "only asked for",
+      `const b = c.req.valid("json"); if (!b.sessionId) return; f();`,
+    ],
+    [
+      "from elsewhere",
+      `const q = c.req.valid("query"); f(q.sessionId, row.sessionId); // body.sessionId`,
+    ],
+  ])("lets one pass that is %s", (_how, code) => {
+    expect(rawUses(route(code))).toEqual([]);
+  });
+});

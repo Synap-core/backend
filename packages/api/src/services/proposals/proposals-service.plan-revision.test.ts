@@ -73,6 +73,7 @@ vi.mock(
 );
 
 import { mergeProposalRevision } from "./proposals-service.js";
+import { materializeCompositeGraph } from "../../utils/materialize-composite.js";
 
 const PROPOSAL = "7d4f6c0e-6a1b-4a8e-9a53-3f2b1c0d9e11";
 
@@ -148,5 +149,51 @@ describe("mergeProposalRevision — plan re-validation", () => {
     ]).catch((e) => e);
     expect(err).toMatchObject({ code: "NOT_FOUND" });
     expect(h.written).toHaveLength(0);
+  });
+});
+
+/**
+ * A proposal stored BEFORE an operation refused unknown keys. The key check
+ * runs on a revision of its operations, never on its approval.
+ */
+describe("a stored proposal holding a key refused today", () => {
+  const skill = {
+    op: "create_skill",
+    ref: "fact",
+    name: "Call style",
+    slug: "crm/call-style",
+    body: "Keep calls short.",
+    scope: "pod",
+  };
+  const stored = { ...skill, priority: "high" };
+  beforeEach(() => {
+    h.row = { ...h.row, data: { operations: [stored], source: "agent" } };
+  });
+
+  it("cannot be revised while its operations keep the key, which is named", async () => {
+    const err = await revise([{ ...stored, name: "Tone" }]).catch((e) => e);
+    expect(err).toMatchObject({ code: "BAD_REQUEST" });
+    expect(String(err.message)).toMatch(/create_skill "fact".*`priority`/);
+    expect(h.written).toHaveLength(0);
+  });
+
+  it("can be revised once the key is taken out", async () => {
+    await revise([{ ...skill, name: "Tone" }]);
+    expect(h.written).toHaveLength(1);
+  });
+
+  it("still applies as stored", async () => {
+    const create = vi.fn(async () => ({ id: "skill-1" }));
+    const applied = await materializeCompositeGraph(
+      [stored] as never,
+      { create: vi.fn() } as never,
+      { create: vi.fn() } as never,
+      undefined,
+      { skillCaller: { create } as never }
+    );
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(applied.skills).toEqual([
+      { ref: "fact", opIndex: 0, skillId: "skill-1" },
+    ]);
   });
 });

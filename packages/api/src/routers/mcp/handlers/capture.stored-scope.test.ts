@@ -64,7 +64,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 vi.mock("../../../services/capture-agent/submit-capture-graph.js", () => ({
-  submitCaptureGraph: vi.fn(async () => h.submitResult),
+  submitCaptureGraph: vi.fn(async () => {
+    if (h.submitResult instanceof Error) throw h.submitResult;
+    return h.submitResult;
+  }),
   dryRunCaptureGraph: vi.fn(),
 }));
 vi.mock("../../../services/capture-agent/capture-narrative.js", () => ({
@@ -81,6 +84,8 @@ vi.mock("../../../services/intake/ensure-intake-session.js", () => ({
 // capture handler only needs its answer.
 vi.mock("../../../utils/permission-check.js", () => ({
   resolveAgentRunReceipt: vi.fn(async () => "S-RUN-RECEIPT"),
+  // The global lane's new-key create is governed; granted here.
+  checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
 }));
 vi.mock("../../../services/intake/record-structure-intake.js", () => ({
   recordStructureIntake: vi.fn(async () => null),
@@ -447,9 +452,12 @@ describe("text lane — applied", () => {
 describe("global lane", () => {
   it("reports no session and no project for a knowledge_keys row", async () => {
     const { knowledgeKeysRepository } = await import("@synap/database");
-    vi.spyOn(knowledgeKeysRepository, "upsert").mockResolvedValue({
+    // A new key: created (the governed create), nothing to change.
+    vi.spyOn(knowledgeKeysRepository, "getByKey").mockResolvedValue(null);
+    vi.spyOn(knowledgeKeysRepository, "create").mockResolvedValue({
       id: "kk-1",
       key: "k",
+      workspaceId: null,
     } as never);
 
     const out = await call({ text: "Runbook: rotate the key", global: true });
@@ -466,5 +474,33 @@ describe("global lane", () => {
     expect(
       (out.writeReceipt as { projectId?: unknown }).projectId
     ).toBeUndefined();
+  });
+});
+
+describe("a plan step the key may not file: the reply advises on its real limit", () => {
+  it.each([
+    [true, "Keep every step inside the spaces"],
+    [false, "ask the person to allow it for this key"],
+  ])("limited to spaces: %s", async (limited, advice) => {
+    const { FencedPlanStepError } =
+      await import("../../../services/capture-agent/fenced-capture-graph.js");
+    h.submitResult = new FencedPlanStepError(
+      { index: 0, op: "create_project", ref: "p" },
+      "why.",
+      limited
+    );
+    const result = await captureHandlers.synap_capture!(
+      ctx({
+        entities: [
+          { ref: "a", profileSlug: "note", title: "A" },
+          { ref: "b", profileSlug: "note", title: "B" },
+        ],
+        projects: [{ ref: "p", name: "P" }],
+      })
+    );
+    const text = JSON.stringify(result.content);
+    expect(text).toContain("why.");
+    expect(text).toContain(advice);
+    expect(text.includes("inside the spaces")).toBe(limited);
   });
 });

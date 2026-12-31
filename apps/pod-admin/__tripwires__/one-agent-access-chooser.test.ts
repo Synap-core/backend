@@ -7,12 +7,16 @@
  * AI's page and its connect step each opened `KeyPermissionsModal` directly,
  * and the Permissions banner wrote its own default. Now:
  *  - every screen that sets an AI's access draws `AgentAccessChooser`
- *    (presets first: Normal pre-selected), never the grid;
+ *    (the roles first: Normal pre-selected), never the grid;
+ *  - an agent's access has ONE home, its page's May do (lane T6): no other
+ *    screen mounts the chooser, the rest are doors there;
  *  - the grid (`KeyPermissionsModal`) is opened only as "By kind…", one
  *    step under a Change dialog or the chooser's Customise. The files that
  *    may open it are listed below with why; a new one fails here;
  *  - the one-tap connect writes the chooser's own default
  *    (`defaultConnectGrants`), never a second hand-written default;
+ *  - the chooser offers ROLES (founder, 22 Dec 2026) in the one radio row,
+ *    never a preset list of its own;
  *  - every OTHER screen that sets an AI's access (founder, 19 Dec: "one way
  *    for EVERY AI") draws the same presets through the one preset row
  *    (`access-preset-radio`: `PresetRadio` / `PresetChip`), offering only
@@ -37,26 +41,22 @@ const GRID = "app/(admin)/keys/_lib/key-permissions-modal.tsx";
 
 /** The screens that set an AI's access: each draws the one chooser. */
 const AI_ACCESS_SCREENS = [
-  // Intelligence › Your AI: "Choose what it may do".
-  "app/(admin)/intelligence/_lib/your-ai-tab.tsx",
   // Synap AI's page, May do: Change.
   "app/_lib/access/synap-ai-access.tsx",
   // Synap AI's page, May do, before it is connected (`SynapAiConnect`).
   "app/_lib/object/views/agent-tabs.tsx",
-  // Permissions' banner: Customise.
-  "app/(admin)/permissions/_lib/synap-ai-banner.tsx",
   // Every other agent's page, May do: Change (saved as its one limit).
   "app/_lib/access/agent-access.tsx",
 ];
 
 /**
- * The other screens that set an AI's access: each draws the one preset row
- * (`access-preset-radio`), with the rule that says what it can store.
+ * The screens that draw the one preset row (`access-preset-radio`), with the
+ * rule that says what each can store. The chooser draws it as its role list.
  */
 const PRESET_ROW = "app/_lib/access/access-preset-radio.tsx";
 const PRESET_SCREENS: Record<string, RegExp> = {
-  // The chooser itself: its "How much" is the preset row.
-  [CHOOSER]: /<PresetRadio\b/,
+  // The chooser itself: its roles (never Full access) are the radio row.
+  [CHOOSER]: /aiRoles\([\s\S]*<PresetRadio\b/,
   // Device approval: one chip per agent row, only presets it can store.
   "app/device/DeviceViews.tsx": /devicePicks\(/,
   // OAuth consent: What it asks for (never Read & suggest for an app).
@@ -74,7 +74,7 @@ const PRESET_SCREENS: Record<string, RegExp> = {
 const GRID_OPENERS: Record<string, string> = {
   [CHOOSER]: "Customise › By kind… (the AI's key)",
   "app/(admin)/keys/_lib/key-drawer.tsx":
-    "a person's key: AccessEditor's By kind… (the Change dialog leads with areas)",
+    "a person's own key: AccessEditor's By kind… (an agent's key is read-only here)",
   "app/(admin)/devices/_lib/computer-access-section.tsx":
     "a computer's own key: AccessEditor's By kind… (the Change dialog leads with areas)",
 };
@@ -133,7 +133,17 @@ describe("one way to set what an AI may do", () => {
     expect(wrong).toEqual([]);
   });
 
+  it("no other screen mounts the chooser: an agent's access has one home", () => {
+    expect(files.filter((f) => IMPORTS_CHOOSER.test(read(f))).sort()).toEqual(
+      [...AI_ACCESS_SCREENS].sort()
+    );
+  });
+
   it("the grid is opened only one step under a dialog, from the listed files", () => {
+    // No stale row: a file that stopped opening it leaves the list.
+    expect(
+      Object.keys(GRID_OPENERS).filter((f) => !IMPORTS_GRID.test(read(f)))
+    ).toEqual([]);
     const strays = files.filter(
       (f) => f !== GRID && !(f in GRID_OPENERS) && IMPORTS_GRID.test(read(f))
     );
@@ -159,6 +169,12 @@ describe("one way to set what an AI may do", () => {
     const page = read("app/_lib/object/views/agent-object.tsx");
     expect(page).toMatch(/<AgentAccess\b/);
     expect(page).not.toMatch(/<AccessPanel\b/);
+    // May do's main action is the role (founder, 22 Dec 2026).
+    for (const f of [
+      "app/_lib/access/agent-access.tsx",
+      "app/_lib/access/synap-ai-access.tsx",
+    ])
+      expect(code(f), f).toMatch(/"access\.panel\.changeRole"/);
     expect(read("app/_lib/access/agent-access.tsx")).toMatch(
       /<AgentAccessChooser\b[\s\S]*agentUserId=\{agentUserId\}/
     );
@@ -195,6 +211,10 @@ describe("one way to set what an AI may do", () => {
     const writer = code("app/_lib/access/use-agent-grants.ts");
     expect(writer).toMatch(/holder:\s*\{\s*kind:\s*"agent"/);
     expect(writer).toMatch(/kind:\s*"grants"/);
+    expect(writer).toMatch(/kind:\s*"role"/);
+    // The chooser sends a role by id: it never builds or writes a grant.
+    expect(code(CHOOSER)).toMatch(/\.saveRole\(/);
+    expect(code(CHOOSER)).not.toMatch(/permissions:|\.save\(\{/);
     for (const f of [
       CHOOSER,
       "app/(admin)/permissions/_lib/synap-ai-banner.tsx",

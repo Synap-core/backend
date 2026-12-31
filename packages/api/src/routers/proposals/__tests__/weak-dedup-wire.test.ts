@@ -134,7 +134,7 @@ describe("errorFormatter forwards ENTITY_WEAK_DEDUP only", () => {
 
     const error = await call("revision");
     expect(error.data.code).toBe("CONFLICT");
-    expect(error.data.reasonCode).toBeUndefined();
+    expect(error.data.reasonCode).toBe("REVIEWED_REVISION_STALE");
     expect(error.data.candidates).toBeUndefined();
     expect(error.data.opRef).toBeUndefined();
     expect(error.message).toContain("changed since you reviewed it");

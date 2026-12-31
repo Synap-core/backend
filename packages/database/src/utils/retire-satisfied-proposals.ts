@@ -12,8 +12,9 @@
  *
  *   - `status_move`: a thing moved, BY ANY ACTOR (a person, an agent, an
  *     automation, a hold resume, a reaction, a webhook). Called by the one
- *     transition reactor (`@synap/api` `retire-satisfied-reactor.ts`), which
- *     sees every move of every writer. A pending agent `entity/transition`
+ *     retire effect (`@synap/api` `retire-moot-effect.ts`, the rules
+ *     `builtin:moot-proposals-retire` and `builtin:moot-slot-proposals-retire`),
+ *     which sees an entity's move from every writer. A pending agent `entity/transition`
  *     on that thing (same facet) whose `expectedFrom` is no longer the status
  *     is ended `lifecycle_move`. That one test covers both rules of D1:
  *       (a) its effect is already there or passed: it expected the old status,
@@ -52,6 +53,12 @@
  *     request to withdraw a step waiting on the PERSON (`WITHDRAWS_PERSONS_ASK`)
  *     that names no slot still waiting on them asks nothing any more: ended
  *     `lifecycle_move`. Only a request that withdraws and nothing else.
+ *   - `run_requests_moved_on`: a thing moved, and a rule's requests to start a
+ *     playbook on it concern none of their records any more (judged by
+ *     `@synap/api` `start-moved-on.ts`, handed in so that rule has one home):
+ *     ended `lifecycle_move`. Only while the thing still holds the move's
+ *     status, the request is as it was judged, and no approval of it is
+ *     starting its run (that run itself may move the thing).
  *   - `agent_attached`: an agent is on a session; the undecided hand-offs of
  *     that (session, agent) pair are ended `agent_attached`.
  *
@@ -82,6 +89,7 @@ import {
   isNull,
   ne,
   notInArray,
+  or,
   sql,
   type SQL,
 } from "drizzle-orm";
@@ -131,25 +139,21 @@ function expiryCause(t: ExpiringMove): { cause?: TransitionCause } {
     : {};
 }
 
+/** A move, as its transition carries it (`AnyTransitionPayload`). */
+interface EntityMove extends ExpiringMove {
+  subjectType: TransitionSubjectType;
+  /** The entity, for an entity's move. */
+  subjectId: string;
+  /** A role's move: the facet whose status moved; null for the kind's. */
+  facetId?: string | null;
+  to: string;
+}
+
 /** A fact that may have satisfied, or made impossible, undecided proposals. */
 export type SatisfyingFact =
   | {
       kind: "status_move";
-      /** The move, as its transition carries it (`AnyTransitionPayload`). */
-      transition: {
-        subjectType: TransitionSubjectType;
-        /** The entity, for an entity's move. */
-        subjectId: string;
-        /** A role's move: the facet whose status moved; null for the kind's. */
-        facetId?: string | null;
-        to: string;
-        /** The proposal whose approval made this move, when one did. */
-        proposalId?: string | null;
-        /** The move's transition: recorded as the expiry's `cause`. */
-        transitionId?: string | null;
-        /** What caused the move, when something did (its chain goes on). */
-        cause?: TransitionCause | null;
-      };
+      transition: EntityMove;
       /**
        * The moved thing's lifecycle. Given it, a request whose move still
        * applies FORWARD from the status reached (`planPathApproval`, founder
@@ -158,6 +162,13 @@ export type SatisfyingFact =
        * status is retired.
        */
       lifecycle?: { readonly options: readonly LifecycleOption[] } | null;
+    }
+  | {
+      kind: "run_requests_moved_on";
+      /** The requests judged, each with the md5 of its `data` as judged. */
+      requests: ReadonlyArray<{ id: string; seen: string }>;
+      /** The entity's move that ended them. */
+      transition: EntityMove;
     }
   | {
       kind: "entity_updated";
@@ -282,6 +293,31 @@ async function planFor(
         ...expiryCause(t),
       };
     }
+    case "run_requests_moved_on": {
+      if (fact.requests.length === 0) return null;
+      return {
+        where: and(
+          stillHolds(fact.transition),
+          eq(proposals.targetType, "playbook"),
+          eq(proposals.proposalType, "run"),
+          isNull(proposals.externalDispatchedAt),
+          // A person's own rule files with no agent, so a revision of its
+          // request names none: any revision there is a person's.
+          sql`(${proposals.agentUserId} IS NOT NULL OR jsonb_typeof(${proposals.revisionHistory}) IS DISTINCT FROM 'array' OR ${proposals.revisionHistory} = '[]'::jsonb)`,
+          or(
+            ...fact.requests.map((r) =>
+              and(
+                eq(proposals.id, r.id),
+                sql`md5(${proposals.data}::text) = ${r.seen}`
+              )
+            )
+          )
+        ),
+        ended: { reason: "lifecycle_move" },
+        landedBy: fact.transition.proposalId ?? null,
+        ...expiryCause(fact.transition),
+      };
+    }
     case "slots_moved": {
       const named = sql`${proposals.data} -> 'data' ->> 'retireOutput'`;
       return {
@@ -340,9 +376,7 @@ async function planFor(
  * role's move, the entity's for its kind's; a thing that is gone holds
  * nothing): an EXISTS evaluated in the expiring statement itself.
  */
-function stillHolds(
-  t: Extract<SatisfyingFact, { kind: "status_move" }>["transition"]
-): SQL {
+function stillHolds(t: EntityMove): SQL {
   return t.facetId
     ? sql`EXISTS (SELECT 1 FROM ${entityFacets} WHERE ${and(
         eq(entityFacets.id, t.facetId),

@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * `/open/view/:id` — a saved view. When a renderer cell draws its type (the
- * view's own bound cell, else the installed bundle's default for its type,
- * picked by the one resolution in `RenderedObject`), the view itself runs in
+ * `/open/view/:id` — a saved view. A renderer chosen for this very view is its
+ * page and takes the whole view, with no bar (`ObjectVersions`). What follows
+ * is its normal version. When the installed bundle draws its type (the one
+ * resolution in `RenderedObject`), the view itself runs in
  * the full-window reader (`OpenReader`, View template: fill): a slim bar with
  * its title, Share and ⋯ (its facts and Advanced), and the
  * module frame filling the rest of the window. Otherwise this
@@ -28,6 +29,10 @@
  * chip above the board, and the change opened in place of it, drawn ON the
  * board by its renderer cell (`ProposedBoardRendered`), decided whole by the
  * page's bar. Any other view holds none: nothing is read for it.
+ *
+ * BESIDE a page (`frame`, the beside panel): the same drawing, under the
+ * view's name alone. Its renderer switch, Share, facts and Advanced are its
+ * page's, one step away (the panel's "Open as a page").
  */
 
 import { humanizeToken } from "@synap-core/types/vocabulary";
@@ -35,9 +40,16 @@ import { viewBindingRender } from "@synap-core/types/renderer-resolution";
 import { trpc } from "../../../lib/trpc";
 import { formatRelative } from "../../../lib/format";
 import { shortDescription } from "../../_lib/object/object-summaries";
-import { OpenFailure, OpenLoading, OpenObject } from "../open-shell";
+import {
+  OPEN_FRAME,
+  OpenFailure,
+  OpenLoading,
+  OpenObject,
+} from "../open-shell";
 import { couldNotLoad, loadFailure } from "../../_lib/object/load-failure";
 import type { ObjectCrumb } from "../../_lib/object/object-header";
+import type { ObjectFrame } from "../../_lib/object/views/object-frame";
+import { ObjectVersions } from "../../_lib/object/views/object-versions";
 import { useReauthOnUnauthorized } from "../../_lib/object/use-reauth";
 import { StopNote } from "../../(admin)/components/stop-note";
 import { openT } from "../copy";
@@ -76,10 +88,13 @@ type ViewPayload = {
 export function ViewView({
   id,
   breadcrumb,
+  frame,
 }: {
   id: string;
   /** The trail back, when this view opened on an object (`?surface=`). */
   breadcrumb?: ObjectCrumb[];
+  /** Where it draws; absent: its own page (the reader, or the card). */
+  frame?: ObjectFrame;
 }) {
   const query = trpc.views.get.useQuery({ id });
   useReauthOnUnauthorized(query.error);
@@ -101,12 +116,24 @@ export function ViewView({
   const proposed = useProposedChanges(boardDocumentId, {
     enabled: boardDocumentId.length > 0,
     onLanded: () => void query.refetch(),
+    ownAddress: !frame,
   });
 
-  if (query.isLoading) return <OpenLoading label="Loading view…" />;
+  if (query.isLoading)
+    return frame ? (
+      frame.loading("Loading view…")
+    ) : (
+      <OpenLoading label="Loading view…" />
+    );
   const data = query.data as ViewPayload | undefined;
   const fail = loadFailure(query.error, "View");
   if (fail || !data?.view) {
+    if (frame)
+      return frame.failure({
+        kind: "view",
+        id,
+        failure: fail ?? couldNotLoad("View"),
+      });
     return (
       <OpenFailure
         kind="view"
@@ -153,7 +180,31 @@ export function ViewView({
       />
     </div>
   );
-  return (
+  const body = (
+    <ProposedChangesDoor changes={proposed}>
+      <RenderedObject
+        subject={subject}
+        workspaceId={view.workspaceId ?? null}
+        title={title}
+        fill
+        fallback={({ notInstalled, basic }) => identity(notInstalled, basic)}
+        // A failed draw: its failure, Try again and the basic look only.
+        failureAlone
+        // A canvas's live room is its OWN document, read from the pod with
+        // the view: a cell that declares `document.room` joins it through
+        // the page, never by naming it.
+        roomDocumentId={canvas ? (view.documentId ?? null) : null}
+      />
+    </ProposedChangesDoor>
+  );
+  const summary = written ?? describeView(view, t);
+  if (frame)
+    return frame.object({
+      // Drawn, the view says what it is; not drawn, its sentence does.
+      header: { kind: "view", title, ...(drawn ? {} : { summary }) },
+      children: body,
+    });
+  const normal = (
     <OpenObject
       width="auto"
       // Drawn by a renderer: the view reads in the whole window, full width
@@ -164,7 +215,7 @@ export function ViewView({
         kind: "view",
         title,
         breadcrumb,
-        summary: written ?? describeView(view, t),
+        summary,
         // The renderer drawing it, and the door to pick another (absent
         // when nothing can draw it here).
         secondaryActions: (
@@ -190,21 +241,22 @@ export function ViewView({
         ],
       }}
     >
-      <ProposedChangesDoor changes={proposed}>
-        <RenderedObject
-          subject={subject}
-          workspaceId={view.workspaceId ?? null}
-          title={title}
-          fill
-          fallback={({ notInstalled, basic }) => identity(notInstalled, basic)}
-          // A failed draw: its failure, Try again and the basic look only.
-          failureAlone
-          // A canvas's live room is its OWN document, read from the pod with
-          // the view: a cell that declares `document.room` joins it through
-          // the page, never by naming it.
-          roomDocumentId={canvas ? (view.documentId ?? null) : null}
-        />
-      </ProposedChangesDoor>
+      {body}
     </OpenObject>
+  );
+  // A renderer chosen for this view (not its type's default) is its page.
+  return (
+    <ObjectVersions
+      frame={OPEN_FRAME}
+      kind="view"
+      id={id}
+      title={title}
+      subject={subject}
+      workspaceId={view.workspaceId ?? null}
+      loading="Loading view…"
+      roomDocumentId={canvas ? (view.documentId ?? null) : null}
+    >
+      {normal}
+    </ObjectVersions>
   );
 }

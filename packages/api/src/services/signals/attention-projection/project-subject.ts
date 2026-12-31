@@ -4,16 +4,15 @@
  * `unionNeedsYou`, and `needs_you_items` is brought to match. Recomputing is
  * idempotent, so a redelivered fact changes nothing.
  *
- * Covered: the SESSION subject's owed asks, sessions waiting to run
- * (permission, nobody running, dropped dependency) and sessions awaiting
- * review.
+ * Here: the SESSION subject's owed asks, sessions waiting to run (permission,
+ * nobody running, dropped dependency) and sessions awaiting review. The kinds
+ * that belong to a person are `person-projector.ts`.
  *
- * TODO(C3): proposal clusters and notifications (their reads go through tRPC
- * callers), captures, access requests, space invites, convertible goals. Until
- * clusters are read, `holdAsksWithTheirSession` cannot see a cluster holding
- * an old ask in its session's card, so the shadow comparison must expect that.
- * Changes that carry no event (a runner's state, a date passing) are covered
- * by the backfill and the 5-minute sweep (`shadow.ts`).
+ * `holdAsksWithTheirSession` sees only this session's rows, so an old ask held
+ * in its session's card by a cluster is not held here: the shadow comparison
+ * must expect that. Changes that carry no event (a runner's state, a date
+ * passing, a notification read) are covered by the backfill and the 5-minute
+ * sweep (`shadow.ts`).
  */
 import {
   and,
@@ -26,15 +25,16 @@ import {
   playbookRuns,
   proposals,
 } from "@synap/database";
-import { NEEDS_YOU_PRIORITIES } from "@synap-core/types/needs-you";
 import { isUuid } from "@synap-core/types/property-render";
 import { resolveScope } from "../../../utils/scope-filter.js";
 import { listSessionsAwaitingReview } from "../../projects/project-needs-you.js";
 import { listNeedsYouOwed } from "../needs-you-owed.js";
 import { unionNeedsYou, type SignalKind } from "../needs-you-union.js";
 import { listSessionsWaitingOnYouToRun } from "../permission-sessions.js";
-import { diffAttentionRows, type ComputedAttentionRow } from "./diff.js";
-import { isProjectedFactType } from "./fact-types.js";
+import type { ComputedAttentionRow } from "./diff.js";
+import { targetsOfFact } from "./fact-types.js";
+import { peopleOfFact, projectPerson } from "./person-projector.js";
+import { toAttentionRow, writeAttentionRows } from "./rows.js";
 
 /**
  * The kinds this projector owns: it settles only these, so a later projector
@@ -52,13 +52,15 @@ export interface AttentionFact {
   subjectId: string;
   /** The `events` row's id, when the fact has one. */
   factId: string | null;
+  /** Who the fact names (its `userId`), for the person-held kinds. */
+  userId?: string | null;
 }
 
 /** The session a fact is about, or null (none, or not projected yet). */
 export async function sessionOfFact(
   fact: Pick<AttentionFact, "factType" | "subjectId">
 ): Promise<string | null> {
-  if (!isProjectedFactType(fact.factType)) return null;
+  if (!targetsOfFact(fact.factType).includes("session")) return null;
   const subjectType = fact.factType.split(".")[0];
   // A slot's subject id is `<session id>/<slot key>`.
   const id =
@@ -117,31 +119,18 @@ async function computeSessionRows(
     permissionSessions: permission.sessions,
     reviewSessions: review.sessions,
   });
-  return signals.map((signal) => ({
-    attentionKey: signal.id,
-    userId,
-    kind: signal.kind,
-    groupKey: signal.groupKey,
-    causeKey: null,
-    sessionId,
-    workspaceId: session.workspaceId,
-    projectId: session.projectId,
-    trackId: session.trackId,
-    subjectType: signal.subjectEntityId ? "entity" : null,
-    subjectId: signal.subjectEntityId ?? null,
-    title: signal.title,
-    why: signal.why ?? null,
-    action: null,
-    // As jsonb gives it back: dates as strings, no undefined.
-    signal: JSON.parse(JSON.stringify(signal)) as Record<string, unknown>,
-    needsYouClass:
-      signal.needsYouClass ??
-      (signal.reviewLater ? "review_later" : "needs_you"),
-    priority: signal.priority
-      ? NEEDS_YOU_PRIORITIES.indexOf(signal.priority)
-      : null,
-    occurredAt: signal.occurredAt,
-  }));
+  return signals.map((signal) =>
+    toAttentionRow(signal, {
+      attentionKey: signal.id,
+      userId,
+      sessionId,
+      workspaceId: session.workspaceId,
+      projectId: session.projectId,
+      trackId: session.trackId,
+      subjectType: signal.subjectEntityId ? "entity" : null,
+      subjectId: signal.subjectEntityId ?? null,
+    })
+  );
 }
 
 /** Bring one session's open rows to what the reads say. */
@@ -160,47 +149,17 @@ export async function projectSession(
         isNull(needsYouItems.settledAt)
       )
     );
-  const diff = diffAttentionRows(open, computed);
-  if (diff.insert.length + diff.update.length + diff.settle.length === 0)
-    return;
-  const now = new Date();
-  const openedFactId = isUuid(factId) ? factId : null;
-  await db.transaction(async (tx) => {
-    for (const row of diff.insert) {
-      // A key settled before and owed again reopens its row.
-      const reopened = {
-        ...row,
-        openedFactId,
-        settledAt: null,
-        settledFactId: null,
-        projectedAt: now,
-      };
-      await tx.insert(needsYouItems).values(reopened).onConflictDoUpdate({
-        target: needsYouItems.attentionKey,
-        set: reopened,
-      });
-    }
-    for (const row of diff.update) {
-      await tx
-        .update(needsYouItems)
-        .set({ ...row, projectedAt: now })
-        .where(eq(needsYouItems.attentionKey, row.attentionKey));
-    }
-    if (diff.settle.length > 0) {
-      await tx
-        .update(needsYouItems)
-        .set({
-          settledAt: now,
-          settledFactId: openedFactId,
-          projectedAt: now,
-        })
-        .where(inArray(needsYouItems.attentionKey, diff.settle));
-    }
-  });
+  await writeAttentionRows(open, computed, factId);
 }
 
-/** One fact → its subject's rows. */
+/** One fact → its subjects' rows. */
 export async function projectFact(fact: AttentionFact): Promise<void> {
   const sessionId = await sessionOfFact(fact);
   if (sessionId) await projectSession(sessionId, fact.factId);
+  for (const target of targetsOfFact(fact.factType)) {
+    if (target === "session") continue;
+    for (const userId of await peopleOfFact(target, fact.userId)) {
+      await projectPerson(userId, target, fact.factId);
+    }
+  }
 }

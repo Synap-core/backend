@@ -13,9 +13,9 @@
 
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const holder = vi.hoisted(() => ({ db: undefined as unknown }));
-const mutations = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
 vi.mock("@synap/database", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -35,14 +35,6 @@ vi.mock("@synap/events", async (importOriginal) => ({
     return 0;
   },
 }));
-vi.mock("../../../utils/domain-mutation.js", async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  recordDomainMutation: vi.fn(async (o: Record<string, unknown>) => {
-    mutations.push(o);
-    return null;
-  }),
-}));
-
 const audits = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -67,18 +59,6 @@ const PROPOSAL = randomUUID();
 const CREATED = randomUUID();
 const CREATING_PROPOSAL = randomUUID();
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 let client: PGlite;
 beforeAll(async () => {
   client = new PGlite();
@@ -88,7 +68,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await client.exec(ddlFor(t));
+  for (const t of byName.values()) await client.exec(pgliteTableDdl(t));
   await client.query(
     // `state` said: the hand-built DDL carries no column default (the real
     // column is NOT NULL DEFAULT 'active'), and the door's undo removes ACTIVE
@@ -128,7 +108,7 @@ describe("undo of a dependency edge", () => {
       expect.arrayContaining([DEP, OTHER_LINK])
     );
     await new Promise((r) => setTimeout(r, 0));
-    const linkEvents = mutations.filter((m) => m.subjectType === "link");
+    const linkEvents = audits.filter((m) => m.subjectType === "link");
     const owedRows = (
       await client.query<{ id: string; type: string; subject_key: string }>(
         `select id, type, subject_key from event_outbox order by subject_key`
@@ -156,14 +136,14 @@ describe("undo of a dependency edge", () => {
             toId: B,
             reason: "undo",
           }),
-          owed: expect.objectContaining({ id: owedIdOf(DEP) }),
+          id: owedIdOf(DEP),
         }),
         expect.objectContaining({
           subjectType: "link",
           action: "delete",
           subjectId: OTHER_LINK,
           data: expect.objectContaining({ linkType: "about", reason: "undo" }),
-          owed: expect.objectContaining({ id: owedIdOf(OTHER_LINK) }),
+          id: owedIdOf(OTHER_LINK),
         }),
       ])
     );
@@ -214,11 +194,67 @@ describe("undo of a created record", () => {
       id: owed[0]!.id,
       data: { reason: "proposal.revert", proposalId: CREATING_PROPOSAL },
     });
-    // No older fire-and-forget emit beside it.
-    expect(
-      mutations.filter(
-        (m) => m.subjectType === "entity" && m.subjectId === CREATED
+  });
+});
+
+describe("undo of a relation", () => {
+  const REL = randomUUID();
+  const plan = {
+    kind: "delete-creations" as const,
+    entityIds: [],
+    relationIds: [REL],
+    documentIds: [],
+    facetIds: [],
+    skillIds: [],
+    automationIds: [],
+    ruleIds: [],
+    propertyDiffs: [],
+    linkIds: [],
+  };
+  const proposal = {
+    id: randomUUID(),
+    workspaceId: null,
+    sessionId: null,
+    data: {},
+  };
+  const owedTypes = async () =>
+    (
+      await client.query<{ type: string }>(
+        `select type from event_outbox where subject_key = $1`,
+        [`relation:${REL}`]
       )
-    ).toEqual([]);
+    ).rows.map((r) => r.type);
+  const kept = async () =>
+    (await client.query(`select id from relations where id = $1`, [REL])).rows
+      .length;
+
+  beforeAll(async () => {
+    await client.query(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, source_kind, target_kind, created_at)
+       values ($1, $2, null, null, null, 'mentions', 'entity', 'entity', now())`,
+      [REL, USER]
+    );
+  });
+
+  // Negative control: owe after `safeRevert` returned, and this row stays.
+  it("an undo that rolls back owes nothing and keeps the relation", async () => {
+    await expect(
+      revertProposalCreations({
+        proposal,
+        plan,
+        userId: USER,
+        writeInTransaction: async () => {
+          throw new Error("rolled back");
+        },
+      })
+    ).rejects.toThrow("rolled back");
+    expect(await kept()).toBe(1);
+    expect(await owedTypes()).toEqual([]);
+  });
+
+  it("a committed undo owes exactly one relation.delete", async () => {
+    await revertProposalCreations({ proposal, plan, userId: USER });
+    expect(await kept()).toBe(0);
+    expect(await owedTypes()).toEqual(["relation.delete.completed"]);
   });
 });

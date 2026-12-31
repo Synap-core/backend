@@ -9,6 +9,9 @@
  * (`automations.update`): a person's change applies at once and says what
  * changed; an agent's key gets "proposed", said as sent for review.
  *
+ * An automation that covers all spaces has one more line, "Save to": the one
+ * space it saves in when what starts it belongs to none.
+ *
  * The Then is the whole graph as a read-only outline; only the steps of one
  * straight line are changed in place. What the outline cannot show is never
  * hidden: ONE line says so, with a door to the Map tab (`?tab=map`).
@@ -22,13 +25,16 @@ import {
   SelectItem,
   Textarea,
 } from "@heroui/react";
+import { readAutomationSaveSpace } from "@synap-core/types/automations";
 import type { TFunction } from "@synap-core/types/i18n";
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 import { GitBranch, Pencil } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useMemo, useState, type ReactNode } from "react";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
+import { ResourceRowError } from "../../../(admin)/components/resource-row";
 import { ErrorNote } from "../../copy-button";
 import { objectPage } from "../content/markdown-model";
 import { OBJECT_TAB_PARAM } from "../object-page";
@@ -36,6 +42,7 @@ import { CATALOGS } from "./copy";
 import {
   SCHEDULE_FREQUENCIES,
   readAutomationSentence,
+  saveSpaceSave,
   scheduleIsValid,
   scheduleSave,
   scheduleWords,
@@ -56,7 +63,8 @@ import { readableError } from "../../../../lib/format";
 /** The tab key of the full map, the door the partial line opens. */
 export const MAP_TAB = "map";
 
-type Open = { kind: "when" } | { kind: "step"; nodeId: string } | null;
+type Open =
+  { kind: "when" } | { kind: "step"; nodeId: string } | { kind: "save" } | null;
 
 export function SentenceSection({
   id,
@@ -97,14 +105,14 @@ export function SentenceSection({
     >
       <h2
         id="automation-sentence"
-        className="text-[13px] font-semibold text-foreground/80"
+        className="type-caption font-semibold text-foreground/80"
       >
         {t("sentence.label")}
       </h2>
       {startOf && (
         <p
           data-compiled-start=""
-          className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-foreground/75"
+          className="flex flex-wrap items-baseline gap-x-2 type-caption text-foreground/75"
         >
           <span>{t("sentence.startOf", { process: startOf.name })}</span>
           {startHref && (
@@ -140,7 +148,7 @@ export function SentenceSection({
         </Clause>
         {sentence.onlyIf.length > 0 && (
           <Clause word={t("sentence.if")}>
-            <p className="text-[13.5px] text-foreground/85">
+            <p className="type-caption text-foreground/85">
               {sentence.onlyIf.join(" · ")}
             </p>
           </Clause>
@@ -148,7 +156,7 @@ export function SentenceSection({
         <Clause word={t("sentence.then")}>
           <div className="flex flex-col gap-1.5">
             {sentence.outline.length === 0 && !sentence.partial && (
-              <p className="text-[13px] text-foreground/65">
+              <p className="type-caption text-foreground/65">
                 {t("sentence.thenNone")}
               </p>
             )}
@@ -199,6 +207,19 @@ export function SentenceSection({
             {sentence.partial && <PartialLine partial={sentence.partial} />}
           </div>
         </Clause>
+        {automation.workspaceId === null && (
+          <SaveSpaceClause
+            id={id}
+            automation={automation}
+            editing={open?.kind === "save"}
+            onEdit={
+              canEdit && open === null
+                ? () => setOpen({ kind: "save" })
+                : undefined
+            }
+            onDone={() => setOpen(null)}
+          />
+        )}
       </div>
     </section>
   );
@@ -214,10 +235,23 @@ function stepIsEditable(
   );
 }
 
-function Clause({ word, children }: { word: string; children: ReactNode }) {
+function Clause({
+  word,
+  stacked = false,
+  children,
+}: {
+  word: string;
+  /** A word too long for the column sits above its clause. */
+  stacked?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <div className="flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:gap-4">
-      <span className="w-12 shrink-0 pt-0.5 text-[12px] font-semibold uppercase tracking-wide text-foreground/65">
+    <div
+      className={`flex flex-col gap-1.5 px-4 py-3${stacked ? "" : " sm:flex-row sm:gap-4"}`}
+    >
+      <span
+        className={`${stacked ? "" : "w-12 "}shrink-0 pt-0.5 type-meta font-semibold uppercase tracking-wide text-foreground/65`}
+      >
         {word}
       </span>
       <div className="min-w-0 flex-1">{children}</div>
@@ -234,7 +268,7 @@ function OutlineRow({
   onChange?: () => void;
 }) {
   const t = useT(CATALOGS);
-  const branch = "text-[13px] text-foreground/70";
+  const branch = "type-caption text-foreground/70";
   switch (line.kind) {
     case "if":
       return (
@@ -253,11 +287,13 @@ function OutlineRow({
       return <Branch keyword={t("outline.case")} label={line.label} />;
     case "nothing":
       return (
-        <p className="text-[13px] text-foreground/65">{t("outline.nothing")}</p>
+        <p className="type-caption text-foreground/65">
+          {t("outline.nothing")}
+        </p>
       );
     case "again":
       return (
-        <p className="text-[13px] text-foreground/65">
+        <p className="type-caption text-foreground/65">
           {t("outline.again", { step: line.words })}
         </p>
       );
@@ -283,10 +319,10 @@ type Translate = TFunction<typeof CATALOGS.en>;
  */
 function Branch({ keyword, label }: { keyword: string; label?: string }) {
   return (
-    <p className="flex items-baseline gap-1.5 text-[13px] text-foreground/75">
+    <p className="flex items-baseline gap-1.5 type-caption text-foreground/75">
       <span
         data-outline-keyword=""
-        className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-foreground/65"
+        className="shrink-0 type-label font-semibold uppercase tracking-wide text-foreground/65"
       >
         {keyword}
       </span>
@@ -354,15 +390,13 @@ function Line({
 }) {
   const t = useT(CATALOGS);
   if (!onChange) {
-    return <p className="text-[13.5px] text-foreground">{content ?? words}</p>;
+    return <p className="type-caption text-foreground">{content ?? words}</p>;
   }
   if (content) {
     // A door inside the words: the change door is its own button beside them.
     return (
       <div className="flex items-start gap-2">
-        <p className="min-w-0 flex-1 text-[13.5px] text-foreground">
-          {content}
-        </p>
+        <p className="min-w-0 flex-1 type-caption text-foreground">{content}</p>
         <button
           type="button"
           onClick={onChange}
@@ -379,7 +413,7 @@ function Line({
       type="button"
       onClick={onChange}
       aria-label={t("sentence.change", { what: words })}
-      className="group -mx-1.5 flex w-[calc(100%+0.75rem)] items-start gap-2 rounded-small px-1.5 py-0.5 text-left text-[13.5px] text-foreground outline-none hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-primary"
+      className="group -mx-1.5 flex w-[calc(100%+0.75rem)] items-start gap-2 rounded-small px-1.5 py-0.5 text-left type-caption text-foreground outline-none hover:bg-foreground/[0.05] focus-visible:ring-2 focus-visible:ring-primary"
     >
       <span className="min-w-0 flex-1 underline decoration-foreground/25 decoration-dotted underline-offset-4">
         {words}
@@ -403,7 +437,7 @@ function PartialLine({ partial }: { partial: SentencePartial }) {
     return `${pathname}?${params.toString()}`;
   }, [pathname, search]);
   return (
-    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-foreground/70">
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 type-caption text-foreground/70">
       <GitBranch
         aria-hidden
         className="h-3.5 w-3.5 shrink-0 text-foreground/65"
@@ -503,6 +537,146 @@ function EditActions({
       >
         {t("edit.save")}
       </Button>
+    </div>
+  );
+}
+
+/** The select's key for "no space": a space id is a uuid. */
+const NO_SPACE = "none";
+
+/**
+ * "Save to". Its spaces are read here, so only an all-spaces automation asks,
+ * and only those the person may write in are offered (the pod refuses others).
+ */
+function SaveSpaceClause({
+  id,
+  automation,
+  editing,
+  onEdit,
+  onDone,
+}: {
+  id: string;
+  automation: AutomationSentenceSource;
+  editing: boolean;
+  onEdit?: () => void;
+  onDone: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const spaces = trpc.workspaces.list.useQuery(undefined, { retry: false });
+  const read = readAutomationSaveSpace(automation.triggerConfig);
+  const chosen = read.ok ? read.value : null;
+  const nameOf = (spaceId: string) =>
+    spaces.data?.find((s) => s.id === spaceId)?.name ??
+    t(
+      spaces.data
+        ? "saveTo.gone"
+        : spaces.error
+          ? "saveTo.unread"
+          : "saveTo.loading"
+    );
+  return (
+    <Clause word={t("saveTo.label")} stacked>
+      <div className="flex flex-col gap-1.5">
+        <p className="type-meta text-foreground/65">{t("saveTo.help")}</p>
+        {editing ? (
+          <SaveSpaceEdit
+            id={id}
+            automation={automation}
+            initial={chosen}
+            options={spaces.data?.filter((s) => isSpaceWriteRole(s.role))}
+            failed={Boolean(spaces.error)}
+            onRetry={() => void spaces.refetch()}
+            nameOf={nameOf}
+            onDone={onDone}
+          />
+        ) : (
+          <Line
+            words={chosen ? nameOf(chosen) : t("saveTo.none")}
+            onChange={onEdit}
+          />
+        )}
+      </div>
+    </Clause>
+  );
+}
+
+function SaveSpaceEdit({
+  id,
+  automation,
+  initial,
+  options,
+  failed,
+  onRetry,
+  nameOf,
+  onDone,
+}: {
+  id: string;
+  automation: AutomationSentenceSource;
+  initial: string | null;
+  /** The writable spaces; undefined while unread. */
+  options: ReadonlyArray<{ id: string; name: string }> | undefined;
+  failed: boolean;
+  onRetry: () => void;
+  nameOf: (spaceId: string) => string;
+  onDone: () => void;
+}) {
+  const t = useT(CATALOGS);
+  const [choice, setChoice] = useState(initial);
+  const { save, failure, pending } = useSentenceSave(onDone);
+  // A stored space the person cannot write in is not offered, so not selected.
+  const selected =
+    choice === null
+      ? [NO_SPACE]
+      : options?.some((s) => s.id === choice)
+        ? [choice]
+        : [];
+  return (
+    <div className="flex flex-col gap-3">
+      {failed && !options ? (
+        <ResourceRowError
+          compact
+          message={t("saveTo.spacesFailed")}
+          onRetry={onRetry}
+        />
+      ) : (
+        <Select
+          size="sm"
+          label={t("saveTo.field")}
+          isLoading={!options}
+          selectedKeys={selected}
+          disallowEmptySelection
+          onSelectionChange={(keys) => {
+            const key = Array.from(keys as Set<string>)[0];
+            if (key) setChoice(key === NO_SPACE ? null : key);
+          }}
+        >
+          {[
+            { id: NO_SPACE, name: t("saveTo.noSpace") },
+            ...(options ?? []),
+          ].map((s) => (
+            <SelectItem key={s.id}>{s.name}</SelectItem>
+          ))}
+        </Select>
+      )}
+      {options?.length === 0 && (
+        <p className="type-meta text-foreground/65">
+          {t("saveTo.noneWritable")}
+        </p>
+      )}
+      {failure && <ErrorNote message={failure} />}
+      <EditActions
+        pending={pending}
+        canSave={Boolean(options)}
+        onCancel={onDone}
+        onSave={() =>
+          void save(
+            saveSpaceSave(id, automation, choice),
+            choice
+              ? t("saved.saveTo", { space: nameOf(choice) })
+              : t("saved.saveToNone")
+          )
+        }
+      />
     </div>
   );
 }
@@ -607,9 +781,7 @@ function ScheduleEdit({
           )}
         </div>
       )}
-      {!valid && (
-        <p className="text-[12.5px] text-danger">{t("edit.invalid")}</p>
-      )}
+      {!valid && <p className="type-meta text-danger">{t("edit.invalid")}</p>}
       {failure && <ErrorNote message={failure} />}
       <EditActions
         pending={pending}
@@ -654,9 +826,9 @@ function StepEdit({
     );
   return (
     <div className="flex flex-col gap-3 rounded-medium bg-foreground/[0.03] p-3">
-      <p className="text-[13.5px] font-medium text-foreground">{line.words}</p>
+      <p className="type-caption font-medium text-foreground">{line.words}</p>
       {line.fields.length === 0 && (
-        <p className="text-[12.5px] text-foreground/65">{t("edit.noFields")}</p>
+        <p className="type-meta text-foreground/65">{t("edit.noFields")}</p>
       )}
       {line.fields.map((field) =>
         field.multiline ? (
@@ -694,7 +866,7 @@ function StepEdit({
           canRemove ? (
             confirmRemove ? (
               <span className="flex flex-wrap items-center gap-2">
-                <span className="text-[12.5px] text-foreground/80">
+                <span className="type-meta text-foreground/80">
                   {t("edit.removeConfirm", { step: line.words })}
                 </span>
                 <Button

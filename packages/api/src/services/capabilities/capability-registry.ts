@@ -970,7 +970,10 @@ export function providerIdForTool(tool: {
   if (isVaultCredentialRef(tool.credentialRef)) return tool.name;
   // `||`, not `??`: stripping the scheme off a bare `nango://` yields "", and an
   // empty provider is not a provider.
-  return tool.credentialRef?.replace(/^nango:\/\//, "").trim() || tool.name;
+  return (
+    tool.credentialRef?.replace(/^(?:nango|code-host):\/\//, "").trim() ||
+    tool.name
+  );
 }
 
 export const DEFAULT_QUERY_LIMIT = 20;
@@ -1232,7 +1235,17 @@ export async function listCapabilities(
   // together.
   const brokeredIds = new Set(brokered);
   const [brokerConnections] = await Promise.all([
-    brokered.length > 0 ? loadProviderConnections(ctx.userId) : null,
+    brokered.length > 0
+      ? loadProviderConnections(
+          ctx.userId,
+          false,
+          toolRows.some(
+            (r) =>
+              brokeredIds.has(r.id) &&
+              /^code-host:\/\//i.test(r.credentialRef ?? "")
+          )
+        )
+      : null,
     markVaultConnected(vault),
   ]);
   if (brokerConnections) {

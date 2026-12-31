@@ -26,7 +26,6 @@ import {
 import { titleSourceFromProperties } from "../../hub-protocol/write-receipt.js";
 import {
   db,
-  knowledgeKeysRepository,
   entities,
   eq,
   and,
@@ -39,6 +38,7 @@ import {
 import { resolveCaptureProjectRef } from "../../../services/capture-agent/resolve-capture-project.js";
 import { logger } from "../../hub-protocol/rest/_shared.js";
 import { toolError } from "../tool-errors.js";
+import { upsertKnowledgeKey } from "../../../services/knowledge/write-knowledge-key.js";
 import type { AiFailureClass } from "../../../utils/ai-failure.js";
 import { describeDegradedCapture } from "../../../services/capture-agent/capture-degraded-guidance.js";
 import { ownerPrivateVisibleWhere } from "../../../utils/user-visible-where.js";
@@ -81,10 +81,20 @@ import {
   captureStatusForCreateState,
 } from "../../../services/capture-agent/single-entity-create.js";
 import { createEntityData } from "./entity.js";
+import { withSimilarWarning } from "../../../services/document-siblings/find-siblings.js";
+import {
+  plannedDocuments,
+  readWhyNew,
+  reasonWithWhyNew,
+  recordBodies,
+  siblingGate,
+} from "./document-siblings.js";
 import {
   CAPTURE_PLAN_KEYS,
+  captureInputKeyProblems,
   captureSkillStepProblems,
 } from "../../../services/capture-agent/capture-plan.js";
+import { captureDryRunReply } from "../../../services/capture-agent/capture-dry-run-reply.js";
 import { findLinkByMatches } from "../../../services/capture-agent/capture-table-links.js";
 import {
   expandCaptureTable,
@@ -244,6 +254,7 @@ const captureHandler = async (
   } = ctx;
   requireScope(apiKeyScopes, "mcp.write", toolName);
 
+  const whyNew = readWhyNew(args.whyNew);
   const captureRawText = args.text ?? "";
   const captureNormalizedText = normalizeCaptureText(captureRawText);
   // `table` (ticket a8884743): rows of ONE kind as columns, expanded here into
@@ -373,6 +384,29 @@ const captureHandler = async (
     });
   }
 
+  // `fromAnswer` rides ONE decision through the typed door, or nothing is
+  // written: the other lanes would drop the person's words.
+  if (args.fromAnswer) {
+    const route = routeSingleEntityCapture({
+      entities: captureEntities as Parameters<
+        typeof routeSingleEntityCapture
+      >[0]["entities"],
+      relationCount: captureRelations.length,
+      planStepCount: capturePlanStepCount,
+      text: captureNormalizedText,
+    });
+    if (
+      args.validate === true ||
+      args.global === true ||
+      route.route !== "typed-create" ||
+      route.args.profileSlug !== "decision"
+    ) {
+      const { refuseCitedAnswer } =
+        await import("../../../services/decisions/cited-answer.js");
+      return ok({ ...refuseCitedAnswer("FROM_ANSWER_INVALID") });
+    }
+  }
+
   // ══ STRUCTURED / GRAPH BRANCH ═══════════════════════════════════════════
   // Reaches the SAME core `POST /api/hub/capture/graph` calls — the mature,
   // idempotent `submitCaptureGraph` (within-batch collapse → identity dedup →
@@ -412,7 +446,18 @@ const captureHandler = async (
     // human sentence (all problems joined); `problems`, `issues` and
     // `declaredRefs` are additive.
     const dryRun = args.validate === true;
-    const problems: string[] = [...capturePlanShapeProblems];
+    const problems: string[] = [
+      ...capturePlanShapeProblems,
+      // On the RAW items: the operations builder keeps only the fields it
+      // knows. `updateExisting` has its own refusal below.
+      ...captureInputKeyProblems({
+        entities: (args.entities ?? []).map(
+          ({ updateExisting: _refusedBelow, ...item }) => item
+        ),
+        relations: args.relations ?? [],
+        plan: capturePlanRaw,
+      }),
+    ];
     graphEntities.forEach((e, i) => {
       // Named the way the CALLER knows it: its own `ref`, else its position
       // and title — never the auto-assigned `e0` it never sent (8215c66a).
@@ -738,6 +783,22 @@ const captureHandler = async (
       });
     }
 
+    // ── REFUSE a new version of an existing document ─────────────────────
+    // The long bodies and the plan's documents, by the rule of
+    // `synap_create_document`. The graph is one request, so one refused
+    // document refuses the call; a dry run hears it too. Two versions sent in
+    // the SAME call are not compared with each other.
+    const siblings = await siblingGate(
+      ctx,
+      [
+        ...recordBodies(ctx, graphEntities),
+        ...plannedDocuments(ctx, capturePlanRaw.documents),
+      ],
+      whyNew,
+      { nameTitles: true }
+    );
+    if (siblings.refusal) return siblings.refusal;
+
     // ── DRY RUN (`validate: true`) ───────────────────────────────────────
     // Every validator above has run (shape, refs, no-durable-content,
     // already-known, membership, updateExisting) — each non-writing. Stop
@@ -763,66 +824,18 @@ const captureHandler = async (
         relations: shapedRelations,
         ...(capturePlanStepCount > 0 ? { plan: capturePlan } : {}),
       });
-      const invalidEntities = [
-        ...checked.invalidEntities,
-        ...checked.unresolvedProfiles.map((u) => ({
-          label: u.label,
-          profileSlug: u.profileSlug,
-          errors: [
-            `no profile "${u.profileSlug}" resolves for this lens — discover slugs with synap_list_profiles`,
-          ],
-        })),
-      ];
-      const { relationsFailed, planProblems, planSteps, fenceRefusal } =
-        checked;
-      const clean =
-        relationsFailed.length === 0 &&
-        invalidEntities.length === 0 &&
-        planProblems.length === 0 &&
-        !fenceRefusal;
       return ok({
-        status: clean ? "valid" : "invalid",
-        dryRun: true,
+        ...captureDryRunReply(checked),
         scope: graphScope,
-        message: clean
-          ? "Validated — NOTHING was written. Re-send the same call without `validate` to write it."
-          : "NOT written — fix every problem below, then re-send without `validate`.",
-        entityCount: checked.entityCount,
-        relationCount: checked.relationCount,
         ...tableReply,
         // What the review card will be titled when the caller sent no summary.
         ...(tableSummary && !args.summary ? { summary: tableSummary } : {}),
-        ...(relationsFailed.length ? { relationsFailed } : {}),
-        ...(invalidEntities.length ? { invalidEntities } : {}),
         // Advisory: a title the rubric flags still writes, so it never makes
         // the dry run `invalid` — it is here to be fixed before sending.
         ...(titleLint.length ? { titleLint } : {}),
-        // Connected plan: every structural / ownership problem, and the steps
-        // as they would be filed (a project step's evidence verdict included).
-        ...(planProblems.length ? { planProblems } : {}),
-        ...(planSteps ? { planSteps } : {}),
-        // The key's fence refused the whole graph, as filing would.
-        ...(fenceRefusal ? { fenceRefusal } : {}),
-        // Advisory, never part of `clean`: these keys WOULD be stored, verbatim
-        // and unread. Named so a misspelled key is fixed before it lands.
-        ...(checked.unmodeledProperties.length
-          ? {
-              unmodeledProperties: checked.unmodeledProperties,
-              unmodeledHint:
-                "These property keys are not modelled by their profile: they would be stored verbatim and nothing reads them. Rename each to its `didYouMean` where one is given, or to a key from `modeledFields`. A `movedTo` key is already stored under that field.",
-            }
-          : {}),
-        // What each kind in the graph DOES model (key, type, options, limits,
-        // required, lifecycle), so a limit or an enum is seen before the write.
-        modeledFields: checked.modeledFields,
         ...(crossKindLinks.length
           ? { links: { proposed: crossKindLinks } }
           : {}),
-        notChecked: [
-          "identity dedup against EXISTING entities: a match links instead of creating, so its properties would not be validated at write time",
-          "workspace re-routing of a lens-less graph: slugs and profiles were checked against the lens you sent (pod-wide base layer when none), a routed workspace may accept more",
-          "governance: whether the write auto-applies or is proposed",
-        ],
       });
     }
 
@@ -841,15 +854,18 @@ const captureHandler = async (
       text: captureNormalizedText,
     });
     if (singleRoute.route === "typed-create") {
+      const createReason = reasonWithWhyNew(args.summary, whyNew);
       const created = await createEntityData({
         ...ctx,
         args: {
           ...singleRoute.args,
           // The typed door files into a project only for a truthy id.
           projectId: captureProjectId ?? undefined,
-          ...(args.summary ? { reasoning: args.summary } : {}),
+          ...(createReason ? { reasoning: createReason } : {}),
+          ...(args.fromAnswer ? { fromAnswer: args.fromAnswer } : {}),
         },
       });
+      if (created.status === "refused") return ok(created);
       const createReceipt = (created.writeReceipt ?? {}) as {
         state?: "pending" | "applied" | "partial" | "no_effect";
         projectId?: string;
@@ -898,7 +914,7 @@ const captureHandler = async (
             })
           : null;
       return ok({
-        ...created,
+        ...withSimilarWarning(created, siblings.similar, "synap_delete_entity"),
         status: captureStatusForCreateState(state),
         entityCount: 1,
         relationCount: 0,
@@ -1049,6 +1065,8 @@ const captureHandler = async (
     } catch (err) {
       logger.warn({ err, userId }, "capture: pending text scan failed");
     }
+    // `whyNew` reaches the reviewer even when the call had no summary.
+    const reviewerSummary = reasonWithWhyNew(graphSummary || undefined, whyNew);
     // A key limited to spaces that files a step outside them is refused at
     // filing (`FencedPlanStepError`): the step and its failure class named,
     // nothing filed. Caught on the call, never by a `try` block around it: the
@@ -1080,7 +1098,7 @@ const captureHandler = async (
       // Agent-supplied summary wins (it is the precise one). When the agent
       // sent none, quote the text it DID send rather than letting the core's
       // entity-count fallback stand as the reviewer's only description.
-      ...(graphSummary ? { summary: graphSummary } : {}),
+      ...(reviewerSummary ? { summary: reviewerSummary } : {}),
       // Provenance for a mixed text+entities payload (bounded by the core to
       // proposal data — reviewable, never silently discarded). The 8000-char
       // slice that used to live here was one of THREE different caller-side
@@ -1094,7 +1112,11 @@ const captureHandler = async (
     });
     if (graphResult instanceof FencedPlanStepError)
       return toolError(
-        `Tool '${toolName}': refused (${graphResult.errorClass}). ${graphResult.message} Keep every step inside the spaces this key may write in, or ask the person for a key that reaches the others.`
+        `Tool '${toolName}': refused (${graphResult.errorClass}). ${graphResult.message} ${
+          graphResult.limitedToSpaces
+            ? "Keep every step inside the spaces this key may write in, or ask the person for a key that reaches the others."
+            : "Drop that step, or ask the person to allow it for this key."
+        }`
       );
     // The terminal is policy-derived: `applied` (materialized now, whitelisted
     // graph), `partial` (entities landed, at least one submitted relation did
@@ -1123,6 +1145,15 @@ const captureHandler = async (
     return ok({
       status: captureStatusForReceiptState(graphResult.writeReceipt.state),
       ...graphResult,
+      ...(siblings.similar.length > 0
+        ? {
+            warnings: withSimilarWarning(
+              graphResult,
+              siblings.similar,
+              "synap_delete_entity"
+            ).warnings,
+          }
+        : {}),
       // Where the graph was STORED, read off the proposal row by the submit
       // core — not `graphScope` (this call's inputs) and not `graphSessionId`
       // (the run room). On a re-submit they differ: the prior proposal stays
@@ -1223,19 +1254,50 @@ const captureHandler = async (
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "")}`;
-    const record = await knowledgeKeysRepository.upsert(key, {
+    // The one write of a knowledge key (`write-knowledge-key.ts`), as on
+    // `PUT /knowledge/{key}`: a NEW key is a governed create (NULL = pod-wide,
+    // see the note above); an existing one is a governed update by a person
+    // who may change it, and keeps its space and author. An agent's write
+    // follows its review rules (`proposed` is success).
+    const written = await upsertKnowledgeKey({
+      userId,
+      agentUserId: agentUserId ?? null,
       key,
       value: text,
       status: "active",
-      // NULL = pod-wide. See the note above: a stamped workspace makes the row
-      // unreachable from the default recall lens.
       workspaceId: null,
-      author: userId,
     });
+    if (written.status === "refused" || written.status === "not_found") {
+      return toolError(
+        `Tool '${toolName}': ${
+          written.status === "refused"
+            ? written.reason
+            : `the knowledge key '${key}' was not found.`
+        } Capture under another \`key\`, or ask its author.`
+      );
+    }
+    if (written.status === "proposed") {
+      const { perm } = written;
+      return ok({
+        status: "proposed",
+        lane: "global",
+        scope: globalScope,
+        proposalId: perm.proposalId,
+        ...(perm.reviewUrl ? { reviewUrl: perm.reviewUrl } : {}),
+        ...(perm.reviewPath ? { reviewPath: perm.reviewPath } : {}),
+        ...(perm.summary ? { summary: perm.summary } : {}),
+        key,
+      });
+    }
+    const record = written.record;
+    // Honest echo: where the row IS (an existing key keeps its space).
+    const rowScope: CaptureScope = {
+      ...globalScope,
+      workspaceId: record.workspaceId ?? null,
+    };
     const globalReceipt: CaptureWriteReceipt = {
       state: "applied",
-      // Honest echo: this row is pod-wide, not placed in a workspace.
-      effectiveWorkspaceId: null,
+      effectiveWorkspaceId: record.workspaceId ?? null,
       // No `projectId`: a `knowledge_keys` row has no project column (see
       // `globalScope`).
       source: "agent",
@@ -1243,7 +1305,7 @@ const captureHandler = async (
     return ok({
       status: "applied",
       lane: "global",
-      scope: globalScope,
+      scope: rowScope,
       writeReceipt: globalReceipt,
       knowledgeKey: record,
       // No `link`: no page opens a runbook row (see `primaryObjectId`).
@@ -1476,6 +1538,21 @@ const captureHandler = async (
     }
     return p;
   });
+  // A long text whose record is a new version of an existing document is
+  // refused like the structured lane's, before any record is written (the
+  // structure step keeps the raw text as a source of the session, no more).
+  const siblings = await siblingGate(
+    ctx,
+    recordBodies(ctx, mergedProposals),
+    whyNew,
+    { nameTitles: true }
+  );
+  if (siblings.refusal) return siblings.refusal;
+  const siblingWarning = withSimilarWarning<Record<string, unknown>>(
+    {},
+    siblings.similar,
+    "synap_delete_entity"
+  );
   // Workspace routing is centralized in captureCaller.execute (see
   // resolveCaptureRouting): the adapter just forwards the AI's structure
   // hints + the caller's mode, so MCP routes identically to every other door.
@@ -1681,6 +1758,7 @@ const captureHandler = async (
       ...(ex.summary ? { summary: ex.summary } : {}),
       ...(ex.reasoning ? { reasoning: ex.reasoning } : {}),
       ...(ex.message ? { message: ex.message } : {}),
+      ...siblingWarning,
       // The suggestion rides the proposed outcome too (one shape).
       ...(ex.pendingWorkspaceSwitch
         ? { pendingWorkspaceSwitch: ex.pendingWorkspaceSwitch }
@@ -1763,6 +1841,7 @@ const captureHandler = async (
     sessionId: ex.sessionId ?? null,
     threadId: channel.id,
     writeReceipt: textReceipt,
+    ...siblingWarning,
     // The note LANDED, so the receipt is honestly "applied" — but what landed
     // is a raw note, not the structured thing the caller asked for. Say both.
     ...(degradedNotice

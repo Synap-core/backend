@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   BOARD_PLACEMENT_META_KEYS,
   BOARD_SHAPE_TYPES,
+  PLACED_ASSET_ID_PREFIX,
+  PLACED_BINDING_ID_PREFIX,
+  placementCellCount,
   PLACED_SHAPE_ID_PREFIX,
   PlaceOnBoardRequestSchema,
   boardPlacementContext,
@@ -88,6 +91,8 @@ describe("frozen persisted names", () => {
       cell: "cell",
       sticky: "sticky",
       artboard: "artboard",
+      // synap-app `BoardCardShapeUtil.type` (S2a): new, frozen from here on.
+      boardCard: "boardCard",
       synapFrame: "synap-frame",
     });
     expect(BOARD_PLACEMENT_META_KEYS).toEqual({
@@ -99,6 +104,7 @@ describe("frozen persisted names", () => {
     expect(boardRoomId("d1")).toBe("whiteboard-d1");
     expect(boardStoreMapName("d1")).toBe("tl_map_d1");
     expect(PLACED_SHAPE_ID_PREFIX).toBe("shape:synap-placed-");
+    expect(PLACED_ASSET_ID_PREFIX).toBe("asset:synap-placed-");
   });
 });
 
@@ -129,11 +135,13 @@ describe("buildPlacementRecords", () => {
     const built = buildPlacementRecords({
       resources: [
         { kind: "entity", entityId: "e-1", title: "Acme" },
-        { kind: "view", viewId: "v-1" },
+        { kind: "view", viewId: "v-1", viewType: "kanban", title: "Plan" },
         {
           kind: "cellInstance",
           cellInstanceId: "c-1",
           cellKey: "html-embed",
+          props: { url: "https://example.com", sourceDocumentId: "d-1" },
+          title: "Plan",
           defaultSize: { w: 6, h: 4 },
         },
       ],
@@ -177,16 +185,14 @@ describe("buildPlacementRecords", () => {
       h: 400,
       referenceMode: "live",
       viewId: "v-1",
-      viewType: "table",
-      title: "Embedded View",
     });
     expect(cell.props).toEqual({
       w: 360,
       h: 240,
       cellInstanceId: "c-1",
       cellKey: "html-embed",
-      cellProps: "{}",
-      title: "",
+      cellProps: '{"sourceDocumentId":"d-1"}',
+      title: "Plan",
     });
     expect(built.shapeIds).toEqual(built.records.map((r) => r.id));
   });
@@ -265,11 +271,15 @@ describe("buildPlacementRecords", () => {
       outputHeight: 1350,
       w: 512,
       h: 640,
-      title: "One",
       background: "paper",
     });
-    expect(boards[1].props).toMatchObject({ title: "Launch" });
-    // Left to right from the anchor, DECK_GAP apart.
+    // Named by format and number; the slide's name is its page's, read by id.
+    expect(boards.map((b) => (b.props as { title: string }).title)).toEqual([
+      expect.stringMatching(/ 4$/),
+      expect.stringMatching(/ 5$/),
+    ]);
+    expect(JSON.stringify(built.records)).not.toMatch(/Launch/);
+    // Left to right from the anchor, `BOARD_SPACING.betweenGroups` apart.
     expect(boards[0].x).toBe(100);
     expect(boards[1].x).toBe(100 + 512 + 48);
     expect(boards[0].y).toBe(200);
@@ -284,6 +294,10 @@ describe("buildPlacementRecords", () => {
         cellKey: "html-embed",
         cellInstanceId: `c-${i + 1}`,
       });
+      // The slide's card reads its name off the shape; an unnamed one has none.
+      expect((cell.props as { title?: string }).title).toBe(
+        i === 0 ? "One" : undefined
+      );
     });
   });
 
@@ -309,9 +323,9 @@ describe("buildPlacementRecords", () => {
     });
     const [card] = built.records;
     expect(card.parentId).toBe("shape:frame");
-    // Page (1200 - 120, 700 - 80) minus the frame's page position.
-    expect(card.x).toBe(1080 - 1000);
-    expect(card.y).toBe(620 - 500);
+    // The card's corner, minus the frame's page position.
+    expect(card.x).toBe(1200 - 1000);
+    expect(card.y).toBe(700 - 500);
     expect(card.index).toBe("a4");
   });
 
@@ -656,7 +670,36 @@ describe("where a placement lands (plan 'boards per place' S1)", () => {
       pending: true,
     });
     const card = anchored.records.find((r) => r.typeName === "shape")!;
-    expect([card.x, card.y]).toEqual([500 - 120, 300 - 80]);
+    // Its top-left corner, the point `update` moves and the board reads back.
+    expect([card.x, card.y]).toEqual([500, 300]);
+  });
+
+  it("a piece and a deck put at the same point share their corner", () => {
+    const at = (
+      resources: Parameters<typeof buildPlacementRecords>[0]["resources"]
+    ) => {
+      const built = buildPlacementRecords({
+        resources,
+        options: { x: 40, y: 60 },
+        placementKey: "corner",
+        context: ctxOf(board()),
+        placedBy: PLACED_BY,
+        placedAt: AT,
+        pending: true,
+      });
+      const first = built.records.find((r) => r.id === built.shapeIds[0])!;
+      return [first.x, first.y];
+    };
+    expect(at([entity("e-1")])).toEqual([40, 60]);
+    expect(
+      at([
+        {
+          kind: "artboard-deck-materialized",
+          preset: "linkedin-carousel",
+          slides: [{ cellInstanceId: "c-1" }],
+        },
+      ])
+    ).toEqual([40, 60]);
   });
 
   describe("into a section the board holds", () => {
@@ -762,5 +805,442 @@ describe("where a placement lands (plan 'boards per place' S1)", () => {
       const built = placeInto(recs, "art");
       expect(built.touch).toEqual([]);
     });
+  });
+});
+
+describe("image and document pieces become shapes the board draws (report 42c47956, #4)", () => {
+  const SVG = "data:image/svg+xml;base64,PHN2Zy8+";
+  const built = () =>
+    buildPlacementRecords({
+      resources: [
+        {
+          kind: "image",
+          src: SVG,
+          mimeType: "image/svg+xml",
+          w: 1280,
+          h: 640,
+          name: "Diagram",
+          fileSize: 2048,
+        },
+        { kind: "document", documentId: "d-1", title: "Brief" },
+      ],
+      placementKey: "pieces",
+      context: boardPlacementContext(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+
+  it("an SVG image is tldraw 2.4.6's image shape over its asset record, the asset first", () => {
+    const { records, shapeIds } = built();
+    const assetAt = records.findIndex((r) => r.typeName === "asset");
+    const imageAt = records.findIndex(
+      (r) => r.typeName === "shape" && r.type === "image"
+    );
+    expect(assetAt).toBeGreaterThan(-1);
+    expect(assetAt).toBeLessThan(imageAt);
+    const asset = records[assetAt]!;
+    const image = records[imageAt]!;
+    // `TLBaseAsset`: id `asset:…`, typeName, type, props, meta.
+    expect(Object.keys(asset).sort()).toEqual(
+      ["id", "typeName", "type", "props", "meta"].sort()
+    );
+    expect(asset.id.startsWith("asset:synap-placed-")).toBe(true);
+    expect(asset.type).toBe("image");
+    // `imageAssetValidator` props, key for key (fileSize is optional).
+    expect(asset.props).toEqual({
+      name: "Diagram",
+      src: SVG,
+      w: 1280,
+      h: 640,
+      mimeType: "image/svg+xml",
+      isAnimated: false,
+      fileSize: 2048,
+    });
+    expect(asset.meta).toEqual({});
+    // `imageShapeProps`, key for key, pointing at the asset.
+    expectTldrawShapeEnvelope(image);
+    expect(image.props).toEqual({
+      w: 640,
+      h: 320,
+      playing: true,
+      url: "",
+      assetId: asset.id,
+      crop: null,
+      flipX: false,
+      flipY: false,
+    });
+    expect(image.meta).toMatchObject({ pending: true });
+    expect(shapeIds).toContain(image.id);
+    expect(shapeIds).not.toContain(asset.id);
+  });
+
+  it("a document is a cell shape of the `document` cell, inline, naming its document", () => {
+    const { records } = built();
+    const cell = records.find(
+      (r) => r.type === BOARD_SHAPE_TYPES.cell && r.typeName === "shape"
+    )!;
+    expectTldrawShapeEnvelope(cell);
+    expect(cell.props).toMatchObject({
+      cellInstanceId: "",
+      cellKey: "document",
+      title: "Brief",
+    });
+    expect(
+      JSON.parse(String((cell.props as Record<string, unknown>).cellProps))
+    ).toEqual({
+      documentId: "d-1",
+    });
+  });
+
+  it("a board piece is S2a's boardCard shape naming the other board", () => {
+    const { records } = buildPlacementRecords({
+      resources: [{ kind: "board", viewId: "v-2", title: "Roadmap" }],
+      placementKey: "board-card",
+      context: boardPlacementContext(board()),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+    const card = records.find((r) => r.typeName === "shape")!;
+    expectTldrawShapeEnvelope(card);
+    expect(card.type).toBe("boardCard");
+    // synap-app `BoardCardShape` props, key for key.
+    expect(card.props).toEqual({
+      w: 280,
+      h: 120,
+      viewId: "v-2",
+      title: "Roadmap",
+    });
+  });
+
+  it("an image piece names exactly one source", () => {
+    const base = { kind: "image" as const };
+    const parse = (r: Record<string, unknown>) =>
+      PlaceOnBoardRequestSchema.safeParse({ resources: [r] }).success;
+    expect(
+      parse({ ...base, fileId: "00000000-0000-4000-8000-000000000001" })
+    ).toBe(true);
+    expect(parse({ ...base, svg: "<svg/>" })).toBe(true);
+    expect(parse(base)).toBe(false);
+    expect(
+      parse({
+        ...base,
+        svg: "<svg/>",
+        fileId: "00000000-0000-4000-8000-000000000001",
+      })
+    ).toBe(false);
+  });
+});
+
+describe("notes, texts, sections and arrows", () => {
+  const build = (
+    resources: Parameters<typeof buildPlacementRecords>[0]["resources"],
+    recs: Record<string, unknown> = board(),
+    options?: Parameters<typeof buildPlacementRecords>[0]["options"]
+  ) =>
+    buildPlacementRecords({
+      resources,
+      options,
+      placementKey: "pieces",
+      context: boardPlacementContext(recs),
+      placedBy: PLACED_BY,
+      placedAt: AT,
+      pending: true,
+    });
+  const propKeys = (r: BoardRecord) => Object.keys(r.props as object).sort();
+
+  const column = () =>
+    build([
+      { kind: "section", title: "Ideas", ref: "s" },
+      { kind: "note", text: "one", parent: "ref:s", ref: "a" },
+      { kind: "text", text: "two", parent: "ref:s", ref: "b" },
+      { kind: "arrow", from: "ref:a", to: "ref:b", label: "then" },
+    ]);
+
+  it("a note is the sticky tool's shape, with exactly its props", () => {
+    const [note] = build([{ kind: "note", text: "Idea" }]).records;
+    expect(note).toMatchObject({
+      type: "sticky",
+      props: { w: 240, h: 160, content: "Idea", color: "yellow" },
+      meta: { pending: true, placedBy: PLACED_BY, placedAt: AT },
+    });
+    expect(propKeys(note!)).toEqual(["color", "content", "h", "w"]);
+    expectTldrawShapeEnvelope(note!);
+  });
+
+  it("a text carries exactly tldraw 2.4.6's text props", () => {
+    const [text] = build([{ kind: "text", text: "Hello" }]).records;
+    expect(text!.type).toBe("text");
+    expect(propKeys(text!)).toEqual(
+      [
+        "color",
+        "size",
+        "font",
+        "textAlign",
+        "w",
+        "text",
+        "scale",
+        "autoSize",
+      ].sort()
+    );
+    expectTldrawShapeEnvelope(text!);
+  });
+
+  it("a section is a frame with w, h and name only, holding its children", () => {
+    const built = column();
+    const [section, note, text] = built.records;
+    expect(section!.type).toBe("frame");
+    expect(propKeys(section!)).toEqual(["h", "name", "w"]);
+    expect([note!.parentId, text!.parentId]).toEqual([
+      section!.id,
+      section!.id,
+    ]);
+    expect([note!.x, note!.y]).toEqual([24, 24]);
+    // The arrow's label ("then") needs 160 between the two.
+    expect([text!.x, text!.y]).toEqual([24 + 320 + 160, 24]);
+    expect((section!.props as { w: number }).w).toBe(24 * 2 + 320 * 2 + 160);
+  });
+
+  const threeStickies = (arrow?: { label?: string }, to = "ref:b") =>
+    build(
+      [
+        { kind: "section", title: "Loop", ref: "s" },
+        { kind: "note", text: "one", parent: "ref:s", ref: "a" },
+        { kind: "note", text: "two", parent: "ref:s", ref: "b" },
+        { kind: "note", text: "three", parent: "ref:s" },
+        ...(arrow
+          ? [{ kind: "arrow" as const, from: "ref:a", to, ...arrow }]
+          : []),
+      ],
+      board(shape("shape:a"))
+    ).records.filter((r) => r.type === "sticky");
+
+  it.each([
+    ["no arrow", undefined, "ref:b", 32],
+    ["a plain arrow", {}, "ref:b", 96],
+    ["a labelled arrow", { label: "enables" }, "ref:b", 180],
+    ["a very long label", { label: "x".repeat(100) }, "ref:b", 400],
+    ["an arrow to a shape of the board", { label: "e" }, "shape:a", 32],
+  ])("spaces a section's pieces for %s", (_case, arrow, to, gap) => {
+    const [a, b, c] = threeStickies(arrow, to);
+    expect((b!.x as number) - (a!.x as number)).toBe(240 + gap);
+    expect((c!.y as number) - (a!.y as number)).toBe(160 + gap);
+  });
+
+  it("lays loose pieces side by side when an arrow joins them", () => {
+    const [a, b] = build([
+      { kind: "note", text: "one", ref: "a" },
+      { kind: "note", text: "two", ref: "b" },
+      { kind: "arrow", from: "ref:a", to: "ref:b", label: "enables" },
+    ]).records.filter((r) => r.type === "sticky");
+    expect([(b!.x as number) - (a!.x as number), b!.y]).toEqual([
+      240 + 180,
+      a!.y,
+    ]);
+  });
+
+  it.each(["flow", "grid"] as const)(
+    "keeps the arrow's gap in a %s layout",
+    (layout) => {
+      const [a, b] = build(
+        [
+          { kind: "note", text: "one", ref: "a" },
+          { kind: "note", text: "two", ref: "b" },
+          { kind: "arrow", from: "ref:a", to: "ref:b", label: "enables" },
+        ],
+        board(),
+        { layout }
+      ).records.filter((r) => r.type === "sticky");
+      expect((b!.x as number) - (a!.x as number)).toBe(240 + 180);
+    }
+  );
+
+  it("an empty section keeps its default size", () => {
+    const [section] = build([{ kind: "section", title: "Empty" }]).records;
+    expect(section!.props).toEqual({ w: 560, h: 360, name: "Empty" });
+  });
+
+  it("an arrow is tldraw 2.4.6's arrow and two binding records", () => {
+    const built = column();
+    const [, note, text] = built.records;
+    const arrow = built.records.find(
+      (r) => r.type === "arrow" && r.typeName === "shape"
+    )!;
+    expectTldrawShapeEnvelope(arrow);
+    expect(propKeys(arrow)).toEqual(
+      [
+        "labelColor",
+        "color",
+        "fill",
+        "dash",
+        "size",
+        "arrowheadStart",
+        "arrowheadEnd",
+        "font",
+        "start",
+        "end",
+        "bend",
+        "text",
+        "labelPosition",
+        "scale",
+      ].sort()
+    );
+    // Both ends in one section: the arrow is in it too.
+    expect(arrow.parentId).toBe(note!.parentId);
+    const bindings = built.records.filter((r) => r.typeName === "binding");
+    expect(bindings).toEqual(
+      (["start", "end"] as const).map((terminal) => ({
+        id: expect.stringContaining(PLACED_BINDING_ID_PREFIX),
+        typeName: "binding",
+        type: "arrow",
+        fromId: arrow.id,
+        toId: terminal === "start" ? note!.id : text!.id,
+        props: {
+          terminal,
+          normalizedAnchor: { x: 0.5, y: 0.5 },
+          isExact: false,
+          isPrecise: false,
+        },
+        meta: {},
+      }))
+    );
+    expect(built.shapeIds).toHaveLength(4);
+    expect(built.shapeIds[3]).toBe(arrow.id);
+  });
+
+  it("an arrow binds a shape the board holds", () => {
+    const built = build(
+      [
+        { kind: "note", text: "n", ref: "n" },
+        { kind: "arrow", from: "shape:a", to: "ref:n" },
+      ],
+      board(shape("shape:a"))
+    );
+    expect(
+      built.records.filter((r) => r.typeName === "binding").map((r) => r.toId)
+    ).toEqual(["shape:a", built.shapeIds[0]]);
+  });
+
+  it("refuses an arrow to a shape neither the board nor the call holds", () => {
+    for (const to of ["shape:nope", "ref:nope"]) {
+      expect(() =>
+        build([{ kind: "arrow", from: "shape:a", to }], board(shape("shape:a")))
+      ).toThrow(expect.objectContaining({ reason: "shape_not_found" }));
+    }
+  });
+
+  it("refuses an arrow whose two ends are the same shape", () => {
+    expect(() =>
+      build(
+        [{ kind: "arrow", from: "shape:a", to: "shape:a" }],
+        board(shape("shape:a"))
+      )
+    ).toThrow(expect.objectContaining({ reason: "bad_request" }));
+  });
+
+  it("refuses a parent that is no section of the call", () => {
+    expect(() =>
+      build([{ kind: "note", text: "n", parent: "ref:nope" }])
+    ).toThrow(expect.objectContaining({ reason: "bad_request" }));
+  });
+
+  it("removing (rejecting) the section removes its children, arrow and bindings", () => {
+    const built = column();
+    const current = board(...built.records);
+    const { ids } = shapeRemovalIds(current, [built.shapeIds[0]!]);
+    expect(ids.sort()).toEqual(built.records.map((r) => r.id).sort());
+  });
+
+  it("removing an arrow alone removes its bindings", () => {
+    const built = column();
+    const { ids } = shapeRemovalIds(board(...built.records), [
+      built.shapeIds[3]!,
+    ]);
+    expect(ids).toHaveLength(3);
+  });
+
+  it("a retried arrow replaces its bindings; a kept one is left alone", () => {
+    const first = column();
+    const current = board(...first.records);
+    const retried = planBoardApply(current, { create: column().records });
+    expect(retried.skipped).toEqual([]);
+    expect(retried.created).toHaveLength(first.records.length);
+
+    const arrowId = first.shapeIds[3]!;
+    // The person kept the arrow and unbound its start.
+    const kept = { ...current };
+    kept[arrowId] = { ...(kept[arrowId] as BoardRecord), meta: {} };
+    const start = first.records.find((r) => r.typeName === "binding")!.id;
+    delete kept[start];
+    const plan = planBoardApply(kept, { create: column().records });
+    expect(plan.put.filter((r) => r.typeName === "binding")).toEqual([]);
+    expect(plan.skipped).toContain(start);
+  });
+
+  it("a retried pending arrow drops a binding it was not written with", () => {
+    const first = column();
+    const arrowId = first.shapeIds[3]!;
+    const current = board(...first.records, {
+      id: "binding:person",
+      typeName: "binding",
+      type: "arrow",
+      fromId: arrowId,
+      toId: first.shapeIds[1],
+      props: {},
+      meta: {},
+    });
+    const plan = planBoardApply(current, { create: column().records });
+    expect(plan.delete).toEqual(["binding:person"]);
+  });
+
+  it("skips a binding to a shape deleted between the read and the write", () => {
+    const built = build(
+      [{ kind: "arrow", from: "shape:a", to: "shape:b" }],
+      board(shape("shape:a"), shape("shape:b"))
+    );
+    // shape:b was deleted on the live board after the API read it.
+    const plan = planBoardApply(board(shape("shape:a")), {
+      create: built.records,
+    });
+    const bindings = plan.put.filter((r) => r.typeName === "binding");
+    expect(bindings.map((r) => r.toId)).toEqual(["shape:a"]);
+    expect(plan.skipped).toHaveLength(1);
+  });
+
+  it("the four kinds make no cell", () => {
+    expect(
+      placementCellCount([
+        { kind: "note" },
+        { kind: "text" },
+        { kind: "section" },
+        { kind: "arrow" },
+      ])
+    ).toBe(0);
+  });
+
+  it("the request schema takes the four kinds", () => {
+    expect(
+      PlaceOnBoardRequestSchema.safeParse({
+        resources: [
+          { kind: "section", title: "T", ref: "s" },
+          { kind: "note", text: "n", color: "pink", parent: "ref:s" },
+          { kind: "text", text: "t", color: "red", size: "l" },
+          { kind: "arrow", from: "shape:a", to: "ref:s", label: "x" },
+        ],
+      }).success
+    ).toBe(true);
+    expect(
+      PlaceOnBoardRequestSchema.safeParse({
+        resources: [{ kind: "note", text: "n", color: "red" }],
+      }).success
+    ).toBe(false);
+  });
+
+  it("a conversation frame made by the door has no color prop", () => {
+    const built = build([{ kind: "note", text: "n" }], board(), {
+      frame: { key: "c", title: "T" },
+    });
+    expect(propKeys(built.records[0]!)).toEqual(["h", "name", "w"]);
   });
 });

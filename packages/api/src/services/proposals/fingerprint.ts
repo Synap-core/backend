@@ -32,6 +32,7 @@ import { describeAppConnectProposal } from "@synap-core/types/proposals/intent";
 import { proposalHeading } from "@synap-core/types/proposals/readings";
 import {
   buildRequestFromProposal,
+  gateNameSays,
   type Proposal,
 } from "@synap-core/types/proposals";
 import type { PROPOSE_REASON } from "@synap/governance-policy";
@@ -159,7 +160,7 @@ export function extractProposalName(data: unknown): string | undefined {
   if (heldPack) return heldPack;
   const envelope = data as Record<string, unknown>;
   const payload = extractPayload(data);
-  const named = stringField(envelope, "targetName");
+  const named = gateNameSays(envelope, stringField(envelope, "targetName"));
   if (named) return named;
   for (const key of PROPOSAL_NAME_DATA_KEYS.payload) {
     const value = stringField(payload, key);
@@ -359,6 +360,8 @@ const ATTENTION_FLOOR_KEYS = [
   "IRREVERSIBLE_ACT",
   "AGENT_OWNED_DESTRUCTIVE",
   "SCOPE_IDENTITY_CHANGE",
+  // Filing a record into a space: exposes it to that space's members.
+  "HOME_SPACE_CHANGE",
   // Filing records into a project: exposes them to its members.
   "PROJECT_FILING",
   // A person's automation an AI's change set off: each one is looked at.
@@ -367,6 +370,10 @@ const ATTENTION_FLOOR_KEYS = [
   "WITHDRAWS_PERSONS_ASK",
   // An agent releasing a blocker it did not set (a person's or a PR's wait).
   "RELEASES_BLOCKER_NOT_ITS_OWN",
+  // An agent rewriting a document's whole body.
+  "WHOLE_REWRITE",
+  // An agent changing the scripts or event handlers of an HTML page.
+  "PAGE_CODE_CHANGE",
   // An agent changing what an approved skill or rule says, runs or reaches.
   "APPROVED_SKILL_EDIT",
   // An agent rewriting the criteria its own work is graded against.

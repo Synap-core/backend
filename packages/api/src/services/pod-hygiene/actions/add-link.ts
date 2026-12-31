@@ -25,6 +25,7 @@ import {
   entities,
   relations,
   RelationDefRepository,
+  liveRelationWhere,
 } from "@synap/database";
 import { normaliseDependencyRelation } from "@synap-core/types/connections";
 import type { Context } from "../../../context.js";
@@ -146,7 +147,8 @@ registerCleanupAction<"add_link">({
       .where(
         and(
           eq(relations.type, relationType),
-          def.isDirectional ? forward : or(forward, backward)
+          def.isDirectional ? forward : or(forward, backward),
+          liveRelationWhere()
         )
       )
       .limit(1);
@@ -158,7 +160,8 @@ registerCleanupAction<"add_link">({
       .where(
         and(
           eq(relations.type, relationType),
-          eq(relations.sourceEntityId, subjectId)
+          eq(relations.sourceEntityId, subjectId),
+          liveRelationWhere()
         )
       );
     return {

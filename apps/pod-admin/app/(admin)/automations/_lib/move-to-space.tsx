@@ -148,7 +148,7 @@ export function MoveToSpaceSheet({
           onRetry={onRetrySpaces}
         />
       ) : options.length === 0 ? (
-        <p className="text-[12.5px] text-foreground/65">{t("move.none")}</p>
+        <p className="type-meta text-foreground/65">{t("move.none")}</p>
       ) : (
         <Select
           size="sm"
@@ -168,7 +168,7 @@ export function MoveToSpaceSheet({
         </Select>
       )}
       {to && moving && (
-        <p className="mt-2 text-[12.5px] text-foreground/65">
+        <p className="mt-2 type-meta text-foreground/65">
           {t("move.fromTo", {
             from:
               spaces.find((s) => s.id === moving.workspaceId)?.name ??
@@ -177,7 +177,7 @@ export function MoveToSpaceSheet({
           })}
         </p>
       )}
-      {error && <p className="mt-2 text-[12.5px] text-status-down">{error}</p>}
+      {error && <p className="mt-2 type-meta text-status-down">{error}</p>}
     </ConfirmModal>
   );
 }

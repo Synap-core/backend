@@ -4,7 +4,7 @@
  * The defect this locks: `matchTriggerSpecificFilters` gated the channelId
  * check behind `eventType.startsWith("channel_message.")` only. An
  * `external_message.received` event CARRIES `data.channelId` (the inbound
- * recorder's emitSideEffects puts it there), so a per-channel extraction
+ * recorder's owed fact puts it there), so a per-channel extraction
  * automation could be CONFIGURED with a channel binding that the matcher then
  * ignored — it fired for every inbound channel in the lens.
  *
@@ -46,7 +46,12 @@ function makeThenable(result: unknown) {
 }
 
 const selectSpy = vi.fn(() => {
-  const result = selectResults[selectCall] ?? [];
+  // Written by the person whose message it is; whose it may otherwise start is
+  // `automation-reads-its-persons-conversations.pglite.test.ts`.
+  const result = (selectResults[selectCall] ?? []).map((row) => ({
+    createdBy: "user-1",
+    ...row,
+  }));
   selectCall += 1;
   return makeThenable(result);
 });
@@ -69,6 +74,12 @@ vi.mock("@synap/database", (importOriginal) =>
     personsOfOwners: async () => new Map(),
     podWideAutomationAnswersTo: () => ({}),
     db: {
+      // The run door opens the run, its claim and its job in one transaction.
+      transaction: async function (
+        fn: (tx: unknown) => Promise<unknown>
+      ): Promise<unknown> {
+        return fn(this);
+      },
       query: {
         focusSessions: { findFirst: () => Promise.resolve(null) },
         links: { findMany: () => Promise.resolve([]) },
@@ -151,7 +162,8 @@ describe("external_message channelId binding", () => {
     expect(firedAutomationIds()).toEqual(["auto-bound"]);
     expect(bossSend).toHaveBeenCalledWith(
       "automation-execute",
-      expect.objectContaining({ automationId: "auto-bound" })
+      expect.objectContaining({ automationId: "auto-bound" }),
+      expect.anything()
     );
   });
 

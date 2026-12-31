@@ -39,6 +39,13 @@
  *      - every live required check of main (at least release-gate-wait.mjs
  *        REQUIRED_CHECKS), posted by GitHub Actions, is `success` on its head;
  *      - every `Depends-On:` line has landed, or rides (C);
+ *      - every `Companion:` line that names app-bases is on app-bases main:
+ *        the app lands first (founder, 2026-12-27, plan 5870b941 §1.4: twice
+ *        a companion that was to follow never landed and main stayed red
+ *        16-27 h). Read as a Depends-On is (evaluateDependency): a read that
+ *        fails holds. A line that does not parse holds too. The held PR is
+ *        told why, once (COMPANION_MARKER). Companions in other repos do not
+ *        hold;
  *      - if it touches CI or test infrastructure (INFRA_PATHS): a PR that
  *        edits what judges it could certify itself, so it waits
  *        INFRA_HOLD_HOURS after its required checks went green (greenSince).
@@ -181,7 +188,11 @@
  * ── WHEN ─────────────────────────────────────────────────────────────────────
  * .github/workflows/merge-bot.yml: on every completed CI run (a PR's run
  * judges that PR only; a main push run sweeps), every 15 min and on demand
- * (sweep). One concurrency group, so two passes never run at once. A sweep
+ * (sweep). One concurrency group, so two passes never run at once. Its one
+ * pending slot goes to the newest pass, so on a busy day every waiting sweep
+ * is replaced by a PR's pass (30 Dec: none finished for 2 h, green PRs waited
+ * outside the queue): a PR's pass judges every PR when no sweep has finished
+ * in the last 15 min (sweepIsDue). A sweep
  * runs E, D, A, then F over every open PR. A maintainer's comment holding a
  * `/hold` line starts a pass at once (issue_comment) that runs E ONLY: it has
  * its own concurrency group (one per PR, so an unrelated comment's skipped
@@ -208,6 +219,7 @@ import {
   evaluateAll,
   githubClient,
   loadLayout,
+  parseCompanions,
   parseDependsOn,
   repoNamed,
   verdictOf,
@@ -221,6 +233,10 @@ export const GITHUB_ACTIONS_APP_ID = 15368;
 export const RERUN_CHECK_NAME = "Re-run after main green";
 /** A red window older than this is history: no victim is looked for. */
 export const WINDOW_MAX_AGE_HOURS = 24;
+/** A sweep must have finished within this time, else a PR's own pass is one. */
+export const SWEEP_EVERY_MS = 15 * 60_000;
+/** The events whose pass is always a sweep (merge-bot.yml). */
+const SWEEP_EVENTS = new Set(["schedule", "workflow_dispatch", "push"]);
 /** At most this many victims get a fresh run per sweep (~6 jobs each, 20-job cap). */
 export const MAX_TOGGLES_PER_SWEEP = 5;
 /**
@@ -232,6 +248,8 @@ export const MAX_TOGGLES_PER_SWEEP = 5;
 export const INFRA_HOLD_HOURS = 2;
 /** The reason a green PR that touches CI or test infrastructure is not enqueued yet. */
 export const INFRA_REASON = "touches CI/test infrastructure";
+/** The once-only marker of the comment a companion hold posts on the PR. */
+export const COMPANION_MARKER = "<!-- companion-hold -->";
 /** Who may hold a PR with a `/hold` comment: people with write access. */
 export const HOLD_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
 
@@ -655,9 +673,29 @@ export function dependsState(results, { repo, queued, waive = [] } = {}) {
 }
 
 /**
+ * The `Companion:` results that hold a PR: an app-bases one that has not
+ * landed (waiting, blocked, or unreadable), and a line that did not parse (no
+ * `dir`: never read as "none"). Pure.
+ */
+export function companionHolds(results) {
+  return (results ?? []).filter(
+    (r) => r?.status !== "landed" && (!r?.dep?.dir || r.dep.dir === "synap-app")
+  );
+}
+
+/** The comment of a companion hold (marker first). Pure. */
+export function companionComment(held) {
+  return `${COMPANION_MARKER}
+So that app-bases main does not turn red waiting for an app change, the merge bot enqueues this PR only once its app change is on app-bases main:
+${held.map((h) => `- \`${h.dep.line}\`: ${h.detail}`).join("\n")}
+
+What to do: land that change on app-bases main. If it landed as another commit (cherry-pick, squash) or its branch is gone, point the line at the commit on main (\`Companion: app-bases@<sha>\`). The bot checks again every 15 minutes and says this once. (scripts/ci/merge-bot.mjs.)`;
+}
+
+/**
  * Why a PR is NOT enqueued (empty = enqueue). Pure. `pr` is the GraphQL
  * PullRequest shape read by listOpenPrs. `checks` (requiredChecksState),
- * `depends` (dependsState) and `files` (REST pulls/<n>/files) are judged only
+ * `depends` (dependsState), `companions` (companionHolds) and `files` (REST pulls/<n>/files) are judged only
  * when given: the driver reads them for the PRs that pass the cheap gates.
  * `riding`: "Dependencies merged" is required (C). `mainRed`: "red" | "green"
  * | "unknown". `whileRed`: the founder's override of the red-main default.
@@ -666,6 +704,7 @@ export function enqueueReasons({
   pr,
   checks,
   depends,
+  companions,
   files,
   riding = false,
   mainRed = "green",
@@ -722,6 +761,8 @@ export function enqueueReasons({
     );
   else if (depends && depends.state !== "landed" && depends.state !== "rides")
     r.push(`Depends-On: ${depends.state}`);
+  for (const h of companions ?? [])
+    r.push(`Companion: ${h.dep.label}: ${h.detail}`);
   if (checks !== undefined && !checks.ok)
     r.push(
       `required checks: ${[...checks.missing.map((n) => `${n}: none`), ...checks.notGreen].join(", ")}`
@@ -750,6 +791,7 @@ export function enqueueDecision(input) {
   if (input.checks === undefined) reasons.push("required checks: not read");
   if (input.depends === undefined) reasons.push("Depends-On: not read");
   if (input.files === undefined) reasons.push("files: not read");
+  if (input.companions === undefined) reasons.push("Companion: not read");
   if (input.shared === undefined)
     reasons.push("commits of the open PRs: not read");
   if (isDependabotAuthor(input.pr) && input.commits === undefined)
@@ -1483,8 +1525,8 @@ export function liveRequiredChecks(gh, repo, token) {
   }
 }
 
-/** The Depends-On results of a PR body, through the layout resolver. */
-export function layoutDepends(env) {
+/** The results of one kind of PR body line, through the layout resolver. */
+function layoutResults(env, parse) {
   const layout = loadLayout();
   const client = githubClient({
     tokenFor: (r) =>
@@ -1494,26 +1536,67 @@ export function layoutDepends(env) {
   });
   return async (pr, repo) => {
     const self = repoNamed(repo, layout)?.dir ?? null;
-    const parsed = parseDependsOn(pr.body ?? "", { self, layout });
+    const parsed = parse(pr.body ?? "", { self, layout });
     return evaluateAll(parsed, client, {
       defaultBranch: layout.defaultBranch,
     });
   };
 }
 
+/** The Depends-On results of a PR body. */
+export const layoutDepends = (env) => layoutResults(env, parseDependsOn);
+/** The Companion results of a PR body: the same grammar and reading. */
+export const layoutCompanions = (env) => layoutResults(env, parseCompanions);
+
 // ── driver ──────────────────────────────────────────────────────────────────
 
 /**
  * One pass. Returns { code, enqueued: [n], rerun: [n], dequeued: [n],
  * unmergeable: [n] (GitHub refused the enqueue: NOT_MERGEABLE), failures }.
- * `dependsOf(pr, repo)` → the resolver's results (default: layout).
+ * `dependsOf(pr, repo)` → the resolver's results (default: layout);
+ * `companionsOf(pr, repo)` → the same for its `Companion:` lines.
  */
+/**
+ * Has no sweep FINISHED in the last {@link SWEEP_EVERY_MS}? `runs`: this
+ * workflow's runs. Only a success counts: a sweep replaced in the concurrency
+ * group ends `cancelled`. A PR's pass that acted as a sweep looks like any
+ * other PR's pass and does not count: the next one is a sweep too, which costs
+ * seconds, until a real one finishes. Pure.
+ */
+export function sweepIsDue(runs, now) {
+  return !(runs ?? []).some(
+    (r) =>
+      r?.conclusion === "success" &&
+      SWEEP_EVENTS.has(r.event) &&
+      Date.parse(r.updated_at ?? "") >= now - SWEEP_EVERY_MS
+  );
+}
+
+/** {@link sweepIsDue}, read live. Unreadable = due: judging every PR is safe. */
+function readSweepIsDue(gh, repo, token, now, log) {
+  // Created up to 2 h ago: a pass can wait that long for a runner.
+  const since = new Date(now - 2 * 3_600_000).toISOString().slice(0, 19);
+  try {
+    const runs = gh.rest(
+      `repos/${repo}/actions/workflows/merge-bot.yml/runs?status=success&created=%3E%3D${since}Z&per_page=100`,
+      { token }
+    )?.workflow_runs;
+    return sweepIsDue(runs, now);
+  } catch (e) {
+    log(
+      `::warning::could not read the bot's last sweeps (${e.message}): judging every PR`
+    );
+    return true;
+  }
+}
+
 export async function runBot({
   env = process.env,
   argv = process.argv,
   log = console.log,
   gh = ghTransport({ env }),
   dependsOf = null,
+  companionsOf = null,
   now = Date.now(),
 } = {}) {
   const repo = env.GITHUB_REPOSITORY;
@@ -1547,10 +1630,13 @@ export async function runBot({
     );
   else if (askedDry) log("dry run: judging only, nothing is written");
   const depends = dependsOf ?? layoutDepends(env);
+  const companions = companionsOf ?? layoutCompanions(env);
 
-  // A PR's own CI run judges that PR only; anything else sweeps.
+  // A PR's own CI run judges that PR only, unless a sweep is due; anything
+  // else sweeps.
   const wr = payload.workflow_run;
-  const prMode = event === "workflow_run" && wr?.event === "pull_request";
+  const prRun = event === "workflow_run" && wr?.event === "pull_request";
+  const prMode = prRun && !readSweepIsDue(gh, repo, readToken, now, log);
   let prs;
   try {
     prs = listOpenPrs(gh, repo, readToken);
@@ -1614,7 +1700,7 @@ export async function runBot({
   );
   if (prMode) prs = prs.filter((p) => p.headRefOid === wr.head_sha);
   log(
-    `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${event})`}: ${prs.length} open PR(s)`
+    `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${prRun ? "none finished in the last 15 min" : event})`}: ${prs.length} open PR(s)`
   );
 
   if (!prMode && mainRuns) {
@@ -1654,6 +1740,7 @@ export async function runBot({
   const jumps = (p) => Boolean(jumpReason(p, { mainRed: mainRed === "red" }));
   const ordered = [...prs].sort((a, b) => Number(jumps(b)) - Number(jumps(a)));
   const ctx = { riding, mainRed, whileRed };
+  const ctxWrite = { dryRun, token: botToken, log };
   for (const pr of ordered) {
     const tag = `#${pr.number}`;
     const shared = sharedCommitOf(pr, carriers);
@@ -1677,7 +1764,8 @@ export async function runBot({
         pr,
         headCiSince(runs?.check_runs, pr.headRefOid)
       );
-      // Depends-On and the files are read only for a PR whose checks are green.
+      // Depends-On, Companion and the files are read only for a PR whose
+      // checks are green.
       if (checks.ok) {
         const dep = dependsState(await depends(pr, repo), {
           repo,
@@ -1688,6 +1776,8 @@ export async function runBot({
           log(
             `${tag} Depends-On #${dep.waived.join(", #")} carries this PR's commits, so that wait is skipped`
           );
+        const held = companionHolds(await companions(pr, repo));
+        if (held.length) sayCompanionHold(gh, repo, pr, held, ctxWrite);
         const files = listPrFiles(gh, repo, pr.number, readToken);
         const commits = isDependabotAuthor(pr)
           ? dependabotOnly(listPrCommits(gh, repo, pr.number, readToken))
@@ -1696,6 +1786,7 @@ export async function runBot({
           pr,
           checks,
           depends: dep,
+          companions: held,
           files,
           queueFailures,
           green: greenSince(runs?.check_runs, pr.headRefOid, names),
@@ -1739,9 +1830,10 @@ export async function runBot({
     } else if (entered === "unmergeable") out.unmergeable.push(pr.number);
     else out.failures++;
   }
-  // F: the stale-PR sweep, on sweeps only. Its failure is a warning: it
-  // never turns the pass red and never undoes what A-E did.
-  if (!prMode) {
+  // F: the stale-PR sweep, on a real sweep only (never faster than every 15
+  // min: it adds CI load). Its failure is a warning: it never turns the pass
+  // red and never undoes what A-E did.
+  if (!prRun) {
     try {
       out.swept = staleSweep({
         gh,
@@ -1768,6 +1860,29 @@ export async function runBot({
   );
   out.code = out.failures ? 1 : 0;
   return out;
+}
+
+/** Tell a companion-held PR why, once per PR. A failed comment is only logged. */
+function sayCompanionHold(gh, repo, pr, held, { dryRun, token, log }) {
+  const told = (pr.comments?.nodes ?? []).some((c) =>
+    String(c?.body ?? "").startsWith(COMPANION_MARKER)
+  );
+  if (told) return;
+  if (dryRun) {
+    log(`#${pr.number} WOULD be told its Companion holds it`);
+    return;
+  }
+  try {
+    gh.rest(`repos/${repo}/issues/${pr.number}/comments`, {
+      token,
+      method: "POST",
+      body: { body: companionComment(held) },
+    });
+  } catch (e) {
+    log(
+      `::warning::#${pr.number} is held for its Companion, but the comment saying so failed (${e.message})`
+    );
+  }
 }
 
 /**

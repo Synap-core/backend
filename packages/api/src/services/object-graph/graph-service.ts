@@ -73,6 +73,8 @@ import {
   sessionDocumentReadableWhere,
   sessionReadableWhere,
 } from "../../access/session-visibility.js";
+import { grantReadPredicate } from "../../access/grant-read.js";
+import { ownLibraryProposalWhere } from "../../routers/proposals/scope-conditions.js";
 import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 import type { EntityConnection } from "./entity-connections.js";
@@ -441,8 +443,10 @@ export function hydrationScopeWhere(
     // `documents` is the sharp one: its create door DELIBERATELY lands pod-wide
     // when no workspace signal is present (routers/documents.ts:124-127), so a
     // NULL workspace is the DEFAULT here, not a rare edge case.
+    // A deleted document is no node: as every read of it.
     case "document":
       return and(
+        isNull((t as typeof documents).deletedAt),
         ownerPrivateVisibleWhere(
           (t as typeof documents).workspaceId,
           (t as typeof documents).userId,
@@ -500,12 +504,20 @@ export function hydrationScopeWhere(
     // `projectTracks`): it has no workspace of its own. So the floor is the
     // `project` case above, applied through the FK — a track hydrates iff its
     // project would. Owner-aware for the same reason (a personal project's
-    // tracks are personal).
+    // tracks are personal). AND the calling key's grant on goals: the graph's
+    // door asks for other subjects, never for this one.
     case "track":
-      return drizzleSql`${projectTracks.projectId} IN (SELECT ${projects.id} FROM ${projects} WHERE ${and(
-        ownerPrivateVisibleWhere(projects.workspaceId, projects.userId, userId),
-        lensNarrowing(projects.workspaceId, workspaceId)
-      )})`;
+      return and(
+        drizzleSql`${projectTracks.projectId} IN (SELECT ${projects.id} FROM ${projects} WHERE ${and(
+          ownerPrivateVisibleWhere(
+            projects.workspaceId,
+            projects.userId,
+            userId
+          ),
+          lensNarrowing(projects.workspaceId, workspaceId)
+        )})`,
+        grantReadPredicate(projectTracks)
+      );
     // The temporal fold's proposal floor (lens OR authored by this user) — a
     // proposal registered `podGlobalConfig` (no human-owner column yet).
     case "proposal":
@@ -514,6 +526,7 @@ export function hydrationScopeWhere(
           userVisibleWhere((t as typeof proposals).workspaceId, userId),
           authoredByUser(userId)
         ),
+        ownLibraryProposalWhere(userId),
         lensNarrowing((t as typeof proposals).workspaceId, workspaceId)
       );
     // `automation_runs` is podGlobalConfig — the default lens IS the runs
@@ -1312,7 +1325,8 @@ export async function getTemporalNeighbors(
           or(
             userVisibleWhere(proposals.workspaceId, userId),
             authoredByUser(userId)
-          )
+          ),
+          ownLibraryProposalWhere(userId)
         )
       );
     const names = await proposalNeighborNames(proposalRows, userId);
@@ -1507,7 +1521,8 @@ export async function getReceiptNeighbors(
         or(
           userVisibleWhere(proposals.workspaceId, userId),
           authoredByUser(userId)
-        )
+        ),
+        ownLibraryProposalWhere(userId)
       )
     )
     .limit(1);

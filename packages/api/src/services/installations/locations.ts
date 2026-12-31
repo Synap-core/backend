@@ -47,6 +47,12 @@
  * for the form's `boundBy: "freeSpace"`.
  */
 
+import { dispatchOwed, oweEvent } from "@synap/events";
+import {
+  commitEntityWrite,
+  entityFactReceipt,
+  owedOfReceipt,
+} from "../entities/entity-fact.js";
 import { createLogger } from "@synap-core/core";
 import {
   and,
@@ -277,7 +283,7 @@ export async function locationSettingsProblems(input: {
 
 /** `<computer>:<path>`, the library location's spelling, without a trailing slash. */
 function libraryLocationOf(computerName: string, path: string): string {
-  const bare = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  const bare = path.length > 1 ? path.replace(/(?<!\/)\/+$/, "") : path;
   return `${computerName}:${bare}`;
 }
 
@@ -423,15 +429,38 @@ const defaultDeps: LocationDeps = {
     (await import("./request-installation.js")).requestInstallation(input),
   createLibrary: async (input) => {
     const database = await getDb();
-    const entity = await new EntityRepository(database, eventRepository).create(
-      {
-        profileSlug: "note",
-        title: input.title,
+    // The entity and its `entity.create` fact commit together; the echo is
+    // the fact's one events row (`entityFactReceipt`).
+    const fact = entityFactReceipt({
+      workspaceId: input.workspaceId,
+      data: { profileSlug: "note", title: input.title },
+    });
+    const committed = await commitEntityWrite(database, async (tx, events) => {
+      const row = await new EntityRepository(tx as never, events).create(
+        {
+          profileSlug: "note",
+          title: input.title,
+          userId: input.userId,
+          workspaceId: input.workspaceId,
+        },
+        input.userId,
+        fact
+      );
+      const owed = await oweEvent(tx as never, {
+        ...owedOfReceipt(fact),
+        subjectType: "entity",
+        action: "create",
+        subjectId: row.id,
         userId: input.userId,
         workspaceId: input.workspaceId,
-      },
-      input.userId
-    );
+        data: { profileSlug: "note", title: input.title },
+        delivery: "full",
+      });
+      return { row, owed };
+    });
+    await committed.afterCommit();
+    await dispatchOwed(committed.result.owed);
+    const entity = committed.result.row;
     await new FacetRepository(database, eventRepository).attach(
       {
         entityId: entity.id,
