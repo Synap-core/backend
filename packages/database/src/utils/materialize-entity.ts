@@ -24,6 +24,7 @@
  * the write-shape invariants, not the permission decision.
  */
 
+import { withIdentityLock } from "./identity-lock.js";
 import { and, eq } from "drizzle-orm";
 import { createLogger } from "@synap-core/core";
 import { entities } from "../schema/entities.js";
@@ -168,6 +169,19 @@ export class RelationSlugEntityError extends Error {
 }
 
 export async function materializeEntity(
+  input: MaterializeEntityInput,
+  opts: MaterializeEntityOptions
+): Promise<MaterializeEntityOutcome> {
+  const signals =
+    opts.dedup === "identity-signal"
+      ? extractIdentitySignals(input.properties, { kind: input.profileSlug })
+      : [];
+  return withIdentityLock(input.userId, signals, () =>
+    materializeUnlocked(input, opts)
+  );
+}
+
+async function materializeUnlocked(
   input: MaterializeEntityInput,
   opts: MaterializeEntityOptions
 ): Promise<MaterializeEntityOutcome> {
