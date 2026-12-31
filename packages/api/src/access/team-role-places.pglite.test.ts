@@ -86,8 +86,18 @@ function seatOf(role: PlaceRole, atPod = false): [string, string | null] {
   return [atPod && r.base !== "admin" ? "member" : r.base!, r.id];
 }
 
+/** A default row, as an owner edited it, or as it ships. */
+const edited = (key: string, permissions?: readonly string[]) =>
+  permissions
+    ? q(
+        `update grant_roles set permissions = $2::text[], edited_at = now() where system_key = $1`,
+        [key, [...permissions]]
+      )
+    : q(`update grant_roles set edited_at = null where system_key = $1`, [key]);
+
 /** The person of a case, seated as it says, and its record. */
 async function world(c: PlaceCase) {
+  await edited("viewer", c.viewer);
   const person = randomUUID();
   await q(
     `insert into users (id, email, name, user_type) values ($1, $2, 'P', 'human')`,

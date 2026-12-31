@@ -834,6 +834,8 @@ function personScopeReadClause(
  *    answers for a project where they hold none;
  *  - any other row: the role in its space (a role the record wears in another
  *    space changes nothing), else the one at the pod;
+ *  - a GUEST seat on a project answers only for a row in a place where they
+ *    hold no other seat;
  *  - what sits in a space they own is never limited.
  *
  * A table whose rows are not filed (`GrantReadSpec.filed`: a write on them asks
@@ -849,7 +851,12 @@ function personKeyReadClause(
   const names = (scope: GrantScope) =>
     !s || namesSubject(scope.permissions, s.subject);
   // `*` names everything and limits nothing: a default role never adds a clause.
-  if (!scopes.some((x) => names(x) && !x.permissions.includes("*")))
+  const guests = person.guestScopes ?? [];
+  if (
+    ![...scopes, ...guests].some(
+      (x) => names(x) && !x.permissions.includes("*")
+    )
+  )
     return undefined;
   /** What a role reads, wherever; undefined: everything. */
   const reads = (permissions: readonly string[]) =>
@@ -880,6 +887,11 @@ function personKeyReadClause(
   );
   const seatedSpaces =
     person.seatedSpaceIds ?? spaceScopes.flatMap((x) => [...x.workspaceIds!]);
+  /** The row sits in no space where they hold a seat. */
+  const unseated =
+    seatedSpaces.length > 0
+      ? sql`(${inSpaces(seatedSpaces)}) IS NOT TRUE`
+      : sql`true`;
   const byPlace = [
     ...spaceScopes.flatMap((x) => {
       const spaces = x.workspaceIds!.filter((id) => seatedSpaces.includes(id));
@@ -887,30 +899,32 @@ function personKeyReadClause(
         ? []
         : [and(inSpaces(spaces), reads(x.permissions))];
     }),
-    and(
-      seatedSpaces.length > 0
-        ? sql`(${inSpaces(seatedSpaces)}) IS NOT TRUE`
-        : sql`true`,
-      reads(person.podPermissions)
-    ),
+    and(unseated, reads(person.podPermissions)),
   ];
   const place = or(...byPlace);
   const seats = scopes.filter((x) => !!x.projectIds?.length);
-  if (seats.length === 0) return place;
-
   const seated = [...new Set(seats.flatMap((x) => [...x.projectIds!]))];
-  const reached = or(
-    place,
-    and(filed.in(seated), filed.beyond ? not(filed.beyond(seated)) : undefined)
-  );
+  // A guest seat reaches nothing here: where it answers, no other seat of
+  // theirs does, so nothing else limits the row either.
+  const reached =
+    seated.length === 0
+      ? place
+      : or(
+          place,
+          and(
+            filed.in(seated),
+            filed.beyond ? not(filed.beyond(seated)) : undefined
+          )
+        );
   const owned = person.ownedSpaceIds ?? [];
-  const limits = seats.filter(names).flatMap((seat) => {
+  const limits = [...seats, ...guests].filter(names).flatMap((seat) => {
     const read = reads(seat.permissions);
     if (!read) return [];
     return [
       not(
         and(
           filed.in([...seat.projectIds!]),
+          guests.includes(seat) ? unseated : undefined,
           sql`(${read}) IS NOT TRUE`,
           owned.length > 0 && s!.workspaceColumn
             ? sql`(${inArray(s!.workspaceColumn, [...owned])}) IS NOT TRUE`

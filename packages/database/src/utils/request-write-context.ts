@@ -495,6 +495,11 @@ export interface PersonGrant {
   readonly podPermissions: readonly string[];
   /** The spaces where they hold a seat; the pod's role answers in any other. */
   readonly seatedSpaceIds?: readonly string[];
+  /**
+   * Their GUEST seats on projects, apart: one answers only for a row in a place
+   * where they hold no other seat, never in front of a space's or the pod's.
+   */
+  readonly guestScopes?: readonly GrantScope[];
   /** The spaces they own: no role limits them on what sits there. */
   readonly ownedSpaceIds?: readonly string[];
 }

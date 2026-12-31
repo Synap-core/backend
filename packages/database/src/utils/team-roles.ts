@@ -961,6 +961,8 @@ async function placedSeatsOf(
   podSeat: PlacedSeat | null;
   spaceSeats: PlacedSeat[];
   projectSeats: PlacedSeat[];
+  /** Guest seats, with the space of their project. */
+  guestSeats: Array<{ seat: PlacedSeat; workspaceId: string | null }>;
 }> {
   const holders = membershipHolderIds(personId);
   const [spaceRows, projectRows, podRows] = await Promise.all([
@@ -1003,7 +1005,9 @@ async function placedSeatsOf(
     ? await podRoleOf(personId, database)
     : null;
   const spaceSeats: PlacedSeat[] = spaceRows
-    .filter((r: SpaceRow) => !(mayBeCopiedSeat(r) && podRole === r.role))
+    .filter(
+      (r: SpaceRow) => !(podSeat && mayBeCopiedSeat(r) && podRole === r.role)
+    )
     .map(({ placeId, role, teamRoleId }: SpaceRow) => ({
       kind: "space" as const,
       placeId,
@@ -1011,22 +1015,24 @@ async function placedSeatsOf(
       teamRoleId,
     }));
   // A guest seat answers only where no other seat of theirs does
-  // (`nearestSeats`): not for a member of the pod or of the project's space.
+  // (`nearestSeats`): never for somebody with a pod seat; otherwise the place
+  // of each ROW says it, so they are kept apart.
   type ProjectRow = Omit<PlacedSeat, "kind"> & { workspaceId: string | null };
-  const seatedIn = new Set(spaceRows.map((r: SpaceRow) => r.placeId));
-  const projectSeats: PlacedSeat[] = projectRows
-    .filter(
-      (r: ProjectRow) =>
-        r.role !== GUEST_PROJECT_ROLE ||
-        !(podSeat || (r.workspaceId && seatedIn.has(r.workspaceId)))
-    )
-    .map(({ placeId, role, teamRoleId }: ProjectRow) => ({
+  const placed = projectRows.map((r: ProjectRow) => ({
+    guest: r.role === GUEST_PROJECT_ROLE,
+    workspaceId: r.workspaceId,
+    seat: {
       kind: "project" as const,
-      placeId,
-      role,
-      teamRoleId,
-    }));
-  return { podSeat, spaceSeats, projectSeats };
+      placeId: r.placeId,
+      role: r.role,
+      teamRoleId: r.teamRoleId,
+    } satisfies PlacedSeat,
+  }));
+  const projectSeats: PlacedSeat[] = placed.flatMap((p) =>
+    p.guest ? [] : [p.seat]
+  );
+  const guestSeats = podSeat ? [] : placed.filter((p) => p.guest);
+  return { podSeat, spaceSeats, projectSeats, guestSeats };
 }
 
 /**
@@ -1099,11 +1105,17 @@ export async function personGrantOf(
   // An owner is never limited (the Owner row has nothing to narrow). The pod
   // role's one reader says who owns the pod, as everywhere else.
   if ((await podRoleOf(personId, database)) === "owner") return null;
-  const { podSeat, spaceSeats, projectSeats } = await placedSeatsOf(
+  const { podSeat, spaceSeats, projectSeats, guestSeats } = await placedSeatsOf(
     database,
     personId
   );
-  const seats = [...spaceSeats, ...projectSeats, ...(podSeat ? [podSeat] : [])];
+  const guests = guestSeats.map((g) => g.seat);
+  const seats = [
+    ...spaceSeats,
+    ...projectSeats,
+    ...guests,
+    ...(podSeat ? [podSeat] : []),
+  ];
 
   const roleIds = [
     ...new Set(
@@ -1164,6 +1176,10 @@ export async function personGrantOf(
     grant: { scopes, clientId: null },
     podPermissions,
     seatedSpaceIds: [...seated],
+    guestScopes: guests.map((s) => ({
+      permissions: readsWith(s),
+      projectIds: [s.placeId!],
+    })),
     ownedSpaceIds: spaceSeats
       .filter((s) => s.role === "owner")
       .map((s) => s.placeId!),
@@ -1233,7 +1249,7 @@ export async function viewerMaskOf(
   if (!(await anyRoleHidesAField(database))) return null;
   // An owner is never limited, read as `personGrantOf` reads it.
   if ((await podRoleOf(personId, database)) === "owner") return null;
-  const { podSeat, spaceSeats, projectSeats } = await placedSeatsOf(
+  const { podSeat, spaceSeats, projectSeats, guestSeats } = await placedSeatsOf(
     database,
     personId
   );
@@ -1268,7 +1284,13 @@ export async function viewerMaskOf(
   };
   const pod = podSeat ? hiddenAt(podSeat) : new Set<string>();
   const spaces = new Map(spaceSeats.map((s) => [s.placeId!, hiddenAt(s)]));
-  const projects = new Map(projectSeats.map((s) => [s.placeId!, hiddenAt(s)]));
+  // A guest seat hides nothing from a member of the project's own space.
+  const guests = guestSeats
+    .filter((g) => !(g.workspaceId && spaces.has(g.workspaceId)))
+    .map((g) => g.seat);
+  const projects = new Map(
+    [...projectSeats, ...guests].map((s) => [s.placeId!, hiddenAt(s)])
+  );
   const any = new Set([
     ...pod,
     ...[...spaces.values()].flatMap((s) => [...s]),

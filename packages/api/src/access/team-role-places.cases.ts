@@ -45,6 +45,8 @@ export interface PlaceCase {
     /** Wears a pod-wide role given to this space. */
     sharedWith?: "A" | "B";
   };
+  /** The default Viewer row, as an owner edited it (what a guest holds). */
+  viewer?: readonly string[];
   allowed: boolean;
 }
 
@@ -141,6 +143,25 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ["a deal filed in Q alone", deal("A", "Q"), true],
     ["a task filed in Q alone", task("A", "Q"), false],
   ]),
+  ...when({ B: "tasks", P: "guest" }, [
+    ["a guest of P, seated in B: B answers for a deal", deal("B", "P"), false],
+    ["a guest of P, seated in B: B answers for a task", task("B", "P"), true],
+    ["a guest of P, no seat in A: nothing limits it", deal("A", "P"), true],
+  ]),
+  ...when({ B: "tasks", N: "guest" }, [
+    ["a guest of a project in no space: B answers", deal("B", "N"), false],
+  ]),
+  ...when({ pod: "tasks", P: "guest" }, [
+    ["a guest with a pod seat: the pod answers", deal("A", "P"), false],
+  ]),
+  ...when({ P: "guest" }, [["a guest and nothing else", deal("A", "P"), true]]),
+  ...when({ P: "guest" }, [
+    ["a guest on an edited row: not a deal", deal("A", "P"), false],
+    ["a guest on an edited row: a task", task("A", "P"), true],
+  ]).map((c) => ({ ...c, viewer: PLACE_ROLES.tasks })),
+  ...when({ A: "default", P: "guest" }, [
+    ["the edited row says nothing to a member of A", deal("A", "P"), true],
+  ]).map((c) => ({ ...c, viewer: PLACE_ROLES.tasks })),
   ...when({ A: "owner", P: "tasks" }, [
     ["what sits in a space they own is not limited", deal("A", "P"), true],
   ]),
