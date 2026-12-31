@@ -67,13 +67,22 @@ describe("the harness registry", () => {
 
   it("Claude Code has ONE slug, and it is reopenable", () => {
     expect(resolveHarness("claude-code")?.label).toBe("Claude Code");
-    expect(REOPENABLE_HARNESS_SLUGS).toEqual(["claude-code"]);
+    expect(REOPENABLE_HARNESS_SLUGS).toContain("claude-code");
     expect(resolveHarness("coder")).toBeNull();
     expect(resolveHarness(null)).toBeNull();
   });
 
-  it("Claude Code and Codex are the harnesses a person starts with a command", () => {
-    expect(LAUNCHABLE_HARNESS_SLUGS).toEqual(["claude-code", "codex"]);
+  it("the harnesses a person starts, and reopens, with a command", () => {
+    const documented = [
+      "claude-code",
+      "codex",
+      "opencode",
+      "goose",
+      "grok",
+      "hermes",
+    ];
+    expect(LAUNCHABLE_HARNESS_SLUGS).toEqual(documented);
+    expect(REOPENABLE_HARNESS_SLUGS).toEqual(documented);
   });
 
   it("the surface allowlist keeps the order the setup door always had", () => {

@@ -1,6 +1,6 @@
 /**
  * The proposal review, RENDERED in both of its hosts — the console's Review
- * dock and the `/proposal/[id]` receiver page (react-dom/server; pod-admin's
+ * drawer and the `/proposal/[id]` receiver page (react-dom/server; pod-admin's
  * vitest runs in node). Asserts what the reader SEES.
  *
  * The defect this pins (founder, 2026-10-23): the drawer drew its own "who /
@@ -429,7 +429,7 @@ vi.mock("../../../../lib/trpc", async () => ({
   },
 }));
 
-import { ReviewDock, ReviewDrawer } from "./review-drawer";
+import { ReviewDrawer } from "./review-drawer";
 import { en as REQUEST_EN } from "../../../_lib/request/copy";
 import { en as PAGE_EN } from "../../../proposal/[id]/copy";
 
@@ -477,11 +477,11 @@ const viewerIdOf = (identity: string) =>
 /** A proposal's trigger: its verb, reject, from the vocabulary door. */
 const REFUSE = `${resolveActionLabel("reject", "imperative")}…`;
 
-const dock = (identity = READER, viewerId = viewerIdOf(identity)) =>
+const drawer = (identity = READER, viewerId = viewerIdOf(identity)) =>
   renderToStaticMarkup(
     <ConsoleRoleProvider role={viewer.role}>
       <ViewerIdProvider value={viewerId}>
-        <ReviewDock
+        <ReviewDrawer
           open={{
             detail: { kind: "proposal", proposalId: PROPOSAL_ID },
             title: `Update "${NAME}"`,
@@ -517,7 +517,7 @@ const headOf = (html: string) => {
 };
 
 describe.each([
-  ["the Review dock", dock],
+  ["the Review drawer", drawer],
   ["the /proposal page", page],
 ])("%s — one of each", (_host, render) => {
   it("a member sees no Details: no ids, no raw request", () => {
@@ -655,7 +655,7 @@ const at = (html: string, marker: string) => {
 };
 
 describe.each([
-  ["the Review dock", () => dock()],
+  ["the Review drawer", () => drawer()],
   ["the /proposal page", () => page()],
 ])("%s — the request as one story", (_host, render) => {
   it("Before holds who asked; Now the change, why and what holds; Next follows; the bar, then depth, then Advanced", () => {
@@ -767,7 +767,7 @@ const SETUP = {
 };
 
 describe.each([
-  ["the Review dock", () => dock()],
+  ["the Review drawer", () => drawer()],
   ["the /proposal page", () => page()],
 ])("%s — a proposal that needs an input (B5)", (_host, render) => {
   it("Approve waits, with 'Fill in X first' in its place; the hand-over comes before the verbs", () => {
@@ -913,7 +913,7 @@ describe.each([
 // not (no own past, nothing waiting beyond the consequence), Now is drawn
 // flat.
 describe.each([
-  ["the Review dock", dock],
+  ["the Review drawer", drawer],
   ["the /proposal page", page],
 ])("%s — nothing more to tell: no rail", (_host, render) => {
   // Founder, 17 Nov 2026: what approving does is the title and the head;
@@ -938,7 +938,7 @@ describe.each([
 // project, how many more wait) is work status, and pod admin is not a work
 // surface. The head's session chip is the door to it.
 describe.each([
-  ["the Review dock", dock],
+  ["the Review drawer", drawer],
   ["the /proposal page", page],
 ])("%s — what the session is for is not drawn", (_host, render) => {
   it("no goal, criteria, track, project or 'more waiting' on the request", () => {
@@ -990,9 +990,9 @@ describe("the /proposal page — the next waiting proposal", () => {
     );
   });
 
-  it("the dock (Review beside it) never draws it", () => {
+  it("the drawer (Review under it) never draws it", () => {
     state.status = "approved";
-    expect(dock()).not.toContain("data-review-next");
+    expect(drawer()).not.toContain("data-review-next");
   });
 });
 
@@ -1091,7 +1091,7 @@ describe("the /proposal page — reads wide when the review shows text", () => {
 
 /**
  * The detail's head (code review M2): the request's kind tile beside its
- * title, the same mark the row draws — docked, and in the phone drawer
+ * title, the same mark the row draws — in the drawer,
  * through `DetailDrawer`'s `header`.
  */
 describe("the detail's head — the kind tile beside the title", () => {
@@ -1121,20 +1121,7 @@ describe("the detail's head — the kind tile beside the title", () => {
     expect(text(head)).toContain(open.sentence);
   };
 
-  it("the dock draws the tile beside the title", () => {
-    const html = renderToStaticMarkup(
-      <ReviewDock
-        open={open}
-        viewer={{ identity: READER }}
-        onClose={() => {}}
-        liveAsk={null}
-        onAskSettled={() => {}}
-      />
-    );
-    assertHead(headOf(html, "<header"));
-  });
-
-  it("the phone drawer draws the same head, through DetailDrawer's header", () => {
+  it("the drawer draws it, through DetailDrawer's header", () => {
     const html = renderToStaticMarkup(
       <ReviewDrawer
         open={open}

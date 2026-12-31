@@ -64,6 +64,7 @@ import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
 import type { DeclaredAutomation } from "../automations/template-automation-row.js";
 import {
+  giveFirstInstallNames,
   itemsWaiting,
   movesRefused,
   readTemplateItems,
@@ -837,6 +838,31 @@ async function applyOnce(
         logger.warn(
           { err, workspaceId, packageSlug: identity.packageSlug },
           "template apply: the template's kind pages were not applied (non-fatal)"
+        );
+      }
+    }
+    // A first install's names in the pod's language, now that layer 2 made
+    // its playbooks: what an update would tick (`giveFirstInstallNames`).
+    if (
+      identity.packageSlug &&
+      (outcome === "created" ||
+        (core.status === "composed" && core.reconcile.firstInstall === true))
+    ) {
+      try {
+        await giveFirstInstallNames({
+          workspaceId,
+          packageSlug: identity.packageSlug,
+          userId,
+          template: {
+            ...(layerOne?.resyncedDefinition ?? definition),
+            playbooks: body?.playbooks,
+          },
+        });
+      } catch (err) {
+        // Its items keep the template's words; the next update offers them.
+        logger.warn(
+          { err, workspaceId, packageSlug: identity.packageSlug },
+          "template apply: a first install's names in the pod's language were not given (non-fatal)"
         );
       }
     }

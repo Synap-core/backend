@@ -48,6 +48,7 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { slugify } from "../sharing/site-config.js";
 import { execFieldsChanged } from "../capabilities/skill-exec-fields.js";
+import { keepsItsSites } from "./cell-keeps-sites.js";
 import { isBrowserPersonSession } from "../../utils/device-session.js";
 import { cellSitesNote } from "./cell-sites-note.js";
 import {
@@ -754,8 +755,9 @@ export function emitCellWritten(
 }
 
 /**
- * Does this write change the code of a cell that reaches sites, with nobody
- * having seen the list? (`writeCell`, then: the sites are taken back.)
+ * Does this write change the code of a cell that reaches sites, or widen what
+ * it reads, with nobody having seen the list? (`writeCell`, then: the sites
+ * are taken back.)
  */
 async function losesItsSites(
   input: DefineCellInput,
@@ -770,6 +772,7 @@ async function losesItsSites(
       externalHosts: widgetDefinitions.externalHosts,
       rendererSource: widgetDefinitions.rendererSource,
       deps: widgetDefinitions.deps,
+      reads: widgetDefinitions.reads,
     })
     .from(widgetDefinitions)
     .where(
@@ -782,14 +785,11 @@ async function losesItsSites(
     )
     .limit(1);
   if (!row?.externalHosts?.length) return false;
-  return (
-    row.rendererSource !== input.rendererSource ||
-    execFieldsChanged(
-      ["deps"],
-      { deps: input.deps ?? {} },
-      { deps: row.deps ?? {} }
-    )
-  );
+  return !keepsItsSites(row, {
+    rendererSource: input.rendererSource,
+    deps: input.deps,
+    reads: await readsAsWritten(input, typeKey, workspaceId, db),
+  });
 }
 
 /** The cell write itself, inside a transaction (its own, the placing one, or the caller's). */

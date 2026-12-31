@@ -27,6 +27,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const REPO = join(here, "..", "..", "..", "..");
 const THE_WRITER = "packages/api/src/services/cells/define-cell.ts";
 const REPLICATION_EXCEPTION = "packages/api/src/routers/sync.ts";
+/** Gives a row that declares no reads the ones its code makes, once. */
+const READS_CONVERSION = "packages/database/src/conversions/engine.ts";
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
@@ -56,15 +58,17 @@ export function insertsWidgetDefinitions(source: string): boolean {
 
 /**
  * An UPDATE of widget_definitions that sets a CONTENT column: what the frame
- * runs or may reach, the fields the content fingerprint covers (decision Q9,
- * `services/cells/cell-content-fingerprint.ts`), or the fingerprint itself.
+ * runs, reads or may reach (decision Q9,
+ * `services/cells/cell-content-fingerprint.ts`), or the fingerprint itself. A
+ * `.set(` that is not a plain object literal (a variable, a spread) cannot be
+ * read here, so it counts as one.
  * An update elsewhere may retire a row (`isActive`); changing what an approved
  * cell runs is a new write through `defineCell`, which stamps its fingerprint.
  */
 export function updatesWidgetDefinitionContent(source: string): boolean {
   const code = stripComments(source, "ts");
   const content =
-    /\b(?:rendererSource|rendererType|deps|externalHosts|contentSha256)\b/;
+    /\b(?:rendererSource|rendererType|deps|reads|externalHosts|contentSha256)\b|\.\.\.|\.set\((?!\s*\{)/;
   const drizzle = /\.update\(\s*(?:\w+\.)*widgetDefinitions\s*\)/g;
   let m: RegExpExecArray | null;
   while ((m = drizzle.exec(code))) {
@@ -72,7 +76,7 @@ export function updatesWidgetDefinitionContent(source: string): boolean {
     const end = rest.search(/\.where\(|\.returning\(|;/);
     if (content.test(end === -1 ? rest : rest.slice(0, end))) return true;
   }
-  return /update\s+"?widget_definitions"?\s+set\s+[^;`]*\b(?:renderer_source|renderer_type|deps|external_hosts|content_sha256)\b/i.test(
+  return /update\s+"?widget_definitions"?\s+set\s+[^;`]*\b(?:renderer_source|renderer_type|deps|reads|external_hosts|content_sha256)\b/i.test(
     code
   );
 }
@@ -140,7 +144,41 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
         "egress or its fingerprint) in place. Write it through defineCell " +
         "(services/cells/define-cell.ts), which stamps content_sha256, or file " +
         "a cell/define proposal."
-    ).toEqual([THE_WRITER]);
+    ).toEqual([THE_WRITER, READS_CONVERSION].sort());
+  });
+
+  it("the conversion only gives reads to a row that declares none, and no new site", () => {
+    const code = stripComments(
+      readFileSync(join(REPO, READS_CONVERSION), "utf8"),
+      "ts"
+    );
+    const updates = code.match(/UPDATE widget_definitions[\s\S]*?`/g) ?? [];
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatch(/SET reads = [^,]*\s+WHERE [^`]*reads IS NULL/);
+  });
+
+  it("every writer that can change a stored cell's code or reads asks the one rule for its websites", () => {
+    // Every insert that may land on a stored row, and every content update.
+    const writers = scanned.filter((f) => {
+      const src = readFileSync(f, "utf8");
+      return (
+        insertsWidgetDefinitions(src) || updatesWidgetDefinitionContent(src)
+      );
+    });
+    const without = writers
+      .filter(
+        (f) =>
+          !/\bkeepsItsSites\(/.test(
+            stripComments(readFileSync(f, "utf8"), "ts")
+          )
+      )
+      .map(rel);
+    expect(
+      without,
+      "This file changes what a stored cell runs or reads. A person allowed " +
+        "its websites for the code and reads it had: ask keepsItsSites(...) " +
+        "(services/cells/cell-keeps-sites.ts) and clear externalHosts when it says no."
+    ).toEqual([READS_CONVERSION]);
   });
 
   it("the content-update detector fires on each shape and ignores retire/reads", () => {
@@ -159,6 +197,13 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
         "sql`UPDATE widget_definitions SET renderer_source = ${s}`"
       )
     ).toBe(true);
+    for (const shape of [
+      "db.update(widgetDefinitions).set(patch).where(x)",
+      "db.update(widgetDefinitions).set({ ...patch }).where(x)",
+      "db.update(widgetDefinitions).set({ reads: r }).where(x)",
+    ]) {
+      expect(updatesWidgetDefinitionContent(shape), shape).toBe(true);
+    }
     expect(
       updatesWidgetDefinitionContent(
         "db.update(widgetDefinitions).set({ isActive: false, updatedAt: d }).where(eq(widgetDefinitions.rendererType, t))"

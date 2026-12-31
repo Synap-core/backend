@@ -418,6 +418,43 @@ describe("new code written outside a person's browser session", () => {
     expect((await stored()).external_hosts).toBeNull();
   });
 
+  it("the same code that now reads more starts with no site; one that reads less keeps them", async () => {
+    const deals = { op: "entities.list", params: { profileSlug: "deal" } };
+    const write = (list: unknown[]) =>
+      defineCell({
+        name: "Random episode",
+        typeKey: KEY,
+        workspaceId: WS,
+        rendererSource: reads(API),
+        reads: list as never,
+        userId: OWNER,
+      });
+    const allowed = async (list: unknown[]) => {
+      await h.client!.query(
+        `update widget_definitions set external_hosts = $1, reads = $2 where type_key = $3`,
+        [JSON.stringify([API]), JSON.stringify(list), KEY]
+      );
+    };
+    await saveWithYes(reads(API));
+
+    await allowed([deals, { op: "documents.get" }]);
+    await write([deals]);
+    expect((await stored())!.external_hosts).toEqual([API]);
+
+    for (const wider of [
+      [{ op: "entities.list" }],
+      [{ op: "entities.list", params: { profileSlug: "*" } }],
+      [{ op: "entities.list", params: { profileSlug: "person" } }],
+      [deals, { op: "documents.get" }],
+    ]) {
+      await allowed([deals]);
+      // The code names the website, so without it the write is refused.
+      await expect(write(wider), JSON.stringify(wider)).rejects.toThrow(
+        /tvmaze/
+      );
+    }
+  });
+
   it("keeps the sites when the code is the same, or the change was reviewed or installed", async () => {
     await saveWithYes(reads(API));
     await write({ rendererSource: reads(API) });

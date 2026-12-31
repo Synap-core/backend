@@ -88,7 +88,7 @@ const WAYS_BACK = [
   />Take back</,
   />Change the switch</,
   />Change on its page</,
-  />Its approval</,
+  />Its exception</,
 ];
 
 describe("ApprovalLine", () => {
