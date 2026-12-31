@@ -739,6 +739,8 @@ export async function applyPlaybookActivators(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  /** Whose the rules made here are, when not `userId`'s. */
+  ownerUserId?: string;
   /**
    * A pod start, nobody accepting anything: a rule that is not there is not
    * created, one we retired is not switched back on, and one whose automation
@@ -763,6 +765,7 @@ async function applyOnce(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  ownerUserId?: string;
   atStart?: boolean;
   triggers?: TriggersOnUpdate;
 }): Promise<ApplyPlaybookActivatorsResult> {
@@ -805,7 +808,10 @@ async function applyOnce(input: {
   const template = activatorSeedTemplate(pb.id);
   const memory = readActivatorMemory(pb.metadata, template);
   const memoryBefore = JSON.stringify(memory);
-  const agent = input.agentUserId ? { agentUserId: input.agentUserId } : {};
+  const agent = {
+    ...(input.agentUserId ? { agentUserId: input.agentUserId } : {}),
+    ...(input.ownerUserId ? { ownerUserId: input.ownerUserId } : {}),
+  };
   const scope = pb.workspaceId
     ? { kind: "workspace" as const, workspaceId: pb.workspaceId }
     : { kind: "pod" as const };
@@ -1368,6 +1374,7 @@ export async function convergePlaybookActivatorsSafely(input: {
   playbookId: string;
   userId: string;
   agentUserId?: string | null;
+  ownerUserId?: string;
   atStart?: boolean;
   triggers?: TriggersOnUpdate;
 }): Promise<void> {

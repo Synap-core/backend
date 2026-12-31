@@ -120,6 +120,8 @@ export function buildCompositeUpdateCaller(
     userId,
     workspaceId: wsId,
     workspaceRole: await roleIn(wsId),
+    // Whose the rules an updated playbook makes are.
+    rulesOwnerUserId: ctx.ownerUserId ?? userId,
   });
 
   return {
@@ -180,6 +182,7 @@ export function buildCompositeUpdateCaller(
             await import("../services/rules/update.js");
           const result = await updateRuleGoverned({
             userId,
+            ownerUserId: ctx.ownerUserId ?? userId,
             agentUserId: undefined,
             ruleId: op.ruleId,
             workspaceId,

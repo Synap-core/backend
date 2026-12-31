@@ -712,8 +712,10 @@ function foldScheduleOrRefuse(
  */
 const startPassOf = (
   ctx: unknown
-): { atStart?: true; triggers?: TriggersOnUpdate } => {
-  const { atStart, templateTriggers } = ctx as {
+): { atStart?: true; triggers?: TriggersOnUpdate; ownerUserId?: string } => {
+  const { atStart, templateTriggers, rulesOwnerUserId } = ctx as {
+    /** An approved request's own person: whose the rules it makes are. */
+    rulesOwnerUserId?: string | null;
     atStart?: boolean;
     /** A template's update of this playbook (`reconcileInstalledPlaybook`). */
     templateTriggers?: TriggersOnUpdate;
@@ -721,6 +723,7 @@ const startPassOf = (
   return {
     ...(atStart === true ? { atStart: true as const } : {}),
     ...(templateTriggers ? { triggers: templateTriggers } : {}),
+    ...(rulesOwnerUserId ? { ownerUserId: rulesOwnerUserId } : {}),
   };
 };
 
@@ -735,6 +738,7 @@ async function convergeActivatorsAfterWrite(
     agentUserId?: string | null;
     atStart?: true;
     triggers?: TriggersOnUpdate;
+    ownerUserId?: string;
   }
 ): Promise<void> {
   const { convergePlaybookActivatorsSafely } =

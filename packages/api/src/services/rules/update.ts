@@ -164,6 +164,11 @@ export interface UpdateRuleGovernedInput {
    */
   approval?: { authorAgentUserId: string | null; personApproved: boolean };
   /**
+   * Whose an automation this edit makes is, when a request is applied: its own
+   * person. `userId` (the approver) only gives the right to write it.
+   */
+  ownerUserId?: string;
+  /**
    * The approval replay only: the base this edit was proposed on
    * (`services/proposals/edit-base`, stamped below). The rule is rebuilt whole,
    * so a rule that changed since is refused, never overwritten.
@@ -690,7 +695,7 @@ export async function updateRuleGoverned(
           } as Parameters<
             typeof materializeAutomationForPrincipal
           >[0]["definition"],
-          createdBy: input.userId,
+          createdBy: input.ownerUserId ?? input.userId,
           agentUserId:
             input.agentUserId ?? input.approval?.authorAgentUserId ?? null,
           personApproved: input.approval?.personApproved ?? false,

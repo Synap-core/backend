@@ -565,6 +565,7 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           await import("../services/rules/create.js");
         const created = await createRuleGoverned({
           userId,
+          ownerUserId,
           agentUserId: undefined,
           workspaceId,
           intent: ruleOp.intent,
@@ -613,6 +614,7 @@ export function buildRuleLoopCallers(ctx: RuleLoopCallerContext): {
           userId,
           workspaceId: playbookWorkspaceId,
           workspaceRole: membership.role,
+          rulesOwnerUserId: ownerUserId,
         } as unknown as Parameters<typeof playbooksRouter.createCaller>[0]);
         // The whole definition, passed through: the door parses it with its
         // own schema (stages, outputs, activators, criteria...). The plan's

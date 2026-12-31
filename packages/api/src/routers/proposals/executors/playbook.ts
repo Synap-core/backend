@@ -1,4 +1,7 @@
-import { personStartingRequest } from "../../../services/proposals/approved-request.js";
+import {
+  approvedRequestOf,
+  personStartingRequest,
+} from "../../../services/proposals/approved-request.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -355,6 +358,9 @@ export function registerPlaybookExecutors(): void {
         userId,
         workspaceId,
         workspaceRole: membership.role,
+        // The rules this edit makes are the request's person's. One that records
+        // nobody (a scanner's) keeps the approver.
+        rulesOwnerUserId: (await approvedRequestOf(proposal, userId)).personId,
       } as unknown as Context);
 
       // Only the keys the proposal actually carries are replayed — an absent
