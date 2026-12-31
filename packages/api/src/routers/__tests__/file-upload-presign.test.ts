@@ -98,7 +98,9 @@ vi.mock("@synap/database", async () => {
   };
 });
 const WS_FOR_MOCK = "11111111-1111-4111-8111-111111111111";
-vi.mock("@synap/database/schema", () => ({ channelContextItems: {} }));
+vi.mock("@synap/database/schema", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database/schema")>()),
+}));
 vi.mock("../../services/entities/entity-fact.js", () => ({
   commitEntityWrite: async (
     _db: unknown,

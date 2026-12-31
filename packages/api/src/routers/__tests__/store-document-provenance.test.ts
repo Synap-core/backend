@@ -37,7 +37,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     resolveImportEntityPlacement: vi.fn(),
   };
 });
-vi.mock("@synap/database/schema", () => ({ channelContextItems: {} }));
+vi.mock("@synap/database/schema", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database/schema")>()),
+}));
 // The access door pulls in the whole access layer, which this total
 // `@synap/database` mock cannot serve; these tests never reach its write gate.
 vi.mock("../../access/door.js", () => ({

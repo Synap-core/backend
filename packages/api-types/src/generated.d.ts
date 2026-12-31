@@ -63298,6 +63298,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				playbooks?: SessionPlaybookCandidates | undefined;
 				progress: number | null;
 				projectId: string | null;
+				roomNote?: string | undefined;
 				stageHistory: SessionStageHistoryEntry[];
 				stages: unknown;
 				startedAt: Date;
