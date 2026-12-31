@@ -121,8 +121,10 @@ import { entitiesRouter } from "../entities.js";
 
 const OWNER = randomUUID();
 const EDITOR = randomUUID();
-const VIEWER = randomUUID(); // an editor whose role asks first, in MONEY
+const VIEWER = randomUUID(); // a viewer seat from before: no role written
 const CAUTIOUS = randomUUID();
+const ASKS = randomUUID(); // an editor whose role asks first, in MONEY
+const CHOSEN = randomUUID(); // a Viewer given the Viewer role, in MONEY
 const OUTSIDER = randomUUID();
 const AGENT = randomUUID(); // the editor's
 const ADMIN = randomUUID(); // a pod admin
@@ -144,14 +146,14 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
-  for (const id of [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN])
+  for (const id of [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN, ASKS, CHOSEN])
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
       [id, `${id}@x.test`]
     );
   await q(`update users set name = 'Olive' where id = $1`, [OWNER]);
   await q(`update users set name = 'Eddy' where id = $1`, [EDITOR]);
-  for (const id of [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN])
+  for (const id of [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN, ASKS, CHOSEN])
     await q(
       `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'member')`,
       [randomUUID(), id]
@@ -193,9 +195,9 @@ beforeAll(async () => {
   for (const [ws, user, role] of [
     [MONEY, OWNER, "owner"],
     [MONEY, EDITOR, "editor"],
-    // An editor whose role asks first for every change (a viewer never asks:
-    // its write is refused in words, one table 0608).
-    [MONEY, VIEWER, "editor"],
+    [MONEY, VIEWER, "viewer"],
+    [MONEY, ASKS, "editor"],
+    [MONEY, CHOSEN, "viewer"],
     [ELSEWHERE, OWNER, "owner"],
     [ELSEWHERE, OUTSIDER, "owner"],
     [MINE, VIEWER, "owner"],
@@ -215,7 +217,11 @@ beforeAll(async () => {
   );
   await q(
     `update workspace_members set team_role_id = $2 where workspace_id = $1 and user_id = $3`,
-    [MONEY, CAUTIOUS, VIEWER]
+    [MONEY, CAUTIOUS, ASKS]
+  );
+  await q(
+    `update workspace_members set team_role_id = (select id from grant_roles where system_key = 'viewer') where workspace_id = $1 and user_id = $2`,
+    [MONEY, CHOSEN]
   );
   await q(
     `insert into profiles (id, slug, display_name, scope, profile_kind, entity_scope, is_active)
@@ -327,7 +333,7 @@ const approve = async (proposal: Proposal, userId: string) => {
   );
 };
 
-const PEOPLE = [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN];
+const PEOPLE = [OWNER, EDITOR, VIEWER, OUTSIDER, ADMIN, ASKS, CHOSEN];
 /** Everybody the pod lets decide this request, asked as the approve door does. */
 const mayDecide = async (id: string): Promise<string[]> => {
   const proposal = await proposalOf(id);
@@ -378,9 +384,29 @@ describe("a record in a shared space", () => {
     expect(await rowOf(id)).toEqual(CHANGED);
   });
 
-  it("a change by somebody whose role asks first waits for somebody who may make it", async () => {
+  it("a viewer's change waits for somebody who may make it", async () => {
     const id = await invoice(MONEY);
     const out = await (await as(VIEWER)).update({ id, ...change });
+    expect(out).toMatchObject({
+      status: "proposed",
+      proposalId: expect.any(String),
+    });
+    expect(await rowOf(id)).toEqual(AS_MADE);
+    await decidedBySomebody((out as { proposalId?: string }).proposalId);
+    expect(await rowOf(id)).toEqual(CHANGED);
+  });
+
+  it("a Viewer given the Viewer role only views: the change is refused, nothing waits", async () => {
+    const id = await invoice(MONEY);
+    await expect(
+      (await as(CHOSEN)).update({ id, ...change })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await rowOf(id)).toEqual(AS_MADE);
+  });
+
+  it("a change by somebody whose role asks first waits for somebody who may make it", async () => {
+    const id = await invoice(MONEY);
+    const out = await (await as(ASKS)).update({ id, ...change });
     expect(out).toMatchObject({
       status: "proposed",
       proposalId: expect.any(String),
