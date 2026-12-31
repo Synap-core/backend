@@ -143,6 +143,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import {
   runWithActingAgent,
   runWithDelegatedTurnAgent,
+  runWithDerivedSession,
   runWithTurnChannel,
 } from "@synap/database";
 import {
@@ -191,7 +192,9 @@ const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
 function hubApp(
   who: { userId: string; agentUserId: string } = ME,
   /** The channel the turn's pod-signed delegation was minted for. */
-  turnChannelId?: string
+  turnChannelId?: string,
+  /** The session of the run the call comes from, known to the pod before the header. */
+  runSessionId?: string
 ) {
   const app = new OpenAPIHono<{ Variables: HubVariables }>();
   app.use("*", async (c, next) => {
@@ -202,7 +205,17 @@ function hubApp(
     const turn = () =>
       runWithDelegatedTurnAgent(
         { operatorUserId: who.userId, agentUserId: who.agentUserId },
-        () => runWithActingAgent(who.agentUserId, () => next())
+        () =>
+          runWithActingAgent(who.agentUserId, () =>
+            runSessionId
+              ? runWithDerivedSession(
+                  runSessionId,
+                  () => next(),
+                  undefined,
+                  true
+                )
+              : next()
+          )
       );
     return turnChannelId ? runWithTurnChannel(turnChannelId, turn) : turn();
   });
@@ -497,6 +510,43 @@ describe("a header naming no session on this pod", () => {
     const answer = await WRITES["a record update"].send(GONE, "deleted-own");
     expect(answer.body.status).not.toBe("proposed");
     expect(await WRITES["a record update"].applied("deleted-own")).toBe(true);
+  }, 60_000);
+
+  // An unknown id means "no session NAMED", never "no rule": what the pod
+  // already knows of the run (its own session) still holds the write.
+  it("an unknown id beside a run session that asks first: still a proposal, nothing changed", async () => {
+    const res = await hubApp(ME, undefined, FORCED).request(
+      `/entities/${NOTE}`,
+      {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          "x-session-id": randomUUID(),
+        },
+        body: JSON.stringify({ title: "Note unknown-beside-run" }),
+      }
+    );
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.status, JSON.stringify(body)).toBe("proposed");
+    expect(await WRITES["a record update"].applied("unknown-beside-run")).toBe(
+      false
+    );
+  }, 60_000);
+
+  it("control: the same beside an open run session applies", async () => {
+    const res = await hubApp(ME, undefined, OPEN).request(`/entities/${NOTE}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        "x-session-id": randomUUID(),
+      },
+      body: JSON.stringify({ title: "Note unknown-beside-open" }),
+    });
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.status).not.toBe("proposed");
+    expect(await WRITES["a record update"].applied("unknown-beside-open")).toBe(
+      true
+    );
   }, 60_000);
 
   it("control: a session that exists and asks first, someone else's, is refused and nothing changes", async () => {

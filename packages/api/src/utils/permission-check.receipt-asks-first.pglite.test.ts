@@ -13,10 +13,14 @@
  *    "no stamp at the mint");
  *  - control: one opened under an open session does not (rules out "every
  *    receipt asks first");
- *  - an open receipt the client already holds takes the rule when a request
- *    that asks first reuses it (rules out "only a new receipt is stamped");
- *  - a receipt that asks first is never loosened by a later open request
- *    (rules out "the last request decides").
+ *  - a request that asks first never changes the open receipt the client
+ *    holds: it gets its own, and the open one stays open (rules out "the rule
+ *    is stamped on a reused session", which would hold later unrelated writes);
+ *  - an open request does not take a receipt that asks first (rules out "the
+ *    last request's receipt is anyone's");
+ *  - requests of the same rule share one receipt (rules out "a receipt per
+ *    call");
+ *  - a session the client started itself is never changed.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -139,20 +143,38 @@ describe("an agent receipt keeps the rule of the request that opens it", () => {
     );
   });
 
-  it("an open receipt the client holds takes the rule when a request that asks first reuses it", async () => {
+  it("a request that asks first leaves the open receipt the client holds as it is, and gets its own", async () => {
     const agent = await newAgent();
-    const first = await receiptIn(OPEN, agent);
-    expect(await asksFirst(first)).toBe(false);
-    const again = await receiptIn(FORCED, agent);
-    expect(again).toBe(first);
-    expect(await asksFirst(first)).toBe(true);
+    const open = await receiptIn(OPEN, agent);
+    const forced = await receiptIn(FORCED, agent);
+    expect(forced).not.toBe(open);
+    expect(await asksFirst(forced)).toBe(true);
+    expect(await asksFirst(open)).toBe(false);
   });
 
-  it("a receipt that asks first is never loosened by a later open request", async () => {
+  it("an open request does not take the receipt that asks first", async () => {
     const agent = await newAgent();
-    const first = await receiptIn(FORCED, agent);
-    const again = await receiptIn(OPEN, agent);
-    expect(again).toBe(first);
-    expect(await asksFirst(first)).toBe(true);
+    const forced = await receiptIn(FORCED, agent);
+    const open = await receiptIn(OPEN, agent);
+    expect(open).not.toBe(forced);
+    expect(await asksFirst(open)).toBe(false);
+    expect(await asksFirst(forced)).toBe(true);
+  });
+
+  it("requests of the same rule share one receipt", async () => {
+    const agent = await newAgent();
+    expect(await receiptIn(FORCED, agent)).toBe(await receiptIn(FORCED, agent));
+    expect(await receiptIn(OPEN, agent)).toBe(await receiptIn(OPEN, agent));
+  });
+
+  it("a session the client started itself is not changed by a request that asks first", async () => {
+    const agent = await newAgent();
+    const started = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, title, goal, status, metadata) values ($1, $2, 'Started', 'Its own work', 'active', $3::jsonb)`,
+      [started, USER, JSON.stringify({ clientKey: `agent:${agent}` })]
+    );
+    expect(await receiptIn(FORCED, agent)).toBe(started);
+    expect(await asksFirst(started)).toBe(false);
   });
 });

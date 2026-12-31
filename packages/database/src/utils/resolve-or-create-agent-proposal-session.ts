@@ -74,8 +74,9 @@ export interface ResolveOrCreateAgentProposalSessionInput {
   /** When true, treat correlationId as stable and prefer it for reuse. */
   stableCorrelation?: boolean;
   /**
-   * The write's request belongs to a session that asks first: the receipt
-   * (opened or reused) asks first too. Tighten only, never loosen.
+   * The write's request belongs to a session that asks first: the receipt is
+   * one that asks first, and an open receipt is never made to. A receipt's
+   * rule is its request's: requests share a receipt only with the same rule.
    */
   asksFirst?: boolean;
 }
@@ -156,6 +157,13 @@ export async function findClientSession(
     database?: Pick<typeof db, "select">;
     projectId?: string | null;
     refuseSeveralStarted?: boolean;
+    /**
+     * An AUTO-OPENED receipt counts only if its rule is the request's: one
+     * that asks first for a request that asks first, an open one otherwise. A
+     * receipt's rule is its request's, and receipts are shared only among
+     * requests of the same rule. A session the client STARTED is unaffected.
+     */
+    asksFirst?: boolean;
   } = {}
 ): Promise<ClientSession | null> {
   const database = opts.database ?? db;
@@ -183,6 +191,9 @@ export async function findClientSession(
         // A receipt is per (client, project); a started session is not.
         opts.projectId !== undefined
           ? sql`(NOT ${autoOpened} OR ${focusSessions.projectId} IS NOT DISTINCT FROM ${opts.projectId})`
+          : undefined,
+        opts.asksFirst !== undefined
+          ? sql`(NOT ${autoOpened} OR coalesce((${focusSessions.metadata} #>> '{governance,forceProposeWrites}')::boolean, false) = ${opts.asksFirst})`
           : undefined
       )
     )
@@ -231,25 +242,6 @@ async function receiptWorkspaceId(
 export async function resolveOrCreateAgentProposalSession(
   input: ResolveOrCreateAgentProposalSessionInput
 ): Promise<string | null> {
-  const id = await resolveOrCreateReceipt(input);
-  if (id && input.asksFirst) {
-    try {
-      await db
-        .update(focusSessions)
-        .set({
-          metadata: sql`COALESCE(${focusSessions.metadata}, '{}'::jsonb) || jsonb_build_object('governance', COALESCE(${focusSessions.metadata} -> 'governance', '{}'::jsonb) || '{"forceProposeWrites": true}'::jsonb)`,
-        })
-        .where(eq(focusSessions.id, id));
-    } catch {
-      // Best-effort like the mint: the write itself still proposes.
-    }
-  }
-  return id;
-}
-
-async function resolveOrCreateReceipt(
-  input: ResolveOrCreateAgentProposalSessionInput
-): Promise<string | null> {
   const goal = normalizeGoal(input.goal);
   if (!goal) return null;
   const clientKey = resolveClientKey(input);
@@ -276,6 +268,7 @@ async function resolveOrCreateReceipt(
     const bound = await findClientSession(input.userId, clientKey, {
       projectId,
       refuseSeveralStarted: true,
+      asksFirst: !!input.asksFirst,
     });
     if (bound) return bound.id;
 
@@ -285,12 +278,13 @@ async function resolveOrCreateReceipt(
     // reuses it instead of opening a second one.
     return await db.transaction(async (tx) => {
       await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${`receipt|${input.userId}|${clientKey}|${projectId ?? ""}`}))`
+        sql`select pg_advisory_xact_lock(hashtext(${`receipt|${input.userId}|${clientKey}|${projectId ?? ""}|${input.asksFirst ? "asks-first" : ""}`}))`
       );
       const raced = await findClientSession(input.userId, clientKey, {
         database: tx,
         projectId,
         refuseSeveralStarted: true,
+        asksFirst: !!input.asksFirst,
       });
       if (raced) return raced.id;
       // Inserted on the tx: the lock and the insert share one connection.
