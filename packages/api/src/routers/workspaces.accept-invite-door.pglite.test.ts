@@ -283,6 +283,35 @@ describe("Create account and join goes through the one accept door", () => {
     );
   });
 
+  it("a pod invite that names its spaces: those and no other, each with its right", async () => {
+    const created = await owner().createInvite({
+      type: "pod",
+      email: "ruth@example.com",
+      spaces: [
+        { id: STUDIO, role: "viewer" },
+        { id: CLOSED, role: "editor" },
+      ],
+    });
+    h.nextIdentity = "ruth-1";
+
+    const res = await createAccountAndJoin(created.token, "ruth@example.com");
+    expect(res.status).toBe(200);
+    expect(
+      await rowsOf(
+        `select w.name, m.role from workspace_members m join workspaces w on w.id = m.workspace_id
+         where m.user_id = $1 order by w.name`,
+        ["ruth-1"]
+      )
+    ).toEqual([
+      { name: "Closed", role: "editor" },
+      { name: "Studio", role: "viewer" },
+    ]);
+    expect(h.audits.map((a) => (a as { data: unknown }).data)).toEqual([
+      expect.objectContaining({ role: "editor", inviteId: created.id }),
+      expect.objectContaining({ role: "viewer", inviteId: created.id }),
+    ]);
+  });
+
   it("parity: a signed-in acceptInvite makes the same audit line and CP call", async () => {
     await h.client!.query(
       `insert into users (id, email, name) values ('dan-1', 'dan@example.com', 'Dan')`

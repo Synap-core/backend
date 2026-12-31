@@ -61,11 +61,10 @@ vi.mock("../services/capabilities/capability-nango-sync.js", () => ({
 }));
 vi.mock("../utils/audit-log.js", () => ({ auditLog: () => undefined }));
 
-import { is } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { config } from "@synap-core/core";
 import { podVisibleWorkspaceWhere } from "@synap/database";
+import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { workspacesRouter } from "./workspaces.js";
 
 const OWNER = "pod-owner";
@@ -82,33 +81,6 @@ const [SITES, MEETINGS, CLIENTS, MONEY, PRIVATE, OLD, SYSTEM, POD_ADMIN] =
     string,
     string,
   ];
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t)
-      ? t.replace(/\(.*\)/, "")
-      : t.endsWith("[]")
-        ? t
-        : "text";
-    const key = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" ||
-      c.name === "updated_at" ||
-      c.name === "timestamp"
-        ? " default now()"
-        : c.default !== undefined && typeof c.default !== "object"
-          ? ` default ${typeof c.default === "string" ? `'${c.default}'` : String(c.default)}`
-          : "";
-    return `"${c.name}" ${type}${key}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(text: string, params?: unknown[]) =>
   h.client!.query<T>(text, params).then((r) => r.rows);
@@ -174,9 +146,7 @@ const pendingFor = async (id: string) =>
 const cp: Array<{ path: string; body: Record<string, unknown> }> = [];
 
 beforeAll(async () => {
-  for (const value of Object.values(schema)) {
-    if (is(value, PgTable)) await h.client!.exec(ddlFor(value));
-  }
+  await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(`create unique index on pod_members (user_id);`);
   for (const [id, name] of [
     [OWNER, "Olivia"],

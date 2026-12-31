@@ -677,11 +677,15 @@ describe("acceptInvite type pod", () => {
         expect(await seatsOf(id)).toEqual(
           OPEN_NAMES.map((name) => ({ name, role }))
         );
-        expect(preview).toMatchObject({ type: "pod", spaceNames: OPEN_NAMES });
+        expect(preview).toMatchObject({
+          type: "pod",
+          spaceNames: OPEN_NAMES,
+          spaces: OPEN_NAMES.map((name) => ({ name, role })),
+        });
         expect(accepted).toMatchObject({
           type: "pod",
           workspacesJoined: 2,
-          spaces: OPEN_NAMES.map((name) => ({ name })),
+          spaces: OPEN_NAMES.map((name) => ({ name, role })),
         });
       }
     );
