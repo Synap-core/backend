@@ -7397,6 +7397,7 @@ export function toolDefinitions() {
       // room floor; it returns ids only. Same as Hub POST
       // /whiteboards/:viewId/placements (GATED_ELSEWHERE in the tripwire).
       access: fence.WRITE,
+      teaches: ["place_on_whiteboard"],
       annotations: {
         title: "Place on a whiteboard",
         readOnlyHint: false,
