@@ -723,11 +723,16 @@ describe("what an approved personal request made, on a session shared later", ()
       },
       null
     );
+    // Alone, then seated beside: the roster read itself, both answers.
+    expect(await othersMayOpenSession(session, ANA)).toBe(false);
     // Seated after the approval.
     await q(
       `insert into channel_members (id, channel_id, member_id, member_kind) values ($1,$2,$3,'human')`,
       [randomUUID(), room, BEN]
     );
+    expect(await othersMayOpenSession(session, ANA)).toBe(true);
+    // A read that fails is never "nobody else".
+    expect(await othersMayOpenSession("not-an-id", ANA)).toBe(true);
     const outputs = async (userId: string) =>
       JSON.stringify(
         await listSessionOutputs({
