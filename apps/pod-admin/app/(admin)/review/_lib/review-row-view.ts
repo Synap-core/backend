@@ -1,8 +1,7 @@
 /**
  * What a Review row DRAWS — the shared three-line request row
  * (`requestRow`, `@synap-core/types/needs-you`) of the row's lens row, plus
- * the two things only this page knows: the decision it asks (its package,
- * named outside "Group by Package") and its one verb.
+ * what only this page knows: its one verb, and why it is left out.
  *
  *   what        the state mark, the kind tile, the question, its age
  *   holds       what it holds up and the status it cannot reach yet, else
@@ -16,10 +15,7 @@
  */
 
 import { requestRow, type RequestRowView } from "@synap-core/types/needs-you";
-import {
-  resolveObjectNoun,
-  resolveReviewPackageLabel,
-} from "@synap-core/types/vocabulary";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import type { ReviewRow } from "./review-rows";
 import type {
   SweepHold,
@@ -51,8 +47,6 @@ export function requestFamily(row: ReviewRow): RequestFamily {
 
 export interface ReviewRowView extends RequestRowView {
   family: RequestFamily;
-  /** The decision it asks, outside "Group by Package"; null when said already. */
-  packageLabel: string | null;
   /** "and N more like it" for a cluster (`LensRow.repeat`); null for one thing. */
   repeat: string | null;
   /** The row's one verb. */
@@ -79,10 +73,7 @@ export function tileNoun(
   return tile?.kind === "tile" ? tile.noun : undefined;
 }
 
-export function reviewRowView(
-  row: ReviewRow,
-  { showPackage = false }: { showPackage?: boolean } = {}
-): ReviewRowView {
+export function reviewRowView(row: ReviewRow): ReviewRowView {
   const base = requestRow(row.lens);
   // The row draws no state mark (everything on this list waits on you): its
   // kind tile carries the family. A proposal's tile is the kind of thing it
@@ -111,16 +102,11 @@ export function reviewRowView(
         p.kind === "door" && p.role === "by" ? { ...p, label: requester } : p
       )
     : base.who;
-  const pkg = showPackage ? resolveReviewPackageLabel(row.package) : null;
-  // A kind that reads the same word as its package (a Knowledge item in
-  // Knowledge) says it once: the tile carries the kind.
-  const kindNoun = tileNoun({ what }) ?? null;
   return {
     ...base,
     family: requestFamily(row),
     what,
     who,
-    packageLabel: pkg && pkg !== kindNoun ? pkg : null,
     repeat: row.lens.repeat,
     action:
       row.detail === null

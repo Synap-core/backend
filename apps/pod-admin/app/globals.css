@@ -162,13 +162,11 @@ body {
   background: color-mix(in srgb, var(--synap-muted) 14%, transparent);
   color: var(--synap-color-secondary);
 }
-.rq-row {
-  border: 1px solid var(--synap-border-color);
-  border-radius: var(--synap-radius-container);
-}
+/* A request's row: its list draws the edge and the lines between rows. */
 .rq-row:has([aria-current="true"]) {
   background: var(--synap-background-surface);
-  border-color: color-mix(in srgb, var(--synap-primary) 55%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--synap-primary) 55%, transparent);
+  outline-offset: -1px;
 }
 /* Text set in the accent: the accent's ink, never its fill (a fill is never text). */
 .rq-ink {

@@ -68,7 +68,7 @@ vi.mock("../../../lib/trpc", () => {
         overview: read(
           () => ({
             items: items(),
-            lenses: [{ workspaceId: "w1", roomUsed: 0.5 }],
+            lenses: [{ workspaceId: "w1", roomUsed: 0.92 }],
             exceptions: {
               total: 6,
               byVerdict: { auto: 4, propose: 0, deny: 2 },

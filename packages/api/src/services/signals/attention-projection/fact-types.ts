@@ -10,7 +10,7 @@
  * convertible goal: those move at the 5-minute sweep (`shadow.ts`).
  */
 import { FOCUS_SESSION_CLOSED_EVENT_TYPE } from "../../focus-sessions/close-event.js";
-import type { PersonFamily } from "./person-projector.js";
+import type { PersonFamily } from "./kinds.js";
 
 export type AttentionTarget = "session" | PersonFamily;
 

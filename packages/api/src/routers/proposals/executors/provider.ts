@@ -3,6 +3,7 @@ import { db, proposals, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import { assertApprovalTargetResolves } from "../../../services/capabilities/execute-capability.js";
+import { askerOf } from "../../../connectors/askers-account.js";
 import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
 import {
   registerProposalExecutor,
@@ -86,6 +87,7 @@ export function registerProviderExecutors(): void {
           // Governed Door-2 re-entry: a human already approved this proposal, so
           // bypass the capability-execution gate (no re-propose) — exactly once.
           alreadyApproved: true,
+          askedAs: await askerOf(proposal, userId),
           sourceProposalId: input.proposalId,
           // The session it was asked in: a worker's send ceiling counts by it.
           sessionId: proposal.sessionId ?? null,

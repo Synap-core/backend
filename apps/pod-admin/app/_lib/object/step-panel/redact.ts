@@ -13,9 +13,11 @@
  *
  * The names (`SECRET_KEY`) follow the pod's own key rules, pinned by
  * `__tripwires__/step-secret-names.test.ts`: `SECRET_PAYLOAD_KEY`
- * (`packages/api/src/utils/redact-secrets.ts`) and `SECRET_KEY_NAME`
- * (`packages/shared-utils/src/redact-secrets.ts`), widened. Pod admin cannot
- * import either package, so the words are mirrored, never narrowed.
+ * (`packages/types/src/property-render/secret-key.ts`) and `SECRET_KEY_NAME`
+ * (`packages/shared-utils/src/redact-secrets.ts`), widened. Not the pod's
+ * `isSecretPayloadKey` itself: it lets a pointer to a credential through
+ * (`npmTokenVaultRef`), and knows no `pin`, `signature` or connection. The
+ * words are mirrored, never narrowed.
  */
 
 import { isUuid } from "@synap-core/types/property-render";

@@ -2,6 +2,22 @@ import { describe, it, expect } from "vitest";
 import { summarizeMarketInstall } from "./market-preflight.js";
 
 describe("summarizeMarketInstall", () => {
+  it("a capability that brings a process needs a space, wrapped or bare", () => {
+    const def = {
+      key: "health",
+      name: "Health",
+      playbooks: [{ name: "Check" }],
+    };
+    for (const d of [def, { capability: def }]) {
+      expect(summarizeMarketInstall("capability", d).workspace).toBe(
+        "required"
+      );
+    }
+    expect(
+      summarizeMarketInstall("capability", { ...def, playbooks: [] }).workspace
+    ).toBe("optional");
+  });
+
   it("capability: names the one tool and its actions (never its connection rows), its params and vault", () => {
     const s = summarizeMarketInstall("capability", {
       key: "gmail",

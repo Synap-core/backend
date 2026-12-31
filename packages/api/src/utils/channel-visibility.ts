@@ -48,6 +48,7 @@ export async function canUserSeeChannel(
 
 export {
   listChannelAudienceUserIds,
+  readableObjectIds,
   SESSION_ROOM_CONTEXT_TYPE,
   OBJECT_ROOM_CONTEXT_TYPES,
   isObjectRoomType,

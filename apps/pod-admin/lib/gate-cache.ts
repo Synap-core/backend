@@ -9,9 +9,8 @@
  * Kratos session cookie.
  *
  * A third question rides with the role probe: which console the person is
- * shown (`preferences.consoleView`, founder 15 Dec 2026: the pod owner sees
- * the member console until they turn operations on). It is kept with the
- * role, only once the pod answered it, and its key also reads the
+ * shown (`preferences.consoleView`: a pod owner or admin may view it as a
+ * member). It is kept with the role, only once the pod answered it, and its key also reads the
  * console-view cookie, so a changed choice is asked again at once.
  *
  * Trade-off, founder accepted 2026-11-20: a revoked session or a removed role
@@ -33,6 +32,7 @@ import {
   checkSession,
   podAdminRole,
   podConsoleView,
+  SHOWN_READ_TIMEOUT_MS,
   type KratosIdentity,
   type SessionCheck,
 } from "./kratos";
@@ -72,8 +72,7 @@ const remembered = new Map<string, Remembered>();
  * a bearer secret: only its hash is held.
  *
  * The console-view cookie (`CONSOLE_VIEW_COOKIE`, a nonce set when the person
- * changes their "Show pod operations" choice) is hashed in too, so that
- * change is never answered from the memory of the old one. It cannot change
+ * changes their "View as" choice) is hashed in too, so that change is never answered from the memory of the old one. It cannot change
  * an answer: only which entry is read.
  */
 export function sessionCacheKey(incoming: Headers): string | null {
@@ -99,8 +98,8 @@ export interface GateAnswers {
   /** null when the path did not ask for the role. */
   role: Role | "unavailable" | null;
   /**
-   * The console shown (`consoleShown`): set whenever `role` is answered. The
-   * owner with operations off has `role: "admin"` (the gate) and
+   * The console shown (`consoleShown`): set whenever `role` is answered. An
+   * owner viewing as a member has `role: "admin"` (the gate) and
    * `shown.role: "member"` (what the console offers).
    */
   shown?: ConsoleShown;
@@ -108,11 +107,14 @@ export interface GateAnswers {
 
 /**
  * Both answers for this request. The decisions (login, 503, /forbidden) stay
- * in `proxy.ts`; this only changes how the answers are fetched.
+ * in `proxy.ts`; this only changes how the answers are fetched. `roleGates`
+ * is false where the role only shapes what the page shows: it is then waited
+ * for `SHOWN_READ_TIMEOUT_MS` at most.
  */
 export async function gateAnswers(
   incoming: Headers,
-  needRole: boolean
+  needRole: boolean,
+  roleGates = true
 ): Promise<GateAnswers> {
   const key = sessionCacheKey(incoming);
   // No Kratos session cookie: whoami can only answer 401 (the cookie is all
@@ -138,7 +140,10 @@ export async function gateAnswers(
     known
       ? ({ state: "active", identity: known.identity } as const)
       : checkSession(incoming),
-    needRole ? (knownRole ?? podAdminRole(incoming)) : null,
+    needRole
+      ? (knownRole ??
+        podAdminRole(incoming, roleGates ? undefined : SHOWN_READ_TIMEOUT_MS))
+      : null,
     needRole && !knownShown ? podConsoleView(incoming) : null,
   ]);
   const shown =

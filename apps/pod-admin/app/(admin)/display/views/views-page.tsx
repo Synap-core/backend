@@ -1,5 +1,5 @@
 /**
- * Display › Views and boards: every saved view of the pod, every space
+ * Views and boards: every saved view of the pod, every space
  * (`_lib/views-tab.tsx`). This file gives `useSearchParams` (`?drawn=`) its
  * Suspense boundary.
  */

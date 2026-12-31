@@ -24,7 +24,13 @@
  *   b) a first run is proposed, approved through the real executor, the
  *      source changes, the next run updates;
  *   c) both again with a person's edit in between: the edited field stays,
- *      the other updates.
+ *      the other updates;
+ *   d) one person's connection lands privately: its first import always
+ *      (unless the owner chose a space), and later runs where anybody else
+ *      reads the space (another member, another owner, the space open to the
+ *      pod), for a space kind and for a pod-level kind's home; a space the
+ *      owner chose keeps it; a later run into a space only the owner reads is
+ *      unchanged (a), c)).
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -43,6 +49,8 @@ const h = vi.hoisted(() => ({
   proposalStatus: vi.fn(),
   connections: [] as Array<{ id: string; userId: string }>,
   toolWorkspace: null as string | null,
+  /** The person's own choices for the connection's kind (`intake`). */
+  intake: undefined as Record<string, unknown> | undefined,
   /** The upstream's current records. */
   items: [] as unknown[],
   /** Every row written on `events`: repository echoes and log rows. */
@@ -93,7 +101,10 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
         ...(h.state[key.kind] ?? {}),
         leaseUntil: new Date(Date.now() + 60_000).toISOString(),
       };
-      return { state: { ...h.state[key.kind] } };
+      return {
+        state: { ...h.state[key.kind] },
+        ...(h.intake ? { intake: h.intake } : {}),
+      };
     }),
     readToolKindStates: vi.fn(async () => new Map()),
     patchKindState: vi.fn(
@@ -309,6 +320,7 @@ beforeEach(async () => {
   h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
   h.state = {};
   h.toolWorkspace = WS;
+  h.intake = undefined;
   recordKindLookup.homeSpaces = async () => [];
   h.connections = [{ id: CONN, userId: OWNER }];
   h.findApproved.mockResolvedValue(null);
@@ -689,12 +701,12 @@ describe("a pod-level kind: records stay pod-wide and are filed for the kind's h
     });
   });
 
-  it("one declaring space: the approved first import files it for the space too", async () => {
+  it("one declaring space: a first import is filed for no space, even one only its owner reads", async () => {
     h.items = [track()];
     await firstRunApproved();
     expect(await homeOf()).toEqual({
       workspace_id: null,
-      home_workspace_id: WS,
+      home_workspace_id: null,
     });
   });
 
@@ -753,6 +765,180 @@ describe("a pod-level kind: records stay pod-wide and are filed for the kind's h
 });
 
 // ── A list longer than itemLimit, paged by offset ──────────────────────────────
+
+describe("d) one person's connection lands privately where others read the space", () => {
+  const MEMBER = randomUUID();
+  const landed = async () => {
+    const rows = await q<{
+      workspace_id: string | null;
+      home_workspace_id: string | null;
+    }>(
+      `select workspace_id, home_workspace_id from entities where type = 'track' and deleted_at is null`
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  };
+
+  beforeAll(async () => {
+    await q(`insert into users (id, email) values ($1, 'member@x.test')`, [
+      MEMBER,
+    ]);
+  });
+  beforeEach(async () => {
+    await q(`delete from workspace_members where user_id = $1`, [MEMBER]);
+    await q(`update workspaces set settings = '{}'::jsonb where id = $1`, [WS]);
+  });
+
+  it("another member in the tool's space: the record lands in no space, and only its owner reads it", async () => {
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, MEMBER]
+    );
+    h.items = [track()];
+    await steadyRun();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("the space open to the pod: the record lands in no space", async () => {
+    await q(
+      `update workspaces set settings = '{"workspaceVisibility":"pod_visible"}'::jsonb where id = $1`,
+      [WS]
+    );
+    h.items = [track()];
+    await firstRunApproved();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a pod-level kind whose home others read: filed for no space", async () => {
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, MEMBER]
+    );
+    h.toolWorkspace = null;
+    recordKindLookup.homeSpaces = async () => [WS];
+    h.items = [track()];
+    await steadyRun();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a space somebody else owns: the record lands in no space", async () => {
+    const THEIRS = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Theirs', $2)`,
+      [THEIRS, MEMBER]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [THEIRS, OWNER]
+    );
+    h.toolWorkspace = THEIRS;
+    h.items = [track()];
+    await steadyRun();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("CONTROL: a seat held by the owner's own agent leaves the space the owner's", async () => {
+    const AGENT = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'agent@x.test', 'agent', $2)`,
+      [AGENT, OWNER]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, AGENT]
+    );
+    h.items = [track()];
+    await steadyRun();
+    expect((await landed()).workspace_id).toBe(WS);
+    await q(`delete from workspace_members where user_id = $1`, [AGENT]);
+  });
+
+  it("a first import into a space only its owner reads still lands in no space", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a first import's later runs stay private, in a space only its owner reads", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    expect(h.state[KEY]).toMatchObject({ landedPrivate: true });
+    // The connection now has a cursor: later runs are steady ones.
+    h.state[KEY] = {
+      ...h.state[KEY],
+      phase: "synced",
+      cursor: "2026-09-10T00:00:00.000Z",
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.findApproved.mockResolvedValue({ id: "approved-import" });
+    h.items = [track(), track({ id: "t2", name: "Song B" })];
+    await runConnectionSync({ provider: PROVIDER });
+    const rows = await q<{
+      workspace_id: string | null;
+      home_workspace_id: string | null;
+    }>(
+      `select workspace_id, home_workspace_id from entities where type = 'track' and deleted_at is null`
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual([
+      { workspace_id: null, home_workspace_id: null },
+      { workspace_id: null, home_workspace_id: null },
+    ]);
+  });
+
+  it("a seat held by an app's own agent counts as somebody else: the record lands in no space", async () => {
+    const APP_AGENT = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'app@x.test', 'agent', $2)`,
+      [APP_AGENT, OWNER]
+    );
+    await q(
+      `insert into apps (id, owner_user_id, public_id, name, agent_user_id) values ($1, $2, 'app_shop', 'Shop', $3)`,
+      [randomUUID(), OWNER, APP_AGENT]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, APP_AGENT]
+    );
+    h.items = [track()];
+    await steadyRun();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+    await q(`delete from workspace_members where user_id = $1`, [APP_AGENT]);
+  });
+
+  it("the owner chose the space: the record lands there, shared as chosen", async () => {
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, MEMBER]
+    );
+    h.intake = { space: WS };
+    h.items = [track()];
+    await steadyRun();
+    expect((await landed()).workspace_id).toBe(WS);
+  });
+});
 
 describe("a list paged by offset, longer than the item limit (450 records, itemLimit 200)", () => {
   const TOTAL = 450;

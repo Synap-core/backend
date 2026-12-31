@@ -8,17 +8,18 @@
  * 9 Dec 2026, decision 573c6a88, replacing the kind / process / view rows
  * of plan c3968cb8 S1):
  *
- *   a space    Home · Data · Display · Engine · Chats · Settings
- *   a project  Home · Goals · Spaces · Data · Display · Engine
+ *   a space    Home · Interfaces · Data · Engine · Chats · Settings
+ *   a project  Home · Goals · Spaces · Interfaces · Data · Engine
  *
  * Chats always show (founder, 9 Dec 2026: "The chat part should be kept";
  * the per-browser hide of #1755 left no way back, and is gone).
  *
- * Display (Views, Pages, Building blocks), Data and Engine open the pages of
- * the pod's sidebar inside the scope (each host filters what its pages can;
- * the rest open whole, the scope's sidebar kept): the kinds live on Data's
- * map, the processes under Engine, the views under Display › Views. A project has no settings page in pod admin yet, so
- * it lists none (a door to nothing is worse than none).
+ * Interfaces (Apps, Pages, Views, Building blocks), Data and Engine open the
+ * pages of the pod's sidebar inside the scope (each host filters what its
+ * pages can; the rest open whole, the scope's sidebar kept): the kinds live
+ * on Data's map, the processes under Engine, the views under Interfaces ›
+ * Views. A project has no settings page in pod admin yet, so it lists none
+ * (a door to nothing is worse than none).
  *
  * The output names TARGETS, never URLs: each host maps a target to its own
  * route. Chrome rows (Home, the sections, Settings) carry no label: the
@@ -50,7 +51,7 @@ export interface SpaceNavShape {
 }
 
 /** The pod's sections a scope's sidebar opens, filtered to the scope. */
-export const SPACE_NAV_SECTIONS = ["data", "display", "engine"] as const;
+export const SPACE_NAV_SECTIONS = ["interfaces", "data", "engine"] as const;
 export type SpaceNavSection = (typeof SPACE_NAV_SECTIONS)[number];
 
 /** Where a row leads. Hosts map each to a route. */
@@ -97,7 +98,7 @@ export interface SpaceNav {
   underHome?: SpaceNavRow[];
   /** Groups drawn between Home and the sections (a project's goals and spaces). */
   before: SpaceNavGroup[];
-  /** Data, Display, Engine, in that order (the pod sidebar's order). */
+  /** Interfaces, Data, Engine, in that order (the pod sidebar's order). */
   sections: SpaceNavRow[];
   /** Groups drawn after the sections (a space's chats). */
   after: SpaceNavGroup[];

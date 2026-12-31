@@ -48,30 +48,13 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { EVENTS_SCOPE_MAX_IDS } from "@synap/database";
 import "../access/grant-read.js";
 import { eventsRouter } from "./events.js";
+import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
-}
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const A = randomUUID();
@@ -119,7 +102,10 @@ beforeAll(async () => {
     (v): v is PgTable =>
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
-  for (const t of tables) await h.client!.exec(ddlFor(t));
+  for (const t of tables)
+    await h.client!.exec(
+      pgliteTableDdl(t).replace("create table", "create table if not exists")
+    );
 
   for (const u of [A, B]) {
     await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [

@@ -52,6 +52,9 @@ import {
   isLiveRunStatus,
   automationOwnerHasSpaceAccess,
   AUTOMATION_OWNER_LEFT_SPACE,
+  samePersonOwns,
+  SUB_AUTOMATION_OTHER_OWNER,
+  SUB_AUTOMATION_SPACE_LEFT,
   setAutomationStatus,
   resolveAutomationPrincipal,
   automationAsksFirst,
@@ -246,12 +249,7 @@ export { executeTransformStep } from "./steps/transform.js";
 export { executeMessagesQueryStep } from "./steps/messages-query.js";
 export {
   resolveQueryProfileSlug,
-  parseQueryFilterConditions,
   parseQueryOrderBy,
-  QueryFilterParseError,
-  type QueryPropertyCondition,
-  type QueryColumnCondition,
-  type QueryCondition,
   type QueryOrderBy,
 } from "./query-dsl.js";
 export { executeGuardStep, executeSelectStep } from "./steps/control-flow.js";
@@ -1742,6 +1740,7 @@ async function executeAutomationFlow(params: {
                         childOutput = await executeQueryStep(
                           childNode.data as {
                             profileSlug?: string;
+                            filters?: unknown;
                             filter?: string | Record<string, unknown>;
                             limit: number;
                             scope?: string;
@@ -2251,6 +2250,33 @@ async function executeAutomationFlow(params: {
                 subjectEntityIdFromPayload(resolvedPayload) ??
                 run?.subjectEntityId;
 
+              // The child runs as ITS owner, on the input this flow maps, so
+              // only the same person's automation may be started from here,
+              // and only while that person still holds the child's space
+              // (`samePersonOwns`, `automationOwnerHasSpaceAccess`). Checked
+              // before the child run is written; the save doors refuse it too.
+              const childAutomation = await db.query.automations.findFirst({
+                where: eq(automations.id, targetId),
+              });
+              if (!childAutomation) {
+                throw new Error(
+                  `sub_automation: target automation ${targetId} not found`
+                );
+              }
+              if (
+                !(await samePersonOwns(db, ownerId, childAutomation.createdBy))
+              ) {
+                throw new Error(SUB_AUTOMATION_OTHER_OWNER);
+              }
+              if (
+                !(await automationOwnerHasSpaceAccess(db, {
+                  ownerId,
+                  workspaceId: childAutomation.workspaceId,
+                }))
+              ) {
+                throw new Error(SUB_AUTOMATION_SPACE_LEFT);
+              }
+
               await db.insert(automationRuns).values({
                 id: childRunId,
                 automationId: targetId,
@@ -2261,16 +2287,6 @@ async function executeAutomationFlow(params: {
                 triggerPayload: resolvedPayload,
                 startedAt: new Date(),
               });
-
-              // Look up the child automation owner
-              const childAutomation = await db.query.automations.findFirst({
-                where: eq(automations.id, targetId),
-              });
-              if (!childAutomation) {
-                throw new Error(
-                  `sub_automation: target automation ${targetId} not found`
-                );
-              }
 
               // Execute synchronously
               const childOutput = await executeAutomationFlow({

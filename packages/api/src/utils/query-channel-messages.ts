@@ -33,6 +33,11 @@
  * (migrating them would change behavior); they are tracked separately as
  * divergences to reconcile.
  *
+ * TOOL DETAILS. A reply's steps (`metadata.aiSteps`) carry what its tools took
+ * and returned: they go to the person the turn ran for
+ * (`messagesForReader`), every other reader gets them reduced
+ * (`tool-step-visibility.ts`). A read that names no reader is reduced.
+ *
  * ORDER AND PAGING (channels wave, 0393). Rows are ordered by
  * `(timestamp, id)`: the id breaks a tie between two messages of the same
  * instant, so a page boundary is stable. A page continues by KEYSET on that
@@ -53,8 +58,10 @@ import {
   asc,
   desc,
   drizzleSql,
+  ChannelType,
 } from "@synap/database";
 import { channelVisibilityWhere } from "./channel-visibility.js";
+import { reduceMessageMetadata } from "./tool-step-visibility.js";
 
 /** The full message row exactly as `db.query.messages.findMany()` returns it. */
 type FullMessageRow = Awaited<
@@ -71,6 +78,11 @@ export interface QueryChannelMessagesOptions {
    * layer / bespoke membership check) — the door then trusts that gate.
    */
   userId?: string;
+  /**
+   * Who the rows are read FOR, when the caller authorised the channel itself
+   * (no `userId`). Omit both and every reply's tool details are reduced.
+   */
+  readerUserId?: string | null;
   /** `asc` / `desc` on `messages.timestamp`. */
   order: "asc" | "desc";
   /** Row cap. Omit for no limit. */
@@ -121,6 +133,7 @@ export async function queryChannelMessages<T = FullMessageRow>(
     before,
     columns,
     extraWhere,
+    readerUserId,
   } = opts;
 
   // (1) VISIBILITY — only when the caller delegates the gate to the door.
@@ -159,7 +172,58 @@ export async function queryChannelMessages<T = FullMessageRow>(
   });
   // Column projection is caller-parameterized (`columns`), so the concrete row
   // shape is only known to the caller via the `T` type argument.
-  return rows as unknown as T[];
+  return (await messagesForReader(
+    database,
+    channelId,
+    rows,
+    userId ?? readerUserId
+  )) as unknown as T[];
+}
+
+/**
+ * The person a reply's turn ran for is stamped on it (`metadata.turnUserId`).
+ * A reply with no stamp is theirs only when its author column names the reader
+ * AND the channel is not an external one (a bridge writes its key's person
+ * there, whoever the turn ran for). Anything else is reduced.
+ *
+ * Exported for the few reads that are not history reads but still hand a
+ * message row to a client (an edit's or a pin's answer, a run's detail).
+ */
+export async function messagesForReader<
+  T extends { metadata?: unknown; userId?: string | null },
+>(
+  database: typeof db,
+  channelId: string,
+  rows: T[],
+  readerUserId: string | null | undefined
+): Promise<T[]> {
+  let external: boolean | undefined;
+  const out: T[] = [];
+  for (const row of rows) {
+    const meta = row?.metadata as
+      { aiSteps?: unknown; turnUserId?: unknown } | null | undefined;
+    if (meta?.aiSteps === undefined) {
+      out.push(row);
+      continue;
+    }
+    let theirs = false;
+    if (readerUserId && typeof meta.turnUserId === "string") {
+      theirs = meta.turnUserId === readerUserId;
+    } else if (readerUserId && row.userId === readerUserId) {
+      if (external === undefined) {
+        const channel = await database.query.channels.findFirst({
+          where: eq(channels.id, channelId),
+          columns: { channelType: true },
+        });
+        external = !channel || channel.channelType === ChannelType.EXTERNAL;
+      }
+      theirs = !external;
+    }
+    out.push(
+      theirs ? row : { ...row, metadata: reduceMessageMetadata(row.metadata) }
+    );
+  }
+  return out;
 }
 
 /**

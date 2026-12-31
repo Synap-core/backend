@@ -330,6 +330,16 @@ export const CELL_BRIDGE_READ_OPS = {
   // `PALETTE_ROUTE_QUERY_MAX_CHARS` (a sentence, not a search word); the lens
   // is the host's, as `palette.search`'s.
   "palette.route": ["query", "anchorKind", "anchorId"],
+  // WHO RUNS the conversation a line would go to, and whether a question waits
+  // in it (frame contract 72, `SendLinePreview`): the viewer's own
+  // `sendLine.preview`, answered as the pod gives it. The target is the frame's
+  // to name (`targetKind`: one of `SEND_LINE_TARGET_KINDS`; `targetId`: its id,
+  // checked as an id by the door), and the pod reads it on the VIEWER'S floor:
+  // a target the viewer may not read is NOT_FOUND, never "nobody there". It
+  // writes nothing and makes no room. Synap-only (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`):
+  // who is in charge of a conversation is the person's, never a third-party
+  // cell's.
+  "sendLine.preview": ["targetKind", "targetId"],
   // The person's AI commands (frame contract 39): `intelligence.listCommands`
   // (the commands the viewer may see in the lens, newest first), lean
   // (`intelligenceCommandsAnswer`: each its id, title, a short preview and
@@ -452,7 +462,9 @@ export const CELL_BRIDGE_READ_OPS = {
   "chat.proposals": ["channelId", "status", "limit"],
   "chat.slashables": ["limit"],
   "users.me": [],
-  "files.image": ["id"],
+  // `large` (frame contract 73): one up to `FILE_IMAGE_FRAME_LARGE_MAX_BYTES`,
+  // for a frame that makes it smaller itself.
+  "files.image": ["id", "large"],
   // What a session's room made (`focusSessions.outputs`: its deliverables
   // and their outcomes, on the viewer's floor of the session) and who may
   // join a room (`chat.listRoomMemberCandidates`: the room's space members
@@ -494,6 +506,10 @@ export const CELL_BRIDGE_READ_OPS = {
   // on the document's own read floor. `theme`: `light` or `dark`, the
   // reader's mode (absent: dark, the console's default).
   "documents.picture": ["documentId", "theme"],
+  // A page a person edits by hand (frame contract 73; `documents.pageLayout`):
+  // `{ state: "ready", page, revision }`, or why it only reads. Answered to
+  // who may EDIT the document alone. `revision` goes back in `save_page`.
+  "pageLayout.get": ["documentId"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 /**
@@ -642,6 +658,12 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 68: what was said about a document is the person's
     // conversation, read only by Synap's own document page.
     "comments.threads",
+    // Frame contract 72: who runs a conversation, and the question waiting in
+    // it, is the person's. Only the command bar of ours asks it, before it
+    // sends the person's line there (`send_line`).
+    "sendLine.preview",
+    // Frame contract 73: a page's structure, for the editor.
+    "pageLayout.get",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -951,6 +973,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The viewer's live sessions a line could go to: not proven to narrow to a
   // project inside a space, so refused like the search (contract 69).
   "palette.route": "refused",
+  // Frame contract 72: ONE object by its id, read on the viewer's floor like
+  // `sessions.get`: the id names the target, so a project filter narrows nothing.
+  "sendLine.preview": "unaffected",
   // Frame contract 39: what the words name is the vocabulary's, not a set of
   // records; the AI commands are what the space runs.
   "query.understand": "unaffected",
@@ -1009,6 +1034,7 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "slides.get": "unaffected",
   // One document by its id (frame contract 67), like `documents.get`.
   "documents.picture": "unaffected",
+  "pageLayout.get": "unaffected",
 };
 
 /** The most records one `resources.recentOpened` answers, and its default. */

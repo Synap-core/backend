@@ -43,7 +43,7 @@ import {
 } from "@synap/database";
 import { entities, entityExternalLinks } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
-import { ownLinkAddresses } from "../services/places/own-links.js";
+import { doorFields, ownLinkAddresses } from "../services/places/own-links.js";
 import { entityReadVisibleWhere, toApiEntity } from "./entities/helpers.js";
 import { readProcs } from "./entities/read.js";
 import { createProcs } from "./entities/create.js";
@@ -70,6 +70,7 @@ export const entitiesRouter = router({
   countByProfile: readProcs.countByProfile,
   countByProfileAll: readProcs.countByProfileAll,
   countWithoutProject: readProcs.countWithoutProject,
+  countByKind: readProcs.countByKind,
   count: readProcs.count,
   aggregate: readProcs.aggregate,
   groupByFacetStatus: readProcs.groupByFacetStatus,
@@ -136,8 +137,10 @@ export const entitiesRouter = router({
               provider: z.string(),
               externalId: z.string(),
               createdAt: z.string(),
-              /** Where it lives in its service, from the reader's OWN connection: an http(s) address only. */
+              /** Where it lives in its service, from the reader's OWN connection: a web address only. */
               url: z.string().optional(),
+              /** The address's host, only for a service the pod does not know: the door names it. */
+              host: z.string().optional(),
             })
           )
           .optional(),
@@ -163,15 +166,15 @@ export const entitiesRouter = router({
       const linkRows = await db.query.entityExternalLinks.findMany({
         where: eq(entityExternalLinks.entityId, entity.id),
       });
-      const addresses = await ownLinkAddresses(linkRows, ctx.userId);
+      const doors = await ownLinkAddresses(linkRows, ctx.userId);
       const externalLinks = linkRows.map((l) => ({
+        ...doorFields(doors.get(l.id)),
         provider: l.provider,
         externalId: l.externalId,
         createdAt:
           l.createdAt instanceof Date
             ? l.createdAt.toISOString()
             : new Date(l.createdAt as unknown as string).toISOString(),
-        ...(addresses.has(l.id) ? { url: addresses.get(l.id)! } : {}),
       }));
 
       if (!input.includeProfile) {

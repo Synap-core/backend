@@ -34,6 +34,7 @@ export const en = {
   "localPack.onlyHere": "Only in this browser",
   "localPack.type.document": "Documents",
   "localPack.type.slides": "Slides",
+  "localPack.type.page": "Pages",
   "localPack.type.entityCard": "Record cards",
   "localPack.type.entityDetail": "Record pages",
   "localPack.type.playbook": "Playbook pages",
@@ -105,6 +106,7 @@ export const fr: Catalog<typeof en> = {
   "localPack.onlyHere": "Seulement dans ce navigateur",
   "localPack.type.document": "Documents",
   "localPack.type.slides": "Slides",
+  "localPack.type.page": "Pages",
   "localPack.type.entityCard": "Cartes de fiche",
   "localPack.type.entityDetail": "Pages de fiche",
   "localPack.type.playbook": "Pages de playbook",
@@ -170,6 +172,8 @@ export function contentTypeKey(
       return { key: "localPack.type.document" };
     case "slides":
       return { key: "localPack.type.slides" };
+    case "page":
+      return { key: "localPack.type.page" };
     case "entity-card":
       return { key: "localPack.type.entityCard" };
     case "entity-detail":

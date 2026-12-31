@@ -2,8 +2,7 @@
  * What a Review row draws: the shared request row's three lines
  * (`requestRow`) as marks and doors, never one " · " sentence (the row the
  * founder could not read: "Questions · Owed · Claude Code on MacBook ·
- * Pod-run delivery · Credential missing · 3d ago", plan d717d6ac §0). Under
- * "Group by Work" it also names the decision the row asks, once.
+ * Pod-run delivery · Credential missing · 3d ago", plan d717d6ac §0).
  */
 import { describe, expect, it } from "vitest";
 import type { RequestRowPart } from "@synap-core/types/needs-you";
@@ -111,7 +110,7 @@ describe("reviewRowView — three lines of marks and doors", () => {
     expect(view.inlineApprove).toBe(false);
   });
 
-  it("names the package outside Group by Package, and says a kind that reads the same word once", () => {
+  it("a proposal's tile is the kind of thing it changes", () => {
     const knowledge = sig({
       id: "c1",
       kind: "proposal-cluster",
@@ -121,13 +120,6 @@ describe("reviewRowView — three lines of marks and doors", () => {
       proposalIds: ["p1"],
     });
     const row = { ...rowOf(knowledge), nounKind: "knowledge" };
-    expect(reviewRowView(row).packageLabel).toBeNull();
-    expect(reviewRowView(row, { showPackage: true }).packageLabel).toBeNull();
-    const books = { ...row, package: "bookkeeping" as const };
-    expect(reviewRowView(books, { showPackage: true }).packageLabel).toBe(
-      "Bookkeeping"
-    );
-    // A proposal's tile is the kind of thing it changes.
     expect(
       reviewRowView(row).what.find((p) => p.kind === "tile")
     ).toMatchObject({

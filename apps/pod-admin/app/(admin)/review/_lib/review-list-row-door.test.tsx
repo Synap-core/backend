@@ -3,7 +3,7 @@
  * link to the view with, inside of it, the update"). RENDERED
  * (react-dom/server): a row that stands for one request about one object is
  * a link to that object's page with the change named; its decision stays a
- * quick look beside it (the dock), the batch and inline Approve unchanged.
+ * quick look beside it (the drawer), the batch and inline Approve unchanged.
  * Any other row opens its decision, as before.
  */
 import { describe, expect, it, vi } from "vitest";

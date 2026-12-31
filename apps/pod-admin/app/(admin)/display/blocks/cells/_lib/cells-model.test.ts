@@ -1,5 +1,5 @@
 /**
- * Display › Cells' rows: built-in cells from the manifest (aliases left
+ * Building blocks › Cells' rows: built-in cells from the manifest (aliases left
  * out), custom cells first, where each is used (counted, a floor when a
  * store could not be read, unknown when the read failed: never "not used"),
  * and Retire offered ONLY on a custom cell of one space, the one row the
@@ -201,7 +201,7 @@ describe("the Cells page", () => {
     const page = read("./cell-item.tsx");
     const console = read("./cell-console.tsx");
     // The open cell's ⋯ menu holds Retire, only for a retirable row.
-    expect(console).toMatch(/\.\.\.\(row\.retirable\s*\?/);
+    expect(console).toMatch(/\.\.\.\(row\.retirable && admin\s*\?/);
     expect(console).toMatch(/onPress: onRetire/);
     expect(page).toMatch(/onRetire=\{\(\) => setConfirming\(row\)\}/);
     expect(page).toMatch(/<ConfirmModal\b/);

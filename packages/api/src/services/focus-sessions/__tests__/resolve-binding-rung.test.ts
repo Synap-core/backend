@@ -177,7 +177,11 @@ describe("rung 2: the subject's kind", () => {
       subjectProfile: { profileSlug: "issue", filter: { priority: "urgent" } },
     });
     const any = pb({ subjectProfile: { profileSlug: "issue" } });
-    const d = resolveBindingRung(at({ subject: issue({ priority: "low" }) }), [
+    const judged = (verdict: "pass" | "fail" | "unreadable", id: string) =>
+      at({
+        subject: { ...issue(), filterVerdicts: new Map([[id, verdict]]) },
+      });
+    const d = resolveBindingRung(judged("fail", urgentOnly.id), [
       urgentOnly,
       any,
     ]);
@@ -185,9 +189,16 @@ describe("rung 2: the subject's kind", () => {
     const unreadable = pb({
       subjectProfile: { profileSlug: "issue", filter: "status = open" },
     });
-    expect(resolveBindingRung(at({ subject: issue() }), [unreadable])).toEqual({
+    expect(
+      resolveBindingRung(judged("unreadable", unreadable.id), [unreadable])
+    ).toEqual({ kind: "none" });
+    // Not judged at all is never "it fits".
+    expect(resolveBindingRung(at({ subject: issue() }), [urgentOnly])).toEqual({
       kind: "none",
     });
+    expect(
+      resolveBindingRung(judged("pass", urgentOnly.id), [urgentOnly])
+    ).toMatchObject({ kind: "bind", playbookId: urgentOnly.id });
   });
 
   it("a playbook whose stages follow the subject's status binds only while that status has a stage", () => {

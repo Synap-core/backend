@@ -80,6 +80,7 @@ import {
   SESSION_ACTIVITY_RULE,
 } from "./session-liveness.js";
 import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
+import { reduceToolStep } from "../../utils/tool-step-visibility.js";
 
 const logger = createLogger({ module: "session-activity" });
 
@@ -230,6 +231,7 @@ export async function loadSessionActivity(
         id: chatTurns.id,
         status: chatTurns.status,
         startedAt: chatTurns.startedAt,
+        userId: chatTurns.userId,
       })
       .from(chatTurns)
       .where(eq(chatTurns.channelId, channelId))
@@ -275,6 +277,9 @@ export async function loadSessionActivity(
       rows.length = TURN_EVENT_CAP;
     }
 
+    const ownTurns = new Set(
+      turns.filter((t) => t.userId === userId).map((t) => t.id)
+    );
     const byTurn = new Map<string, typeof rows>();
     for (const r of rows) {
       const list = byTurn.get(r.turnId) ?? [];
@@ -302,7 +307,10 @@ export async function loadSessionActivity(
           );
           continue;
         }
-        const step = rec(payload.step);
+        // Tool details go to the person the turn ran for.
+        const step = ownTurns.has(turnId)
+          ? rec(payload.step)
+          : reduceToolStep(payload.step);
         const id = str(step.id);
         const type = str(step.type);
         if (!id || !type) continue;

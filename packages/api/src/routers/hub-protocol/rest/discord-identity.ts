@@ -16,12 +16,13 @@
  * uses. `discordUserId` is the opaque `externalUserId`. So a "link" is just one
  * mapping row keyed on (operator-key, discord-user-id).
  *
- * SECURITY — why linking is admin-only
- * ------------------------------------
+ * SECURITY — who may link
+ * -----------------------
  * Linking establishes WHO a Discord user becomes inside Synap:
- *   - mode "existing" → the Discord user is mapped onto an EXISTING member. This
- *     is an impersonation primitive: whoever holds that Discord id then reads and
- *     writes that member's data. It MUST be authorized by a workspace admin.
+ *   - mode "existing" → the Discord user is mapped onto an EXISTING person, and
+ *     only that person may do it: the target is the person the request acts for
+ *     (for an agent key, the person behind the agent). It is also admin-only. A
+ *     request made for an outside user, or by the AI service, links no one.
  *   - mode "new" → provisions a fresh Synap account + grants team membership.
  *     Account creation is also admin-only.
  * The gate reads the LOADED acting context's workspace role (owner/admin) via
@@ -46,6 +47,7 @@ import { getConfinedWorkspace } from "../confine-workspace.js";
 import {
   resolveExistingExternalUser,
   linkExternalUserToExisting,
+  OWN_ACCOUNT_ONLY,
   resolveExternalUserMapping,
   getWorkspaceStrategy,
 } from "../../../services/external-user-mapping.js";
@@ -244,11 +246,12 @@ export function registerDiscordIdentityRoutes(app: HubHono): void {
     tags: ["Discord", "Identity"],
     summary: "Link a Discord user to a Synap identity (admin-gated)",
     description:
-      "Creates the Discord→Synap mapping. mode='existing' maps onto an existing " +
-      "workspace member (impersonation — admin-only). mode='new' provisions a " +
-      "fresh Synap user + team membership (account creation — admin-only). " +
-      "Authorized by the acting context's workspace role (owner/admin), never a " +
-      "caller-supplied flag.",
+      "Creates the Discord→Synap mapping. mode='existing' links the caller's " +
+      "own account: targetUserId must be the person the request acts for, and " +
+      "a person must link their own account. mode='new' provisions a fresh " +
+      "Synap user + team membership. Both are admin-only, authorized by the " +
+      "acting context's workspace role (owner/admin), never a caller-supplied " +
+      "flag.",
     request: { body: LinkRequestSchema },
     responses: {
       200: { description: "Linked", schema: LinkResponseSchema },
@@ -333,8 +336,17 @@ export function registerDiscordIdentityRoutes(app: HubHono): void {
             400
           );
         }
-        // The target MUST be a member of the acting workspace — prevents linking
-        // a Discord id onto an arbitrary pod user the admin can't actually see.
+        // Only the person themselves, decided before the target is looked up.
+        // Under an outside-user or AI-service request `acting.userId` is named
+        // by the caller, so neither has a person of its own here.
+        const ownUserId =
+          c.get("externalUserId") || c.get("keyType") === "is_internal"
+            ? null
+            : acting.userId;
+        if (body.targetUserId !== ownUserId) {
+          return c.json({ error: OWN_ACCOUNT_ONLY }, 403);
+        }
+        // The target MUST be a member of the acting workspace.
         const membership = await db.query.workspaceMembers.findFirst({
           where: and(
             eq(workspaceMembers.workspaceId, acting.workspaceId),
@@ -363,6 +375,7 @@ export function registerDiscordIdentityRoutes(app: HubHono): void {
         const result = await linkExternalUserToExisting(
           keyId,
           body.discordUserId,
+          ownUserId,
           body.targetUserId,
           { source: "discord", displayName: body.displayName }
         );

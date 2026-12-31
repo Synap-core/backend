@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   activeNavId,
   activeSectionId,
+  activeSettingsPage,
   agentHref,
   computerHref,
   consoleRedirects,
-  NAV_GROUPS,
+  isSettingsPath,
+  MENU_SECTIONS,
   NAV_ITEMS,
   NAV_SECTIONS,
   navFor,
@@ -17,7 +19,11 @@ import {
   navVisibleTo,
   pendingIssuerHref,
   SEARCH_DESTINATION,
+  sectionPagesFor,
   serverErrorHref,
+  SETTINGS_GROUPS,
+  settingsFor,
+  settingsHref,
 } from "./console-nav";
 
 describe("activeNavId", () => {
@@ -71,180 +77,244 @@ describe("navHref", () => {
   });
 });
 
-describe("Display holds Views, Pages and Building blocks (founder, 21 Dec 2026)", () => {
-  it("is one section between Data and Engine, listing the three pages, never three peer sections or a page of Data", () => {
-    const pod = NAV_GROUPS.find((g) => g.id === "pod");
-    expect(pod?.sections.map((s) => s.id)).toEqual([
-      "data",
-      "display",
-      "engine",
-      "tools",
-      "knowhow",
-    ]);
-    const display = NAV_SECTIONS.find((s) => s.id === "display");
-    expect(display?.pages).toEqual(["views", "pages", "buildingBlocks"]);
-    // No page of its own: the row opens its first page.
-    expect(display?.landing).toBeUndefined();
-    expect(display?.href).toBe("/views");
-    expect(
-      NAV_SECTIONS.filter(
-        (s) => s.id === "views" || s.id === "pages" || s.id === "buildingBlocks"
-      )
-    ).toEqual([]);
-    const data = NAV_SECTIONS.find((s) => s.id === "data");
-    expect(data?.pages).toEqual(["kinds", "entities", "documents"]);
+describe("Interfaces holds Apps, Pages, Views and Building blocks (decision 7020a986)", () => {
+  it("is one section of Your work with a page of its own, the same for an admin and a member", () => {
+    for (const role of ["admin", "member"] as const) {
+      const work = navFor(role).find((g) => g.id === "work");
+      const row = work?.sections.find((s) => s.section.id === "interfaces");
+      expect(row?.href, role).toBe("/interfaces");
+      expect(
+        row?.pages.map((p) => [p.id, p.href]),
+        role
+      ).toEqual([
+        ["yourApps", "/interfaces/apps"],
+        ["pages", "/pages"],
+        ["views", "/views"],
+        ["buildingBlocks", "/building-blocks"],
+      ]);
+    }
+    expect(navSection("interfaces").landing).toBeUndefined();
   });
 
-  it("shows a member the section with Pages only, opening on it", () => {
-    const rows = navFor("member").flatMap((g) => g.sections);
-    const row = rows.find((s) => s.section.id === "display");
-    expect(row?.href).toBe("/pages");
-    expect(row?.pages.map((p) => p.id)).toEqual(["pages"]);
-    const admin = navFor("admin")
-      .flatMap((g) => g.sections)
-      .find((s) => s.section.id === "display");
-    expect(admin?.href).toBe("/views");
-    expect(admin?.pages.map((p) => p.id)).toEqual([
-      "views",
-      "pages",
-      "buildingBlocks",
-    ]);
+  it("lights up on each of its pages, and its own page is no page's", () => {
+    for (const path of [
+      "/interfaces",
+      "/interfaces/apps",
+      "/pages",
+      "/views",
+      "/building-blocks/cells/cell%3Aa",
+    ]) {
+      expect(activeSectionId(path), path).toBe("interfaces");
+      expect(activeSectionId(path, "member"), path).toBe("interfaces");
+    }
+    expect(activeNavId("/interfaces")).toBeNull();
+    expect(activeNavId("/interfaces/apps")).toBe("yourApps");
+  });
+
+  it("leaves no section, page or word of the old Display", () => {
+    const words = [
+      ...NAV_ITEMS.flatMap((i) => [i.id, i.label, i.href]),
+      ...NAV_SECTIONS.flatMap((x) => [x.id, x.label, x.href]),
+    ];
+    expect(words.filter((w) => /display/i.test(w))).toEqual([]);
   });
 });
 
-describe("navFor: sections in groups (decision 8ec6b558)", () => {
+describe("navFor: the menu (decisions 8ec6b558, 7020a986)", () => {
   const sections = (role: "admin" | "member") =>
     navFor(role).map((g) => [g.label, g.sections.map((s) => s.section.id)]);
 
-  it("shows an admin every section, present first, in its group", () => {
-    // The founder's sidebar (10–11 Dec 2026, plan 3f986963 revision 4).
+  it("shows an admin what they open every day, present first, in its group", () => {
     expect(sections("admin")).toEqual([
       [null, ["home", "review"]],
-      ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["data", "display", "engine", "tools", "knowhow"]],
-      ["Team", ["people", "agents", "permissions"]],
-      ["Your network", ["apps", "devices", "sources", "aiProviders"]],
-      ["Running the pod", ["marketplace", "status", "safety", "updates"]],
+      ["Your work", ["spaces", "projects", "interfaces"]],
+      [
+        "Your pod",
+        ["data", "engine", "knowhow", "tools", "team", "marketplace"],
+      ],
     ]);
   });
 
-  it("shows an owner who keeps operations off the full member console (founder, 15 Dec 2026)", () => {
-    // Shown the member console, the admin gate kept: the full Your pod and
-    // Team groups, and Apps, Devices and Sources from Your network, each section
-    // whole and leading where an admin's does (they open every page).
-    // AI providers and Running the pod stay out.
-    const owner = navFor("member", "admin");
-    expect(
-      owner.map((g) => [g.label, g.sections.map((s) => s.section.id)])
-    ).toEqual([
-      [null, ["home", "review"]],
-      ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["data", "display", "engine", "tools", "knowhow"]],
-      ["Team", ["people", "agents", "permissions"]],
-      ["Your network", ["apps", "devices", "sources"]],
-    ]);
-    const admin = navFor("admin").flatMap((g) => g.sections);
-    for (const view of owner.flatMap((g) => g.sections)) {
-      const same = admin.find((s) => s.section.id === view.section.id);
-      expect(view.href, view.section.id).toBe(same?.href);
-      expect(
-        view.pages.map((p) => p.id),
-        view.section.id
-      ).toEqual(same?.pages.map((p) => p.id));
-    }
-  });
-
-  it("shows a plain member the same console with only the doors they may open", () => {
-    // No dead doors: a section is drawn when a page under it is the
-    // member's to open, and lists only those. Agents and Permissions hold
-    // none, so they are omitted; Data holds Documents, Display Pages only; Apps and Devices lead to the member's own self-service pages, Sources to their own list.
+  it("shows a member the same groups without what only an admin runs", () => {
     expect(sections("member")).toEqual([
       [null, ["home", "review"]],
-      ["Your work", ["spaces", "projects"]],
-      ["Your pod", ["data", "display", "engine", "tools", "knowhow"]],
-      ["Team", ["people"]],
-      ["Your network", ["apps", "devices", "sources"]],
+      ["Your work", ["spaces", "projects", "interfaces"]],
+      ["Your pod", ["data", "knowhow", "tools", "team"]],
     ]);
-    const rows = navFor("member").flatMap((g) => g.sections);
-    const row = (id: string) => rows.find((s) => s.section.id === id);
-    expect(row("engine")?.href).toBe("/processes");
-    expect(row("engine")?.pages.map((p) => p.id)).toEqual([
-      "processes",
-      "automations",
-    ]);
-    // Data's own page (the data map) is an admin page: a member's Data
-    // row lands on Documents, its first page; Pages is a peer section.
-    expect(row("data")?.href).toBe("/documents");
-    expect(row("data")?.pages.map((p) => p.id)).toEqual(["documents"]);
-    expect(row("display")?.href).toBe("/pages");
-    expect(row("tools")?.href).toBe("/tools");
-    expect(row("knowhow")?.href).toBe("/knowhow/skills");
-    // Personalities is an admin page: not listed.
-    expect(row("knowhow")?.pages.map((p) => p.id)).toEqual(["skills", "rules"]);
-    expect(row("people")?.href).toBe("/members");
-    expect(row("apps")?.href).toBe("/my-connections");
-    expect(row("devices")?.href).toBe("/my-devices");
   });
 
-  it("keeps AI providers and Running the pod out of the member console, whoever is shown it", () => {
-    for (const opens of ["member", "admin"] as const) {
-      const ids = navFor("member", opens).flatMap((g) =>
-        g.sections.map((s) => s.section.id)
+  it("lists each section's pages for each of them", () => {
+    const listed = (role: "admin" | "member") =>
+      Object.fromEntries(
+        navFor(role)
+          .flatMap((g) => g.sections)
+          .filter((s) => s.pages.length > 0)
+          .map((s) => [s.section.id, [s.href, s.pages.map((p) => p.id)]])
       );
-      for (const id of [
-        "aiProviders",
-        "marketplace",
-        "status",
-        "safety",
-        "updates",
-      ]) {
-        expect(ids, `${opens}: ${id}`).not.toContain(id);
-      }
-    }
-    // An admin keeps every one of those rows.
-    const admin = navFor("admin").flatMap((g) =>
-      g.sections.map((s) => s.section.id)
-    );
-    for (const id of ["sources", "aiProviders", "marketplace", "status"]) {
-      expect(admin, id).toContain(id);
-    }
+    const interfaces = [
+      "/interfaces",
+      ["yourApps", "pages", "views", "buildingBlocks"],
+    ];
+    expect(listed("admin")).toEqual({
+      interfaces,
+      data: ["/data", ["kinds", "entities", "documents"]],
+      engine: ["/engine", ["processes", "automations"]],
+      knowhow: ["/knowhow", ["skills", "rules", "personalities"]],
+      team: ["/members", ["members", "agents"]],
+    });
+    expect(listed("member")).toEqual({
+      interfaces,
+      data: ["/data", ["entities", "documents"]],
+      // No Engine: the processes they can run are part of what they know how
+      // to do. The section's own page is an admin's.
+      knowhow: ["/processes", ["processes", "skills", "rules"]],
+      team: ["/members", ["members", "agents"]],
+    });
   });
 
-  it("lists Sources in the member menu: their own sources", () => {
-    const ids = navFor("member").flatMap((g) =>
-      g.sections.map((s) => s.section.id)
+  it("keeps out of a member's menu pages they still open by link or search", () => {
+    const inMenu = navFor("member").flatMap((g) =>
+      g.sections.flatMap((s) => [s.href, ...s.pages.map((p) => p.href)])
     );
-    expect(ids).toContain("sources");
-  });
-
-  it("keeps Marketplace open to a member by link, out of their menu", () => {
-    expect(navVisibleTo(navItem("marketplace"), "member")).toBe(true);
-    expect(navSection("marketplace").memberMenu).toBe(false);
+    for (const id of ["automations", "marketplace", "sources"] as const) {
+      expect(navVisibleTo(navItem(id), "member"), id).toBe(true);
+      expect(inMenu, id).not.toContain(navHref(id));
+    }
   });
 
   it("lists, under a member's section, only the pages their role opens", () => {
-    for (const group of navFor("member")) {
-      for (const view of group.sections) {
-        expect(view.pages.every((p) => navVisibleTo(p, "member"))).toBe(true);
+    for (const section of NAV_SECTIONS) {
+      expect(
+        sectionPagesFor(section, "member").every((p) =>
+          navVisibleTo(p, "member")
+        ),
+        section.id
+      ).toBe(true);
+      // `memberPages` never names a page the filter then drops in silence.
+      for (const id of section.memberPages ?? []) {
+        expect(navVisibleTo(navItem(id), "member"), id).toBe(true);
       }
     }
   });
 
-  it("places every page of the table exactly once: listed, landed on, folded, or outside", () => {
-    const listed = NAV_SECTIONS.flatMap((s) => s.pages);
-    const landed = NAV_SECTIONS.flatMap((s) => (s.landing ? [s.landing] : []));
-    const placed = [...listed, ...landed];
+  it("places every page of the table once for an admin: in the menu, in Settings, or folded", () => {
+    const placed = MENU_SECTIONS.flatMap((s) => [
+      ...s.pages,
+      ...(s.landing ? [s.landing] : []),
+    ]);
     expect(new Set(placed).size).toBe(placed.length);
-    const outside = NAV_ITEMS.filter(
-      (i) => !i.within && !placed.includes(i.id as never)
+    const lost = NAV_ITEMS.filter(
+      (i) =>
+        !i.within && !placed.includes(i.id as never) && !isSettingsPath(i.href)
     ).map((i) => i.id);
-    // Settings › Review is yours, in the account menu (top-nav.tsx).
-    expect(outside).toEqual(["settings"]);
+    expect(lost).toEqual([]);
+    // And never in both.
+    expect(placed.filter((id) => isSettingsPath(navHref(id)))).toEqual([]);
   });
 
   it("never lists a section's landing page again under it", () => {
     for (const s of NAV_SECTIONS) {
       if (s.landing) expect(s.pages).not.toContain(s.landing);
+    }
+  });
+});
+
+describe("Settings (decision 7020a986)", () => {
+  const ids = (
+    role: "admin" | "member",
+    level: "owner" | "admin" | "member" | null
+  ) => settingsFor(role, level).map((g) => [g.id, g.pages.map((p) => p.id)]);
+  const YOU = [
+    "you",
+    [
+      "profile",
+      "myConnections",
+      "myDevices",
+      "notifications",
+      "mySecrets",
+      "review",
+    ],
+  ];
+
+  it("shows a member their own pages only, whatever the level says", () => {
+    expect(ids("member", "member")).toEqual([YOU]);
+    // An owner viewing as a member; a level no one stamped.
+    expect(ids("member", "owner")).toEqual([YOU]);
+    expect(ids("member", null)).toEqual([YOU]);
+  });
+
+  it("shows an admin the pod's too, and Ownership to the owner alone", () => {
+    const running = ["status", "safety", "updates", "audit"];
+    const pod = [
+      YOU,
+      ["pod", ["look", "renderers", "podDefaults"]],
+      ["access", ["roles", "exceptions"]],
+      [
+        "connections",
+        ["connectedApps", "sources", "devices", "aiProviders", "keys"],
+      ],
+    ];
+    for (const level of ["admin", null] as const) {
+      expect(ids("admin", level)).toEqual([...pod, ["running", running]]);
+    }
+    expect(ids("admin", "owner")).toEqual([
+      ...pod,
+      ["running", [...running, "ownership"]],
+    ]);
+  });
+
+  it("has unique ids and addresses", () => {
+    const pages = SETTINGS_GROUPS.flatMap(
+      (g): { id: string; href: string }[] => [...g.pages]
+    );
+    expect(new Set(pages.map((p) => p.id)).size).toBe(pages.length);
+    expect(new Set(pages.map((p) => p.href)).size).toBe(pages.length);
+    expect(settingsHref("profile")).toBe("/settings/security");
+    expect(settingsHref("ownership")).toBe("/settings/ownership");
+  });
+
+  it("owns every address of its pages, the ones below and the parts elsewhere", () => {
+    for (const [path, page] of [
+      ["/settings/security", "profile"],
+      ["/settings/security/passkeys", "profile"],
+      ["/my-connections", "myConnections"],
+      ["/apps/app_1", "myConnections"],
+      ["/my-devices/d1", "myDevices"],
+      ["/my-vault/s1", "mySecrets"],
+      ["/permissions/roles/r1", "roles"],
+      ["/access", "roles"],
+      ["/approvals/limits", "exceptions"],
+      ["/applications/key/k1", "connectedApps"],
+      ["/sources/s1", "sources"],
+      ["/disk", "status"],
+      ["/health", "status"],
+      ["/errors/e1", "status"],
+      ["/backups", "safety"],
+      ["/security", "safety"],
+      ["/updates", "updates"],
+    ] as const) {
+      expect(activeSettingsPage(path), path).toBe(page);
+      expect(isSettingsPath(path), path).toBe(true);
+      // The menu lights nothing there.
+      for (const role of ["admin", "member"] as const) {
+        expect(activeSectionId(path, role), path).toBeNull();
+      }
+    }
+  });
+
+  it("owns nothing else", () => {
+    for (const path of [
+      "/home",
+      "/settings",
+      "/marketplace",
+      "/knowhow/rules",
+      "/members/u1",
+      "/agents",
+      "/keysmith",
+      "/my-devices-old",
+      "/open/entity/e1",
+    ]) {
+      expect(isSettingsPath(path), path).toBe(false);
     }
   });
 });
@@ -259,27 +329,29 @@ describe("activeSectionId", () => {
     expect(activeSectionId("/knowhow/skills/s1")).toBe("knowhow");
     expect(activeSectionId("/knowhow/personalities")).toBe("knowhow");
     expect(activeSectionId("/knowhow")).toBe("knowhow");
-    expect(activeSectionId("/approvals/limits")).toBe("permissions");
-    expect(activeSectionId("/health")).toBe("status");
-    expect(activeSectionId("/status")).toBe("status");
-    expect(activeSectionId("/audit")).toBe("safety");
-    expect(activeSectionId("/safety")).toBe("safety");
   });
 
-  it("names the section a page lands on, and a member's own page", () => {
+  it("names the section a page lands on", () => {
     expect(activeSectionId("/workspaces/w1")).toBe("spaces");
-    expect(activeSectionId("/devices/d1")).toBe("devices");
-    expect(activeSectionId("/my-devices")).toBe("devices");
-    expect(activeSectionId("/my-connections")).toBe("apps");
-    expect(activeSectionId("/building-blocks/in-use")).toBe("display");
-    expect(activeSectionId("/views")).toBe("display");
-    expect(activeSectionId("/pages")).toBe("display");
-    expect(activeSectionId("/members")).toBe("people");
-    expect(activeSectionId("/agents/a1")).toBe("agents");
-    expect(activeSectionId("/access")).toBe("permissions");
     expect(activeSectionId("/tools")).toBe("tools");
-    expect(activeSectionId("/intelligence/providers/p1")).toBe("aiProviders");
-    expect(activeSectionId("/updates")).toBe("updates");
+    expect(activeSectionId("/marketplace/linear")).toBe("marketplace");
+  });
+
+  it("lights Team on people and on agents", () => {
+    for (const role of ["admin", "member"] as const) {
+      expect(activeSectionId("/members", role)).toBe("team");
+      expect(activeSectionId("/members/u1", role)).toBe("team");
+      expect(activeSectionId("/agents", role)).toBe("team");
+      expect(activeSectionId("/agents/a1", role)).toBe("team");
+    }
+  });
+
+  it("follows the menu the viewer has: a process is Know-how's for a member", () => {
+    expect(activeSectionId("/processes")).toBe("engine");
+    expect(activeSectionId("/processes", "member")).toBe("knowhow");
+    // Theirs to open, but no row of their menu.
+    expect(activeSectionId("/automations", "member")).toBeNull();
+    expect(activeSectionId("/marketplace", "member")).toBeNull();
   });
 
   it("puts History under Requests, the present before the past", () => {
@@ -296,7 +368,7 @@ describe("activeSectionId", () => {
 describe("folded pages", () => {
   it("folds Daily write limits and Calibration into Exceptions: lit by it, never listed", () => {
     const listed = NAV_SECTIONS.flatMap((s) => s.pages);
-    expect(listed).toContain("approvals");
+    expect(settingsHref("exceptions")).toBe(navHref("approvals"));
     expect(listed).not.toContain("writeLimits");
     expect(listed).not.toContain("calibration");
     expect(activeNavId("/approvals/limits")).toBe("approvals");
@@ -435,6 +507,7 @@ describe("consoleRedirects", () => {
       ["/templates/:id", null, "/processes/:id", false],
       ["/rules/:id", null, "/automations/:id", false],
       ["/rules", null, "/knowhow/rules", false],
+      ["/governance", null, "/permissions", false],
       ["/governance/agents", null, "/approvals?view=work", false],
       ["/computers", null, "/devices", false],
       ["/computers/:id", null, "/devices/:id", false],
@@ -444,10 +517,10 @@ describe("consoleRedirects", () => {
       ["/connectors", null, "/sources", false],
       ["/trust-keys", null, "/security", false],
       ["/people", null, "/members", false],
-      ["/governance", null, "/permissions", false],
       ["/pod", null, "/status", false],
       ["/sessions/:id", null, "/open/session/:id", false],
       ["/runs", null, "/home", false],
+      ["/settings", null, "/settings/security", false],
     ]);
   });
 
@@ -526,29 +599,30 @@ describe("Projects (decision 8ec6b558)", () => {
   });
 });
 
-describe("Running the pod: Status, Safety and Updates (founder, 10–11 Dec 2026)", () => {
-  const row = (id: string) =>
-    navFor("admin")
-      .flatMap((g) => g.sections)
-      .find((s) => s.section.id === id);
-
-  it("splits the old Pod section: Status, then Safety with the audit log last, then Updates, admin-only", () => {
-    expect(row("status")?.href).toBe("/status");
-    expect(row("status")?.pages.map((i) => [i.id, i.audience])).toEqual([
+describe("Status and Safety: sections Settings opens, with a page of their own", () => {
+  it("still lists their parts on their page, the audit log last, admin-only", () => {
+    const parts = (id: "status" | "safety") =>
+      sectionPagesFor(navSection(id), "admin").map((i) => [i.id, i.audience]);
+    expect(navSection("status").href).toBe("/status");
+    expect(parts("status")).toEqual([
       ["health", "admin"],
       ["storage", "admin"],
       ["errors", "admin"],
     ]);
-    expect(row("safety")?.href).toBe("/safety");
-    expect(row("safety")?.pages.map((i) => [i.id, i.audience])).toEqual([
+    expect(navSection("safety").href).toBe("/safety");
+    expect(parts("safety")).toEqual([
       ["security", "admin"],
       ["keys", "admin"],
       ["backups", "admin"],
       ["audit", "admin"],
     ]);
-    expect(row("updates")?.href).toBe("/updates");
-    expect(row("updates")?.pages).toEqual([]);
-    expect(navSection("updates").landing).toBe("updates");
+    for (const id of ["status", "safety"] as const) {
+      expect(MENU_SECTIONS.map((s) => s.id)).not.toContain(id);
+      expect(sectionPagesFor(navSection(id), "member")).toEqual([]);
+    }
+  });
+
+  it("names the pod's pages", () => {
     expect(navLabel("updates")).toBe("Pod updates");
     expect(activeNavId("/updates")).toBe("updates");
     expect(navLabel("health")).toBe("Pod health");
@@ -571,25 +645,8 @@ describe("Running the pod: Status, Safety and Updates (founder, 10–11 Dec 2026
   });
 });
 
-describe("Views and Building blocks (founder, 19-20 Dec 2026)", () => {
-  const row = (id: string, role: "admin" | "member") =>
-    navFor(role)
-      .flatMap((g) => g.sections)
-      .find((s) => s.section.id === id);
-
-  it("are three pages of the Display section for an admin, none a member's row of its own", () => {
-    expect(row("display", "admin")?.pages.map((p) => p.href)).toEqual([
-      "/views",
-      "/pages",
-      "/building-blocks",
-    ]);
-    for (const id of ["views", "buildingBlocks"]) {
-      expect(row(id, "admin"), id).toBeUndefined();
-      expect(row(id, "member"), id).toBeUndefined();
-    }
-  });
-
-  it("opens each and lights it up, its parts and the interim places too", () => {
+describe("Views, Building blocks and Pages (founder, 19-20 Dec 2026)", () => {
+  it("opens each and lights it up, its parts too", () => {
     expect(navLabel("views")).toBe("Views");
     expect(navLabel("buildingBlocks")).toBe("Building blocks");
     expect(activeNavId("/views")).toBe("views");
@@ -600,19 +657,8 @@ describe("Views and Building blocks (founder, 19-20 Dec 2026)", () => {
     expect(activeNavId("/building-blocks/renderers")).toBe("buildingBlocks");
   });
 
-  it("says Display only as the section's name, and the old Display page is no address", () => {
-    // The section is Display (founder, 21 Dec 2026); no page item or href is.
-    const words = NAV_ITEMS.flatMap((i) => [i.id, i.label, i.href]);
-    expect(words.filter((w) => /display/i.test(w))).toEqual([]);
-    expect(navSection("display").label).toBe("Display");
-  });
-
   it("keeps Pages out of Data: a member's page, the Documents list with an html preset", () => {
-    expect(navSection("data").pages).toEqual([
-      "kinds",
-      "entities",
-      "documents",
-    ]);
+    expect(navSection("data").pages).not.toContain("pages");
     expect(navItem("pages").audience).toBe("member");
     expect(navItem("pages").href).toBe("/pages");
     expect(navLabel("pages")).toBe("Pages");
@@ -620,22 +666,17 @@ describe("Views and Building blocks (founder, 19-20 Dec 2026)", () => {
   });
 });
 
-describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
+describe("Team, Know-how, access and AI providers", () => {
   const row = (id: string, role: "admin" | "member" = "admin") =>
     navFor(role)
       .flatMap((g) => g.sections)
       .find((s) => s.section.id === id);
 
-  it("puts People, Agents and Permissions in Team; Permissions lands on its roles-first home and lists Roles and Exceptions", () => {
-    expect(row("people")?.href).toBe("/members");
+  it("names people, agents, roles and exceptions", () => {
+    expect(row("team")?.href).toBe("/members");
     expect(navLabel("members")).toBe("People");
-    expect(row("agents")?.href).toBe("/agents");
-    expect(row("permissions")?.href).toBe("/permissions");
-    expect(navSection("permissions").landing).toBe("permissions");
-    expect(row("permissions")?.pages.map((p) => p.id)).toEqual([
-      "permRoles",
-      "approvals",
-    ]);
+    expect(navLabel("agents")).toBe("Agents");
+    expect(settingsHref("roles")).toBe(navHref("permissions"));
     expect(navLabel("permRoles")).toBe("Roles");
     expect(navLabel("approvals")).toBe("Exceptions");
     // Limits and Calibration stay folded under Exceptions (its tabs).
@@ -648,7 +689,7 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
     expect(navItem("whoCan").within).toBe("permissions");
     expect(NAV_SECTIONS.flatMap((s) => s.pages)).not.toContain("whoCan");
     expect(activeNavId("/access")).toBe("permissions");
-    expect(activeSectionId("/access")).toBe("permissions");
+    expect(activeSettingsPage("/access")).toBe("roles");
     // A role's page lights Roles, not the home.
     expect(activeNavId("/permissions/roles/agent-read-propose")).toBe(
       "permRoles"
@@ -679,7 +720,7 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
   });
 
   it("names the Intelligence page AI providers, on its own route", () => {
-    expect(row("aiProviders")?.href).toBe("/intelligence");
+    expect(settingsHref("aiProviders")).toBe("/intelligence");
     expect(navLabel("intelligence")).toBe("AI providers");
     expect(activeNavId("/intelligence/services/s1")).toBe("intelligence");
   });
@@ -690,58 +731,12 @@ describe("Team, Know-how and AI providers (founder, 10–11 Dec 2026)", () => {
     expect(bare("/people")).toEqual([
       { source: "/people", destination: "/members", permanent: false },
     ]);
-    // Follows Permissions' row wherever it lands.
     expect(bare("/governance")).toEqual([
       {
         source: "/governance",
-        destination: navSection("permissions").href,
+        destination: navHref("permissions"),
         permanent: false,
       },
     ]);
-  });
-
-  it("never widens what a member sees: the same pages or fewer", () => {
-    // Every page a member's sidebar reaches (a row's landing or a listed
-    // page), against what it reached before the regroup (backend 66e87602):
-    // a regroup moves rows, it never opens a page.
-    const pages = (role: "admin" | "member") =>
-      navFor(role)
-        .flatMap((g) => g.sections)
-        .flatMap((s) => [
-          ...(s.section.landing ? [s.section.landing] : []),
-          ...s.pages.map((p) => p.id),
-        ])
-        .filter((id) => navVisibleTo(navItem(id as never), role))
-        .sort();
-    expect(pages("member")).toEqual(
-      [
-        "automations",
-        // Data › Documents (founder, 17 Dec 2026): their own floor.
-        "documents",
-        // Data › Pages (founder, 19-20 Dec 2026): the same floored door
-        // with the html preset.
-        "pages",
-        "home",
-        "members",
-        "processes",
-        "projects",
-        "review",
-        "rules",
-        "skills",
-        // Sources: their own list (route-policy).
-        "sources",
-        "spaces",
-        "tools",
-        // Engine, Tools and Know-how came back to the member console
-        // (founder, 15 Dec 2026), pages a member already opened by link;
-        // Marketplace stays out of it.
-      ].sort()
-    );
-    // A member's row never leads to an admin hub.
-    const hubs = NAV_SECTIONS.filter((s) => !s.landing).map((s) => s.href);
-    const memberRows = navFor("member")
-      .flatMap((g) => g.sections)
-      .map((s) => s.href);
-    expect(memberRows.filter((h) => hubs.includes(h))).toEqual([]);
   });
 });

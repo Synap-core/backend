@@ -50,6 +50,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { WIDGET_DEFINITIONS } from "@synap-core/types/renderables";
+import { ConsoleRoleProvider } from "../../(admin)/components/side-nav-role";
 import { CellView, cellTitle } from "./cell-view";
 import { DesktopWindowProvider } from "../../_lib/desktop-window";
 import { installHostModulesForTest } from "../../_lib/object/content/host-modules-fixture";
@@ -201,9 +202,18 @@ describe("/open/cell/<key>", () => {
     expect(out).toContain("Used in");
     expect(out).toContain(`href="/open/view/${VIEW_ID}"`);
     expect(out).toContain("Sales board");
-    // A kind's row opens THAT kind's page, where its Default view is.
-    expect(out).toContain('href="/kinds/deal"');
+    // A kind's page is the admin's: a member reads the name, with no door.
+    expect(out).toContain("Deal");
+    expect(out).not.toContain('href="/kinds/deal"');
     expect(out).not.toContain("Not this one");
+    // An admin's kind row opens THAT kind's page (its Default view).
+    expect(
+      renderToStaticMarkup(
+        <ConsoleRoleProvider role="admin">
+          <CellView id={KEY} />
+        </ConsoleRoleProvider>
+      )
+    ).toContain('href="/kinds/deal"');
   });
 
   it("a failed read of where it is placed says so, never 'not placed'", () => {

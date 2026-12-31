@@ -570,6 +570,8 @@ describe("the read allowlist", () => {
         "palette.search",
         // Frame contract 69: where a typed line could be sent.
         "palette.route",
+        // Frame contract 72: who runs the conversation it would go to.
+        "sendLine.preview",
         // Frame contract 60: what a board places.
         "cellInstances.get",
         "page.read",
@@ -580,6 +582,8 @@ describe("the read allowlist", () => {
         "slides.get",
         // Frame contract 67: the picture of an HTML page.
         "documents.picture",
+        // Frame contract 73: a page edited by hand.
+        "pageLayout.get",
       ].sort()
     );
   });
