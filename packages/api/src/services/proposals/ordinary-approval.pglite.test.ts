@@ -660,7 +660,7 @@ describe("what is judged is what the approval reads: beside the change", () => {
     authorshipMode: "agent",
     sessionSource: "derived",
     projectPlacement: "explicit",
-    sourceDocumentIds: [randomUUID()],
+    sourceDocumentIds: [],
     duplicateCheck: { status: "clear", subject: "Ada", candidates: [] },
   };
   const homes = (byWorkspace: Record<string, number>, byProject = {}) => ({
@@ -697,6 +697,7 @@ describe("what is judged is what the approval reads: beside the change", () => {
 
   it.each<[string, Record<string, unknown>]>([
     ["a channel binding", { bindings: [{ externalChannelId: "1" }] }],
+    ["a document to link", { sourceDocumentIds: [randomUUID()] }],
     ["an attached file", { sourceFile: { documentId: "d" } }],
     ["a choice per item", { dispositions: { a: { status: "accept" } } }],
     ["an earlier attempt's record", { materialized: { entityIds: [] } }],
@@ -750,8 +751,11 @@ describe("what is judged is what the approval reads: beside the change", () => {
     }
   });
 
-  it("the same under a batch's request-shaped data", async () => {
-    const data = batch({}, { data: { sourceFile: { documentId: "d" } } });
+  it.each<[string, Record<string, unknown>]>([
+    ["a file", { sourceFile: { documentId: "d" } }],
+    ["a document to link", { sourceDocumentIds: [randomUUID()] }],
+  ])("under a batch's request-shaped data: %s", async (_what, inner) => {
+    const data = batch({}, { data: inner });
     expect(await verdictOfRow(await file({ data }))).toEqual(NOT_ORDINARY);
   });
 

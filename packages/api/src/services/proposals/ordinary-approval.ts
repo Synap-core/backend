@@ -225,10 +225,10 @@ const ORDINARY_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   "operations",
   "graphSource",
   "idempotencyKey",
-  "sourceDocumentIds",
   "proposalProvenance",
   "requiredLinks",
   // Narrowed by value below.
+  "sourceDocumentIds",
   "homes",
   "bindings",
   "dispositions",
@@ -243,6 +243,8 @@ const ORDINARY_BATCH_INNER_KEYS: ReadonlySet<string> = new Set([
   "sourceDocumentIds",
 ]);
 
+const isEmptyList = (v: unknown): boolean => Array.isArray(v) && v.length === 0;
+
 /** Is this one key beside the change harmless to approve unseen? */
 function isOrdinarySibling(
   key: string,
@@ -255,6 +257,9 @@ function isOrdinarySibling(
     return !!bag && Object.keys(bag).length === 0;
   };
   switch (key) {
+    // The approval links these documents to what it creates.
+    case "sourceDocumentIds":
+      return isEmptyList(value);
     // Where the records go: no project, and no space but the request's own.
     case "homes": {
       const homes = asBag(value);
@@ -267,15 +272,13 @@ function isOrdinarySibling(
     }
     // Binds a chat channel to a new record.
     case "bindings":
-      return Array.isArray(value) && value.length === 0;
+      return isEmptyList(value);
     // Drops or edits ops.
     case "dispositions":
       return emptyBag(value);
     // Its twins are kept beside the new record: the person reads them first.
-    case "duplicateCheck": {
-      const candidates = asBag(value)?.candidates;
-      return Array.isArray(candidates) && candidates.length === 0;
-    }
+    case "duplicateCheck":
+      return isEmptyList(asBag(value)?.candidates);
     // Files what is created into the project the request is filed in.
     case "projectId":
       return value === p.projectId;
@@ -347,7 +350,11 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
       ORDINARY_BATCH_DOORS.has(`${p.targetType}/${p.proposalType}`) &&
       besideIsOrdinary() &&
       !!inner &&
-      Object.keys(inner).every((k) => ORDINARY_BATCH_INNER_KEYS.has(k)) &&
+      Object.entries(inner).every(
+        ([key, value]) =>
+          ORDINARY_BATCH_INNER_KEYS.has(key) &&
+          (key !== "sourceDocumentIds" || isEmptyList(value))
+      ) &&
       ops.length <= ORDINARY_COMPOSITE_MAX_OPS &&
       ops.every((raw) => {
         const op = asBag(raw);
