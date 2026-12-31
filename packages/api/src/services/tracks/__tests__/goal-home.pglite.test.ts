@@ -592,7 +592,7 @@ describe("a person who may only ask", () => {
     );
 
   it("an editor's yes opens their goal and its home: both are theirs", async () => {
-    const synap = await project("Asked");
+    const synap = await project("Only asked");
     await start(synap, "Pricing", {}, caller(U, true));
     const request = await stored(M);
     await approve(X, request);
@@ -639,6 +639,10 @@ describe("a person who may only ask", () => {
       `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
       [randomUUID(), gone]
     );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
+      [randomUUID(), W, gone]
+    );
     const closed = async (name: string) => {
       const id = randomUUID();
       await q(
@@ -667,12 +671,19 @@ describe("a person who may only ask", () => {
     for (const g of again)
       expect(await peopleOf(g.id)).toEqual([{ user_id: gone, owner: gone }]);
 
+    const left = "Its person has left. Start a new goal.";
+    // The space, not the pod.
+    await q(`delete from workspace_members where user_id = $1`, [gone]);
+    await expect(approve(X, second)).rejects.toThrow(left);
+    // The pod: what was shared with them does not count.
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'guest')`,
+      [randomUUID(), synap, gone]
+    );
     await q(`update pod_members set removed_at = now() where user_id = $1`, [
       gone,
     ]);
-    await expect(approve(X, second)).rejects.toThrow(
-      "Its person has left. Start a new goal."
-    );
+    await expect(approve(X, second)).rejects.toThrow(left);
     expect(
       (await goalsIn(synap)).filter((g) => g.name === "Learn")
     ).toHaveLength(1);

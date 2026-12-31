@@ -1024,6 +1024,39 @@ describe("what an approval starts is its person's", () => {
     ).toEqual([{ user_id: ANA }]);
   });
 
+  /** Somebody new in the space. */
+  const member = async (role: "viewer" | "editor") => {
+    const id = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      `${id}@x.test`,
+    ]);
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), SPACE, id, role]
+    );
+    return id;
+  };
+
+  it("no session on the yes of somebody who may not start one, or in a project its person cannot open", async () => {
+    const row = await start("focus_session", "create", { goal: "Sort" });
+    expect(await approve(row, await member("viewer"))).not.toBe("applied");
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, name, user_id, status) values ($1,'Kept by Ben',$2,'active')`,
+      [project, BEN]
+    );
+    const elsewhere = await start("focus_session", "create", { goal: "Sort" });
+    expect(await approve({ ...elsewhere, projectId: project }, BEN)).toMatch(
+      /cannot open its project/
+    );
+    expect(
+      await q(`select 1 from focus_sessions where id = any($1)`, [
+        [row.targetId, elsewhere.targetId],
+      ])
+    ).toEqual([]);
+  });
+
   const SENTENCE = {
     trigger: {
       triggerType: "event",
@@ -1118,21 +1151,37 @@ describe("what an approval starts is its person's", () => {
         [ruleId]
       );
     const before = await flow();
+    const editOf = (person: string) =>
+      start(
+        "rule",
+        "update",
+        {
+          id: ruleId,
+          intent: "Other words",
+          scope,
+          sentence: {
+            ...SENTENCE,
+            actions: [{ type: "notify", config: { message: "Other" } }],
+          },
+        },
+        person
+      );
+    const theirs = await editOf(await member("editor"));
+    expect(await approve(theirs, BEN)).toMatch(/Only this automation's owner/);
+    // Nor does somebody who left the space get a rule there.
+    expect(await approve(await editOf(CARL), BEN)).toMatch(
+      /is not in this space/
+    );
     const carls = await start(
       "rule",
-      "update",
-      {
-        id: ruleId,
-        intent: "Carl's words",
-        scope,
-        sentence: {
-          ...SENTENCE,
-          actions: [{ type: "notify", config: { message: "Carl's" } }],
-        },
-      },
+      "create",
+      { intent: "Carl's rule", scope, sentence: SENTENCE },
       CARL
     );
-    expect(await approve(carls, BEN)).toMatch(/Only this automation's owner/);
+    expect(await approve(carls, BEN)).toMatch(/is not in this space/);
+    expect(await q(`select 1 from skills where body='Carl''s rule'`)).toEqual(
+      []
+    );
     expect(await flow()).toEqual(before);
     expect(await q(`select body from skills where id=$1`, [ruleId])).toEqual([
       { body: "Ana's own" },
@@ -1272,15 +1321,7 @@ describe("what an approval starts is its person's", () => {
   );
 
   it("a session for a person who may only ask there: the yes starts it", async () => {
-    const mia = randomUUID();
-    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
-      mia,
-      `${mia}@x.test`,
-    ]);
-    await q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer')`,
-      [randomUUID(), SPACE, mia]
-    );
+    const mia = await member("viewer");
     const row = await start("focus_session", "create", { goal: "Sort" }, mia);
     expect(await approve(row, BEN)).toBe("applied");
     expect(

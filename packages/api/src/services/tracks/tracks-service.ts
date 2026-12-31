@@ -1253,7 +1253,7 @@ export async function startTrack(
   // (`builtin:reopened-goal-told`). A record its owner says yes to turning into
   // a goal stays theirs. Anything else is the actor's.
   const goalUserId =
-    replaces?.track.userId ??
+    replaces?.person ??
     (mayStartId === source?.ownerPersonId ? mayStartId : actor.userId);
 
   // Advisory, computed from the method AS IT STANDS (what would be pinned).
@@ -1974,7 +1974,8 @@ async function assertReplaceableTrack(
       message: `Only the owner or the judge of "${old.name}" can reopen it.`,
     });
   }
-  // It is theirs again, and its checks run as them: not once they have left.
+  // It is theirs again, and its checks run as them: not once they have left the
+  // pod, or can no longer open the goal's project.
   const db = await getDb();
   const person = await resolveGoalOwnerPerson(old.userId, owner);
   const [here] = await db
@@ -1985,7 +1986,12 @@ async function assertReplaceableTrack(
     .from(projectTracks)
     .where(eq(projectTracks.id, old.id))
     .limit(1);
-  if (!here?.person || !here.owner) {
+  if (
+    !here?.person ||
+    !here.owner ||
+    !(await loadVisibleProject(db, old.projectId, person)) ||
+    !(await loadVisibleProject(db, old.projectId, owner))
+  ) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message: "Its person has left. Start a new goal.",

@@ -64,6 +64,7 @@ import {
 } from "drizzle-orm";
 import { alias, QueryBuilder } from "drizzle-orm/pg-core";
 import { db } from "@synap/database";
+import { belongsToRoomSpace } from "@synap/database/channel-visibility";
 import {
   artifacts,
   channelMembers,
@@ -95,16 +96,26 @@ const qb = new QueryBuilder();
  * entry"). `outer.id IN (…)` keeps the only outer reference at top level.
  */
 function rosterSessionIds(userId: string) {
-  const seats = rosterSeats(eq(channelMembers.memberId, userId)).as("seats");
+  const seats = rosterSeats(eq(channelMembers.memberId, userId), userId).as(
+    "seats"
+  );
   return qb.select({ id: seats.sessionId }).from(seats);
 }
+
+/** A person's seat in a session room holds while they belong to its space. */
+const seatHoldsInRoom = (person: string | AnyColumn): SQL =>
+  or(isNull(channels.workspaceId), belongsToRoomSpace(person))!;
 
 /**
  * The ONE join that says "a human seat on a session's own minted room" —
  * `(sessionId, memberId)` pairs narrowed by `narrow`. Both the read predicate
- * and the audience helper below go through it.
+ * and the audience helper below go through it. `person` is whose seats they
+ * are, when `narrow` keeps one person's.
  */
-function rosterSeats(narrow: SQL) {
+function rosterSeats(
+  narrow: SQL,
+  person: string | AnyColumn = channelMembers.memberId
+) {
   return (
     qb
       .select({
@@ -128,7 +139,8 @@ function rosterSeats(narrow: SQL) {
           eq(channels.contextObjectType, SESSION_ROOM_CONTEXT_TYPE),
           narrow,
           eq(channelMembers.memberKind, ChannelMemberKind.HUMAN),
-          eq(users.userType, "human")
+          eq(users.userType, "human"),
+          seatHoldsInRoom(person)
         )
       )
   );
@@ -170,7 +182,8 @@ function rosterSeatOnSessionRow(userId: string): SQL {
           eq(channels.contextObjectType, SESSION_ROOM_CONTEXT_TYPE),
           eq(channelMembers.memberId, userId),
           eq(channelMembers.memberKind, ChannelMemberKind.HUMAN),
-          eq(users.userType, "human")
+          eq(users.userType, "human"),
+          seatHoldsInRoom(userId)
         )
       )
   );

@@ -5,7 +5,7 @@ import { ProposalStatus } from "@synap/database/schema";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
 import { isEditBase } from "../../../services/proposals/edit-base.js";
-import { personOfApprovedRequest } from "../../../services/proposals/approved-request.js";
+import { personInRequestSpace } from "../../../services/proposals/approved-request.js";
 import { personIsApproving } from "../../../services/capabilities/skill-born-approved.js";
 
 /**
@@ -110,7 +110,7 @@ export function registerRuleExecutors(): void {
         // The approver gives the right to create it: no agentUserId, so the
         // re-entrant gate auto-grants. The rule is the request's person's.
         userId,
-        ownerUserId: await personOfApprovedRequest(proposal, userId),
+        ownerUserId: await personInRequestSpace(proposal, userId),
         agentUserId: undefined,
         // An agent's rule: the compiled automation's actor is that agent, and
         // its status reads whether a person (not an agent reviewer) approved.
@@ -276,7 +276,7 @@ export function registerRuleExecutors(): void {
       const result = await updateRuleGoverned({
         userId,
         // An automation this edit makes is the request's person's.
-        ownerUserId: await personOfApprovedRequest(proposal, userId),
+        ownerUserId: await personInRequestSpace(proposal, userId),
         agentUserId: undefined,
         ...(proposal.agentUserId
           ? {

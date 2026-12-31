@@ -15,7 +15,10 @@ import { protectedProcedure } from "../../trpc.js";
 import { AccessContext } from "../../access/index.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 
-import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import {
+  canUserSeeChannel,
+  channelVisibilityWhere,
+} from "../../utils/channel-visibility.js";
 import { emitChatMessageChanged } from "../../utils/chat-message-changed.js";
 
 import {
@@ -461,7 +464,10 @@ export const messagingProcedures = {
           message: "Channel not found",
         });
       }
-      if (channel.userId !== ctx.userId) {
+      if (
+        channel.userId !== ctx.userId ||
+        !(await canUserSeeChannel(db, channel.id, ctx.userId))
+      ) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Access denied" });
       }
 
@@ -573,7 +579,10 @@ export const messagingProcedures = {
           message: "Channel not found",
         });
       }
-      if (channel.userId !== ctx.userId) {
+      if (
+        channel.userId !== ctx.userId ||
+        !(await canUserSeeChannel(db, channel.id, ctx.userId))
+      ) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Access denied" });
       }
 

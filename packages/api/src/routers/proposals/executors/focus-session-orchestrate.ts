@@ -43,7 +43,7 @@ export function registerFocusSessionOrchestrateExecutor(): void {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message:
-            "These sessions belong to the person who asked: only they can approve this. Nothing was started.",
+            "This work belongs to the person who asked: only they can approve this. Nothing was started.",
         });
       }
 
