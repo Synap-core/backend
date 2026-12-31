@@ -583,13 +583,23 @@ describe("a remembered fact in a session that asks first", () => {
   // Deleting a remembered fact is a write too.
   const FACT = randomUUID();
   it("DELETE /memory/{id}: refused (409 SESSION_ASKS_FIRST) in the forced session", async () => {
-    const answer = await send("DELETE", `/memory/${FACT}?userId=${ME.userId}`, undefined, FORCED);
+    const answer = await send(
+      "DELETE",
+      `/memory/${FACT}?userId=${ME.userId}`,
+      undefined,
+      FORCED
+    );
     expect(answer.status, JSON.stringify(answer.body)).toBe(409);
     expect(answer.body.code).toBe("SESSION_ASKS_FIRST");
   }, 60_000);
 
   it("control: DELETE /memory/{id} in an open session goes through", async () => {
-    const answer = await send("DELETE", `/memory/${FACT}?userId=${ME.userId}`, undefined, OPEN);
+    const answer = await send(
+      "DELETE",
+      `/memory/${FACT}?userId=${ME.userId}`,
+      undefined,
+      OPEN
+    );
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
   }, 60_000);
 
