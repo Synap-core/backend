@@ -40,7 +40,7 @@ export const EMBED_FIELDS = {
 
 const UUID = new RegExp(`^${UUID_SOURCE}$`, "i");
 export const readUuid = (value: unknown, what: string): string =>
-  typeof value === "string" && UUID.test(value)
+  typeof value === "string"
     ? value.toLowerCase()
     : fail(`${what} has no usable id.`);
 
@@ -67,7 +67,7 @@ export function embedOf(o: PlacedEmbed | { kind: string }): EmbedInput | null {
   if (o.kind === "view" && "viewId" in o)
     return { directive: "synap-view", ref: { viewId: o.viewId } };
   if (o.kind === "item" && "entityId" in o)
-    return { directive: "synap-entity", ref: { id: o.entityId } };
+    return { directive: "synap-entity", ref: { entityId: o.entityId } };
   return null;
 }
 
@@ -88,7 +88,8 @@ export const embedHtml = (
   slot: string,
   o: PlacedEmbed,
   lang: EmbedLanguage
-): string => slotHtml(o.kind, slot, embedTitle(o), WORDS[lang].shown);
+): string =>
+  `${slotHtml(o.kind, slot, embedTitle(o), WORDS[lang].shown)}<!--${JSON.stringify(embedOf(o)?.ref)}-->`;
 
 // ---------------------------------------------------------------------------
 // What this version does not know
@@ -147,10 +148,17 @@ export function kindOf<K extends string>(
       Object.entries(own).filter(([field]) => !stands(field))
     );
   const { kind } = was;
-  if (typeof kind !== "string" || !KIND.test(kind) || kind === "unknown")
+  if (
+    what === "A block" &&
+    (typeof kind !== "string" || !KIND.test(kind) || kind === "unknown")
+  )
     return fail(`${what} has no usable kind.`);
   const kept: Kept = { kind: "unknown", was };
-  if (!isKnown(kind)) return { kind: null, fields: own, kept };
+  if (!isKnown(kind))
+    return what === "A block"
+      ? fail(`${what} is of no known kind.`)
+      : { kind: null, fields: own, kept };
+  if (what === "An object") return { kind, fields: own, kept };
   const { was: _was, ...where } = own;
   return { kind, fields: { ...where, ...was }, kept };
 }

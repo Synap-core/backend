@@ -184,7 +184,6 @@ function readObject(raw: unknown, taken: Set<string>): SlideObject {
     return readKnown(kind, o, placed);
   } catch (error) {
     // What another version placed is never the reason a deck is refused.
-    if (kept && error instanceof Problem) return { ...placed, ...kept };
     throw error;
   }
 }

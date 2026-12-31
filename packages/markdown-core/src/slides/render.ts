@@ -82,7 +82,7 @@ export function objectBody(o: SlideObject, lang: EmbedLanguage = "en"): string {
     case "item":
       return embedHtml(o.id, o, lang);
     case "unknown":
-      return keptHtml(lang);
+      return `${keptHtml(lang)}<!--${JSON.stringify(o.was)}-->`;
   }
 }
 
