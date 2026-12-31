@@ -7,8 +7,8 @@
  * the action comes in by (the REST messaging door, a capability verb).
  */
 
-import { db, and, eq } from "@synap/database";
-import { messagingAccounts } from "@synap/database/schema";
+import { db, and, eq, podParticipantWhere } from "@synap/database";
+import { messagingAccounts, users } from "@synap/database/schema";
 
 /** The one predicate: `userId` holds a messaging account with this provider id. */
 export async function callerOwnsMessagingAccount(
@@ -39,12 +39,14 @@ export function isUnipileHost(hostname: string): boolean {
 }
 
 export type UnipileAccountScope =
+  /** Not the messaging provider's host: nothing to check here. */
+  | { kind: "not_provider" }
   /**
-   * The path names no account (hosted-auth link), or the host is not the
-   * provider's. `named` are the accounts the query or body names: each must
-   * be the caller's.
+   * The provider, but the path names no account (hosted-auth link).
+   * `named` are the accounts the query or body names: each must be the
+   * caller's.
    */
-  | { kind: "none"; named: string[] }
+  | { kind: "no_account"; named: string[] }
   /**
    * The path names this account (`/{account_id}/...`, `/accounts/{id}`); any
    * account the query or body names is this same one (else `refuse`).
@@ -105,7 +107,7 @@ function unipileAccountOfSegments(
     }
     return { kind: "account", accountId: second };
   }
-  if (ACCOUNTLESS_ROOTS.has(root)) return { kind: "none", named: [] };
+  if (ACCOUNTLESS_ROOTS.has(root)) return { kind: "no_account", named: [] };
   return { kind: "account", accountId: root };
 }
 
@@ -145,62 +147,101 @@ export function filterUnipileAccountList(
   return { ok: true, body: next };
 }
 
-const ACCOUNT_KEYS = new Set(["account_id", "accountId", "accounts"]);
+/** A key names an account when, lower-cased with `_` and `-` dropped, it is one of these. */
+const ACCOUNT_KEY_FORMS = new Set([
+  "accountid",
+  "accountids",
+  "accounts",
+  "account",
+]);
+const MAX_DEPTH = 6;
+/** What a plain provider account id looks like. Anything else is refused. */
+const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,199}$/;
 
-function collectNamedAccounts(value: unknown, out: string[], depth = 0): void {
-  if (depth > 6 || value === null || typeof value !== "object") return;
-  if (Array.isArray(value)) {
-    for (const v of value) collectNamedAccounts(v, out, depth + 1);
-    return;
-  }
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (ACCOUNT_KEYS.has(k)) {
-      const items = Array.isArray(v) ? v : [v];
-      for (const item of items) {
-        if (typeof item === "string" || typeof item === "number") {
-          for (const part of String(item).split(",")) {
-            if (part.trim()) out.push(part.trim());
-          }
-        }
-      }
-    } else {
-      collectNamedAccounts(v, out, depth + 1);
-    }
-  }
+function isAccountKey(key: string): boolean {
+  return ACCOUNT_KEY_FORMS.has(key.toLowerCase().replace(/[_-]/g, ""));
 }
 
-/** Every account the query string or the body names (`account_id`, `accountId`, `accounts`). */
+/** Read the ids of one account-named value into `out`; false when it is not plain ids. */
+function readAccountValue(value: unknown, out: string[]): boolean {
+  const items = Array.isArray(value) ? value : [value];
+  if (items.length === 0 || items.length > 100) return false;
+  for (const item of items) {
+    if (typeof item !== "string") return false;
+    for (const part of item.split(",")) {
+      const id = part.trim();
+      if (!PLAIN_ID.test(id)) return false;
+      out.push(id);
+    }
+  }
+  return true;
+}
+
+/** Walk a parsed body; false when an account-named value is not plain ids, or it is nested too deep. */
+function collectNamedAccounts(
+  value: unknown,
+  out: string[],
+  depth = 0
+): boolean {
+  if (value === null || typeof value !== "object") return true;
+  if (depth > MAX_DEPTH) return false;
+  const entries = Array.isArray(value)
+    ? value.map((v) => ["", v] as const)
+    : Object.entries(value as Record<string, unknown>);
+  for (const [k, v] of entries) {
+    if (k && isAccountKey(k)) {
+      if (!readAccountValue(v, out)) return false;
+    } else if (!collectNamedAccounts(v, out, depth + 1)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Every account the query string or the body names, or null when the call
+ * cannot be read safely: an account-named value that is not a plain id (or a
+ * list of them), nesting past the limit, or a body that is neither JSON nor
+ * form fields nor empty.
+ */
 function accountsNamedOutsidePath(
   query: URLSearchParams,
   body: unknown
-): string[] {
+): string[] | null {
   const out: string[] = [];
-  for (const key of ACCOUNT_KEYS) {
-    for (const v of query.getAll(key)) {
-      for (const part of v.split(",")) if (part.trim()) out.push(part.trim());
-    }
+  for (const [k, v] of query) {
+    if (isAccountKey(k) && !readAccountValue(v, out)) return null;
   }
-  let parsed = body;
+  let parsed: unknown = body;
   if (typeof body === "string") {
     try {
       parsed = JSON.parse(body);
     } catch {
-      parsed = undefined;
+      if (/^\s*[{[]/.test(body)) return null;
+      parsed = Object.fromEntries(new URLSearchParams(body));
     }
+  } else if (body !== undefined && body !== null && typeof body !== "object") {
+    return null;
+  } else if (
+    ArrayBuffer.isView(body) ||
+    body instanceof ArrayBuffer ||
+    (typeof Blob !== "undefined" && body instanceof Blob)
+  ) {
+    return null;
   }
-  collectNamedAccounts(parsed, out);
-  return out;
+  return collectNamedAccounts(parsed, out) ? out : null;
 }
 
 /**
  * ONE pure derivation of the account a call acts on, from the URL it will
  * really be sent to (the composed one). No database read. A host that is not
- * the provider's (`unipile.com` or a subdomain, any case) is `none` with
- * nothing named. On the provider's host: the account its path names (after a
- * leading version segment) and any account the query or body names
- * (`account_id`, `accountId`, `accounts`). When the path names an account,
- * every other named one must be that same account, else `refuse`. The caller
- * then checks `accountsToCheck(scope)` with `callerOwnsMessagingAccount`.
+ * the provider's (`unipile.com` or a subdomain, any case) is `not_provider`.
+ * On the provider's host: the account its path names (after a leading version
+ * segment) and any account the query or body names (`account_id`,
+ * `accountId`, `accounts` and the same keys in any case or with `_` / `-`
+ * moved). When the path names an account, every other named one must be that
+ * same account. Anything it cannot read safely is `refuse`. The caller then
+ * checks `accountsToCheck(scope)` with `callerOwnsMessagingAccount`.
  */
 export function deriveMessagingAccountScope(args: {
   method: string;
@@ -209,25 +250,26 @@ export function deriveMessagingAccountScope(args: {
   body: unknown;
 }): UnipileAccountScope {
   const { method, url, query, body } = args;
-  if (!isUnipileHost(url.hostname)) return { kind: "none", named: [] };
+  if (!isUnipileHost(url.hostname)) return { kind: "not_provider" };
   const scope = unipileAccountOfSegments(
     method,
     withoutVersion(url.pathname.split("/").filter((s) => s.length > 0))
   );
   if (scope.kind === "refuse") return scope;
   const named = accountsNamedOutsidePath(query, body);
+  if (!named) return { kind: "refuse" };
   if (scope.kind === "account") {
     return named.every((n) => n === scope.accountId)
       ? scope
       : { kind: "refuse" };
   }
-  return { ...scope, named };
+  return { ...scope, named } as UnipileAccountScope;
 }
 
 /** The accounts the caller must own for this scope to go through. */
 export function accountsToCheck(scope: UnipileAccountScope): string[] {
   if (scope.kind === "account") return [scope.accountId];
-  if (scope.kind === "refuse") return [];
+  if (scope.kind === "refuse" || scope.kind === "not_provider") return [];
   return scope.named;
 }
 
@@ -243,4 +285,19 @@ export async function checkMessagingAccountScope(
     }
   }
   return scope;
+}
+
+/**
+ * Does the pod have more than one person? An account the provider lists that
+ * nobody holds can be handed to the caller only on a pod of one: with several
+ * people it could be somebody else's, so it is claimed only through the hosted
+ * sign-in (`messaging-claim-state.ts`).
+ */
+export async function podHasSeveralMembers(): Promise<boolean> {
+  const rows = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(podParticipantWhere(users.id))
+    .limit(2);
+  return rows.length > 1;
 }
