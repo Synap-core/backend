@@ -65,6 +65,7 @@ import { othersMayOpenSession } from "../../../access/session-visibility.js";
 import { emitAiCorrection } from "../../../utils/ai-feedback-events.js";
 import { ordinaryApprovalVerdict } from "../../../services/proposals/ordinary-approval.js";
 import { pauseEarnedRuleAfterReverts } from "../../../services/proposals/recommend-tighten.js";
+import { applyCleanupPack } from "../executors/pod-hygiene.js";
 import { loadDecisions } from "../../../services/session-document/closing-report.js";
 import { channelsRouter } from "../../channels.js";
 
@@ -593,5 +594,40 @@ describe("an earned rule of Ana's agent", () => {
   it("pauses on her own undos, and never on another's", async () => {
     expect(await pauseEarnedRuleAfterReverts(await ruleOf(ANA))).toBe(true);
     expect(await pauseEarnedRuleAfterReverts(await ruleOf(BEN))).toBe(false);
+  });
+});
+
+describe("a cleanup approved by somebody else", () => {
+  it("neither ends a personal request nor says anything of it", async () => {
+    const [target, packId] = [ids[BEN]!.personalPending!, randomUUID()];
+    const packData = {
+      changeType: "update",
+      items: [
+        {
+          ref: "$item0",
+          action: "expire_proposal",
+          targetId: target,
+          label: "Old request",
+          reason: "Its moment passed",
+        },
+      ],
+    };
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+       values ($1,'pending','cleanup_pack','pod','pod',$2::jsonb,$3,$3)`,
+      [packId, JSON.stringify(packData), BEN]
+    );
+    const { outcomes } = await applyCleanupPack({
+      proposal: { id: packId, subjectUserId: BEN, data: packData },
+      userId: BEN,
+      input: { proposalId: packId },
+    } as never);
+    expect(outcomes.map((o) => o.outcome)).not.toContain("applied");
+    expect(JSON.stringify(outcomes)).toContain("Proposal not found");
+    const [row] = await db
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, target));
+    expect(row!.status).toBe("pending");
   });
 });
