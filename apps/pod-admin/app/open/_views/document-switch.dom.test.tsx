@@ -606,6 +606,9 @@ describe("reading, editing and the source, on slides", () => {
     expect(looks().map((l) => l.textContent)).toEqual(["View source"]);
     await press(looks()[0]);
     expect(more()!.getAttribute("aria-expanded")).toBe("false");
+    // Closing, the menu keeps the focus until it is gone.
+    for (let i = 0; i < 25 && looks().length > 0; i += 1) await settle();
+    expect(looks()).toEqual([]);
     expect(source()).toBeTruthy();
     expect(isReading()).toBe(false);
     expect(edit()).toBeNull();
