@@ -1131,12 +1131,14 @@ describe("a list paged by offset, longer than the item limit (450 records, itemL
 });
 
 describe("e) one person's connection matches only records its owner reads", () => {
-  const realProperties = recordKindLookup.properties;
+  let realProperties = recordKindLookup.properties;
   const MEMBER = randomUUID();
   const SHARED = randomUUID();
   const THEIRS = randomUUID();
 
   beforeAll(async () => {
+    // What the suite's own setup put there, restored after each test.
+    realProperties = recordKindLookup.properties;
     await q(`insert into users (id, email) values ($1, 'member-e@x.test')`, [
       MEMBER,
     ]);
