@@ -174,12 +174,7 @@ function filedForASpace(p: Record<string, unknown>): boolean {
   ].some((v) => str(v) !== undefined);
 }
 
-/**
- * ONE person's read clause on a record's table (its own read rule, the
- * access registry's). Every person's clause is built here, one call per
- * person ({@link othersReadClauses}): how each person's clause is built is
- * decided in this one place.
- */
+/** One person's read clause on a record's table (its own read rule). */
 function personReadsClause(kind: RecordKind, personId: string): SQL {
   const rule = scopedDb(AccessContext.operator({ userId: personId })).predicate(
     RECORD_TABLES[kind].table
@@ -187,7 +182,7 @@ function personReadsClause(kind: RecordKind, personId: string): SQL {
   return rule ? drizzleSql`coalesce((${rule}), false)` : drizzleSql`true`;
 }
 
-/** Every one of `people`'s read clause, built one by one (see above). */
+/** Every one of `people`'s read clause, one by one. */
 function othersReadClauses(kind: RecordKind, people: readonly string[]): SQL[] {
   return people.map((person) => personReadsClause(kind, person));
 }
