@@ -253,7 +253,7 @@ Frame contract 74. Every op a frame may declare in `reads` and ask with `window.
 - `chat.proposals`: `channelId`, `status`, `limit`
 - `chat.slashables`: `limit`
 - `users.me`: no params
-- `files.image`: `id`
+- `files.image`: `id`, `large`
 - `sessions.outputs`: `id`
 - `chat.memberCandidates`: `channelId`
 - `attention.needsYouCount`: no params
@@ -265,6 +265,7 @@ Frame contract 74. Every op a frame may declare in `reads` and ask with `window.
 - `source.image`: `provider`, `kind`, `parentId`, `id`
 - `slides.get`: `documentId`
 - `documents.picture`: `documentId`, `theme`
+- `pageLayout.get`: `documentId`
 
 <!-- generated:frame-read-ops:end -->
 
