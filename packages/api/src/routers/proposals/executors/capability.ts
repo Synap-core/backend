@@ -239,7 +239,7 @@ export function registerCapabilityExecutors(): void {
           authMethod: (data.authMethod as string | null | undefined) ?? null,
           // And the key it was reviewed with, or a refusal.
           reviewedKeys: readReviewedKeys(data),
-          askedAs: await askerOf(proposal),
+          askedAs: await askerOf(proposal, userId),
           // BYPASS the capability-execution gate: a human already approved THIS
           // proposal, so this is the governed Door-2 re-entry — dispatch directly,
           // exactly once, without re-proposing (Wave 3a `alreadyApproved` contract).
@@ -292,7 +292,7 @@ export function registerCapabilityExecutors(): void {
             userId,
             workspaceId: (data.workspaceId as string | undefined) ?? null,
             reviewedKeys: readReviewedKeys(data),
-            askedAs: await askerOf(proposal),
+            askedAs: await askerOf(proposal, userId),
             sessionId: proposal.sessionId ?? null,
             provenance: {
               agentUserId: proposal.agentUserId ?? null,
@@ -446,7 +446,7 @@ export function registerCapabilityExecutors(): void {
           connectionSelector:
             (data.connectionSelector as ConnectionSelector | null) ?? null,
           reviewedKeys: readReviewedKeys(data),
-          askedAs: await askerOf(proposal),
+          askedAs: await askerOf(proposal, userId),
           sessionId: proposal.sessionId ?? null,
           provenance: {
             agentUserId: proposal.agentUserId ?? null,

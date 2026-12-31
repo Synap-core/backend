@@ -34,21 +34,24 @@ export function isPersonalConnection(row: Way): boolean {
  * (`subject_user_id`, 0248; an older row has the proposer, the agent or the
  * author). An agent that acts as itself has no account of its own: it asks for
  * the person who answers for it (`users.created_by_user_id`). Null when the
- * row names nobody.
+ * row names nobody. The approver's own request needs no read.
  */
-export async function askerOf(proposal: {
-  subjectUserId?: string | null;
-  proposedByUserId?: string | null;
-  agentUserId?: string | null;
-  createdBy?: string | null;
-}): Promise<string | null> {
+export async function askerOf(
+  proposal: {
+    subjectUserId?: string | null;
+    proposedByUserId?: string | null;
+    agentUserId?: string | null;
+    createdBy?: string | null;
+  },
+  approver: string
+): Promise<string | null> {
   const id =
     proposal.subjectUserId ??
     proposal.proposedByUserId ??
     proposal.agentUserId ??
     proposal.createdBy ??
     null;
-  if (!id) return null;
+  if (!id || id === approver) return id;
   const [row] = await db
     .select({ type: users.userType, owner: users.createdByUserId })
     .from(users)

@@ -255,7 +255,9 @@ export function registerMessagingExecutors(): void {
         // keeps its asker's (`askers-account.ts`). One that names an account is
         // sent from that one or not at all (below).
         const asker =
-          typeof data.accountId === "string" ? userId : await askerOf(proposal);
+          typeof data.accountId === "string"
+            ? userId
+            : await askerOf(proposal, userId);
         if (asker !== userId) {
           throw attachFailureMeta(
             new TRPCError({

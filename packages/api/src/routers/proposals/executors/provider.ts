@@ -87,7 +87,7 @@ export function registerProviderExecutors(): void {
           // Governed Door-2 re-entry: a human already approved this proposal, so
           // bypass the capability-execution gate (no re-propose) — exactly once.
           alreadyApproved: true,
-          askedAs: await askerOf(proposal),
+          askedAs: await askerOf(proposal, userId),
           sourceProposalId: input.proposalId,
           // The session it was asked in: a worker's send ceiling counts by it.
           sessionId: proposal.sessionId ?? null,
