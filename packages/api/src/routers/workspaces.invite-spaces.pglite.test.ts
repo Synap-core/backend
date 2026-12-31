@@ -1,5 +1,5 @@
 /**
- * One pod invitation that NAMES its spaces (`invites.spaces`, 0614), driven
+ * One pod invitation that NAMES its spaces (`invites.spaces`, 0615), driven
  * through the REAL router on PGlite: what the form may offer
  * (`podInviteSpaces`), what `createInvite` refuses, and the exact seats the
  * accept makes, at the moment it is accepted.

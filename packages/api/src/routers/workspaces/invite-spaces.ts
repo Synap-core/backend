@@ -1,5 +1,5 @@
 /**
- * The spaces of a pod invitation that names them (`invites.spaces`, 0614): the
+ * The spaces of a pod invitation that names them (`invites.spaces`, 0615): the
  * person who invites ticks spaces, each with "can edit" or "can view", and the
  * accept seats the invited person in those and no other.
  *

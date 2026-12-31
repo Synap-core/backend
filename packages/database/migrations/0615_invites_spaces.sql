@@ -1,4 +1,4 @@
--- 0614: a pod invitation can name the spaces it gives, each with its right.
+-- 0615: a pod invitation can name the spaces it gives, each with its right.
 --
 -- A pod invite seated the person in every space open to the pod with one role;
 -- a members-only space needed an invitation of its own. The list the inviter

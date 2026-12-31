@@ -15,7 +15,7 @@
  * (`listPodInviteSpaces`: never a members-only space, never a system space such
  * as pod-admin), and `pod_members` records the
  * person as a plain member whatever the invite's role. One that NAMES its
- * spaces (`invites.spaces`, 0614) seats them in those instead, each with its
+ * spaces (`invites.spaces`, 0615) seats them in those instead, each with its
  * own right, as far as the inviter may still give them (`seatsStillGiven`).
  *
  * A PROJECT invite (0529: a record shared with a person by email, written only
