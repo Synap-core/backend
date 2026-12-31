@@ -51,6 +51,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { runWithPersonGrant } from "@synap/database";
 import { deriveRunActivity } from "@synap-core/types/run-activity";
 import { loadSessionActivity } from "../session-activity.js";
 import { HOUR_MS } from "@synap-core/types/time";
@@ -409,6 +410,45 @@ describe("loadSessionActivity — merge", () => {
   it("never leaks a session event from a workspace the reader cannot see", async () => {
     const wire = await loadSessionActivity({ userId: OWNER, roster: true }, S);
     expect(wire!.items.some((i) => i.objectTitle === "Secret")).toBe(false);
+  });
+});
+
+describe("loadSessionActivity — the reader's team role", () => {
+  it("names no record the role does not read; the rest of the session stays", async () => {
+    const profile = randomUUID();
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, is_active) values ($1,'task','Task','kind','system',true)`,
+      [profile]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title) values ($1,$2,$3,$4,'task','Ship it')`,
+      [ENTITY, OWNER, WS, profile]
+    );
+    /** The activity as OWNER reads it when their role in WS reads `kind`. */
+    const as = async (kind: string) => {
+      const permissions = [`entity.${kind}.read`];
+      const wire = await runWithPersonGrant(
+        OWNER,
+        {
+          personId: OWNER,
+          grant: {
+            scopes: [{ permissions, workspaceIds: [WS] }],
+            clientId: null,
+          },
+          podPermissions: ["*"],
+        },
+        () => loadSessionActivity({ userId: OWNER, roster: true }, S)
+      );
+      expect(wire!.unreadable).toEqual([]);
+      return wire!.items;
+    };
+    // CONTROL: a role that reads tasks reads the write.
+    expect((await as("task")).map((i) => i.objectTitle)).toContain("Ship it");
+    const limited = await as("engagement");
+    expect(limited.map((i) => i.objectTitle)).not.toContain("Ship it");
+    expect(limited.map((i) => i.kind)).toEqual(
+      expect.arrayContaining(["lifecycle", "tool", "ask", "note"])
+    );
   });
 });
 

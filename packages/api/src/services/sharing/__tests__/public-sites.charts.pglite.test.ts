@@ -36,6 +36,7 @@ const h = vi.hoisted(() => ({
   reads: 0,
   readers: [] as Array<{ userId: string; workspaceId: string | null }>,
   failNext: false,
+  readUnder: [] as Array<string | null>,
   gate: [] as Array<Record<string, unknown>>,
 }));
 
@@ -70,22 +71,26 @@ vi.mock("../../../utils/split-brain-service.js", () => ({
   isPodReadOnly: vi.fn().mockResolvedValue(false),
 }));
 // The live chart's read (entities.list as the publisher), counted.
-vi.mock("../../document-charts/freeze-charts-verb.js", () => ({
-  LIVE_CHART_ENTITIES_LIMIT: 500,
-  liveChartReader:
-    (ctx: { userId: string; workspaceId: string | null }) =>
-    async (profileSlug: string | undefined) => {
-      h.reads += 1;
-      h.readers.push(ctx);
-      if (h.failNext) {
-        h.failNext = false;
-        throw new Error("read failed");
-      }
-      return h.rows.filter(
-        (r) => !profileSlug || r.profileSlug === profileSlug
-      );
-    },
-}));
+vi.mock("../../document-charts/freeze-charts-verb.js", async () => {
+  const { getRequestPersonGrant } = await import("@synap/database");
+  return {
+    LIVE_CHART_ENTITIES_LIMIT: 500,
+    liveChartReader:
+      (ctx: { userId: string; workspaceId: string | null }) =>
+      async (profileSlug: string | undefined) => {
+        h.reads += 1;
+        h.readUnder.push(getRequestPersonGrant()?.personId ?? null);
+        h.readers.push(ctx);
+        if (h.failNext) {
+          h.failNext = false;
+          throw new Error("read failed");
+        }
+        return h.rows.filter(
+          (r) => !profileSlug || r.profileSlug === profileSlug
+        );
+      },
+  };
+});
 
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { sharesRouter } from "../../../routers/shares.js";
@@ -362,6 +367,62 @@ describe("live charts", () => {
     ]);
     expect(h.reads).toBe(3);
     expect(later.etag).not.toBe(first.etag);
+  });
+
+  /** The live chart as if `userId` had published it. */
+  const publishedBy = async (userId: string) => {
+    await world.q(
+      `update resource_shares set published_by = $1 where resource_id = $2`,
+      [userId, id.bars!]
+    );
+    clearLiveChartCache();
+    h.readUnder.length = 0;
+    return chart("marches-par-statut");
+  };
+
+  it("reads under the publisher's team role, without the fields hidden from them", async () => {
+    const limited = randomUUID();
+    const role = randomUUID();
+    await world.user(limited);
+    await world.q(
+      `insert into grant_roles (id, scope, name, permissions, for_people, base, acts, cannot_see)
+       values ($1,'pod','Field worker','{entity.paper.read}'::text[],true,'editor','{}'::jsonb,'{paper.status}'::text[])`,
+      [role]
+    );
+    await world.q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+      [randomUUID(), W, limited, role]
+    );
+    try {
+      const theirs = await publishedBy(limited);
+      expect(theirs.status).toBe(200);
+      expect(h.readUnder).toEqual([limited]);
+      expect(JSON.stringify(theirs.json.data)).not.toContain("open");
+    } finally {
+      // CONTROL: the owner is never limited, and sees every group.
+      const owners = await publishedBy(A);
+      expect(h.readUnder).toEqual([null]);
+      expect(JSON.stringify(owners.json.data)).toContain("open");
+    }
+  });
+
+  it("a publisher who left the pod: no data, no read, and the chart says so", async () => {
+    const gone = randomUUID();
+    await world.user(gone);
+    const reads = h.reads;
+    try {
+      const r = await publishedBy(gone);
+      expect(r.status).toBe(200);
+      expect(r.json.data).toBeNull();
+      expect(r.json.unavailable.code).toBe("publisher_left");
+      expect(r.json.unavailable.message).toMatch(/has left/);
+      expect(r.text).not.toMatch(UUID_RE);
+      expect(h.reads).toBe(reads);
+    } finally {
+      const back = await publishedBy(A);
+      expect(back.json.unavailable).toBeUndefined();
+      expect(back.json.data.length).toBeGreaterThan(0);
+    }
   });
 
   it("a failed live read is a 5xx, never empty data, and is not cached", async () => {

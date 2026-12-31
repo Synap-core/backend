@@ -22,7 +22,8 @@
  *     actor is one of its readers — the same trust rule `emitChatEvent` applies
  *     to its socket fan-out — otherwise only the actor's subscriptions match.
  *   - entity  → the access door's row read (`canRead`, `access/door.ts`: the
- *     registered floor of `entities`), per subscription owner.
+ *     registered floor of `entities` under that owner's own team roles,
+ *     whoever made the change), per subscription owner.
  *   - user    → that user's subscriptions only.
  * A failed audience read delivers to NOBODY: a failed read is not "everyone".
  *
