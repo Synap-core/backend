@@ -17,10 +17,12 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  process.env.JWT_SECRET ??= "scope-test-secret";
   const state = {
     client: null as null | { exec: (sql: string) => Promise<unknown> },
     db: null as unknown,
     outward: [] as Array<{ url: string; method: string }>,
+    bodies: [] as unknown[],
     providerBody: {} as unknown,
     async init(): Promise<unknown> {
       if (!state.db) {
@@ -63,6 +65,7 @@ vi.mock("@synap/shared-utils", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   safePublicFetch: async (url: string, init: RequestInit = {}) => {
     h.outward.push({ url, method: String(init.method ?? "GET") });
+    h.bodies.push(init.body);
     return new Response(JSON.stringify(h.providerBody), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -75,6 +78,7 @@ import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { __vaultHandlerForTests as vaultHandler } from "./external-dispatch.js";
 import { NOT_YOUR_ACCOUNT_MESSAGE } from "./messaging-account-scope.js";
+import { signClaimState, verifyClaimState } from "./messaging-claim-state.js";
 
 const USER_A = "user-a";
 const USER_B = "user-b";
@@ -142,6 +146,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   h.outward.length = 0;
+  h.bodies.length = 0;
   h.providerBody = { ok: true };
 });
 
@@ -408,6 +413,89 @@ describe("an account named inside a file body or an unreadable call", () => {
     const res = await call(USER_B, "POST", send, {}, noBase);
     expect(res.success).toBe(false);
     expect(res.status).toBe(400);
+    expect(h.outward).toEqual([]);
+  });
+});
+
+describe("a file part named like an account, and the hosted sign-in link", () => {
+  const send = `/${ACCOUNT_B}/chats/t1/messages/send`;
+  const file = {
+    storageKey: "k",
+    filename: "f.txt",
+    contentType: "text/plain",
+    size: 1,
+  };
+
+  it("refuses a multipart file part whose name is an account key", async () => {
+    const res = await call(USER_B, "POST", send, undefined, TOOL, {
+      fileBody: {
+        encoding: "multipart",
+        fields: { account_id: ACCOUNT_B },
+        files: [{ field: "account_id[0]", file }],
+      },
+    });
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses a JSON file slot named like an account key", async () => {
+    const res = await call(USER_B, "POST", send, undefined, TOOL, {
+      fileBody: {
+        encoding: "json-base64",
+        json: { accountId: ACCOUNT_B },
+        files: [{ path: ["accountId"], file }],
+      },
+    });
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses another account named in JSON carried as a string field", async () => {
+    const res = await call(USER_B, "POST", send, {
+      payload: JSON.stringify({ accountId: ACCOUNT_A }),
+    });
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  const sentState = () =>
+    (JSON.parse(String(h.bodies[0])) as { state?: string }).state;
+
+  it("puts the caller's signed state on a hosted sign-in link request that names none", async () => {
+    const res = await call(USER_B, "POST", "/auth/link", {
+      providers: ["linkedin"],
+    });
+    expect(res.success).toBe(true);
+    expect(verifyClaimState(sentState())).toBe(USER_B);
+    expect(JSON.parse(String(h.bodies[0])).providers).toEqual(["linkedin"]);
+  });
+
+  it("puts it on a request that has no body at all", async () => {
+    const res = await call(USER_B, "POST", "/auth/link");
+    expect(res.success).toBe(true);
+    expect(verifyClaimState(sentState())).toBe(USER_B);
+  });
+
+  it("lets a state the pod signed for the caller through", async () => {
+    const mine = signClaimState(USER_B);
+    const res = await call(USER_B, "POST", "/auth/link", { state: mine });
+    expect(res.success).toBe(true);
+    expect(sentState()).toBe(mine);
+  });
+
+  it.each([
+    ["another person's signed state", () => signClaimState(USER_A)],
+    ["a bare user id", () => USER_B],
+    ["an empty state", () => ""],
+  ])("refuses %s, and sends nothing", async (_n, make) => {
+    const res = await call(USER_B, "POST", "/auth/link", { state: make() });
+    expect(res.success).toBe(false);
+    expect(h.outward).toEqual([]);
+  });
+
+  it("refuses a hosted sign-in link request whose body is not an object", async () => {
+    const res = await call(USER_B, "POST", "/auth/link", "state=x");
+    expect(res.success).toBe(false);
     expect(h.outward).toEqual([]);
   });
 });

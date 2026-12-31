@@ -69,3 +69,31 @@ export function verifyClaimState(
     return null;
   }
 }
+
+/**
+ * The body of a hosted sign-in link request, with the caller's own signed
+ * state on it: added when the body names none, refused when it names any
+ * other (or the body is not a plain object).
+ */
+export function withClaimState(
+  userId: string,
+  body: unknown
+): { ok: true; body: Record<string, unknown> } | { ok: false } {
+  if (body === undefined || body === null) {
+    return { ok: true, body: { state: signClaimState(userId) } };
+  }
+  if (typeof body !== "object" || Array.isArray(body)) return { ok: false };
+  const given = (body as Record<string, unknown>).state;
+  if (given === undefined) {
+    return {
+      ok: true,
+      body: {
+        ...(body as Record<string, unknown>),
+        state: signClaimState(userId),
+      },
+    };
+  }
+  return verifyClaimState(given) === userId
+    ? { ok: true, body: body as Record<string, unknown> }
+    : { ok: false };
+}

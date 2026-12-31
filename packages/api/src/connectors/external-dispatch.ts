@@ -320,7 +320,9 @@ import {
   ownedMessagingAccountIds,
   checkMessagingAccountScope,
   deriveMessagingAccountScope,
+  isHostedAuthLinkCall,
 } from "./messaging-account-scope.js";
+import { withClaimState } from "./messaging-claim-state.js";
 import { oweWithNoWrite } from "../utils/nudge-fact.js";
 import { encodeFormBody } from "./form-encode.js";
 import {
@@ -2871,7 +2873,8 @@ async function isOwnCapabilityKey(
 }
 
 const vaultHandler: SchemeHandler = async ({ input, tool }) => {
-  const { userId, provider, method, path, body, accountHint } = input;
+  const { userId, provider, method, path, accountHint } = input;
+  let body = input.body;
   void accountHint; // used below in connection-selection
   const vaultId = provider.replace(/^vault:\/\//, "");
   const toolConfig = (tool.config ?? {}) as Record<string, unknown>;
@@ -2895,6 +2898,21 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
     ? await guardMessagingAccount(userId, method, guardTarget.url, input)
     : undefined;
   if (accountScope?.kind === "refuse") return notYourAccountResult();
+
+  // The hosted sign-in link: the account it connects belongs to the person
+  // who asked for it, so the pod puts that person's signed state on it and
+  // refuses any other.
+  if (
+    guardTarget.ok &&
+    isHostedAuthLinkCall(method, guardTarget.url) &&
+    !isSessionAuth(toolConfig.auth)
+  ) {
+    const stated = input.fileBody
+      ? ({ ok: false } as const)
+      : withClaimState(userId, body);
+    if (!stated.ok) return notYourAccountResult();
+    body = stated.body;
+  }
 
   // Look up the secret row FIRST: its owner and pod-wide flag drive the vault
   // policy below, and a provider-integration row is refused.
@@ -3026,7 +3044,15 @@ function accountGuardBody(input: {
 }): unknown {
   const file = input.fileBody;
   if (!file) return input.body;
-  return file.encoding === "json-base64" ? file.json : (file.fields ?? {});
+  // A file part (or a slot a file fills) named like an account is not a plain
+  // id: it is marked so the check refuses it.
+  const marks = (names: ReadonlyArray<string | number>) =>
+    Object.fromEntries(
+      names.filter((n) => typeof n === "string").map((n) => [n, { file: true }])
+    );
+  return file.encoding === "json-base64"
+    ? { ...file.json, ...marks(file.files.flatMap((f) => f.path)) }
+    : { ...(file.fields ?? {}), ...marks(file.files.map((f) => f.field)) };
 }
 
 /** Derive the account scope of one outgoing call and check the caller owns it. */
