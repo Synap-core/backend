@@ -387,7 +387,7 @@ describe("the live matcher", () => {
     expect([fired(a), fired(b), clauseReads()]).toEqual([1, 0, 1]);
   });
 
-  it("never starts on a record its owner cannot see", async () => {
+  it("starts in a space only on a record everybody there reads", async () => {
     const mine = await automation(deals(big));
     const theirs = await automation(deals(big), { createdBy: OTHER });
     await changed(await record({ amount: 5000 }));
@@ -395,7 +395,7 @@ describe("the live matcher", () => {
     // Kept for its person (no space), announced in the space.
     h.sent.length = 0;
     await changed(await record({ amount: 5000 }, { space: null }));
-    expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
+    expect([fired(mine), fired(theirs)]).toEqual([0, 0]);
   });
 
   it("does not start on a deleted or absent record, nor on a deletion", async () => {
@@ -405,8 +405,10 @@ describe("the live matcher", () => {
     });
     const plain = await automation(undefined);
     await changed(await record({ amount: 5000 }, { deleted: true }));
+    expect([fired(auto), fired(plain)]).toEqual([0, 1]);
+    // Absent: nobody in the space reads it, so even one with no clause waits.
     await changed(randomUUID());
-    expect([fired(auto), fired(plain)]).toEqual([0, 2]);
+    expect([fired(auto), fired(plain)]).toEqual([0, 1]);
     await changed(await record({ amount: 5000 }), "entity.delete.completed");
     expect(fired(wide)).toBe(0);
   });
