@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "fs";
 import { join, relative } from "path";
+import { OWN_RECORD_TARGET_TYPES } from "@synap/database";
 
 /**
  * TRIPWIRE — a table the access registry declares `nullWorkspaceMeans:
@@ -247,5 +248,47 @@ describe("TRIPWIRE: ownerPrivate tables are never floored owner-blind", () => {
       violations,
       "`includeGlobals: true` admits every person's rows in no space. Use the table's own floor (`entityLensWhere` / `accessScopeWhere` with `includeGlobalsInLens`)."
     ).toEqual([]);
+  });
+});
+
+/**
+ * A request about a record only its owner reads is that owner's alone
+ * (`personal-proposal-targets.ts`, @synap/database): the request target types
+ * it judges so are exactly request targets on an `ownerPrivate` table here.
+ * Each type names its table; a type whose table is not `ownerPrivate` (or no
+ * longer exists) fails, and so does a type left without its table.
+ */
+describe("TRIPWIRE: the private-record request targets are ownerPrivate tables", () => {
+  const TABLE_OF: Record<string, string> = {
+    entity: "entities",
+    document: "documents",
+    relation: "relations",
+    facet: "entityFacets",
+    focus_session: "focusSessions",
+    project: "projects",
+    view: "views",
+    whiteboard: "views",
+    track: "projectTracks",
+    channel: "channels",
+    artifact: "artifacts",
+  };
+
+  it("names a table for every type, and every table is ownerPrivate", () => {
+    const ownerPrivate = new Set(deriveOwnerPrivateTables());
+    const unmapped = OWN_RECORD_TARGET_TYPES.filter((t) => !TABLE_OF[t]);
+    expect(unmapped, "a request target type with no table named here").toEqual(
+      []
+    );
+    const notPrivate = OWN_RECORD_TARGET_TYPES.filter(
+      (t) => !ownerPrivate.has(TABLE_OF[t]!)
+    );
+    expect(
+      notPrivate,
+      "judged as private records, but their table is not ownerPrivate in the registry"
+    ).toEqual([]);
+    // No stale entry here either: every mapped type is still judged.
+    expect(Object.keys(TABLE_OF).sort()).toEqual(
+      [...OWN_RECORD_TARGET_TYPES].sort()
+    );
   });
 });

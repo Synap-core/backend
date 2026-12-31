@@ -837,19 +837,17 @@ export async function expireLapsedProposals(
       "expiry: no-op entity update scan failed (retried next run)"
     );
   }
-  // Personal requests: a waiting run's account read if nobody had, and a
-  // request whose person is gone ended (`settle-personal-requests.ts`). Same
+  // Personal requests: a request with no reading read, and an agent's handed
+  // to its person (`settle-personal-requests.ts`); it ends nothing. Same
   // failure rule.
-  let personGone: string[] = [];
   try {
     const { settlePersonalRequests } =
       await import("./settle-personal-requests.js");
-    const settled = await settlePersonalRequests(now);
-    personGone = settled.expired;
-    if (settled.read + settled.handedToPerson + personGone.length > 0) {
+    const settled = await settlePersonalRequests();
+    if (settled.read + settled.handedToPerson > 0) {
       logger.info(
         settled,
-        "settled personal requests (account read, handed to a person, or ended)"
+        "settled personal requests (reading written, or handed to a person)"
       );
     }
   } catch (err) {
@@ -862,8 +860,7 @@ export async function expireLapsedProposals(
     orphanedGates.length +
     endedWithSession.length +
     unanswered.length +
-    noOpUpdates.length +
-    personGone.length;
+    noOpUpdates.length;
 
   if (lapsed.length === 0) {
     await scrubExpiredGuestPayloadsSafely();

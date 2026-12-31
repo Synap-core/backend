@@ -144,6 +144,8 @@ export async function takeProposalUpdates(
     rejectionReason: string | null;
     reviewedAt: Date | null;
     subjectUserId: string | null;
+    workspaceId: string | null;
+    createdBy: string | null;
     data: unknown;
   }>;
   try {
@@ -156,6 +158,8 @@ export async function takeProposalUpdates(
         rejectionReason: proposals.rejectionReason,
         reviewedAt: proposals.reviewedAt,
         subjectUserId: proposals.subjectUserId,
+        workspaceId: proposals.workspaceId,
+        createdBy: proposals.createdBy,
         data: proposals.data,
       })
       .from(proposals)

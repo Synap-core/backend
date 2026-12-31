@@ -299,6 +299,8 @@ async function reviewedEventRoom(
         targetType: true,
         proposalType: true,
         subjectUserId: true,
+        workspaceId: true,
+        createdBy: true,
         data: true,
       },
     });

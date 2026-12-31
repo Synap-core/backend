@@ -496,6 +496,7 @@ describe("a request in no space about records only their owner reads", () => {
   });
 
   const ANAS_RECORD = randomUUID();
+  const ANAS_SHARED_RECORD = randomUUID();
   const LONE_AGENT = randomUUID();
   const SECRET = "Lease terms for the flat";
   const refusesAs = async (
@@ -511,39 +512,86 @@ describe("a request in no space about records only their owner reads", () => {
     });
   };
 
-  it("one that takes his private record into a space is still his alone, even for the space's owner", async () => {
-    const row = await (async () => {
-      let r: typeof proposals.$inferSelect | undefined;
+  it.each([
+    [
+      "a move into her space",
+      "entity",
+      "update",
+      () => ({
+        changeType: "update",
+        data: { id: BENS_RECORD, toWorkspaceId: SHARED },
+      }),
+    ],
+    [
+      "a merge with one of her records in her space",
+      "entity",
+      "merge",
+      () => ({
+        changeType: "merge",
+        data: { winnerId: ANAS_SHARED_RECORD, loserId: BENS_RECORD },
+      }),
+    ],
+    [
+      "a link into her project",
+      "link",
+      "create",
+      () => ({
+        changeType: "create",
+        data: { sourceEntityId: BENS_RECORD, targetEntityId: randomUUID() },
+      }),
+    ],
+  ])(
+    "%s, filed in her space, is still his alone: neither she (its owner) nor the pod admin sees or decides it",
+    async (_name, targetType, proposalType, data) => {
+      await q(
+        `insert into entities (id, user_id, workspace_id, type, title, properties) values ($1,$2,$3,'note','Ana in Shared','{}'::jsonb) on conflict do nothing`,
+        [ANAS_SHARED_RECORD, ANA, SHARED]
+      );
+      let row: typeof proposals.$inferSelect | undefined;
       await db.transaction(async (tx) => {
-        r = (await createPendingProposal(
+        row = (await createPendingProposal(
           {
             userId: BEN,
             agentUserId: BENS_AGENT,
             workspaceId: SHARED,
-            targetType: "entity",
+            targetType,
             targetId: BENS_RECORD,
-            proposalType: "update",
-            data: {
-              changeType: "update",
-              data: { id: BENS_RECORD, toWorkspaceId: SHARED },
-            },
+            proposalType,
+            data: data(),
           },
           tx as Parameters<typeof createPendingProposal>[1]
         )) as typeof proposals.$inferSelect;
       });
-      return r!;
-    })();
-    expect((row.data as Record<string, unknown>).actsWithAccountOf).toBe(BEN);
-    for (const other of [ANA, ADMIN]) {
-      expect(await sees(other, row.id), other).toEqual({
-        listed: false,
-        batch: false,
-        page: false,
-      });
-      expect(await decides(other, row), other).toBe(false);
+      expect((row!.data as Record<string, unknown>).actsWithAccountOf).toBe(
+        BEN
+      );
+      for (const other of [ANA, ADMIN]) {
+        expect(await sees(other, row!.id), other).toEqual({
+          listed: false,
+          batch: false,
+          page: false,
+        });
+        expect(await decides(other, row!), other).toBe(false);
+      }
+      expect((await sees(BEN, row!.id)).page).toBe(true);
+      expect(await decides(BEN, row!)).toBe(true);
     }
-    expect((await sees(BEN, row.id)).page).toBe(true);
-    expect(await decides(BEN, row)).toBe(true);
+  );
+
+  it("an old one with no person recorded is its filer's, never nobody's", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+       values ($1,null,'pending','update','entity',$2,$3::jsonb,$4,null)`,
+      [
+        id,
+        BENS_RECORD,
+        JSON.stringify({ changeType: "update", data: { id: BENS_RECORD } }),
+        BEN,
+      ]
+    );
+    expect(await visibleProposalIds([id], BEN)).toEqual(new Set([id]));
+    expect(await visibleProposalIds([id], ADMIN)).toEqual(new Set());
   });
 
   it("one that touches two people's private records: nobody approves it, a pod admin sees it exists and refuses it, and it says why", async () => {

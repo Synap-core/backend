@@ -126,6 +126,8 @@ async function withoutPersonalWords<D extends { correlationId: string }>(
         targetType: proposals.targetType,
         proposalType: proposals.proposalType,
         subjectUserId: proposals.subjectUserId,
+        workspaceId: proposals.workspaceId,
+        createdBy: proposals.createdBy,
         data: proposals.data,
       })
       .from(proposals)

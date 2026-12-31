@@ -119,6 +119,7 @@ interface RedactableRow {
   /** The request's own person: read for a personal request (below). */
   subjectUserId?: string | null;
   workspaceId?: string | null;
+  createdBy?: string | null;
 }
 
 /**
@@ -132,14 +133,20 @@ function isAnothersPersonal(row: RedactableRow, userId: string): boolean {
     !!row.data &&
     typeof row.data === "object" &&
     Object.hasOwn(row.data, ACTS_WITH_ACCOUNT_OF_KEY);
-  if (!("subjectUserId" in row) && !stamped) return false;
+  // Unread, it is judged by its person and its space: read without them,
+  // only a reading decides.
+  if (!stamped && !("subjectUserId" in row && "workspaceId" in row)) {
+    return false;
+  }
   return isAnothersPersonalRequest(
     {
       targetType: row.targetType,
       proposalType: row.proposalType ?? null,
       subjectUserId: row.subjectUserId ?? null,
       data: row.data,
-      workspaceId: row.workspaceId,
+      // Read without its space, it is not judged as one with no reading.
+      workspaceId: row.workspaceId === undefined ? "" : row.workspaceId,
+      createdBy: row.createdBy ?? null,
     },
     userId
   );

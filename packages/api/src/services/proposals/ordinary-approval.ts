@@ -206,6 +206,7 @@ export interface OrdinaryProposalRow {
   sessionId: string | null;
   projectId?: string | null;
   subjectUserId?: string | null;
+  createdBy?: string | null;
 }
 
 const asBag = (v: unknown): Record<string, unknown> | null =>
@@ -439,7 +440,13 @@ export async function ordinaryApprovalVerdict(
   const refuse = (why: OrdinaryRefusal) => ({ ok: false as const, why });
   if (p.status !== ProposalStatus.PENDING) return refuse("not_pending");
   // A request that acts with one person's account is decided on its page.
-  if (isPersonalRequest({ ...p, subjectUserId: p.subjectUserId ?? null })) {
+  if (
+    isPersonalRequest({
+      ...p,
+      subjectUserId: p.subjectUserId ?? null,
+      createdBy: p.createdBy ?? null,
+    })
+  ) {
     return refuse("not_ordinary");
   }
   // A key grant is the fence every check below reads (a session has none),

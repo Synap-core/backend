@@ -326,6 +326,8 @@ type ReviewedProposal = {
    * reads the account's stamp only, never wider.
    */
   subjectUserId?: string | null;
+  /** Who filed it: the personal rule's last resort for its person. */
+  createdBy?: string | null;
 };
 
 /** Of these personal requests, those nobody is left to decide (`proposal-visibility.ts`). */
@@ -344,6 +346,7 @@ function personalOwnerOf(row: ReviewedProposal): string | null | undefined {
     subjectUserId: row.subjectUserId ?? null,
     data: row.data,
     workspaceId: row.workspaceId,
+    createdBy: row.createdBy ?? null,
   });
 }
 

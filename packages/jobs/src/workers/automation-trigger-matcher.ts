@@ -1413,6 +1413,8 @@ export async function onlyItsPersonsAutomations<
       targetType: true,
       proposalType: true,
       subjectUserId: true,
+      workspaceId: true,
+      createdBy: true,
       data: true,
     },
   });

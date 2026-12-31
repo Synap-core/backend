@@ -206,6 +206,8 @@ export async function commitImportRun(args: {
           targetType: proposals.targetType,
           proposalType: proposals.proposalType,
           subjectUserId: proposals.subjectUserId,
+          workspaceId: proposals.workspaceId,
+          createdBy: proposals.createdBy,
           data: personalRequestDataSql(),
           // Only what the account reads: each operation's kind and ref.
           operations: drizzleSql<unknown>`(SELECT jsonb_agg(jsonb_build_object('op', o -> 'op', 'ref', o -> 'ref')) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${proposals.data} -> 'operations') = 'array' THEN ${proposals.data} -> 'operations' ELSE '[]'::jsonb END) AS o)`,

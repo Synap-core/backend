@@ -5479,6 +5479,7 @@ async function createProposal(args: {
               proposalType: action,
               userId,
               data: storedData,
+              workspaceId: workspaceId ?? null,
             },
             { targetId, ...(targetName ? { targetName } : {}), summary }
           ),

@@ -79,24 +79,30 @@ const PERSONAL_REQUEST_TYPES = [
 /**
  * Targets whose record, in no space, only its owner reads: the access
  * registry's `ownerPrivate` tables as request targets (@synap/api
- * `access/registry.ts`). A request filed in no space on one of them is read
- * at filing (`own-records.ts`, @synap/api).
+ * `access/registry.ts`; the guard `owner-private-floor-not-owner-blind` maps
+ * each to its table). A request filed in no space on one of them is read at
+ * filing (`own-records.ts`, @synap/api).
  */
 export const OWN_RECORD_TARGET_TYPES = [
   "entity",
   "document",
   "relation",
   "facet",
-  "link",
   "focus_session",
   "project",
   "view",
   "whiteboard",
   "track",
-  "observation",
   "channel",
   "artifact",
 ] as const;
+
+/**
+ * Targets that are no private record themselves but take records where they
+ * go (a link puts the records at its ends into a project): judged by those
+ * records, wherever it is filed ({@link mayTouchOwnRecords}).
+ */
+const RECORD_TAKING_TARGET_TYPES = ["link"] as const;
 
 /** An agent's held writes (`HELD_WRITES_PROPOSAL_TYPE`, @synap-core/types): records only. */
 const HELD_WRITES_REQUEST_TYPE = "held_writes";
@@ -128,13 +134,13 @@ export type PersonalRequestRow = {
   proposalType: string | null;
   subjectUserId: string | null;
   data: unknown;
+  /** Its space: a request in no space about private records with no reading yet is its person's ({@link isUnreadRequest}). */
+  workspaceId: string | null;
   /**
-   * Its space. Read only for a request with no reading yet
-   * ({@link isUnreadRequest}): absent, such a request about records in no
-   * space is judged by its stamp alone, as every request filed since this
-   * rule carries one (the lists, which read the column, never miss it).
+   * Who filed it: the request's person when nobody else is recorded (an old
+   * request with no `subjectUserId`), so it is never nobody's for that alone.
    */
-  workspaceId?: string | null;
+  createdBy: string | null;
 };
 
 /**
@@ -143,7 +149,7 @@ export type PersonalRequestRow = {
  * records they are, like a run.
  */
 export function touchesOwnRecordsInNoSpace(row: {
-  workspaceId?: string | null;
+  workspaceId: string | null;
   targetType: string | null;
   proposalType: string | null;
 }): boolean {
@@ -175,7 +181,11 @@ export function mayTouchOwnRecords(row: {
   return (
     (OWN_RECORD_TARGET_TYPES as readonly string[]).includes(
       row.targetType ?? ""
-    ) || row.proposalType === HELD_WRITES_REQUEST_TYPE
+    ) ||
+    (RECORD_TAKING_TARGET_TYPES as readonly string[]).includes(
+      row.targetType ?? ""
+    ) ||
+    row.proposalType === HELD_WRITES_REQUEST_TYPE
   );
 }
 
@@ -226,7 +236,8 @@ export function isPersonalRequest(row: PersonalRequestRow): boolean {
 
 /**
  * The person a personal request is for: the account's person when the filing
- * door stamped it, else the request's own person (`subjectUserId`). `null`
+ * door stamped it, else the request's own person (`subjectUserId`), else who
+ * filed it (an agent there stands for its person: the sweep hands it). `null`
  * when the request is personal and nobody is recorded (then it is nobody
  * else's either); `undefined` when the request is not personal.
  */
@@ -234,7 +245,9 @@ export function personalRequestOwner(
   row: PersonalRequestRow
 ): string | null | undefined {
   if (!isPersonalRequest(row)) return undefined;
-  return stampedAccountOf(row.data) ?? row.subjectUserId ?? null;
+  return (
+    stampedAccountOf(row.data) ?? row.subjectUserId ?? row.createdBy ?? null
+  );
 }
 
 /** A personal request that is not `userId`'s: they may not read, decide or run it. */
@@ -306,7 +319,7 @@ export function unreadRequestSql(): SQL {
 export function personalRequestOwnerSql(): SQL<string | null> {
   return sql<
     string | null
-  >`CASE WHEN ${stampedSql()} THEN ${proposals.data} ->> ${KEY} ELSE ${proposals.subjectUserId} END`;
+  >`CASE WHEN ${stampedSql()} THEN ${proposals.data} ->> ${KEY} ELSE coalesce(${proposals.subjectUserId}, ${proposals.createdBy}) END`;
 }
 
 /**

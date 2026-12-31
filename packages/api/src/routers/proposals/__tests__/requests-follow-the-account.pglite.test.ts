@@ -473,7 +473,7 @@ describe("a request that follows one person's account", () => {
 });
 
 describe("a personal request nobody can decide", () => {
-  it("is ended when its person left the pod or is an agent with no person, and handed to the person of an agent that has one", async () => {
+  it("is never ended for it: a pod admin sees it exists when its person left the pod or is an agent with no person; one of an agent with a person is handed to them", async () => {
     const [LEFT, LONE_AGENT, ANAS_AGENT] = [
       randomUUID(),
       randomUUID(),
@@ -520,8 +520,14 @@ describe("a personal request nobody can decide", () => {
       .from(proposals)
       .where(inArray(proposals.id, Object.values(ids)));
     const by = new Map(rows.map((r) => [r.id, r]));
-    expect(by.get(ids.left)?.status).toBe("expired");
-    expect(by.get(ids.loneAgent)?.status).toBe("expired");
+    expect(by.get(ids.left)?.status).toBe("pending");
+    expect(by.get(ids.loneAgent)?.status).toBe("pending");
+    // Nobody left to decide them: a pod admin sees they exist, to refuse them;
+    // a member does not.
+    for (const id of [ids.left, ids.loneAgent]) {
+      expect((await whoSees(id)).ADMIN).toEqual([true, true, true, true]);
+      expect((await whoSees(id)).BEN).toEqual([false, false, false, false]);
+    }
     expect(by.get(ids.agentWithPerson)?.status).toBe("pending");
     expect(accountOf(by.get(ids.agentWithPerson)!)).toBe(ANA);
     expect(by.get(ids.ana)?.status).toBe("pending");

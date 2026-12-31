@@ -35,6 +35,7 @@
 import {
   and,
   db,
+  drizzleSql,
   entities,
   entityFacets,
   eq,
@@ -92,7 +93,11 @@ function filedForASpace(p: Record<string, unknown>): boolean {
   ].some((v) => str(v) !== undefined);
 }
 
-/** An existing record: shared when anybody but its owner reads it. */
+/**
+ * An existing record: shared when anybody but its owner reads it, asked by
+ * the read rule for every other person in ONE statement (a column per
+ * person, as `readByAll` asks every reader at once, `utils/read-by-all.ts`).
+ */
 async function entityPart(reader: Reader, id: unknown): Promise<Part> {
   const entityId = str(id);
   if (!entityId || !isUuid(entityId)) return "unknown";
@@ -107,15 +112,21 @@ async function entityPart(reader: Reader, id: unknown): Promise<Part> {
     .select({ id: users.id })
     .from(users)
     .where(and(ne(users.id, row.owner), ne(users.userType, "agent")));
-  for (const { id: other } of others) {
-    const [seen] = await reader
-      .select({ id: entities.id })
-      .from(entities)
-      .where(and(eq(entities.id, entityId), entityReadVisibleWhere(other)))
-      .limit(1);
-    if (seen) return "shared";
-  }
-  return { own: row.owner };
+  if (others.length === 0) return { own: row.owner };
+  const [seen] = await reader
+    .select({
+      byOthers: drizzleSql<boolean>`(${drizzleSql.join(
+        others.map(
+          ({ id: other }) =>
+            drizzleSql`coalesce((${entityReadVisibleWhere(other)}), false)`
+        ),
+        drizzleSql` OR `
+      )})`,
+    })
+    .from(entities)
+    .where(eq(entities.id, entityId))
+    .limit(1);
+  return seen?.byOthers ? "shared" : { own: row.owner };
 }
 
 /** The record a role is on. */

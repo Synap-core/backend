@@ -5,46 +5,38 @@
  * Two things the filing door could not finish are finished here, with the
  * SAME functions it uses:
  *
- *  - a capability run whose account was never read (its read failed when it
- *    was filed), in any status, is read now
- *    (`personWhoseAccountRunUses`) and the answer is written on it. The page
- *    and the apply door read their one row first; the expiry sweep reads the
+ *  - a request whose reading never happened (a capability run whose read
+ *    failed, a request in no space about private records filed before its
+ *    reading existed), in any status, is read now
+ *    (`personWhoseAccountRequestUses`) and the answer is written on it. The
+ *    page and the apply door read their one row first; this sweep reads the
  *    rest. Until then the row is judged as its own person's, in the lists and
  *    on the page alike, so the two never disagree;
- *  - a personal request nobody can ever decide is ended: its person is gone
- *    (no person recorded, no such user, an agent with no person, or a person
- *    removed from the pod and not invited back). It expires through the one
- *    status door, `lapsed`, like any request whose moment passed. A request
- *    of an agent that HAS a person is written to that person instead.
+ *  - a request of an agent that HAS a person is written to that person.
+ *
+ * Nothing is ended here. A personal request nobody is left to decide (no
+ * person, gone from the pod, an agent with no person, several people's own)
+ * is shown to a pod admin as existing, to refuse it, and the unanswered
+ * sweep ends what nobody decides.
  */
 import { createLogger } from "@synap-core/core";
 import {
   and,
   db,
   drizzleSql,
-  endedByNoPersonSet,
   eq,
-  exists,
   inArray,
   isNotNull,
   isUnreadRequest,
-  NOT_PARTLY_APPLIED,
   personalRequestOwnerSql,
   personalRequestSql,
-  podMembers,
-  presentParticipantWhere,
   proposals,
-  ProposalStatus,
-  transitionProposal,
   UNDECIDED_PROPOSAL_STATUSES,
   users,
-  workspaceMembers,
   ACTS_WITH_ACCOUNT_OF_KEY,
   unreadRequestSql,
-  SEVERAL_PEOPLE,
   type PersonalRequestRow,
 } from "@synap/database";
-import { discardProposalSourceBlob } from "../../utils/store-entity-source-blob.js";
 import { personWhoseAccountRequestUses } from "./request-account.js";
 
 const logger = createLogger({ module: "settle-personal-requests" });
@@ -53,28 +45,6 @@ const logger = createLogger({ module: "settle-personal-requests" });
 const PER_SWEEP = 500;
 /** Pages of unread runs one sweep reads at most. */
 const PAGES_PER_SWEEP = 10;
-
-/**
- * SQL: a personal request whose person may be gone, the rows
- * {@link personOf} has something to decide on (it decides; this only keeps
- * the rest out of the read).
- */
-function needsAPersonSql() {
-  const owner = personalRequestOwnerSql();
-  return drizzleSql`(
-    ${owner} IS NULL
-    OR NOT EXISTS (SELECT 1 FROM ${users} u WHERE u.id = ${owner})
-    OR EXISTS (SELECT 1 FROM ${users} u WHERE u.id = ${owner} AND u.user_type = 'agent')
-    OR EXISTS (
-      SELECT 1 FROM ${podMembers} pm
-      WHERE pm.user_id = ${owner} AND pm.removed_at IS NOT NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM ${workspaceMembers} wm
-          WHERE wm.user_id = ${owner} AND wm.joined_at > pm.removed_at
-        )
-    )
-  )`;
-}
 
 type RunRow = PersonalRequestRow & {
   id: string;
@@ -119,46 +89,11 @@ export async function settleRunRequest<R extends RunRow>(row: R): Promise<R> {
   return { ...row, data: { ...data, [ACTS_WITH_ACCOUNT_OF_KEY]: owner } };
 }
 
-/** Is `userId` someone who can still decide a request: a user, a person or an agent's person, still in the pod? */
-async function personOf(
-  owner: string | null
-): Promise<{ kind: "person"; id: string } | { kind: "gone" }> {
-  if (!owner) return { kind: "gone" };
-  const [user] = await db
-    .select({ userType: users.userType, person: users.createdByUserId })
-    .from(users)
-    .where(eq(users.id, owner))
-    .limit(1);
-  if (!user) return { kind: "gone" };
-  const id = user.userType === "agent" ? user.person : owner;
-  if (!id) return { kind: "gone" };
-  // Removed from the pod, and not invited back since.
-  const [left] = await db
-    .select({
-      removed: exists(
-        db
-          .select({ one: drizzleSql`1` })
-          .from(podMembers)
-          .where(
-            and(eq(podMembers.userId, id), isNotNull(podMembers.removedAt))
-          )
-      ),
-      present: presentParticipantWhere(id),
-    })
-    .from(users)
-    .where(eq(users.id, id))
-    .limit(1);
-  if (!left || (left.removed && !left.present)) return { kind: "gone" };
-  return { kind: "person", id };
-}
-
 export interface SettlePersonalResult {
   /** Unread runs read and written. */
   read: number;
   /** Requests of an agent written to its person. */
   handedToPerson: number;
-  /** Requests nobody could decide, ended. */
-  expired: string[];
 }
 
 /**
@@ -166,9 +101,7 @@ export interface SettlePersonalResult {
  * run; the rest wait for the next. A failed read of one run leaves it unread
  * and is logged; a failed read of the lists throws.
  */
-export async function settlePersonalRequests(
-  now: Date = new Date()
-): Promise<SettlePersonalResult> {
+export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
   // Every run with no reading, whatever its status, oldest first, page after
   // page (keyset on filing time and id): a run that could not be read this
   // time stays behind, and never holds the next ones back.
@@ -201,6 +134,7 @@ export async function settlePersonalRequests(
             targetType: proposals.targetType,
             proposalType: proposals.proposalType,
             subjectUserId: proposals.subjectUserId,
+            createdBy: proposals.createdBy,
             data: proposals.data,
           })
           .from(proposals)
@@ -221,78 +155,34 @@ export async function settlePersonalRequests(
     after = { at: last.createdAt, id: last.id };
   }
 
-  const personal = await db
-    .select({ id: proposals.id, owner: personalRequestOwnerSql() })
+  // An agent's personal request is its person's: handed to them. Nothing is
+  // ended here: one nobody is left to decide is shown to a pod admin as
+  // existing, to refuse it (`personalRequestVisibleWhere`), and the
+  // unanswered sweep ends what nobody decides.
+  const agents = await db
+    .select({ id: proposals.id, person: users.createdByUserId })
     .from(proposals)
+    .innerJoin(users, drizzleSql`${users.id} = ${personalRequestOwnerSql()}`)
     .where(
       and(
         inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
         personalRequestSql(),
-        // Only those with something to do: no person, no such user, an
-        // agent, or a person removed from the pod and not invited back. The
-        // rest are never read again, so each sweep reaches the next ones.
-        needsAPersonSql(),
-        // Several people's own records: nobody approves it, a pod admin
-        // refuses it (and the unanswered sweep ends it); never ended here as
-        // if its person were gone.
-        drizzleSql`coalesce(${personalRequestOwnerSql()}, '') <> ${SEVERAL_PEOPLE}`
+        eq(users.userType, "agent"),
+        isNotNull(users.createdByUserId)
       )
     )
     .orderBy(proposals.createdAt)
     .limit(PER_SWEEP);
-  const byOwner = new Map<string | null, string[]>();
-  for (const r of personal) {
-    byOwner.set(r.owner, [...(byOwner.get(r.owner) ?? []), r.id]);
-  }
-  const gone: string[] = [];
   let handedToPerson = 0;
-  for (const [owner, ids] of byOwner) {
-    const who = await personOf(owner);
-    if (who.kind === "gone") {
-      gone.push(...ids);
-    } else if (who.id !== owner) {
-      for (const id of ids) {
-        await db
-          .update(proposals)
-          .set({
-            data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), ${`{${ACTS_WITH_ACCOUNT_OF_KEY}}`}::text[], ${JSON.stringify(who.id)}::jsonb, true)`,
-          })
-          .where(eq(proposals.id, id));
-      }
-      handedToPerson += ids.length;
-    }
+  for (const { id, person } of agents) {
+    if (!person) continue;
+    await db
+      .update(proposals)
+      .set({
+        data: drizzleSql`jsonb_set(coalesce(${proposals.data}, '{}'::jsonb), ${`{${ACTS_WITH_ACCOUNT_OF_KEY}}`}::text[], ${JSON.stringify(person)}::jsonb, true)`,
+      })
+      .where(eq(proposals.id, id));
+    handedToPerson++;
   }
-
-  const expired: string[] = [];
-  if (gone.length > 0) {
-    const rows = await transitionProposal(db, {
-      to: ProposalStatus.EXPIRED,
-      set: { ...endedByNoPersonSet(), updatedAt: now },
-      ended: { reason: "lapsed" },
-      from: [...UNDECIDED_PROPOSAL_STATUSES],
-      where: and(inArray(proposals.id, gone), NOT_PARTLY_APPLIED),
-    }).returning({
-      id: proposals.id,
-      // Only the staged-file key the blob discard reads, never the payload.
-      sourceFile: drizzleSql<unknown>`${proposals.data} -> 'sourceFile'`,
-    });
-    // Its bell rows are settled by the move's own effect; its staged file is
-    // discarded here, as every door that ends a request does.
-    for (const r of rows) {
-      expired.push(r.id);
-      try {
-        await discardProposalSourceBlob({
-          database: db,
-          userId: null,
-          proposalData: { sourceFile: r.sourceFile },
-        });
-      } catch (err) {
-        logger.warn(
-          { err, proposalId: r.id },
-          "discarding an ended request's staged file failed (status already written)"
-        );
-      }
-    }
-  }
-  return { read, handedToPerson, expired };
+  return { read, handedToPerson };
 }

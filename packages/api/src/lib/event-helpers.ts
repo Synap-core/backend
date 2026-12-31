@@ -83,6 +83,8 @@ export function requestEventData(
     /** The person the request is filed for. */
     userId: string;
     data: unknown;
+    /** Its space (a request in no space about private records is its person's). */
+    workspaceId?: string | null;
   },
   content: Record<string, unknown>
 ): Record<string, unknown> {
@@ -100,6 +102,8 @@ export function requestEventData(
     proposalType: request.proposalType,
     subjectUserId: request.userId,
     data,
+    workspaceId: request.workspaceId ?? null,
+    createdBy: request.userId,
   });
   return owner === undefined
     ? content

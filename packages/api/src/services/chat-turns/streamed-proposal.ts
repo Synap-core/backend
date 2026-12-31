@@ -56,6 +56,8 @@ export async function streamedProposal(
         targetType: proposals.targetType,
         proposalType: proposals.proposalType,
         subjectUserId: proposals.subjectUserId,
+        workspaceId: proposals.workspaceId,
+        createdBy: proposals.createdBy,
         status: proposals.status,
         data: personalRequestDataSql(),
       })

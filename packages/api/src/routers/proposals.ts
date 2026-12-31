@@ -3400,6 +3400,7 @@ export const proposalsRouter = router({
         columns: {
           id: true,
           subjectUserId: true,
+          createdBy: true,
           // The refusal below names the decision a rejection would overwrite.
           status: true,
           sourceMessageId: true,
@@ -3546,6 +3547,7 @@ export const proposalsRouter = router({
         where: eq(proposals.id, input.proposalId),
         columns: {
           subjectUserId: true,
+          createdBy: true,
           status: true,
           workspaceId: true,
           data: true,
@@ -3675,6 +3677,7 @@ export const proposalsRouter = router({
         where: eq(proposals.id, input.proposalId),
         columns: {
           subjectUserId: true,
+          createdBy: true,
           status: true,
           workspaceId: true,
           data: true,
@@ -3834,6 +3837,7 @@ export const proposalsRouter = router({
         where: eq(proposals.id, input.proposalId),
         columns: {
           subjectUserId: true,
+          createdBy: true,
           status: true,
           workspaceId: true,
           data: true,
@@ -5303,6 +5307,7 @@ export const proposalsRouter = router({
           columns: {
             id: true,
             subjectUserId: true,
+            createdBy: true,
             workspaceId: true,
             data: true,
             // `agentUserId` is a GATE INPUT, not telemetry: an agent-authored

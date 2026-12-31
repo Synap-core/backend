@@ -1272,6 +1272,7 @@ export async function mergeProposalRevision(
         sessionId: proposals.sessionId,
         revisionHistory: proposals.revisionHistory,
         subjectUserId: proposals.subjectUserId,
+        createdBy: proposals.createdBy,
         rejectionReason: proposals.rejectionReason,
         proposalType: proposals.proposalType,
       })

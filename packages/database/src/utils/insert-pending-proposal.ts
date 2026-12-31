@@ -552,6 +552,8 @@ export type PendingDuplicateProbe = Pick<
   agentUserId?: string | null;
   /** The person it is filed for: a personal request has no twin but theirs. */
   subjectUserId: string | null | undefined;
+  /** Who files it (the rule's last resort for its person). */
+  createdBy?: string | null;
 };
 
 /**
@@ -576,6 +578,8 @@ function judgedRow(input: PendingDuplicateProbe): PersonalRequestRow {
     targetType: input.targetType,
     proposalType: input.proposalType,
     subjectUserId: input.subjectUserId ?? null,
+    workspaceId: input.workspaceId ?? null,
+    createdBy: input.createdBy ?? null,
     data:
       input.actsWithAccountOf === undefined
         ? data
@@ -936,6 +940,8 @@ export async function supersedesProblem(
     .select({
       status: proposals.status,
       subjectUserId: proposals.subjectUserId,
+      workspaceId: proposals.workspaceId,
+      createdBy: proposals.createdBy,
       proposalType: proposals.proposalType,
       targetType: proposals.targetType,
       data: personalRequestDataSql(),
@@ -1248,6 +1254,8 @@ async function supersedeEarlierVersions(
       targetType: proposals.targetType,
       proposalType: proposals.proposalType,
       subjectUserId: proposals.subjectUserId,
+      workspaceId: proposals.workspaceId,
+      createdBy: proposals.createdBy,
       data: proposals.data,
     })
     .from(proposals)

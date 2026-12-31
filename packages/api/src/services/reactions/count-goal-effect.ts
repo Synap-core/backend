@@ -37,6 +37,8 @@ export const countGoalReactionEffect: ReactionEffect = {
         targetType: proposals.targetType,
         proposalType: proposals.proposalType,
         subjectUserId: proposals.subjectUserId,
+        workspaceId: proposals.workspaceId,
+        createdBy: proposals.createdBy,
         data: personalRequestDataSql(),
       })
       .from(proposals)

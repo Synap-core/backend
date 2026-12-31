@@ -51,6 +51,7 @@ export const tellPodAdminsReactionEffect: ReactionEffect = {
         status: true,
         targetType: true,
         subjectUserId: true,
+        createdBy: true,
         proposalType: true,
         agentUserId: true,
         sessionId: true,
