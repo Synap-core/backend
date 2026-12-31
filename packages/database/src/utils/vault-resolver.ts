@@ -361,8 +361,9 @@ export async function resolveCapabilityGrant(
  * @param opts.redeemer - The principal redeeming the grant (see GrantRedeemer).
  *   Binds redemption to the grantee so a grant issued to one agent/workspace is
  *   not redeemable by another. Required in practice whenever requireGrant is set.
- * @param opts.servesEveryAccount - The key is a provider's one key for every
- *   account; whose ACCOUNT the call uses was checked by the caller.
+ * @param opts.shared - The caller established that the key is nobody's own
+ *   here: a messaging provider's one key for every account (the account was
+ *   checked), or the key of a tool placed in the request's space.
  * @returns Resolved plaintext value, or null if unresolvable. Throws
  *   `AccountOfAnotherError` when an approved request may not use this person's
  *   key (a pod-wide key is nobody's).
@@ -374,7 +375,7 @@ export async function resolveVaultSecret(
   opts?: {
     requireGrant?: boolean;
     redeemer?: GrantRedeemer;
-    servesEveryAccount?: boolean;
+    shared?: boolean;
   }
 ): Promise<string | null> {
   if (!isServerVaultAvailable()) {
@@ -438,7 +439,7 @@ export async function resolveVaultSecret(
     return null;
   }
 
-  if (request && !secret.isPodWide && !opts?.servesEveryAccount) {
+  if (request && !secret.isPodWide && !opts?.shared) {
     // Another person's key serves the request only through a grant to the
     // request itself; that grant is the one consumed.
     pendingGrantId = await findGrantForRequest(secretId, request);

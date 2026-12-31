@@ -2765,8 +2765,8 @@ export async function resolveDirectVaultCredential(args: {
   workspaceId?: string | null;
   /** See OWN-CAPABILITY above. Only `vaultHandler` sets it, after checking it. */
   boundToCallingCapability?: boolean;
-  /** See `resolveVaultSecret`: whose account the call uses was checked. */
-  servesEveryAccount?: boolean;
+  /** See `resolveVaultSecret`: the key is nobody's own here. */
+  shared?: boolean;
 }): Promise<
   | { ok: true; secret: string }
   | { ok: false; result: TriggerProviderActionResult }
@@ -2785,7 +2785,7 @@ export async function resolveDirectVaultCredential(args: {
       vaultId,
       ownerUserId,
       field,
-      ungated && !args.servesEveryAccount
+      ungated && !args.shared
         ? undefined
         : {
             ...(ungated
@@ -2797,7 +2797,7 @@ export async function resolveDirectVaultCredential(args: {
                     workspaceId: args.workspaceId ?? null,
                   },
                 }),
-            ...(args.servesEveryAccount ? { servesEveryAccount: true } : {}),
+            ...(args.shared ? { shared: true } : {}),
           }
     );
   } catch (err) {
@@ -2843,7 +2843,9 @@ export async function resolveMcpServerAuthHeader(
     userId: string;
     agentUserId?: string | null;
     workspaceId?: string | null;
-  }
+  },
+  /** The space the server is placed in: its key was given to that space. */
+  serverWorkspaceId?: string | null
 ): Promise<
   { ok: true; headers: Record<string, string> } | { ok: false; error: string }
 > {
@@ -2867,6 +2869,10 @@ export async function resolveMcpServerAuthHeader(
     userId: actor.userId,
     agentUserId: actor.agentUserId,
     workspaceId: actor.workspaceId,
+    ...(serverWorkspaceId &&
+    getApprovedRequest()?.workspaceId === serverWorkspaceId
+      ? { shared: true }
+      : {}),
   });
   if (!resolved.ok) {
     return {
@@ -2906,6 +2912,39 @@ async function isOwnCapabilityKey(
     )
     .limit(1);
   return capEdge?.capabilityId === secretRow.capabilityId;
+}
+
+/**
+ * Is this the key of a tool PLACED in the space of the approved request being
+ * applied? Whoever put it there gave it to that space: the tool's own static
+ * key, set by the key's owner (they made the tool, or the key is their
+ * connection of the tool's capability). Never a key picked for the call, nor
+ * one resolved per person.
+ */
+async function isKeyOfToolInRequestSpace(
+  secretRow: { userId: string; capabilityId: string | null },
+  vaultId: string,
+  tool: ToolRow,
+  input: TriggerProviderActionInput
+): Promise<boolean> {
+  const request = getApprovedRequest();
+  if (!request?.workspaceId || tool.workspaceId !== request.workspaceId)
+    return false;
+  if (
+    (tool.authBinding ?? "static") !== "static" ||
+    tool.credentialRef !== `vault://${vaultId}` ||
+    input.connectionSelector?.connectionId ||
+    input.connectionSelector?.contextObjectId
+  )
+    return false;
+  return (
+    tool.createdBy === secretRow.userId ||
+    (await isOwnCapabilityKey(
+      secretRow,
+      tool.methodOf ?? tool.id,
+      secretRow.userId
+    ))
+  );
 }
 
 const vaultHandler: SchemeHandler = async ({ input, tool }) => {
@@ -3007,7 +3046,10 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
       tool.id,
       userId
     ),
-    ...(onProviderHost ? { servesEveryAccount: true } : {}),
+    ...(onProviderHost ||
+    (await isKeyOfToolInRequestSpace(secretRow, vaultId, tool, input))
+      ? { shared: true }
+      : {}),
   });
   if (!resolved.ok) return resolved.result;
   const secret = resolved.secret;
@@ -3685,11 +3727,15 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
   //     so an approved replay authenticates exactly as the chat path does.
   let authHeaders: Record<string, string> | undefined;
   if (server.auth) {
-    const authRes = await resolveMcpServerAuthHeader(server.auth, {
-      userId,
-      agentUserId: input.agentUserId,
-      workspaceId: input.workspaceId,
-    });
+    const authRes = await resolveMcpServerAuthHeader(
+      server.auth,
+      {
+        userId,
+        agentUserId: input.agentUserId,
+        workspaceId: input.workspaceId,
+      },
+      server.workspaceId
+    );
     if (!authRes.ok) {
       if (authRes.error === ACCOUNT_OF_ANOTHER_MESSAGE)
         return accountOfAnotherResult();
