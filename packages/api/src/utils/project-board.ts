@@ -26,6 +26,7 @@ import {
   inArray,
   projects,
   membershipHolderIds,
+  roleAnswerOf,
   teamRoleOf,
   users,
   agentRoleCap,
@@ -74,9 +75,25 @@ export function isProjectBoard(
 }
 
 /**
+ * Does the seat `userId` holds in this space, or on this project, only let
+ * them view ("never" for `record.change`)? A project then gives them no more:
+ * who holds a seat in the space needs that seat to write too. Who holds none
+ * there keeps what the project gives (a seat at the pod is not one).
+ */
+export async function onlyViewsAt(
+  userId: string,
+  place: { workspaceId: string | null; projectId?: string }
+): Promise<boolean> {
+  const said = await roleAnswerOf(db, "record.change", userId, place);
+  return said?.answer === "never" && said.seat !== "pod";
+}
+
+/**
  * Does `userId` hold a team role at `level` in project `projectId`? Only the
  * PROJECT seat counts (`teamRoleOf` falls back to the space and the pod, which
- * must not widen a project). The project's own owner (`projects.user_id`)
+ * must not widen a project), and never past a seat in the project's
+ * space that only views (`onlyViewsAt`), except for an owner of the project,
+ * who is never limited there. The project's own owner (`projects.user_id`)
  * holds "owner" whether or not a member row names them: making a project
  * writes no `project_members` row for its maker.
  */
@@ -98,8 +115,22 @@ export async function holdsProjectRole(
   if (
     held?.seat === "project" &&
     BASES_AT_LEVEL[level].includes(cap(held.role.base))
-  )
-    return true;
+  ) {
+    // An owner is never limited; anybody else needs their seat in the space.
+    if (held.role.base === "owner") return true;
+    const [project] = await db
+      .select({ workspaceId: projects.workspaceId })
+      .from(projects)
+      .where(eq(projects.id, projectId))
+      .limit(1);
+    if (
+      !(await onlyViewsAt(userId, {
+        workspaceId: project?.workspaceId ?? null,
+        projectId,
+      }))
+    )
+      return true;
+  }
   const [owned] = await db
     .select({ id: projects.id })
     .from(projects)

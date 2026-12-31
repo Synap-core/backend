@@ -121,6 +121,7 @@ import { zodIssuesSentence } from "../../utils/zod-field-errors.js";
 import {
   assertRoleMayAnswerSession,
   assertRoleMayInteract,
+  projectsOfObject,
 } from "../../utils/role-interaction.js";
 import {
   grantWriteDenial,
@@ -149,6 +150,7 @@ interface ReadableSession {
   userId: string;
   channelId: string | null;
   workspaceId: string | null;
+  projectId: string | null;
 }
 
 /**
@@ -167,6 +169,7 @@ async function findReadableSession(
       userId: focusSessions.userId,
       channelId: focusSessions.channelId,
       workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
     })
     .from(focusSessions)
     .where(
@@ -269,6 +272,7 @@ async function loadThread(
   object: CommentTarget;
   channelId: string;
   workspaceId: string | null;
+  projectId: string | null;
   /** The session's owner, when the thread is in a session room. */
   sessionOwnerId: string | null;
 }> {
@@ -298,6 +302,7 @@ async function loadThread(
     columns: {
       id: true,
       workspaceId: true,
+      projectId: true,
       channelType: true,
       contextObjectType: true,
       contextObjectId: true,
@@ -330,6 +335,7 @@ async function loadThread(
       object: { type: "session", id: session.id },
       channelId: room.id,
       workspaceId: room.workspaceId ?? null,
+      projectId: session.projectId,
       sessionOwnerId: session.userId,
     };
   }
@@ -349,6 +355,7 @@ async function loadThread(
     object,
     channelId: room.id,
     workspaceId: room.workspaceId ?? null,
+    projectId: room.projectId,
     sessionOwnerId: null,
   };
 }
@@ -421,6 +428,8 @@ async function openAnchoredRoom(userId: string, anchor: unknown) {
   const room = await ensureObjectChannelFor(userId, object);
   await assertRoleMayInteract(userId, "comment.create", {
     workspaceId: room.workspaceId ?? null,
+    projectId: room.projectId,
+    projectIds: await projectsOfObject(object),
   });
   await assertMayComment(object, room.workspaceId ?? null);
   return { anchor: parsed.data, object, room };
@@ -614,6 +623,7 @@ export async function postComment(
   let object: CommentTarget;
   let channelId: string;
   let roomWorkspaceId: string | null;
+  let roomProjectId: string | null = null;
   let root: MessageRow | null = null;
   if (params.anchor) {
     // Validate here too: the MCP door hands a JSON object straight in. A
@@ -639,6 +649,7 @@ export async function postComment(
       channelId = await sessionRoomFor(params.userId, session, true);
       object = { type: "session", id: session.id };
       roomWorkspaceId = session.workspaceId;
+      roomProjectId = session.projectId;
     } else {
       const ref = anchorObjectRef(anchor);
       object = ref;
@@ -646,6 +657,7 @@ export async function postComment(
       const room = await ensureObjectChannelFor(params.userId, ref);
       channelId = room.id;
       roomWorkspaceId = room.workspaceId ?? null;
+      roomProjectId = room.projectId;
     }
     params = { ...params, anchor };
   } else {
@@ -654,6 +666,7 @@ export async function postComment(
     object = thread.object;
     channelId = thread.channelId;
     roomWorkspaceId = thread.workspaceId;
+    roomProjectId = thread.projectId;
     if (thread.object.type !== "session") {
       // The room must still be THE object's room (an archived room takes no
       // replies — its object was deleted). A session thread's room was
@@ -669,6 +682,7 @@ export async function postComment(
         });
       }
       roomWorkspaceId = current.workspaceId ?? null;
+      roomProjectId = current.projectId;
     }
   }
 
@@ -676,6 +690,8 @@ export async function postComment(
   // comment is by, an AI for them included. Before anything is written.
   await assertRoleMayInteract(params.userId, "comment.create", {
     workspaceId: roomWorkspaceId,
+    projectId: roomProjectId,
+    projectIds: await projectsOfObject(object),
   });
 
   // A scoped key (a person's app token, an agent's key) takes part in an

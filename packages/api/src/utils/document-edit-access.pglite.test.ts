@@ -61,6 +61,7 @@ import {
   loadReadableDocument,
   resolveDocumentRoomAccess,
 } from "./document-edit-access.js";
+import { holdsProjectRole } from "./project-board.js";
 
 const OWNER = "owner-1";
 const EDITOR = "ws-editor";
@@ -410,5 +411,163 @@ describe("resolveDocumentRoomAccess = the Yjs room floor", () => {
 
   it("an unknown document is none", async () => {
     expect(await resolveDocumentRoomAccess(OWNER, randomUUID())).toBe("none");
+  });
+});
+
+describe("a project gives no more than the seat held in its space", () => {
+  const SPACE = randomUUID();
+  const SITE = randomUUID();
+  const DESK = randomUUID(); // another space, whose document the project shows
+  const DESK_DOC = randomUUID();
+  const LOOSE_DOC = randomUUID(); // kept in no space, filed in the project
+  const BOARD_DOC = randomUUID();
+  // In the space: only views, or changes things. In the project: as named.
+  const VIEWS_AND_EDITS = "space-viewer-project-editor";
+  const EDITS_ONLY_THERE = "no-space-seat-project-editor";
+  const VIEWS_AND_OWNS = "space-viewer-project-owner";
+  const WRITES_AND_OWNS = "space-editor-project-owner";
+  const OWNS_ONLY_THERE = "no-space-seat-project-owner";
+  const VIEWS_THE_DESK = "desk-viewer-project-editor";
+  const OWNS_VIEWS_DESK = "desk-viewer-project-owner";
+  // A viewer seat from before roles were given: a Member, whose change asks first.
+  const FROM_BEFORE = "viewer-from-before-project-editor";
+
+  const VIEWER_ROLE = randomUUID(); // the default row a chosen Viewer seat points to
+
+  beforeAll(async () => {
+    await q(
+      `insert into grant_roles (id, name, permissions, for_people, base, acts, system_key) values ($1,'Viewer',ARRAY['*.read']::text[],true,'viewer','{}'::jsonb,'viewer')`,
+      [VIEWER_ROLE]
+    );
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site')`,
+      [SITE, OWNER, SPACE]
+    );
+    for (const [who, space, project] of [
+      [VIEWS_AND_EDITS, "viewer", "editor"],
+      [EDITS_ONLY_THERE, null, "editor"],
+      [VIEWS_AND_OWNS, "viewer", "owner"],
+      [WRITES_AND_OWNS, "editor", "owner"],
+      [OWNS_ONLY_THERE, null, "owner"],
+      [VIEWS_THE_DESK, null, "editor"],
+      [OWNS_VIEWS_DESK, null, "owner"],
+      [FROM_BEFORE, "viewer", "editor"],
+    ] as const) {
+      if (space)
+        await q(
+          `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,$4,$5)`,
+          [
+            randomUUID(),
+            SPACE,
+            who,
+            space,
+            space === "viewer" && who !== FROM_BEFORE ? VIEWER_ROLE : null,
+          ]
+        );
+      await q(
+        `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,$4)`,
+        [randomUUID(), SITE, who, project]
+      );
+    }
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'viewer',$6),($4,$2,$5,'viewer',$6),($7,$2,$8,'viewer',null)`,
+      [
+        randomUUID(),
+        DESK,
+        VIEWS_THE_DESK,
+        randomUUID(),
+        OWNS_VIEWS_DESK,
+        VIEWER_ROLE,
+        randomUUID(),
+        FROM_BEFORE,
+      ]
+    );
+    for (const [doc, space] of [
+      [DESK_DOC, DESK],
+      [LOOSE_DOC, null],
+      [BOARD_DOC, null],
+    ] as const)
+      await q(
+        `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision) values ($1,$2,$3,'Doc','markdown',1,1)`,
+        [doc, OWNER, space]
+      );
+    for (const [doc, space] of [
+      [DESK_DOC, DESK],
+      [LOOSE_DOC, null],
+    ] as const) {
+      const record = randomUUID();
+      await q(
+        `insert into entities (id, user_id, workspace_id, title, document_id) values ($1,$2,$3,'Note',$4)`,
+        [record, OWNER, space, doc]
+      );
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state) values ($1,$2,$3,$4,'belongs_to_project','active')`,
+        [randomUUID(), OWNER, record, SITE]
+      );
+    }
+    await q(
+      `insert into views (id, workspace_id, user_id, project_id, type, name, document_id, exposed_at, metadata) values ($1,null,$2,$3,'whiteboard','Board',$4,now(),'{"scopedSurface":true}'::jsonb)`,
+      [randomUUID(), OWNER, SITE, BOARD_DOC]
+    );
+  });
+
+  it.each([
+    ["a document kept in another space", DESK_DOC],
+    ["a document kept in no space, filed in the project", LOOSE_DOC],
+  ])(
+    "%s: saved by who writes in the project's space or holds no seat there",
+    async (_, doc) => {
+      expect(await codeOf(loadReadableDocument(VIEWS_AND_EDITS, doc))).toBe(
+        "OK"
+      );
+      expect(await codeOf(loadEditableDocument(VIEWS_AND_EDITS, doc))).toBe(
+        "FORBIDDEN"
+      );
+      expect(
+        await canEditDocument(
+          VIEWS_AND_EDITS,
+          await loadReadableDocument(VIEWS_AND_EDITS, doc)
+        )
+      ).toEqual({ allowed: false, reason: "view_only" });
+      for (const who of [EDITS_ONLY_THERE, WRITES_AND_OWNS, OWNS_ONLY_THERE])
+        expect(await codeOf(loadEditableDocument(who, doc)), who).toBe("OK");
+    }
+  );
+
+  it("who only views the document's own space reads it, the project's owner too, and saves the project's others", async () => {
+    expect(await codeOf(loadReadableDocument(VIEWS_THE_DESK, DESK_DOC))).toBe(
+      "OK"
+    );
+    expect(await codeOf(loadEditableDocument(VIEWS_THE_DESK, DESK_DOC))).toBe(
+      "FORBIDDEN"
+    );
+    expect(await codeOf(loadEditableDocument(OWNS_VIEWS_DESK, DESK_DOC))).toBe(
+      "FORBIDDEN"
+    );
+    for (const who of [VIEWS_THE_DESK, OWNS_VIEWS_DESK, VIEWS_AND_OWNS])
+      expect(await codeOf(loadEditableDocument(who, LOOSE_DOC)), who).toBe(
+        "OK"
+      );
+  });
+
+  it("a viewer seat from before roles were given keeps the project's documents and board", async () => {
+    for (const doc of [DESK_DOC, LOOSE_DOC])
+      expect(await codeOf(loadEditableDocument(FROM_BEFORE, doc))).toBe("OK");
+    expect(await resolveDocumentRoomAccess(FROM_BEFORE, BOARD_DOC)).toBe(
+      "edit"
+    );
+  });
+
+  it("the project's board: its owner draws and manages whatever their seat in the space", async () => {
+    for (const [who, room, manages] of [
+      [VIEWS_AND_EDITS, "read", false],
+      [VIEWS_AND_OWNS, "edit", true],
+      [EDITS_ONLY_THERE, "edit", false],
+      [WRITES_AND_OWNS, "edit", true],
+      [OWNS_ONLY_THERE, "edit", true],
+    ] as const) {
+      expect(await resolveDocumentRoomAccess(who, BOARD_DOC), who).toBe(room);
+      expect(await holdsProjectRole(who, SITE, "manage"), who).toBe(manages);
+    }
   });
 });

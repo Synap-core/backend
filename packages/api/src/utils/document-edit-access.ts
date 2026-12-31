@@ -15,7 +15,8 @@
  *      - a document whose ENTITY is filed into a project (the entity carries
  *        the `belongs_to_project` edge; the document is its body via
  *        `entities.document_id` — the same shape the read floor follows) → also
- *        an editor+ member of that project. `visible_to` (client portal)
+ *        an editor+ member of that project, unless the seat they hold in the
+ *        document's or the project's space only views (`onlyViewsAt`). `visible_to` (client portal)
  *        exposure stays read-only, and a `guest` project role never edits
  *        (its base does not write);
  *      - a pod-wide document that is the body of a POD-SHARED entity (a
@@ -99,6 +100,7 @@ import {
   isProjectBoard,
   holdsProjectRole,
   isProjectBoardEditor,
+  onlyViewsAt,
 } from "./project-board.js";
 
 /**
@@ -320,15 +322,21 @@ async function assertDocumentFloor(
     // Only a FORBIDDEN verdict can be widened by project membership; any other
     // failure (a failed membership read) propagates as itself.
     if (!(err instanceof TRPCError && err.code === "FORBIDDEN")) throw err;
-    if (await isProjectMemberOf(userId, doc.id, true)) return;
+    const bodySpaces =
+      doc.workspaceId === null ? await bodyEntitySpaces(doc.id) : [];
+    // A project gives no more than the seat held in the document's own space.
+    const spaces = doc.workspaceId ? [doc.workspaceId] : bodySpaces;
+    if (
+      !(await onlyViewsOneOf(userId, spaces)) &&
+      (await isProjectMemberOf(userId, doc.id, true))
+    )
+      return;
     const view = await owningView(doc.id);
     if (await isViewWriterOf(userId, view)) return;
     // A project's own board is drawn on by the project's members.
     if (view && (await isProjectBoardEditor(userId, view))) return;
     // A part follows its whole: a pod-wide body of an entity stored in a
     // space is saved by that space's writers, as the entity is.
-    const bodySpaces =
-      doc.workspaceId === null ? await bodyEntitySpaces(doc.id) : [];
     if (await isWriterOfAnySpace(userId, bodySpaces)) return;
     const podShared =
       doc.workspaceId === null && (await isPodSharedDocument(userId, doc.id));
@@ -362,6 +370,16 @@ async function bodyEntitySpaces(documentId: string): Promise<string[]> {
       )
     ),
   ];
+}
+
+/** Does the seat `userId` holds in one of `spaces` only let them view? */
+async function onlyViewsOneOf(
+  userId: string,
+  spaces: readonly string[]
+): Promise<boolean> {
+  for (const workspaceId of spaces)
+    if (await onlyViewsAt(userId, { workspaceId })) return true;
+  return false;
 }
 
 /** Is `userId` a writer (`assertWorkspaceWrite`) of one of `spaces`? */

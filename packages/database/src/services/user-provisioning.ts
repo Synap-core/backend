@@ -11,7 +11,11 @@ import { db } from "../client-pg.js";
 import { users } from "../schema/users.js";
 import { workspaces, workspaceMembers } from "../schema/workspaces.js";
 import { projects } from "../schema/projects.js";
-import { seatRoleWrite } from "../utils/seat-role-write.js";
+import {
+  newProjectSeat,
+  newSpaceSeat,
+  seatRoleWrite,
+} from "../utils/seat-role-write.js";
 import { findUserDefaultWorkspaceId } from "../utils/user-default-workspace.js";
 import { ensureGeneralSpace } from "../utils/ensure-general-space.js";
 import { projectMembers } from "../schema/project-members.js";
@@ -719,13 +723,13 @@ export async function activateFederatedMember(
         await tx.insert(workspaceMembers).values({
           workspaceId,
           userId: identityId,
-          role: input.role,
+          ...newSpaceSeat(input.role),
         });
       } else {
         await tx.insert(projectMembers).values({
           projectId: projectId!,
           userId: identityId,
-          role: input.role,
+          ...newProjectSeat(input.role),
         });
       }
     } else if (roleRank(input.role) > roleRank(existingMembership.role)) {
@@ -1059,7 +1063,7 @@ export async function seedAdminUser(
       await tx.insert(workspaceMembers).values({
         workspaceId: podAdminWorkspace.id,
         userId: identityId,
-        role: seededRole,
+        ...newSpaceSeat(seededRole),
       });
     } else if (
       podAdminMembership.role !== "owner" &&

@@ -59,6 +59,10 @@ export async function recordDeleteAnswer(
   });
 }
 
+/** What somebody whose role answers "never" for a write here is told. */
+export const ROLE_NEVER_DOES =
+  "Your role may not do this here. The pod's owners and admins can change what your role may do in Permissions.";
+
 /** What somebody whose role may never delete here is told. */
 export const ROLE_NEVER_DELETES =
   "Your role may not delete records here. The pod's owners and admins can change what your role may do in Permissions.";

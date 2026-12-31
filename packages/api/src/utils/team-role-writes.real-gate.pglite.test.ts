@@ -24,12 +24,14 @@
  *    starts a session and posts a message, which it does not name, as its
  *    base (Editor) does (NEGATIVE CONTROL: refuse what a role does not name,
  *    and these go red); Office, which lists documents, files one;
- *  - WHERE it lands decides, the nearest seat wins (NEGATIVE CONTROL: ask
- *    only the space seat, and these go red): a plain editor holding Field
+ *  - WHERE it lands decides, a role on a project only limits further
+ *    (NEGATIVE CONTROL: ask only the space seat, and these go red): a plain
+ *    editor holding Field
  *    worker on a project creates no deal there and changes no invoice filed
  *    there, yet creates a deal elsewhere in the space; a Field worker
- *    holding a plain editor seat on that project creates a deal there; a
- *    role given at the pod answers a write in no space;
+ *    holding a plain editor seat on that project still creates none; a role
+ *    on a project that never changes things changes no record there, no role
+ *    on one, no document of one; a role given at the pod answers a write in no space;
  *  - the other write doors ask too, each with its NEGATIVE CONTROL: an
  *    update pack item by item (engagements pass, one invoice refuses the
  *    pack), a merge, the app built from a playbook (its app record's kind);
@@ -110,7 +112,10 @@ import { dirname, resolve } from "node:path";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
-import { checkPermissionOrPropose } from "./permission-check.js";
+import {
+  checkPermissionOrPropose,
+  ROLE_NEVER_DOES,
+} from "./permission-check.js";
 import { roleRefusal, teamRoleWriteDenial } from "./team-role-write-check.js";
 import { proposePlaybookApp } from "../services/playbook-app/propose-app-from-playbook.js";
 import { applyEntityMerge } from "../services/entities/entity-merge.js";
@@ -125,8 +130,12 @@ const OFFICE_AGENT = randomUUID();
 const CLERK = randomUUID();
 const COPY = randomUUID();
 const CLERK_AGENT = randomUUID();
+const GUIDE = randomUUID();
+const GUIDE_AGENT = randomUUID();
+const SEATED = randomUUID(); // space editor, project viewer: chosen on Site B, from before on Site A
 const SPACE = randomUUID();
 const PROJECT = randomUUID();
+const QUIET_PROJECT = randomUUID();
 const OTHER_SPACE = randomUUID();
 const KIND_IDS: Record<string, string> = {};
 
@@ -275,6 +284,8 @@ beforeAll(async () => {
     [EDITOR, "editor@x.test"],
     [CLERK, "clerk@x.test"],
     [COPY, "copy@x.test"],
+    [GUIDE, "guide@x.test"],
+    [SEATED, "seated@x.test"],
   ] as const)
     await q(
       `insert into users (id, email, user_type) values ($1, $2, 'human')`,
@@ -284,6 +295,7 @@ beforeAll(async () => {
     [FIELD_AGENT, FIELD],
     [OFFICE_AGENT, OFFICE],
     [CLERK_AGENT, CLERK],
+    [GUIDE_AGENT, GUIDE],
   ] as const)
     await q(
       `insert into users (id, email, user_type, created_by_user_id, agent_type)
@@ -345,6 +357,34 @@ beforeAll(async () => {
   await q(
     `insert into workspace_members (workspace_id, user_id, role, team_role_id) values ($1, $2, 'editor', $3)`,
     [SPACE, COPY, copy[0]!.id]
+  );
+  // A role that changes nothing, given on one project to an editor of the space.
+  const { rows: quiet } = await q<{ id: string }>(
+    `insert into grant_roles (name, permissions, for_people, base, acts, came_from)
+     values ('Reader here', ARRAY['entity.*.read','entity.*.create','entity.*.update']::text[],
+             true, 'editor', '{"record.change":"never"}'::jsonb, 'person') returning id`
+  );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site B')`,
+    [QUIET_PROJECT, OWNER, SPACE]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+    [SPACE, GUIDE]
+  );
+  await q(
+    `insert into project_members (project_id, user_id, role, team_role_id) values ($1, $2, 'editor', $3)`,
+    [QUIET_PROJECT, GUIDE, quiet[0]!.id]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+    [SPACE, SEATED]
+  );
+  await q(
+    `insert into project_members (project_id, user_id, role, team_role_id)
+     values ($1, $2, 'viewer', null),
+            ($3, $2, 'viewer', (select id from grant_roles where system_key = 'viewer'))`,
+    [PROJECT, SEATED, QUIET_PROJECT]
   );
   // A role given at the pod: a member of no space.
   await q(
@@ -531,7 +571,7 @@ describe("a role narrows only along what it names", () => {
   });
 });
 
-describe("where a write lands decides: the nearest seat wins", () => {
+describe("where a write lands decides: a role on a project only limits further", () => {
   it("a role given on a project answers in it, and only in it", async () => {
     expect(
       await gate({
@@ -562,7 +602,7 @@ describe("where a write lands decides: the nearest seat wins", () => {
     expect(await filed()).toBe(0);
   });
 
-  it("a plain seat on the project answers there over the space's role", async () => {
+  it("a plain seat on the project adds nothing to what the space's role allows", async () => {
     expect(
       await gate({
         person: FIELD,
@@ -570,7 +610,88 @@ describe("where a write lands decides: the nearest seat wins", () => {
         kind: "deal",
         projectId: PROJECT,
       })
+    ).toEqual({
+      denied: true,
+      reason: roleRefusal("Field worker", "entity.deal.create"),
+    });
+    // What the space's role allows, the plain seat leaves alone.
+    expect(
+      await gate({
+        person: FIELD,
+        action: "update",
+        kind: "engagement",
+        projectId: PROJECT,
+      })
     ).toEqual({ granted: true });
+  });
+
+  it("a role on a project that never changes things changes nothing there, the person and their AI", async () => {
+    const never = { denied: true, reason: ROLE_NEVER_DOES };
+    for (const agent of [undefined, GUIDE_AGENT])
+      for (const action of ["create", "update", "transition"] as const)
+        expect(
+          await gate({
+            person: GUIDE,
+            agent,
+            action,
+            kind: "deal",
+            projectId: QUIET_PROJECT,
+          }),
+          `${action} ${agent ? "by the AI" : "by the person"}`
+        ).toEqual(never);
+    expect(await filed()).toBe(0);
+    // Elsewhere in the space their seat there answers.
+    expect(
+      await gate({ person: GUIDE, action: "update", kind: "deal" })
+    ).toEqual({ granted: true });
+  });
+
+  it("a Viewer seat somebody chose on a project limits a space editor there; one from before limits nothing", async () => {
+    for (const action of ["create", "update"] as const) {
+      const at = (projectId: string) =>
+        gate({ person: SEATED, action, kind: "deal", projectId });
+      expect(await at(QUIET_PROJECT), action).toEqual({
+        denied: true,
+        reason: ROLE_NEVER_DOES,
+      });
+      expect(await at(PROJECT), action).toEqual({ granted: true });
+    }
+  });
+
+  it("nor a role on its record, nor the document of its record", async () => {
+    const record = await seed("deal");
+    const elsewhere = await seed("deal");
+    await fileIn(record, QUIET_PROJECT);
+    const body: Record<string, string> = {};
+    for (const id of [record, elsewhere]) {
+      body[id] = randomUUID();
+      await q(
+        `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision)
+         values ($1, $2, $3, 'Notes', 'markdown', 1, 1)`,
+        [body[id], OWNER, SPACE]
+      );
+      await q(`update entities set document_id = $1 where id = $2`, [
+        body[id],
+        id,
+      ]);
+    }
+    const ask = (entityId: string) =>
+      Promise.all([
+        teamRoleWriteDenial(GUIDE, {
+          subjectType: "facet",
+          action: "attach",
+          workspaceId: SPACE,
+          data: { entityId },
+        }),
+        teamRoleWriteDenial(GUIDE, {
+          subjectType: "document",
+          action: "update",
+          workspaceId: SPACE,
+          data: { id: body[entityId]! },
+        }),
+      ]);
+    expect(await ask(record)).toEqual([ROLE_NEVER_DOES, ROLE_NEVER_DOES]);
+    expect(await ask(elsewhere)).toEqual([null, null]);
   });
 
   it("a role given at the pod answers a write in no space, the person's and their AI's", async () => {

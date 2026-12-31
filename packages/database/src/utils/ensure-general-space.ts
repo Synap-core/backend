@@ -20,6 +20,7 @@
  * already: the pod has no domain space, and system spaces carry their own
  * names ("Pod Admin").
  */
+import { newSpaceSeat } from "./seat-role-write.js";
 import { randomUUID } from "crypto";
 import { eq } from "drizzle-orm";
 import { users } from "../schema/users.js";
@@ -109,7 +110,7 @@ export async function ensureGeneralSpace(
   await executor.insert(workspaceMembers).values({
     workspaceId,
     userId: input.ownerId,
-    role: "owner",
+    ...newSpaceSeat("owner"),
   });
   return { workspaceId, created: true };
 }

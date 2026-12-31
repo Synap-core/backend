@@ -930,7 +930,7 @@ function ActsSection({
             ? ANSWERED_ROLE_ACTS.map((act) => {
                 const label = tr(`team.act.${act}`);
                 const answer = roleAnswer(role, act);
-                const max = maxRoleAnswer(role.base, act);
+                const max = maxRoleAnswer(role.base, act, role.systemKey);
                 const offered = ROLE_ANSWERS.filter(
                   (a) =>
                     answerWithin(a, max) &&

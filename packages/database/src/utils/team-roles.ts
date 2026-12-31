@@ -5,7 +5,12 @@
  * A place is where a role is GIVEN: a project, a space or the pod. The nearest
  * seat the person holds wins (project, then space, then pod). A seat that
  * points to a role (`team_role_id`) holds that LIVE row; a seat that points to
- * none holds the system row of its `role` (`systemKeyOfSeatRole`).
+ * none holds a default row (`defaultKeyOfSeat`).
+ *
+ * WAS THE ROLE CHOSEN (`wasChosen`)? Every seat made or changed since team
+ * roles writes its role (`seat-role-write.ts`). A seat that points to none is
+ * from before them, and nobody loses anything by them: such a Viewer in a space
+ * is a Member, and such a seat on a project limits nothing.
  *
  * A pointer is honoured only while the seat's `role` is the role's base in the
  * words of its place (`seatRoleOfBase`): the door that gives a role writes
@@ -119,6 +124,22 @@ export type SeatRow = {
 
 type Database = any;
 
+/** Was this seat's role chosen, or is the seat from before team roles? */
+export function wasChosen(seat: { teamRoleId: string | null }): boolean {
+  return seat.teamRoleId !== null;
+}
+
+/**
+ * The default row a seat holds when it points to no live role: the one of its
+ * `role`, and Member for a space's `viewer` from before team roles, who posts
+ * and comments.
+ */
+export function defaultKeyOfSeat(seat: SeatRow): TeamRoleSystemKey {
+  return seat.kind === "space" && seat.role === "viewer" && !wasChosen(seat)
+    ? "member"
+    : systemKeyOfSeatRole(seat.role, seat.kind);
+}
+
 /**
  * The shape of a COPIED admin seat (see `nearestSeats`): owner or admin, no
  * inviter, no team role. It is copied when that role also equals the
@@ -219,6 +240,10 @@ async function nearestSeats(
       (await podRoleOf(personId, database)) === row.role;
     if (row && !copied)
       return [{ kind: "space", role: row.role, teamRoleId: row.teamRoleId }];
+    // The copy says the pod role `podRoleOf` gives, whatever the pod seat's
+    // own row says.
+    if (row)
+      return [{ kind: "pod", role: row.role, teamRoleId: pod!.teamRoleId }];
   }
   return pod ? [{ kind: "pod", ...pod }] : guest;
 }
@@ -265,6 +290,7 @@ type RoleRow = {
   systemKey: string | null;
   permissions: string[];
   forPeople: boolean;
+  createdAt: Date | null;
   editedAt: Date | null;
 };
 
@@ -276,6 +302,7 @@ const roleColumns = {
   systemKey: grantRoles.systemKey,
   permissions: grantRoles.permissions,
   forPeople: grantRoles.forPeople,
+  createdAt: grantRoles.createdAt,
   editedAt: grantRoles.editedAt,
 };
 
@@ -289,11 +316,12 @@ const roleColumns = {
  */
 export function heldPermissions(row: {
   systemKey: string | null;
+  createdAt?: Date | string | null;
   editedAt: Date | string | null;
   permissions: readonly string[];
 }): string[] {
   const key = row.systemKey;
-  if (key && isTeamRoleSystemKey(key) && (key === "owner" || !row.editedAt))
+  if (key && isTeamRoleSystemKey(key) && !isEditedDefault(row))
     return systemRolePermissions(key);
   return [...row.permissions];
 }
@@ -371,10 +399,7 @@ async function roleOfSeat(
     : [];
   return (
     pointedRoleOfSeat(seat, pointed) ?? {
-      role: await systemTeamRole(
-        database,
-        systemKeyOfSeatRole(seat.role, seat.kind)
-      ),
+      role: await systemTeamRole(database, defaultKeyOfSeat(seat)),
       seat: seat.kind,
       seatRole: seat.role,
     }
@@ -409,7 +434,7 @@ export async function rolesOfSeats(
       held.push(viaPointer);
       continue;
     }
-    const key = systemKeyOfSeatRole(seat.role, seat.kind);
+    const key = defaultKeyOfSeat(seat);
     let role = systems.get(key);
     if (!role) {
       role = await systemTeamRole(database, key);
@@ -466,17 +491,21 @@ export async function roleAnswerOf(
       role: await systemTeamRole(database, "owner"),
       seat: place.workspaceId ? "space" : "pod",
     };
+  const near = await nearestSeats(database, personId, place);
   const roles = [];
-  for (const seat of await nearestSeats(database, personId, place))
-    roles.push(await roleOfSeat(database, seat));
+  // A seat on a project from before team roles limits nothing.
+  for (const seat of near)
+    if (seat.kind !== "project" || wasChosen(seat))
+      roles.push(await roleOfSeat(database, seat));
   // A role on a project only limits further: the seat in the space, or at the
   // pod, answers too, a default one included. Only a plain pod member's does
   // not: with no seat in the space, there the project's is the one they hold.
-  if (roles.some((r) => r.seat === "project")) {
+  if (near.some((seat) => seat.kind === "project")) {
     const beneath = await teamRoleOf(database, personId, {
       workspaceId: place.workspaceId,
     });
     const plainMember =
+      roles.length > 0 &&
       beneath?.seat === "pod" &&
       beneath.role.systemKey === "member" &&
       !mayNarrow(beneath.role);
@@ -769,18 +798,27 @@ export async function projectSeatsOf(
  * Did an owner or admin edit this default row? Their explicit mark
  * (`edited_at`, set by `GrantRoleRepository.update`), never a comparison of
  * the stored copy with the code: the code's defaults grow, an untouched row
- * does not change. An owner or admin edits a default row only within its
+ * does not change. A mark as old as the row itself is no edit: 0607 marked a
+ * row whose seed it did not know with the row's own last write, and one nobody
+ * touched was last written when it was made. Read here, so every pod answers
+ * the same however far an update of it went, with no row changed. An owner or admin edits a default row only within its
  * member role (it can only narrow), so an edited row narrows its holders. The
  * Owner row is locked: never edited, never narrowing.
  */
 export function isEditedDefault(role: {
   systemKey: string | null;
+  createdAt?: Date | string | null;
   editedAt?: Date | string | null;
   edited?: boolean;
 }): boolean {
   const key = role.systemKey;
   if (!key || !isTeamRoleSystemKey(key) || key === "owner") return false;
-  return role.edited ?? !!role.editedAt;
+  if (role.edited !== undefined) return role.edited;
+  if (!role.editedAt) return false;
+  return (
+    !role.createdAt ||
+    new Date(role.editedAt).getTime() > new Date(role.createdAt).getTime()
+  );
 }
 
 /**
@@ -794,11 +832,13 @@ async function editedDefaults(
   const rows: Array<{
     systemKey: string | null;
     permissions: string[];
+    createdAt: Date | null;
     editedAt: Date | null;
   }> = await database
     .select({
       systemKey: grantRoles.systemKey,
       permissions: grantRoles.permissions,
+      createdAt: grantRoles.createdAt,
       editedAt: grantRoles.editedAt,
     })
     .from(grantRoles)
@@ -1087,7 +1127,7 @@ function customPermissionsOf(
   const key =
     honoured && row!.systemKey && isTeamRoleSystemKey(row!.systemKey)
       ? row!.systemKey
-      : systemKeyOfSeatRole(seat.role, seat.kind);
+      : defaultKeyOfSeat(seat);
   return edited.get(key) ?? null;
 }
 

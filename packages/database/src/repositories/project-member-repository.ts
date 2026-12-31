@@ -6,7 +6,7 @@
 
 import type { EventRepository } from "./event-repository.js";
 import { projectMembers } from "../schema/index.js";
-import { seatRoleWrite } from "../utils/seat-role-write.js";
+import { newProjectSeat, seatRoleWrite } from "../utils/seat-role-write.js";
 import { eq, and } from "drizzle-orm";
 
 export interface AddProjectMemberInput {
@@ -47,7 +47,7 @@ export class ProjectMemberRepository {
       .values({
         projectId: input.projectId,
         userId: input.userId,
-        role: input.role,
+        ...newProjectSeat(input.role),
         grantedViaShareId: input.grantedViaShareId ?? null,
         ...(input.invitedBy ? { invitedBy: input.invitedBy } : {}),
       })

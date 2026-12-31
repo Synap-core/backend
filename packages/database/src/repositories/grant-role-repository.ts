@@ -128,7 +128,8 @@ export interface GrantRoleInput {
  */
 export function validTeamRoleActs(
   acts: TeamRoleActs,
-  base: MemberRole
+  base: MemberRole,
+  systemKey?: string | null
 ): TeamRoleActs {
   const out: TeamRoleActs = {};
   for (const [act, answer] of Object.entries(acts)) {
@@ -148,7 +149,10 @@ export function validTeamRoleActs(
         `"${act}" is allowed or not: a role may say never or goes_ahead, there is no asking first for it.`
       );
     if (
-      !answerWithin(answer as RoleAnswer, maxRoleAnswer(base, act as RoleAct))
+      !answerWithin(
+        answer as RoleAnswer,
+        maxRoleAnswer(base, act as RoleAct, systemKey)
+      )
     )
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
@@ -375,7 +379,8 @@ export class GrantRoleRepository {
         : {
             acts: validTeamRoleActs(
               input.acts,
-              baseOfSystemKey(key as TeamRoleSystemKey)
+              baseOfSystemKey(key as TeamRoleSystemKey),
+              key
             ),
           }),
       updatedAt: new Date(),
@@ -413,7 +418,7 @@ export class GrantRoleRepository {
     if (!base)
       throw new TeamRoleRefusal("BAD_REQUEST", "This role has no base.");
     return this.write(id, {
-      acts: validTeamRoleActs(acts, base),
+      acts: validTeamRoleActs(acts, base, current.systemKey),
       updatedAt: new Date(),
     });
   }
@@ -563,9 +568,9 @@ export class GrantRoleRepository {
   /**
    * Give a team role on a seat the person already holds: the seat points to
    * the live row and its `role` becomes the role's base in the words of the
-   * place. A SYSTEM row the seat's role names is given as that role with no
-   * pointer (the seat then holds that row); Member in a space or a project
-   * points to its row. Returns the seat's new role, or null when the
+   * place. A SYSTEM row the seat's role names is given as that role
+   * (`seatRoleWrite`: the seat says it was chosen); Member in a space or a
+   * project points to its row. Returns the seat's new role, or null when the
    * person holds no such seat. WHO may is the caller's check.
    */
   async assignToSeat(
@@ -605,8 +610,8 @@ export class GrantRoleRepository {
         "BAD_REQUEST",
         "This would make or unmake a pod admin. Only the pod's owner does that, in Members."
       );
-    // A system row the seat's role names (Editor on an editor seat) is held
-    // with no pointer. In a space or a project, one it does not name points to
+    // A system row the seat's role names (Editor on an editor seat) is that
+    // role's own row. In a space or a project, one it does not name points to
     // it: Member, on a viewer's seat, is a viewer who interacts. At the pod a
     // seat is Member or an admin: Editor or Viewer there is refused.
     const reads = systemKeyOfSeatRole(seatRole, seat.kind);

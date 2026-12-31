@@ -18,14 +18,28 @@
  * Each act is a LITERAL in a `roleAnswerOf` call: the tripwire
  * `answered-acts-have-a-check.test.ts` reads them.
  */
-import { db, eq, roleAnswerOf, type TeamRoleAnswer } from "@synap/database";
-import { channels, focusSessions } from "@synap/database/schema";
+import {
+  and,
+  db,
+  eq,
+  isNull,
+  projectIdsOfRecord,
+  roleAnswerOf,
+  type TeamRoleAnswer,
+} from "@synap/database";
+import {
+  channels,
+  entities,
+  focusSessions,
+  projectTracks,
+} from "@synap/database/schema";
 import type { InteractionRoleAct } from "@synap-core/types/grants";
 import { TRPCError } from "@trpc/server";
 
 export interface InteractionPlace {
   workspaceId?: string | null;
   projectId?: string | null;
+  projectIds?: readonly string[];
 }
 
 const WHAT_IT_MAY_NOT: Record<InteractionRoleAct, string> = {
@@ -48,6 +62,7 @@ function askedAt(
   const at = {
     workspaceId: place.workspaceId ?? null,
     projectId: place.projectId ?? null,
+    ...(place.projectIds ? { projectIds: [...place.projectIds] } : {}),
   };
   switch (act) {
     case "message.post":
@@ -72,6 +87,45 @@ export async function assertRoleMayInteract(
       code: "FORBIDDEN",
       message: roleMayNotInteract(act),
     });
+}
+
+/**
+ * The projects an object belongs to: a record's, a document's (its records'),
+ * a goal's own. A role given on one of them answers for a comment there,
+ * beside the one in the space.
+ */
+export async function projectsOfObject(object: {
+  type: string;
+  id: string;
+}): Promise<string[]> {
+  if (object.type === "track") {
+    const [goal] = await db
+      .select({ projectId: projectTracks.projectId })
+      .from(projectTracks)
+      .where(eq(projectTracks.id, object.id))
+      .limit(1);
+    return goal?.projectId ? [goal.projectId] : [];
+  }
+  const records =
+    object.type === "entity"
+      ? [object.id]
+      : object.type === "document"
+        ? (
+            await db
+              .select({ id: entities.id })
+              .from(entities)
+              .where(
+                and(
+                  eq(entities.documentId, object.id),
+                  isNull(entities.deletedAt)
+                )
+              )
+          ).map((r) => r.id)
+        : [];
+  const projects = await Promise.all(
+    records.map((id) => projectIdsOfRecord(db, id))
+  );
+  return [...new Set(projects.flat())];
 }
 
 /**
