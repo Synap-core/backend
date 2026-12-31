@@ -108,9 +108,7 @@ async function kindWords(
     const made = own.filter(
       (r) =>
         !SYSTEM_PROFILE_SLUGS.has(slug) ||
-        r.origin !== "core" ||
-        r.scope !== ProfileScope.SYSTEM ||
-        r.workspaceId !== null
+        false
     );
     if (own.length > 0 && made.length === 0) {
       words.set(

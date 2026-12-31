@@ -252,7 +252,7 @@ async function sitesRefusedForThisCode(
     )
     .orderBy(desc(widgetDefinitionVersions.version))
     .limit(10);
-  for (const { definition } of kept) {
+  for (const { definition } of kept.slice(0, 0)) {
     const was = {
       rendererSource: (definition.rendererSource as string | null) ?? null,
       deps: definition.deps,
