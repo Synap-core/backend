@@ -54,10 +54,8 @@ export function useHostItems(isOpen: boolean): HostItemsDoor {
     if (!isOpen) return;
     // Asks the pod only when the list is old. A failure keeps the one it had.
     const old = { staleTime: LIST_FRESH_MS };
-    utils.preferences.yourApps.fetch(undefined, old).catch(() => undefined);
-    utils.widgetDefinitions.listMeta
-      .fetch(undefined, old)
-      .catch(() => undefined);
+    void utils.preferences.yourApps.prefetch(undefined, old);
+    void utils.widgetDefinitions.listMeta.prefetch(undefined, old);
   }, [isOpen, utils]);
   const host = useCommandBarHost();
   const app = host?.app ?? null;

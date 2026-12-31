@@ -55,8 +55,8 @@ vi.mock("../../../lib/trpc", async () => {
         const client = useQueryClient();
         return useMemo(() => {
           const door = (name: "apps" | "cells") => ({
-            fetch: (_: undefined, options: Options) =>
-              client.fetchQuery<unknown>({ ...read(name), ...options }),
+            prefetch: (_: undefined, options: Options) =>
+              client.prefetchQuery<unknown>({ ...read(name), ...options }),
           });
           return {
             preferences: { yourApps: door("apps") },

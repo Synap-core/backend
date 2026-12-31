@@ -20,8 +20,8 @@ vi.mock("next-themes", () => ({
 vi.mock("../../../lib/trpc", () => ({
   trpc: {
     useUtils: () => ({
-      preferences: { yourApps: { fetch: async () => undefined } },
-      widgetDefinitions: { listMeta: { fetch: async () => undefined } },
+      preferences: { yourApps: { prefetch: async () => undefined } },
+      widgetDefinitions: { listMeta: { prefetch: async () => undefined } },
     }),
     widgetDefinitions: {
       listMeta: { useQuery: () => ({ data: [] }) },
