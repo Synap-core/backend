@@ -76,6 +76,7 @@ function deps(over: Partial<PaletteDeps> = {}) {
       } as never;
     },
     spaces: async () => [],
+    site: async () => null,
     floor: async (_p, hits) => {
       calls.floor.push(hits);
       return hits;
@@ -1051,5 +1052,92 @@ describe("spaces by name", () => {
       deps({ spaces: failing }).d
     );
     expect(none.nothingMatched).toBe(false);
+  });
+});
+
+describe("a typed domain and the pinned record's site", () => {
+  const ADDRESS = { url: "https://mysite.com" };
+  const found = (...hits: IndexHit[]) => ({
+    index: async () => ({
+      results: hits,
+      found: hits.length,
+      searchTimeMs: 1,
+    }),
+  });
+  const mySite = hit("e1", "entities", "My Site", 10, {
+    searchAliases: ["mysite.com", "www.mysite.com"],
+  });
+  const mention = hit("e2", "entities", "Notes about mysite.com", 100);
+  const ask = (query: string, over: Partial<PaletteDeps>) =>
+    paletteSearch(P, { query, scope: space }, deps(over).d);
+
+  it("puts the record that IS that host first, and offers its site", async () => {
+    const a = await ask("mysite.com", {
+      ...found(mention, mySite),
+      site: async () => ADDRESS,
+    });
+    expect(a.top).toMatchObject({ id: "e1", score: 0.95, site: ADDRESS });
+  });
+
+  it("leaves a project that is NAMED so above it", async () => {
+    const a = await ask("mysite.com", {
+      ...found(mySite),
+      find: async () =>
+        ({
+          ok: true,
+          result: {
+            projects: {
+              matches: [
+                {
+                  id: "p1",
+                  kind: "project",
+                  title: "mysite.com",
+                  workspaceId: null,
+                  why: "",
+                  confidence: 1,
+                  termCoverage: { hit: 2, of: 2 },
+                },
+              ],
+            },
+          },
+        }) as never,
+    });
+    expect(a.rows.map((r) => r.id).slice(0, 2)).toEqual(["p1", "e1"]);
+  });
+
+  it("lifts nothing for other words", async () => {
+    const a = await ask("notes mysite", found(mySite, mention));
+    expect(a.rows.find((r) => r.id === "e1")?.score ?? 0).toBeLessThan(0.95);
+  });
+
+  it("asks for no site when the pinned row only matched in its text", async () => {
+    let asked = 0;
+    await ask("zebra", {
+      ...found({
+        ...hit("e3", "entities", "Other", 100),
+        highlights: [{ field: "content", snippet: "a zebra crossed" }],
+      } as IndexHit),
+      site: async () => {
+        asked += 1;
+        return ADDRESS;
+      },
+    });
+    expect(asked).toBe(0);
+  });
+
+  it("answers without the link past its budget, and says so", async () => {
+    for (const site of [
+      () => new Promise<never>(() => {}),
+      async () => {
+        throw new Error("db down");
+      },
+    ]) {
+      const a = await ask("my site", { ...found(mySite), site });
+      expect(a.top).toMatchObject({ id: "e1" });
+      expect(a.top).not.toHaveProperty("site");
+      expect(a.sources).toContainEqual(
+        expect.objectContaining({ source: "site", state: "failed" })
+      );
+    }
   });
 });
