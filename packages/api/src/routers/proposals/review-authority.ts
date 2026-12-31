@@ -965,7 +965,14 @@ export async function resolveViewerReviewVerdicts(args: {
   actingAgentUserId?: string | null;
   rows: ReadonlyArray<ReviewedProposal & { id: string }>;
 }): Promise<
-  Map<string, { viewerCanReview: boolean; viewerCanReviewReason: string }>
+  Map<
+    string,
+    {
+      viewerCanReview: boolean;
+      viewerCanReviewReason: string;
+      viewerCanRefuse: boolean;
+    }
+  >
 > {
   const { userId, roster, rows, actingAgentUserId } = args;
   const factsFor = await resolveBatchedReviewAuthorityFacts({
@@ -976,7 +983,11 @@ export async function resolveViewerReviewVerdicts(args: {
   });
   const out = new Map<
     string,
-    { viewerCanReview: boolean; viewerCanReviewReason: string }
+    {
+      viewerCanReview: boolean;
+      viewerCanReviewReason: string;
+      viewerCanRefuse: boolean;
+    }
   >();
   for (const r of rows) {
     const facts = factsFor(r);
@@ -993,14 +1004,23 @@ export async function resolveViewerReviewVerdicts(args: {
       purpose: "approve",
       facts,
     });
+    // A pod admin who may only REFUSE one nobody is left to decide: Refuse
+    // stays on offer, Approve is not, and the reason says why.
+    const refuseOnly =
+      !allowed &&
+      facts.personalHasNoPerson === true &&
+      facts.viewerIsPodAdmin &&
+      !facts.viewerIsAgent;
     out.set(r.id, {
       viewerCanReview: allowed,
       // "not-authorized: requires admin" — the code plus which authority would
       // satisfy this workspace's policy, so a display string needs no lookup.
-      viewerCanReviewReason:
-        reason === "not-authorized"
+      viewerCanReviewReason: refuseOnly
+        ? "refuse-only"
+        : reason === "not-authorized"
           ? `not-authorized: requires ${reviewAuthorityRequirement(facts.policy, r)}`
           : reason,
+      viewerCanRefuse: allowed || refuseOnly,
     });
   }
   return out;

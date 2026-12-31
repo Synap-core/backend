@@ -66,6 +66,8 @@ export const en = {
   "cannotDecide.notShown":
     "You can’t decide this request here. It holds something that can’t be shown to you here.",
   "cannotDecide.unknown": "You can’t decide this request.",
+  "cannotDecide.refuseOnly":
+    "Nobody can approve this request: it is a person’s own, and nobody is left who may decide it. You can refuse it.",
   "cannotDecide.unread": "Synap could not check whether you can decide this.",
   // ── Refuse: one sheet for asks and proposals ───────────────────────────
   "refuse.reasons": "Why? The AI reads this.",
@@ -254,6 +256,8 @@ export const fr: Catalog<typeof en> = {
   "cannotDecide.notShown":
     "Vous ne pouvez pas décider de cette demande ici. Elle contient quelque chose qui ne peut pas vous être montré ici.",
   "cannotDecide.unknown": "Vous ne pouvez pas décider de cette demande.",
+  "cannotDecide.refuseOnly":
+    "Personne ne peut approuver cette demande : elle appartient à une personne, et plus personne ne peut en décider. Vous pouvez la refuser.",
   "cannotDecide.unread":
     "Synap n’a pas pu vérifier si vous pouvez décider de cette demande.",
   "refuse.reasons": "Pourquoi ? L’IA le lit.",

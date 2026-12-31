@@ -1664,12 +1664,14 @@ export const proposalsRouter = router({
         const viewerCanReview = verdict?.viewerCanReview ?? false;
         const viewerCanReviewReason =
           verdict?.viewerCanReviewReason ?? "not-authorized";
+        const viewerCanRefuse = verdict?.viewerCanRefuse ?? false;
         const revertable = revertableById.get(it.id) ?? false;
         const needsYouClass = needsYouClasses?.get(it.id);
         return {
           ...it,
           viewerCanReview,
           viewerCanReviewReason,
+          viewerCanRefuse,
           revertable,
           // Read on the whole row: a package can be decided by its writes.
           package: reviewPackageOfRow(full),
@@ -1845,6 +1847,8 @@ export const proposalsRouter = router({
             sessionId: proposals.sessionId,
             stepRunId: proposals.stepRunId,
             workspaceId: proposals.workspaceId,
+            subjectUserId: proposals.subjectUserId,
+            createdBy: proposals.createdBy,
             createdAt: proposals.createdAt,
             // The escalation cause. NOT type-determined — an `entity/update` that
             // reached review only because rung 2.55 flagged its instruction as
@@ -2275,6 +2279,7 @@ export const proposalsRouter = router({
       const viewerCanReview = verdict?.viewerCanReview ?? false;
       const viewerCanReviewReason =
         verdict?.viewerCanReviewReason ?? "not-authorized";
+      const viewerCanRefuse = verdict?.viewerCanRefuse ?? false;
 
       return {
         ...(
@@ -2285,6 +2290,9 @@ export const proposalsRouter = router({
         revertable,
         viewerCanReview,
         viewerCanReviewReason,
+        // Refuse is on offer while Approve is not (a pod admin, a request
+        // nobody is left to decide).
+        viewerCanRefuse,
         // The same verdict `approveInApp` enforces: `true` when a tap in this
         // app may approve it. Absent means no (never set for anything but a
         // trusted app's person token), so a client that predates the field

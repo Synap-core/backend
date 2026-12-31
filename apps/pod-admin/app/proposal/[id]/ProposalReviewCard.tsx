@@ -165,7 +165,11 @@ import {
   type DecisionMode,
 } from "../../_lib/request/decision-bar";
 import { DisclosedMark } from "../../_lib/request/disclosed-mark";
-import { CannotDecide, cannotDecide } from "../../_lib/request/cannot-decide";
+import {
+  CannotDecide,
+  cannotDecide,
+  mayOnlyRefuse,
+} from "../../_lib/request/cannot-decide";
 import { DecideOnRequestPage } from "../../_lib/object/proposed/decide-on-request-page";
 import { ChangeLine } from "../../_lib/object/proposed/change-line";
 import {
@@ -2026,7 +2030,21 @@ export function ProposalReviewBody({
             {afterDecision}
           </>
         ) : notTheirs && actionable ? (
-          <CannotDecide request={p} />
+          mayOnlyRefuse(p) ? (
+            <>
+              <CannotDecide request={p} />
+              <BarOf
+                releaseDocumentId={null}
+                proposal={p}
+                mode={mode}
+                undo={undo}
+                onDecided={onDecided}
+                rejectOnly
+              />
+            </>
+          ) : (
+            <CannotDecide request={p} />
+          )
         ) : verbsInFailedCard ? null : actionable ? (
           <>
             {/* A failed READ of progress is said, never read as

@@ -28,6 +28,9 @@ import {
   inArray,
   isNotNull,
   isUnreadRequest,
+  awaitsInSpaceReadingCandidate,
+  awaitsInSpaceReadingSql,
+  or,
   personalRequestOwnerSql,
   personalRequestSql,
   proposals,
@@ -74,7 +77,13 @@ async function writeAccountOf(id: string, owner: string | null): Promise<void> {
  * failed read throws.
  */
 export async function settleRunRequest<R extends RunRow>(row: R): Promise<R> {
-  if (!isUnreadRequest(row) || !row.subjectUserId) return row;
+  const asUserId = row.subjectUserId ?? row.createdBy;
+  if (
+    !(isUnreadRequest(row) || awaitsInSpaceReadingCandidate(row)) ||
+    !asUserId
+  ) {
+    return row;
+  }
   const data = (row.data ?? {}) as Record<string, unknown>;
   const owner = await personWhoseAccountRequestUses({
     workspaceId: row.workspaceId,
@@ -82,7 +91,7 @@ export async function settleRunRequest<R extends RunRow>(row: R): Promise<R> {
     proposalType: row.proposalType,
     targetId: row.targetId,
     data,
-    asUserId: row.subjectUserId,
+    asUserId,
   });
   if (owner === undefined) return row;
   await writeAccountOf(row.id, owner);
@@ -115,8 +124,11 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
       .from(proposals)
       .where(
         and(
-          unreadRequestSql(),
-          isNotNull(proposals.subjectUserId),
+          or(unreadRequestSql(), awaitsInSpaceReadingSql()),
+          or(
+            isNotNull(proposals.subjectUserId),
+            isNotNull(proposals.createdBy)
+          ),
           after
             ? drizzleSql`(${proposals.createdAt}, ${proposals.id}) > (${after.at}, ${after.id}::uuid)`
             : undefined

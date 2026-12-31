@@ -62,7 +62,8 @@ import {
   drizzleSql,
   UNDECIDED_PROPOSAL_STATUSES,
   ACTS_WITH_ACCOUNT_OF_KEY,
-  isAnothersPersonalRequest,
+  awaitsInSpaceReadingCandidate,
+  personalRequestOwner,
 } from "@synap/database";
 import { documents, focusSessions } from "@synap/database/schema";
 import { isLikelyUUID } from "@synap-core/types/proposals";
@@ -116,40 +117,105 @@ interface RedactableRow {
   revisionHistory?: unknown;
   proposalType?: string | null;
   status?: string | null;
-  /** The request's own person: read for a personal request (below). */
-  subjectUserId?: string | null;
-  workspaceId?: string | null;
-  createdBy?: string | null;
+  /**
+   * Its person, its space and who filed it: what decides whether it is one
+   * person's (below). Required, so every door that reads it projects them; a
+   * row that still comes without them is withheld (failing closed).
+   */
+  subjectUserId: string | null;
+  workspaceId: string | null;
+  createdBy: string | null;
 }
 
 /**
- * Another person's PERSONAL request reaches a reader only as a pod admin's
- * view of one nobody is left to decide (`personalRequestVisibleWhere`,
- * @synap/database): THAT it exists, to refuse it, never what it says. A row
- * read without its person and without a reading is not judged here.
+ * WHAT IS WITHHELD AS ONE PERSON'S (`personal-proposal-targets.ts`,
+ * @synap/database), failing closed:
+ *  - another person's personal request reaches a reader only as a pod
+ *    admin's view of one nobody is left to decide: THAT it exists, to refuse
+ *    it, never what it says;
+ *  - a request read without its person, its space or its filer, that could be
+ *    one person's, is withheld: the door that read it must project them (the
+ *    row type requires them);
+ *  - a request filed IN a space before its reading existed, about a record
+ *    that may be private (`awaitsInSpaceReading`), shows no words until it is
+ *    read, to anybody but whom it was filed for.
  */
 function isAnothersPersonal(row: RedactableRow, userId: string): boolean {
   const stamped =
     !!row.data &&
     typeof row.data === "object" &&
     Object.hasOwn(row.data, ACTS_WITH_ACCOUNT_OF_KEY);
-  // Unread, it is judged by its person and its space: read without them,
-  // only a reading decides.
-  if (!stamped && !("subjectUserId" in row && "workspaceId" in row)) {
-    return false;
-  }
-  return isAnothersPersonalRequest(
-    {
-      targetType: row.targetType,
-      proposalType: row.proposalType ?? null,
-      subjectUserId: row.subjectUserId ?? null,
-      data: row.data,
-      // Read without its space, it is not judged as one with no reading.
-      workspaceId: row.workspaceId === undefined ? "" : row.workspaceId,
-      createdBy: row.createdBy ?? null,
-    },
-    userId
+  const projected =
+    row.subjectUserId !== undefined &&
+    row.workspaceId !== undefined &&
+    row.createdBy !== undefined;
+  const judged = {
+    targetType: row.targetType,
+    proposalType: row.proposalType ?? null,
+    subjectUserId: row.subjectUserId ?? null,
+    data: row.data,
+    // Read without its space: judged as the worst case, no space.
+    workspaceId: row.workspaceId ?? null,
+    createdBy: row.createdBy ?? null,
+  };
+  const owner = personalRequestOwner(judged);
+  if (owner === undefined) return false;
+  if (!projected && !stamped) return true;
+  return owner !== userId;
+}
+
+/**
+ * Of these rows, those filed in a space before their reading existed, about a
+ * record that may be private, read by somebody they were not filed for. A
+ * record target counts only while the record itself lies in no space (one in
+ * a space is that space's); the same rows the sweep reads
+ * (`awaitsInSpaceReadingSql`, @synap/database).
+ */
+async function rowsAwaitingInSpaceReading<R extends RedactableRow>(
+  rows: R[],
+  userId: string
+): Promise<Set<R>> {
+  const candidates = rows.filter(
+    (r) =>
+      !filedFor(r, userId) &&
+      awaitsInSpaceReadingCandidate({
+        workspaceId: r.workspaceId,
+        targetType: r.targetType,
+        proposalType: r.proposalType ?? null,
+        data: r.data,
+      })
   );
+  if (candidates.length === 0) return new Set();
+  const recordIds = [
+    ...new Set(
+      candidates
+        .filter((r) => r.targetType === "entity" && r.targetId)
+        .map((r) => r.targetId!)
+        .filter(isLikelyUUID)
+    ),
+  ];
+  const inNoSpace = new Set<string>();
+  if (recordIds.length > 0) {
+    const { entities, isNull } = await import("@synap/database");
+    const found = await db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(
+        and(inArray(entities.id, recordIds), isNull(entities.workspaceId))
+      );
+    for (const f of found) inNoSpace.add(f.id);
+  }
+  return new Set(
+    candidates.filter(
+      (r) =>
+        r.targetType !== "entity" || (!!r.targetId && inNoSpace.has(r.targetId))
+    )
+  );
+}
+
+/** Was `userId` the one it was filed for (its person, or who filed it)? */
+function filedFor(row: RedactableRow, userId: string): boolean {
+  return row.subjectUserId === userId || row.createdBy === userId;
 }
 
 function pick(
@@ -412,6 +478,7 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
   )
     ? await import("./role-content-redaction.js")
     : null;
+  const unreadInSpace = await rowsAwaitingInSpaceReading(rows, reader.userId);
   const [hidden, hiddenDocumentRows, records, hiddenRoleRows] =
     await Promise.all([
       unreadableTargetSessionIds(rows, reader),
@@ -421,6 +488,7 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
     ]);
   if (
     !rows.some((r) => isAnothersPersonal(r, reader.userId)) &&
+    unreadInSpace.size === 0 &&
     hidden.size === 0 &&
     hiddenDocumentRows.size === 0 &&
     records.withheld.size === 0 &&
@@ -452,7 +520,7 @@ export async function redactUnreadableSessionTargets<R extends RedactableRow>(
       : {}),
   });
   return rows.map((row) =>
-    isAnothersPersonal(row, reader.userId)
+    isAnothersPersonal(row, reader.userId) || unreadInSpace.has(row)
       ? redact(row, "record")
       : row.targetId && hidden.has(row.targetId)
         ? redact(row, "session")

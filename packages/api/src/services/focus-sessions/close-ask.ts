@@ -176,6 +176,8 @@ export async function nameOfAwaited(
         targetId: proposals.targetId,
         data: proposals.data,
         workspaceId: proposals.workspaceId,
+        subjectUserId: proposals.subjectUserId,
+        createdBy: proposals.createdBy,
       })
       .from(proposals)
       .where(

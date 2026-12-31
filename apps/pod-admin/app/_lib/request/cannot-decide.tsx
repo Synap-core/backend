@@ -37,6 +37,8 @@ export const cannotDecideT = (): TFunction<typeof en> =>
 export interface UndecidableRequest {
   viewerCanReview?: boolean | null;
   viewerCanReviewReason?: string | null;
+  /** The pod lets this reader refuse it while Approve is not theirs. */
+  viewerCanRefuse?: boolean | null;
   workspaceId?: string | null;
   proposalType?: string | null;
   targetType?: string | null;
@@ -50,6 +52,17 @@ export interface UndecidableRequest {
  */
 export function cannotDecide(p: { viewerCanReview?: boolean | null }): boolean {
   return p.viewerCanReview === false;
+}
+
+/**
+ * Approve is not theirs, Refuse is (the pod's `viewerCanRefuse`: a pod admin
+ * and a request nobody is left to decide): the sentence, then Refuse alone.
+ */
+export function mayOnlyRefuse(p: {
+  viewerCanReview?: boolean | null;
+  viewerCanRefuse?: boolean | null;
+}): boolean {
+  return p.viewerCanReview === false && p.viewerCanRefuse === true;
 }
 
 /**
@@ -87,6 +100,7 @@ export function whyNotDecide(
   t: TFunction<typeof en>
 ): string {
   const reason = p.viewerCanReviewReason ?? "";
+  if (reason === "refuse-only") return t("cannotDecide.refuseOnly");
   if (reason === "session-only") return t("cannotDecide.session");
   // Neither names who can: the pod does not say it, and a guess would be one.
   if (reason === "record-only") return t("cannotDecide.record");

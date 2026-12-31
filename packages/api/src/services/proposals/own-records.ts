@@ -244,10 +244,9 @@ export async function personWhoseOwnRecordsRequestTouches(
     } else owners.add(part.own);
   }
   if (askers) owners.add(await personOf(reader, request.asUserId));
-  if (owners.size === 0) {
-    // In a space, nothing of anybody's own: no reading to keep.
-    return inNoSpace ? null : undefined;
-  }
+  // Nothing of anybody's own: read, nobody's alone (in a space too, so a
+  // request is never left awaiting its reading).
+  if (owners.size === 0) return null;
   return owners.size === 1 ? [...owners][0]! : SEVERAL_PEOPLE;
 }
 

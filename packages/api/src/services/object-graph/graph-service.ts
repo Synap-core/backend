@@ -1314,6 +1314,8 @@ export async function getTemporalNeighbors(
         data: proposals.data,
         status: proposals.status,
         workspaceId: proposals.workspaceId,
+        subjectUserId: proposals.subjectUserId,
+        createdBy: proposals.createdBy,
         sessionId: proposals.sessionId,
       })
       .from(proposals)
@@ -1438,6 +1440,9 @@ interface NameableProposalRow {
   targetId: string | null;
   data: unknown;
   workspaceId: string | null;
+  /** Whose it is (the redaction withholds one person's from anyone else). */
+  subjectUserId: string | null;
+  createdBy: string | null;
 }
 
 /**
@@ -1531,6 +1536,8 @@ export async function getReceiptNeighbors(
       data: proposals.data,
       status: proposals.status,
       workspaceId: proposals.workspaceId,
+      subjectUserId: proposals.subjectUserId,
+      createdBy: proposals.createdBy,
       sessionId: proposals.sessionId,
       sourceMessageId: proposals.sourceMessageId,
       agentUserId: proposals.agentUserId,

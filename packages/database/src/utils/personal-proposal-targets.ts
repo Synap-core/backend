@@ -189,6 +189,50 @@ export function mayTouchOwnRecords(row: {
   );
 }
 
+function hasReading(data: unknown): boolean {
+  return (
+    !!data &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    Object.hasOwn(data, ACTS_WITH_ACCOUNT_OF_KEY)
+  );
+}
+
+/**
+ * A request filed IN a space with no reading yet (filed before its reading
+ * existed) that may take a private record: it shows no words until it is
+ * read, to anybody but whom it was filed for, and the sweep reads it. Its
+ * record target counts only while the record lies in no space, which only
+ * the SQL twin ({@link awaitsInSpaceReadingSql}) and the redaction can see.
+ */
+export function awaitsInSpaceReadingCandidate(row: {
+  workspaceId: string | null;
+  targetType: string | null;
+  proposalType: string | null;
+  data: unknown;
+}): boolean {
+  return (
+    row.workspaceId !== null &&
+    !hasReading(row.data) &&
+    (IN_SPACE_RECORD_TAKING_TYPES as readonly string[]).includes(
+      row.targetType ?? ""
+    )
+  );
+}
+
+/**
+ * The targets a request filed in a space can take a private record into it
+ * with: a record (moved, merged, changed where it lies), a role on it, a
+ * relation or a link from it. What else a space's request touches is that
+ * space's.
+ */
+const IN_SPACE_RECORD_TAKING_TYPES = [
+  "entity",
+  "facet",
+  "relation",
+  "link",
+] as const;
+
 /**
  * A request that carries a reading (a capability run, a request in no space
  * about records only their owner reads) and was never read, whatever its
@@ -299,6 +343,25 @@ function touchesOwnRecordsInNoSpaceSql(): SQL {
         sql`, `
       )})
       OR ${proposals.proposalType} = ${sql.raw(`'${HELD_WRITES_REQUEST_TYPE}'`)}
+    )
+  )`;
+}
+
+/** SQL twin of {@link awaitsInSpaceReadingCandidate}, with its record still in no space: the sweep reads these too. */
+export function awaitsInSpaceReadingSql(): SQL {
+  return sql`(
+    ${proposals.workspaceId} IS NOT NULL
+    AND (${proposals.data} -> ${KEY}) IS NULL
+    AND coalesce(${proposals.targetType}, '') IN (${sql.join(
+      IN_SPACE_RECORD_TAKING_TYPES.map((t) => sql`${t}`),
+      sql`, `
+    )})
+    AND (
+      ${proposals.targetType} <> 'entity'
+      OR EXISTS (
+        SELECT 1 FROM entities e
+        WHERE e.id::text = ${proposals.targetId} AND e.workspace_id IS NULL
+      )
     )
   )`;
 }
