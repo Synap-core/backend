@@ -13,11 +13,11 @@
  * A credential that does not resolve per person (a tool's own key, a key per
  * record) is the same whoever approves, and leaves the request as it was.
  *
- * Where it cannot be read: a BUILTIN verb's handler decides in code what it
- * touches. The handlers that act with a person's account go through their own
- * door, which files its own personal request (`messaging.send` is self-gated:
- * `sendExternalMessage` files a `messaging` request), so a builtin's run is
- * read as using none.
+ * A BUILTIN verb's handler decides in code what it touches, so each one is
+ * judged once, by name, in the table that also says whether it acts with its
+ * automation owner's accounts (`BUILTIN_VERB_REACH`,
+ * `services/automations/outward-flow.ts`); a verb not in it, or a run whose
+ * parameters carry a saved key, counts as a person's.
  */
 
 import {
@@ -191,11 +191,24 @@ export async function runUsesAPersonsAccount(
         : request.targetId;
   if (!isUuid(skillId)) return false;
   const [skill] = await reader
-    .select({ kind: skills.kind, providerSpec: skills.providerSpec })
+    .select({
+      name: skills.name,
+      kind: skills.kind,
+      providerSpec: skills.providerSpec,
+    })
     .from(skills)
     .where(eq(skills.id, skillId))
     .limit(1);
-  if (!skill || skill.kind === "builtin") return false;
+  if (!skill) return false;
+  if (skill.kind === "builtin") {
+    const { builtinUsesAPersonsAccount } =
+      await import("../automations/outward-flow.js");
+    const parameters = (data.parameters ?? data.input ?? {}) as Record<
+      string,
+      unknown
+    >;
+    return builtinUsesAPersonsAccount(skill.name, parameters);
+  }
   const spec = skill.providerSpec as ProviderVerbSpec | null;
   if (spec?.tool && credentialRefIsPerPerson(spec.tool)) return true;
   const toolIds = await requiredToolIds(reader, skillId);

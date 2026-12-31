@@ -139,111 +139,152 @@ const POD_ONLY_STEP_TYPES = new Set([
 ]);
 
 /**
- * Built-in verbs that only WRITE into the pod, through their own governed
- * door, attributed to the run, or run the pod's AI on the text they are
- * given: they read nothing private of the owner's and spend none of their
- * accounts. Every other verb (a read in the owner's lens,
- * the pod's AI run for the owner, an outward send, a governance or install
- * act, a skill that is not built in) counts as the owner's.
+ * EVERY BUILT-IN VERB, judged twice, in one table:
+ *
+ *  - `owner`: does a step of it act with its automation OWNER's accounts or
+ *    lens (a read of what they can see, the pod's AI run for them, an outward
+ *    send, a governance or install act)? `false`: it only writes into the pod
+ *    through its own governed door, attributed to the run, or runs the pod's
+ *    AI on the text it is given. Read by {@link flowUsesOwnerAccountsWith}.
+ *  - `account`: does a run of it act with ONE PERSON's account or things (a
+ *    connection, their messaging account, their conversations, their Library,
+ *    their computer, a saved key)? A request to run it is then that person's
+ *    (`services/capabilities/run-account.ts`). A function decides it from the
+ *    run's parameters.
+ *
+ * A key missing here is judged the strictest way by both readers (the
+ * owner's; a person's account), and `owner-accounts.test.ts` fails until it
+ * is classified.
  */
-export const POD_ONLY_BUILTINS: ReadonlySet<string> = new Set([
-  // The pod's AI on the text the step is given: it reads nothing by itself
-  // and uses no person's account. What feeds it (a read step) is judged on
-  // its own.
-  "ai.generate",
-  "ai.triage",
-  "channel.create",
-  "feed.post",
-  "entity.create",
-  "entity.update",
-  "entity_facet.attach",
-  "entity_facet.update",
-  "entity_facet.detach",
-  "graph.link",
-  "document.create",
-  "number.claim",
-]);
+type AccountUse = boolean | ((parameters: Record<string, unknown>) => boolean);
+
+/** `web.read`: the pod's own reader uses nobody's; a reader named by id is a verb that may use one. */
+const READ_WITH_A_NAMED_READER: AccountUse = (parameters) =>
+  typeof parameters.reader === "string" &&
+  parameters.reader !== "" &&
+  parameters.reader !== "builtin";
+
+export const BUILTIN_VERB_REACH: Readonly<
+  Record<string, { owner: boolean; account: AccountUse }>
+> = {
+  "ai.generate": { owner: false, account: false },
+  "ai.triage": { owner: false, account: false },
+  "channel.create": { owner: false, account: false },
+  "feed.post": { owner: false, account: false },
+  "entity.create": { owner: false, account: false },
+  "entity.update": { owner: false, account: false },
+  "entity_facet.attach": { owner: false, account: false },
+  "entity_facet.update": { owner: false, account: false },
+  "entity_facet.detach": { owner: false, account: false },
+  "graph.link": { owner: false, account: false },
+  "document.create": { owner: false, account: false },
+  "number.claim": { owner: false, account: false },
+  "output.generate": { owner: true, account: false },
+  "message.interpret": { owner: true, account: false },
+  "entity.query": { owner: true, account: false },
+  "channel.resolve": { owner: true, account: false },
+  "channel.ensure": { owner: true, account: false },
+  "channel.bind": { owner: true, account: false },
+  "graph.relations": { owner: true, account: false },
+  "feed.read": { owner: true, account: false },
+  "entity.delete": { owner: true, account: false },
+  "document.update": { owner: true, account: false },
+  "document.read": { owner: true, account: false },
+  "document.freeze_charts": { owner: true, account: false },
+  "document.stamp_diagnostics": { owner: true, account: false },
+  "lens.page": { owner: true, account: false },
+  "measure.check": { owner: true, account: false },
+  "entity_facet.list": { owner: true, account: false },
+  "market.search": { owner: true, account: false },
+  "market.install": { owner: true, account: false },
+  "inbound_source.connect": { owner: true, account: true },
+  "market.scaffold": { owner: true, account: false },
+  "tool.request": { owner: true, account: false },
+  "computer.run_recipe": { owner: true, account: true },
+  "connector.health_check": { owner: true, account: true },
+  "capability.rotate_key": { owner: true, account: true },
+  "channel.ingest": { owner: true, account: true },
+  "messaging.send": { owner: true, account: true },
+  "messaging.accounts": { owner: true, account: true },
+  "channel.history": { owner: true, account: true },
+  "governance.recommend_tighten": { owner: true, account: false },
+  "governance.recommend_raise_ceiling": { owner: true, account: false },
+  "governance.recommend_raise_proposal_cap": { owner: true, account: false },
+  "governance.recommend_tighten_posture": { owner: true, account: false },
+  "automation.recommend_health": { owner: true, account: false },
+  "pod_health.read_section": { owner: true, account: false },
+  "perf.report": { owner: true, account: false },
+  "playbook.update": { owner: true, account: false },
+  "automation.update": { owner: true, account: false },
+  "automation.activate": { owner: true, account: false },
+  "automation.pause": { owner: true, account: false },
+  "automation.delete": { owner: true, account: false },
+  "automation.archive": { owner: true, account: false },
+  "view.update": { owner: true, account: false },
+  "cell.update": { owner: true, account: false },
+  "playbook.archive": { owner: true, account: false },
+  "skill.update_rule": { owner: true, account: false },
+  "profile.propose_retire": { owner: true, account: false },
+  "pod_hygiene.propose_pack": { owner: true, account: false },
+  "property_def.propose_retire": { owner: true, account: false },
+  "web.read": { owner: true, account: READ_WITH_A_NAMED_READER },
+  "http.get_json": { owner: true, account: false },
+  "http.allow_host": { owner: true, account: false },
+  "agent_report.mark_fixed": { owner: true, account: false },
+  "web.search": { owner: true, account: false },
+  "library.search": { owner: true, account: true },
+  "library.add": { owner: true, account: true },
+  "library.add_status": { owner: true, account: true },
+  "snippet.render": { owner: true, account: false },
+  "document.generate": { owner: true, account: false },
+  "pdf.ocr": { owner: true, account: false },
+  "pdf.compress": { owner: true, account: false },
+  "pdf.merge": { owner: true, account: false },
+  "pdf.split": { owner: true, account: false },
+  "pdf.redact": { owner: true, account: false },
+  "pdf.to_pdf": { owner: true, account: false },
+  "pdf.to_markdown": { owner: true, account: false },
+  "pdf.from_document": { owner: true, account: false },
+  "pdf.info": { owner: true, account: false },
+  "design.read": { owner: true, account: false },
+  "design.catalog": { owner: true, account: false },
+  "design.apply": { owner: true, account: false },
+  "storybook.sync": { owner: true, account: true },
+  "storybook.changed": { owner: true, account: true },
+};
+
+/** Built-ins that act with nothing of their automation owner's (`owner: false`). */
+export const POD_ONLY_BUILTINS: ReadonlySet<string> = new Set(
+  Object.entries(BUILTIN_VERB_REACH)
+    .filter(([, v]) => !v.owner)
+    .map(([k]) => k)
+);
+
+/** Built-ins judged as their automation owner's (`owner: true`), for the test. */
+export const OWNER_SCOPED_BUILTINS: ReadonlySet<string> = new Set(
+  Object.entries(BUILTIN_VERB_REACH)
+    .filter(([, v]) => v.owner)
+    .map(([k]) => k)
+);
 
 /**
- * The built-ins judged as the owner's, written out so that every key of
- * `BUILTIN_VERBS` is classified one way or the other: a new built-in fails
- * `owner-accounts.test.ts` until somebody decides. The rule itself never
- * reads this list: anything not in {@link POD_ONLY_BUILTINS} is the owner's.
+ * Does a run of this built-in, with these parameters, act with one person's
+ * account (`account` above)? A verb not in the table does (fail closed), and
+ * so does any run whose parameters carry a saved key.
  */
-export const OWNER_SCOPED_BUILTINS: ReadonlySet<string> = new Set([
-  "output.generate",
-  "message.interpret",
-  "entity.query",
-  "channel.resolve",
-  "channel.ensure",
-  "channel.bind",
-  "graph.relations",
-  "feed.read",
-  "entity.delete",
-  "document.update",
-  "document.read",
-  "document.freeze_charts",
-  "document.stamp_diagnostics",
-  "lens.page",
-  "measure.check",
-  "entity_facet.list",
-  "market.search",
-  "market.install",
-  "inbound_source.connect",
-  "market.scaffold",
-  "tool.request",
-  "computer.run_recipe",
-  "connector.health_check",
-  "capability.rotate_key",
-  "channel.ingest",
-  "messaging.send",
-  "messaging.accounts",
-  "channel.history",
-  "governance.recommend_tighten",
-  "governance.recommend_raise_ceiling",
-  "governance.recommend_raise_proposal_cap",
-  "governance.recommend_tighten_posture",
-  "automation.recommend_health",
-  "pod_health.read_section",
-  "perf.report",
-  "playbook.update",
-  "automation.update",
-  "automation.activate",
-  "automation.pause",
-  "automation.delete",
-  "automation.archive",
-  "view.update",
-  "cell.update",
-  "playbook.archive",
-  "skill.update_rule",
-  "profile.propose_retire",
-  "pod_hygiene.propose_pack",
-  "property_def.propose_retire",
-  "web.read",
-  "http.get_json",
-  "http.allow_host",
-  "agent_report.mark_fixed",
-  "web.search",
-  "library.search",
-  "library.add",
-  "library.add_status",
-  "snippet.render",
-  "document.generate",
-  "pdf.ocr",
-  "pdf.compress",
-  "pdf.merge",
-  "pdf.split",
-  "pdf.redact",
-  "pdf.to_pdf",
-  "pdf.to_markdown",
-  "pdf.from_document",
-  "pdf.info",
-  "design.read",
-  "design.catalog",
-  "design.apply",
-  "storybook.sync",
-  "storybook.changed",
-]);
+export function builtinUsesAPersonsAccount(
+  verb: string,
+  parameters: Record<string, unknown>
+): boolean {
+  if (holdsVaultRef(parameters)) return true;
+  const reach = Object.hasOwn(BUILTIN_VERB_REACH, verb)
+    ? BUILTIN_VERB_REACH[verb]!
+    : null;
+  if (!reach) return true;
+  return typeof reach.account === "function"
+    ? reach.account(parameters)
+    : reach.account;
+}
 
 export interface OwnerAccountsUse {
   uses: boolean;

@@ -68,9 +68,16 @@ const [SHARED, POD_ADMIN] = [randomUUID(), randomUUID()];
 const BROKER_TOOL = randomUUID();
 const PER_PERSON_TOOL = randomUUID();
 const KEY_TOOL = randomUUID();
-/** Verbs: a code verb that requires the per-person tool, and a builtin. */
+/**
+ * Verbs: a code verb that requires the per-person tool; built-ins that write
+ * into the pod, read the person's own accounts, read a link, and one the
+ * table does not know.
+ */
 const CODE_VERB = randomUUID();
 const BUILTIN_VERB = randomUUID();
+const ACCOUNTS_VERB = randomUUID();
+const WEB_READ_VERB = randomUUID();
+const UNKNOWN_BUILTIN = randomUUID();
 
 beforeAll(async () => {
   await client.exec(pgliteAllTablesDdl());
@@ -107,8 +114,15 @@ beforeAll(async () => {
       [id, BEN, name, ref, binding]
     );
   await q(
-    `insert into skills (id, user_id, name, kind) values ($1,$3,'crm.update','code'), ($2,$3,'note.create','builtin')`,
-    [CODE_VERB, BUILTIN_VERB, BEN]
+    `insert into skills (id, user_id, name, kind) values ($1,$3,'crm.update','code'), ($2,$3,'entity.create','builtin'), ($4,$3,'messaging.accounts','builtin'), ($5,$3,'web.read','builtin'), ($6,$3,'not.a.known.verb','builtin')`,
+    [
+      CODE_VERB,
+      BUILTIN_VERB,
+      BEN,
+      ACCOUNTS_VERB,
+      WEB_READ_VERB,
+      UNKNOWN_BUILTIN,
+    ]
   );
   await q(
     `insert into links (id, from_type, from_id, to_type, to_id, link_type) values ($1,'skill',$2,'tool',$3,'requires')`,
@@ -189,6 +203,25 @@ describe("the filing door reads whose account a run uses", () => {
       connectionSelector: { connectionId: randomUUID() },
     });
     expect(accountOf(picked)).toBe(ANA);
+  });
+
+  it("reads a built-in by the one table: the person's for their accounts, for a named reader, and for a verb it does not know", async () => {
+    const accounts = await fileRun(ACCOUNTS_VERB, { skillId: ACCOUNTS_VERB });
+    const named = await fileRun(WEB_READ_VERB, {
+      skillId: WEB_READ_VERB,
+      parameters: { url: "https://example.org", reader: randomUUID() },
+    });
+    const own = await fileRun(WEB_READ_VERB, {
+      skillId: WEB_READ_VERB,
+      parameters: { url: "https://example.org" },
+    });
+    const unknown = await fileRun(UNKNOWN_BUILTIN, {
+      skillId: UNKNOWN_BUILTIN,
+    });
+    expect(accountOf(accounts)).toBe(ANA);
+    expect(accountOf(named)).toBe(ANA);
+    expect(accountOf(own)).toBeNull();
+    expect(accountOf(unknown)).toBe(ANA);
   });
 
   it("records nobody's account for a tool with its own key or a builtin verb", async () => {
