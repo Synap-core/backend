@@ -265,7 +265,7 @@ describe("the cell page's header: the selected version and its next move", () =>
     h.versions = [version(2, "live")];
     const out = draw();
     expect(out).toContain(said);
-    expect(out.split(said)[1]).toMatch(/<button[^>]*>.*?Allow/s);
+    expect(out.split(said)[1]).toMatch(/<button[^>]*>[\s\S]*?Allow/);
   });
 
   const approveButton = (out: string) =>
