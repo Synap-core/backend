@@ -56,6 +56,7 @@ import "../../../access/grant-read.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { personGrantHubMiddleware } from "../../../access/person-grant.js";
 import { registerEntitiesRoutes } from "./entities.js";
+import { registerWorkspacesRoutes } from "./workspaces.js";
 import type { HubHono, HubVariables } from "./_shared.js";
 
 const OWNER = randomUUID();
@@ -165,6 +166,7 @@ function app(withPersonGrant: boolean) {
   hub.use("/*", hubAuthMiddleware as never);
   if (withPersonGrant) hub.use("/*", personGrantHubMiddleware as never);
   registerEntitiesRoutes(hub);
+  registerWorkspacesRoutes(hub);
   const root = new Hono();
   root.route("/api/hub", hub);
   return root;
@@ -209,5 +211,21 @@ describe("a pod app acting for a person reads no more than the person's role", (
 
   it("without the Hub entry, the app WOULD list the deal (what the entry stops)", async () => {
     expect(await listIds(FW, false)).toContain(DEAL1);
+  });
+
+  it("the space's digest counts and names what the role reads: no deal for the Field worker, the deal for the control", async () => {
+    const digest = async (u: string) => {
+      const res = await get(u, `/workspaces/${W}/digest`);
+      const body = await res.text();
+      expect(res.status, body).toBe(200);
+      return { body, json: JSON.parse(body) };
+    };
+    const fw = await digest(FW);
+    expect(fw.json.counts.engagement).toBe(1);
+    expect(fw.json.counts.deal).toBeUndefined();
+    expect(fw.body).not.toContain(SECRET);
+    const ed = await digest(ED);
+    expect(ed.json.counts.deal).toBe(1);
+    expect(ed.body).toContain(SECRET);
   });
 });

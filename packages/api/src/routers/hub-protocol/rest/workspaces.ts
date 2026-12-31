@@ -33,6 +33,7 @@ import { checkPermissionOrPropose } from "../../../utils/permission-check.js";
 import { applyAgentWorkspacePreset } from "../../../utils/agent-workspace-preset.js";
 import { sql as drizzleSql } from "drizzle-orm";
 import { AccessContext } from "../../../access/index.js";
+import { entityReadVisibleWhere } from "../../../access/entity-read-floor.js";
 import { readWorkspaceEntityStats } from "../../../services/workspace-stats.js";
 import {
   templateHealthFor,
@@ -571,7 +572,8 @@ export function registerWorkspacesRoutes(app: HubHono): void {
               isNull(entities.workspaceId),
               isNull(entities.deletedAt),
               // THE listing rule: probe and demo rows are not counted.
-              listableEntityWhere()
+              listableEntityWhere(),
+              entityReadVisibleWhere(userId)
             )
           ),
       ]);
@@ -2150,7 +2152,9 @@ export function registerWorkspacesRoutes(app: HubHono): void {
         isNull(entities.deletedAt),
         // THE listing rule: the digest neither counts nor names probe and
         // demo rows (FB1020 B5).
-        listableEntityWhere()
+        listableEntityWhere(),
+        // What the caller's role reads: the counts and the titles follow it.
+        entityReadVisibleWhere(userId)
       );
 
       const [countRows, recentRows] = await Promise.all([

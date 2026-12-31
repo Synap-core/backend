@@ -22,6 +22,7 @@ import {
   drizzleSql,
   entities,
 } from "@synap/database";
+import { entityReadVisibleWhere } from "../../../access/entity-read-floor.js";
 import { TRPCError } from "@trpc/server";
 import type { NearTwinPosture } from "@synap-core/types/profiles/ai-posture";
 import { listProjectsUsingWorkspaces } from "../../../utils/project-workspace.js";
@@ -737,7 +738,8 @@ export const workspaceHandlers = {
               .where(
                 and(
                   inArray(entities.workspaceId, ids),
-                  isNull(entities.deletedAt)
+                  isNull(entities.deletedAt),
+                  entityReadVisibleWhere(userId)
                 )
               )
               .groupBy(entities.workspaceId)

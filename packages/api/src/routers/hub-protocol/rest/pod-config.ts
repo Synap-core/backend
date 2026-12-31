@@ -40,6 +40,7 @@ import {
   type WorkspaceComposedFromEntry,
 } from "@synap/database";
 import { listWorkspaceTemplates } from "@synap-core/workspace-templates";
+import { entityReadVisibleWhere } from "../../../access/entity-read-floor.js";
 import { ErrorSchema } from "./_codecs/_openapi.js";
 import { registerOpenApi } from "./_codecs/_register.js";
 import {
@@ -229,7 +230,8 @@ export function registerPodConfigRoutes(app: HubHono): void {
               .where(
                 and(
                   inArray(entities.workspaceId, wsIds),
-                  isNull(entities.deletedAt)
+                  isNull(entities.deletedAt),
+                  entityReadVisibleWhere(userId)
                 )
               )
               .groupBy(entities.workspaceId)

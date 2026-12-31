@@ -456,33 +456,35 @@ export async function listChannelAudienceUserIds(
   database: SelectDb,
   channelId: string
 ): Promise<string[]> {
-  const base = await correlatedAudience(database, channelId);
-  // Branches 5 and 6 need a literal id, so the audience of a channel that
-  // follows its object is completed per user through the SAME predicate
-  // (`canUserSeeChannel`). Pods are small; this runs only for those.
-  const [room] = await database
-    .select({ id: channels.id })
-    .from(channels)
-    .where(
-      and(
-        eq(channels.id, channelId),
-        or(objectRoomWhere(), treatedAs("with_the_record"))
-      )
-    )
-    .limit(1);
-  if (!room) return base;
   // Each person's own answer: outside the request, so neither the roles nor the
   // key of whoever posts count, and under their OWN team roles (0597). Who
-  // holds one is one read for them all; only those have theirs looked up, and
-  // are asked even when they opened the room or were seated in it.
+  // holds one is one read for them all; only those have theirs looked up, one
+  // by one, in every room: a role that limits `channel` counts in an ordinary
+  // room as in a record's.
   return runOutsideRequestContext(async () => {
-    const everyone = (await database.select({ id: users.id }).from(users)).map(
-      (u) => u.id
-    );
-    const roled = await seatedWithARole(database, everyone);
+    const base = await correlatedAudience(database, channelId);
+    // Branches 5 and 6 need a literal id, so the audience of a channel that
+    // follows its object is completed per user through the SAME predicate
+    // (`canUserSeeChannel`). Pods are small; this runs only for those.
+    const [room] = await database
+      .select({ id: channels.id })
+      .from(channels)
+      .where(
+        and(
+          eq(channels.id, channelId),
+          or(objectRoomWhere(), treatedAs("with_the_record"))
+        )
+      )
+      .limit(1);
+    const candidates = room
+      ? (await database.select({ id: users.id }).from(users)).map((u) => u.id)
+      : base;
+    const roled = await seatedWithARole(database, candidates);
     const seen = new Set(base.filter((id) => !roled.has(id)));
-    for (const id of everyone) {
+    for (const id of candidates) {
       if (seen.has(id)) continue;
+      // An ordinary room: only those holding a role are asked again.
+      if (!room && !roled.has(id)) continue;
       const asks = () => canUserSeeChannel(database, channelId, id);
       const reads = roled.has(id)
         ? await withPersonGrantOf(database, id, asks)
