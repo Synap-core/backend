@@ -536,3 +536,18 @@ export function sessionViewerRole(
 ): SessionViewerRole {
   return row.userId === viewerId ? "owner" : "member";
 }
+
+/** May anybody but `userId` open this session? Its owner, or a seated person. */
+export async function othersMayOpenSession(
+  sessionId: string,
+  userId: string
+): Promise<boolean> {
+  const [session] = await db
+    .select({ owner: focusSessions.userId })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId));
+  if (!session) return false;
+  if (session.owner !== userId) return true;
+  const seated = await rosterSeats(eq(focusSessions.id, sessionId));
+  return seated.some((seat) => seat.memberId !== userId);
+}
