@@ -10,13 +10,14 @@
  *  - `ASKS`: it asks itself, or the door it replays does, and how;
  *  - `ASKS_NOBODY`: it is right not to, and why.
  *
- * What it does NOT check: that the words of `ASKS` are true. The doors that
+ * An entry of `ASKS` names what asks, and that name must be in the executor's
+ * own code: one that stops calling it goes red.
+ *
+ * What it does NOT check: what the function it calls then does. The doors that
  * write a row themselves are run for real in
  * `request-decided-by-people-of-its-space.pglite.test.ts`.
  */
 import { describe, expect, it } from "vitest";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { proposalExecRegistry } from "../routers/proposals/execution-registry.js";
 import { registerApproveExecutors } from "../routers/proposals/approve-executors.js";
 import { SEAT_ASKED_HERE } from "../routers/proposals/written-space.js";
@@ -34,120 +35,182 @@ const BOARD = "whoever may write on that board";
 const BY_FILER = "judged on what the person it was asked for may see and write";
 const WITH_ITS_SPACE = "asked with the space it finds it in (the helper)";
 
-/** It asks itself, or the door it replays does. */
-const ASKS: Record<string, string> = {
-  "project/create": SEAT,
-  "project/update": IN_PROJECT,
-  "project/instantiate_from_playbook": IN_PROJECT,
-  "project/archive": IN_PROJECT,
-  "project/delete": IN_PROJECT,
-  "project/spawn_from_session": "asks for a seat in the session's space",
-  "project/file_entities": BY_FILER,
-  "link/delete": BY_FILER,
-  "tool/delete": ROW,
-  "tool/provisionWebhook": ROW,
-  "tool/setAuthBinding": ROW,
-  "tool/update": ROW,
-  "workspace/create": "makes its own space",
-  "workspace/adopt": "whoever may install a template on the pod",
-  "workspace/update": IN_THAT_SPACE,
-  "workspace/delete": IN_THAT_SPACE,
-  "workspace/archive": IN_THAT_SPACE,
-  "workspace/restore": IN_THAT_SPACE,
-  "workspaceMember/add": IN_THAT_SPACE,
-  "workspaceMember/remove": IN_THAT_SPACE,
-  "workspaceMember/updateRole": IN_THAT_SPACE,
-  "role/create": GATE,
-  "role/update": ROW,
-  "role/delete": SEAT,
-  "apiKey/create": SEAT,
-  "apiKey/update": SEAT,
-  "apiKey/delete": SEAT,
-  "property_def/create": "a space's own procedure, for its members",
-  "property_def/update": SCHEMA,
-  "property_def/retire": SCHEMA,
-  "property_def/change_lifecycle_options": SCHEMA,
-  "profile/create": NAMED_SPACE,
-  "profile/grant_access": NAMED_SPACE,
-  "profile/change_scope": NAMED_SPACE,
-  "profile/retire": SCHEMA,
-  "profile/merge": SCHEMA,
-  "profile/declare_lifecycle": SCHEMA,
-  "pod_hygiene/cleanup_pack": "each item through its own door",
-  "entity/create": SEAT,
-  "entity/update": OWNER_TOO,
-  "entity/update_pack": SEAT,
-  "entity/delete": OWNER_TOO,
-  "entity/delete_pack": "each record by what the approver may write",
-  "entity/restore": SEAT,
-  "entity/merge": SEAT,
-  "entity/purge": "a pod admin",
-  "entity/transition":
+/** What asks (a name its code calls), and for what. */
+const ASKS: Record<string, [asks: string, how: string]> = {
+  "project/create": ["getWorkspaceMembership", SEAT],
+  "project/update": ["getWorkspaceMembership", IN_PROJECT],
+  "project/instantiate_from_playbook": ["getWorkspaceMembership", IN_PROJECT],
+  "project/archive": ["getWorkspaceMembership", IN_PROJECT],
+  "project/delete": ["getWorkspaceMembership", IN_PROJECT],
+  "project/spawn_from_session": [
+    "getWorkspaceMembership",
+    "asks for a seat in the session's space",
+  ],
+  "project/file_entities": ["approveProjectFiling", BY_FILER],
+  "link/delete": ["unlinkProjectFromWorkspace", BY_FILER],
+  "tool/delete": ["createCaller", ROW],
+  "tool/provisionWebhook": ["createCaller", ROW],
+  "tool/setAuthBinding": ["createCaller", ROW],
+  "tool/update": ["createCaller", ROW],
+  "workspace/create": ["executeTemplateApplyApproval", "makes its own space"],
+  "workspace/adopt": [
+    "assertMayInstallTemplate",
+    "whoever may install a template on the pod",
+  ],
+  "workspace/update": ["getWorkspaceMembership", IN_THAT_SPACE],
+  "workspace/delete": ["getWorkspaceMembership", IN_THAT_SPACE],
+  "workspace/archive": ["getWorkspaceMembership", IN_THAT_SPACE],
+  "workspace/restore": ["getWorkspaceMembership", IN_THAT_SPACE],
+  "workspaceMember/add": ["prepareMembershipReplay", IN_THAT_SPACE],
+  "workspaceMember/remove": ["prepareMembershipReplay", IN_THAT_SPACE],
+  "workspaceMember/updateRole": ["prepareMembershipReplay", IN_THAT_SPACE],
+  "role/create": ["createCaller", GATE],
+  "role/update": ["createCaller", ROW],
+  "role/delete": ["getWorkspaceMembership", SEAT],
+  "apiKey/create": ["getWorkspaceMembership", SEAT],
+  "apiKey/update": ["getWorkspaceMembership", SEAT],
+  "apiKey/delete": ["getWorkspaceMembership", SEAT],
+  "property_def/create": [
+    "createAndLinkPropertyDef",
+    "a space's own procedure, for its members",
+  ],
+  "property_def/update": ["updatePropertyDef", SCHEMA],
+  "property_def/retire": ["applyPropertyDefRetire", SCHEMA],
+  "property_def/change_lifecycle_options": [
+    "applyLifecycleOptionsChange",
+    SCHEMA,
+  ],
+  "profile/create": ["materializeKindCreate", NAMED_SPACE],
+  "profile/grant_access": ["getWorkspaceMembership", NAMED_SPACE],
+  "profile/change_scope": ["getWorkspaceMembership", NAMED_SPACE],
+  "profile/retire": ["applyProfileRetire", SCHEMA],
+  "profile/merge": ["applyProfileMerge", SCHEMA],
+  "profile/declare_lifecycle": ["applyKindLifecycle", SCHEMA],
+  "pod_hygiene/cleanup_pack": [
+    "applyCleanupPack",
+    "each item through its own door",
+  ],
+  "entity/create": ["getWorkspaceMembership", SEAT],
+  "entity/update": ["approverSeat", OWNER_TOO],
+  "entity/update_pack": ["entityApproverCaller", SEAT],
+  "entity/delete": ["approverSeat", OWNER_TOO],
+  "entity/delete_pack": [
+    "applyDeletePack",
+    "each record by what the approver may write",
+  ],
+  "entity/restore": ["getWorkspaceMembership", SEAT],
+  "entity/merge": ["getWorkspaceMembership", SEAT],
+  "entity/purge": ["isPodAdmin", "a pod admin"],
+  "entity/transition": [
+    "statusWriteFrom",
     "whoever asked must still be able to move it, where the record is",
-  "entity/renderer.set": WITH_ITS_SPACE,
-  "facet/attach": OWNER_TOO,
-  "facet/update": OWNER_TOO,
-  "facet/detach": OWNER_TOO,
-  "relation/update": ROW,
-  "relation/delete": ROW,
-  "document/release": "a manager of the document's space",
-  "document/delete": "whoever may delete that document",
-  "document/update": DOCUMENT,
-  "document/section_update": DOCUMENT,
-  "document/session_narrative_update": DOCUMENT,
-  "document/refresher_section_update": DOCUMENT,
-  "document/user_edit": DOCUMENT,
-  "track/create": IN_PROJECT,
-  "track/update": IN_PROJECT,
-  "track/assign_agent": IN_PROJECT,
-  "rule/create": GATE,
-  "rule/update": GATE,
-  "skill/create": GATE,
-  "skill/update": ROW,
-  "skill/delete": ROW,
-  "capability.run": "asks for a seat before the run",
-  "provider.action": "asks for a seat before the call",
-  "messaging.external.send": "asks for a seat before the send",
-  "capability.install": "whoever may install that package where it lands",
-  "capability.enable": "whoever may turn each tool on, where it is kept",
-  "capability/attach": GATE,
-  "view/create": SEAT,
-  "view/updateContent": "asks for a seat in the view's space",
-  "a2ai/join": SEAT,
-  "channel/create_branch": SEAT,
-  "channel/merge_branch": SEAT,
-  "channel/create_external": SEAT,
-  "channel/bind": SEAT,
-  "channel/unbind": SEAT,
-  "knowledgeKey/update": WITH_ITS_SPACE,
-  "knowledgeKey/archive": WITH_ITS_SPACE,
-  "automation/execute": ROW,
-  "automation/activate": ROW,
-  "automation/update": ROW,
-  "automation/delete": ROW,
-  "automation/archive": ROW,
-  "cell/define": "an owner or admin of the space (the cell rung)",
-  "widget/register": "an owner or admin of the space (the cell rung)",
-  "cell/install": "whoever may install a cell in that space",
-  "cell/retire": "whoever may retire a cell in that space",
-  "playbook/create": SEAT,
-  "playbook/update": SEAT,
-  "playbook/archive": SEAT,
-  "playbook/run": SEAT,
-  "playbook/promote": ROW,
-  "playbook/set_run_choice": "the person's own choice, theirs to approve",
-  "playbook_run/update": WITH_ITS_SPACE,
-  "observation/observation.accept": WITH_ITS_SPACE,
-  "whiteboard/place": BOARD,
-  "whiteboard/update_shapes": BOARD,
-  "whiteboard/delete_shapes": BOARD,
-  "surface/create": "a member of the space it is kept in",
-  "surface/attach": BY_FILER,
-  "surface/detach": BY_FILER,
-  "webhook/inbound_source.connect": "a pod admin",
-  "personality/create": "whoever may write that personality",
-  "personality/update": "whoever may write that personality",
-  "personality/archive": "whoever may write that personality",
+  ],
+  "entity/renderer.set": ["assertMayWriteInSpace", WITH_ITS_SPACE],
+  "facet/attach": ["approverSeat", OWNER_TOO],
+  "facet/update": ["approverSeat", OWNER_TOO],
+  "facet/detach": ["approverSeat", OWNER_TOO],
+  "relation/update": ["assertWorkspaceWrite", ROW],
+  "relation/delete": ["assertWorkspaceWrite", ROW],
+  "document/release": [
+    "promoteDocumentVersion",
+    "a manager of the document's space",
+  ],
+  "document/delete": [
+    "documentDeleteApprovalRefusal",
+    "whoever may delete that document",
+  ],
+  "document/update": ["applyApprovedDocumentPatch", DOCUMENT],
+  "document/section_update": ["applyApprovedDocumentPatch", DOCUMENT],
+  "document/session_narrative_update": ["applyApprovedDocumentPatch", DOCUMENT],
+  "document/refresher_section_update": ["applyApprovedDocumentPatch", DOCUMENT],
+  "document/user_edit": ["applyApprovedDocumentPatch", DOCUMENT],
+  "track/create": ["startTrack", IN_PROJECT],
+  "track/update": ["assertWorkspaceWrite", IN_PROJECT],
+  "track/assign_agent": ["assertWorkspaceWrite", IN_PROJECT],
+  "rule/create": ["createRuleGoverned", GATE],
+  "rule/update": ["updateRuleGoverned", GATE],
+  "skill/create": ["insertSkillGoverned", GATE],
+  "skill/update": ["createCaller", ROW],
+  "skill/delete": ["assertWorkspaceWrite", ROW],
+  "capability.run": [
+    "assertApprovalTargetResolves",
+    "asks for a seat before the run",
+  ],
+  "provider.action": [
+    "assertApprovalTargetResolves",
+    "asks for a seat before the call",
+  ],
+  "messaging.external.send": [
+    "assertApprovalTargetResolves",
+    "asks for a seat before the send",
+  ],
+  "capability.install": [
+    "assertApproverMayInstall",
+    "whoever may install that package where it lands",
+  ],
+  "capability.enable": [
+    "createCaller",
+    "whoever may turn each tool on, where it is kept",
+  ],
+  "capability/attach": ["createCaller", GATE],
+  "view/create": ["getWorkspaceMembership", SEAT],
+  "view/updateContent": [
+    "getWorkspaceMembership",
+    "asks for a seat in the view's space",
+  ],
+  "a2ai/join": ["getWorkspaceMembership", SEAT],
+  "channel/create_branch": ["getWorkspaceMembership", SEAT],
+  "channel/merge_branch": ["getWorkspaceMembership", SEAT],
+  "channel/create_external": ["getWorkspaceMembership", SEAT],
+  "channel/bind": ["getWorkspaceMembership", SEAT],
+  "channel/unbind": ["getWorkspaceMembership", SEAT],
+  "knowledgeKey/update": ["assertMayWriteInSpace", WITH_ITS_SPACE],
+  "knowledgeKey/archive": ["assertMayWriteInSpace", WITH_ITS_SPACE],
+  "automation/execute": ["createCaller", ROW],
+  "automation/activate": ["createCaller", ROW],
+  "automation/update": ["createCaller", ROW],
+  "automation/delete": ["createCaller", ROW],
+  "automation/archive": ["createCaller", ROW],
+  "cell/define": [
+    "applyCellDefineProposal",
+    "an owner or admin of the space (the cell rung)",
+  ],
+  "widget/register": [
+    "applyCellDefineProposal",
+    "an owner or admin of the space (the cell rung)",
+  ],
+  "cell/install": [
+    "cellInstallRefusal",
+    "whoever may install a cell in that space",
+  ],
+  "cell/retire": [
+    "cellRetireRefusal",
+    "whoever may retire a cell in that space",
+  ],
+  "playbook/create": ["getWorkspaceMembership", SEAT],
+  "playbook/update": ["getWorkspaceMembership", SEAT],
+  "playbook/archive": ["getWorkspaceMembership", SEAT],
+  "playbook/run": ["getWorkspaceMembership", SEAT],
+  "playbook/promote": ["createCaller", ROW],
+  "playbook/set_run_choice": [
+    "createCaller",
+    "the person's own choice, theirs to approve",
+  ],
+  "playbook_run/update": ["assertMayWriteInSpace", WITH_ITS_SPACE],
+  "observation/observation.accept": ["assertMayWriteInSpace", WITH_ITS_SPACE],
+  "whiteboard/place": ["resolveBoardForApprover", BOARD],
+  "whiteboard/update_shapes": ["approveBoardChange", BOARD],
+  "whiteboard/delete_shapes": ["approveBoardChange", BOARD],
+  "surface/create": [
+    "applyCreateSurface",
+    "a member of the space it is kept in",
+  ],
+  "surface/attach": ["applyApprovedSurfaceLink", BY_FILER],
+  "surface/detach": ["applyApprovedSurfaceLink", BY_FILER],
+  "webhook/inbound_source.connect": ["assertPodAdmin", "a pod admin"],
+  "personality/create": ["approve(", "whoever may write that personality"],
+  "personality/update": ["approve(", "whoever may write that personality"],
+  "personality/archive": ["approve(", "whoever may write that personality"],
 };
 
 const OWN_ACCOUNT = "the person's own account";
@@ -204,23 +267,30 @@ const ASKS_NOBODY: Record<string, string> = {
 const WRITTEN_BY_THE_WORKER = new Set(["cell/create"]);
 
 registerApproveExecutors();
-const registered: string[] = proposalExecRegistry.getAll().map((e) => e.key);
+const executors = () => proposalExecRegistry.getAll();
+/** The registered executors that are not in exactly one place. */
+const unplaced = () =>
+  executors()
+    .map((e) => e.key as string)
+    .filter(
+      (key) =>
+        [SEAT_ASKED_HERE, ASKS, ASKS_NOBODY].filter((t) =>
+          Object.hasOwn(t, key)
+        ).length !== 1
+    );
 
 describe("every executor asks for the space it writes in, or says why not", () => {
   it("each one is in exactly one place", () => {
-    expect(registered.length).toBeGreaterThan(100);
-    const places = (key: string) =>
-      [SEAT_ASKED_HERE, ASKS, ASKS_NOBODY].filter((t) => Object.hasOwn(t, key))
-        .length;
+    expect(executors().length).toBeGreaterThan(100);
     expect(
-      registered.filter((key) => places(key) !== 1),
+      unplaced(),
       "an executor that writes in a space asks for the approver's seat there: " +
-        "add its door to SEAT_ASKED_HERE, or say here how it asks or why it need not"
+        "add its door to SEAT_ASKED_HERE, or say here what asks, or why it need not"
     ).toEqual([]);
   });
 
   it("no entry outlives its executor", () => {
-    const known = new Set(registered);
+    const known = new Set<string>(executors().map((e) => e.key));
     expect(
       Object.keys({ ...SEAT_ASKED_HERE, ...ASKS, ...ASKS_NOBODY }).filter(
         (key) => !known.has(key) && !WRITTEN_BY_THE_WORKER.has(key)
@@ -228,20 +298,28 @@ describe("every executor asks for the space it writes in, or says why not", () =
     ).toEqual([]);
   });
 
-  it("each one said to ask with the space it finds calls the helper", () => {
-    const dir = join(__dirname, "..", "routers", "proposals", "executors");
-    const calls = readdirSync(dir)
-      .filter((f) => f.endsWith(".ts") && !f.includes(".test."))
-      .map((f) => readFileSync(join(dir, f), "utf8"))
-      .reduce(
-        (n, src) => n + src.split("await assertMayWriteInSpace(").length - 1,
-        0
-      );
-    // A record's look, a run, a key (two doors, one body), a fact, and a list
-    // of facts.
-    expect(calls).toBe(5);
-    expect(
-      Object.values(ASKS).filter((how) => how === WITH_ITS_SPACE)
-    ).toHaveLength(5);
+  it("what is said to ask is in the executor's own code", () => {
+    const silent = executors().flatMap((e) => {
+      const asks = Object.hasOwn(ASKS, e.key) ? ASKS[e.key]![0] : null;
+      return asks && !e.execute.toString().includes(asks) ? [e.key] : [];
+    });
+    expect(silent).toEqual([]);
+  });
+
+  it("every one has its reason, in words", () => {
+    for (const why of [
+      ...Object.values(ASKS).map(([, how]) => how),
+      ...Object.values(ASKS_NOBODY),
+    ])
+      expect(why.length).toBeGreaterThan(8);
+  });
+
+  // Last: it stays registered.
+  it("a new executor is red until it is placed", () => {
+    proposalExecRegistry.register({
+      key: "made_up/create",
+      execute: async () => ({ success: true }),
+    } as never);
+    expect(unplaced()).toEqual(["made_up/create"]);
   });
 });

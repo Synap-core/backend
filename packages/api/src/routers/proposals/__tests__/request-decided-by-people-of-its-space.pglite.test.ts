@@ -130,6 +130,7 @@ import {
   computeCanReviewApproval,
   resolveViewerReviewVerdicts,
 } from "../review-authority.js";
+import { assertMayWriteInSpace } from "../written-space.js";
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -147,7 +148,13 @@ const [NO_SEAT, SEAT, OTHER_SEAT, NAMED, WITH_PROJECT] = [
   randomUUID(),
   randomUUID(),
 ];
-const [PROJECT, READ_ONLY_PROJECT] = [randomUUID(), randomUUID()];
+const [PROJECT, READ_ONLY_PROJECT, ARCHIVED_PROJECT] = [
+  randomUUID(),
+  randomUUID(),
+  randomUUID(),
+];
+/** A space open to the whole pod, where the maker holds no seat. */
+const OPEN = randomUUID();
 
 const seat = (space: string, person: string, role: string) =>
   q(
@@ -189,19 +196,37 @@ beforeAll(async () => {
     [podAdmin, ADMIN]
   );
   await seat(podAdmin, ADMIN, "owner");
-  for (const [project, role] of [
-    [PROJECT, "editor"],
-    [READ_ONLY_PROJECT, "viewer"],
+  for (const [project, role, status] of [
+    [PROJECT, "editor", "active"],
+    [READ_ONLY_PROJECT, "viewer", "active"],
+    [ARCHIVED_PROJECT, "editor", "archived"],
   ] as const) {
     await q(
-      `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,$3,'Project','active')`,
-      [project, MANAGER, WITH_PROJECT]
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,$3,'Project',$4)`,
+      [project, MANAGER, WITH_PROJECT, status]
     );
     await q(
       `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,$4)`,
       [randomUUID(), project, MAKER, role]
     );
   }
+});
+
+const PLAYBOOK = randomUUID();
+beforeAll(async () => {
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
+    [randomUUID(), MAKER]
+  );
+  await q(
+    `insert into workspaces (id, owner_id, name, settings) values ($1,$2,'Open','{"workspaceVisibility":"pod_visible"}'::jsonb)`,
+    [OPEN, MANAGER]
+  );
+  await seat(OPEN, MANAGER, "owner");
+  await q(
+    `insert into playbooks (id, workspace_id, created_by, name, goal_template, status) values ($1,$2,$3,'Weekly','Do it','active')`,
+    [PLAYBOOK, OPEN, MANAGER]
+  );
 });
 
 /** A flow with one step, and what it declares it reads and does. */
@@ -507,6 +532,47 @@ describe("the space an approval writes in is the one that is judged", () => {
   );
 });
 
+describe("an automation filed in no space", () => {
+  /** It starts a playbook of a space the maker reads, and holds no seat in. */
+  const startsThePlaybook = async () => {
+    const request = await filed("automation", null);
+    await q(
+      `update proposals set data = jsonb_set(data, '{data,flowDefinition}', $2::jsonb) where id = $1`,
+      [
+        request.id,
+        JSON.stringify({
+          nodes: [
+            ...AUTOMATION.flowDefinition.nodes,
+            {
+              id: "pb",
+              type: "playbook_run",
+              position: { x: 0, y: 100 },
+              data: { label: "Run it", playbookId: PLAYBOOK },
+            },
+          ],
+          edges: [{ id: "e1", source: "n1", target: "pb" }],
+        }),
+      ]
+    );
+    return request;
+  };
+
+  it("lands where its playbook runs only with a seat there", async () => {
+    const none = await startsThePlaybook();
+    await expect(approve(MAKER, none.id)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(await none.written()).toEqual([]);
+
+    await seat(OPEN, MAKER, "editor");
+    const held = await startsThePlaybook();
+    await expect(approve(MAKER, held.id)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(await held.written()).toEqual([OPEN]);
+  });
+});
+
 describe("who decides without a member's row", () => {
   it("whoever asked, a request in no space", async () => {
     const request = await filed("document", null);
@@ -532,9 +598,11 @@ describe("who decides without a member's row", () => {
       success: true,
     });
     expect(await request.written()).toEqual([WITH_PROJECT]);
-    // Reading that project, writing in one of another space, or none at all.
+    // Reading that project, writing in an archived one, in one of another
+    // space, or in none at all.
     for (const [space, projectId] of [
       [WITH_PROJECT, READ_ONLY_PROJECT],
+      [WITH_PROJECT, ARCHIVED_PROJECT],
       [NO_SEAT, PROJECT],
       [WITH_PROJECT, undefined],
     ] as const) {
@@ -543,6 +611,67 @@ describe("who decides without a member's row", () => {
         code: "FORBIDDEN",
       });
       expect(await other.written()).toEqual([]);
+    }
+  });
+
+  it.each(["document", "session", "artifact"] as const)(
+    "%s: filed into the project, it is its writer's to approve",
+    async (name) => {
+      const request = await filed(name, WITH_PROJECT, { projectId: PROJECT });
+      await expect(approve(MAKER, request.id)).resolves.toMatchObject({
+        success: true,
+      });
+      expect(await request.written()).toEqual([WITH_PROJECT]);
+    }
+  );
+
+  it.each(["automation", "tool", "cell"] as const)(
+    "%s: it serves the whole space, so a seat on a project does not do",
+    async (name) => {
+      const request = await filed(name, WITH_PROJECT, { projectId: PROJECT });
+      await expect(approve(MAKER, request.id)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await request.written()).toEqual([]);
+    }
+  );
+
+  it("nor does it for a look, a need, a source, a capability or a key", async () => {
+    for (const [targetType, proposalType] of [
+      ["capability", "create"],
+      ["capability", "renderer.set"],
+      ["profile", "renderer.set"],
+      ["workspace", "bind_need"],
+      ["workspace", "declare_source"],
+      ["workspace", "configure_public_projection"],
+      ["knowledgeKey", "create"],
+      ["playbook_run", "update"],
+    ] as const) {
+      const proposal = {
+        id: randomUUID(),
+        workspaceId: WITH_PROJECT,
+        projectId: PROJECT,
+        data: { sourceId: MAKER },
+        agentUserId: null,
+        targetType,
+        targetId: randomUUID(),
+        sessionId: null,
+        proposalType,
+      };
+      const door = `${targetType}/${proposalType}`;
+      expect(
+        await computeCanReviewApproval({
+          proposal,
+          userId: MAKER,
+          roster: true,
+          purpose: "approve",
+        }),
+        door
+      ).toMatchObject({ allowed: false });
+      await expect(
+        assertMayWriteInSpace(proposal, MAKER, WITH_PROJECT),
+        door
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
   });
 

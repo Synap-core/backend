@@ -3,8 +3,8 @@
  * the three former answers did. Each former body is frozen below, verbatim
  * in logic, as it stood on main before the rule (8021b98a18), and walked
  * against the new door over every input it reads. One `describe` per former
- * path. One answer changed on purpose since: a request in a space is decided
- * by people of that space, so asking for it counts only with a seat there.
+ * path, with one rule on top: a request in a space is decided by people of that
+ * space, so asking for it counts with a seat there.
  */
 
 import { describe, expect, it } from "vitest";
