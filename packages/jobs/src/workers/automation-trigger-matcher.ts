@@ -26,6 +26,7 @@ import {
   inArray,
   drizzleSql,
   automations,
+  entities,
   playbookAutomations,
   skills,
   workspaceMembers,
@@ -46,6 +47,7 @@ import { matchMessageShape, type MessageEnvelope } from "@synap/database";
 import {
   canUserSeeChannel,
   channelsEverybodyReads,
+  everybodyReadsWhere,
   readableObjectIds,
 } from "@synap/database/channel-visibility";
 import { tellLeftOut } from "../utils/left-out-conversations.js";
@@ -1623,6 +1625,61 @@ export async function dropNotReadingTheRecord<
 }
 
 /**
+ * Of those automations, the ones a RECORD's event may start in the space they
+ * would run in: everybody there reads the record too (`everybodyReadsWhere`,
+ * what the run's own reads ask), or its person is alone there. A run in a space
+ * is read by its people, and its input names the record; so this holds for the
+ * record's own person as well. A run in no space is its person's alone: kept.
+ * A failed read throws, as above.
+ */
+export async function dropRecordNotReadByItsSpace<
+  T extends { id: string; createdBy: string },
+>(
+  candidates: T[],
+  recordId: string | undefined,
+  runsIn: (automation: T) => string | null
+): Promise<T[]> {
+  if (!recordId || !isUuid(recordId) || candidates.length === 0) {
+    return candidates;
+  }
+  const persons = await personsOfOwners(
+    db,
+    candidates.map((a) => a.createdBy)
+  );
+  // One read per distinct (space, person).
+  const reads = new Map<string, boolean>();
+  const kept: T[] = [];
+  for (const automation of candidates) {
+    const space = runsIn(automation);
+    const knownReader =
+      persons.get(automation.createdBy) ?? automation.createdBy;
+    const key = `${space ?? ""}|${knownReader}`;
+    if (space && !reads.has(key)) {
+      const everybody = await everybodyReadsWhere(db, "entity", entities.id, {
+        readers: { space },
+        knownReader,
+      });
+      const found = everybody
+        ? await db
+            .select({ id: entities.id })
+            .from(entities)
+            .where(and(eq(entities.id, recordId), everybody))
+        : null;
+      reads.set(key, found === null || found.length > 0);
+    }
+    if (!space || reads.get(key)) {
+      kept.push(automation);
+      continue;
+    }
+    logger.info(
+      { automationId: automation.id, workspaceId: space },
+      "Skipping automation — not everybody in the space it runs in reads this record"
+    );
+  }
+  return kept;
+}
+
+/**
  * Of the automations a message starts, those whose person may not read the
  * record it is filed on: their run is handed the message without it
  * (`messageInputWithoutRecord`). The person whose event it is reads their own.
@@ -2174,13 +2231,29 @@ export async function handleAutomationTriggerMatch(job: {
   // this judges WHAT the event is about. Webhook deliveries name no record.
   // A message whose conversation the conversation rules judge below is theirs
   // to decide (decision eff3f76e): the record it is filed on does not.
+  // Pod-wide events (null event workspace) run each matched automation IN ITS
+  // OWN workspace; for the non-null path this equals `workspaceId`, unchanged.
+  // A pod-wide SUBJECT announced from a space runs each match in its own
+  // space too, and a pod-wide automation in that lens (as before).
+  // NULL = a no-space event and an all-spaces automation: the run is in no
+  // space, like a scheduled all-spaces run.
+  const runSpaceOf = (automationWorkspaceId: string | null): string | null =>
+    podWideSubject
+      ? (automationWorkspaceId ?? workspaceId)
+      : (workspaceId ?? automationWorkspaceId);
   if (allAutomations.length > 0) {
-    const keptEvent = await dropNotReadingTheRecord(
-      [...allAutomations],
-      eventActorIds,
+    const recordId =
       conversationJudged(eventType, data) === undefined
         ? deriveEventScopeEntityId({ eventType, subjectId, data })
-        : undefined
+        : undefined;
+    const keptEvent = await dropRecordNotReadByItsSpace(
+      await dropNotReadingTheRecord(
+        [...allAutomations],
+        eventActorIds,
+        recordId
+      ),
+      recordId,
+      (a) => runSpaceOf(a.workspaceId)
     );
     allAutomations.length = 0;
     allAutomations.push(...keptEvent);
@@ -2247,15 +2320,7 @@ export async function handleAutomationTriggerMatch(job: {
     runSubjectEntityId: string | undefined,
     triggerConfig: unknown
   ): Promise<void> {
-    // Pod-wide events (null event workspace) run each matched automation IN ITS
-    // OWN workspace; for the non-null path this equals `workspaceId`, unchanged.
-    // A pod-wide SUBJECT announced from a space runs each match in its own
-    // space too, and a pod-wide automation in that lens (as before).
-    // NULL = a no-space event and an all-spaces automation: the run is in no
-    // space, like a scheduled all-spaces run.
-    const runWorkspaceId = podWideSubject
-      ? (automationWorkspaceId ?? workspaceId)
-      : (workspaceId ?? automationWorkspaceId);
+    const runWorkspaceId = runSpaceOf(automationWorkspaceId);
 
     // D5 event fingerprint: the exactly-once key of this event for this
     // automation (claimed by the one run-creation door, `fireAutomationRun`).

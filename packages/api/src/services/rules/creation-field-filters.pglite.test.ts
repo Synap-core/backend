@@ -215,7 +215,8 @@ describe("a creation filtered on a field its fact does not carry", () => {
   });
 
   it("never matches another person's rule on a private record's field", async () => {
-    // Kept for its owner (no space), announced in the space it was written from.
+    // Kept for its owner (no space), announced in the space it was written from:
+    // not everybody there reads it, so its owner's rule of that space waits too.
     const mine = await automation();
     const theirs = await automation({ createdBy: OTHER });
     const everyone = await automation({
@@ -227,20 +228,26 @@ describe("a creation filtered on a field its fact does not carry", () => {
       { priority: "high" },
       { recordSpace: null, eventSpace: WS }
     );
-    expect(fired(mine)).toBe(1);
+    expect(fired(mine)).toBe(0);
     expect(fired(theirs)).toBe(0);
     expect(fired(everyone)).toBe(0);
   });
 
   it("throws when the record cannot be read, never a silent no match", async () => {
     await automation();
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties)
+       values ($1, $2, $3, 'task', 't', '{}'::jsonb)`,
+      [id, PERSON, WS]
+    );
     await h.client!.exec("alter table entities rename column properties to p");
     try {
       await expect(
         handleAutomationTriggerMatch({
           data: {
             eventType: CREATE,
-            subjectId: randomUUID(),
+            subjectId: id,
             userId: PERSON,
             workspaceId: WS,
             data: { profileSlug: "task" },
@@ -283,7 +290,7 @@ describe("an event about a record kept for its person", () => {
       } as never,
     });
 
-  it("announced in a space, starts no other member's automation there", async () => {
+  it("written from a space two people share: starts nobody's automation there, its person's included", async () => {
     const mine = await automation({ filters: {} });
     const theirs = await automation({ createdBy: OTHER, filters: {} });
     const everyone = await automation({
@@ -293,10 +300,29 @@ describe("an event about a record kept for its person", () => {
       config: { audience: "everyone" },
     });
     await announce(CREATE, await record(null), WS);
-    expect([fired(mine), fired(theirs), fired(everyone)]).toEqual([1, 0, 0]);
+    expect([fired(mine), fired(theirs), fired(everyone)]).toEqual([0, 0, 0]);
     // CONTROL: a record of the space starts all three.
     await announce(CREATE, await record(WS), WS);
-    expect([fired(mine), fired(theirs), fired(everyone)]).toEqual([2, 1, 1]);
+    expect([fired(mine), fired(theirs), fired(everyone)]).toEqual([1, 1, 1]);
+  });
+
+  it("starts its person's automation in no space, and in a space where they are alone", async () => {
+    const noSpace = await automation({ workspaceId: null, filters: {} });
+    await announce(CREATE, await record(null), null);
+    expect(fired(noSpace)).toBe(1);
+
+    const ALONE = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Mine', $2, '{}'::jsonb)`,
+      [ALONE, PERSON]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+      [randomUUID(), ALONE, PERSON]
+    );
+    const alone = await automation({ workspaceId: ALONE, filters: {} });
+    await announce(CREATE, await record(null), ALONE);
+    expect(fired(alone)).toBe(1);
   });
 
   it("moved to the trash, starts another member's automation only on a record they read", async () => {
@@ -493,7 +519,7 @@ describe("an event about a record kept for its person", () => {
       expect(run.input).not.toHaveProperty("recordWithheld");
     });
 
-    it("a message event no conversation rule judges, on a private record: only its person's starts", async () => {
+    it("a message event no conversation rule judges follows its record: a private one starts nobody's", async () => {
       const type = "channel_message.created.completed";
       const config = { eventPattern: type };
       const mine = await automation({ filters: {}, config });
@@ -502,20 +528,22 @@ describe("an event about a record kept for its person", () => {
         filters: {},
         config,
       });
-      await handleAutomationTriggerMatch({
-        data: {
-          eventType: type,
-          subjectId: randomUUID(),
-          userId: PERSON,
-          workspaceId: WS,
+      const channelId = await conversation("group");
+      const arrivesOn = (entityId: string) =>
+        handleAutomationTriggerMatch({
           data: {
-            entityId: await record(null),
-            channelId: await conversation("group"),
-            messageRole: "user",
-          },
-        } as never,
-      });
-      expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
+            eventType: type,
+            subjectId: randomUUID(),
+            userId: PERSON,
+            workspaceId: WS,
+            data: { entityId, channelId, messageRole: "user" },
+          } as never,
+        });
+      await arrivesOn(await record(null));
+      expect([fired(mine), fired(theirs)]).toEqual([0, 0]);
+      // CONTROL: on a record of the space, the same event starts both.
+      await arrivesOn(await record(WS));
+      expect([fired(mine), fired(theirs)]).toEqual([1, 1]);
     });
 
     it("CONTROL: a conversation only its person reads starts nobody's, as before", async () => {
@@ -532,7 +560,7 @@ describe("an event about a record kept for its person", () => {
     });
   });
 
-  it("reaching every space (a role attach), starts no other member's automation", async () => {
+  it("reaching every space (a role attach), starts no automation of a space where others do not read it", async () => {
     const mine = await automation({
       filters: {},
       config: { eventPattern: ATTACH },
@@ -543,9 +571,9 @@ describe("an event about a record kept for its person", () => {
       config: { eventPattern: ATTACH },
     });
     await announce(ATTACH, await record(null), null);
-    expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
+    expect([fired(mine), fired(theirs)]).toEqual([0, 0]);
     // CONTROL: a record of the space, the same event, starts both.
     await announce(ATTACH, await record(WS), null);
-    expect([fired(mine), fired(theirs)]).toEqual([2, 1]);
+    expect([fired(mine), fired(theirs)]).toEqual([1, 1]);
   });
 });
