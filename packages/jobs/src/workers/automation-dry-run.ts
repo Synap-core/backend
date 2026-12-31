@@ -703,6 +703,7 @@ async function previewOutputStep(
         ownerId: env.ownerId,
         saveWorkspaceId: env.runContext.saveWorkspaceId,
         readScope: env.readScope,
+        automationId: env.runContext.automationId,
       });
       if (duplicate) {
         return {

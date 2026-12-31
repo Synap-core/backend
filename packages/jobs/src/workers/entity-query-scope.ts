@@ -9,9 +9,16 @@ import {
   homeSpaceSharedWhere,
   db,
   personOfOwner,
+  isNotNull,
+  entityFacets,
+  podSharedFacetGrantWhere,
+  drizzleSql,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
-import { everybodyReadsWhere } from "@synap/database/channel-visibility";
+import {
+  everybodyReadsClause,
+  readersOf,
+} from "@synap/database/channel-visibility";
 import type { AutomationReadScope } from "@synap-core/types/automations";
 
 /**
@@ -133,6 +140,44 @@ export function runEntityVisibilityWhere(
 }
 
 /**
+ * WHO a run's records are read by, besides what its owner's own floor already
+ * holds: the people every record it reads must be readable by.
+ *
+ *   space  (default) the space's people ({@link readersOf}), its owner's
+ *          person left out: where the run looks already holds them. Null:
+ *          nobody else, nothing narrows.
+ *   pod    the pod's members AND the space's people, its owner's person
+ *          always among them: people with a seat in the space only are no
+ *          pod members, and a run never reads past them, nor past its
+ *          owner. Never empty, never null.
+ *
+ * A run in no space: null, it reads as its owner.
+ */
+export async function runReaders(args: {
+  workspaceId: string | null;
+  ownerId?: string;
+  readScope?: AutomationReadScope;
+}): Promise<string[] | null> {
+  const { workspaceId, ownerId } = args;
+  if (workspaceId === null) return null;
+  const person = ownerId
+    ? ((await personOfOwner(db, ownerId)) ?? ownerId)
+    : null;
+  const space = await readersOf(db, { space: workspaceId });
+  if (args.readScope === "pod") {
+    return [
+      ...new Set([
+        ...(await readersOf(db, "pod")),
+        ...space,
+        ...(person ? [person] : []),
+      ]),
+    ];
+  }
+  const others = space.filter((id) => id !== person);
+  return others.length === 0 ? null : others;
+}
+
+/**
  * WHAT A RUN READS: the records a `query`, `entity_read` or
  * `related_entities` step of an automation run may return. Its records land
  * where others read them (the step's output, the run's history, what it
@@ -143,9 +188,9 @@ export function runEntityVisibilityWhere(
  *
  *   space  (default) where the run looks ({@link entityQueryVisibilityWhere})
  *          AND what everybody in its space reads, by the entity read floor
- *          the API registers (`everybodyReadsWhere`);
- *   pod    what everyone on the pod reads, in any space: never a record kept
- *          for one person.
+ *          the API registers ({@link runReaders});
+ *   pod    what the pod's members, the space's people and its owner all
+ *          read, in any space: never a record kept for one person.
  *
  * A run in no space reads as its owner, unchanged. Its owner alone in the
  * space: nothing narrows.
@@ -159,21 +204,38 @@ export async function runReadWhere(args: {
 }): Promise<SQL> {
   const { workspaceId, ownerId, podOnly } = args;
   const looks = entityQueryVisibilityWhere({ workspaceId, ownerId, podOnly });
-  if (workspaceId === null) return looks;
-  if (args.readScope === "pod") {
-    const everyone = await everybodyReadsWhere(db, "entity", entities.id, {
-      readers: "pod",
-      knownReader: null,
-    });
-    if (everyone) {
-      return podOnly ? and(isNull(entities.workspaceId), everyone)! : everyone;
-    }
+  const people = await runReaders(args);
+  if (args.readScope === "pod" && workspaceId !== null) {
+    // Never empty: the space and its owner are always asked. Nobody to ask
+    // would be no answer, so it reads nothing.
+    if (!people || people.length === 0) return drizzleSql`false`;
+    const everyone = everybodyReadsClause("entity", entities.id, people);
+    return podOnly ? and(isNull(entities.workspaceId), everyone)! : everyone;
   }
-  const everybody = await everybodyReadsWhere(db, "entity", entities.id, {
-    readers: { space: workspaceId },
-    knownReader: ownerId
-      ? ((await personOfOwner(db, ownerId)) ?? ownerId)
-      : null,
-  });
-  return everybody ? and(looks, everybody)! : looks;
+  return people
+    ? and(looks, everybodyReadsClause("entity", entities.id, people))!
+    : looks;
+}
+
+/**
+ * The role rows of a record a run may show with it (`entity_read`): one kept
+ * in a space shows within that space's lens; one kept in no space is its
+ * owner's, and in a space with other people it shows only when every one of
+ * them reads it too (its role shared with a space they sit in,
+ * `podSharedFacetGrantWhere`).
+ */
+export async function runFacetReadWhere(args: {
+  workspaceId: string | null;
+  ownerId: string;
+  readScope?: AutomationReadScope;
+}): Promise<SQL> {
+  const people = await runReaders(args);
+  const podWide = and(
+    isNull(entityFacets.workspaceId),
+    eq(entityFacets.userId, args.ownerId),
+    ...(people ?? []).map((person) =>
+      or(eq(entityFacets.userId, person), podSharedFacetGrantWhere(person))!
+    )
+  )!;
+  return or(isNotNull(entityFacets.workspaceId), podWide)!;
 }

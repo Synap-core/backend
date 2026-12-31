@@ -127,7 +127,11 @@ import {
   type QueryStepData,
 } from "./steps/query.js";
 import { READ_ONLY_NODE_TYPES, unverifiedHoldOutput } from "./node-effects.js";
-import { NOT_LISTED_KEY, NOT_SHARED_KEY } from "../utils/not-listed.js";
+import {
+  NOT_LISTED_KEY,
+  NOT_SHARED_KEY,
+  notSharedOf,
+} from "../utils/not-listed.js";
 import {
   executeEntityReadStep,
   executeRelatedEntitiesStep,
@@ -985,6 +989,32 @@ async function executeAutomationFlow(params: {
     };
 
     /**
+     * Adds to what a step left out because not everybody who reads the run
+     * may read it (`NOT_SHARED_KEY`), for steps that count more than once (a
+     * loop's), and tells its person once. For the owner alone, never a reason
+     * to fail the step.
+     */
+    const addNotShared = async (stepRunId: string, n: number) => {
+      if (dry || !ownerId || n <= 0) return;
+      try {
+        await db
+          .update(automationStepRuns)
+          .set({
+            resolvedInputs: drizzleSql`coalesce(${automationStepRuns.resolvedInputs}, '{}'::jsonb) || jsonb_build_object(${NOT_SHARED_KEY}::text, coalesce((${automationStepRuns.resolvedInputs} ->> ${NOT_SHARED_KEY})::int, 0) + ${n})`,
+          })
+          .where(eq(automationStepRuns.id, stepRunId));
+        await tellLeftOut({
+          automationId,
+          ownerId,
+          workspaceId: workspaceId ?? null,
+          what: "records",
+        });
+      } catch (err) {
+        logger.warn({ err, runId }, "Storing what a step left out failed");
+      }
+    };
+
+    /**
      * The AI-telemetry columns for a step row, or `{}` when the step made no IS
      * generation. Merged into the SAME `.set()` that closes the step so there is
      * no second UPDATE and no ordering hazard — and merged on BOTH the completed
@@ -1720,7 +1750,8 @@ async function executeAutomationFlow(params: {
                           },
                           context,
                           workspaceId,
-                          ownerId
+                          ownerId,
+                          readScope
                         );
                         await sayLeftOut(childOutput);
                         break;
@@ -1772,6 +1803,25 @@ async function executeAutomationFlow(params: {
                           ruleProjectId,
                           readScope
                         );
+                        // What this pass left out, added up on the loop's row.
+                        if (!dry && ownerId)
+                          await addNotShared(
+                            stepRun.id,
+                            (await countNotShared(
+                              childNode.data as QueryStepData,
+                              context,
+                              workspaceId,
+                              ownerId,
+                              ruleProjectId,
+                              readScope
+                            ).catch((err: unknown) => {
+                              logger.warn(
+                                { err, runId },
+                                "Counting what a list left out failed"
+                              );
+                              return 0;
+                            })) ?? 0
+                          );
                         break;
                       case "fetch":
                         childOutput = await executeFetchStep(
@@ -2021,6 +2071,7 @@ async function executeAutomationFlow(params: {
                 ownerId,
                 readScope
               );
+              await addNotShared(stepRun.id, notSharedOf(output));
               break;
             }
 
@@ -2087,7 +2138,8 @@ async function executeAutomationFlow(params: {
                 data,
                 context,
                 workspaceId,
-                ownerId
+                ownerId,
+                readScope
               );
               await sayLeftOut(output);
               break;

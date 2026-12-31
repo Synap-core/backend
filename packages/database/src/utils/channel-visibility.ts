@@ -210,12 +210,10 @@ export async function readableObjectIds(
  * in a space reads is what everybody in that space may read (the record
  * twin of {@link channelsEverybodyReads}, founder decision eff3f76e).
  *
- * Everybody is, in a space, its people ({@link peopleOf}); on the pod, the
- * pod's members (`wholePodReaderWhere`): a run that reads what everyone on
- * the pod may read. `knownReader`, whose own floor the caller already
- * applies, is not asked again. Undefined: nobody else, nothing to narrow.
- * Agents are not counted, each reads as its person. No floor registered in
- * this process THROWS: an unread rule is never an empty answer.
+ * Everybody is {@link readersOf}. `knownReader`, whose own floor the caller
+ * already applies, is not asked again. Undefined: nobody else, nothing to
+ * narrow. No floor registered in this process THROWS: an unread rule is
+ * never an empty answer.
  */
 export async function everybodyReadsWhere(
   database: SelectDb,
@@ -223,19 +221,45 @@ export async function everybodyReadsWhere(
   objectId: AnyColumn,
   where: { readers: { space: string } | "pod"; knownReader: string | null }
 ): Promise<SQL | undefined> {
-  const people =
-    where.readers === "pod"
-      ? (
-          await database
-            .select({ id: users.id })
-            .from(users)
-            .where(
-              and(ne(users.userType, "agent"), wholePodReaderWhere(users.id))
-            )
-        ).map((r) => r.id)
-      : await peopleOf(database, where.readers.space);
-  const others = people.filter((id) => id !== where.knownReader);
-  if (others.length === 0) return undefined;
+  const others = (await readersOf(database, where.readers)).filter(
+    (id) => id !== where.knownReader
+  );
+  return others.length === 0
+    ? undefined
+    : everybodyReadsClause(type, objectId, others);
+}
+
+/**
+ * WHO reads what a run writes: in a space, its people ({@link peopleOf}); on
+ * the pod, the pod's members (`wholePodReaderWhere`). Agents are not counted,
+ * each reads as its person.
+ */
+export async function readersOf(
+  database: SelectDb,
+  readers: { space: string } | "pod"
+): Promise<string[]> {
+  if (readers !== "pod") return peopleOf(database, readers.space);
+  const rows = await database
+    .select({ id: users.id })
+    .from(users)
+    .where(and(ne(users.userType, "agent"), wholePodReaderWhere(users.id)));
+  return rows.map((r) => r.id);
+}
+
+/**
+ * The object `objectId` names is read by every one of `people`, by the
+ * registered floor of `type`: correlated to the row it is asked about, so a
+ * query pays for its candidate rows only. `people` must not be empty (the
+ * caller decides what nobody means). No floor registered THROWS.
+ */
+export function everybodyReadsClause(
+  type: ObjectRoomType,
+  objectId: AnyColumn,
+  people: readonly string[]
+): SQL {
+  if (people.length === 0) {
+    throw new Error("everybodyReadsClause: nobody to ask is no answer.");
+  }
   const floor = objectRoomFloors.get(type);
   if (!floor) {
     throw new Error(
@@ -243,15 +267,20 @@ export async function everybodyReadsWhere(
     );
   }
   // Aliased, as in `readableObjectIds`: the floor queries the object's own
-  // table, which would otherwise shadow the id it is handed.
+  // table, which would otherwise shadow the id it is handed. The alias is the
+  // only table of its level, so `objectId` reaches the outer row.
   const table = OBJECT_ROOM_TABLES[type] as typeof entities;
   const asked = alias(table, "everybody_reads");
-  return inArray(
-    objectId,
+  return exists(
     qb
-      .select({ id: asked.id })
+      .select({ one: drizzleSql`1` })
       .from(asked)
-      .where(and(...others.map((person) => floor(person, asked.id))))
+      .where(
+        and(
+          eq(asked.id, objectId),
+          ...people.map((person) => floor(person, asked.id))
+        )
+      )
   );
 }
 
@@ -513,7 +542,14 @@ export async function channelsEverybodyReads(
   return read;
 }
 
-/** The people who read what is written in a space, or in none. */
+/**
+ * The people who read what is written in a space, or in none. In a space,
+ * people with a seat on one of its projects only are not among them: what an
+ * automation run writes there is filed in the space, never in a project (its
+ * records carry no project edge, its session opens with the space alone, and
+ * the rule's project only chooses which sample records a query lists), so
+ * they do not read it.
+ */
 async function peopleOf(
   database: SelectDb,
   workspaceId: string | null
