@@ -10775,33 +10775,6 @@ export interface ChatMentionablesAnswer {
 	mentionables: ChatMentionable[];
 	hashables: ChatMentionable[];
 }
-declare const DOCUMENT_IMAGE_FAILURES: readonly [
-	"not-readable",
-	"not-an-image",
-	"too-large",
-	"relative",
-	"unsupported",
-	"not-saved",
-	"blocked",
-	"gone",
-	"unreachable"
-];
-export type DocumentImageFailure = (typeof DOCUMENT_IMAGE_FAILURES)[number];
-/** `documents.image`' answer. */
-export type DocumentImageAnswer = {
-	base64: string;
-	mimeType: string;
-	size: number;
-	status: "ready";
-}
-/** Another site's image, not loaded. `site`: its host. */
- | {
-	site: string;
-	status: "external";
-} | {
-	reason: DocumentImageFailure;
-	status: "failed";
-};
 declare const PAGE_PICTURE_NONE_REASONS: readonly [
 	"not-a-page",
 	"off",
@@ -10828,6 +10801,33 @@ export type PagePictureAnswer = {
 } | {
 	reason: PagePictureNoneReason;
 	status: "none";
+};
+declare const DOCUMENT_IMAGE_FAILURES: readonly [
+	"not-readable",
+	"not-an-image",
+	"too-large",
+	"relative",
+	"unsupported",
+	"not-saved",
+	"blocked",
+	"gone",
+	"unreachable"
+];
+export type DocumentImageFailure = (typeof DOCUMENT_IMAGE_FAILURES)[number];
+/** `documents.image`' answer. */
+export type DocumentImageAnswer = {
+	base64: string;
+	mimeType: string;
+	size: number;
+	status: "ready";
+}
+/** Another site's image, not loaded. `site`: its host. */
+ | {
+	site: string;
+	status: "external";
+} | {
+	reason: DocumentImageFailure;
+	status: "failed";
 };
 export type WidgetRendererType = "builtin" | "frame" | "iframe" | "mcp-app" | "native";
 /**
