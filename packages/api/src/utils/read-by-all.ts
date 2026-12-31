@@ -101,7 +101,7 @@ export async function readByAll(
         ...readers.map((r) => readableWhere(kind, r))
       )
     );
-  return new Set(rows.map((r) => r.id));
+  return new Set(rows.map((r) => String(r.id)));
 }
 
 /** One reader's clause on a document: its body, canvas or report door. */
