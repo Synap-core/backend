@@ -83,7 +83,6 @@ import {
   liveRelationWhere,
   projects,
   projectTracks,
-  liveRelationWhere,
   relations,
 } from "@synap/database/schema";
 import { grantRequestKey, grantRequestKeys } from "@synap/governance-policy";

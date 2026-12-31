@@ -57,8 +57,8 @@ export interface WorkspaceMember {
   role: string;
   joinedAt: Date;
   invitedBy: string | null;
-  /** The team role the seat holds (0597); null or absent = the system row of `role`. */
-  teamRoleId?: string | null;
+  /** The team role the seat holds (0597); null = the system row of `role`. */
+  teamRoleId: string | null;
 }
 
 export interface NewWorkspaceMember {
@@ -86,8 +86,8 @@ export interface WorkspaceInvite {
   resourceId: string | null;
   email: string;
   role: string;
-  /** The team role it gives (0608); null or absent: its `role` alone. */
-  teamRoleId?: string | null;
+  /** The team role it gives (0608); null: its `role` alone. */
+  teamRoleId: string | null;
   token: string;
   tokenDigest: string | null;
   invitedBy: string;

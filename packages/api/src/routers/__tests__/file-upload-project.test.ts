@@ -66,7 +66,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     })),
   };
 });
-vi.mock("@synap/database/schema", () => ({ channelContextItems: {} }));
+vi.mock("@synap/database/schema", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@synap/database/schema")>()),
+}));
 vi.mock("../../services/entities/entity-fact.js", () => ({
   commitEntityWrite: async (
     _db: unknown,
