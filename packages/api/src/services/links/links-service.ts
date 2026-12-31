@@ -58,6 +58,7 @@ import {
   oweEvent,
   type OwedEvent,
 } from "@synap/events";
+import { isLikelyUUID } from "@synap-core/types/proposals";
 import type {
   LinkTransitionPayload,
   TransitionCause,
