@@ -69,8 +69,15 @@ import { SQL } from "drizzle-orm";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 import * as schema from "@synap/database/schema";
-import type { RequestFiling } from "@synap-core/types/proposals";
-import { requestFilingFor } from "../../../services/proposals/request-filing.js";
+import {
+  countFilings,
+  readRequestFiling,
+  type RequestFiling,
+} from "@synap-core/types/proposals";
+import {
+  requestFilingFor,
+  requestFilingsOf,
+} from "../../../services/proposals/request-filing.js";
 
 const USER = randomUUID();
 const AGENT = randomUUID();
@@ -325,14 +332,55 @@ describe("a request says where approving it files its records", () => {
     expect(await filedInto("Single elsewhere")).toEqual([]);
   });
 
+  it("a page of requests carries the same answers, and counts them", async () => {
+    const ids = [
+      await single("Page one", { sessionId: IN_APOLLO }),
+      await graph([{ title: "Page two" }], { projectId: APOLLO }),
+      await single("Page loose", { sessionId: LOOSE }),
+      await single("Page elsewhere", { projectId: THEIRS }),
+    ];
+    const { items } = await caller().list({
+      proposalIds: ids,
+      status: "pending",
+      limit: 10,
+      filing: true,
+    });
+    const answers = items.map(readRequestFiling);
+    expect(items).toHaveLength(4);
+    for (const [i, item] of items.entries())
+      expect(answers[i]).toEqual((await read(item.id)).filing ?? null);
+    expect(countFilings(answers)).toEqual({ n: 2, several: false, unread: 0 });
+
+    const plain = await caller().list({
+      proposalIds: ids,
+      status: "pending",
+      limit: 10,
+    });
+    expect(plain.items.some((item) => "filing" in item)).toBe(false);
+  });
+
+  it("requests known by id are counted from the same answers", async () => {
+    const ids = [
+      await single("Known one", { sessionId: IN_APOLLO }),
+      await graph([{ title: "Known two", projectId: BOREAL }], {}),
+      await graph(
+        [{ title: "Known attached" }],
+        { sessionId: IN_APOLLO },
+        { sessionSource: "derived" }
+      ),
+    ];
+    const known = await requestFilingsOf(holder.db as never, ids, USER);
+    expect(countFilings(ids.map((id) => known.get(id)))).toEqual({
+      n: 2,
+      several: true,
+      unread: 0,
+    });
+  });
+
   it("a read that fails says so", async () => {
     const failing = {
-      query: {
-        focusSessions: {
-          findFirst: async () => {
-            throw new Error("no answer");
-          },
-        },
+      select: () => {
+        throw new Error("no answer");
       },
     };
     expect(

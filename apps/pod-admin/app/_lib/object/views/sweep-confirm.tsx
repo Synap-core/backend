@@ -17,6 +17,7 @@ import { CannotDecideText, cannotDecide } from "../../request/cannot-decide";
 import { objectPage } from "../content/markdown-model";
 import { kindIcon } from "../kind-icon";
 import { objectViewsT } from "./copy";
+import { FilingCountLines } from "./filing-count";
 import {
   staysCount,
   whatChanges,
@@ -202,6 +203,7 @@ function Taken({
       {confirm.releases > 0 && (
         <Note text={t("sweep.confirm.release", { n: confirm.releases })} />
       )}
+      <FilingCountLines filing={confirm.filing} />
     </div>
   );
 }

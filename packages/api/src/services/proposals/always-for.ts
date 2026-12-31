@@ -41,10 +41,15 @@ import {
   type AlwaysRuleDraft,
   type AlwaysRuleLevel,
 } from "@synap-core/types/trust-ladder";
-import { resolveCapabilityTarget } from "@synap-core/types/proposals";
+import {
+  countFilings,
+  resolveCapabilityTarget,
+  type FilingCount,
+} from "@synap-core/types/proposals";
 import { userVisibleWhere } from "../../utils/user-visible-where.js";
 import { assertProposalVisibleTo } from "../../utils/proposal-visibility.js";
 import { gateProfileSlug } from "./next-rung.js";
+import { requestFilingsOf } from "./request-filing.js";
 
 /** The newest waiting requests the dry run reads. */
 export const ALWAYS_PENDING_SCAN = 500;
@@ -54,6 +59,8 @@ export interface AlwaysCovered {
   level: AlwaysRuleLevel;
   /** The ids, newest first, never the request the sheet was opened on. */
   proposalIds: string[];
+  /** What approving them files in projects, counted from each one's answer. */
+  filing: FilingCount;
 }
 
 export interface AlwaysFor {
@@ -199,13 +206,22 @@ export async function readAlwaysFor(params: {
     .orderBy(desc(proposals.createdAt))
     .limit(ALWAYS_PENDING_SCAN)) as Row[];
   const kinds = await kindsOf(waiting);
+  const covered = rules.map((o) => ({
+    level: o.level,
+    proposalIds: waiting
+      .filter((w) => decides(o.rule, w, kinds.get(w.id) ?? null))
+      .map((w) => w.id),
+  }));
+  const filings = await requestFilingsOf(
+    db,
+    [...new Set(covered.flatMap((c) => c.proposalIds))],
+    params.userId
+  );
   return {
     kind,
-    covered: rules.map((o) => ({
-      level: o.level,
-      proposalIds: waiting
-        .filter((w) => decides(o.rule, w, kinds.get(w.id) ?? null))
-        .map((w) => w.id),
+    covered: covered.map((c) => ({
+      ...c,
+      filing: countFilings(c.proposalIds.map((id) => filings.get(id))),
     })),
   };
 }

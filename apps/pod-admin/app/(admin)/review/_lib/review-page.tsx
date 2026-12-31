@@ -55,6 +55,7 @@ import {
 import {
   PROPOSAL_BATCH_MAX,
   readPlaceDoubles,
+  type FilingCount,
 } from "@synap-core/types/proposals";
 import {
   accessRequestPageOf,
@@ -101,6 +102,7 @@ import {
   PENDING_READ_MAX,
   runSweep,
 } from "../../../_lib/object/views/proposed-sweep";
+import { FilingCountLines } from "../../../_lib/object/views/filing-count";
 import { SweepConfirmPanel } from "../../../_lib/object/views/sweep-confirm";
 import {
   requestLine,
@@ -206,6 +208,8 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       status: "pending",
       limit: PENDING_READ_MAX,
       detail: "summary",
+      // What approving several of them files, said before the yes.
+      filing: true,
       // The badge's own rule: nothing of a session nobody accepted yet.
       excludeDraftSessions: true,
       ...scope,
@@ -814,6 +818,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
             {picked.length > 0 && (
               <PickedBar
                 count={picked.length}
+                filing={confirmOf(picked).filing}
                 busy={busy}
                 onClear={() => setSelected(new Set())}
                 onReject={() => setRejectOpen(true)}
@@ -1074,12 +1079,15 @@ function AllClear({ narrowed }: { narrowed: "session" | "filtered" | null }) {
 /** The ticked requests of an open job: approve or reject them together. */
 function PickedBar({
   count,
+  filing,
   busy,
   onClear,
   onReject,
   onApprove,
 }: {
   count: number;
+  /** What approving them files in projects. */
+  filing: FilingCount;
   busy: boolean;
   onClear: () => void;
   onReject: () => void;
@@ -1111,6 +1119,7 @@ function PickedBar({
       <Button size="sm" variant="flat" isDisabled={busy} onPress={onApprove}>
         {t("picked.approve", { n: count })}
       </Button>
+      <FilingCountLines filing={filing} />
     </div>
   );
 }

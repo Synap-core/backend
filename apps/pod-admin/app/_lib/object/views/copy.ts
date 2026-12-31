@@ -330,6 +330,13 @@ export const en = {
   "sweep.confirm.unread":
     "{n, plural, one {# request could not be read} other {# requests could not be read}}",
   "sweep.confirm.unreadWhy": "Try again once the list has loaded.",
+  // What approving several requests files in projects (`FilingCountLines`).
+  "filing.one":
+    "{n, plural, one {# will be filed in a project: its members will be able to read it.} other {# will be filed in a project: its members will be able to read them.}}",
+  "filing.several":
+    "{n, plural, one {# will be filed in projects: their members will be able to read it.} other {# will be filed in projects: their members will be able to read them.}}",
+  "filing.unread":
+    "{n, plural, one {Couldn’t check whether # of them will be filed in a project.} other {Couldn’t check whether # of them will be filed in a project.}}",
   "sweep.confirm.each":
     "Each one is applied on its own. One that changed since you read it stays here.",
   // Why each request left out stays: a full sentence, beside its title.
@@ -766,6 +773,12 @@ export const fr: Catalog<typeof en> = {
   "sweep.confirm.unread":
     "{n, plural, one {# demande n’a pas pu être lue} other {# demandes n’ont pas pu être lues}}",
   "sweep.confirm.unreadWhy": "Réessayez une fois la liste chargée.",
+  "filing.one":
+    "{n, plural, one {# sera rangé dans un projet : ses membres pourront le lire.} other {# seront rangés dans un projet : ses membres pourront les lire.}}",
+  "filing.several":
+    "{n, plural, one {# sera rangé dans des projets : leurs membres pourront le lire.} other {# seront rangés dans des projets : leurs membres pourront les lire.}}",
+  "filing.unread":
+    "{n, plural, one {Impossible de vérifier si # d’entre elles sera rangée dans un projet.} other {Impossible de vérifier si # d’entre elles seront rangées dans un projet.}}",
   "sweep.confirm.each":
     "Chacune est appliquée séparément. Une demande modifiée depuis votre lecture reste ici.",
   "sweep.stay.access": "Elle donne un accès : à décider seule.",

@@ -70,7 +70,10 @@ import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { proposalItemRefs } from "@synap-core/types/whiteboard";
 import type { PlanStepOutcome } from "@synap-core/types/proposals";
 import { readClusterTargets } from "../services/proposals/cluster-targets.js";
-import { requestFilingFor } from "../services/proposals/request-filing.js";
+import {
+  requestFilingFor,
+  requestFilingsFor,
+} from "../services/proposals/request-filing.js";
 import { ProposalStatus } from "@synap/database/schema";
 import type {
   StoredProposalData,
@@ -1263,6 +1266,11 @@ async function approveOneOfMany(args: {
   }
 }
 
+/** Whether approving a request of this status is still ahead. */
+const filingIsAhead = (status: string): boolean =>
+  status === ProposalStatus.PENDING ||
+  status === ProposalStatus.APPROVAL_FAILED;
+
 export const proposalsRouter = router({
   /**
    * List proposals (Inbox)
@@ -1399,6 +1407,8 @@ export const proposalsRouter = router({
          * that draws only a row's heading (pod admin's Requests page).
          */
         detail: z.enum(["lean", "full", "summary"]).optional(),
+        /** Also answer where approving each row files its records (`filing`). */
+        filing: z.boolean().optional(),
       })
     )
     .query(async ({ input, ctx }) => {
@@ -1648,6 +1658,17 @@ export const proposalsRouter = router({
             roster: rosterReadFor(ctx),
           })
         : null;
+      const filings = input.filing
+        ? await requestFilingsFor(
+            db,
+            rows.filter(
+              (r) =>
+                filingIsAhead(r.status) &&
+                reviewVerdicts.get(r.id)?.viewerCanReview
+            ),
+            reviewerId
+          )
+        : null;
       const itemsWithPermission = items.map((full) => {
         // A list row leaves out what grows without bound (lean by default).
         const it = leanListRow(full, {
@@ -1660,6 +1681,7 @@ export const proposalsRouter = router({
           verdict?.viewerCanReviewReason ?? "not-authorized";
         const revertable = revertableById.get(it.id) ?? false;
         const needsYouClass = needsYouClasses?.get(it.id);
+        const filing = filings?.get(it.id);
         return {
           ...it,
           viewerCanReview,
@@ -1668,6 +1690,7 @@ export const proposalsRouter = router({
           // Read on the whole row: a package can be decided by its writes.
           package: reviewPackageOfRow(full),
           ...(needsYouClass ? { needsYouClass } : {}),
+          ...(filing ? { filing } : {}),
         };
       });
 
@@ -2272,9 +2295,7 @@ export const proposalsRouter = router({
 
       // Where approving it files its records, for who decides it.
       const filing =
-        viewerCanReview &&
-        (proposal.status === ProposalStatus.PENDING ||
-          proposal.status === ProposalStatus.APPROVAL_FAILED)
+        viewerCanReview && filingIsAhead(proposal.status)
           ? await requestFilingFor(db, proposal, userId)
           : null;
 

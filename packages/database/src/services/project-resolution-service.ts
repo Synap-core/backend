@@ -90,6 +90,8 @@ export interface ResolveProjectPlacementInput {
   sessionId?: string | null;
   /** How `sessionId` was arrived at — see `SessionSource` / `isDerivedSession`. */
   sessionSource?: SessionSource;
+  /** That session's project when the caller already read it (a page of rows). */
+  sessionProjectId?: string | null;
   /** Rung 3 — a bound channel; its `projectId` is consulted. */
   channelId?: string | null;
   /**
@@ -170,13 +172,18 @@ export async function resolveProjectPlacement(
     !isDerivedSession(input.sessionId, input.sessionSource) &&
     isUuid(input.sessionId)
   ) {
-    const session = await db.query.focusSessions.findFirst({
-      where: eq(focusSessions.id, input.sessionId),
-      columns: { projectId: true },
-    });
-    if (session?.projectId) {
+    const sessionProjectId =
+      input.sessionProjectId !== undefined
+        ? input.sessionProjectId
+        : (
+            await db.query.focusSessions.findFirst({
+              where: eq(focusSessions.id, input.sessionId),
+              columns: { projectId: true },
+            })
+          )?.projectId;
+    if (sessionProjectId) {
       return {
-        projectId: session.projectId,
+        projectId: sessionProjectId,
         rung: 2,
         reason: "active focus session is scoped to this project",
       };

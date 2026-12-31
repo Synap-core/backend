@@ -119,6 +119,16 @@ describe("the sheet's two levels", () => {
     expect(html).toMatch(/data-always-waiting="4"/);
     const box = html.match(/<input[^>]*type="checkbox"[^>]*>/)![0];
     expect(box).not.toMatch(/checked/);
+    // What approving them files in projects, counted; nothing when none is.
+    expect(html).not.toContain("data-filing-count");
+    expect(
+      text(
+        body(options, {
+          waitingCount: 4,
+          filing: { n: 2, several: false, unread: 0 },
+        })
+      )
+    ).toContain("2 will be filed in a project");
     // A "never" approves nothing else.
     expect(
       text(body(options, { verdict: "deny", waitingCount: 4 }))

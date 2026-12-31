@@ -23,3 +23,24 @@ export function readRequestFiling(row: unknown): RequestFiling | null {
   if (given.status !== "read") return { status: "unknown" };
   return Array.isArray(given.into) ? given : { status: "unknown" };
 }
+
+/** What approving several requests files, counted from each one's answer. */
+export interface FilingCount {
+  /** Requests whose records go in a project. */
+  n: number;
+  /** They go in more than one project. */
+  several: boolean;
+  /** Requests whose answer could not be read. */
+  unread: number;
+}
+
+export function countFilings(
+  filings: ReadonlyArray<RequestFiling | null | undefined>
+): FilingCount {
+  const read = filings.flatMap((f) => (f?.status === "read" ? [f] : []));
+  return {
+    n: read.filter((f) => f.into.length > 0).length,
+    several: new Set(read.flatMap((f) => f.into.map((p) => p.id))).size > 1,
+    unread: filings.filter((f) => f?.status === "unknown").length,
+  };
+}
