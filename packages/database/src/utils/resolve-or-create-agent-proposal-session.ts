@@ -306,6 +306,10 @@ async function resolveOrCreateReceipt(
         title: input.title ?? null,
         source: "agent-write",
         extraMetadata: {
+          // Born under a request that asks first: it asks first too.
+          ...(input.asksFirst
+            ? { governance: { forceProposeWrites: true } }
+            : {}),
           kind: AGENT_PROPOSAL_PACKAGE_MARKER,
           autoOpened: true,
           clientKey,
