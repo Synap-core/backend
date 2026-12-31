@@ -15,7 +15,8 @@
  *    by the pod's owner: no team role is given there.
  *  - NOBODY makes or gives a role wider than their own at that place: every
  *    permission within theirs (`permissionWithin`), every answer no looser
- *    than theirs (`answerWithin`), its base not above their seat (`podAdminRoleOutranks`). A member
+ *    than theirs (`answerWithin`), every field hidden from them hidden by it
+ *    too, its base not above their seat (`podAdminRoleOutranks`). A member
  *    role given by itself (Admin, Editor, Viewer) is measured as its default
  *    row (`assertMayGiveSeatRole`), one's own seat like any other. An owner
  *    (of the pod, or of the space) is never limited.
@@ -40,6 +41,7 @@ import {
   type TeamRoleView,
 } from "@synap/database";
 import {
+  grantRoles,
   podMembers,
   projectMembers,
   projects,
@@ -159,6 +161,8 @@ export interface RoleWidth {
   base: MemberRole;
   acts: TeamRoleActs;
   systemKey?: string | null;
+  /** The fields it hides (`kind.field`): fewer is wider. */
+  cannotSee: readonly string[];
 }
 
 /** A stored role for people, as the width check reads it. */
@@ -168,11 +172,35 @@ export function widthOf(role: GrantRoleRecord): RoleWidth {
     base: role.base as MemberRole,
     acts: role.acts ?? {},
     systemKey: role.systemKey,
+    cannotSee: role.cannotSee ?? [],
   };
 }
 
+/** The fields a role's row hides; a role with no row hides none. */
+async function hiddenByRole(roleId: string | null): Promise<string[]> {
+  if (!roleId) return [];
+  const [row] = await db
+    .select({ cannotSee: grantRoles.cannotSee })
+    .from(grantRoles)
+    .where(eq(grantRoles.id, roleId))
+    .limit(1);
+  return row?.cannotSee ?? [];
+}
+
+/** The fields hidden from a person by the role they hold at a place. */
+export async function hiddenFromGiver(
+  actorId: string,
+  at: TeamRoleGivenAt
+): Promise<string[]> {
+  const own = await ownAt(actorId, at);
+  return !own || own.owner ? [] : hiddenByRole(own.role.id);
+}
+
 /** Why a role is wider than what the person holds, or null when it is not. */
-function widerThan(own: Own | null, role: RoleWidth): string | null {
+async function widerThan(
+  own: Own | null,
+  role: RoleWidth
+): Promise<string | null> {
   if (!own) return "you hold no role here.";
   if (own.owner) return null;
   const wider = role.permissions.filter(
@@ -183,6 +211,10 @@ function widerThan(own: Own | null, role: RoleWidth): string | null {
   for (const act of ANSWERED_ROLE_ACTS)
     if (!answerWithin(roleAnswer(role, act), roleAnswer(own.role, act)))
       return `it answers "${act}" more loosely than your role does.`;
+  const hides = new Set(role.cannotSee);
+  const shown = (await hiddenByRole(own.role.id)).filter((f) => !hides.has(f));
+  if (shown.length > 0)
+    return `it shows ${shown.slice(0, 3).join(", ")}, which your role hides.`;
   if (podAdminRoleOutranks(role.base, own.seatRole))
     return "it sits above your own seat.";
   return null;
@@ -200,14 +232,15 @@ function refuseWider(why: string): never {
 
 /**
  * Refuse a role wider than the actor's own at the place: a permission theirs
- * does not cover, an answer looser than theirs, or a base above their seat. An owner is never limited.
+ * does not cover, an answer looser than theirs, a field theirs hides that it
+ * shows, or a base above their seat. An owner is never limited.
  */
 export async function assertNotWider(
   actorId: string,
   at: TeamRoleGivenAt,
   role: RoleWidth
 ): Promise<void> {
-  const why = widerThan(await ownAt(actorId, at), role);
+  const why = await widerThan(await ownAt(actorId, at), role);
   if (why) refuseWider(why);
 }
 
@@ -216,7 +249,8 @@ async function widthOfSeatRole(
   seatRole: string,
   at: TeamRoleGivenAt
 ): Promise<RoleWidth> {
-  return systemTeamRole(db, systemKeyOfSeatRole(seatRole, at.kind));
+  const row = await systemTeamRole(db, systemKeyOfSeatRole(seatRole, at.kind));
+  return { ...row, cannotSee: await hiddenByRole(row.id) };
 }
 
 /**
@@ -246,7 +280,7 @@ export async function stillWithin(
   if (!own) return null;
   const width =
     "seatRole" in role ? await widthOfSeatRole(role.seatRole, at) : role;
-  return widerThan(own, width) === null;
+  return (await widerThan(own, width)) === null;
 }
 
 /** Does `after` let its holders do or see anything `before` did not? */
@@ -259,6 +293,8 @@ function widens(before: RoleWidth, after: RoleWidth): boolean {
     )
   )
     return true;
+  const hides = new Set(after.cannotSee);
+  if (before.cannotSee.some((f) => !hides.has(f))) return true;
   // Highest first: a lower index is a higher base.
   if (MEMBER_ROLES.indexOf(after.base) < MEMBER_ROLES.indexOf(before.base))
     return true;
@@ -385,7 +421,7 @@ export async function assertMayWidenHeld(
     const why =
       own && !own.owner && own.role.id === current.id
         ? "it is the role you hold."
-        : widerThan(own, after);
+        : await widerThan(own, after);
     if (why) refuseWider(why);
   }
 }

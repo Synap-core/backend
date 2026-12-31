@@ -226,6 +226,7 @@ export async function applyTemplateTeamRoles(input: {
         permissions: target.permissions,
         base: teamRoleBase(target.permissions),
         acts: target.acts,
+        cannotSee: target.cannotSee,
       };
       await assertNotWider(input.userId, { kind: "pod" }, after);
       if (existing) await assertMayWidenHeld(input.userId, existing, after);

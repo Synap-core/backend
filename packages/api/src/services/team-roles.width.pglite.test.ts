@@ -7,7 +7,8 @@
  *    seat, a renewed invite, an account seated for a key's owner) is measured
  *    as its default row, one's own seat included.
  *  - An edit that makes a role wider asks the same at every place it is held:
- *    `update`, `setActs`, a template's update.
+ *    `update`, `setActs`, `setHiddenFields`, a template's update.
+ *  - A field the giver's role hides stays hidden by what they make or give.
  *  - An invite gives what its inviter may give when it is accepted.
  *
  * Each refusal reads the row back (nothing written) and has a control beside
@@ -398,7 +399,7 @@ describe("an edit that makes a role wider asks every place it is held", () => {
     expect((await stored(id)).permissions).toEqual(wider);
   });
 
-  it("its answers", async () => {
+  it("its answers, and the fields it hides", async () => {
     const { id } = await heldInPrivate(JOBS, {
       hides: [PRICE],
       acts: { "record.delete": "never" },
@@ -407,6 +408,10 @@ describe("an edit that makes a role wider asks every place it is held", () => {
       roles(ADA).setActs({ id, acts: { "record.delete": "asks_first" } })
     ).rejects.toMatchObject(ELSEWHERE);
     expect((await stored(id)).acts).toEqual({ "record.delete": "never" });
+    await expect(
+      roles(ADA).setHiddenFields({ id, cannotSee: [] })
+    ).rejects.toMatchObject(ELSEWHERE);
+    expect((await stored(id)).cannot_see).toEqual([PRICE]);
   });
 
   it("dropping a resource it narrowed: that resource then follows its base", async () => {
@@ -480,6 +485,58 @@ describe("an edit that makes a role wider asks every place it is held", () => {
     const [applied] = await install(OLGA, ["read", "update"]);
     expect(applied!.status).toBe("updated");
     expect((await seatOf(PRIVATE, holder))?.role).toBe("editor");
+  });
+});
+
+describe("a field the giver's role hides", () => {
+  it("is not shown again by them, on their own role or another", async () => {
+    await expect(
+      roles(LIM).setHiddenFields({ id: LEAD, cannotSee: [] })
+    ).rejects.toMatchObject(WIDER);
+    expect((await stored(LEAD)).cannot_see).toEqual([PRICE]);
+    const other = await role(JOBS, { hides: [PRICE] });
+    await expect(
+      roles(LIM).setHiddenFields({ id: other, cannotSee: [PHONE] })
+    ).rejects.toMatchObject(WIDER);
+    expect((await stored(other)).cannot_see).toEqual([PRICE]);
+    // CONTROL: hiding more narrows; an admin whose role hides nothing shows it.
+    await roles(LIM).setHiddenFields({ id: other, cannotSee: [PRICE, PHONE] });
+    expect((await stored(other)).cannot_see).toEqual([PHONE, PRICE]);
+    await roles(ADA).setHiddenFields({ id: other, cannotSee: [] });
+    expect((await stored(other)).cannot_see).toEqual([]);
+  });
+
+  it("is hidden by a role they give, else it is not given", async () => {
+    const shows = await role(JOBS);
+    const hides = await role(JOBS, { hides: [PRICE] });
+    const member = await person();
+    await seat(JOBS_SPACE, member, "viewer");
+    const give = (roleId: string) =>
+      roles(LEO).give({
+        roleId,
+        userId: member,
+        at: { kind: "space", workspaceId: JOBS_SPACE },
+      });
+    await expect(give(shows)).rejects.toMatchObject(WIDER);
+    expect((await seatOf(JOBS_SPACE, member))?.team_role_id).toBeNull();
+    await give(hides);
+    expect((await seatOf(JOBS_SPACE, member))?.team_role_id).toBe(hides);
+  });
+
+  it("is hidden by a role they make", async () => {
+    const made = await roles(LIM).create({
+      name: "Made by a narrower admin",
+      grant: { permissions: JOBS },
+      forPeople: true,
+    });
+    expect((await stored(made.id)).cannot_see).toEqual([PRICE]);
+    // CONTROL: an admin whose role hides nothing makes one that hides nothing.
+    const plain = await roles(ADA).create({
+      name: "Made by a plain admin",
+      grant: { permissions: JOBS },
+      forPeople: true,
+    });
+    expect((await stored(plain.id)).cannot_see ?? []).toEqual([]);
   });
 });
 
