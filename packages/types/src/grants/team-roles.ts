@@ -8,11 +8,11 @@
  *  - Its PERMISSIONS are the same grammar as a key's (`grammar.ts`).
  *  - Its BASE is the member role it sits on (`teamRoleBase`): the lowest of
  *    Viewer, Editor, Admin whose permissions cover it. Giving the role writes
- *    the base into the seat's `role`, so every role check reads the seat as it
- *    did before team roles.
+ *    the base into the seat's `role`, so every role check reads the seat's
+ *    `role` alone.
  *  - Its ACTS are its answers ("may it delete a record?"): never, asks first,
  *    goes ahead. An act it does not name takes its base's default
- *    (`defaultRoleAnswer`), which is what the role checks did before. A role
+ *    (`defaultRoleAnswer`). A role
  *    means the same everywhere: there are no per-place answers; a place is only
  *    where a role is GIVEN (pod, space or project; the nearest seat wins).
  *  - An OWNER is never limited: the Owner row has no answers to change.
@@ -84,7 +84,7 @@ export const ROLE_ACTS = [
   "proposal.approve",
   /**
    * Managing a space: its agents, and making a cell version live. What a
-   * member role's "manage" meant before team roles.
+   * member role's "manage" means.
    */
   "space.manage",
 ] as const;
@@ -231,8 +231,7 @@ export function teamRoleBase(
 }
 
 /**
- * What a base answers for an act when the role says nothing: what the role
- * checks did before team roles. An owner goes
+ * What a base answers for an act when the role says nothing. An owner goes
  * ahead. An admin and an editor go ahead, but deleting asks first (only an
  * owner deletes without asking; founder decision c941f5e8 keeps that the last
  * switch), and an editor asks first to manage the space (`space.manage`). A
@@ -286,16 +285,36 @@ function isViewerNeverAct(act: RoleAct): boolean {
  * answers for it (`isUnchosenViewer`, `@synap/database`): a seat, or an open
  * invite, from before team roles.
  *
- *  - `as_before`: what it did before them. In a space it is a Member; on a
- *    project it limits nothing.
+ *  - `as_before`: in a space it takes part, and a change it makes or a session
+ *    it starts is filed for review; on a project it limits nothing.
  *  - `views`: it only views, as a Viewer somebody chose does from the first
  *    minute whatever this says.
+ *  - `members`: it is a Member. The next start writes that role on each such
+ *    seat and open invite; nobody is asked, so there is no message to an owner
+ *    and no list to answer.
  *
- * An object, so a test asks both (it puts back what it found).
+ * An object, so a test asks each (it puts back what it found).
  */
-export const UNCHOSEN_VIEWERS: { until: "as_before" | "views" } = {
+export const UNCHOSEN_VIEWERS: { until: UnchosenViewers } = {
   until: "as_before",
 };
+export type UnchosenViewers = (typeof UNCHOSEN_VIEWER_CHOICES)[number];
+/** The three, for a test to run through. */
+export const UNCHOSEN_VIEWER_CHOICES = [
+  "as_before",
+  "views",
+  "members",
+] as const;
+
+/** The default row such a seat holds, for the checks and for the role picker. */
+export function unchosenViewerKey(
+  place: "space" | "project"
+): "member" | "viewer" {
+  if (UNCHOSEN_VIEWERS.until === "members") return "member";
+  return UNCHOSEN_VIEWERS.until === "as_before" && place === "space"
+    ? "member"
+    : "viewer";
+}
 
 /**
  * What the MEMBER row asks first for: a member interacts, and a change they

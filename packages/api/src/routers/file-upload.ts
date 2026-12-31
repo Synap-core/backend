@@ -400,13 +400,20 @@ async function assertRoleMayUpload(p: {
     profileSlug,
     sourceWorkspaceId: p.workspaceId,
   });
-  await assertTeamRoleMayWrite(p.userId, {
-    subjectType: "entity",
-    action: "create",
-    workspaceId: placement.workspaceId,
-    projectId: p.projectId ?? null,
-    data: { profileSlug, properties: p.properties ?? {} },
-  });
+  await assertTeamRoleMayWrite(
+    p.userId,
+    {
+      subjectType: "entity",
+      action: "create",
+      workspaceId: placement.workspaceId,
+      projectId: p.projectId ?? null,
+      data: { profileSlug, properties: p.properties ?? {} },
+    },
+    // A role that asks first adds a file as before: adding one is taking part,
+    // and there is nothing to ask through. One that never changes things adds
+    // none, in the space or on the project.
+    { changesIn: p.workspaceId }
+  );
 }
 
 /**

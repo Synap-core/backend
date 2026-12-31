@@ -110,7 +110,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
-import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
+import {
+  UNCHOSEN_VIEWERS,
+  UNCHOSEN_VIEWER_CHOICES,
+  type UnchosenViewers,
+} from "@synap-core/types/grants";
 import * as schema from "@synap/database/schema";
 import { pgliteTableDdl } from "../__tests__/pglite-ddl.js";
 import {
@@ -133,10 +137,15 @@ const COPY = randomUUID();
 const CLERK_AGENT = randomUUID();
 const GUIDE = randomUUID();
 const GUIDE_AGENT = randomUUID();
+const ASKER = randomUUID(); // space editor, a role that asks first on Site C
+const ASKER_AGENT = randomUUID();
+const HELPER = randomUUID(); // space editor, the default Member role on Site C
+const HELPER_AGENT = randomUUID();
 const SEATED = randomUUID(); // space editor, project viewer: a plain seat on Site A, one pointing to the Viewer row on Site B
 const SPACE = randomUUID();
 const PROJECT = randomUUID();
 const QUIET_PROJECT = randomUUID();
+const ASKING_PROJECT = randomUUID();
 const OTHER_SPACE = randomUUID();
 const KIND_IDS: Record<string, string> = {};
 
@@ -286,6 +295,8 @@ beforeAll(async () => {
     [CLERK, "clerk@x.test"],
     [COPY, "copy@x.test"],
     [GUIDE, "guide@x.test"],
+    [ASKER, "asker@x.test"],
+    [HELPER, "helper@x.test"],
     [SEATED, "seated@x.test"],
   ] as const)
     await q(
@@ -297,6 +308,8 @@ beforeAll(async () => {
     [OFFICE_AGENT, OFFICE],
     [CLERK_AGENT, CLERK],
     [GUIDE_AGENT, GUIDE],
+    [ASKER_AGENT, ASKER],
+    [HELPER_AGENT, HELPER],
   ] as const)
     await q(
       `insert into users (id, email, user_type, created_by_user_id, agent_type)
@@ -386,6 +399,33 @@ beforeAll(async () => {
      values ($1, $2, 'viewer', null),
             ($3, $2, 'viewer', (select id from grant_roles where system_key = 'viewer'))`,
     [PROJECT, SEATED, QUIET_PROJECT]
+  );
+  const { rows: asks } = await q<{ id: string }>(
+    `insert into grant_roles (name, permissions, for_people, base, acts, came_from)
+     values ('Asks here', ARRAY['entity.*.read','entity.*.create','entity.*.update']::text[],
+             true, 'editor', '{"record.change":"asks_first"}'::jsonb, 'person') returning id`
+  );
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site C')`,
+    [ASKING_PROJECT, OWNER, SPACE]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+    [SPACE, ASKER]
+  );
+  await q(
+    `insert into project_members (project_id, user_id, role, team_role_id) values ($1, $2, 'editor', $3)`,
+    [ASKING_PROJECT, ASKER, asks[0]!.id]
+  );
+  await q(
+    `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+    [SPACE, HELPER]
+  );
+  // The default Member row, as a project's seat holds it.
+  await q(
+    `insert into project_members (project_id, user_id, role, team_role_id)
+     values ($1, $2, 'viewer', (select id from grant_roles where system_key = 'member'))`,
+    [ASKING_PROJECT, HELPER]
   );
   // A role given at the pod: a member of no space.
   await q(
@@ -574,13 +614,13 @@ describe("a role narrows only along what it names", () => {
 
 /** Runs `check` under each answer the switch for unchosen viewers can give. */
 async function underEachAnswer(
-  check: (onlyViews: boolean) => Promise<void>
+  check: (until: UnchosenViewers) => Promise<void>
 ): Promise<void> {
   const now = UNCHOSEN_VIEWERS.until;
   try {
-    for (const until of ["as_before", "views"] as const) {
+    for (const until of UNCHOSEN_VIEWER_CHOICES) {
       UNCHOSEN_VIEWERS.until = until;
-      await check(until === "views");
+      await check(until);
     }
   } finally {
     UNCHOSEN_VIEWERS.until = now;
@@ -663,7 +703,7 @@ describe("where a write lands decides: a role on a project only limits further",
   });
 
   it("a Viewer's role chosen on a project limits a space editor there, and only there; one nobody chose follows the switch", () =>
-    underEachAnswer(async (onlyViews) => {
+    underEachAnswer(async (until) => {
       const never = { denied: true, reason: ROLE_NEVER_DOES };
       const granted = { granted: true };
       for (const action of ["create", "update"] as const) {
@@ -675,13 +715,73 @@ describe("where a write lands decides: a role on a project only limits further",
             ...(projectId ? { projectId } : {}),
           });
         expect(await at(QUIET_PROJECT), action).toEqual(never);
-        expect(await at(PROJECT), action).toEqual(onlyViews ? never : granted);
+        expect(await at(PROJECT), action).toMatchObject(
+          until === "views"
+            ? never
+            : until === "as_before"
+              ? granted
+              : // A Member there: the change is filed.
+                { granted: false, proposalId: expect.any(String) }
+        );
         expect(await at(), action).toEqual(granted);
       }
-      expect(await filed()).toBe(0);
+      expect(await filed()).toBe(until === "members" ? 2 : 0);
     }));
 
-  it("nor a role on its record, nor the document of its record", async () => {
+  it.each([
+    ["a role somebody made", ASKER, ASKER_AGENT],
+    ["the default Member role", HELPER, HELPER_AGENT],
+  ])(
+    "%s on a project asks first for a change there, though the space's goes ahead: filed, neither done nor refused",
+    async (_role, person, ai) => {
+      let expected = 0;
+      for (const agent of [undefined, ai])
+        for (const action of ["create", "update"] as const) {
+          expect(
+            await gate({
+              person,
+              agent,
+              action,
+              kind: "deal",
+              projectId: ASKING_PROJECT,
+            }),
+            `${action} ${agent ? "by the AI" : "by the person"}`
+          ).toMatchObject({ granted: false, proposalId: expect.any(String) });
+          expect(await filed()).toBe(++expected);
+        }
+      // Elsewhere in the space it is done.
+      expect(await gate({ person, action: "update", kind: "deal" })).toEqual({
+        granted: true,
+      });
+    }
+  );
+
+  it("a view made in a project where their role asks first: its creation and its change are filed", async () => {
+    const list = randomUUID();
+    await q(
+      `insert into views (id, workspace_id, user_id, project_id, type, name) values ($1, $2, $3, $4, 'whiteboard', 'Plan')`,
+      [list, SPACE, OWNER, ASKING_PROJECT]
+    );
+    const write = (action: "create" | "updateContent", projectId?: string) =>
+      checkPermissionOrPropose({
+        userId: ASKER,
+        workspaceId: SPACE,
+        ...(projectId ? { projectId } : {}),
+        subjectType: "view",
+        action,
+        source: "user",
+        data:
+          action === "create"
+            ? { id: randomUUID(), name: "New", type: "table" }
+            : { id: list },
+      });
+    const waits = { granted: false, proposalId: expect.any(String) };
+    expect(await write("create", ASKING_PROJECT)).toMatchObject(waits);
+    expect(await write("updateContent")).toMatchObject(waits);
+    expect(await write("create")).toEqual({ granted: true });
+  });
+
+  it("a role that never changes things there: nor a role on its record, nor the document of its record, nor a view of the project", async () => {
     const record = await seed("deal");
     const elsewhere = await seed("deal");
     await fileIn(record, QUIET_PROJECT);
@@ -715,6 +815,24 @@ describe("where a write lands decides: a role on a project only limits further",
       ]);
     expect(await ask(record)).toEqual([ROLE_NEVER_DOES, ROLE_NEVER_DOES]);
     expect(await ask(elsewhere)).toEqual([null, null]);
+    // A view made in the project; one of the space only shown to it; another.
+    const view = async (projectId: string | null, shown: boolean) => {
+      const id = randomUUID();
+      await q(
+        `insert into views (id, workspace_id, user_id, project_id, type, name, exposed_at)
+         values ($1, $2, $3, $4, 'table', 'List', $5)`,
+        [id, SPACE, OWNER, projectId, shown ? new Date().toISOString() : null]
+      );
+      return teamRoleWriteDenial(GUIDE, {
+        subjectType: "view",
+        action: "update",
+        workspaceId: SPACE,
+        data: { id },
+      });
+    };
+    expect(await view(QUIET_PROJECT, false)).toBe(ROLE_NEVER_DOES);
+    expect(await view(QUIET_PROJECT, true)).toBeNull();
+    expect(await view(null, false)).toBeNull();
   });
 
   it("a role given at the pod answers a write in no space, the person's and their AI's", async () => {

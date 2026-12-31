@@ -167,13 +167,22 @@ export async function assertViewAccess(
   // The person's TEAM ROLE answers a write too, as it does for records: a
   // role that names views lists `view.update` / `view.delete`; one that
   // names none follows its base, which the floor above enforced.
-  await assertTeamRoleMayWrite(callerUserId, {
-    subjectType: "view",
-    action: requiredPermission === "delete" ? "delete" : "update",
-    workspaceId: view.workspaceId,
-    ...(view.id ? { data: { id: view.id } } : {}),
-  });
+  await assertTeamRoleMayWrite(
+    callerUserId,
+    {
+      subjectType: "view",
+      action: requiredPermission === "delete" ? "delete" : "update",
+      workspaceId: view.workspaceId,
+      ...(view.id ? { data: { id: view.id } } : {}),
+    },
+    // Drawing on a canvas is live work: only a change of the view itself.
+    requiredPermission === "write" ? { cannotAsk: VIEW_ASKS_ON_PROJECT } : {}
+  );
 }
+
+/** Why a view made in a project is not changed by a role that asks first. */
+export const VIEW_ASKS_ON_PROJECT =
+  "Your role on this project asks first before changing things, and a change to a view cannot wait for a yes. Nothing was changed: somebody whose role changes things in this project can do it.";
 
 /** The membership floor of a view (see `assertViewAccess`). */
 async function assertViewFloor(

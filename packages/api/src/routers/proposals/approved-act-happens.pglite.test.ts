@@ -109,6 +109,7 @@ import {
 import { entitiesRouter } from "../entities.js";
 import { proposalsRouter } from "../proposals.js";
 import { relationsRouter } from "../relations.js";
+import { runApprovedAct } from "../../services/proposals/approved-act.js";
 
 const [OWNER, ADMIN, EDITOR, EDITOR_2, VIEWER, MAKER] = Array.from(
   { length: 6 },
@@ -519,4 +520,153 @@ it("an approved deletion lets an admin delete that record in that space, nothing
   expect(await one(GONE, approved)).toBe(false);
   expect(await under({}, approved)).toMatchObject({ status: "deleted" });
   expect(await one(GONE, another)).toBe(false);
+});
+
+describe("a yes to what one's own AI asked for", () => {
+  /** VIEWER's seat in the space answers as a Member's: a change asks first. */
+  const MEMBER = VIEWER;
+  /** Is this person's yes to a request of their own (or `asker`'s) AI enough? */
+  const yes = async (
+    person: string,
+    kind: string,
+    over: {
+      asker?: string;
+      workspaceId?: string | null;
+      targetId?: string;
+      projectId?: string;
+    } = {}
+  ) => {
+    const [targetType, proposalType] = kind.split("/") as [string, string];
+    const targetId = over.targetId ?? randomUUID();
+    const run = vi.fn(async () => "ran");
+    const out = await runApprovedAct(
+      {
+        id: randomUUID(),
+        sessionId: null,
+        targetType,
+        targetId,
+        proposalType,
+        workspaceId: over.workspaceId === undefined ? MONEY : over.workspaceId,
+        agentUserId: await agentOf(over.asker ?? person),
+        data: {
+          data: {
+            id: targetId,
+            ...(over.projectId ? { projectId: over.projectId } : {}),
+          },
+        },
+      },
+      person,
+      run
+    ).catch((err: Error) => err.message);
+    expect(run).toHaveBeenCalledTimes(out === "ran" ? 1 : 0);
+    return out;
+  };
+
+  it.each([
+    "document/create",
+    "document/update",
+    "view/create",
+    "view/update",
+    "playbook/create",
+    // A kind nobody listed asks too.
+    "something_new/create",
+  ])("%s in a shared space: a Member's own yes is not enough", async (kind) => {
+    expect(await yes(MEMBER, kind)).toMatch(/stays open/);
+    // Somebody else's yes is; and an editor's role does it alone.
+    expect(await yes(OWNER, kind, { asker: MEMBER })).toBe("ran");
+    expect(await yes(EDITOR, kind)).toBe("ran");
+    // Nobody shares it: in no space, their own yes is enough.
+    expect(await yes(MEMBER, kind, { workspaceId: null })).toBe("ran");
+  });
+
+  it.each([
+    "focus_session/update",
+    "personality/update",
+    "capability/capability.run",
+    "track/playbook.stage_gate",
+  ])("%s is their own to decide", async (kind) => {
+    expect(await yes(MEMBER, kind)).toBe("ran");
+  });
+
+  it("alone in the space, their own yes is enough", async () => {
+    const alone = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Mine', $2, '{}'::jsonb)`,
+      [alone, MEMBER]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'viewer')`,
+      [randomUUID(), alone, MEMBER]
+    );
+    expect(await yes(MEMBER, "document/create", { workspaceId: alone })).toBe(
+      "ran"
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+      [randomUUID(), alone, EDITOR]
+    );
+    expect(
+      await yes(MEMBER, "document/create", { workspaceId: alone })
+    ).toMatch(/stays open/);
+  });
+
+  describe("on a project", () => {
+    const PROJECT = randomUUID();
+    const DOC = randomUUID();
+    let record: string;
+    beforeAll(async () => {
+      const asks = randomUUID();
+      await q(
+        `insert into grant_roles (id, name, permissions, for_people, base, acts, came_from)
+         values ($1, 'Asks here', ARRAY['entity.*.read','entity.*.create','entity.*.update']::text[],
+                 true, 'editor', '{"record.change":"asks_first"}'::jsonb, 'person')`,
+        [asks]
+      );
+      await q(
+        `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site')`,
+        [PROJECT, OWNER, MONEY]
+      );
+      await q(
+        `insert into project_members (id, project_id, user_id, role, team_role_id)
+         values ($1, $2, $3, 'editor', null), ($4, $2, $5, 'editor', $6)`,
+        [randomUUID(), PROJECT, MEMBER, randomUUID(), EDITOR_2, asks]
+      );
+      record = await invoice();
+      await q(
+        `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision)
+         values ($1, $2, $3, 'Notes', 'markdown', 1, 1)`,
+        [DOC, OWNER, MONEY]
+      );
+      await q(`update entities set document_id = $1 where id = $2`, [
+        DOC,
+        record,
+      ]);
+      await q(
+        `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1, $2, $3, $4, 'belongs_to_project')`,
+        [randomUUID(), OWNER, record, PROJECT]
+      );
+    });
+
+    it("a document a Member edits directly there needs no second yes; a record does", async () => {
+      expect(await yes(MEMBER, "document/update", { targetId: DOC })).toBe(
+        "ran"
+      );
+      expect(await yes(MEMBER, "entity/update", { targetId: record })).toMatch(
+        /stays open/
+      );
+    });
+
+    it("a role there that asks first holds for a record and a view of the project, not for others", async () => {
+      expect(
+        await yes(EDITOR_2, "entity/update", { targetId: record })
+      ).toMatch(/stays open/);
+      expect(
+        await yes(EDITOR_2, "entity/update", { targetId: await invoice() })
+      ).toBe("ran");
+      expect(
+        await yes(EDITOR_2, "view/create", { projectId: PROJECT })
+      ).toMatch(/stays open/);
+      expect(await yes(EDITOR_2, "view/create")).toBe("ran");
+    });
+  });
 });

@@ -260,8 +260,8 @@ export async function acceptInviteFor(
     // spaces open to the pod only — a members-only space is entered by its own
     // invite, and a system space (pod-admin) never, so an invite's role can
     // never become pod admin. A person removed before
-    // (`removed_at`, 0357) is let back in by this invite: the row is revived,
-    // its role and history kept.
+    // (`removed_at`, 0357) is let back in by this invite: the row is revived
+    // with its history, holding the role this invite gives.
     const done = await dbConn.transaction(async (tx) => {
       await assertInviteStillGives(invite, tx);
       const teamRole = await inviteTeamRoleOf(invite, tx);
@@ -282,11 +282,19 @@ export async function acceptInviteFor(
           teamRole,
           tx
         );
-      await tx
+      const back = await tx
         .update(podMembers)
         .set({ removedAt: null })
         .where(
           and(eq(podMembers.userId, user.id), isNotNull(podMembers.removedAt))
+        )
+        .returning({ podRole: podMembers.podRole });
+      // Let back in as invited, never above a plain member's seat.
+      if (teamRole && back[0]?.podRole === "member")
+        await giveInviteTeamRole(
+          { kind: "pod", userId: user.id },
+          teamRole,
+          tx
         );
       const spaces = await listPodInviteSpaces(tx);
       const seats: Joined[] = [];

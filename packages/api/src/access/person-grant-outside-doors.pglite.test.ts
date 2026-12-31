@@ -341,11 +341,17 @@ describe("/api/files reads under the person's team role", () => {
   });
 });
 
-const upload = (user: string, profileSlug: string, channelId?: string) => {
+const upload = (
+  user: string,
+  profileSlug: string,
+  channelId?: string,
+  projectId?: string
+) => {
   const form = new FormData();
   form.set("workspaceId", W);
   form.set("profileSlug", profileSlug);
   if (channelId) form.set("channelId", channelId);
+  if (projectId) form.set("projectId", projectId);
   form.set("file", new File(["hello"], "a.txt", { type: "text/plain" }));
   return as(user, "/upload", { method: "POST", body: form });
 };
@@ -373,6 +379,62 @@ describe("/api/files uploads ask the person's team role", () => {
     expect(h.setBody).toHaveBeenCalledTimes(1);
     await upload(ED, "deal");
     expect(h.setBody).toHaveBeenCalledTimes(2);
+  });
+
+  it("a role that never changes things uploads nothing, in the space or into the project; one that asks first adds a file", async () => {
+    const never = randomUUID();
+    await q(
+      `insert into grant_roles (id, scope, name, description, permissions, for_people, base, acts, came_from, never_expires)
+       values ($1,'pod','Never changes','',ARRAY['entity.*.read','entity.*.create','entity.*.update']::text[],true,'editor','{"record.change":"never"}'::jsonb,'person',false)`,
+      [never]
+    );
+    const asks = randomUUID();
+    await q(
+      `insert into grant_roles (id, scope, name, description, permissions, for_people, base, acts, came_from, never_expires)
+       values ($1,'pod','Asks first','',ARRAY['entity.*.read','entity.*.create','entity.*.update']::text[],true,'editor','{"record.change":"asks_first"}'::jsonb,'person',false)`,
+      [asks]
+    );
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site')`,
+      [project, OWNER, W]
+    );
+    /** An editor's seat in the space and one on the project, each with a role. */
+    const seated = async (inSpace: string | null, onProject: string | null) => {
+      const id = randomUUID();
+      await q(
+        `insert into users (id, email, user_type) values ($1,$2,'human')`,
+        [id, `${id}@example.test`]
+      );
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+        [randomUUID(), W, id, inSpace]
+      );
+      await q(
+        `insert into project_members (id, project_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+        [randomUUID(), project, id, onProject]
+      );
+      return id;
+    };
+    const neverInSpace = await seated(never, null);
+    const neverOnProject = await seated(null, never);
+    for (const [who, into] of [
+      [neverInSpace, undefined],
+      [neverInSpace, project],
+      [neverOnProject, project],
+    ] as const) {
+      const res = await upload(who, "deal", undefined, into);
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain("may not do this here");
+    }
+    expect((await finalize(neverInSpace, "deal")).status).toBe(403);
+    expect(h.setBody).not.toHaveBeenCalled();
+    expect(h.getMetadata).not.toHaveBeenCalled();
+    // Outside the project; asking first in the space; asking first on it.
+    await upload(neverOnProject, "deal");
+    await upload(await seated(asks, null), "deal");
+    await upload(await seated(null, asks), "deal", undefined, project);
+    expect(h.setBody).toHaveBeenCalledTimes(3);
   });
 
   it("the presigned lane: refused before the stored bytes are looked at; the control goes on", async () => {

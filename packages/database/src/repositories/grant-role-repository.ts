@@ -570,15 +570,18 @@ export class GrantRoleRepository {
    * the live row and its `role` becomes the role's base in the words of the
    * place. A SYSTEM row the seat's role names is given as that role
    * (`seatRoleWrite`: the seat says it was chosen); Member in a space or a
-   * project points to its row. Returns the seat's new role, or null when the
-   * person holds no such seat. WHO may is the caller's check.
+   * project, and Viewer at the pod, point to their row. Returns the seat's new
+   * role, or null when the person holds no such seat. With `ifUnchosen`, only a
+   * seat whose role nobody has chosen is written (null otherwise), decided by
+   * the write itself. WHO may is the caller's check.
    */
   async assignToSeat(
     seat: TeamRoleSeat,
     role: Pick<
       GrantRoleRecord,
       "id" | "base" | "forPeople" | "systemKey" | "archivedAt"
-    >
+    >,
+    options: { ifUnchosen?: boolean } = {}
   ): Promise<{ seatRole: string } | null> {
     if (!role.forPeople || !role.base || role.archivedAt)
       throw new TeamRoleRefusal(
@@ -592,6 +595,8 @@ export class GrantRoleRepository {
       );
     const current = await seatRoleOf(this.db, seat);
     if (current === null) return null;
+    if (options.ifUnchosen && seat.kind !== "pod" && current !== "viewer")
+      return null;
     if (current === "owner")
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
@@ -612,16 +617,23 @@ export class GrantRoleRepository {
       );
     // A system row the seat's role names (Editor on an editor seat) is that
     // role's own row. In a space or a project, one it does not name points to
-    // it: Member, on a viewer's seat, is a viewer who interacts. At the pod a
-    // seat is Member or an admin: Editor or Viewer there is refused.
+    // it: Member, on a viewer's seat, is a viewer who interacts. A pod seat is
+    // Member or an admin: Viewer there points to its row (it only views,
+    // wherever no nearer seat answers), Editor is refused.
     const reads = systemKeyOfSeatRole(seatRole, seat.kind);
-    if (role.systemKey && role.systemKey !== reads && seat.kind === "pod")
+    if (role.systemKey === "editor" && seat.kind === "pod")
       throw new TeamRoleRefusal(
         "BAD_REQUEST",
         `Given at the ${seat.kind}, the ${role.systemKey} role would read as ${reads}. Give the ${reads} role, or a role made for this place.`
       );
     const teamRoleId = role.systemKey === reads ? null : role.id;
-    const rows = await writeSeat(this.db, seat, seatRole, teamRoleId);
+    const rows = await writeSeat(
+      this.db,
+      seat,
+      seatRole,
+      teamRoleId,
+      options.ifUnchosen
+    );
     return rows > 0 ? { seatRole } : null;
   }
   /**
@@ -706,7 +718,8 @@ async function writeSeat(
   database: any,
   seat: TeamRoleSeat,
   seatRole: string,
-  teamRoleId: string | null
+  teamRoleId: string | null,
+  ifUnchosen = false
 ): Promise<number> {
   if (seat.kind === "space")
     return (
@@ -716,7 +729,13 @@ async function writeSeat(
         .where(
           and(
             eq(workspaceMembers.workspaceId, seat.workspaceId),
-            inArray(workspaceMembers.userId, membershipHolderIds(seat.userId))
+            inArray(workspaceMembers.userId, membershipHolderIds(seat.userId)),
+            ifUnchosen
+              ? and(
+                  eq(workspaceMembers.role, "viewer"),
+                  isNull(workspaceMembers.teamRoleId)
+                )
+              : undefined
           )
         )
         .returning({ id: workspaceMembers.id })
@@ -729,7 +748,13 @@ async function writeSeat(
         .where(
           and(
             eq(projectMembers.projectId, seat.projectId),
-            inArray(projectMembers.userId, membershipHolderIds(seat.userId))
+            inArray(projectMembers.userId, membershipHolderIds(seat.userId)),
+            ifUnchosen
+              ? and(
+                  eq(projectMembers.role, "viewer"),
+                  isNull(projectMembers.teamRoleId)
+                )
+              : undefined
           )
         )
         .returning({ id: projectMembers.id })
@@ -739,7 +764,11 @@ async function writeSeat(
       .update(podMembers)
       .set(podSeatRoleWrite(seatRole, teamRoleId))
       .where(
-        and(eq(podMembers.userId, seat.userId), isNull(podMembers.removedAt))
+        and(
+          eq(podMembers.userId, seat.userId),
+          isNull(podMembers.removedAt),
+          ifUnchosen ? isNull(podMembers.teamRoleId) : undefined
+        )
       )
       .returning({ id: podMembers.id })
   ).length;

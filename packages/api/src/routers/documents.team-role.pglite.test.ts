@@ -78,7 +78,7 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { documentsRouter } from "./documents.js";
-import { assertViewAccess } from "./views.js";
+import { assertViewAccess, VIEW_ASKS_ON_PROJECT } from "./views.js";
 import { roleRefusal } from "../utils/team-role-write-check.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -235,6 +235,55 @@ describe("a role that names documents and views is enforced at the human doors",
     await expect(
       assertViewAccess(view, FIELD, "read")
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("a view made in a project where their role asks first", () => {
+  it("is not changed by them, in words; drawn on as before; the space's other views are theirs to change", async () => {
+    const [person, project, inside, shown] = Array.from({ length: 4 }, () =>
+      randomUUID()
+    ) as [string, string, string, string];
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      person,
+      `${person}@x.test`,
+    ]);
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'editor')`,
+      [WS, person]
+    );
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site')`,
+      [project, OWNER, WS]
+    );
+    await q(
+      `insert into project_members (project_id, user_id, role, team_role_id)
+       values ($1,$2,'viewer',(select id from grant_roles where system_key = 'member'))`,
+      [project, person]
+    );
+    for (const [id, exposed] of [
+      [inside, null],
+      [shown, new Date().toISOString()],
+    ])
+      await q(
+        `insert into views (id, user_id, workspace_id, project_id, name, type, metadata, exposed_at)
+         values ($1,$2,$3,$4,'Plan','table','{}'::jsonb,$5)`,
+        [id, OWNER, WS, project, exposed]
+      );
+    const change = (
+      id: string,
+      who: string,
+      how: "write" | "write-content" = "write"
+    ) => assertViewAccess({ id, workspaceId: WS, userId: OWNER }, who, how);
+    await expect(change(inside, person)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: VIEW_ASKS_ON_PROJECT,
+    });
+    await expect(
+      change(inside, person, "write-content")
+    ).resolves.toBeUndefined();
+    await expect(change(inside, EDITOR)).resolves.toBeUndefined();
+    await expect(change(shown, person)).resolves.toBeUndefined();
+    await expect(change(VIEW, person)).resolves.toBeUndefined();
   });
 });
 
