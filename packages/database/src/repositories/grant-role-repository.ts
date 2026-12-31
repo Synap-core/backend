@@ -443,7 +443,7 @@ export class GrantRoleRepository {
         )
       )
       .orderBy(asc(grantRoles.createdAt));
-    return rows.find((r) => r.templateSlug === templateSlug) ?? rows[0] ?? null;
+    return rows.find((r) => r.templateSlug === templateSlug) ?? null;
   }
 
   /**
