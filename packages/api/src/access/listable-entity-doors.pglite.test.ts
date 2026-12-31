@@ -817,6 +817,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "import/import-deep.ts": "import merge: identity resolution (dedup)",
   "routers/artifacts.ts": "kind label for artifacts already listed",
   "routers/capture.ts": "searchCollection for capture dedup",
+  "routers/connectors-trpc.ts":
+    "`entitySources`: one record's sources, by id, not found otherwise; no record is listed",
   "routers/channels/messaging.ts": "messages collection, not entities",
   "routers/entities.ts": "`get` — by id",
   "routers/entities/create.ts": "create: replay + identity dedup",
