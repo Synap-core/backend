@@ -819,6 +819,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/capture.ts": "searchCollection for capture dedup",
   "routers/channels/messaging.ts": "messages collection, not entities",
   "routers/entities.ts": "`get` — by id",
+  "routers/entities/admin.ts":
+    "operator data tool (adminList, WITHHELD above): every row is listed, probe and demo included, so it can be inspected and deleted; the read floor here only decides whose content the admin sees and searches",
   "routers/entities/create.ts": "create: replay + identity dedup",
   "routers/entities/facets.ts": "facet writes: target gates",
   "routers/entities/mutate.ts": "write targets",
