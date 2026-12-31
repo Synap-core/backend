@@ -32262,6 +32262,26 @@ export interface RoleReapplyResult {
 		name: string | null;
 	}>;
 }
+/**
+ * A place somebody holds a role in. `name` is null when the owner who asks may
+ * not open it: what is private stays private, and all such places of one sort
+ * are one entry.
+ */
+export interface PlaceToAnswer {
+	kind: "project" | "space";
+	name: string | null;
+}
+/** One person to answer for, as an owner reads them. */
+export interface PersonToAnswer {
+	/** What the answer names them by. */
+	key: string;
+	name: string | null;
+	email: string | null;
+	/** Where they hold it; empty for an invite to the whole pod. */
+	places: PlaceToAnswer[];
+	/** They have not joined yet: an invite is all there is. */
+	invited: boolean;
+}
 /** An approval as the pod admin reads it. */
 export interface AdminPodApproval extends PodAppApproval {
 	domain: string | null;
@@ -53109,7 +53129,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
-						everyMinutes: 60 | 15 | 1440 | 360;
+						everyMinutes: 15 | 60 | 1440 | 360;
 					};
 					drill: {
 						everyDays: 7 | 30 | 14;
@@ -66622,6 +66642,16 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		meta: object;
 		transformer: true;
 	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		answer: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				keys?: string[] | undefined;
+				role: "member" | "viewer";
+			};
+			meta: object;
+			output: {
+				answered: number;
+			};
+		}>;
 		archive: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				id: string;
@@ -66915,6 +66945,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			} | undefined;
 			meta: object;
 			output: TeamRoleHolder[];
+		}>;
+		toAnswer: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: PersonToAnswer[];
 		}>;
 		update: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -80860,7 +80895,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		grantAnchorMembership: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				anchorId: string;
-				role?: "editor" | "guest" | "owner" | "viewer" | undefined;
+				role?: "editor" | "guest" | "member" | "owner" | "viewer" | undefined;
 				userId: string;
 			};
 			meta: object;
@@ -80874,6 +80909,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "proposed";
 			} | {
 				memberId: string;
+				note?: string | undefined;
 				proposalId?: undefined;
 				status: "created";
 			};
