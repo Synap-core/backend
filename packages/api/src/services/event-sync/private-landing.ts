@@ -156,8 +156,14 @@ export interface PrivateMatching {
   remember(source: string, externalId: string, entityId: string): void;
   /** Write the associations kept since the last flush into the run state. */
   flush(): Promise<void>;
-  /** The upsert's `canMatch`: only a record the owner may read. */
-  canMatch(entityId: string): Promise<boolean>;
+  /**
+   * The upsert's `canMatch`: only a record the owner may read. Asked inside a
+   * write's transaction, it reads through that transaction (`executor`).
+   */
+  canMatch(
+    entityId: string,
+    executor?: Pick<typeof db, "select">
+  ): Promise<boolean>;
 }
 
 /**
@@ -274,8 +280,8 @@ async function buildPrivateMatching(
       if (ctx.connectionSync) ctx.connectionSync.state.privateMatches = next;
       for (const k of fresh) delete pending[k];
     },
-    async canMatch(entityId) {
-      const rows = await db
+    async canMatch(entityId, executor = db) {
+      const rows = await executor
         .select({ id: entities.id })
         .from(entities)
         .where(and(eq(entities.id, entityId), entityReadVisibleWhere(owner)))

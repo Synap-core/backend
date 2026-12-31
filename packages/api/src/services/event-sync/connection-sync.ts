@@ -1288,7 +1288,10 @@ async function landSyncEntity(
         signals: extractSignalsFromProperties(e.properties, e.identity.source),
         // A personal connection matches only what its owner reads.
         ...(personal
-          ? { canMatch: (id: string) => personal.canMatch(id) }
+          ? {
+              canMatch: (id: string) =>
+                personal.canMatch(id, tx as unknown as typeof db),
+            }
           : {}),
         workspaceId: ctx.workspaceId,
         // A pod-level kind's record is filed for its home space on CREATE
