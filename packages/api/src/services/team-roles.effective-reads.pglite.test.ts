@@ -40,6 +40,7 @@ import {
 } from "@synap/database/schema";
 import type { GrantRoleRecord } from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { expectNoneFound } from "../__tests__/scan-count.js";
 import { personGrantReadClause } from "../access/grant-read.js";
 import { stillWithin, widthOf } from "./team-roles.js";
 
@@ -184,7 +185,7 @@ describe("a role no wider than the giver's reads no row the giver does not", () 
             `${giver.permissions.join("+")} gives ${given.permissions.join("+")}: ${beyond.length} more rows`
           );
       }
-    expect(more).toEqual([]);
+    expectNoneFound(more, "pairs of roles where the one given reads more");
     // Neither answer is the only one.
     expect(within).toBeGreaterThan(LISTS.length);
     expect(refused).toBeGreaterThan(LISTS.length);

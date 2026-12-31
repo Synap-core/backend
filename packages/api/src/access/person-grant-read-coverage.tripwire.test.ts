@@ -33,6 +33,7 @@ import {
 import "./index.js"; // populates the registry
 import { registeredTables } from "./visibility.js";
 import { GRANT_READ_SPECS, grantReadPredicate } from "./grant-read.js";
+import { expectNoneFound } from "../__tests__/scan-count.js";
 
 const name = (t: object) => getTableConfig(t as PgTable).name;
 const SPACE = "11111111-1111-4111-8111-111111111111";
@@ -103,7 +104,7 @@ describe("person grant read coverage", () => {
       )
       .map(name)
       .sort();
-    expect(open, "A scoped read the person's role does not narrow").toEqual([]);
+    expectNoneFound(open, "scoped tables answer as if no role narrowed them");
   });
 
   it("an unlimited `*` key never lifts the person's role (key AND person)", () => {
@@ -118,7 +119,7 @@ describe("person grant read coverage", () => {
       )
       .map(name)
       .sort();
-    expect(lifted).toEqual([]);
+    expectNoneFound(lifted, "scoped tables follow the key alone");
   });
 
   it("a role that names records only adds no clause to a table of another subject", () => {
@@ -134,7 +135,12 @@ describe("person grant read coverage", () => {
       .sort();
     // The record-following reads keep their own clause: a record's events,
     // and a record's body document, read as the record does.
-    expect(narrowed).toEqual(["documents", "events"]);
+    const follow = ["documents", "events"];
+    expect(follow.every((t) => narrowed.includes(t))).toBe(true);
+    expectNoneFound(
+      narrowed.filter((t) => !follow.includes(t)),
+      "other tables carry a clause"
+    );
   });
 
   it("only system roles (no person grant): no clause on any table", () => {
@@ -146,7 +152,7 @@ describe("person grant read coverage", () => {
           ) !== undefined
       )
       .map(name);
-    expect(narrowed).toEqual([]);
+    expectNoneFound(narrowed, "tables carry a clause");
   });
 });
 
@@ -221,7 +227,10 @@ describe("every key-grant entry also enters the person grant", () => {
         !ENTRIES.test(readFileSync(join(root, f), "utf8")) &&
         !(f in ENTERED_ELSEWHERE)
     );
-    expect(missing, "Use runForPerson (access/person-grant.ts)").toEqual([]);
+    expectNoneFound(
+      missing,
+      "entries to move to runForPerson (access/person-grant.ts)"
+    );
   });
 
   it("Hub REST mounts the person grant right after auth", () => {
@@ -322,7 +331,7 @@ describe("every automation step that reads records reads under its owner's roles
     const unclassified = types.filter(
       (t) => !(t in READING_STEPS) && !(t in NO_RECORD_READ)
     );
-    expect(unclassified).toEqual([]);
+    expectNoneFound(unclassified, "step types to classify");
   });
 
   it("each reading function ANDs the owner's grant clause", () => {
@@ -337,6 +346,6 @@ describe("every automation step that reads records reads under its owner's roles
         )
         .map(([file, fn]) => `${type}: ${file} ${fn}`)
     );
-    expect(missing).toEqual([]);
+    expectNoneFound(missing, "reading functions to give the owner's clause");
   });
 });
