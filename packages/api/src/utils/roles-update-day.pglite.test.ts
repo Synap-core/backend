@@ -76,7 +76,19 @@ vi.mock("@synap/database", async (importOriginal) => {
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   emitSideEffects: vi.fn(async () => undefined),
+  dispatchOwed: vi.fn(async () => 0),
   getBoss: () => ({ send: async () => null }),
+}));
+vi.mock("../trpc.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../trpc.js")>();
+  return {
+    ...actual,
+    protectedProcedure: actual.t.procedure,
+    workspaceProcedure: actual.t.procedure,
+  };
+});
+vi.mock("./chat-realtime-broadcast.js", () => ({
+  emitChatEvent: () => undefined,
 }));
 vi.mock("./audit-log.js", () => ({ auditLog: vi.fn(async () => null) }));
 vi.mock("./split-brain-service.js", async (importOriginal) => ({
@@ -99,6 +111,8 @@ import {
   UNCHOSEN_VIEWERS,
 } from "@synap-core/types/grants";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { messagingProcedures } from "../routers/channels/messaging.js";
+import { router } from "../trpc.js";
 import {
   assertMayGiveProjectSeat,
   ROLE_WIDER_THAN_GIVER,
@@ -399,6 +413,45 @@ describe("what is one's own", () => {
     await expect(assertRoleMayPostToChannel(CHOSEN, own)).rejects.toMatchObject(
       { code: "FORBIDDEN" }
     );
+  });
+
+  it("a Viewer takes back their message and their reaction, and adds neither new words nor a new one", async () => {
+    const room = await channel("group", OWNER);
+    const said = async () => {
+      const id = randomUUID();
+      await q(
+        `insert into messages (id, channel_id, role, user_id, content) values ($1, $2, 'user', $3, 'hi')`,
+        [id, room, CHOSEN]
+      );
+      return id;
+    };
+    const as = router({
+      update: messagingProcedures.updateMessage,
+      remove: messagingProcedures.deleteMessage,
+      react: messagingProcedures.toggleReaction,
+    }).createCaller({ userId: CHOSEN, authenticated: true } as never);
+    const messageId = await said();
+    await q(
+      `insert into message_reactions (id, message_id, user_id, emoji) values (gen_random_uuid(), $1, $2, 'ok')`,
+      [messageId, CHOSEN]
+    );
+    const refused = { code: "FORBIDDEN" };
+    await expect(
+      as.update({ messageId, content: "new words" })
+    ).rejects.toMatchObject(refused);
+    await expect(
+      as.react({ messageId, emoji: "no", on: true })
+    ).rejects.toMatchObject(refused);
+    await expect(
+      as.react({ messageId, emoji: "ok", on: false })
+    ).resolves.toEqual({ action: "removed" });
+    await as.remove({ messageId });
+    const [left] = await q<{ deleted_at: Date | null; content: string }>(
+      `select deleted_at, content from messages where id = $1`,
+      [messageId]
+    );
+    expect(left!.deleted_at).not.toBeNull();
+    expect(left!.content).not.toBe("new words");
   });
 
   it("their own record in no space is theirs to delete, wherever it is homed; another's is not", async () => {

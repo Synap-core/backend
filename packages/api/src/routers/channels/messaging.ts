@@ -657,6 +657,9 @@ export const messagingProcedures = {
           message: "You can only edit your own messages",
         });
       }
+      // New words are a message: the role answers as for a new one. Deleting
+      // one's own never asks it.
+      await assertRoleMayPostToChannel(ctx.userId, msg.channelId);
 
       // The edit and its fact (re-index the content in Typesense) commit
       // together (durable events W-b); delivered after commit.
@@ -922,7 +925,7 @@ export const messagingProcedures = {
         return { action: "removed" as const };
       }
       // A new reaction speaks in the room, as a message does; taking one's own
-      // away, or changing one's own message, is always one's own to do.
+      // away is always one's own to do.
       await assertRoleMayPostToChannel(ctx.userId, msg.channelId);
       const added = await db
         .insert(messageReactions)
