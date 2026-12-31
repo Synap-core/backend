@@ -110,7 +110,7 @@ export async function runSkill(
   if (args.podFiles) return bytesRefused("the Intelligence Service runtime");
   if (selected) return selectorRefused("the Intelligence Service runtime");
   // Nor can it hold a call to the asker's account (`askers-account.ts`).
-  if (args.askedAs !== undefined && args.askedAs !== args.userId) {
+  if (args.askedAs !== undefined && args.askedAs?.id !== args.userId) {
     return {
       success: false,
       error: await askersAccountMessage(args.askedAs),

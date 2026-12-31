@@ -325,7 +325,7 @@ import {
   GITHUB_API_BASE_URL,
 } from "./code-host-credential.js";
 import { isUuid } from "@synap-core/types/property-render";
-import { askersAccountRefusal } from "./askers-account.js";
+import { askersAccountRefusal, type Asker } from "./askers-account.js";
 import {
   reviewedKeyChangedMessage,
   reviewedKeyOf,
@@ -2316,7 +2316,7 @@ export interface TriggerProviderActionInput {
    * approval's replay; null when the request does not say. Another person's
    * personal connection never acts in its place.
    */
-  askedAs?: string | null;
+  askedAs?: Asker | null;
   /**
    * BYPASS CONTRACT (Wave 3a/3b): set ONLY by the `capability/run` proposal
    * executor (and the auto `run` decision re-entry), and by

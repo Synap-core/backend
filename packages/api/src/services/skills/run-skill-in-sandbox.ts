@@ -65,6 +65,7 @@ import {
   type ConnectionSelector,
   type FailureErrorClass,
 } from "../../connectors/external-dispatch.js";
+import type { Asker } from "../../connectors/askers-account.js";
 import type { ReviewedKeys } from "../../connectors/reviewed-keys.js";
 import { SKILL_RUNTIME_VERSION } from "./skill-stdlib.js";
 import type { PodFileHandles } from "../capabilities/file-parameters.js";
@@ -270,7 +271,7 @@ export async function runSkillInSandbox(args: {
    */
   reviewedKeys?: ReviewedKeys | null;
   /** Who an approved request was made as (`askers-account.ts`). */
-  askedAs?: string | null;
+  askedAs?: Asker | null;
   /**
    * This run's `:bytes` pod files (`resolvePodFilesAtRun`): the handles the
    * skill received and the files they name. Set only by the post-gate runner;
@@ -471,7 +472,7 @@ export interface SkillBridgeParams {
   /** The keys this run was reviewed with — carried by its `callProvider`. */
   reviewedKeys?: ReviewedKeys | null;
   /** Who an approved request was made as (`askers-account.ts`). */
-  askedAs?: string | null;
+  askedAs?: Asker | null;
   /** This run's `:bytes` files — resolved by THIS run's `callProvider` only. */
   podFiles?: PodFileHandles;
   /**

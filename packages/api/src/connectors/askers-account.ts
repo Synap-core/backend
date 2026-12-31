@@ -15,6 +15,10 @@
 
 import { db, eq } from "@synap/database";
 import { users, type tools } from "@synap/database/schema";
+import { createLogger } from "@synap-core/core";
+import type { ProposalExecutorArgs } from "../routers/proposals/execution-registry.js";
+
+const logger = createLogger({ module: "askers-account" });
 
 type Way = Pick<
   typeof tools.$inferSelect,
@@ -29,6 +33,34 @@ export function isPersonalConnection(row: Way): boolean {
   );
 }
 
+/** The person a request was made for. */
+export interface Asker {
+  id: string;
+  /**
+   * May they approve this request themselves (the space's approval policy may
+   * leave it to its admins)? Null when it could not be read. Asked only to
+   * word a refusal.
+   */
+  mayApprove: () => Promise<boolean | null>;
+}
+
+/** The columns of the proposal this reads. */
+type AskedProposal = Pick<
+  ProposalExecutorArgs["proposal"],
+  | "id"
+  | "targetType"
+  | "targetId"
+  | "proposalType"
+  | "workspaceId"
+  | "sessionId"
+  | "projectId"
+  | "data"
+  | "subjectUserId"
+  | "proposedByUserId"
+  | "agentUserId"
+  | "createdBy"
+>;
+
 /**
  * The PERSON a request was made for: the user it was filed as
  * (`subject_user_id`, 0248; an older row has the proposer, the agent or the
@@ -37,27 +69,55 @@ export function isPersonalConnection(row: Way): boolean {
  * row names nobody. The approver's own request needs no read.
  */
 export async function askerOf(
-  proposal: {
-    subjectUserId?: string | null;
-    proposedByUserId?: string | null;
-    agentUserId?: string | null;
-    createdBy?: string | null;
-  },
+  proposal: AskedProposal,
   approver: string
-): Promise<string | null> {
-  const id =
+): Promise<Asker | null> {
+  const filedAs =
     proposal.subjectUserId ??
     proposal.proposedByUserId ??
     proposal.agentUserId ??
     proposal.createdBy ??
     null;
-  if (!id || id === approver) return id;
+  if (!filedAs) return null;
+  const asker = (id: string): Asker => ({
+    id,
+    mayApprove: () => mayApproveOwn(proposal, id),
+  });
+  if (filedAs === approver) return asker(approver);
   const [row] = await db
     .select({ type: users.userType, owner: users.createdByUserId })
     .from(users)
-    .where(eq(users.id, id))
+    .where(eq(users.id, filedAs))
     .limit(1);
-  return row?.type === "agent" ? row.owner : id;
+  const id = row?.type === "agent" ? row.owner : filedAs;
+  return id ? asker(id) : null;
+}
+
+/**
+ * The approval rule's own answer for the asker. It only words the refusal, so
+ * a read that fails is "not known", never a failed approval.
+ */
+async function mayApproveOwn(
+  proposal: AskedProposal,
+  asker: string
+): Promise<boolean | null> {
+  try {
+    const { computeCanReviewApproval } =
+      await import("../routers/proposals/review-authority.js");
+    const { allowed } = await computeCanReviewApproval({
+      proposal,
+      userId: asker,
+      roster: true,
+      purpose: "approve",
+    });
+    return allowed;
+  } catch (err) {
+    logger.warn(
+      { err, proposalId: proposal.id },
+      "could not read whether the asker may approve their own request"
+    );
+    return null;
+  }
 }
 
 /**
@@ -66,29 +126,36 @@ export async function askerOf(
  * replay, nothing to hold.
  */
 export async function askersAccountRefusal(args: {
-  askedAs: string | null | undefined;
+  askedAs: Asker | null | undefined;
   runsAs: string;
   /** The rows the call may be made with. */
   rows: readonly Way[];
 }): Promise<string | null> {
-  if (args.askedAs === undefined || args.askedAs === args.runsAs) return null;
+  if (args.askedAs === undefined || args.askedAs?.id === args.runsAs)
+    return null;
   if (!args.rows.some(isPersonalConnection)) return null;
   return askersAccountMessage(args.askedAs);
 }
 
-/** What the approver reads: who can approve it, and what they can do. */
+/** What the approver reads: who can approve it, when they can, and what to do. */
 export async function askersAccountMessage(
-  askedAs: string | null
+  asker: Asker | null
 ): Promise<string> {
-  const [row] = askedAs
+  const [row] = asker
     ? await db
         .select({ name: users.name })
         .from(users)
-        .where(eq(users.id, askedAs))
+        .where(eq(users.id, asker.id))
         .limit(1)
     : [];
-  const name = row?.name?.trim();
-  return name
-    ? `This was asked with ${name}'s account, so nothing was sent. ${name} can approve it, or you can ask for it yourself.`
-    : "This was asked with another person's account, so nothing was sent. The person who asked can approve it, or you can ask for it yourself.";
+  const name = row?.name?.trim() || null;
+  const account = name ? `${name}'s account` : "another person's account";
+  const said = `This was asked with ${account}, so nothing was sent.`;
+  const who = name ?? "The person who asked";
+  const mayApprove = asker ? await asker.mayApprove() : null;
+  if (mayApprove === true)
+    return `${said} ${who} can approve it, or you can ask for it yourself.`;
+  if (mayApprove === false)
+    return `${said} ${who} may not approve it here, so ask for it yourself.`;
+  return `${said} You can ask for it yourself.`;
 }

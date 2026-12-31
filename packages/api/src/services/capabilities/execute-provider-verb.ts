@@ -34,6 +34,7 @@ import {
 } from "../_shared/interpolate.js";
 import { halvedConcurrency } from "../event-sync/sync-pacing.js";
 import { encodeFormBody } from "../../connectors/form-encode.js";
+import type { Asker } from "../../connectors/askers-account.js";
 import type { ReviewedKeys } from "../../connectors/reviewed-keys.js";
 
 type DetailSpec = Omit<ProviderVerbSpec, "tool" | "expand">;
@@ -52,7 +53,7 @@ interface CallCtx {
   /** The keys an approved request was reviewed with (`reviewed-keys.ts`). */
   reviewedKeys?: ReviewedKeys | null;
   /** Who an approved request was made as (`askers-account.ts`). */
-  askedAs?: string | null;
+  askedAs?: Asker | null;
 }
 
 // ── dot-path getter ───────────────────────────────────────────────────────────
@@ -605,7 +606,7 @@ export async function executeProviderVerb(
     /** The keys an approved request was reviewed with (`reviewed-keys.ts`). */
     reviewedKeys?: ReviewedKeys | null;
     /** Who an approved request was made as (`askers-account.ts`). */
-    askedAs?: string | null;
+    askedAs?: Asker | null;
   }
 ): Promise<unknown> {
   const ctx: CallCtx = {

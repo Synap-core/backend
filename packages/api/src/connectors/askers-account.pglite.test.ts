@@ -154,11 +154,12 @@ import { triggerProviderAction } from "./external-dispatch.js";
 registerCapabilityExecutors();
 registerMessagingExecutors();
 
-const CLAIRE = randomUUID();
-const BOB = randomUUID();
+// Read in a failure as "account-of-bob", so it says whose account was used.
+const CLAIRE = "claire";
+const BOB = "bob";
 /** Claire's AI, and one that acts as itself and answers to Bob. */
-const CLAIRES_AI = randomUUID();
-const BOBS_OWN_AI = randomUUID();
+const CLAIRES_AI = "ai-of-claire";
+const BOBS_OWN_AI = "ai-of-bob";
 const SPACE = randomUUID();
 const CAPABILITY = randomUUID();
 const TOOLS = {
@@ -194,14 +195,18 @@ beforeAll(async () => {
     `insert into workspaces (id, name, owner_id, settings) values ($1,'Shared',$2,'{}'::jsonb)`,
     [SPACE, BOB]
   );
-  for (const person of [CLAIRE, BOB]) {
+  // Claire is a plain member of the space, Bob its owner.
+  for (const [person, role] of [
+    [CLAIRE, "editor"],
+    [BOB, "owner"],
+  ] as const) {
     await q(
       `insert into pod_members (id, user_id, pod_role) values ($1,$2,'member')`,
       [randomUUID(), person]
     );
     await q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'owner')`,
-      [randomUUID(), SPACE, person]
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), SPACE, person, role]
     );
     await q(
       `insert into secrets (id, user_id, name, capability_id, context_type, context_id) values ($1,$2,'my key',$3,'participant',$2)`,
@@ -244,6 +249,7 @@ beforeEach(async () => {
   h.messages.length = 0;
   await q(`delete from proposals`);
   await q(`delete from messaging_accounts`);
+  await q(`update workspaces set settings = '{}'::jsonb`);
 });
 
 const askTool =
@@ -348,6 +354,19 @@ describe.each([
   });
 });
 
+describe("the words never send anybody to a dead end", () => {
+  it("a space whose admins alone approve: Bob is told Claire may not", async () => {
+    await q(
+      `update workspaces set settings = '{"aiGovernance":{"proposalApprovalPolicy":"admins_only"}}'::jsonb`
+    );
+    const id = await filed(askTool("mail"));
+    await expect(approveAs(BOB, id)).rejects.toThrow(
+      /asked with Claire's account, so nothing was sent\. Claire may not approve it here, so ask for it yourself/
+    );
+    expect(h.sentFrom).toEqual([]);
+  });
+});
+
 describe("whose connection it is decides", () => {
   it("a key looked up per person: Bob is told Claire can approve it", async () => {
     const id = await filed(askTool("personal"));
@@ -388,7 +407,7 @@ describe("whose connection it is decides", () => {
       caller: {} as never,
       failureSink: {},
       verbAct: { skillId: MAIL_VERB, toolIds: [TOOLS.mail] },
-      askedAs: CLAIRE,
+      askedAs: { id: CLAIRE, mayApprove: async () => true },
     } as never).callProvider as (...a: unknown[]) => Promise<unknown>;
     await expect(callProvider("mail", "POST", "/send", {})).rejects.toThrow(
       FOR_CLAIRE

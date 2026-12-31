@@ -256,9 +256,9 @@ export function registerMessagingExecutors(): void {
         // sent from that one or not at all (below).
         const asker =
           typeof data.accountId === "string"
-            ? userId
+            ? undefined
             : await askerOf(proposal, userId);
-        if (asker !== userId) {
+        if (asker !== undefined && asker?.id !== userId) {
           throw attachFailureMeta(
             new TRPCError({
               code: "PRECONDITION_FAILED",
