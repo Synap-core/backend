@@ -922,6 +922,25 @@ describe("a record kept in no space, filed in a shared project", () => {
     "a pod admin's agent asks for a %s, and somebody may approve it",
     async (door) => {
       const id = await filed();
+      if (door === "look") {
+        const { teamRoleAllows } = await import("@synap/database");
+        for (const asAgent of [false, true])
+          for (const act of ["record.change", "record.look", null] as const)
+            console.log(
+              "DEBUGLOOK",
+              asAgent,
+              act,
+              JSON.stringify(
+                await teamRoleAllows({
+                  db: await h.init(),
+                  userId: ADMIN,
+                  workspaceId: POD,
+                  act,
+                  asAgent,
+                } as never)
+              )
+            );
+      }
       const out = await agentAt(door, id, [ADMIN, ADMIN_AGENT, POD]);
       expect(out.status).toBe("proposed");
       expect(did[door]((await whole(id)) as never)).toBe(false);
