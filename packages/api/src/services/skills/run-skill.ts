@@ -22,10 +22,9 @@
  * Callers keep their own gates. This door decides nothing; it only runs.
  */
 import {
-  ACCOUNT_OF_ANOTHER_MESSAGE,
+  accountRefusalMessage,
   db,
   eq,
-  getApprovedRequest,
   refusesAccountOf,
 } from "@synap/database";
 import { skills } from "@synap/database/schema";
@@ -92,7 +91,7 @@ export async function runSkill(
     if (refusesAccountOf(args.userId)) {
       return {
         success: false,
-        error: ACCOUNT_OF_ANOTHER_MESSAGE,
+        error: accountRefusalMessage(),
         errorClass: "permission",
         executionTimeMs: 0,
       };
@@ -123,11 +122,11 @@ export async function runSkill(
   if (skillRuntime() === "pod") return runSkillInSandbox(runArgs);
   // The skill's calls come back over HTTP there, without the request they
   // apply: whose account they may use would not be known.
-  if (getApprovedRequest()) {
+  if (refusesAccountOf(args.userId)) {
     return {
       success: false,
       error:
-        "An approved request runs its code on this pod only, and this pod runs skills on the Intelligence Service. Nothing ran.",
+        "This request is another person's, and this pod runs skills on the Intelligence Service, which cannot keep it to their accounts. Nothing ran.",
       executionTimeMs: 0,
     };
   }

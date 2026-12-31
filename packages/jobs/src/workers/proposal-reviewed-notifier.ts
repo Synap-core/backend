@@ -77,11 +77,8 @@ export function proposalReviewedLine(kind: string, status: string): string {
 /** Does this request send a message from a person's own account? */
 export function sendsFromAPersonsAccount(p: {
   proposalType: string | null | undefined;
-  targetType: string | null | undefined;
 }): boolean {
-  return (
-    p.targetType === "messaging" || p.proposalType === "messaging.external.send"
-  );
+  return p.proposalType === "messaging.external.send";
 }
 
 /** Fire-and-forget realtime emit via the bridge (as `proactive-post`). */

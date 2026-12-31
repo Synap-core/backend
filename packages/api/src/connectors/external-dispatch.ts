@@ -57,7 +57,7 @@ import {
   UNDECIDED_PROPOSAL_STATUSES,
   endReplacedProposal,
   getOpenSupersedes,
-  ACCOUNT_OF_ANOTHER_MESSAGE,
+  accountRefusalMessage,
   AccountOfAnotherError,
   getApprovedRequest,
   refusesAccountOf,
@@ -1411,15 +1411,15 @@ export async function sendExternalMessage(
   }
   // The account is the caller's own, whichever door named it: a send by
   // thread alone has no channel to scope it, so it is checked here.
+  if (requestMayNotUse(userId, input.proposalId)) {
+    return {
+      success: false,
+      error: accountRefusalMessage(),
+      errorClass: "permission",
+      providerRef: provider,
+    };
+  }
   if (connector.requiresAccount()) {
-    if (requestMayNotUse(userId, input.proposalId)) {
-      return {
-        success: false,
-        error: ACCOUNT_OF_ANOTHER_MESSAGE,
-        errorClass: "permission",
-        providerRef: provider,
-      };
-    }
     if (!accountId) {
       return {
         success: false,
@@ -1676,13 +1676,11 @@ async function sendOnChannel(args: {
       providerRef: provider,
     };
   }
-  if (
-    connector.requiresAccount() &&
-    requestMayNotUse(channel.userId, input.proposalId)
-  ) {
+  // Whatever the connector: a mailbox behind a bridge is a person's too.
+  if (requestMayNotUse(channel.userId, input.proposalId)) {
     return {
       success: false,
-      error: ACCOUNT_OF_ANOTHER_MESSAGE,
+      error: accountRefusalMessage(),
       errorClass: "permission",
       providerRef: provider,
     };
@@ -3165,7 +3163,7 @@ function accountOfAnotherResult(): TriggerProviderActionResult {
     status: 403,
     errorCode: "bad_request",
     errorClass: "permission",
-    error: ACCOUNT_OF_ANOTHER_MESSAGE,
+    error: accountRefusalMessage(),
   };
 }
 
@@ -3737,7 +3735,7 @@ const mcpHandler: SchemeHandler = async ({ input, tool }) => {
       server.workspaceId
     );
     if (!authRes.ok) {
-      if (authRes.error === ACCOUNT_OF_ANOTHER_MESSAGE)
+      if (authRes.error === accountRefusalMessage())
         return accountOfAnotherResult();
       return {
         success: false,

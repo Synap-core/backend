@@ -241,9 +241,20 @@ export function getApprovedRequest(): ApprovedRequest | undefined {
 export const ACCOUNT_OF_ANOTHER_MESSAGE =
   "This request uses somebody's own account: only they can approve it.";
 
+/** The same, for a request that records no person. */
+export const REQUEST_OF_NOBODY_MESSAGE =
+  "This request does not say whose it is, so it cannot use anybody's account. Ask again.";
+
+/** The sentence for the approved request being applied. */
+export function accountRefusalMessage(): string {
+  return getApprovedRequest()?.personId === null
+    ? REQUEST_OF_NOBODY_MESSAGE
+    : ACCOUNT_OF_ANOTHER_MESSAGE;
+}
+
 export class AccountOfAnotherError extends Error {
   constructor() {
-    super(ACCOUNT_OF_ANOTHER_MESSAGE);
+    super(accountRefusalMessage());
     this.name = "AccountOfAnotherError";
   }
 }

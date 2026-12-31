@@ -30,7 +30,7 @@
  */
 
 import {
-  ACCOUNT_OF_ANOTHER_MESSAGE,
+  accountRefusalMessage,
   db,
   eq,
   refusesAccountOf,
@@ -179,7 +179,7 @@ export async function codeHostToken(call: CodeHostCall): Promise<TokenAnswer> {
         status: 403,
         errorCode: "bad_request",
         errorClass: "permission",
-        error: ACCOUNT_OF_ANOTHER_MESSAGE,
+        error: accountRefusalMessage(),
       },
     };
   }
