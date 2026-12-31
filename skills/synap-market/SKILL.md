@@ -794,8 +794,8 @@ Declare `mcpServers[]` and point a tool (`kind: "mcp"`) at `mcp://<server slug>`
 
 Both are optional fields of a `tools[]` entry.
 
-- `authBinding`: `"static"` (the default: the tool's own `credentialRef`), `"per_user"` (the acting person's own key for this capability), `"per_agent"` (the acting agent's own key) or `"per_entity"` (the run's subject entity's key, e.g. one key per client). The install stores it on the tool; after install only the owner changes it, and the change asks for approval again.
-- A `per_user`, `per_agent` or `per_entity` binding resolves a vault key at run time, so the tool's `credentialRef` must be a vault key (a `vault[]` ref or `vault://<id>`). On a `nango://` or `mcp://` tool the install refuses it: a `nango://` tool already uses the acting person's own connection.
+- `authBinding`: `"static"` (the default: the tool's own `credentialRef`), `"fixed"` (the tool's own key, always: for an account that must act as the company), `"per_user"` (the acting person's own key for this capability), `"per_agent"` (the acting agent's own key) or `"per_entity"` (the run's subject entity's key, e.g. one key per client). The install stores it on the tool; after install only the owner changes it, and the change asks for approval again.
+- A `fixed` binding sits on a tool with one vault key, never on one of its `methods[]`. A `per_user`, `per_agent` or `per_entity` binding resolves a vault key at run time, so the tool's `credentialRef` must be a vault key (a `vault[]` ref or `vault://<id>`). On a `nango://` or `mcp://` tool the install refuses it: a `nango://` tool already uses the acting person's own connection.
 - `scopes`: a list of strings, the permissions the login asks for as the provider names them (e.g. `["repo", "read:user"]`). Shown to the person; nothing enforces them.
 
 ## Who does what

@@ -4,6 +4,10 @@ import { db, proposals, eq, transitionProposal } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import {
+  askerOf,
+  askersAccountMessage,
+} from "../../../connectors/askers-account.js";
+import {
   sendExternalMessage,
   type AiDelivery,
 } from "../../../connectors/external-dispatch.js";
@@ -247,6 +251,22 @@ export function registerMessagingExecutors(): void {
 
       let accountId = "";
       if (needsAccount) {
+        // A message that names no account would go out from the approver's: it
+        // keeps its asker's (`askers-account.ts`). One that names an account is
+        // sent from that one or not at all (below).
+        const asker =
+          typeof data.accountId === "string"
+            ? undefined
+            : await askerOf(proposal, userId);
+        if (asker !== undefined && asker?.id !== userId) {
+          throw attachFailureMeta(
+            new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message: await askersAccountMessage(asker),
+            }),
+            { errorClass: "permission" }
+          );
+        }
         const msgAccount = await deps.resolveMessagingAccountForPlatform(
           userId,
           platform,

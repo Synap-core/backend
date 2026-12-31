@@ -4,13 +4,21 @@ import {
   UserResourceStateRepository,
   and,
   db,
+  documents,
   entities,
+  focusSessions,
+  playbooks,
+  projectTracks,
+  projects,
   eq,
   inArray,
   isNull,
   views,
 } from "@synap/database";
 import { protectedProcedure, router } from "../trpc.js";
+// The barrel: importing it registers the visibility rules `scopedDb` reads.
+import { AccessContext, scopedDb } from "../access/index.js";
+import { getUserAccessibleWorkspaceIds } from "./hub-protocol/rest/_shared.js";
 import { accessScopeWhere } from "../utils/project-scope.js";
 import { viewReadableWhere } from "../utils/view-visibility.js";
 
@@ -21,6 +29,77 @@ const resourceIdentitySchema = z.object({
   resourceId: z.string().uuid(),
   resourceType: resourceTypeSchema,
 });
+
+/**
+ * What an OPEN is recorded for: every object with a page a person returns to.
+ * Wider than the pin/star/size state above, which stays entity and view.
+ */
+const openedResourceSchema = z.object({
+  resourceId: z.string().uuid(),
+  resourceType: z.enum([
+    "entity",
+    "view",
+    "document",
+    "session",
+    "track",
+    "project",
+    "workspace",
+    "playbook",
+  ]),
+});
+type OpenedType = z.infer<typeof openedResourceSchema>["resourceType"];
+
+/** May this person see the object they say they opened? Unseen: NOT_FOUND. */
+async function assertOpenedVisible(
+  userId: string,
+  id: string,
+  type: OpenedType
+): Promise<void> {
+  if (type === "entity" || type === "view") {
+    return assertResourceVisible(userId, id, type);
+  }
+  const scoped = scopedDb(AccessContext.operator({ userId }));
+  const only = { columns: { id: true } } as const;
+  let visible: boolean;
+  switch (type) {
+    case "document":
+      visible = !!(await scoped.findFirst(documents, {
+        where: eq(documents.id, id),
+        ...only,
+      }));
+      break;
+    case "session":
+      visible = !!(await scoped.findFirst(focusSessions, {
+        where: eq(focusSessions.id, id),
+        ...only,
+      }));
+      break;
+    case "track":
+      visible = !!(await scoped.findFirst(projectTracks, {
+        where: eq(projectTracks.id, id),
+        ...only,
+      }));
+      break;
+    case "project":
+      visible = !!(await scoped.findFirst(projects, {
+        where: eq(projects.id, id),
+        ...only,
+      }));
+      break;
+    case "playbook":
+      visible = !!(await scoped.findFirst(playbooks, {
+        where: eq(playbooks.id, id),
+        ...only,
+      }));
+      break;
+    case "workspace":
+      visible = (await getUserAccessibleWorkspaceIds(userId)).includes(id);
+      break;
+  }
+  if (!visible) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Resource not found" });
+  }
+}
 
 function entityVisibleWhere(userId: string) {
   return accessScopeWhere({
@@ -184,9 +263,9 @@ export const resourceStateRouter = router({
     }),
 
   open: protectedProcedure
-    .input(resourceIdentitySchema)
+    .input(openedResourceSchema)
     .mutation(async ({ input, ctx }) => {
-      await assertResourceVisible(
+      await assertOpenedVisible(
         ctx.userId,
         input.resourceId,
         input.resourceType
