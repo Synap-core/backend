@@ -318,7 +318,8 @@ import {
   callerOwnsMessagingAccount,
   filterUnipileAccountList,
   ownedMessagingAccountIds,
-  unipileCallVerdict,
+  checkMessagingAccountScope,
+  deriveMessagingAccountScope,
 } from "./messaging-account-scope.js";
 import { oweWithNoWrite } from "../utils/nudge-fact.js";
 import { encodeFormBody } from "./form-encode.js";
@@ -2880,21 +2881,18 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
     typeof toolConfig.baseUrl === "string" ? toolConfig.baseUrl : undefined,
     path
   );
-  const accountVerdict = guardTarget.ok
-    ? await unipileCallVerdict({
+  const accountScope = guardTarget.ok
+    ? await checkMessagingAccountScope(
         userId,
-        method,
-        url: guardTarget.url,
-        body,
-      })
-    : ({ applies: false } as const);
-  if (accountVerdict.applies && !accountVerdict.allowed) {
-    return notYourAccountResult();
-  }
-  const accountScope =
-    accountVerdict.applies && accountVerdict.allowed
-      ? accountVerdict.scope
-      : undefined;
+        deriveMessagingAccountScope({
+          method,
+          url: guardTarget.url,
+          query: guardTarget.url.searchParams,
+          body,
+        })
+      )
+    : undefined;
+  if (accountScope?.kind === "refuse") return notYourAccountResult();
 
   // Look up the secret row FIRST: its owner and pod-wide flag drive the vault
   // policy below, and a provider-integration row is refused.

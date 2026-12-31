@@ -39,33 +39,24 @@ export function isUnipileHost(hostname: string): boolean {
 }
 
 export type UnipileAccountScope =
-  /** The path names no account (hosted-auth link). */
-  | { kind: "none" }
-  /** The path names this account (`/{account_id}/...`, `/accounts/{id}`). */
+  /**
+   * The path names no account (hosted-auth link), or the host is not the
+   * provider's. `named` are the accounts the query or body names: each must
+   * be the caller's.
+   */
+  | { kind: "none"; named: string[] }
+  /**
+   * The path names this account (`/{account_id}/...`, `/accounts/{id}`); any
+   * account the query or body names is this same one (else `refuse`).
+   */
   | { kind: "account"; accountId: string }
   /** The account list: its answer is filtered to the caller's own. */
-  | { kind: "list" }
+  | { kind: "list"; named: string[] }
   /** Not a path this door can attribute to an account. */
   | { kind: "refuse" };
 
 /** Roots of the v2 API that are not an account id. */
 const ACCOUNTLESS_ROOTS = new Set(["auth"]);
-
-/**
- * Derive the account a Unipile v2 call acts on from its path alone: v2 puts
- * the account id first (`/{account_id}/...`), and `/accounts/{id}` names one
- * directly. Nothing here knows a verb by name, so a verb added later is
- * covered. A path it cannot read is refused, never passed.
- */
-export function unipileAccountOfPath(
-  method: string,
-  path: string
-): UnipileAccountScope {
-  const rel = path.replace(/^https?:\/\/[^/]+/i, "");
-  const pathOnly = rel.split(/[?#]/, 1)[0] ?? "";
-  const raw = pathOnly.split("/").filter((s) => s.length > 0);
-  return unipileAccountOfSegments(method, withoutVersion(raw));
-}
 
 /** Drop a leading version segment (`v2`, `api/v1`): the account follows it. */
 function withoutVersion(raw: string[]): string[] {
@@ -78,6 +69,7 @@ function withoutVersion(raw: string[]): string[] {
   return rest;
 }
 
+/** The account a v2 path (version already dropped) acts on; `named` is filled by the caller. */
 function unipileAccountOfSegments(
   method: string,
   raw: string[]
@@ -108,12 +100,12 @@ function unipileAccountOfSegments(
   if (root === "accounts") {
     if (!second) {
       return method.toUpperCase() === "GET"
-        ? { kind: "list" }
+        ? { kind: "list", named: [] }
         : { kind: "refuse" };
     }
     return { kind: "account", accountId: second };
   }
-  if (ACCOUNTLESS_ROOTS.has(root)) return { kind: "none" };
+  if (ACCOUNTLESS_ROOTS.has(root)) return { kind: "none", named: [] };
   return { kind: "account", accountId: root };
 }
 
@@ -178,10 +170,13 @@ function collectNamedAccounts(value: unknown, out: string[], depth = 0): void {
 }
 
 /** Every account the query string or the body names (`account_id`, `accountId`, `accounts`). */
-export function accountsNamedOutsidePath(url: URL, body: unknown): string[] {
+function accountsNamedOutsidePath(
+  query: URLSearchParams,
+  body: unknown
+): string[] {
   const out: string[] = [];
   for (const key of ACCOUNT_KEYS) {
-    for (const v of url.searchParams.getAll(key)) {
+    for (const v of query.getAll(key)) {
       for (const part of v.split(",")) if (part.trim()) out.push(part.trim());
     }
   }
@@ -197,44 +192,55 @@ export function accountsNamedOutsidePath(url: URL, body: unknown): string[] {
   return out;
 }
 
-export type UnipileCallVerdict =
-  /** Not a call to the messaging provider: nothing to check. */
-  | { applies: false }
-  | { applies: true; allowed: false }
-  | { applies: true; allowed: true; scope: UnipileAccountScope };
-
 /**
- * Decide a vault call on the URL it will really be sent to (the composed one,
- * after the host and path were put together), before anything is resolved or
- * sent: the provider's host, the account its path names (after any version
- * segment), and any account the query or body names too. All of them must be
- * the caller's own, and the same one the path names.
+ * ONE pure derivation of the account a call acts on, from the URL it will
+ * really be sent to (the composed one). No database read. A host that is not
+ * the provider's (`unipile.com` or a subdomain, any case) is `none` with
+ * nothing named. On the provider's host: the account its path names (after a
+ * leading version segment) and any account the query or body names
+ * (`account_id`, `accountId`, `accounts`). When the path names an account,
+ * every other named one must be that same account, else `refuse`. The caller
+ * then checks `accountsToCheck(scope)` with `callerOwnsMessagingAccount`.
  */
-export async function unipileCallVerdict(args: {
-  userId: string;
+export function deriveMessagingAccountScope(args: {
   method: string;
   url: URL;
+  query: URLSearchParams;
   body: unknown;
-}): Promise<UnipileCallVerdict> {
-  const { userId, method, url, body } = args;
-  if (!isUnipileHost(url.hostname)) return { applies: false };
-  const refused: UnipileCallVerdict = { applies: true, allowed: false };
+}): UnipileAccountScope {
+  const { method, url, query, body } = args;
+  if (!isUnipileHost(url.hostname)) return { kind: "none", named: [] };
   const scope = unipileAccountOfSegments(
     method,
     withoutVersion(url.pathname.split("/").filter((s) => s.length > 0))
   );
-  if (scope.kind === "refuse") return refused;
+  if (scope.kind === "refuse") return scope;
+  const named = accountsNamedOutsidePath(query, body);
   if (scope.kind === "account") {
-    if (!(await callerOwnsMessagingAccount(userId, scope.accountId))) {
-      return refused;
+    return named.every((n) => n === scope.accountId)
+      ? scope
+      : { kind: "refuse" };
+  }
+  return { ...scope, named };
+}
+
+/** The accounts the caller must own for this scope to go through. */
+export function accountsToCheck(scope: UnipileAccountScope): string[] {
+  if (scope.kind === "account") return [scope.accountId];
+  if (scope.kind === "refuse") return [];
+  return scope.named;
+}
+
+/** The scope, or `refuse` when the caller does not own an account it names. */
+export async function checkMessagingAccountScope(
+  userId: string,
+  scope: UnipileAccountScope
+): Promise<UnipileAccountScope> {
+  if (scope.kind === "refuse") return scope;
+  for (const id of accountsToCheck(scope)) {
+    if (!(await callerOwnsMessagingAccount(userId, id))) {
+      return { kind: "refuse" };
     }
   }
-  for (const named of accountsNamedOutsidePath(url, body)) {
-    if (scope.kind === "account") {
-      if (named !== scope.accountId) return refused;
-    } else if (!(await callerOwnsMessagingAccount(userId, named))) {
-      return refused;
-    }
-  }
-  return { applies: true, allowed: true, scope };
+  return scope;
 }
