@@ -1,5 +1,5 @@
 /**
- * Display › Views and boards: its words, as catalogs
+ * Views and boards: its words, as catalogs
  * (`@synap-core/types/i18n`). English is the source and the type. DRAFT
  * French ("vous"), awaiting the founder's review.
  */
@@ -14,17 +14,20 @@ export const en = {
   "filter.drawn.no": "Can't show here",
   "list.title": "Views",
   "list.failed":
-    "Couldn't read the views. The pod did not answer. Your views are not gone, and nothing was changed.",
+    "Couldn't read the views. No answer came back. Your views are not gone, and nothing was changed.",
   "list.empty":
     "No views yet. Views are made in your apps: a board, a table, a calendar, a whiteboard. Each one shows here, to rename or delete.",
   "list.emptyFiltered": "No views match these filters.",
+  "list.empty.member":
+    "No views yet. Views are made in your apps: a board, a table, a calendar, a whiteboard. The ones you can open show here.",
+  "list.capped": "Only the {n} views changed most recently are listed here.",
   "notice.undrawn":
     "{n, plural, one {# view can't} other {# views can't}} be shown here yet.",
   "notice.statusFailed":
     "Couldn't check which layouts this console draws, so no view is marked.",
   "notice.retry": "Try again",
   "row.untitled": "Untitled view",
-  "row.podWide": "Pod-wide",
+  "row.podWide": "Everywhere",
   "row.changed": "changed {when}",
   "mark.app": "Can't show here",
   "action.open": "Open",
@@ -53,17 +56,21 @@ export const fr: Catalog<typeof en> = {
   "filter.drawn.no": "Non affichable ici",
   "list.title": "Vues",
   "list.failed":
-    "Impossible de lire les vues. Le pod n’a pas répondu. Vos vues ne sont pas perdues, et rien n’a été modifié.",
+    "Impossible de lire les vues. Aucune réponse. Vos vues ne sont pas perdues, et rien n’a été modifié.",
   "list.empty":
-    "Aucune vue pour l’instant. Les vues se créent dans vos apps : un tableau, une table, un calendrier, un tableau blanc. Chacune s’affiche ici, pour la renommer ou la supprimer.",
+    "Aucune vue pour l’instant. Les vues se créent dans vos applications : un tableau, une table, un calendrier, un tableau blanc. Chacune s’affiche ici, pour la renommer ou la supprimer.",
   "list.emptyFiltered": "Aucune vue ne correspond à ces filtres.",
+  "list.empty.member":
+    "Aucune vue pour l’instant. Les vues se créent dans vos applications : un tableau, une table, un calendrier, un tableau blanc. Celles que vous pouvez ouvrir s’affichent ici.",
+  "list.capped":
+    "Seules les {n} vues modifiées le plus récemment sont listées ici.",
   "notice.undrawn":
     "{n, plural, one {# vue ne peut pas être affichée} other {# vues ne peuvent pas être affichées}} ici pour l’instant.",
   "notice.statusFailed":
     "Impossible de vérifier quelles mises en page cette console affiche : aucune vue n’est marquée.",
   "notice.retry": "Réessayer",
   "row.untitled": "Vue sans titre",
-  "row.podWide": "Tout le pod",
+  "row.podWide": "Partout",
   "row.changed": "modifiée {when}",
   "mark.app": "Non affichable ici",
   "action.open": "Ouvrir",

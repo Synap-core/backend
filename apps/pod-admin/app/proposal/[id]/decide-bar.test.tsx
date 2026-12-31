@@ -745,7 +745,10 @@ describe("a request this person may not decide: why, in place of every button", 
   const IN_JOB_FR =
     "Vous ne pouvez pas décider de cela, car vous ne participez pas au travail dans lequel la demande a été déposée.";
   it.each([
-    ["not-authorized: requires admin", `${NON} Un admin de Sales le peut.`],
+    [
+      "not-authorized: requires admin",
+      `${NON} Un administrateur de Sales le peut.`,
+    ],
     ["not-authorized: requires editor", `${NON} Un éditeur de Sales le peut.`],
     ["session-only", IN_JOB_FR],
     [
@@ -766,7 +769,7 @@ describe("a request this person may not decide: why, in place of every button", 
   it.each([
     [
       "admin",
-      "Un admin de Sales qui participe au travail auquel elle appartient le peut.",
+      "Un administrateur de Sales qui participe au travail auquel elle appartient le peut.",
     ],
     [
       "editor",

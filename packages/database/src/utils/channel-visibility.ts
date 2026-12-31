@@ -9,8 +9,13 @@
  *
  * A caller may see a channel when ANY of these holds:
  *
- *   1. they OWN it (`channels.userId = me`), OR
- *   2. they are an explicit member (a `channel_members` row), OR
+ *   1. they OWN it (`channels.userId = me`). A shared room of a space (3) is
+ *      the space's: its creator reads it through 3, like everybody there, OR
+ *   2. they are an explicit member (a `channel_members` row). In a room of a
+ *      space, a person's seat holds while they belong to that space
+ *      (`belongsToRoomSpace`), and the seat of an agent that acts for somebody
+ *      while that person does. With no space, in an outside conversation, or
+ *      for an agent that acts for nobody, the seat is enough, OR
  *   3. it is a SHARED-type channel (agent_collab / group / an outside channel
  *      treated as its space's) that lives in a workspace the caller BELONGS to
  *      (member of, or owner of), OR
@@ -87,7 +92,6 @@ import {
   eq,
   exists,
   inArray,
-  isNotNull,
   isNull,
   ne,
   not,
@@ -108,12 +112,12 @@ import { focusSessions } from "../schema/focus-sessions.js";
 import type { db as Db } from "../client-pg.js";
 import { treatedAs } from "./outside-conversations.js";
 import { podGuestWhere, podReaderWhere } from "./pod-membership.js";
-import { membershipHolderIds } from "./owner-person.js";
+import { actsForNobody, membershipHolderIds } from "./owner-person.js";
 import {
   podVisibleWorkspaceWhere,
   wholePodReaderWhere,
 } from "./user-visible-where.js";
-import { ownsSpaceWhere } from "./space-owner.js";
+import { ownsSpaceWhere, personOwnsSpaceWhere } from "./space-owner.js";
 
 /**
  * Shared-type channels, visible to all members of their workspace. An EXTERNAL
@@ -392,15 +396,18 @@ function followingBranch(userId: string | AnyColumn): SQL | undefined {
  * NOT a session room. Gates the two broadcast branches (3, 4) so a session room
  * is reachable only through ownership or the roster.
  */
-function notSessionRoom() {
+function notSessionRoom(): SQL {
   return or(
     isNull(channels.contextObjectType),
     ne(channels.contextObjectType, SESSION_ROOM_CONTEXT_TYPE)
-  );
+  )!;
 }
 
-export function channelVisibilityWhere(userId: string | AnyColumn): SQL {
-  // Workspace membership subquery — reused by branch 3.
+/**
+ * `userId` belongs to the space of the `channels` row: its member, or its
+ * owner; an agent, while a person it acts for does. The session rule asks it too (`access/session-visibility.ts`).
+ */
+export function belongsToRoomSpace(userId: string | AnyColumn): SQL {
   const memberOfWs = qb
     .select({ one: drizzleSql`1` })
     .from(workspaceMembers)
@@ -414,35 +421,63 @@ export function channelVisibilityWhere(userId: string | AnyColumn): SQL {
     .select({ one: drizzleSql`1` })
     .from(workspaces)
     .where(
-      and(eq(workspaces.id, channels.workspaceId), ownsSpaceWhere(userId))
+      and(eq(workspaces.id, channels.workspaceId), personOwnsSpaceWhere(userId))
     );
+  return or(exists(memberOfWs), exists(ownerOfWs))!;
+}
+
+export function channelVisibilityWhere(userId: string | AnyColumn): SQL {
+  const owns = eq(channels.userId, userId);
+  const seated = exists(
+    qb
+      .select({ one: drizzleSql`1` })
+      .from(channelMembers)
+      .where(
+        and(
+          eq(channelMembers.channelId, channels.id),
+          eq(channelMembers.memberId, userId)
+        )
+      )
+  );
+  const sharedType = inArray(channels.channelType, [...SHARED_CHANNEL_TYPES]);
 
   const visible = or(
-    // 1. Own it.
-    eq(channels.userId, userId),
-    // 2. Explicit member (recorded in channel_members).
-    exists(
-      qb
-        .select({ one: drizzleSql`1` })
-        .from(channelMembers)
-        .where(
-          and(
-            eq(channelMembers.channelId, channels.id),
-            eq(channelMembers.memberId, userId)
-          )
-        )
+    // 1. Own it, unless it is a shared room of a space (3). A Discord server's
+    //    room keeps its owner: the account that keeps the bridge reads it.
+    and(
+      owns,
+      or(
+        isNull(channels.workspaceId),
+        not(sharedType),
+        not(notSessionRoom()),
+        not(notObjectRoom())
+      )
     ),
-    // 3. Shared-type channel in a workspace the caller belongs to (member OR
-    //    owner — NOT pod-visible, which would leak channels to bystanders).
+    // 2. A seat that needs no space (or the room of an agent acting for nobody).
+    and(
+      or(owns, seated),
+      or(
+        isNull(channels.workspaceId),
+        and(
+          eq(channels.channelType, ChannelType.EXTERNAL),
+          not(treatedAs("with_the_space"))
+        ),
+        actsForNobody(userId)
+      )
+    ),
+    // 2 and 3. In a room of a space, for who belongs to it (member OR owner,
+    //    NOT pod-visible, which would leak channels to bystanders): a seat, or
+    //    a shared-type channel. One probe of the space for the two of them.
     and(
       or(
-        inArray(channels.channelType, [...SHARED_CHANNEL_TYPES]),
-        treatedAs("with_the_space")
+        seated,
+        and(
+          or(sharedType, treatedAs("with_the_space")),
+          notSessionRoom(),
+          notObjectRoom()
+        )
       ),
-      isNotNull(channels.workspaceId),
-      notSessionRoom(),
-      notObjectRoom(),
-      or(exists(memberOfWs), exists(ownerOfWs))
+      belongsToRoomSpace(userId)
     ),
     // 4. Pod-wide-shared: a SHARED-type channel with a NULL workspace. The type
     //    gate keeps personal NULL-workspace channels (branch 1) owner-only.
@@ -451,10 +486,7 @@ export function channelVisibilityWhere(userId: string | AnyColumn): SQL {
     and(
       isNull(channels.workspaceId),
       wholePodReaderWhere(userId),
-      or(
-        inArray(channels.channelType, [...SHARED_CHANNEL_TYPES]),
-        treatedAs("with_the_space")
-      ),
+      or(sharedType, treatedAs("with_the_space")),
       notSessionRoom(),
       notObjectRoom()
     ),

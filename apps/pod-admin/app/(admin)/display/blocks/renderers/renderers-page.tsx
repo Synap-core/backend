@@ -1,63 +1,109 @@
 "use client";
 
 /**
- * Display › Building blocks › Renderers, in two tabs (founder, 14 Dec 2026):
- *   Renderers       Synap's renderers on this pod (version, updates, Undo,
- *                   pause), the pod's packs (with two packs or more,
- *                   decision d69849d3), the Local pack, and whether the
- *                   catalog they come from is signed
- *   Who draws what  which pack draws each kind of content, with Save; with
- *                   one pack, an invitation to add a second
- * The tab is in the address (`?tab=who-draws`, `UrlTabs`, as Marketplace and
- * a space do), so a link lands on it. The one door for Synap's renderers:
- * Pod updates links here. The cards are the Renderers folder's own
- * (`display/renderers/_lib/`); this page only places them.
+ * Building blocks › Renderers: what a renderer is and what draws
+ * each type, read only, for everyone (`renderers.status`). Choosing and
+ * updating are a pod admin's, in Settings: an admin gets one door there,
+ * which keeps the address's query.
  */
+import { FileText, LayoutDashboard, LayoutGrid } from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import { settingsHref } from "../../../../../lib/console-nav";
 import { useT } from "../../../../../lib/i18n/locale-provider";
-import { ResourceRowSkeleton } from "../../../components/resource-row";
-import { UrlTabs } from "../../../components/url-tabs";
-import { RenderersCard } from "../../renderers/_lib/renderers-card";
-import { CatalogTrustCard } from "../../renderers/_lib/catalog-trust-card";
-import { LocalPackCard } from "../../renderers/_lib/local-pack-card";
-import { CATALOGS, PacksCard } from "../../renderers/_lib/packs-card";
-import { WhoDrawsCard } from "../../renderers/_lib/who-draws-card";
+import { trpc } from "../../../../../lib/trpc";
+import { readRenderersStatus } from "../../../../_lib/object/content/use-object-renderer";
 import {
-  RENDERERS_TAB,
-  RENDERERS_TAB_PARAM,
-  WHO_DRAWS_TAB,
-} from "../../renderers/_lib/packs-model";
+  ResourceRow,
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../../../components/resource-row";
+import { useConsoleRole } from "../../../components/side-nav-role";
+import { LINK_UNDERLINE } from "../../_lib/focus";
+import { en as rendererEn, fr as rendererFr } from "../../renderers/_lib/copy";
+import { rendererPackName } from "../../renderers/_lib/renderers-model";
+import { CATALOGS } from "./copy";
+import { TYPE_FAMILIES, drawnBy } from "./drawn-by";
+
+const RENDERER_CATALOGS = { en: rendererEn, fr: rendererFr };
+const ICONS = {
+  views: LayoutDashboard,
+  documents: FileText,
+  records: LayoutGrid,
+};
 
 export default function DisplayRenderersPage() {
-  const t = useT(CATALOGS);
   return (
-    // `UrlTabs` reads the address.
+    // The door reads the address.
     <Suspense fallback={<ResourceRowSkeleton count={3} />}>
-      <UrlTabs
-        param={RENDERERS_TAB_PARAM}
-        ariaLabel={t("tabs.label")}
-        tabs={[
-          {
-            key: RENDERERS_TAB,
-            label: t("renderers.title"),
-            content: (
-              <div className="flex flex-col gap-4">
-                <RenderersCard />
-                {/* With two packs or more: the packs and the default. */}
-                <PacksCard />
-                {/* A pack on this computer, for this browser only (pod admins). */}
-                <LocalPackCard />
-                <CatalogTrustCard />
-              </div>
-            ),
-          },
-          {
-            key: WHO_DRAWS_TAB,
-            label: t("packs.who.title"),
-            content: <WhoDrawsCard />,
-          },
-        ]}
-      />
+      <WhatDraws />
     </Suspense>
+  );
+}
+
+function WhatDraws() {
+  const t = useT(CATALOGS);
+  const renderers = useT(RENDERER_CATALOGS);
+  const admin = useConsoleRole() === "admin";
+  const query = useSearchParams()?.toString();
+  const status = trpc.renderers.status.useQuery(undefined, { retry: false });
+  const parsed = readRenderersStatus(status.data);
+  const families = parsed ? drawnBy(parsed) : null;
+  const name = (slug: string) => rendererPackName(slug, renderers);
+  const settings = settingsHref("renderers");
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="max-w-2xl type-caption leading-relaxed text-foreground/80">
+        {t("explain")}
+      </p>
+      {status.isLoading ? (
+        <ResourceRowSkeleton count={3} />
+      ) : status.isError || !families ? (
+        <ResourceRowError
+          message={t("failed")}
+          onRetry={() => void status.refetch()}
+        />
+      ) : (
+        <ul
+          className="-mx-2 flex flex-col divide-y divide-foreground/[0.05]"
+          aria-label={t("types.label")}
+        >
+          {TYPE_FAMILIES.map((family) => (
+            <li key={family}>
+              <ResourceRow
+                Icon={ICONS[family]}
+                primary={t(`types.${family}`)}
+                secondary={
+                  families[family].length > 0
+                    ? t("drawnBy", {
+                        names: families[family].map(name).join(", "),
+                      })
+                    : t("plain")
+                }
+                wrap
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="type-meta text-foreground/65">
+        {admin ? (
+          <>
+            {t("admin.note")}{" "}
+            <Link
+              href={query ? `${settings}?${query}` : settings}
+              prefetch={false}
+              className={`font-medium text-foreground ${LINK_UNDERLINE}`}
+            >
+              {t("admin.door")}
+            </Link>
+          </>
+        ) : (
+          t("member.note")
+        )}
+      </p>
+    </div>
   );
 }

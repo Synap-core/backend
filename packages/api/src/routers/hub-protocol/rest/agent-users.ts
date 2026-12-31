@@ -31,6 +31,7 @@ import {
   setAgentAssignment,
 } from "../../../services/agent-dispatch/agent-assignment.js";
 import { checkLinkEndpointVisible } from "./link-endpoint-visibility.js";
+import { agentPrivacyFor } from "../../../services/agent-dispatch/agent-privacy.js";
 import { TRPCError } from "@trpc/server";
 import {
   AGENT_WRITE_MODE_CHOICES,
@@ -310,6 +311,7 @@ export function registerAgentUsersRoutes(app: HubHono): void {
           name: users.name,
           agentMetadata: users.agentMetadata,
           role: workspaceMembers.role,
+          createdByUserId: users.createdByUserId,
         })
         .from(users)
         // An agent is never a member: it is where its person is.
@@ -327,12 +329,15 @@ export function registerAgentUsersRoutes(app: HubHono): void {
       const dispatch = await loadAgentDispatchSummaries(
         agents.map((r) => r.id)
       );
+      const project = await agentPrivacyFor(userId, agents);
       return c.json(
-        agents.map((r) => ({
-          ...r,
-          reach: dispatch.get(r.id)?.reach ?? "pull",
-          binding: dispatch.get(r.id)?.binding ?? null,
-        }))
+        agents.map(({ createdByUserId: _owner, ...r }) =>
+          project(r.id, {
+            ...r,
+            reach: dispatch.get(r.id)?.reach ?? "pull",
+            binding: dispatch.get(r.id)?.binding ?? null,
+          })
+        )
       );
     } catch (err) {
       logger.error({ err }, "listAgentUsers failed");

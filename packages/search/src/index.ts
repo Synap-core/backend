@@ -27,3 +27,4 @@ export * from "./types/index.js";
 
 // Utils
 export * from "./utils/workspace-scope.js";
+export * from "./utils/own-address.js";

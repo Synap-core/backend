@@ -46,7 +46,7 @@ export const en = {
   retry: "Try again",
   "disconnect.title": "Disconnect {name}?",
   "disconnect.consequence":
-    "Pull requests and checks stop coming in, and your agents can no longer push to its repositories. You can connect it again from Settings › Review.",
+    "Pull requests and checks stop coming in, and your agents can no longer push to its repositories. You can connect it again from Settings › How I review.",
   "disconnect.confirm": "Disconnect",
   "disconnect.done": "Disconnected {name}",
   "disconnect.failed": "Couldn’t disconnect {name}",
@@ -81,12 +81,12 @@ export const fr: Catalog<typeof en> = {
   "cameIn.title": "Ce qui est arrivé",
   "cameIn.emptyTitle": "Rien n’est encore arrivé",
   "cameIn.emptyBody":
-    "Les pull requests et les vérifications arriveront dès que le webhook de l’App GitHub sera actif pour ce serveur. Elles s’afficheront ici.",
+    "Les pull requests et les vérifications arriveront dès que le webhook de l’Application GitHub sera actif pour ce serveur. Elles s’afficheront ici.",
   "rail.label": "À propos de ce compte GitHub",
   "rail.account": "Compte",
   "rail.verifiedAs": "Vérifié comme",
   "verifiedAs.account_owner": "Propriétaire de {login}",
-  "verifiedAs.org_admin": "Admin de {login}",
+  "verifiedAs.org_admin": "Administrateur de {login}",
   "rail.repositories": "Dépôts",
   "repos.all": "Tous les dépôts de {login}",
   "repos.none": "Aucun dépôt pour l’instant",
@@ -101,7 +101,7 @@ export const fr: Catalog<typeof en> = {
   retry: "Réessayer",
   "disconnect.title": "Déconnecter {name} ?",
   "disconnect.consequence":
-    "Les pull requests et les vérifications n’arriveront plus, et vos agents ne pourront plus envoyer de code vers ses dépôts. Vous pourrez le reconnecter depuis Réglages › Revue.",
+    "Les pull requests et les vérifications n’arriveront plus, et vos agents ne pourront plus envoyer de code vers ses dépôts. Vous pourrez le reconnecter depuis Réglages › Ma façon de valider.",
   "disconnect.confirm": "Déconnecter",
   "disconnect.done": "{name} déconnecté",
   "disconnect.failed": "Impossible de déconnecter {name}",

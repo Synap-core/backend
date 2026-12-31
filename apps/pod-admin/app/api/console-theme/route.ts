@@ -1,5 +1,5 @@
 /**
- * Console theme — `/api/console-theme`, the door behind Settings › Appearance.
+ * Console theme — `/api/console-theme`, the door behind Settings › Look.
  *
  *   GET     what the pod holds, whether it is valid, and the bundled examples
  *   POST    check a file (nothing is stored): `{ ok, errors }`

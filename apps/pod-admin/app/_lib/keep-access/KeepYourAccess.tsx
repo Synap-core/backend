@@ -24,7 +24,7 @@ import { SectionCard } from "../../(admin)/components/section-card";
 import {
   useAccountRecoveryStatus,
   WaysInSection,
-} from "../../settings/security/SecurityView";
+} from "../../(admin)/settings/security/SecurityView";
 import { PASSWORD_HREF } from "./keep-access-model";
 import { en, fr } from "./copy";
 import { usePasswordOffer } from "./use-password-offer";
