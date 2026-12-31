@@ -141,7 +141,6 @@ import { NotificationService } from "../notifications/NotificationService.js";
 import { observationValidatedOnThisPod } from "../services/pod-purpose/pod-purpose.js";
 import { notifyProposalCreatedOrdered } from "../notifications/notify-proposal-created-ordered.js";
 import { settleSupersededProposals } from "../services/proposals/settle-superseded.js";
-import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../services/proposals/proposal-class.js";
 import {
   listAgentGovernanceOverrides,
   type AgentGovernanceOverride,
@@ -179,6 +178,7 @@ import { openLink, openPath } from "./deep-links.js";
 import type { RaiseProposalCapRequest } from "../services/proposals/recommend-raise-proposal-cap.js";
 import {
   ACTS_WITH_ACCOUNT_OF_KEY,
+  isRunRequest,
   personalRequestOwner,
 } from "@synap/database";
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
@@ -4673,7 +4673,12 @@ async function createPendingProposalRow(
   // A read that fails leaves the run unread (`undefined`): it files, and is
   // judged as its person's until it is read again (`settle-personal-requests`).
   let actsWithAccountOf: string | null | undefined;
-  if (input.proposalType === CAPABILITY_RUN_PROPOSAL_TYPE) {
+  if (
+    isRunRequest({
+      targetType: input.targetType,
+      proposalType: input.proposalType,
+    })
+  ) {
     const { personWhoseAccountRunUses } =
       await import("../services/capabilities/run-account.js");
     try {

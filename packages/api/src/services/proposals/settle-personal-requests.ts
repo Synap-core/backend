@@ -29,6 +29,7 @@ import {
   isNotNull,
   isUnreadRunRequest,
   NOT_PARTLY_APPLIED,
+  or,
   personalRequestOwnerSql,
   personalRequestSql,
   podMembers,
@@ -185,7 +186,13 @@ export async function settlePersonalRequests(
       .from(proposals)
       .where(
         and(
-          eq(proposals.proposalType, RUN_REQUEST_TYPE),
+          or(
+            eq(proposals.proposalType, RUN_REQUEST_TYPE),
+            and(
+              eq(proposals.targetType, "capability"),
+              eq(proposals.proposalType, "run")
+            )
+          ),
           isNotNull(proposals.subjectUserId),
           drizzleSql`(${proposals.data} -> ${ACTS_WITH_ACCOUNT_OF_KEY}::text) IS NULL`,
           after

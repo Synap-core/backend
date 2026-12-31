@@ -48,6 +48,9 @@ import { proposalUserFloor } from "../scope-conditions.js";
 import { completeProposalApproval } from "../apply-approval.js";
 import { settlePersonalRequests } from "../../../services/proposals/settle-personal-requests.js";
 import { resolveViewerReviewVerdicts } from "../review-authority.js";
+import { OpenAPIHono } from "@hono/zod-openapi";
+import { registerProposalsRoutes } from "../../hub-protocol/rest/proposals.js";
+import type { HubHono, HubVariables } from "../../hub-protocol/rest/_shared.js";
 
 const client = (
   database as unknown as {
@@ -599,5 +602,73 @@ describe("the person of a personal request", () => {
     expect(await decides(ANA)).toBe(true);
     // The space's owner, whom the policy names: not theirs.
     expect(await decides(BEN)).toBe(false);
+  });
+});
+
+describe("a request whose type runs with its person's account", () => {
+  it("is that person's whatever target it names", async () => {
+    const shapes = [
+      ["messaging.external.send", "entity"],
+      ["provider.action", "entity"],
+      // A capability run in its other form, with no reading of its account.
+      ["run", "capability"],
+    ] as const;
+    for (const [type, target] of shapes) {
+      const id = randomUUID();
+      // The run names a tool on her broker connection: read, it stays hers.
+      const run = type === "run";
+      await q(
+        `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+         values ($1,$2,'pending',$3,$4,$5,$6::jsonb,$7,$7)`,
+        [
+          id,
+          SHARED,
+          type,
+          target,
+          run ? BROKER_TOOL : randomUUID(),
+          JSON.stringify(
+            run ? { capabilityKind: "tool", capabilityId: BROKER_TOOL } : {}
+          ),
+          ANA,
+        ]
+      );
+      expect(await whoSees(id), `${target}/${type}`).toEqual({
+        ADMIN: [false, false, false, false],
+        ANA: [true, true, true, true],
+        BEN: [false, false, false, false],
+      });
+    }
+  });
+
+  it("is refused at the Hub's request door on any other target", async () => {
+    const hub: HubHono = new OpenAPIHono<{ Variables: HubVariables }>();
+    hub.use("*", async (c, next) => {
+      c.set("userId", ANA);
+      c.set("scopes", ["hub-protocol.read", "hub-protocol.write"]);
+      await next();
+    });
+    registerProposalsRoutes(hub);
+    for (const proposalType of [
+      "messaging.external.send",
+      "provider.action",
+      "capability.run",
+    ]) {
+      const res = await hub.request("/proposals", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          targetType: "entity",
+          targetId: randomUUID(),
+          proposalType,
+          workspaceId: SHARED,
+          data: { body: "hello" },
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { code?: string };
+      expect({ status: res.status, code: json.code }, proposalType).toEqual({
+        status: 400,
+        code: "REQUEST_TYPE_TARGET_MISMATCH",
+      });
+    }
   });
 });

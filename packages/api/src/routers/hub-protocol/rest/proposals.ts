@@ -79,6 +79,13 @@ export const MAX_PAGE_SIZE = 200;
  *  so this is a sanity bound on absurd input, not a cost ceiling. */
 export const MAX_OFFSET = 100_000;
 
+/** Request types whose executor is picked by the type: the target each is filed on. */
+const REQUEST_TYPE_TARGET: Readonly<Record<string, string>> = {
+  "messaging.external.send": "messaging",
+  "capability.run": "capability",
+  "provider.action": "provider",
+};
+
 /** The refusal of an `expectedRevision` that is not one. */
 const EXPECTED_REVISION_INVALID =
   "Invalid expectedRevision (non-negative integer)";
@@ -1520,6 +1527,20 @@ export function registerProposalsRoutes(app: HubHono): void {
           code: "CREDENTIAL_PROPOSAL_NOT_FILED_HERE",
         },
         403
+      );
+    }
+    // A request whose TYPE picks the executor that runs it (a send, a
+    // provider call, a capability run) is filed only on the target that
+    // executor reads: filed on another, its card would say one thing and its
+    // approval run another.
+    const typeTarget = REQUEST_TYPE_TARGET[body.proposalType];
+    if (typeTarget !== undefined && body.targetType !== typeTarget) {
+      return c.json(
+        {
+          error: `A ${body.proposalType} request is filed on a ${typeTarget} target only.`,
+          code: "REQUEST_TYPE_TARGET_MISMATCH",
+        },
+        400
       );
     }
     // Item 3 Part 3: confine a bound service key to its workspace before the write.

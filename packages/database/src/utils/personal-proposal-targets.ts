@@ -6,7 +6,9 @@
  * A request is PERSONAL when what it carries, or what approving it acts with,
  * is one person's own:
  *  - its target is theirs: their Library (`library`), or a message going out
- *    from their messaging account (`messaging`);
+ *    from their messaging account (`messaging`); or its TYPE runs with the
+ *    account of the person it runs as (`messaging.external.send`,
+ *    `provider.action`), whatever target it names;
  *  - it carries the records a connection of theirs read (a connection's
  *    import, `data.connectionSync`, stamped only by the sync door);
  *  - approving it runs with one person's account: the filing door read the
@@ -38,8 +40,32 @@ import { readConnectionSync } from "./connection-governance.js";
 /** The request type of a capability run (`CAPABILITY_RUN_PROPOSAL_TYPE`, @synap/api). */
 export const RUN_REQUEST_TYPE = "capability.run";
 
+/**
+ * Is this request a capability run, in either form an executor answers:
+ * `capability.run`, or `run` on a capability (the `capability/run` key)?
+ */
+export function isRunRequest(row: {
+  targetType: string | null;
+  proposalType: string | null;
+}): boolean {
+  return (
+    row.proposalType === RUN_REQUEST_TYPE ||
+    (row.targetType === "capability" && row.proposalType === "run")
+  );
+}
+
 /** Targets that are one person's own, whatever space the request is in. */
 const PERSONAL_TARGET_TYPES = ["library", "messaging"] as const;
+
+/**
+ * Request types whose approval acts with the account of the person it runs
+ * as, whatever target the row names: judged by the TYPE, because the type is
+ * what picks the executor (`messaging.external.send`, `provider.action`).
+ */
+const PERSONAL_REQUEST_TYPES = [
+  "messaging.external.send",
+  "provider.action",
+] as const;
 
 /** The request types a connection's import is filed as (`isConnectionSyncProposal`). */
 const CONNECTION_IMPORT_TYPES = ["import.graph", "capture.graph"] as const;
@@ -75,7 +101,7 @@ function stampedAccountOf(data: unknown): string | null {
  */
 export function isUnreadRunRequest(row: PersonalRequestRow): boolean {
   return (
-    row.proposalType === RUN_REQUEST_TYPE &&
+    isRunRequest(row) &&
     !(
       !!row.data &&
       typeof row.data === "object" &&
@@ -102,6 +128,9 @@ export function isPersonalRequest(row: PersonalRequestRow): boolean {
   return (
     (PERSONAL_TARGET_TYPES as readonly string[]).includes(
       row.targetType ?? ""
+    ) ||
+    (PERSONAL_REQUEST_TYPES as readonly string[]).includes(
+      row.proposalType ?? ""
     ) ||
     carriesConnectionImport(row) ||
     stampedAccountOf(row.data) !== null ||
@@ -143,6 +172,10 @@ export function personalRequestSql(): SQL {
       PERSONAL_TARGET_TYPES.map((t) => sql`${t}`),
       sql`, `
     )})
+    OR coalesce(${proposals.proposalType}, '') IN (${sql.join(
+      PERSONAL_REQUEST_TYPES.map((t) => sql`${t}`),
+      sql`, `
+    )})
     OR (
       coalesce(${proposals.proposalType}, '') IN (${sql.join(
         CONNECTION_IMPORT_TYPES.map((t) => sql`${t}`),
@@ -154,7 +187,10 @@ export function personalRequestSql(): SQL {
     )
     OR ${stampedSql()}
     OR (
-      ${proposals.proposalType} = ${sql.raw(`'${RUN_REQUEST_TYPE}'`)}
+      (
+        ${proposals.proposalType} = ${sql.raw(`'${RUN_REQUEST_TYPE}'`)}
+        OR (${proposals.targetType} = 'capability' AND ${proposals.proposalType} = 'run')
+      )
       AND (${proposals.data} -> ${KEY}) IS NULL
     )
   ), false)`;
