@@ -4,6 +4,7 @@
  * panel beside it, after it stayed on screen, once per arrival.
  */
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -142,7 +143,7 @@ describe("remembering what a person opens", () => {
 
   it("is mounted for every signed-in page", () => {
     expect(
-      readFileSync(new URL("../../providers.tsx", import.meta.url), "utf8")
+      readFileSync(join(__dirname, "../../providers.tsx"), "utf8")
     ).toContain("{identityId !== null && <RecordOpens />}");
   });
 });
