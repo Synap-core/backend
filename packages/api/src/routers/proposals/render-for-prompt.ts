@@ -12,7 +12,13 @@
  * side effect onto the hot IS context path. Mirrors the `graph-dispositions.ts`
  * extraction pattern.
  */
-import { db, eq, proposals } from "@synap/database";
+import {
+  db,
+  eq,
+  proposals,
+  and,
+  personalRequestVisibleWhere,
+} from "@synap/database";
 import { toolRunEdits } from "@synap-core/types/proposals/capability-run";
 import {
   isCompositeProposalData,
@@ -48,7 +54,12 @@ export async function renderProposalForPrompt(
   options: RenderProposalOptions = {}
 ): Promise<ProposalPromptContext | null> {
   const stored = await db.query.proposals.findFirst({
-    where: eq(proposals.id, proposalId),
+    where: options.readerUserId
+      ? and(
+          eq(proposals.id, proposalId),
+          personalRequestVisibleWhere(options.readerUserId)
+        )
+      : eq(proposals.id, proposalId),
   });
   if (!stored) return null;
   const [row] = options.readerUserId
