@@ -1022,6 +1022,8 @@ export const createProcs = {
           // Intentional refusals (key grant, a governed enrich) surface; only an
           // unexpected failure of the merge itself falls through to a create.
           if (mergeErr instanceof TRPCError) throw mergeErr;
+          // A held record: nothing was written on it, and nothing is created.
+          if (mergeErr instanceof EntityMatchHeld) throw mergeErr;
           logger.warn(
             { mergeErr },
             "[entities.create] strong identity merge failed — proceeding to create"
