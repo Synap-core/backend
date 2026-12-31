@@ -59681,6 +59681,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				agentUserId: string | null;
+				contentWithheld: boolean;
 				correlationId: string | null;
 				createdAt: Date;
 				createdByKind: ProvenanceKind | null;
@@ -59719,11 +59720,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				items: {
+					contentWithheld: boolean;
 					createdAt: Date;
 					id: string;
 					preview: string | null;
 					profileSlug: string;
-					propertiesPreview: string;
+					propertiesPreview: string | null;
 					status: string | null;
 					title: string | null;
 					updatedAt: Date;
