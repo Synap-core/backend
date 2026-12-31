@@ -146,7 +146,10 @@ const q = <T>(sql: string, params?: unknown[]) =>
 const USER = randomUUID();
 const AGENT = randomUUID();
 
-async function session(withRoom = true): Promise<string> {
+async function session(
+  withRoom = true,
+  expectedOutputs: unknown[] = []
+): Promise<string> {
   const id = randomUUID();
   const channelId = withRoom ? randomUUID() : null;
   if (channelId) {
@@ -159,8 +162,8 @@ async function session(withRoom = true): Promise<string> {
   await q(
     `insert into focus_sessions
        (id, user_id, title, goal, status, expected_outputs, criteria, metadata, agent_ids, channel_id, started_at, created_at, updated_at)
-     values ($1, $2, 's', 'g', 'active', '[]'::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', $3, now(), now(), now())`,
-    [id, USER, channelId]
+     values ($1, $2, 's', 'g', 'active', $4::jsonb, '[]'::jsonb, '{}'::jsonb, '{}', $3, now(), now(), now())`,
+    [id, USER, channelId, JSON.stringify(expectedOutputs)]
   );
   return id;
 }
@@ -294,6 +297,72 @@ describe("what a session creates is one line in its room", () => {
         objectKind: "decision",
       });
     }
+  });
+
+  // Session 1109d06b (31 Dec 2026): each Yes to "Keep the run going" got a
+  // "Created decision Continue at Choose the body?" line beside the card that
+  // already said "Decided: Keep the run going → Yes".
+  it("a decision filed from the person's answer to this session's ask: no record line (the answered card says it)", async () => {
+    const answeredAt = "2026-12-31T15:09:32.000Z";
+    const slot = {
+      label: "Keep the run going",
+      kind: "decision",
+      status: "done",
+      ask: { mode: "confirm", prompt: "Continue at Choose the body?" },
+      answer: {
+        value: { type: "confirm", confirmed: true },
+        answeredAt,
+        answeredBy: USER,
+      },
+    };
+    const s = await session(true, [slot]);
+    await record(
+      s,
+      "entity",
+      await decision(
+        {
+          decisionStatus: "accepted",
+          sourceSessionId: s,
+          decidedAt: answeredAt,
+        },
+        false
+      )
+    );
+    expect(await lines(s)).toEqual([]);
+  });
+
+  it("CONTROL: a decided decision of another session, or of no answer here, keeps its line", async () => {
+    const answeredAt = "2026-12-31T15:09:32.000Z";
+    const s = await session(true, [
+      { label: "Keep the run going", answer: { answeredAt } },
+    ]);
+    // Filed from an answer in ANOTHER session.
+    await record(
+      s,
+      "entity",
+      await decision(
+        {
+          decisionStatus: "accepted",
+          sourceSessionId: randomUUID(),
+          decidedAt: answeredAt,
+        },
+        false
+      )
+    );
+    // Homed here, but no answer of this session filed it.
+    await record(
+      s,
+      "entity",
+      await decision(
+        {
+          decisionStatus: "accepted",
+          sourceSessionId: s,
+          decidedAt: "2026-12-30T09:00:00.000Z",
+        },
+        false
+      )
+    );
+    expect(await lines(s)).toHaveLength(2);
   });
 
   it("the same object recorded again writes none", async () => {

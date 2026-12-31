@@ -122,12 +122,24 @@ export interface EntityUpsertInput {
    * on the created row (materializeEntity invariant 3).
    */
   projectId?: string | null;
+  /**
+   * The ONE question asked of a record this upsert would match, inside the
+   * upsert's own transaction and before anything is written on it:
+   *  - `own`: match it and write, as always;
+   *  - `held`: write nothing on it (no signal, link or role); the result is
+   *    `action: "held"` with the record, for the caller to remember;
+   *  - `none`: not a match; matching goes on, and the item is created when
+   *    nothing else matches.
+   * Asked of the exact link match and of each strong identity match; absent =
+   * every record matches.
+   */
+  matchGuard?: (entityId: string) => Promise<"own" | "held" | "none">;
 }
 
 export interface EntityUpsertResult {
   entity: Entity;
   /** 'created' = new entity. 'updated' = same externalId seen before. 'matched' = cross-source signal match. */
-  action: "created" | "updated" | "matched";
+  action: "created" | "updated" | "matched" | "held";
   /**
    * Whether this call WROTE anything: always true for `created` and
    * `matched` (a new link); for `updated` (an exact re-import), only when its
@@ -285,16 +297,37 @@ export class EntityUpsertService {
         : l.nangoConnectionId === DIRECT_IMPORT_CONNECTION_ID
           ? 1
           : 2;
-    const match = [...links]
-      .sort((a, b) => linkRank(a) - linkRank(b))
-      .map((link) => ({ link, entity: entityById.get(link.entityId) }))
-      .find(
-        ({ link, entity }) =>
-          !!entity &&
-          (entity.userId === input.userId ||
-            (!!input.connectionId &&
-              link.nangoConnectionId === input.connectionId))
-      );
+    let match:
+      | {
+          link: (typeof links)[number];
+          entity: (typeof linkedEntities)[number] | undefined;
+        }
+      | undefined;
+    for (const link of [...links].sort((a, b) => linkRank(a) - linkRank(b))) {
+      const entity = entityById.get(link.entityId);
+      if (
+        !entity ||
+        !(
+          entity.userId === input.userId ||
+          (!!input.connectionId &&
+            link.nangoConnectionId === input.connectionId)
+        )
+      )
+        continue;
+      if (input.matchGuard) {
+        const verdict = await input.matchGuard(entity.id);
+        if (verdict === "none") continue;
+        if (verdict === "held") {
+          return {
+            entity: entity as Entity,
+            action: "held",
+            changed: false,
+          };
+        }
+      }
+      match = { link, entity };
+      break;
+    }
 
     if (match) {
       const existingLink = match.link;
@@ -370,13 +403,25 @@ export class EntityUpsertService {
         { type: "external_id", value: `${input.source}:${input.externalId}` },
       ]);
       if (byExternalId && byExternalId.userId === input.userId) {
-        return adoptMatch(byExternalId);
+        const verdict = input.matchGuard
+          ? await input.matchGuard(byExternalId.id)
+          : "own";
+        if (verdict === "held")
+          return { entity: byExternalId, action: "held", changed: false };
+        if (verdict === "own") return adoptMatch(byExternalId);
       }
     }
     // Person identity (email, phone, url, handle) is one subject pod-wide.
     if (normalizedSignals.length > 0) {
       const bySignal = await strongMatch(normalizedSignals);
-      if (bySignal) return adoptMatch(bySignal);
+      if (bySignal) {
+        const verdict = input.matchGuard
+          ? await input.matchGuard(bySignal.id)
+          : "own";
+        if (verdict === "held")
+          return { entity: bySignal, action: "held", changed: false };
+        if (verdict === "own") return adoptMatch(bySignal);
+      }
     }
 
     // ── Step 3: Create new entity ─────────────────────────────────────────────
@@ -572,9 +617,14 @@ export class EntityUpsertService {
  */
 export function extractSignalsFromProperties(
   properties: Record<string, unknown>,
-  source: string
+  source: string,
+  /** The record's kind: a page kind's `url` is its identity (`URL_IDENTITY_KINDS`). */
+  kind?: string
 ): IdentitySignal[] {
-  const signals = extractIdentitySignals(properties);
+  const signals = extractIdentitySignals(
+    properties,
+    kind ? { kind } : undefined
+  );
 
   // Telegram-specific: phone stored as telegramPhone property
   if (

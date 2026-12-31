@@ -102,32 +102,21 @@ export const contextRouter = router({
         ((ctx as Record<string, unknown>).workspaceId as string | null) ??
         null;
       const threadUserId = thread?.userId ?? ctx.userId!;
-      // The channel and its messages are read AS THE THREAD'S OWNER: the floor
-      // above already admitted the caller to this channel, and the owner's
-      // context is what the channel reads key on. Nothing else is: the recent
-      // entities and the linked items below are read as the CALLER (audit F6,
-      // 2026-10-28) — read as the owner, they handed any member who could see
-      // a shared channel the owner's 10 newest entity titles, including ones
-      // in spaces that member is not in.
+      // The messages, the recent entities and the linked items below are read
+      // as the CALLER, whom the floor above admitted (audit F6, 2026-10-28):
+      // whoever made the conversation is not asked, and what is theirs is not
+      // the caller's.
       const callerContext = await createHubProtocolCallerContext(
-        threadUserId,
+        ctx.userId!,
         ctx.scopes || [],
         workspaceId
       );
       const chatCaller = channelsRouter.createCaller(callerContext);
-      const entitiesCaller = entitiesRouter.createCaller(
-        await createHubProtocolCallerContext(
-          ctx.userId!,
-          ctx.scopes || [],
-          workspaceId
-        )
-      );
+      const entitiesCaller = entitiesRouter.createCaller(callerContext);
       const asCaller = scopedDb(AccessContext.from(ctx));
 
       // Independent of each other, so they run together: every AI turn waits
-      // for this door before its first word. `getMessages` checks the owner's
-      // own channel floor (`queryChannelMessages`), so no separate channel read
-      // is made for it.
+      // for this door before its first word.
       const [messagesResult, contextItems, recentEntities] = await Promise.all([
         chatCaller.getMessages({
           threadId: input.threadId,
