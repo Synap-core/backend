@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -23,41 +23,82 @@ import {
 
 type N = { parentNode: unknown };
 
-/** What the translator does to a text node React holds. */
-function translate(text: ChildNode): void {
-  const font = document.createElement("font");
-  text.replaceWith(font);
-  font.appendChild(text);
+/**
+ * What a browser's translator does to a whole page: every text node leaves its
+ * place for a <font> holding the translated words, in whatever language.
+ */
+function translate(page: Element): void {
+  const walk = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  while (walk.nextNode()) texts.push(walk.currentNode as Text);
+  for (const text of texts) {
+    const outer = document.createElement("font");
+    const inner = document.createElement("font");
+    inner.textContent = `[${text.data}]`;
+    outer.appendChild(inner);
+    text.replaceWith(outer);
+  }
 }
 
-/** The sign-in form's shape: a line appears before a bare text node. */
-function Page({ failed }: { failed: boolean }) {
+/** A form's shape: a line comes and goes before bare text, a label changes. */
+function Form({ words }: { words: readonly [string, string, string] }) {
+  const [step, setStep] = useState(0);
+  const [submit, failed, busy] = words;
   return (
-    <p>
-      {failed ? <b>Wrong password</b> : null}
-      {"Sign in"}
-    </p>
+    <form>
+      <p>
+        {step % 2 ? <b>{failed}</b> : null}
+        {submit}
+        {step % 2 ? null : <i>{step}</i>}
+      </p>
+      <button type="button" onClick={() => setStep(step + 1)}>
+        {step % 2 ? busy : submit}
+      </button>
+    </form>
   );
 }
 
-/** Draw, translate, then draw the failure line; what the page then says. */
-async function translatedThenUpdated(): Promise<string> {
+const ENGLISH = ["Sign in", "Wrong password", "Signing in…"] as const;
+
+/** Draw, translate, then press the form's button `presses` times. */
+async function translatedThenPressed(
+  words: readonly [string, string, string],
+  presses: number
+): Promise<string> {
   const host = document.createElement("div");
+  document.body.appendChild(host);
   const root = createRoot(host);
-  await act(async () => root.render(<Page failed={false} />));
-  translate(host.querySelector("p")!.firstChild!);
-  await act(async () => root.render(<Page failed />));
-  return host.textContent ?? "";
+  await act(async () => root.render(<Form words={words} />));
+  let page = "";
+  for (let i = 0; i < presses; i++) {
+    translate(host);
+    await act(async () => host.querySelector("button")!.click());
+    page = host.textContent ?? "";
+  }
+  await act(async () => root.unmount());
+  host.remove();
+  return page;
 }
 
 describe("a translated page", () => {
   it("crashes React without the guard, and not with it", async () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-    await expect(translatedThenUpdated()).rejects.toThrow();
+    await expect(translatedThenPressed(ENGLISH, 1)).rejects.toThrow();
     quiet.mockRestore();
     installTranslationGuard();
-    expect(await translatedThenUpdated()).toBe("Wrong passwordSign in");
+    expect(await translatedThenPressed(ENGLISH, 1)).toContain("Wrong password");
   });
+
+  it.each([
+    ["French", ["Se connecter", "Mot de passe incorrect", "Connexion…"]],
+    ["Japanese", ["サインイン", "パスワードが違います", "サインイン中…"]],
+    ["Arabic", ["تسجيل الدخول", "كلمة المرور خاطئة", "جارٍ الدخول…"]],
+  ] as const)(
+    "in %s: translated again and again, it still answers",
+    async (_language, words) => {
+      expect(await translatedThenPressed(words, 5)).toContain(words[1]);
+    }
+  );
 
   it("is guarded from the root layout, outside the providers", () => {
     const here = dirname(fileURLToPath(import.meta.url));

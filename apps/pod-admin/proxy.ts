@@ -50,7 +50,9 @@ import {
   PUBLIC_COPY_RESPONSE_HEADERS,
   PUBLIC_PAGE_COPY,
   PUBLIC_PAGE_HEADER,
+  READER_LOCALE_HEADER,
   isPublicCopyPath,
+  speaksReaderLocale,
   withoutPodHeaders,
 } from "./lib/public-copy";
 import {
@@ -92,12 +94,11 @@ export async function proxy(req: NextRequest) {
   // the headers only the proxy sets (identity, role, the public-page mark)
   // reaches it from a client.
   if (isMatcherExcluded(req.nextUrl.pathname)) {
-    return withFrameCsp(
-      NextResponse.next({
-        request: { headers: withoutPodHeaders(req.headers) },
-      }),
-      req
-    );
+    const headers = withoutPodHeaders(req.headers);
+    if (speaksReaderLocale(req.nextUrl.pathname)) {
+      headers.set(READER_LOCALE_HEADER, "1");
+    }
+    return withFrameCsp(NextResponse.next({ request: { headers } }), req);
   }
   // A published copy (`/d/<token>`): never gated, never indexed, and its
   // layout told to mount nothing that reads the pod (`lib/public-copy.ts`).
@@ -230,6 +231,8 @@ async function gate(req: NextRequest): Promise<NextResponse> {
   if (operations) requestHeaders.set(CONSOLE_OPERATIONS_HEADER, operations);
   // Only the proxy marks a public copy page; a gated page never carries it.
   requestHeaders.delete(PUBLIC_PAGE_HEADER);
+  if (speaksReaderLocale(path)) requestHeaders.set(READER_LOCALE_HEADER, "1");
+  else requestHeaders.delete(READER_LOCALE_HEADER);
 
   return NextResponse.next({ request: { headers: requestHeaders } });
 }
