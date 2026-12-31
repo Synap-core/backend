@@ -224,4 +224,14 @@ describe("a key that may name another person reads under the person it names", (
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("names one person");
   });
+
+  it("a body is read whatever its content type says: no type, two names, refused", async () => {
+    const res = await app(true).request(`/api/hub/threads?userId=${FW}`, {
+      method: "POST",
+      headers: { authorization: "Bearer synap_key" },
+      body: JSON.stringify({ userId: ED }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("names one person");
+  });
 });
