@@ -30,6 +30,9 @@ import { SignInCard } from "./sign-in-card";
 
 const CATALOGS = { en, fr };
 
+/** The offer is optional: past this wait the person goes on without it. */
+export const OFFER_WAIT_MS = 6_000;
+
 /** This browser's storage, or null where reading it throws (some private modes). */
 function browserStorage(): Storage | null {
   try {
@@ -59,10 +62,15 @@ export function CloudPasskeyStep({
 
   useEffect(() => {
     let live = true;
+    const patience = setTimeout(() => {
+      live = false;
+      goReturn();
+    }, OFFER_WAIT_MS);
     void recoveryApi
       .status()
       .then((status) => {
         if (!live) return;
+        clearTimeout(patience);
         const next = cloudPasskeyOffer({
           status,
           passkeySupported: isPasskeySupported(),
@@ -73,10 +81,13 @@ export function CloudPasskeyStep({
       })
       .catch(() => {
         // The offer is optional: a failed read never holds the person here.
-        if (live) goReturn();
+        if (!live) return;
+        clearTimeout(patience);
+        goReturn();
       });
     return () => {
       live = false;
+      clearTimeout(patience);
     };
   }, [goReturn, identityId]);
 

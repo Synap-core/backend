@@ -10,7 +10,8 @@
  *    and nothing navigates (rules out "always straight on");
  *  - an account with a way in goes straight on (rules out "always the step");
  *  - "Not now" leaves and is remembered for this account;
- *  - a passkey added leaves.
+ *  - a passkey added leaves;
+ *  - a pod that never answers holds nobody: they go on after a short wait.
  *
  * Stood in: the status read, the router, the passkeys card (its own tests
  * cover adding) and the browser's passkey support.
@@ -31,7 +32,10 @@ const nav = vi.hoisted(() => {
   };
   return Object.assign(state, { router });
 });
-const pod = vi.hoisted(() => ({ podHeldFactor: false as boolean }));
+const pod = vi.hoisted(() => ({
+  podHeldFactor: false as boolean,
+  silent: false as boolean,
+}));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/login",
@@ -41,16 +45,24 @@ vi.mock("next/navigation", () => ({
 vi.mock("../../lib/passkey", () => ({ isPasskeySupported: () => true }));
 vi.mock("../../lib/account-recovery", () => ({
   recoveryApi: {
-    status: async () => ({
-      ok: true,
-      data: {
-        recoveryCodes: { set: false, remaining: 0, total: 0, createdAt: null },
-        courier: { configured: false, status: "catchall" },
-        cloud: { trust: "sign_in", available: true, canEdit: true },
-        session: { privileged: true, cloudOnly: true, canManage: true },
-        account: { podHeldFactor: pod.podHeldFactor },
-      } satisfies AccountRecoveryStatus,
-    }),
+    status: async () => {
+      if (pod.silent) await new Promise(() => {});
+      return {
+        ok: true,
+        data: {
+          recoveryCodes: {
+            set: false,
+            remaining: 0,
+            total: 0,
+            createdAt: null,
+          },
+          courier: { configured: false, status: "catchall" },
+          cloud: { trust: "sign_in", available: true, canEdit: true },
+          session: { privileged: true, cloudOnly: true, canManage: true },
+          account: { podHeldFactor: pod.podHeldFactor },
+        } satisfies AccountRecoveryStatus,
+      };
+    },
   },
 }));
 vi.mock("../_lib/passkeys/passkeys-card", () => ({
@@ -63,7 +75,7 @@ vi.mock("../_lib/passkeys/passkeys-card", () => ({
 }));
 
 import { cloudPasskeySkipKey } from "../_lib/passkeys/cloud-passkey-offer";
-import { CloudPasskeyStep } from "./CloudPasskeyStep";
+import { CloudPasskeyStep, OFFER_WAIT_MS } from "./CloudPasskeyStep";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -89,9 +101,11 @@ let root: Root | null = null;
 beforeEach(() => {
   nav.replaced = [];
   pod.podHeldFactor = false;
+  pod.silent = false;
   window.localStorage.clear();
 });
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root?.unmount());
   root = null;
   document.body.innerHTML = "";
@@ -146,6 +160,21 @@ describe("/login after a Synap Cloud sign-in", () => {
   it("a passkey added leaves for the destination", async () => {
     await mount();
     await act(async () => $("[data-test-added]")!.click());
+    expect(nav.replaced).toEqual([DESTINATION]);
+  });
+
+  it("a pod that never answers holds nobody", async () => {
+    pod.silent = true;
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<CloudPasskeyStep returnTo={DESTINATION} identityId={ID} />);
+    });
+    await act(async () => void vi.advanceTimersByTime(OFFER_WAIT_MS - 1));
+    expect(nav.replaced).toEqual([]);
+    await act(async () => void vi.advanceTimersByTime(1));
     expect(nav.replaced).toEqual([DESTINATION]);
   });
 });
