@@ -44,33 +44,3 @@ export async function withAdvisoryLock<T>(
     else await sql`SELECT pg_terminate_backend(${holder})`;
   }
 }
-
-/**
- * As {@link withAdvisoryLock}, over several keys taken on ONE reserved
- * connection, in the order given: two callers that order their keys the same
- * way cannot deadlock.
- */
-export async function withAdvisoryLocks<T>(
-  space: string,
-  keys: readonly string[],
-  fn: () => Promise<T>
-): Promise<T> {
-  const conn = await sql.reserve();
-  let holder: number | null = null;
-  try {
-    const [row] = await conn<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-    holder = row!.pid;
-    for (const key of keys) {
-      await conn`SELECT pg_advisory_lock(hashtext(${space}), hashtext(${key}))`;
-    }
-    try {
-      return await fn();
-    } finally {
-      await conn`SELECT pg_advisory_unlock_all()`;
-      holder = null;
-    }
-  } finally {
-    if (holder === null) conn.release();
-    else await sql`SELECT pg_terminate_backend(${holder})`;
-  }
-}
