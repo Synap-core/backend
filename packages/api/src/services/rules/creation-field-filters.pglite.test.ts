@@ -274,7 +274,7 @@ describe("an event about a record kept for its person", () => {
     handleAutomationTriggerMatch({
       data: {
         eventType,
-        subjectId: eventType === CREATE ? entityId : randomUUID(),
+        subjectId: eventType.startsWith("entity.") ? entityId : randomUUID(),
         userId: PERSON,
         workspaceId,
         data: { entityId, profileSlug: "task", title: "t" },
@@ -295,6 +295,26 @@ describe("an event about a record kept for its person", () => {
     // CONTROL: a record of the space starts all three.
     await announce(CREATE, await record(WS), WS);
     expect([fired(mine), fired(theirs), fired(everyone)]).toEqual([2, 1, 1]);
+  });
+
+  it("moved to the trash, starts another member's automation only on a record they read", async () => {
+    const DELETE = "entity.delete.completed";
+    const theirs = await automation({
+      createdBy: OTHER,
+      filters: {},
+      config: { eventPattern: DELETE },
+    });
+    const trashed = async (workspaceId: string | null) => {
+      const id = await record(workspaceId);
+      await q(`update entities set deleted_at = now() where id = $1`, [id]);
+      return id;
+    };
+    await announce(DELETE, await trashed(null), WS);
+    expect(fired(theirs)).toBe(0);
+    // A record of the space in the trash still starts it: the read floor
+    // keeps a deleted record readable to who read it.
+    await announce(DELETE, await trashed(WS), WS);
+    expect(fired(theirs)).toBe(1);
   });
 
   it("reaching every space (a role attach), starts no other member's automation", async () => {
