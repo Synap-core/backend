@@ -35,7 +35,7 @@ import { events } from "../../schema/events.js";
 import { proposals } from "../../schema/proposals.js";
 import {
   personalRequestSql,
-  personalRequestVisibleWhere,
+  personalRequestReadableWhere,
 } from "../../utils/personal-proposal-targets.js";
 import { uuidFromTextSql } from "../../utils/uuid-from-text.js";
 
@@ -259,7 +259,7 @@ export function reactionRequestVisibleWhere(
   const readable =
     userId === null
       ? sql`NOT ${personalRequestSql()}`
-      : personalRequestVisibleWhere(userId);
+      : personalRequestReadableWhere(userId);
   return sql`NOT EXISTS (
     SELECT 1 FROM ${proposals}
      WHERE ${proposals.id} IN (${refId("source")}, ${refId("target")}, ${uuidFromTextSql(sql`${data}->>'proposalId'`)})

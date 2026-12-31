@@ -36,7 +36,7 @@ import {
   proposals,
   users,
   workspaces,
-  personalRequestVisibleWhere,
+  personalRequestReadableWhere,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
 import { isOwedByYouIn } from "@synap-core/types/units";
@@ -183,7 +183,7 @@ export async function nameOfAwaited(
       .where(
         and(
           eq(proposals.id, target.ref.proposalId),
-          personalRequestVisibleWhere(ownerId)
+          personalRequestReadableWhere(ownerId)
         )
       )
       .limit(1);

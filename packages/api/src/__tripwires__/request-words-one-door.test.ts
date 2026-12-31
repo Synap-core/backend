@@ -22,7 +22,7 @@ const SHOWS_WORDS = [
 /** A whole payload loaded, and a name or a summary read off it by hand. */
 const LOADS_WHOLE = /\bdata:\s*proposals\.data\b/;
 const READS_WORDS =
-  /\btargetName\b|\b(?:data|payload|inner|request|record)\??\.(?:title|name|summary|reasoning)\b/;
+  /\btargetName\b|\b(?:data|payload|inner|request|record)\??\.(?:title|name|summary|reasoning|body|content|text)\b/;
 const ASKS =
   /\b(?:redactUnreadableSessionTargets|leaveUnreadableRequestsUnnamed)\(/;
 
@@ -40,6 +40,8 @@ const EXEMPT: Record<string, string> = {
     "looks for a cell a pending request defines; answers yes or no",
   "services/webhooks/connect-inbound-source.ts":
     "its own requests, about an inbound source and no record",
+  "services/forms/guest-retention.ts":
+    "clears old guest answers; hands nobody's words back",
   "services/import/suggest-views.ts":
     "asks whether a view was already suggested; answers yes or no",
   "services/duplicates/find-duplicate-candidates.ts":

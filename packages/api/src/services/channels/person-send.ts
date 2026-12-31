@@ -11,6 +11,7 @@ import {
   and,
   eq,
   inArray,
+  personalRequestReadableWhere,
   UNDECIDED_PROPOSAL_STATUSES,
 } from "@synap/database";
 import { proposals } from "@synap/database/schema";
@@ -44,7 +45,8 @@ export async function findOpenDraftOnChannel(args: {
         eq(proposals.proposalType, PROPOSED_MESSAGE_TYPE),
         eq(proposals.targetId, args.channelId),
         inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),
-        proposalUserFloor(args.userId)
+        proposalUserFloor(args.userId),
+        personalRequestReadableWhere(args.userId)
       )
     )
     .limit(1);
@@ -88,7 +90,8 @@ export async function findDraftOnChannel(args: {
         eq(proposals.id, args.draftId),
         eq(proposals.proposalType, PROPOSED_MESSAGE_TYPE),
         eq(proposals.targetId, args.channelId),
-        proposalUserFloor(args.userId)
+        proposalUserFloor(args.userId),
+        personalRequestReadableWhere(args.userId)
       )
     )
     .limit(1);

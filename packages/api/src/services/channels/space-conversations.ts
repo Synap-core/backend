@@ -67,6 +67,7 @@ import {
   roleInWorkspaceLensWhere,
 } from "../../utils/project-scope.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 import { storedLinkedinReach } from "../connectors/linkedin-reach.js";
 import {
   PROPOSED_MESSAGE_TYPE,
@@ -298,7 +299,7 @@ export async function listSpaceConversations(
       and(personChannelWhere, inArray(channels.contextObjectId, personIds))
     )
     .orderBy(desc(channels.updatedAt), desc(channels.id));
-  const sends = await database
+  const foundSends = await database
     .select({
       id: proposals.id,
       status: proposals.status,
@@ -317,6 +318,7 @@ export async function listSpaceConversations(
       )
     )
     .orderBy(desc(proposals.createdAt), desc(proposals.id));
+  const sends = await leaveUnreadableRequestsUnnamed(foundSends, { userId });
 
   // 4. The last message of each channel, 5. unread inbound messages. The
   //    channels were admitted by the floor above; the history filters

@@ -49,6 +49,7 @@ import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
 import { queryChannelMessages } from "../../utils/query-channel-messages.js";
 import { proposalUserFloor } from "../../routers/proposals/scope-conditions.js";
 import { openLink } from "../../utils/deep-links.js";
+import { leaveUnreadableRequestsUnnamed } from "../proposals/record-gate.js";
 import { readHeld } from "./held-sends.js";
 
 /** The proposal type a proposed message is. */
@@ -323,7 +324,7 @@ export async function listProposedMessages(
     .limit(1);
   if (!channel) return { status: "not_found" };
 
-  const rows = await database
+  const found = await database
     .select({
       id: proposals.id,
       status: proposals.status,
@@ -337,6 +338,7 @@ export async function listProposedMessages(
     .leftJoin(users, eq(users.id, proposals.agentUserId))
     .where(proposedOnChannelWhere(userId, channelId, true))
     .orderBy(asc(proposals.createdAt), asc(proposals.id));
+  const rows = await leaveUnreadableRequestsUnnamed(found, { userId });
 
   return {
     status: "ok",
