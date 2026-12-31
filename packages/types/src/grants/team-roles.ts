@@ -376,7 +376,7 @@ export function baseOfSystemKey(key: TeamRoleSystemKey): MemberRole {
  * or answers a hidden field: the role pages hide their section, the write
  * door refuses in plain words, the template apply leaves a declared hidden
  * field unapplied, and the readers behave as if no role hid a field. Values
- * already stored stay stored. Turning them on again is this one line, pinned
+ * already stored stay stored, and apply once the switch is on. Turning them on again is this one line, pinned
  * by `hidden-fields-switch.tripwire.test.ts` (screen and door read the same).
  */
 export const HIDDEN_FIELDS = { enabled: false };

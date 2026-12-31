@@ -188,6 +188,8 @@ export function TeamRolePage({
     });
     setName(role.name);
     setDescription(role.description ?? "");
+    // What was sent did not land: the list's own permissions stand.
+    setSentPermissions(null);
   };
   // A change that gives MORE waits here until an explicit Save; any other
   // applies at once and says "Saved" in place.
@@ -195,10 +197,13 @@ export function TeamRolePage({
     permissions?: string[];
     acts?: TeamRoleActs;
   } | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [savedOnce, setSavedOnce] = useState(false);
+  // The permissions last sent, held until the list shows them: a second edit
+  // in between builds on them, never on the list's older copy.
+  const [sentPermissions, setSentPermissions] = useState<string[] | null>(null);
   const stored = () => {
     void utils.grantRoles.list.invalidate();
-    setSaved(true);
+    setSavedOnce(true);
   };
   const update = trpc.grantRoles.update.useMutation({
     onSuccess: stored,
@@ -221,11 +226,16 @@ export function TeamRolePage({
   });
   const [deleting, setDeleting] = useState(false);
 
-  const permissions = entry.grant.permissions;
+  const listed = entry.grant.permissions;
+  // A new list is the pod's own answer: it replaces what was held.
+  useEffect(() => setSentPermissions(null), [listed]);
+  const permissions = sentPermissions ?? listed;
   const shownPermissions = pending?.permissions ?? permissions;
   const shownActs = pending?.acts ?? (role.acts as TeamRoleActs);
+  // "Saved" shows only while neither of the two writes has failed.
+  const saved = savedOnce && !update.isError && !setActs.isError;
   const edit = (next: { permissions?: string[]; acts?: TeamRoleActs }) => {
-    setSaved(false);
+    setSavedOnce(false);
     const widens =
       (next.permissions ? roleWidens(permissions, next.permissions) : false) ||
       (next.acts
@@ -255,6 +265,7 @@ export function TeamRolePage({
       addToast({ title: t("role.atLeastOne"), color: "warning" });
       return;
     }
+    setSentPermissions(perms);
     update.mutate({
       id: role.id,
       name: (next.name ?? name).trim() || role.name,

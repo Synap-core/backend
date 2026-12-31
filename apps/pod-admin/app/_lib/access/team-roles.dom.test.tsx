@@ -64,7 +64,8 @@ vi.mock("@heroui/react", async (importOriginal) => {
   };
 });
 
-vi.mock("../../../lib/trpc", () => {
+vi.mock("../../../lib/trpc", async () => {
+  const { useState } = await import("react");
   const leaf = (path: string): unknown =>
     new Proxy(() => undefined, {
       get(_t, key: string) {
@@ -81,24 +82,31 @@ vi.mock("../../../lib/trpc", () => {
           return (opts?: {
             onSuccess?: (r: unknown, v: unknown) => void;
             onError?: (e: unknown, v: unknown) => void;
-          }) => ({
-            isPending: false,
-            mutate: (input: unknown) => {
-              h.sent.push({ path, input });
-              const refusal = h.refuse.get(path);
-              if (refusal) opts?.onError?.(refusal, input);
-              else
-                opts?.onSuccess?.(
-                  {
-                    status: "done",
-                    id: "new",
-                    // setHiddenFields: the records queued again.
-                    reindex: { kinds: [], records: 0, queued: true },
-                  },
-                  input
-                );
-            },
-          });
+          }) => {
+            // Its own error state, as the real mutation holds it.
+            // eslint-disable-next-line react-hooks/rules-of-hooks
+            const [isError, setError] = useState(false);
+            return {
+              isPending: false,
+              isError,
+              mutate: (input: unknown) => {
+                h.sent.push({ path, input });
+                const refusal = h.refuse.get(path);
+                setError(Boolean(refusal));
+                if (refusal) opts?.onError?.(refusal, input);
+                else
+                  opts?.onSuccess?.(
+                    {
+                      status: "done",
+                      id: "new",
+                      // setHiddenFields: the records queued again.
+                      reindex: { kinds: [], records: 0, queued: true },
+                    },
+                    input
+                  );
+              },
+            };
+          };
         if (key === "useUtils") return () => leaf("utils");
         if (key === "invalidate") return () => Promise.resolve();
         return leaf(path ? `${path}.${key}` : key);
@@ -718,6 +726,73 @@ describe("a role's page: a change that gives more waits for Save", () => {
       "Saved"
     );
     expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  const rename = async (to: string) => {
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Role name"]'
+    )!;
+    await act(async () => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )!.set!.call(input, to);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => input.blur());
+  };
+
+  it("a rename after a narrowing save sends the narrowed list, not the older one", async () => {
+    mountField(["entity.task.read", "entity.task.update"]);
+    await act(async () => box("Task: Change")!.click());
+    expect(h.sent[0]!.input).toMatchObject({
+      grant: { permissions: ["entity.task.read"] },
+    });
+    // The list has not reloaded: the page still holds the older copy.
+    await rename("Field crew");
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1]!.input).toMatchObject({
+      name: "Field crew",
+      grant: { permissions: ["entity.task.read"] },
+    });
+  });
+
+  it("a second narrowing before the list reloads builds on the first", async () => {
+    mountField([
+      "entity.task.read",
+      "entity.task.update",
+      "entity.task.delete",
+    ]);
+    await act(async () => box("Task: Change")!.click());
+    await act(async () => box("Task: Delete")!.click());
+    expect(h.sent).toHaveLength(2);
+    expect(h.sent[1]!.input).toMatchObject({
+      grant: { permissions: ["entity.task.read"] },
+    });
+  });
+
+  it("Saved goes away when one of two saves fails", async () => {
+    mountField(["entity.task.read", "entity.task.update"]);
+    const list = h.answers.get("grantRoles.list") as Array<
+      Record<string, unknown>
+    >;
+    h.answers.set(
+      "grantRoles.list",
+      list.map((r) =>
+        r.id === ID.field ? { ...r, acts: { "message.post": "goes_ahead" } } : r
+      )
+    );
+    h.refuse.set("grantRoles.setActs", {
+      message: "no",
+      data: { code: "FORBIDDEN" },
+    });
+    await openActs();
+    // A narrower answer applies at once through setActs, and is refused.
+    await choose("Posting a message, for Field worker", "never");
+    await act(async () => box("Task: Change")!.click());
+    expect(h.sent.map((s) => s.path)).toContain("grantRoles.update");
+    expect(document.querySelector('[role="status"]')).toBeNull();
   });
 
   it("an act made freer waits for Save, then sends its answer", async () => {
