@@ -173,7 +173,7 @@ export function PageShareSteps(props: PageShareStepsProps) {
         ? (row ?? heading.current)
         : (field ?? heading.current);
     to?.focus({ preventScroll: true });
-  }, [key, settled, props.download.state.running]);
+  }, [key, settled, props.download.state.running, props.download.receipt]);
 
   const copied = (say: (ok: boolean) => void) => (ok: boolean) => {
     setCopyFailed(!ok);

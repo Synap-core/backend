@@ -521,7 +521,8 @@ describe("inviting one person", () => {
     expect(text()).toContain("No email was sent");
     h.listError = null;
     await click("Try again");
-    await openRow("new-ana@x.io");
+    // Straight to their step, where the link to send by hand is.
+    expect(step()).toBe("person");
     expect(named("Copy their link")).toBeTruthy();
   });
 
