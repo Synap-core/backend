@@ -349,10 +349,10 @@ describe("readSessionDesigns — what a session made that is a design", () => {
     const designs = await readSessionDesigns(
       db as never,
       [
-        { id: S.display, userId: ME, expectedOutputs: [] },
-        { id: S.unrelated, userId: ME, expectedOutputs: [] },
+        { id: S.display, userId: USER, expectedOutputs: [] },
+        { id: S.unrelated, userId: USER, expectedOutputs: [] },
       ],
-      ME
+      USER
     );
     expect(
       (designs.get(S.display) ?? []).map((d) => [d.kind, d.id]).sort()

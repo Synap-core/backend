@@ -151,7 +151,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
     for (; pages < PAGES_PER_SWEEP; pages++) {
       // The page names the runs; each is then read alone, whole, since the
       // reading of its account looks at whatever its data says.
-      const unread = await db
+      const unread: Array<{ id: string; createdAt: Date }> = await db
         .select({ id: proposals.id, createdAt: proposals.createdAt })
         .from(proposals)
         .where(
@@ -198,7 +198,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
         }
       }
       if (unread.length < PER_SWEEP) break;
-      const last = unread[unread.length - 1]!;
+      const last: { id: string; createdAt: Date } = unread[unread.length - 1]!;
       after = { at: last.createdAt, id: last.id };
     }
   }

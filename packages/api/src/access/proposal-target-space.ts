@@ -122,6 +122,7 @@ async function placeOf(
     .where(eq(table.id, id))
     .limit(1);
   if (!row) return null;
+  const workspaceId = row.workspaceId as string | null;
   // A document and a session are read by their own doors' rules.
   const own =
     table === documents
@@ -136,10 +137,7 @@ async function placeOf(
       .from(table)
       .where(and(eq(table.id, id), grantReadPredicate(table, userId)))
       .limit(1);
-    return {
-      workspaceId: row.workspaceId,
-      readable: read.has(id) && Boolean(granted),
-    };
+    return { workspaceId, readable: read.has(id) && Boolean(granted) };
   }
   const [read] = await db
     .select({ id: table.id })
@@ -151,7 +149,7 @@ async function placeOf(
       )
     )
     .limit(1);
-  return { workspaceId: row.workspaceId, readable: Boolean(read) };
+  return { workspaceId, readable: Boolean(read) };
 }
 
 /** A row that may be one person's own: its person, its space, who reads it. */

@@ -578,6 +578,7 @@ export async function expireUnansweredRequests(
   const ended: Array<{
     id: string;
     sessionId: string | null;
+    personal: boolean;
     sourceFile: unknown;
   }> = [];
   let after: { at: string; id: string } | null = null;

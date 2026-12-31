@@ -368,6 +368,8 @@ describe("the request: any key that is not plain opens the sheet", () => {
         status: "pending",
         targetId: null,
         sessionId: null,
+        subjectUserId: null,
+        createdBy: null,
       })
     ).toBe(false);
   });

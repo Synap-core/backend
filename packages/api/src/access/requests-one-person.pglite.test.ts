@@ -206,11 +206,7 @@ describe("a request that is decided", () => {
     ).length === 1;
 
   it("a line about it is read by its person alone, named or not", async () => {
-    const line = async (
-      requestId: string,
-      subject: [string, string],
-      data: object
-    ) => {
+    const line = async (subject: [string, string], data: object) => {
       const id = randomUUID();
       await q(
         `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
@@ -221,10 +217,10 @@ describe("a request that is decided", () => {
     };
     for (const personal of [true, false]) {
       const id = await request(personal);
-      const reviewed = await line(id, ["proposal", id], {
+      const reviewed = await line(["proposal", id], {
         proposalStatus: "approved",
       });
-      const rule = await line(id, ["reaction", "builtin:x"], {
+      const rule = await line(["reaction", "builtin:x"], {
         source: `proposal:${id}`,
       });
       for (const event of [reviewed, rule]) {

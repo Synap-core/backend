@@ -347,7 +347,7 @@ describe("a request in no space about records only their owner reads", () => {
     );
     // The record writes run as the approver (`executors/entity.ts`): a probe
     // records whom, in place of the write.
-    for (const key of ["entity/create", "entity/update"]) {
+    for (const key of ["entity/create", "entity/update"] as const) {
       registerProposalExecutor({
         key,
         async execute({ proposal, userId }) {

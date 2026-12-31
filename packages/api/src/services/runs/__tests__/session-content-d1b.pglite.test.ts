@@ -314,6 +314,9 @@ describe("proposals — session content copied at write time is withheld at read
         targetType: string;
         targetId: string | null;
         data: unknown;
+        subjectUserId: string | null;
+        workspaceId: string | null;
+        createdBy: string | null;
       }>,
       { userId: COLLEAGUE }
     );

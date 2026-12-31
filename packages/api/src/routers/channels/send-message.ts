@@ -75,7 +75,6 @@ import {
   focusSessions,
   agents,
   RoutedSource,
-  proposals,
 } from "@synap/database/schema";
 import { assertMessageAnchorAllowed } from "../../utils/message-anchor.js";
 import {
