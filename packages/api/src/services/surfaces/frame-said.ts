@@ -8,10 +8,16 @@
  * waits on; the words of its room, of its questions' answers and of its
  * requests go to Synap's own alone (rule 14 of the frame read door).
  *
- * An ALLOWLIST where the procedure answers a whole row, so a column added to
- * a session later is not told by default.
+ * A session, its sections and its questions are ALLOWLISTS: each field told is
+ * named here, so one added later is not told by default. The needs-you rows
+ * and a space's page are not: a Home draws them whole, and only an answer
+ * relayed for the person is taken out.
  */
-import type { CellBridgeReadOp } from "@synap-core/types/cell-bridge";
+import type { AskSlotAnswer } from "@synap-core/types/ask";
+import {
+  playbookStagesFrame,
+  type CellBridgeReadOp,
+} from "@synap-core/types/cell-bridge";
 import type { PacketSection } from "../focus-sessions/continuation-packet.js";
 import type { readLeanSession } from "../focus-sessions/session-lean.js";
 
@@ -35,68 +41,176 @@ const isRow = (v: unknown): v is Row =>
   !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date);
 
 /** How many, never which: a section's words are its items. */
-const countOnly = <T>(section: PacketSection<T>): PacketSection<T> =>
-  section.status === "ok" ? { ...section, items: [] } : section;
+const countOnly = (section: PacketSection<unknown>): PacketSection<never> =>
+  section.status === "ok"
+    ? { status: section.status, total: section.total, items: [] }
+    : section;
+
+/** The named fields of a row, each only when the row has it. */
+function only<T extends object, K extends keyof T>(
+  row: T,
+  fields: readonly K[]
+): Pick<T, K> {
+  const out = {} as Pick<T, K>;
+  for (const field of fields)
+    if (row[field] !== undefined) out[field] = row[field];
+  return out;
+}
+
+/** A section with each item cut to its named fields. */
+const items = <T extends object, K extends keyof T>(
+  section: PacketSection<T>,
+  fields: readonly K[]
+): PacketSection<Pick<T, K>> =>
+  section.status === "ok"
+    ? {
+        status: section.status,
+        total: section.total,
+        items: section.items.map((item) => only(item, fields)),
+      }
+    : section;
 
 /** A session's lean read: what it is, where it stands, how much it waits on. */
 export function leanWithoutWords(
   lean: Awaited<ReturnType<typeof readLeanSession>>
 ) {
-  const { continuation: c, outcomes } = lean;
+  const { continuation: c, outcomes, cost } = lean;
+  const { live } = c;
   return {
-    ...lean,
     continuation: {
       version: c.version,
       detail: c.detail,
-      session: c.session,
-      nextMove: { kind: c.nextMove.kind, actor: c.nextMove.actor },
+      session: only(c.session, [
+        "id",
+        "title",
+        "displayTitle",
+        "goal",
+        "status",
+        "statusLabel",
+        "kind",
+        "currentStage",
+        "progress",
+      ]),
+      nextMove: only(c.nextMove, ["kind", "actor"]),
       userMustDecide: {
-        ...c.userMustDecide,
         owedSlots: countOnly(c.userMustDecide.owedSlots),
         pendingProposals: countOnly(c.userMustDecide.pendingProposals),
       },
       openRoomQuestions: countOnly(c.openRoomQuestions),
-      blockedBy: c.blockedBy,
+      blockedBy: items(c.blockedBy, [
+        "id",
+        "title",
+        "status",
+        "statusLabel",
+        "closedAs",
+        "skipped",
+      ]),
       waitingOn:
         c.waitingOn.status === "ok"
           ? {
-              status: "ok" as const,
-              marks: c.waitingOn.marks.map(({ reason, count }) => ({
-                reason,
-                count,
-              })),
+              status: c.waitingOn.status,
+              marks: c.waitingOn.marks.map((m) => only(m, ["reason", "count"])),
             }
           : c.waitingOn,
-      workUnits: c.workUnits,
+      workUnits: items(c.workUnits, [
+        "key",
+        "kind",
+        "noun",
+        "glyph",
+        "label",
+        "url",
+        "state",
+        "prState",
+      ]),
       room: WITHHELD,
       gates: WITHHELD,
-      live: c.live,
-      stageRuns: c.stageRuns,
+      live:
+        live.status === "ok"
+          ? {
+              ...only(live, [
+                "status",
+                "state",
+                "turnInFlight",
+                "since",
+                "lastActivityAt",
+                "measuredAt",
+                "windowMs",
+                "runner",
+              ]),
+              // How the run ended, not the line it wrote about why.
+              ended:
+                live.ended &&
+                only(live.ended, ["result", "labelKey", "exitCode", "at"]),
+            }
+          : live,
+      stageRuns: items(c.stageRuns, [
+        "id",
+        "stageKey",
+        "attempt",
+        "status",
+        "agent",
+        "computer",
+        "childSessionId",
+        "startedAt",
+        "endedAt",
+      ]),
     },
     outcomes:
       outcomes.status === "ok"
         ? {
-            ...outcomes,
-            inputs: outcomes.inputs.map(({ why: _why, ...input }) => input),
+            status: outcomes.status,
+            counts: only(outcomes.counts, ["met", "total"]),
+            outcomes: outcomes.outcomes.map((o) =>
+              only(o, [
+                "key",
+                "label",
+                "kind",
+                "owner",
+                "met",
+                "retired",
+                "state",
+              ])
+            ),
+            inputs: outcomes.inputs.map((i) =>
+              only(i, [
+                "key",
+                "label",
+                "need",
+                "open",
+                "answered",
+                "blocksOutcomeKey",
+                "owedSince",
+                "slotLabel",
+              ])
+            ),
           }
         : outcomes,
+    cost,
   };
 }
 
-/** A declared output as asked, without what was answered. */
-const slotWithoutWords = (slot: unknown): unknown => {
-  if (!isRow(slot)) return slot;
-  const {
-    answer: _answer,
-    answerHistory: _history,
-    pendingRelay: _relay,
-    returnedReason: _returned,
-    ...asked
-  } = slot;
-  return asked;
-};
+const rowOf = (v: unknown): Row => (isRow(v) ? v : {});
+const rowsOf = (v: unknown): Row[] => (Array.isArray(v) ? v.filter(isRow) : []);
 
-/** The columns of a session a list row tells. */
+/** What a declared output is and where it stands. */
+const SLOT_FIELDS = [
+  "key",
+  "kind",
+  "label",
+  "icon",
+  "owner",
+  "optional",
+  "status",
+  "blockedReason",
+  "owedSince",
+  "attestedAt",
+  "retiredAt",
+  "criterionKey",
+  "outputKey",
+  "paramName",
+];
+
+/** The columns of a session a list row tells whole. */
 const SESSION_ROW_FIELDS = [
   "id",
   "workspaceId",
@@ -112,31 +226,73 @@ const SESSION_ROW_FIELDS = [
   "kind",
   "progress",
   "currentStage",
-  "stages",
-  "criteria",
-  "verdict",
   "viewerRole",
   "startedAt",
   "closedAt",
   "createdAt",
   "updatedAt",
-] as const;
+];
 
-export function sessionRowWithoutWords(row: unknown): Row {
-  const read = isRow(row) ? row : {};
-  const out: Row = {};
-  for (const field of SESSION_ROW_FIELDS)
-    if (read[field] !== undefined) out[field] = read[field];
-  if (Array.isArray(read.expectedOutputs))
-    out.expectedOutputs = read.expectedOutputs.map(slotWithoutWords);
-  return out;
+export function sessionRowWithoutWords(session: unknown): Row {
+  const row = rowOf(session);
+  return {
+    ...only(row, SESSION_ROW_FIELDS),
+    stages: playbookStagesFrame(row.stages),
+    criteria: rowsOf(row.criteria).map((c) => ({
+      ...only(c, ["key", "statement", "required", "stageKey"]),
+      check: only(rowOf(c.check), ["kind"]),
+    })),
+    expectedOutputs: rowsOf(row.expectedOutputs).map((o) =>
+      only(o, SLOT_FIELDS)
+    ),
+    ...(isRow(row.verdict)
+      ? {
+          verdict: only(row.verdict, [
+            "state",
+            "total",
+            "passed",
+            "failed",
+            "unmeasured",
+            "requiredUnmet",
+          ]),
+        }
+      : {}),
+  };
 }
 
-/** One question of a session: the question and its asker, not the answer. */
-export function askWithoutWords<T extends { expectedOutputs: unknown[] }>(
-  ask: T
-): T {
-  return { ...ask, expectedOutputs: ask.expectedOutputs.map(slotWithoutWords) };
+/**
+ * One question of a session: the question and its asker, not the answer, nor
+ * what the asker says it did and looked at (`did`, `show`, `lookedAt`, which
+ * the question's fingerprint leaves out too).
+ */
+export function askWithoutWords(ask: AskSlotAnswer): AskSlotAnswer {
+  const slot = rowOf(ask.expectedOutputs[0]);
+  const {
+    did: _did,
+    show: _show,
+    lookedAt: _looked,
+    ...asked
+  } = rowOf(slot.ask);
+  return {
+    title: ask.title,
+    status: ask.status,
+    viewerRole: ask.viewerRole,
+    participants: ask.participants,
+    expectedOutputs: [
+      {
+        ...only(slot, [
+          ...SLOT_FIELDS,
+          "why",
+          "unblocks",
+          "askedBy",
+          "askVersion",
+          "ref",
+          "anchor",
+        ]),
+        ...(isRow(slot.ask) ? { ask: asked } : {}),
+      },
+    ],
+  };
 }
 
 /**

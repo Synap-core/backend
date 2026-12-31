@@ -18,7 +18,8 @@
  *
  * Not seen here: the ops of `NOT_ANSWERED` (each needs a service this test
  * has not got, or a person signed in), and words a read shows as a TITLE (a
- * session's, a request's): what waits is told by its name.
+ * session's, a request's) or as the question itself (its `why`, its options,
+ * on a Home's needs-you rows): what waits is told by its name.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -336,8 +337,8 @@ beforeAll(async () => {
     [ROOM, ME, WS, SESSION]
   );
   await q(
-    `insert into focus_sessions (id, user_id, workspace_id, project_id, subject_entity_id, playbook_id, goal, title, status, expected_outputs, metadata, channel_id, created_at, updated_at, started_at)
-     values ($1,$2,$3,$4,$5,$6,'Launch it','A session','active',$7::jsonb,$8::jsonb,$9,now(),now(),now())`,
+    `insert into focus_sessions (id, user_id, workspace_id, project_id, subject_entity_id, playbook_id, goal, title, status, expected_outputs, metadata, channel_id, criteria, stages, verification_report, created_at, updated_at, started_at)
+     values ($1,$2,$3,$4,$5,$6,'Launch it','A session','active',$7::jsonb,$8::jsonb,$9,$10::jsonb,$11::jsonb,$12::jsonb,now(),now(),now())`,
     [
       SESSION,
       ME,
@@ -354,6 +355,15 @@ beforeAll(async () => {
           status: "done",
           answer,
           answerHistory: [answer],
+          why: "It goes on the page",
+          returnedReason: said("why it came back"),
+          clearedBy: { note: said("what cleared it") },
+          ask: {
+            mode: "provide",
+            did: said("what the agent did"),
+            show: [{ text: said("what it shows") }],
+            lookedAt: [{ kind: "entity", id: TASK, note: said("a look") }],
+          },
         },
         {
           key: "price",
@@ -363,6 +373,7 @@ beforeAll(async () => {
           owedSince: now,
           blockedReason: "decision",
           askedBy: AGENT,
+          why: "It sets the budget",
           ask: { mode: "choose", options: [{ label: "Ten" }] },
           pendingRelay: {
             text: said("the relayed answer"),
@@ -373,6 +384,44 @@ beforeAll(async () => {
       ]),
       JSON.stringify({ prompt: said("the prompt") }),
       ROOM,
+      JSON.stringify([
+        {
+          key: "good",
+          statement: "It reads well",
+          check: {
+            kind: "judge",
+            hint: said("a hint to the judge"),
+            params: { note: said("a judge's argument") },
+          },
+        },
+      ]),
+      JSON.stringify([
+        {
+          key: "write",
+          name: "Write",
+          lessons: [said("a lesson")],
+          suggestedTasks: [said("a task")],
+          expectedOutputs: [{ key: "x", kind: "note", label: "X", answer }],
+        },
+      ]),
+      JSON.stringify({ summary: said("the report") }),
+    ]
+  );
+  // Its last run ended, with a verdict and the line it wrote about why; its
+  // criterion was graded, with the reason and what was looked at.
+  await q(
+    `insert into session_runners (session_id, client_key, user_id, harness, conversation_id, process_key, state, state_since, verdict, verdict_reason, exit_code, first_seen_at, last_seen_at, run_epoch, agent_user_id)
+     values ($1,'key:1',$2,'claude-code','','host:1','ended',now() - interval '1 minute',$3,$4,'0',now() - interval '1 hour',now() - interval '1 minute',1,$5)`,
+    [SESSION, ME, said("a verdict"), said("why the run ended"), AGENT]
+  );
+  await q(
+    `insert into session_evaluations (id, session_id, user_id, criterion_key, verdict, evaluator_kind, rationale, evidence, attempt, created_at)
+     values (gen_random_uuid(),$1,$2,'good','pass','human',$3,$4::jsonb,1,now())`,
+    [
+      SESSION,
+      ME,
+      said("why it passes"),
+      JSON.stringify({ note: said("the evidence") }),
     ]
   );
   for (const [member, kind] of [
@@ -465,8 +514,12 @@ describe("what was said reaches Synap's own renderers alone", () => {
         session: { status: string };
         userMustDecide: { owedSlots: { total: number; items: unknown[] } };
         room: { status: string };
+        live: { state: string; ended: Record<string, unknown> | null };
       };
-      outcomes: { outcomes: Array<{ key: string; met: boolean }> };
+      outcomes: {
+        outcomes: Array<{ key: string; met: boolean }>;
+        inputs: object[];
+      };
     };
     expect(continuation.session.status).toBe("active");
     expect(continuation.userMustDecide.owedSlots).toMatchObject({
@@ -474,6 +527,16 @@ describe("what was said reaches Synap's own renderers alone", () => {
       items: [],
     });
     expect(continuation.room.status).toBe("unavailable");
+    expect(continuation.live.state).toBe("ended");
+    expect(Object.keys(continuation.live.ended!).sort()).toEqual([
+      "at",
+      "exitCode",
+      "labelKey",
+      "result",
+    ]);
     expect(outcomes.outcomes.find((o) => o.key === "name")?.met).toBe(true);
+    expect(outcomes.inputs.length).toBeGreaterThan(0);
+    for (const input of outcomes.inputs)
+      expect(input).not.toHaveProperty("why");
   });
 });
