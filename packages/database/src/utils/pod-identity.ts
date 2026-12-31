@@ -456,3 +456,108 @@ export function verifyOwnPodJwt(
   }
   return payload;
 }
+
+// ── Receipt of an online check ──────────────────────────────────────────────
+//
+// This pod asked a public source about a company and signs what it was told,
+// so it can recognise its own answer later (@synap/api `services/proofs`).
+// A sibling of `signPodProof`, not a purpose of `signPodJwt`, on purpose:
+//   - its `typ` is its own, so a receipt is never accepted as a pod token, nor
+//     a pod token as a receipt;
+//   - it has no `exp`: it outlives any token, and how long the fact holds is
+//     said by the statement whose digest it carries.
+// Only this pod verifies it, with the key it holds now.
+
+export const POD_RECEIPT_TYP = "synap-pod-receipt+jwt";
+
+const RECEIPT_VERDICTS = ["found", "not_found"] as const;
+export type PodReceiptVerdict = (typeof RECEIPT_VERDICTS)[number];
+
+export interface PodReceiptClaims {
+  sourceId: string;
+  /** ISO instant the source was asked. */
+  checkedAt: string;
+  /** sha256 hex of the statement this pod built from the answer. */
+  statementDigest: string;
+  verdict: PodReceiptVerdict;
+}
+
+function readReceiptClaims(
+  value: Record<string, unknown>
+): PodReceiptClaims | null {
+  const { sourceId, checkedAt, statementDigest } = value;
+  const verdict = RECEIPT_VERDICTS.find((v) => v === value.verdict);
+  return typeof sourceId === "string" &&
+    sourceId !== "" &&
+    typeof checkedAt === "string" &&
+    Number.isFinite(Date.parse(checkedAt)) &&
+    typeof statementDigest === "string" &&
+    /^[0-9a-f]{64}$/.test(statementDigest) &&
+    verdict
+    ? { sourceId, checkedAt, statementDigest, verdict }
+    : null;
+}
+
+/**
+ * Sign a receipt AS this pod: compact JWS, ES256, `typ` `POD_RECEIPT_TYP`.
+ * Its one caller is `checkFactOnline`, which built every claim itself: never
+ * pass on a value a person, an agent or an automation supplied.
+ */
+export function signPodReceipt(input: PodReceiptClaims): string {
+  const claims = readReceiptClaims({ ...input });
+  if (!claims) {
+    throw new PodIdentityError(
+      "POD_JWT_BAD_REQUEST",
+      "A receipt names its source, instant, statement digest and verdict."
+    );
+  }
+  const { privateKey, kid } = loadIdentity();
+  const header = { alg: "ES256", kid, typ: POD_RECEIPT_TYP };
+  const signingInput = `${b64url(header)}.${b64url({ iss: podIssuerOrigin(), ...claims })}`;
+  const signature = crypto.sign("sha256", Buffer.from(signingInput), {
+    key: privateKey,
+    dsaEncoding: "ieee-p1363",
+  });
+  return `${signingInput}.${signature.toString("base64url")}`;
+}
+
+/**
+ * Read a receipt back under the key this pod holds NOW. `other_key` (another
+ * pod's, or this pod's before a new key) and `other_issuer` (this pod's
+ * address changed) say it cannot be judged here; only `bad_signature` says it
+ * is false. Throws the identity errors when this pod holds no usable key.
+ */
+export function verifyOwnPodReceipt(
+  token: string
+):
+  | { ok: true; claims: PodReceiptClaims }
+  | {
+      ok: false;
+      reason: "malformed" | "other_key" | "bad_signature" | "other_issuer";
+    } {
+  const parts = token.split(".");
+  const header = parts.length === 3 ? decodeSegment(parts[0]) : null;
+  if (!header || header.alg !== "ES256" || header.typ !== POD_RECEIPT_TYP) {
+    return { ok: false, reason: "malformed" };
+  }
+  const { privateKey, kid } = loadIdentity();
+  if (header.kid !== kid) return { ok: false, reason: "other_key" };
+  const signature = Buffer.from(parts[2], "base64url");
+  const signed =
+    // One spelling per signature: base64url decoding ignores stray bits.
+    signature.toString("base64url") === parts[2] &&
+    crypto.verify(
+      "sha256",
+      Buffer.from(`${parts[0]}.${parts[1]}`),
+      { key: crypto.createPublicKey(privateKey), dsaEncoding: "ieee-p1363" },
+      signature
+    );
+  if (!signed) return { ok: false, reason: "bad_signature" };
+  const payload = decodeSegment(parts[1]) ?? {};
+  const claims = readReceiptClaims(payload);
+  if (!claims) return { ok: false, reason: "malformed" };
+  if (payload.iss !== podIssuerOrigin()) {
+    return { ok: false, reason: "other_issuer" };
+  }
+  return { ok: true, claims };
+}
