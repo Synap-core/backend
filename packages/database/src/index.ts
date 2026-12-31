@@ -826,6 +826,7 @@ export {
   REACTION_LOG_SUBJECT_TYPE,
   REACTION_OUTCOMES,
   listReactionOutcomes,
+  reactionRequestVisibleWhere,
   reactionLogEventType,
   recordReactionOutcomes,
   withoutLoggedSkips,

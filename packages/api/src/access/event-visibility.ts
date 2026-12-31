@@ -59,7 +59,12 @@ import {
   workspaces,
   proposals,
 } from "@synap/database/schema";
-import { personalRequestVisibleWhere, uuidFromTextSql } from "@synap/database";
+import {
+  personalRequestVisibleWhere,
+  reactionRequestVisibleWhere,
+  REACTION_LOG_SUBJECT_TYPE,
+  uuidFromTextSql,
+} from "@synap/database";
 import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
@@ -180,7 +185,9 @@ function eventProjectLinkFloor(userId: string): SQL {
 /**
  * The PERSONAL REQUEST floor: a line that carries a request (`*.requested`, or
  * one naming a proposal type or a proposal: the request filed, its validated
- * payload, what its approval sent) is read by the request's person alone when
+ * payload, what its approval sent) or tells of one (its subject is the
+ * request, or what a rule did when it moved, `reactionRequestVisibleWhere`)
+ * is read by the request's person alone when
  * the request is one person's (`personalRequestVisibleWhere`), whenever the
  * line was written. A reviewer's correction (`ai_correction`) holds their
  * words and names the request only as `data.correlationId` (the request's
@@ -204,12 +211,21 @@ function eventPersonalRequestFloor(userId: string): SQL {
   const correction = uuidFromTextSql(sql`${events.data}->>'correlationId'`);
   return or(
     and(
-      sql`${events.subjectType} IS DISTINCT FROM ${AI_CORRECTION}`,
+      sql`coalesce(${events.subjectType}, '') NOT IN (${AI_CORRECTION}, 'proposal', ${REACTION_LOG_SUBJECT_TYPE})`,
       sql`${events.type} NOT LIKE '%.requested'`,
       sql`NOT jsonb_exists_any(coalesce(${events.data}, '{}'::jsonb), ARRAY['proposalType', 'sourceProposalId', 'proposalId'])`
     ),
+    and(
+      sql`${events.subjectType} = ${REACTION_LOG_SUBJECT_TYPE}`,
+      reactionRequestVisibleWhere(events.data, userId)
+    ),
     not(
       or(
+        sql`${events.subjectType} IS NOT DISTINCT FROM ${REACTION_LOG_SUBJECT_TYPE}`,
+        hidden(
+          sql`${events.subjectType} = 'proposal'`,
+          eq(proposals.id, uuidFromTextSql(sql`${events.subjectId}`))
+        ),
         hidden(named("sourceProposalId")),
         hidden(named("proposalId")),
         hidden(

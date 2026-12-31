@@ -17,12 +17,27 @@
  * meanwhile), so "why did nothing happen" has an answer.
  */
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  or,
+  sql,
+  type AnyColumn,
+  type SQL,
+} from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { DAY_MS } from "@synap-core/types/time";
 import type * as schema from "../../schema/index.js";
 import { readEvents } from "../../events/read-events.js";
 import { events } from "../../schema/events.js";
+import { proposals } from "../../schema/proposals.js";
+import {
+  personalRequestSql,
+  personalRequestVisibleWhere,
+} from "../../utils/personal-proposal-targets.js";
+import { uuidFromTextSql } from "../../utils/uuid-from-text.js";
 
 type Db = PostgresJsDatabase<typeof schema>;
 
@@ -227,6 +242,31 @@ export async function reactionsLeftBy(
   };
 }
 
+/**
+ * May `userId` read the log row whose `data` this is? What a rule did when a
+ * personal request moved is that request's person's alone: the row names the
+ * request as its source, its target or what the rule filed. `null`: a reader
+ * of everybody's rows (pod health), who counts no personal request.
+ */
+export function reactionRequestVisibleWhere(
+  data: AnyColumn | SQL,
+  userId: string | null
+): SQL {
+  const refId = (key: "source" | "target") =>
+    uuidFromTextSql(
+      sql`substring(${data}->>${sql.raw(`'${key}'`)} from '^proposal:(.*)$')`
+    );
+  const readable =
+    userId === null
+      ? sql`NOT ${personalRequestSql()}`
+      : personalRequestVisibleWhere(userId);
+  return sql`NOT EXISTS (
+    SELECT 1 FROM ${proposals}
+     WHERE ${proposals.id} IN (${refId("source")}, ${refId("target")}, ${uuidFromTextSql(sql`${data}->>'proposalId'`)})
+       AND NOT (${readable})
+  )`;
+}
+
 /** One logged outcome, as a reader sees it (newest first). */
 export interface ReactionLogRow extends Omit<ReactionLogEntry, "userId"> {
   at: string;
@@ -256,6 +296,7 @@ export async function listReactionOutcomes(
       and(
         eq(events.subjectType, REACTION_LOG_SUBJECT_TYPE),
         eq(events.userId, input.userId),
+        reactionRequestVisibleWhere(events.data, input.userId),
         input.reactionIds && input.reactionIds.length > 0
           ? inArray(events.subjectId, [...input.reactionIds])
           : undefined,
