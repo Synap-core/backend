@@ -33,6 +33,7 @@ import {
   eq,
   exists,
   ne,
+  notAnAppAgent,
   or,
   podVisibleSettingWhere,
   users,
@@ -42,17 +43,27 @@ import { chosenSpaceOf } from "./declared-record-kinds.js";
 import type { SyncKindContext } from "./sync-kind-registry.js";
 
 /**
- * Does anybody but `owner` (or an agent `owner` created) read the space? A
- * failed read throws: a sync never lands somewhere on a guess.
+ * Does anybody but `owner` (or an agent `owner` created, an app's agent
+ * excepted) read the space? A failed read throws: a sync never lands
+ * somewhere on a guess.
  */
 export async function othersReadSpace(
   spaceId: string,
   owner: string
 ): Promise<boolean> {
+  // The owner's own agents act for them; an app's agent does not count as
+  // the owner (an app can show what it reads to its own users), so its seat
+  // makes the space read by somebody else.
   const ownAgents = db
     .select({ id: users.id })
     .from(users)
-    .where(and(eq(users.createdByUserId, owner), eq(users.userType, "agent")));
+    .where(
+      and(
+        eq(users.createdByUserId, owner),
+        eq(users.userType, "agent"),
+        notAnAppAgent(users.id)
+      )
+    );
   const [row] = await db
     .select({ id: workspaces.id })
     .from(workspaces)

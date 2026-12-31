@@ -905,6 +905,29 @@ describe("d) one person's connection lands privately where others read the space
     ]);
   });
 
+  it("a seat held by an app's own agent counts as somebody else: the record lands in no space", async () => {
+    const APP_AGENT = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'app@x.test', 'agent', $2)`,
+      [APP_AGENT, OWNER]
+    );
+    await q(
+      `insert into apps (id, owner_user_id, public_id, name, agent_user_id) values ($1, $2, 'app_shop', 'Shop', $3)`,
+      [randomUUID(), OWNER, APP_AGENT]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, APP_AGENT]
+    );
+    h.items = [track()];
+    await steadyRun();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+    await q(`delete from workspace_members where user_id = $1`, [APP_AGENT]);
+  });
+
   it("the owner chose the space: the record lands there, shared as chosen", async () => {
     await q(
       `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
