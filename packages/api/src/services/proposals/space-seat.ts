@@ -20,6 +20,7 @@ import {
   focusSessions,
   getWorkspaceMembership,
   inArray,
+  membershipHolderIds,
   ne,
   or,
   ownsSpaceWhere,
@@ -131,7 +132,7 @@ export async function seatsWithoutRow(
       .where(
         and(
           inArray(projectMembers.projectId, projectIds),
-          eq(projectMembers.userId, userId),
+          inArray(projectMembers.userId, membershipHolderIds(userId)),
           ne(projects.status, "archived"),
           inArray(projectMembers.role, PROJECT_WRITE_ROLES)
         )

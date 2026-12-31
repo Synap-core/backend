@@ -1,5 +1,6 @@
 import { personInRequestSpace } from "../../../services/proposals/approved-request.js";
 import { seatsWithoutRow } from "../../../services/proposals/space-seat.js";
+import { projectMembershipWhere } from "../../../utils/project-scope.js";
 import { TRPCError } from "@trpc/server";
 import {
   collectPlaybookCriteria,
@@ -22,6 +23,7 @@ import {
   and,
   ne,
   playbooks,
+  projects,
   projectTracks,
   workUnitActorOf,
   writeSessionPatch,
@@ -205,6 +207,25 @@ const logger = createLogger({
   module: "proposal-approve-executors-focus-session",
 });
 
+/** A person opens a project through its space, or as one of its members. */
+async function mayOpenProject(
+  projectId: string,
+  personId: string
+): Promise<boolean> {
+  if (await loadVisibleProject(db, projectId, personId)) return true;
+  const [own] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.id, projectId),
+        projectMembershipWhere(projects.id, personId)
+      )
+    )
+    .limit(1);
+  return !!own;
+}
+
 /** Register the focus_session/* approve executors. */
 export function registerFocusSessionExecutors(): void {
   // ── focus_session / create ──────────────────────────────────────────────────
@@ -264,7 +285,7 @@ export function registerFocusSessionExecutors(): void {
       }
       if (
         proposal.projectId &&
-        !(await loadVisibleProject(db, proposal.projectId, ownerId))
+        !(await mayOpenProject(proposal.projectId, ownerId))
       ) {
         throw new TRPCError({
           code: "FORBIDDEN",
