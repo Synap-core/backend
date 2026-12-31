@@ -28,10 +28,10 @@ export const SEAT_ASKED_HERE: Readonly<Record<string, "row" | "payload">> = {
   "workspace/bind_need": "row",
   "workspace/declare_source": "row",
   "workspace/configure_public_projection": "row",
+  // Written by the worker, in the row's space whatever the payload names.
+  "cell/create": "row",
   "tool/create": "payload",
   "artifact/create": "payload",
-  // Written by the worker, which reads the payload's space first.
-  "cell/create": "payload",
   "cell/update": "payload",
   "capability/create": "payload",
   "knowledgeKey/create": "payload",

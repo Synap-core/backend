@@ -1159,7 +1159,7 @@ describe("a change to a thing is judged where the thing is kept", () => {
     }
   );
 
-  it.each(["capability/run", "cell/create"])(
+  it.each(["capability/run"])(
     "%s: the space its payload names",
     async (door) => {
       const later = async (space: string) =>
@@ -1187,4 +1187,11 @@ describe("a change to a thing is judged where the thing is kept", () => {
       ).resolves.toBeUndefined();
     }
   );
+
+  it("cell/create: its row's space, whatever its payload names", async () => {
+    const row = await rowOf(
+      await asked("cell/create", randomUUID(), { workspaceId: NO_SEAT })
+    );
+    expect(writtenSpaceOf(row)).toBe(SEAT);
+  });
 });
