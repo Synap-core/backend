@@ -206,12 +206,23 @@ async function ownSources(
       db
         .select({ id: ev.c.id })
         .from(ev.from)
-        .where(and(ev.where, inArray(ev.c.id, ids), eq(ev.c.userId, userId)))
+        .where(
+          and(
+            ev.where,
+            inArray(ev.c.id, ids),
+            ownedByPersonSql(ev.c.userId, userId)
+          )
+        )
     ),
     db
       .select({ id: chatTurns.id })
       .from(chatTurns)
-      .where(and(inArray(chatTurns.id, ids), eq(chatTurns.userId, userId))),
+      .where(
+        and(
+          inArray(chatTurns.id, ids),
+          ownedByPersonSql(chatTurns.userId, userId)
+        )
+      ),
   ]);
   return new Set([...runs, ...turns].map((r) => r.id));
 }

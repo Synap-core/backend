@@ -80,6 +80,8 @@ const HOST = randomUUID();
 const READER = randomUUID();
 const OUTSIDE = randomUUID();
 const GUEST = randomUUID();
+/** Works for READER. */
+const AGENT = randomUUID();
 const WS = randomUUID();
 /** Another space READER and OUTSIDE share: each takes part in the pod. */
 const ELSEWHERE = randomUUID();
@@ -187,6 +189,10 @@ beforeAll(async () => {
       `insert into users (id, email, name, user_type, timezone) values ($1, $2, $3, 'human', 'UTC')`,
       [id, `${name}@x.test`, name]
     );
+  await q(
+    `insert into users (id, email, name, user_type, created_by_user_id) values ($1, 'agent@x.test', 'Agent', 'agent', $2)`,
+    [AGENT, READER]
+  );
   await q(
     `insert into workspaces (id, owner_id, name, settings) values ($1, $2, 'Space', '{}'::jsonb)`,
     [WS, HOST]
@@ -317,24 +323,36 @@ describe("a notification is sent to who may open what it is about", () => {
     );
   });
 
-  it("a failed run is told to its space, its error to its person", async () => {
-    const res = await hub(
-      { userId: READER, keyType: "user_pat" },
-      "/agent-runs",
-      {
-        agentType: "meta",
-        workspaceId: WS,
-        runStatus: "failed",
-        errorMessage: "row 42 refused",
-      }
-    );
-    expect(res.status, await res.clone().text()).toBe(200);
-    const told = await rowsOf("agent.task_failed");
-    expect(Object.fromEntries(told.map((r) => [r.user_id, r.body]))).toEqual({
-      [READER]: "row 42 refused",
-      [HOST]: "The agent run failed.",
-    });
-  });
+  it.each([
+    ["its person's key", { userId: READER, keyType: "user_pat" }],
+    ["its agent's id", { userId: AGENT, keyType: "is_internal" }],
+  ])(
+    "a failed run reported under %s is told to its space, its error to its person",
+    async (_name, key) => {
+      const report = async (workspaceId: string | null) => {
+        const res = await hub(key, "/agent-runs", {
+          agentType: "meta",
+          workspaceId,
+          runStatus: "failed",
+          errorMessage: "row 42 refused",
+        });
+        expect(res.status, await res.clone().text()).toBe(200);
+      };
+      const told = async () =>
+        Object.fromEntries(
+          (await rowsOf("agent.task_failed")).map((r) => [r.user_id, r.body])
+        );
+      await report(WS);
+      expect(await told()).toEqual({
+        [READER]: "row 42 refused",
+        [HOST]: "The agent run failed.",
+      });
+      // In no space, its person alone.
+      await q(`delete from notifications`);
+      await report(null);
+      expect(await told()).toEqual({ [READER]: "row 42 refused" });
+    }
+  );
 
   it("a notice an AI words goes to the person it works for", async () => {
     const say = (
@@ -491,48 +509,74 @@ describe("a stored notification follows its reader", () => {
     );
   });
 
-  it("a stored error is read by whose it is, the others read that it failed", async () => {
-    const automation = randomUUID();
-    await q(
-      `insert into automations (id, workspace_id, created_by, name, status) values ($1, $2, $3, 'Digest', 'error')`,
-      [automation, WS, READER]
-    );
-    const run = randomUUID();
-    await q(
-      `insert into events (id, timestamp, type, subject_id, subject_type, user_id, data, source)
+  it.each([
+    ["person", READER],
+    ["agent", AGENT],
+  ])(
+    "a stored error of a %s's run is read by whose it is, the others read that it failed",
+    async (_name, runner) => {
+      const automation = randomUUID();
+      await q(
+        `insert into automations (id, workspace_id, created_by, name, status) values ($1, $2, $3, 'Digest', 'error')`,
+        [automation, WS, READER]
+      );
+      const run = randomUUID();
+      await q(
+        `insert into events (id, timestamp, type, subject_id, subject_type, user_id, data, source)
        values ($1, now(), 'agentRun.create.completed', $1::text, 'agentRun', $2, '{}'::jsonb, 'api')`,
-      [run, READER]
-    );
-    const parked = 'Send them again, with "Try again".';
-    for (const person of [READER, HOST])
-      for (const [type, sourceId, body] of [
-        ["automation.broken", automation, "row 42 refused"],
-        ["agent.task_failed", run, "row 42 refused"],
-        ["system.events_parked", null, `${parked} Last error: row 42 refused.`],
-      ])
-        await q(
-          `insert into notifications (id, user_id, workspace_id, type, category, title, body, source_type, source_id, status, created_at)
+        [run, runner]
+      );
+      const turn = randomUUID();
+      await q(
+        `insert into chat_turns (id, user_id, status) values ($1, $2, 'failed')`,
+        [turn, runner]
+      );
+      const parked = 'Send them again, with "Try again".';
+      for (const person of [READER, HOST])
+        for (const [type, sourceId, body] of [
+          ["automation.broken", automation, "row 42 refused"],
+          ["agent.task_failed", run, "row 42 refused"],
+          [
+            "system.events_parked",
+            null,
+            `${parked} Last error: row 42 refused.`,
+          ],
+        ])
+          await q(
+            `insert into notifications (id, user_id, workspace_id, type, category, title, body, source_type, source_id, status, created_at)
            values (gen_random_uuid(), $1, $2, $3, 'system', 'T', $4, 'system', $5, 'unread', now())`,
-          [person, WS, type, body, sourceId]
-        );
-    const bodies = async (person: string) =>
-      Object.fromEntries((await listOf(person)).map((n) => [n.type, n.body]));
-    expect(await bodies(READER)).toEqual({
-      "automation.broken": "row 42 refused",
-      "agent.task_failed": "row 42 refused",
-      "system.events_parked": parked,
-    });
-    expect(await bodies(HOST)).toEqual({
-      "automation.broken": "The automation stopped with an error.",
-      "agent.task_failed": "The agent run failed.",
-      "system.events_parked": parked,
-    });
-    // Read, not rewritten.
-    expect((await rowsOf("automation.broken")).map((r) => r.body)).toEqual([
-      "row 42 refused",
-      "row 42 refused",
-    ]);
-  });
+            [person, WS, type, body, sourceId]
+          );
+      const bodies = async (person: string) =>
+        Object.fromEntries((await listOf(person)).map((n) => [n.type, n.body]));
+      expect(await bodies(READER)).toEqual({
+        "automation.broken": "row 42 refused",
+        "agent.task_failed": "row 42 refused",
+        "system.events_parked": parked,
+      });
+      expect(await bodies(HOST)).toEqual({
+        "automation.broken": "The automation stopped with an error.",
+        "agent.task_failed": "The agent run failed.",
+        "system.events_parked": parked,
+      });
+      // A turn of a conversation, as a run.
+      await q(
+        `update notifications set source_id = $1 where type = 'agent.task_failed'`,
+        [turn]
+      );
+      expect((await bodies(READER))["agent.task_failed"]).toBe(
+        "row 42 refused"
+      );
+      expect((await bodies(HOST))["agent.task_failed"]).toBe(
+        "The agent run failed."
+      );
+      // Read, not rewritten.
+      expect((await rowsOf("automation.broken")).map((r) => r.body)).toEqual([
+        "row 42 refused",
+        "row 42 refused",
+      ]);
+    }
+  );
 
   it("its title on the activity feed follows its reader too", async () => {
     const goal = { ...(await goalOf(READER)), name: "Merger talks" };

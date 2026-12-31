@@ -28,7 +28,10 @@ import { emitChatEvent } from "../../../utils/chat-realtime-broadcast.js";
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { ListEventsQuerySchema, WireEventSchema } from "./_codecs/misc.js";
 import { registerOpenApi } from "./_codecs/_register.js";
-import { mayWriteStoredRow } from "../../../utils/stored-row-write.js";
+import {
+  actingPerson,
+  mayWriteStoredRow,
+} from "../../../utils/stored-row-write.js";
 import {
   getUserAccessibleWorkspaceIds,
   hasScope,
@@ -687,9 +690,9 @@ export function registerEventsRoutes(app: HubHono): void {
       // there is no workspace membership to fan out to, so `createForWorkspace`
       // is structurally wrong (it would query `workspaceMembers` for "null" and
       // find nobody — a notification that is never created). The correct
-      // recipient is the run's OWNER: `userId` is already pinned to the
-      // authenticated bearer-key user above, and a pod-scoped Companion run is
-      // that person's own agent failing.
+      // recipient is the run's PERSON (`actingPerson` of the authenticated
+      // bearer-key user above): a pod-scoped Companion run is their own agent
+      // failing.
       //
       // We deliberately do NOT reuse `notifyPodWideProposal` /
       // `resolvePodAdminUserIds` — that door exists for pod-wide PROPOSALS,
@@ -705,14 +708,16 @@ export function registerEventsRoutes(app: HubHono): void {
       //
       // Collapse scope: the workspace path keys the groupKey on the workspace;
       // the pod path has none, so the natural collapse scope is the RECIPIENT
-      // (`pod:${userId}:…`). Keying it on `pod:` alone would let one user's
+      // (`pod:${person}:…`). Keying it on `pod:` alone would let one user's
       // failure cooldown suppress another user's alert for the same agent id,
       // since the cooldown probe below matches on groupKey only.
       if (b.runStatus === "failed") {
+        // The run's person: an agent reports its own run as itself.
+        const person = await actingPerson(userId);
         const agentKey = b.agentUserId ?? b.agentType ?? runId;
         const groupKey = b.workspaceId
           ? `${b.workspaceId}:agent.task_failed:${agentKey}`
-          : `pod:${userId}:agent.task_failed:${agentKey}`;
+          : `pod:${person}:agent.task_failed:${agentKey}`;
         const cooldownFloor = new Date(
           Date.now() - AGENT_FAILURE_RENOTIFY_COOLDOWN_MS
         );
@@ -748,7 +753,7 @@ export function registerEventsRoutes(app: HubHono): void {
           const dataFor = (reader: string) => ({
             agentName,
             errorMessage:
-              (reader === userId ? b.errorMessage : null) ?? RUN_FAILED,
+              (reader === person ? b.errorMessage : null) ?? RUN_FAILED,
           });
           const notify = b.workspaceId
             ? NotificationService.createForWorkspace({
@@ -759,9 +764,9 @@ export function registerEventsRoutes(app: HubHono): void {
               })
             : NotificationService.create({
                 ...notifyBase,
-                data: dataFor(userId),
+                data: dataFor(person),
                 workspaceId: null,
-                userId,
+                userId: person,
               });
           await notify.catch((err) =>
             logger.warn({ err, runId }, "agent.task_failed notify failed")
