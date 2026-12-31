@@ -18,7 +18,6 @@ import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   // Home.
-  "home.title": "Permissions",
   "home.whoCan": "Who can do what",
   "home.newRole": "New role",
   "home.agents": "Roles for agents",
@@ -94,6 +93,11 @@ export const en = {
   "role.reapply.notUpdated": "Not updated: {names}",
   "role.reapply.failed": "The role is saved, but its agents weren’t updated.",
   "role.atLeastOne": "A role allows at least one thing.",
+  "role.widens":
+    "{n, plural, one {The agent that holds it will be able to do more.} other {The # agents that hold it will be able to do more.}}",
+  "role.widens.apply": "Save",
+  "roles.loading": "Loading…",
+  "roles.retry": "Try again",
   "role.levelAria": "{area} for {role}",
   "role.exceptions": "Writes",
   "role.exceptions.door": "Exceptions",
@@ -109,7 +113,6 @@ export const en = {
 } as const;
 
 export const fr: Catalog<typeof en> = {
-  "home.title": "Autorisations",
   "home.whoCan": "Qui peut faire quoi",
   "home.newRole": "Nouveau rôle",
   "home.agents": "Rôles des agents",
@@ -130,7 +133,7 @@ export const fr: Catalog<typeof en> = {
 
   "banner.title": "Votre Synap AI n’a encore aucun accès",
   "banner.body":
-    "Les apps ne peuvent pas agir pour vous tant qu’il n’est pas connecté.",
+    "Les applications ne peuvent pas agir pour vous tant qu’il n’est pas connecté.",
   "banner.connect": "Connecter avec Normal",
   "banner.customise": "Personnaliser",
   "banner.connected": "Synap AI connecté avec Normal",
@@ -185,6 +188,11 @@ export const fr: Catalog<typeof en> = {
   "role.reapply.failed":
     "Le rôle est enregistré, mais ses agents n’ont pas été mis à jour.",
   "role.atLeastOne": "Un rôle permet au moins une chose.",
+  "role.widens":
+    "{n, plural, one {L’agent qui le détient pourra en faire davantage.} other {Les # agents qui le détiennent pourront en faire davantage.}}",
+  "role.widens.apply": "Enregistrer",
+  "roles.loading": "Chargement…",
+  "roles.retry": "Réessayer",
   "role.levelAria": "{area} pour {role}",
   "role.exceptions": "Écritures",
   "role.exceptions.door": "Exceptions",

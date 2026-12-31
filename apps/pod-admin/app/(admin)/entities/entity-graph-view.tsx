@@ -71,7 +71,9 @@ function SelectedEntity({ id, onClose }: { id: string; onClose: () => void }) {
           className="min-w-0 break-words type-body font-semibold text-foreground outline-none"
         >
           {entity.data
-            ? entity.data.title || t("graph.untitled")
+            ? entity.data.contentWithheld
+              ? t("graph.private")
+              : entity.data.title || t("graph.untitled")
             : entity.isError
               ? t("graph.gone")
               : t("graph.reading")}

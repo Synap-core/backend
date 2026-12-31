@@ -118,6 +118,9 @@ const grantTo = (
     roleId: g.roleId ?? null,
     presetId: g.presetId ?? null,
     createdBy: onBehalfOf,
+    // Each later grant is OLDER, so an agent's first grant is its newest: the
+    // role the pinned answer shows for the agents holding two roles.
+    createdAt: new Date(Date.UTC(2026, 0, 1) - keyN * 1000),
   });
 };
 
@@ -326,4 +329,63 @@ describe("listGrantRoleHolders at the founder pod's size", () => {
     expect(Object.keys(byState)).toContain("holds");
     expect(Object.keys(byState).length).toBeGreaterThan(1);
   }, 900_000);
+});
+
+describe("one holder, two roles", () => {
+  it("shows the newest grant's role, then the higher grant id", async () => {
+    const db = database.db;
+    const agent = id("two-role-agent");
+    await db.insert(users).values({
+      id: agent,
+      email: `${agent}@x`,
+      name: "Two roles",
+      userType: "agent",
+      agentType: "custom",
+      createdByUserId: OWNER,
+    } as never);
+    const [older, newer] = ["two-role-a", "two-role-b"].map(id);
+    await db.insert(apiKeys).values(
+      [older!, newer!].map((keyId) => ({
+        id: keyId,
+        userId: agent,
+        keyName: keyId,
+        keyPrefix: "synap_hub_live_",
+        keyHash: "x",
+        isActive: true,
+      })) as never
+    );
+    const grantId = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    const give = (n: number, apiKeyId: string, presetId: string, at: number) =>
+      db.insert(grants).values({
+        id: grantId(n),
+        apiKeyId,
+        principalUserId: agent,
+        onBehalfOf: OWNER,
+        permissions: [...READ],
+        presetId,
+        createdBy: OWNER,
+        createdAt: new Date(Date.UTC(2026, 0, at)),
+      } as never);
+    const rolesOfAgent = async () =>
+      (await listGrantRoleHolders({ viewerId: OWNER })).roles
+        .filter((r) => r.holders.some((x) => x.id === agent))
+        .map((r) => r.roleId);
+
+    // The older grant is stored first: the order a plain read returns them.
+    await give(1, older!, "agent-read-propose", 1);
+    await give(2, newer!, "read-only-site", 2);
+    expect(await rolesOfAgent()).toEqual(["read-only-site"]);
+
+    // Given at the same instant: the higher grant id.
+    await h.client!.query(
+      `update grants set created_at = now() where principal_user_id = $1`,
+      [agent]
+    );
+    expect(await rolesOfAgent()).toEqual(["read-only-site"]);
+    await h.client!.query(`update grants set id = $1 where id = $2`, [
+      grantId(3),
+      grantId(1),
+    ]);
+    expect(await rolesOfAgent()).toEqual(["agent-read-propose"]);
+  });
 });

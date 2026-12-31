@@ -5673,7 +5673,8 @@ const captureBaseRouter = router({
             tempId: entity.tempId,
             entityId: result.entity.id,
             profileSlug: entity.profileSlug,
-            action: result.action,
+            // This door passes no match guard: a record is never held here.
+            action: result.action === "held" ? "matched" : result.action,
           });
         } catch (err) {
           logger.warn(

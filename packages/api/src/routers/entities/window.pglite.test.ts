@@ -66,6 +66,7 @@ import { router } from "../../trpc.js";
 import { windowProcs } from "./window.js";
 import { propertyDefsRouter } from "../property-defs.js";
 import { timeWindowKindSql } from "../../services/time-window/read-time-window.js";
+import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const M0477 = readFileSync(
@@ -114,25 +115,6 @@ const C1 = randomUUID(); // company WS, in P, wearing `lead` (follow-up 12-16)
 const FROM = "2026-12-10T00:00:00.000Z";
 const TO = "2026-12-24T00:00:00.000Z";
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const callerFor = (userId: string) =>
@@ -152,7 +134,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
   await h.client!.exec(`
     create unique index profile_properties_pk on profile_properties (profile_id, property_def_id);
     create unique index entity_property_index_pk on entity_property_index (entity_id, property_def_id);

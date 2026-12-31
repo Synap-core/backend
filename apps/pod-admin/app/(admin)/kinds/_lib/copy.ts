@@ -134,6 +134,8 @@ export const en = {
     "{n, plural, one {# session asks you} other {# sessions ask you}}",
   "home.unclassified": "Other status",
   "records.untitled": "Untitled",
+  /** A record someone else holds and has not shared: its name is theirs. */
+  "records.private": "Private record",
   // Records
   "records.search": "Search {name}",
   "records.stage": "Stage",
@@ -334,6 +336,7 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, one {# session vous demande} other {# sessions vous demandent}}",
   "home.unclassified": "Autre statut",
   "records.untitled": "Sans titre",
+  "records.private": "Fiche privée",
   "records.search": "Chercher dans {name}",
   "records.stage": "Étape",
   "records.stage.windowed": "{n} · {days} derniers jours",

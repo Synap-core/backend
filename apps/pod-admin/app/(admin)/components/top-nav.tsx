@@ -9,9 +9,9 @@
  *   • Center — ⌘K Search trigger — opens the global SearchModal palette,
  *              centred on the FULL bar width at md+ (a 1fr/28rem/1fr grid; the
  *              left lens truncates first)
- *   • Right  — user avatar menu (personal pages — Security, My connections,
- *              My devices, My vault — the pod owner's "Show pod operations"
- *              switch, account links, sign out)
+ *   • Right  — user avatar menu: who you are, "View as" for whoever runs the
+ *              pod (`view-as.tsx`), the door to Settings (where every page
+ *              about you lives), account links, sign out
  *
  * Only global controls live here. Page freshness ("last checked · Check
  * again") belongs to the page it describes — Home's status line.
@@ -37,18 +37,20 @@ import {
   LogOut,
   Menu,
   Search,
-  ShieldCheck,
+  SlidersHorizontal,
 } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { navHref, settingsHref } from "../../../lib/console-nav";
 import { signOutOfConsole } from "../../../lib/kratos-flow";
 import { openIn, type AccountPage } from "../../../lib/open-in";
 import { useSecurityNudge } from "./recovery-codes-nudge";
-import { useContinueSetupLine } from "./continue-setup-line";
+import { useDueSetupStep } from "./use-due-setup-step";
 import { nudgeMarks } from "../../_lib/presence/ways-in/ways-in-model";
 import { keepAccessHref } from "../../_lib/keep-access/keep-access-model";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
-import { useConsoleRole, useOwnerOperations } from "./side-nav-role";
-import { OperationsSwitch } from "./operations-switch";
+import { useConsoleRole, useViewAs } from "./side-nav-role";
+import { ViewAsChoice } from "./view-as";
 import { LENS_CATALOGS } from "../../_lib/lens/copy";
 import { LensHeader } from "./lens-header";
 
@@ -56,26 +58,25 @@ const CATALOGS = { en, fr };
 type ShellKey = keyof typeof en;
 
 /** The account surfaces a pod cannot host itself. Order is most-reached-first. */
-const ACCOUNT_LINKS: { page: AccountPage; label: ShellKey }[] = [
-  { page: "pod", label: "user.plan" },
-  { page: "billing", label: "user.billing" },
+const ACCOUNT_LINKS: {
+  page: Exclude<AccountPage, "renderer">;
+  label: ShellKey;
+  /** The plan is the owner's to change and pay, whatever they view as. */
+  ownerOnly?: true;
+}[] = [
+  { page: "pod", label: "user.plan", ownerOnly: true },
+  { page: "billing", label: "user.billing", ownerOnly: true },
   { page: "support", label: "user.support" },
 ];
 
-/** Self-service pages about YOU (not the pod), beside Security. */
-const PERSONAL_LINKS: { href: string; label: ShellKey }[] = [
-  { href: "/my-connections", label: "user.connections" },
-  { href: "/my-devices", label: "user.devices" },
-  { href: "/my-notifications", label: "user.notifications" },
-  { href: "/accounts", label: "user.vault" },
-  // How you review (grouping, layouts, always-allow rules): yours, so it
-  // sits with your account, not in the pod's sidebar (decision 8ec6b558).
-  { href: "/settings/review", label: "user.review" },
-];
+const MENU_ROW =
+  "flex items-center justify-between gap-2 rounded-md px-3 py-2 type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40";
 
 interface TopNavProps {
   /** Operator email (from middleware-injected header on first paint). */
   operatorEmail?: string;
+  /** Their name, when their identity carries one. */
+  operatorName?: string;
   /** Pod hostname rendered next to the brand. */
   podHost?: string;
   /** Open the global ⌘K search palette. */
@@ -86,24 +87,27 @@ interface TopNavProps {
 
 export function TopNav({
   operatorEmail,
+  operatorName,
   podHost,
   onOpenSearch,
   onOpenNav,
 }: TopNavProps) {
   const role = useConsoleRole();
-  // The pod owner's own switch; null for anyone else.
-  const operations = useOwnerOperations();
+  const { podRole } = useViewAs();
+  const who = operatorName ?? operatorEmail;
   const t = useT(CATALOGS);
   const tl = useT(LENS_CATALOGS);
-  const initials = (operatorEmail ?? "?").charAt(0).toUpperCase();
-  // ONE quiet pointer to "Keep your access" while the ways-in rule says the
-  // person is short (`securityNudge`): a small neutral mark and a line in the
-  // menu, never a warning. One nudge at a time, the journey first: while
-  // "Continue setup" points at the secure-access step or before it, that
-  // step asks for the same ways.
+  const initials = (who ?? "?").charAt(0).toUpperCase();
+  // ONE quiet pointer, a small neutral mark and a line in the menu, never a
+  // warning. A setup step still due comes first: off Home the line leads to
+  // it (secure access to its own page, any other to Home's card); on Home the
+  // card says it, so nothing here. With no step due, "Keep your access" while
+  // the ways-in rule says the person is short (`securityNudge`).
   const nudge = useSecurityNudge();
-  const setup = useContinueSetupLine();
-  const marked = nudgeMarks(nudge, setup?.step ?? null);
+  const setup = useDueSetupStep();
+  const onHome = usePathname() === navHref("home");
+  const marked = setup ? !onHome : nudgeMarks(nudge);
+  const toSetup = setup !== null && setup.step !== "start:access";
 
   const handleSignOut = async () => {
     try {
@@ -184,7 +188,13 @@ export function TopNav({
               variant="light"
               size="sm"
               radius="full"
-              aria-label={marked ? t("user.menu.keepAccess") : t("user.menu")}
+              aria-label={t(
+                !marked
+                  ? "user.menu"
+                  : toSetup
+                    ? "user.menu.setup"
+                    : "user.menu.keepAccess"
+              )}
               className="relative ml-1 p-0"
             >
               {marked ? (
@@ -206,17 +216,13 @@ export function TopNav({
           </PopoverTrigger>
           <PopoverContent className="min-w-[220px] max-w-[320px] p-0">
             <div className="flex flex-col p-1">
-              {operatorEmail && (
+              {who && (
                 <div className="px-3 pb-2 pt-2">
                   <p className="truncate type-meta font-medium text-foreground">
-                    {operatorEmail}
+                    {who}
                   </p>
                   <p className="type-label text-foreground/65">
-                    {operations
-                      ? t("role.owner")
-                      : role === "admin"
-                        ? t("role.admin")
-                        : t("role.member")}
+                    {t(`role.${podRole ?? role}`)}
                   </p>
                 </div>
               )}
@@ -225,47 +231,37 @@ export function TopNav({
                   {tl("lens.signedIn", { host: podHost })}
                 </p>
               )}
-              {operations && <OperationsSwitch choice={operations} />}
+              {podRole && <div className="h-px bg-foreground/[0.05]" />}
+              <ViewAsChoice />
               <div className="h-px bg-foreground/[0.05]" />
+
+              {marked ? (
+                <a
+                  href={toSetup ? navHref("home") : keepAccessHref(role)}
+                  className={MENU_ROW}
+                >
+                  {t(toSetup ? "user.mark.setup" : "user.mark.keepAccess")}
+                </a>
+              ) : null}
+              <a href={settingsHref("profile")} className={MENU_ROW}>
+                {t("nav.settings")}
+                <SlidersHorizontal className="h-3.5 w-3.5 text-foreground/40" />
+              </a>
 
               {/* A pod owner sitting in their pod's console could not reach
                   their plan, an invoice, support, or a single documentation
                   page: `openIn` knew these destinations, and nothing linked to
                   them. "Handed off" only counts if a door exists. These live on
                   the landing site because a pod cannot host its own billing. */}
-              <a
-                href={marked ? keepAccessHref(role) : "/settings/security"}
-                className="flex items-center justify-between gap-2 rounded-md px-3 py-2 type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                {t("user.security")}
-                {marked ? (
-                  <span className="type-label text-foreground/60">
-                    {t("user.mark.keepAccess")}
-                  </span>
-                ) : (
-                  <ShieldCheck className="h-3.5 w-3.5 text-foreground/40" />
-                )}
-              </a>
-              {/* Your own keys/apps and your own vault: self-service pages
-                  every member may open, which nothing linked to before. */}
-              {PERSONAL_LINKS.map(({ href, label }) => (
-                <a
-                  key={href}
-                  href={href}
-                  className="flex items-center rounded-md px-3 py-2 type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                >
-                  {t(label)}
-                </a>
-              ))}
-              <div className="h-px bg-foreground/[0.05]" />
-
-              {ACCOUNT_LINKS.map(({ page, label }) => (
+              {ACCOUNT_LINKS.filter(
+                ({ ownerOnly }) => !ownerOnly || podRole === "owner"
+              ).map(({ page, label }) => (
                 <a
                   key={page}
                   href={openIn({ kind: "account", page }).href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-between gap-2 rounded-md px-3 py-2 type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  className={MENU_ROW}
                 >
                   {t(label)}
                   <ArrowUpRight
@@ -278,7 +274,7 @@ export function TopNav({
                 href={openIn({ kind: "guide", slug: "quickstart" }).href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between gap-2 rounded-md px-3 py-2 type-meta text-foreground/85 hover:bg-content2/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                className={MENU_ROW}
               >
                 {t("user.docs")}
                 <ExternalLink className="h-3 w-3 text-foreground/40" />

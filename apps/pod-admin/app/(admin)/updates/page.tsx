@@ -39,8 +39,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { trpc } from "../../../lib/trpc";
 import { useHostActions } from "../health/_lib/use-host-actions";
 import { formatRelative, formatTimestamp } from "../../../lib/format";
-import { navWord } from "../components/copy";
-import { displayTabHref } from "../display/_lib/display-tabs";
+import { settingsHref } from "../../../lib/console-nav";
 import { PageHeader, PageShell } from "../components/page-header";
 import {
   ResourceRowEmpty,
@@ -81,19 +80,18 @@ import {
 import { en, fr } from "./_lib/copy";
 import { UpdateNowButton, updateNowLine } from "./_lib/update-now";
 import { useT } from "../../../lib/i18n/locale-provider";
+import { useSettingsTitle } from "../components/use-settings-title";
 
 const CATALOGS = { en, fr };
 
 export default function UpdatesPage() {
+  const settingsTitle = useSettingsTitle("updates");
   const t = useT(CATALOGS);
   const q = usePodUpdates();
 
   return (
     <PageShell>
-      <PageHeader
-        title={navWord("updates")}
-        description={t("page.description")}
-      />
+      <PageHeader title={settingsTitle} description={t("page.description")} />
       {q.isLoading ? (
         // The three cards the page lands with, so nothing jumps on arrival.
         <div className="flex flex-col gap-4" aria-busy="true">
@@ -141,7 +139,7 @@ export default function UpdatesPage() {
   );
 }
 
-// ─── Renderers: a door to Display ──────────────────────────────────
+// ─── Renderers: a door to Settings ──────────────────────────────────
 
 function RenderersDoor() {
   const t = useT(CATALOGS);
@@ -151,7 +149,7 @@ function RenderersDoor() {
         <p className="type-meta text-foreground/65">{t("renderers.door")}</p>
         <Button
           as={Link}
-          href={displayTabHref("renderers")}
+          href={settingsHref("renderers")}
           size="sm"
           radius="md"
           variant="flat"

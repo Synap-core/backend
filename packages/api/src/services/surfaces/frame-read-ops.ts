@@ -80,6 +80,7 @@ import {
   PALETTE_MAX_LIMIT,
   paletteSearchAnswer,
   paletteRouteAnswer,
+  SEND_LINE_TARGET_KINDS,
   spaceHealthAnswer,
   RECENT_OPENED_KINDS,
   RECENT_OPENED_MAX,
@@ -105,6 +106,12 @@ import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
 import type { ObjectScope } from "../retrieval/object-scope.js";
 import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
+import {
+  askWithoutWords,
+  leanWithoutWords,
+  sessionRowWithoutWords,
+  signalsWithoutWords,
+} from "./frame-said.js";
 
 type Params = Record<string, CellBridgeParamValue>;
 
@@ -657,8 +664,14 @@ export async function runFrameReadOp(
      * took it from the surface (`frameSurfaceDocumentId`), never a param.
      */
     documentId?: string;
+    /**
+     * The surface is Synap's own (rule 14 of the door): it gets what was said too.
+     * Absent = it does not (`frame-said.ts`).
+     */
+    synapOwn?: boolean;
   }
 ): Promise<unknown> {
+  const words = surface?.synapOwn === true;
   if (projectFilter) {
     if (!workspaceId) {
       throw badRequest(`"${op}": a project filter needs a space.`);
@@ -838,8 +851,8 @@ export async function runFrameReadOp(
     case "attention.needsYou": {
       const { signalsRouter } = await import("../../routers/signals.js");
       const caller = signalsRouter.createCaller(ctx);
-      const one = (profileSlug: string) =>
-        caller.list(
+      const one = async (profileSlug: string) => {
+        const read = await caller.list(
           defined({
             lens: "needs-you" as const,
             profileSlug,
@@ -848,6 +861,8 @@ export async function runFrameReadOp(
             workspaceId: ws,
           }) as never
         );
+        return words ? read : signalsWithoutWords(read);
+      };
       const keys = batchKeys(op, p, "profileSlugs", "profileSlug");
       return keys
         ? runFrameBatch(keys, one)
@@ -868,7 +883,7 @@ export async function runFrameReadOp(
         await import("../../routers/focus-sessions.js");
       const profileSlug = str(p.profileSlug);
       const entityId = str(p.entityId);
-      return focusSessionsRouter.createCaller(ctx).list(
+      const rows = await focusSessionsRouter.createCaller(ctx).list(
         defined({
           subject: profileSlug
             ? { profileSlug }
@@ -882,6 +897,7 @@ export async function runFrameReadOp(
           workspaceId: ws,
         }) as never
       );
+      return words ? rows : rows.map(sessionRowWithoutWords);
     }
     case "lifecycle.home": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -904,7 +920,7 @@ export async function runFrameReadOp(
       const refusal = cellBridgeReadRefusal(op, { workspaceId });
       if (refusal || !ws) throw badRequest(refusal ?? `"${op}" needs a space.`);
       const { signalsRouter } = await import("../../routers/signals.js");
-      return signalsRouter.createCaller(ctx).list(
+      const page = await signalsRouter.createCaller(ctx).list(
         defined({
           lens: "page" as const,
           workspaceId: ws,
@@ -912,6 +928,7 @@ export async function runFrameReadOp(
           since: str(p.since),
         }) as never
       );
+      return words ? page : signalsWithoutWords(page);
     }
     case "documents.get": {
       const { documentsRouter } = await import("../../routers/documents.js");
@@ -965,7 +982,7 @@ export async function runFrameReadOp(
       const id = required(op, "an id", str(p.id));
       const lean = await focusSessionsRouter.createCaller(ctx).getLean({ id });
       return sessionGetAnswer(
-        lean,
+        words ? lean : leanWithoutWords(lean),
         await readSessionProcess(id).catch((err: unknown) => {
           logger.warn(
             { err, sessionId: id },
@@ -981,10 +998,11 @@ export async function runFrameReadOp(
     case "sessions.ask": {
       const { focusSessionsRouter } =
         await import("../../routers/focus-sessions.js");
-      return focusSessionsRouter.createCaller(ctx).askSlot({
+      const ask = await focusSessionsRouter.createCaller(ctx).askSlot({
         id: required(op, "an id", str(p.id)),
         slot: required(op, "a slot", str(p.slot)),
       });
+      return words ? ask : askWithoutWords(ask);
     }
     // The questions waiting on the viewer (frame contract 63): the owed read
     // in the door's space, narrowed to the project under a filter (the space
@@ -1336,6 +1354,26 @@ export async function runFrameReadOp(
           p
         )
       );
+    }
+    // WHO RUNS the conversation a typed line would go to (frame contract 72):
+    // the viewer's own `sendLine.preview`, answered as the pod gives it. The
+    // target is the frame's, but it is checked as one here (a kind of the
+    // pod's own list, an id) and read on the VIEWER'S floor by the procedure:
+    // a target they may not read is its NOT_FOUND. Unlensed like
+    // `sessions.get`: the id names the object. Read only by Synap's own cells
+    // (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`, judged by the door).
+    case "sendLine.preview": {
+      const kind = required(op, "a targetKind", str(p.targetKind));
+      if (!(SEND_LINE_TARGET_KINDS as readonly string[]).includes(kind))
+        throw badRequest(
+          `"${op}" targetKind is none of ${SEND_LINE_TARGET_KINDS.join(", ")}.`
+        );
+      const id = required(op, "a targetId", str(p.targetId));
+      if (!isUuid(id)) throw badRequest(`"${op}" targetId is not an id.`);
+      const { sendLineRouter } = await import("../../routers/send-line.js");
+      return sendLineRouter.createCaller(ctx).preview({
+        target: { kind: kind as (typeof SEND_LINE_TARGET_KINDS)[number], id },
+      });
     }
     case "entities.recent": {
       // What changed last on the viewer's floor in the lens: `entities.list`
@@ -1846,7 +1884,7 @@ export async function runFrameReadOp(
       const id = required(op, "an id", str(p.id));
       if (!isUuid(id)) throw badRequest(`"${op}" id is not a file's id.`);
       const { readFrameImage } = await import("./frame-room-reads.js");
-      return readFrameImage(ctx, id);
+      return readFrameImage(ctx, id, bool(p.large) === true);
     }
     // The command bar at rest (frame contract 58): the person's own reads,
     // `frame-launcher-reads.ts` (their access rule is there).
@@ -1915,6 +1953,13 @@ export async function runFrameReadOp(
     case "slides.get": {
       const { documentsRouter } = await import("../../routers/documents.js");
       return documentsRouter.createCaller(ctx).slides({
+        documentId: required(op, "a documentId", str(p.documentId)),
+      });
+    }
+    // A page edited by hand (frame contract 73): the same, for its layout.
+    case "pageLayout.get": {
+      const { documentsRouter } = await import("../../routers/documents.js");
+      return documentsRouter.createCaller(ctx).pageLayout({
         documentId: required(op, "a documentId", str(p.documentId)),
       });
     }

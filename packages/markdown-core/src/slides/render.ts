@@ -14,7 +14,8 @@
  * and needs no script.
  */
 
-import { esc, safeHref } from "../made-page/escape.js";
+import { esc } from "../made-page/escape.js";
+import { LINE_CSS, lineHtml, tableHtml } from "../structure/text.js";
 import {
   SLIDE_HEIGHTS,
   SLIDE_WIDTH,
@@ -24,8 +25,6 @@ import {
   type ShapeObject,
   type Slide,
   type SlideObject,
-  type TextLine,
-  type TextRun,
 } from "./model.js";
 
 const round = (n: number, digits = 2) => Number(n.toFixed(digits));
@@ -36,48 +35,6 @@ const len = (property: string, value: number): string =>
 
 const both = (value: number) =>
   [`${round(value)}px`, `${round((value / SLIDE_WIDTH) * 100, 4)}cqw`] as const;
-
-export function runHtml(run: TextRun): string {
-  // A break inside a line, and spaces, are kept by `white-space`.
-  let html = esc(run.text);
-  if (run.code) html = `<code>${html}</code>`;
-  if (run.highlight) html = `<mark>${html}</mark>`;
-  if (run.strike) html = `<del>${html}</del>`;
-  if (run.underline) html = `<u>${html}</u>`;
-  if (run.italic) html = `<em>${html}</em>`;
-  if (run.bold) html = `<strong>${html}</strong>`;
-  const href = run.href === undefined ? null : safeHref(run.href);
-  return href === null
-    ? html
-    : `<a href="${esc(href)}" rel="noopener noreferrer">${html}</a>`;
-}
-
-const runsHtml = (runs: readonly TextRun[]) => runs.map(runHtml).join("");
-
-/** One line, with what `readLines` in the editor reads back from the page. */
-export function lineHtml(line: TextLine): string {
-  const at =
-    line.kind === "ul" || line.kind === "ol"
-      ? ` data-level="${line.level ?? 0}"${line.bare ? " data-bare" : ""}`
-      : "";
-  const mark =
-    line.kind === "ol" && !line.bare ? ` data-mark="${line.number ?? 1}."` : "";
-  return `<div data-line="${line.kind}"${at}${mark}>${runsHtml(line.runs) || "<br>"}</div>`;
-}
-
-function tableHtml(o: Extract<SlideObject, { kind: "table" }>): string {
-  const row = (tag: "th" | "td", cells: TextRun[][]) =>
-    `<tr>${cells
-      .map((c, i) => {
-        const side = o.align[i];
-        return `<${tag}${side ? ` style="text-align:${side}"` : ""}>${runsHtml(c)}</${tag}>`;
-      })
-      .join("")}</tr>`;
-  const [head, ...body] = o.rows;
-  return `<table>${head ? `<thead>${row("th", head)}</thead>` : ""}<tbody>${body
-    .map((r) => row("td", r))
-    .join("")}</tbody></table>`;
-}
 
 /** A shape's outline in its own box. */
 function shapePath(shape: Shape, w: number, h: number): string {
@@ -167,11 +124,7 @@ export const DECK_CSS = `
 [data-line=sub]{font-family:var(--synap-font-heading);font-weight:var(--synap-weight-semibold,600);font-size:1.15em}
 [data-line=quote]{border-left:${border} solid var(--deck-line);border-left-width:${borderShare};padding-left:.8em;color:var(--deck-muted)}
 [data-line=code],.o code{font-family:var(--synap-font-mono);font-size:.9em}
-[data-line=ul],[data-line=ol]{position:relative;padding-left:1.4em}
-[data-line][data-level="1"]{margin-left:1.4em}[data-line][data-level="2"]{margin-left:2.8em}[data-line][data-level="3"]{margin-left:4.2em}
-[data-line=ul]::before,[data-line=ol]::before{position:absolute;left:0;color:var(--deck-muted)}
-[data-line=ul]::before{content:"\\2022"}[data-line=ol]::before{content:attr(data-mark)}[data-bare]::before{content:none!important}
-.o mark{background:var(--deck-soft);color:inherit}
+${LINE_CSS}.o mark{background:var(--deck-soft);color:inherit}
 .o-table table{border-collapse:collapse;width:100%}
 .o-table :is(th,td){border-bottom:1px solid var(--deck-line);padding:.4em .6em;text-align:left;vertical-align:top}
 .o-table th{font-weight:var(--synap-weight-semibold,600)}

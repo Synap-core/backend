@@ -22,14 +22,13 @@
  *    not;
  *  - a viewer with no user: refused;
  *  - a pod admin (Carol, owner of the pod-admin space, member of no other)
- *    reads with the Entities list's scope: every thing of the pod and the
- *    links between them; inside a space lens, through an agent, a key bound
- *    to a space or a key with a grant she keeps her own floor (rules out
- *    "admin scope leaks to a key"); through any surface but the Entities
- *    page's placed whole-graph cell (a cell under review, a cell version, a
- *    draft, another cell) too (rules out "Run with my data hands a reviewed
- *    cell the pod"), and Bob,
- *    a member, keeps his (rules out "every viewer reads pod-wide").
+ *    reads her own floor, as the Entities list now shows content only where
+ *    the admin reads it: through the Entities page's placed whole-graph cell
+ *    no thing of anyone else and no link to one (rules out "the map names
+ *    what the list withholds"); inside a space lens, through an agent, a key
+ *    bound to a space or a key with a grant, and through any other surface
+ *    (a cell under review, a cell version, a draft, another cell), the same;
+ *    and Bob, a member, keeps his.
  *
  * Stubbed: `db`/`getDb` → a PGlite drizzle over every schema table; the event
  * repository (no-op). Not seen: production Postgres plans (measured on the
@@ -290,7 +289,7 @@ describe("graph.skeleton: the ceiling and the version", () => {
   });
 });
 
-describe("graph.skeleton: a pod admin reads as the Entities list does", () => {
+describe("graph.skeleton: a pod admin reads her own floor", () => {
   beforeAll(async () => {
     await q(
       `insert into workspaces (id, name, owner_id, settings, system_slug) values ($1,'Pod admin',$2,'{}'::jsonb,'pod-admin')`,
@@ -302,16 +301,14 @@ describe("graph.skeleton: a pod admin reads as the Entities list does", () => {
     );
   });
 
-  it("every thing of the pod and the links between them", async () => {
+  it("on the Entities page's placed graph: no thing of anyone else, no link to one", async () => {
     const a = await skeleton(CAROL, null);
-    expect(picture(a).ids).toEqual([P, ADA, ACME, SECRET, BOBS].sort());
-    expect(picture(a).links).toEqual(
-      expect.arrayContaining([
-        `${BOBS}>${SECRET}:spies_on`,
-        `${ACME}>${SECRET}:mentions`,
-        `${ADA}>${ACME}:private_link`,
-      ])
-    );
+    expect(a.nodes.id).toEqual([]);
+    expect(a.links).toEqual([]);
+    const text = JSON.stringify(a);
+    for (const word of ["Secret plan", "Acme", "spies_on", "private_link"]) {
+      expect(text).not.toContain(word);
+    }
   });
 
   it("inside a space lens, the floor holds (the door lets her read only a space she reads)", async () => {

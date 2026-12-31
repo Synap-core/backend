@@ -252,6 +252,10 @@ describe("what a template gave a space", () => {
         [key.field("alpha", "name")]: "",
         [key.field("alpha", "note")]: "",
         [key.field("alpha", "stage")]: "",
+        // A field's label, as the template gave it (born with it, recorded).
+        [key.fieldLabel("alpha", "name")]: "name",
+        [key.fieldLabel("alpha", "note")]: "note",
+        [key.fieldLabel("alpha", "stage")]: "Stage",
         [key.state("alpha", "stage", "open")]: "Open",
         [key.view("alpha list")]: "",
         [key.home("clock:{}")]: "",

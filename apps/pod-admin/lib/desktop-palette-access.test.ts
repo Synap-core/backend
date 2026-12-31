@@ -10,15 +10,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ answers: {} as Record<string, unknown> }));
 vi.mock("./gate-cache", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./gate-cache")>()),
-  // The role is answered only when asked, as the real one does.
-  gateAnswers: async (_headers: Headers, needsRole: boolean) => ({
-    ...h.answers,
-    role: needsRole ? h.answers.role : null,
-  }),
+  // The role, and the console shown for it, are answered only when asked, as
+  // the real one does.
+  gateAnswers: async (_headers: Headers, needsRole: boolean) => {
+    const role = needsRole ? (h.answers.role as ConsoleRole | null) : null;
+    return {
+      ...h.answers,
+      role,
+      ...(role ? { shown: consoleShown(role, null) } : {}),
+    };
+  },
 }));
 
 import { proxy } from "../proxy";
-import { CONSOLE_ROLE_HEADER } from "./route-policy";
+import {
+  CONSOLE_ROLE_HEADER,
+  consoleShown,
+  type ConsoleRole,
+} from "./route-policy";
 
 const PATH = "/desktop/palette";
 const open = (path = PATH) =>
@@ -31,7 +40,6 @@ describe("/desktop/palette", () => {
     h.answers = {
       session: { state: "active", identity: { id: "p1", email: "a@pod.test" } },
       role: "member",
-      shown: null,
     };
   });
 
@@ -47,7 +55,7 @@ describe("/desktop/palette", () => {
   );
 
   it("sends a signed-out reader to sign in, and back to it", async () => {
-    h.answers = { session: { state: "none" }, role: null, shown: null };
+    h.answers = { session: { state: "none" }, role: null };
     const to = new URL((await open()).headers.get("location")!);
     expect(to.pathname).toBe("/login");
     expect([...to.searchParams.values()]).toContain(PATH);

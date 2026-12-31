@@ -24,9 +24,29 @@
  *   b) a first run is proposed, approved through the real executor, the
  *      source changes, the next run updates;
  *   c) both again with a person's edit in between: the edited field stays,
- *      the other updates.
+ *      the other updates;
+ *   d) one person's connection lands privately: its first import always
+ *      (unless the owner chose a space), and later runs where anybody else
+ *      reads the space (another member, another owner, the space open to the
+ *      pod), for a space kind and for a pod-level kind's home; a space the
+ *      owner chose keeps it; a later run into a space only the owner reads is
+ *      unchanged (a), c));
+ *   e) one person's connection matches only records its owner reads, and
+ *      writes nothing on a matched record anybody else reads (steady and
+ *      approved first run), keeping the association in its own run state; a
+ *      record only the owner reads is updated as before; a record the owner
+ *      cannot read is not a match; a chosen space or a pod-wide connection is
+ *      unchanged.
  */
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterEach,
+} from "vitest";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -43,6 +63,8 @@ const h = vi.hoisted(() => ({
   proposalStatus: vi.fn(),
   connections: [] as Array<{ id: string; userId: string }>,
   toolWorkspace: null as string | null,
+  /** The person's own choices for the connection's kind (`intake`). */
+  intake: undefined as Record<string, unknown> | undefined,
   /** The upstream's current records. */
   items: [] as unknown[],
   /** Every row written on `events`: repository echoes and log rows. */
@@ -93,7 +115,10 @@ vi.mock("./sync-state-store.js", async (importOriginal) => {
         ...(h.state[key.kind] ?? {}),
         leaseUntil: new Date(Date.now() + 60_000).toISOString(),
       };
-      return { state: { ...h.state[key.kind] } };
+      return {
+        state: { ...h.state[key.kind] },
+        ...(h.intake ? { intake: h.intake } : {}),
+      };
     }),
     readToolKindStates: vi.fn(async () => new Map()),
     patchKindState: vi.fn(
@@ -210,12 +235,14 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { ImportOrchestrator } from "../import-orchestrator.js";
+import { db } from "@synap/database";
 import { runConnectionSync } from "./connection-sync.js";
+import { connectionMatchRule } from "./private-landing.js";
 import { recordKindLookup } from "./declared-record-kinds.js";
 
 const PROVIDER = "acme-music";
 const KEY = "record.track";
-const CONN = "conn-real-1";
+const CONN = randomUUID();
 const OWNER = randomUUID();
 const WS = randomUUID();
 
@@ -309,6 +336,7 @@ beforeEach(async () => {
   h.sync = { enabled: true, kinds: { [KEY]: { mapping: MAPPING } } };
   h.state = {};
   h.toolWorkspace = WS;
+  h.intake = undefined;
   recordKindLookup.homeSpaces = async () => [];
   h.connections = [{ id: CONN, userId: OWNER }];
   h.findApproved.mockResolvedValue(null);
@@ -461,9 +489,18 @@ describe("a declared record's later source change lands, on the real writers", (
     await steadyRun();
     const made = await record();
     // It moved to a space of someone else, where the owner only reads.
+    const ELSEWHERE = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Elsewhere', $2)`,
+      [ELSEWHERE, OWNER]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'viewer')`,
+      [ELSEWHERE, OWNER]
+    );
     await q(
       `update entities set user_id = $2, workspace_id = $3 where id = $1`,
-      [made.id, randomUUID(), randomUUID()]
+      [made.id, randomUUID(), ELSEWHERE]
     );
     const before = recordKindLookup.canWrite;
     recordKindLookup.canWrite = async (_user, space) => space === WS;
@@ -689,12 +726,12 @@ describe("a pod-level kind: records stay pod-wide and are filed for the kind's h
     });
   });
 
-  it("one declaring space: the approved first import files it for the space too", async () => {
+  it("one declaring space: a first import is filed for no space, even one only its owner reads", async () => {
     h.items = [track()];
     await firstRunApproved();
     expect(await homeOf()).toEqual({
       workspace_id: null,
-      home_workspace_id: WS,
+      home_workspace_id: null,
     });
   });
 
@@ -753,6 +790,180 @@ describe("a pod-level kind: records stay pod-wide and are filed for the kind's h
 });
 
 // ── A list longer than itemLimit, paged by offset ──────────────────────────────
+
+describe("d) one person's connection lands privately where others read the space", () => {
+  const MEMBER = randomUUID();
+  const landed = async () => {
+    const rows = await q<{
+      workspace_id: string | null;
+      home_workspace_id: string | null;
+    }>(
+      `select workspace_id, home_workspace_id from entities where type = 'track' and deleted_at is null`
+    );
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  };
+
+  beforeAll(async () => {
+    await q(`insert into users (id, email) values ($1, 'member@x.test')`, [
+      MEMBER,
+    ]);
+  });
+  beforeEach(async () => {
+    await q(`delete from workspace_members where user_id = $1`, [MEMBER]);
+    await q(`update workspaces set settings = '{}'::jsonb where id = $1`, [WS]);
+  });
+
+  it("another member in the tool's space: the record lands in no space, and only its owner reads it", async () => {
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, MEMBER]
+    );
+    h.items = [track()];
+    await steadyRun();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("the space open to the pod: the record lands in no space", async () => {
+    await q(
+      `update workspaces set settings = '{"workspaceVisibility":"pod_visible"}'::jsonb where id = $1`,
+      [WS]
+    );
+    h.items = [track()];
+    await firstRunApproved();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a pod-level kind whose home others read: filed for no space", async () => {
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, MEMBER]
+    );
+    h.toolWorkspace = null;
+    recordKindLookup.homeSpaces = async () => [WS];
+    h.items = [track()];
+    await steadyRun();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a space somebody else owns: the record lands in no space", async () => {
+    const THEIRS = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Theirs', $2)`,
+      [THEIRS, MEMBER]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [THEIRS, OWNER]
+    );
+    h.toolWorkspace = THEIRS;
+    h.items = [track()];
+    await steadyRun();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("CONTROL: a seat held by the owner's own agent leaves the space the owner's", async () => {
+    const AGENT = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'agent@x.test', 'agent', $2)`,
+      [AGENT, OWNER]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, AGENT]
+    );
+    h.items = [track()];
+    await steadyRun();
+    expect((await landed()).workspace_id).toBe(WS);
+    await q(`delete from workspace_members where user_id = $1`, [AGENT]);
+  });
+
+  it("a first import into a space only its owner reads still lands in no space", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+  });
+
+  it("a first import's later runs stay private, in a space only its owner reads", async () => {
+    h.items = [track()];
+    await firstRunApproved();
+    expect(h.state[KEY]).toMatchObject({ landedPrivate: true });
+    // The connection now has a cursor: later runs are steady ones.
+    h.state[KEY] = {
+      ...h.state[KEY],
+      phase: "synced",
+      cursor: "2026-09-10T00:00:00.000Z",
+    };
+    h.decision.mockResolvedValue({
+      verdict: "auto",
+      source: "rule",
+      ruleId: "r1",
+    });
+    h.findApproved.mockResolvedValue({ id: "approved-import" });
+    h.items = [track(), track({ id: "t2", name: "Song B" })];
+    await runConnectionSync({ provider: PROVIDER });
+    const rows = await q<{
+      workspace_id: string | null;
+      home_workspace_id: string | null;
+    }>(
+      `select workspace_id, home_workspace_id from entities where type = 'track' and deleted_at is null`
+    );
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual([
+      { workspace_id: null, home_workspace_id: null },
+      { workspace_id: null, home_workspace_id: null },
+    ]);
+  });
+
+  it("a seat held by an app's own agent counts as somebody else: the record lands in no space", async () => {
+    const APP_AGENT = randomUUID();
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1, 'app@x.test', 'agent', $2)`,
+      [APP_AGENT, OWNER]
+    );
+    await q(
+      `insert into apps (id, owner_user_id, public_id, name, agent_user_id) values ($1, $2, 'app_shop', 'Shop', $3)`,
+      [randomUUID(), OWNER, APP_AGENT]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, APP_AGENT]
+    );
+    h.items = [track()];
+    await steadyRun();
+    expect(await landed()).toEqual({
+      workspace_id: null,
+      home_workspace_id: null,
+    });
+    await q(`delete from workspace_members where user_id = $1`, [APP_AGENT]);
+  });
+
+  it("the owner chose the space: the record lands there, shared as chosen", async () => {
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor')`,
+      [WS, MEMBER]
+    );
+    h.intake = { space: WS };
+    h.items = [track()];
+    await steadyRun();
+    expect((await landed()).workspace_id).toBe(WS);
+  });
+});
 
 describe("a list paged by offset, longer than the item limit (450 records, itemLimit 200)", () => {
   const TOTAL = 450;
@@ -919,4 +1130,465 @@ describe("a list paged by offset, longer than the item limit (450 records, itemL
     await autoRun();
     expect(await count()).toBe(200);
   }, 240_000);
+});
+
+describe("e) one person's connection matches only records its owner reads", () => {
+  let realProperties = recordKindLookup.properties;
+  const MEMBER = randomUUID();
+  const SHARED = randomUUID();
+  const THEIRS = randomUUID();
+
+  beforeAll(async () => {
+    // What the suite's own setup put there, restored after each test.
+    realProperties = recordKindLookup.properties;
+    await q(`insert into users (id, email) values ($1, 'member-e@x.test')`, [
+      MEMBER,
+    ]);
+    for (const [id, name, owner] of [
+      [SHARED, "Shared", OWNER],
+      [THEIRS, "Theirs", MEMBER],
+    ] as const) {
+      await q(
+        `insert into workspaces (id, name, owner_id) values ($1, $2, $3)`,
+        [id, name, owner]
+      );
+    }
+    for (const [ws, user, role] of [
+      [SHARED, OWNER, "owner"],
+      [SHARED, MEMBER, "editor"],
+      [THEIRS, MEMBER, "owner"],
+    ] as const) {
+      await q(
+        `insert into workspace_members (workspace_id, user_id, role) values ($1, $2, $3)`,
+        [ws, user, role]
+      );
+    }
+  });
+  beforeEach(async () => {
+    // Nobody else reads the connection's own space, as in a)..c).
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id <> $2`,
+      [WS, OWNER]
+    );
+    await q(`update workspaces set settings = '{}'::jsonb where id = $1`, [WS]);
+    // The connection's registry row: one person's own (not pod-wide).
+    await q(`delete from secrets`);
+    await q(
+      `insert into secrets (id, user_id, name, encrypted_data, iv, auth_tag, is_pod_wide)
+       values ($1, $2, 'acme', 'x', 'x', 'x', false)`,
+      [CONN, OWNER]
+    );
+  });
+  afterEach(() => {
+    recordKindLookup.properties = realProperties;
+  });
+
+  /** A record the source's item t1 is already linked to, in `workspace`. */
+  const seed = async (
+    workspace: string | null,
+    userId: string,
+    connection: string = CONN
+  ) => {
+    const [row] = await q<{ id: string }>(
+      `insert into entities (id, user_id, type, title, properties, workspace_id)
+       values (gen_random_uuid(), $1, 'track', 'Song A', '{"artist":"Ana","plays":1}'::jsonb, $2) returning id`,
+      [userId, workspace]
+    );
+    await q(
+      `insert into entity_external_links (entity_id, provider, external_id, nango_connection_id)
+       values ($1, $2, 'track:t1', $3)`,
+      [row!.id, PROVIDER, connection]
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    return row!.id;
+  };
+  /** The whole row and its links, as stored: compared before and after. */
+  const stored = async (id: string) => ({
+    row: await q(
+      `select to_jsonb(e)::text as j from entities e where id = $1`,
+      [id]
+    ),
+    links: await q(
+      `select to_jsonb(l)::text as j from entity_external_links l where entity_id = $1 order by id`,
+      [id]
+    ),
+  });
+  const tracks = () =>
+    q<{ id: string; workspace_id: string | null }>(
+      `select id, workspace_id from entities where type = 'track' and deleted_at is null`
+    );
+  const matches = () =>
+    (h.state[KEY]?.privateMatches ?? {}) as Record<
+      string,
+      { entityId: string }
+    >;
+
+  it("a steady run leaves a record others read as it is, keeps the association, makes no duplicate", async () => {
+    const id = await seed(SHARED, OWNER);
+    const before = await stored(id);
+    h.items = [track({ plays: 12, name: "Renamed upstream" })];
+    await steadyRun();
+    expect(await stored(id)).toEqual(before);
+    expect(await tracks()).toHaveLength(1);
+    expect(Object.values(matches()).map((m) => m.entityId)).toEqual([id]);
+    // The connection's owner is told, in the run's own state, how many items
+    // were matched to a shared record.
+    expect(h.state[KEY]).toMatchObject({
+      counts: { skippedBy: { matched_to_a_shared_record: 1 } },
+    });
+    // Later runs know the item: still nothing written, still one record.
+    h.items = [track({ plays: 13 })];
+    await steadyRun();
+    expect(await stored(id)).toEqual(before);
+    expect(await tracks()).toHaveLength(1);
+  });
+
+  it("an approved first run leaves it as it is; the item nobody holds is made, privately", async () => {
+    const id = await seed(SHARED, OWNER);
+    const before = await stored(id);
+    h.items = [track({ plays: 12 }), track({ id: "t2", name: "Song B" })];
+    await firstRunApproved();
+    expect(await stored(id)).toEqual(before);
+    const all = await tracks();
+    expect(all).toHaveLength(2);
+    expect(all.find((t) => t.id !== id)!.workspace_id).toBeNull();
+    expect(Object.values(matches()).map((m) => m.entityId)).toEqual([id]);
+  });
+
+  it("an approved first run with only that item files nothing", async () => {
+    const id = await seed(SHARED, OWNER);
+    const before = await stored(id);
+    h.items = [track({ plays: 12 })];
+    h.state = {};
+    h.decision.mockResolvedValue({ verdict: "propose", source: "none" });
+    await runConnectionSync({ provider: PROVIDER });
+    expect(await q(`select id from proposals`)).toHaveLength(0);
+    expect(await stored(id)).toEqual(before);
+    expect(await tracks()).toHaveLength(1);
+  });
+
+  it("a record only the owner reads is updated as before", async () => {
+    const id = await seed(WS, OWNER);
+    h.items = [track({ plays: 12 })];
+    await steadyRun();
+    const [row] = await q<{ properties: Record<string, unknown> }>(
+      `select properties from entities where id = $1`,
+      [id]
+    );
+    expect(row!.properties).toMatchObject({ plays: 12 });
+    expect(await tracks()).toHaveLength(1);
+    expect(matches()).toEqual({});
+  });
+
+  it("a record the owner cannot read is not a match: a new record appears for the owner", async () => {
+    const id = await seed(THEIRS, MEMBER, "someone-elses-connection");
+    const before = await stored(id);
+    h.items = [track({ plays: 12 })];
+    await steadyRun();
+    expect(await stored(id)).toEqual(before);
+    const all = await tracks();
+    expect(all).toHaveLength(2);
+    // The new record lands where the run lands (a space only its owner reads).
+    expect(all.find((t) => t.id !== id)!.workspace_id).toBe(WS);
+    expect(matches()).toEqual({});
+  });
+
+  it("a record the owner can no longer read, carrying this connection's own link, is left alone and not made again", async () => {
+    // Moved to a space the owner does not read: its own link would collide
+    // with a new record's, so each run would otherwise make another.
+    const id = await seed(THEIRS, OWNER);
+    const before = await stored(id);
+    h.items = [track({ plays: 12 })];
+    await steadyRun();
+    h.items = [track({ plays: 13 })];
+    await steadyRun();
+    expect(await stored(id)).toEqual(before);
+    expect(await tracks()).toHaveLength(1);
+  });
+
+  it("a space the owner chose keeps today's behaviour on a shared record", async () => {
+    const id = await seed(SHARED, OWNER);
+    h.intake = { space: WS };
+    h.items = [track({ plays: 12 })];
+    await steadyRun();
+    const [row] = await q<{ properties: Record<string, unknown> }>(
+      `select properties from entities where id = $1`,
+      [id]
+    );
+    expect(row!.properties).toMatchObject({ plays: 12 });
+    expect(matches()).toEqual({});
+  });
+
+  /**
+   * A page kind: its `url` is its identity, the one identity a declared
+   * record can carry. The source's item b1 is read from `record.bookmark`.
+   */
+  const BKEY = "record.bookmark";
+  const PAGE = "https://example.test/p";
+  const withPages = async () => {
+    const [bookmark] = await q<{ id: string }>(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
+       values (gen_random_uuid(),'bookmark','bookmark','kind','system','pod',null,true,'{}'::jsonb,null)
+       on conflict do nothing returning id`
+    );
+    if (bookmark) {
+      await q(
+        `insert into property_defs (id, slug, profile_id, value_type) values (gen_random_uuid(), 'url', $1, 'string')`,
+        [bookmark.id]
+      );
+    }
+    h.sync = {
+      enabled: true,
+      kinds: {
+        [BKEY]: {
+          mapping: {
+            ...MAPPING,
+            record: {
+              kind: "bookmark",
+              id: "id",
+              title: "name",
+              properties: { url: "url" },
+            },
+          },
+        },
+      },
+    };
+    recordKindLookup.properties = async () => [
+      { slug: "url", valueType: "string", isLifecycle: false },
+    ];
+    h.items = [{ id: "b1", name: "A page", url: PAGE }];
+  };
+  const pageRun = async (mode: "steady" | "first") => {
+    h.state =
+      mode === "steady"
+        ? { [BKEY]: { phase: "synced", cursor: "2026-09-10T00:00:00.000Z" } }
+        : {};
+    h.decision.mockResolvedValue(
+      mode === "steady"
+        ? { verdict: "auto", source: "rule", ruleId: "r1" }
+        : { verdict: "propose", source: "none" }
+    );
+    h.findApproved.mockResolvedValue(
+      mode === "steady" ? { id: "approved-import" } : null
+    );
+    await runConnectionSync({ provider: PROVIDER });
+    expect(h.state[BKEY], JSON.stringify(h.state[BKEY])).toMatchObject({
+      phase: mode === "steady" ? "synced" : expect.any(String),
+    });
+  };
+  /** A record of a colleague's, in a space the owner reads too, holding the page's identity. */
+  const colleaguePage = async (workspace: string = SHARED) => {
+    const [row] = await q<{ id: string }>(
+      `insert into entities (id, user_id, type, title, properties, workspace_id)
+       values (gen_random_uuid(), $1, 'bookmark', 'Theirs', $2::jsonb, $3) returning id`,
+      [MEMBER, JSON.stringify({ url: PAGE }), workspace]
+    );
+    await q(
+      `insert into entity_identity_signals (entity_id, signal_type, signal_value, source)
+       values ($1, 'url', $2, 'test')`,
+      [row!.id, PAGE]
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    return row!.id;
+  };
+  const pages = () =>
+    q<{ id: string; workspace_id: string | null }>(
+      `select id, workspace_id from entities where type = 'bookmark' and deleted_at is null`
+    );
+  const pageMatches = () =>
+    (h.state[BKEY]?.privateMatches ?? {}) as Record<
+      string,
+      { entityId: string }
+    >;
+
+  it("an approval leaves alone a record a colleague made after the import was filed", async () => {
+    await withPages();
+    await pageRun("first");
+    const [proposal] = await q<{ id: string }>(`select id from proposals`);
+    expect(proposal).toBeTruthy();
+    // Between filing and approval a colleague makes the same page.
+    const id = await colleaguePage();
+    const before = await stored(id);
+    const orchestrator = new ImportOrchestrator({
+      workspaceId: WS,
+      userId: OWNER,
+      trpcCtx: { authenticated: true, userId: OWNER, workspaceId: WS },
+    } as never);
+    await orchestrator.apply({
+      source: "connector_sync",
+      proposalId: proposal!.id,
+    } as never);
+    expect(await stored(id)).toEqual(before);
+    expect(await pages()).toHaveLength(1);
+    expect(Object.values(pageMatches()).map((m) => m.entityId)).toEqual([id]);
+  });
+
+  it("a record the old link names, now out of the owner's reach, does not send the item onto a shared record found by its url", async () => {
+    await withPages();
+    const [old] = await q<{ id: string }>(
+      `insert into entities (id, user_id, type, title, properties, workspace_id)
+       values (gen_random_uuid(), $1, 'bookmark', 'Old', '{}'::jsonb, $2) returning id`,
+      [OWNER, THEIRS]
+    );
+    await q(
+      `insert into entity_external_links (entity_id, provider, external_id, nango_connection_id)
+       values ($1, $2, 'bookmark:b1', 'someone-elses-connection')`,
+      [old!.id, PROVIDER]
+    );
+    const shared = await colleaguePage();
+    const beforeOld = await stored(old!.id);
+    const beforeShared = await stored(shared);
+    await pageRun("steady");
+    expect(await stored(old!.id)).toEqual(beforeOld);
+    expect(await stored(shared)).toEqual(beforeShared);
+    expect(await pages()).toHaveLength(2);
+    expect(Object.values(pageMatches()).map((m) => m.entityId)).toEqual([
+      shared,
+    ]);
+  });
+
+  it("a page kind matched by its url is held at filing, never proposed", async () => {
+    await withPages();
+    const id = await colleaguePage();
+    const before = await stored(id);
+    await pageRun("first");
+    expect(await q(`select id from proposals`)).toHaveLength(0);
+    expect(await stored(id)).toEqual(before);
+    expect(await pages()).toHaveLength(1);
+    expect(Object.values(pageMatches()).map((m) => m.entityId)).toEqual([id]);
+  });
+
+  it("a record on a live public page counts as read by others", async () => {
+    const PUB = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1, 'Public', $2, $3::jsonb)`,
+      [
+        PUB,
+        OWNER,
+        JSON.stringify({
+          publicProjection: { enabled: true, roles: ["fan"], fields: [] },
+        }),
+      ]
+    );
+    await q(
+      `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, workspace_id, is_active, ui_hints, applicable_kinds)
+       values (gen_random_uuid(),'fan','fan','role','system','pod',null,true,'{}'::jsonb,null)
+       on conflict do nothing`
+    );
+    const [role] = await q<{ id: string }>(
+      `select id from profiles where slug = 'fan' limit 1`
+    );
+    // Read by its owner alone, yet published through a facet.
+    const id = await seed(WS, OWNER);
+    await q(
+      `insert into entity_facets (entity_id, profile_id, user_id, workspace_id) values ($1, $2, $3, $4)`,
+      [id, role!.id, OWNER, PUB]
+    );
+    const before = await stored(id);
+    h.items = [track({ plays: 12 })];
+    await steadyRun();
+    expect(await stored(id)).toEqual(before);
+    expect(await tracks()).toHaveLength(1);
+  });
+
+  const apply = async (proposalId: string) => {
+    const orchestrator = new ImportOrchestrator({
+      workspaceId: WS,
+      userId: OWNER,
+      trpcCtx: { authenticated: true, userId: OWNER, workspaceId: WS },
+    } as never);
+    await orchestrator.apply({
+      source: "connector_sync",
+      proposalId,
+    } as never);
+  };
+
+  it("an approval whose connection was removed meanwhile still leaves a colleague's record alone", async () => {
+    await withPages();
+    await pageRun("first");
+    const [proposal] = await q<{ id: string }>(`select id from proposals`);
+    expect(proposal).toBeTruthy();
+    const id = await colleaguePage();
+    const before = await stored(id);
+    await q(`delete from secrets`);
+    await apply(proposal!.id);
+    expect(await stored(id)).toEqual(before);
+    expect(await pages()).toHaveLength(1);
+  });
+
+  it("an op whose kind is not named follows the rule as soon as one kind of the connection is personal", async () => {
+    // One kind has a space the owner chose, the other has none.
+    for (const [kind, intake] of [
+      [KEY, null],
+      [BKEY, { space: WS }],
+    ] as const) {
+      await q(
+        `insert into connection_sync_state (tool_id, kind, connection_id, state, intake)
+         values (gen_random_uuid(), $1, $2, '{}'::jsonb, $3::jsonb)`,
+        [kind, CONN, intake ? JSON.stringify(intake) : null]
+      );
+    }
+    const id = await seed(SHARED, OWNER);
+    const rule = await connectionMatchRule(
+      { connectionId: CONN, kinds: [KEY, BKEY] },
+      OWNER
+    );
+    expect(rule).not.toBeNull();
+    expect(await rule!.classify(db, id, undefined)).toBe("held");
+    expect(await rule!.classify(db, id, KEY)).toBe("held");
+    // The kind whose space the owner chose is not held to it.
+    expect(await rule!.classify(db, id, BKEY)).toBe("own");
+    await q(`delete from connection_sync_state`);
+  });
+
+  it("an item matched to a record others read follows it once only the owner reads it: the same record, no copy", async () => {
+    await withPages();
+    const [rec] = await q<{ id: string }>(
+      `insert into entities (id, user_id, type, title, properties, workspace_id)
+       values (gen_random_uuid(), $1, 'bookmark', 'Mine', $2::jsonb, $3) returning id`,
+      [OWNER, JSON.stringify({ url: PAGE }), SHARED]
+    );
+    await q(
+      `insert into entity_identity_signals (entity_id, signal_type, signal_value, source)
+       values ($1, 'url', $2, 'test')`,
+      [rec!.id, PAGE]
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    await pageRun("steady");
+    expect(Object.values(pageMatches()).map((m) => m.entityId)).toEqual([
+      rec!.id,
+    ]);
+    // Only its owner reads it now, and the item's page moved upstream.
+    await q(`update entities set workspace_id = $2 where id = $1`, [
+      rec!.id,
+      WS,
+    ]);
+    h.items = [{ id: "b1", name: "A page", url: `${PAGE}-moved` }];
+    h.state[BKEY] = {
+      ...h.state[BKEY]!,
+      phase: "synced",
+      cursor: "2026-09-11T00:00:00.000Z",
+    };
+    await runConnectionSync({ provider: PROVIDER });
+    expect(await pages()).toHaveLength(1);
+    expect(
+      await q(
+        `select 1 from entity_external_links where entity_id = $1 and external_id = 'bookmark:b1'`,
+        [rec!.id]
+      )
+    ).toHaveLength(1);
+  });
+
+  it("a pod-wide connection keeps today's behaviour on a shared record", async () => {
+    await q(`update secrets set is_pod_wide = true where id = $1`, [CONN]);
+    const id = await seed(SHARED, OWNER);
+    h.items = [track({ plays: 12 })];
+    await steadyRun();
+    const [row] = await q<{ properties: Record<string, unknown> }>(
+      `select properties from entities where id = $1`,
+      [id]
+    );
+    expect(row!.properties).toMatchObject({ plays: 12 });
+    expect(matches()).toEqual({});
+  });
 });

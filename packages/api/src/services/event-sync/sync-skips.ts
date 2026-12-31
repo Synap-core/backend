@@ -27,6 +27,8 @@ export const SKIP_REASONS = {
   refreshNotApproved: "refresh_not_approved",
   /** Still in the source, removed from the pod: not brought back by a sync. */
   removedFromPod: "removed_from_pod",
+  /** A personal connection's item matched to a record others read: nothing written on it. */
+  matchedToShared: "matched_to_a_shared_record",
 } as const;
 
 /**

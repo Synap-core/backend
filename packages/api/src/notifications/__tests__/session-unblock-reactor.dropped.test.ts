@@ -79,8 +79,12 @@ function feed(blockerStatus: string) {
   h.queue.push([
     { id: CLOSED, status: blockerStatus, title: "Price the plans" },
   ]);
+  // the planned-step wake's read of the dependent (not a planned step)
+  h.queue.push([]);
   // the idempotency lookup (no earlier notification)
   h.queue.push([]);
+  // the blocker is visible to the person waiting
+  h.queue.push([{ id: CLOSED }]);
 }
 
 const payload = {

@@ -1,51 +1,100 @@
 /**
- * Review's page words (its header, views, the layout offer and the list's
- * states), as catalogs (`@synap-core/types/i18n`): English is the source and
- * the type. Client words (audit 110dd4ab G1): requests ("Demandes"), never
- * proposals. The groups, rows, batch bar and drawer keep their English words
- * for now. DRAFT French ("vous"), awaiting the founder's review.
+ * Review's page words (its columns, jobs, result and the list's states), as
+ * catalogs (`@synap-core/types/i18n`): English is the source and the type.
+ * Client words (audit 110dd4ab G1): requests ("Demandes"), never
+ * proposals. DRAFT French ("vous"), awaiting the founder's review.
  */
 import type { Catalog } from "@synap-core/types/i18n";
 
 export const en = {
   title: "Requests",
-  description: "Everything waiting on your decision, in one place.",
+  "view.history": "History",
+  "view.waiting": "Back to requests",
+  "list.showMore": "Show {n} more",
   "list.showAll": "Show all {n}",
   "list.showFewer": "Show fewer",
-  "view.waiting": "Waiting",
-  "view.history": "History",
-  groupBy: "Group by",
-  settings: "Review settings",
+  "partial.description":
+    "What you see is real, but part of the list is missing. Approve covers only what is shown.",
+  // The page by job (founder, 30 Dec 2026).
+  "answer.title": "Answer first",
+  "answer.hint": "These jobs are stopped until you answer.",
+  "alone.title": "Decide one at a time",
+  "later.title": "{n, plural, one {# more can wait} other {# more can wait}}",
+  "later.titleFloor": "{n} or more can wait",
+  "later.hint": "Those jobs went on without an answer.",
+  "ready.title": "Ready for your yes",
+  "ready.none": "Nothing to approve in one press.",
+  "ready.failed": "The requests couldn’t be read.",
+  "ready.capped": "Only the newest {n} requests are listed.",
+  approveAll: "{n, plural, one {Approve 1} other {Approve all #}}",
+  "by.label": "Group by",
+  "by.job": "By job",
+  "by.project": "By project",
+  "by.kind": "By kind",
+  "job.unnamed": "A job with no name",
+  "job.askedBy": "Asked by {name}",
+  "job.unfiled": "Not part of a job",
+  "job.small": "{n, plural, one {# smaller job} other {# smaller jobs}}",
+  "job.read": "{n, plural, one {Read it} other {Read the #}}",
+  "job.readFrom":
+    "{n, plural, one {Read it: {name}} other {Read the # from {name}}}",
+  "job.hide": "Hide them",
+  "job.hideFrom": "Hide them: {name}",
+  "job.approveFrom": "Approve {n} from {name}",
+  "job.forever":
+    "{n, plural, one {1 can’t be undone} other {# can’t be undone}}",
+  "job.foreverNamed": "{what}: {names}",
+  "kind.create": "New {noun}",
+  "kind.change": "Changes to {noun}",
+  "kind.remove": "{noun} to remove",
+  "kind.release": "Releases",
+  "only.access": "Only access requests",
+  "only.changes": "Only changes",
+  "only.asks": "Only questions",
+  "only.project": "Only {name}",
+  "only.label": "Show",
+  "only.all": "Everything",
+  "picked.label": "Actions on the ticked requests",
+  "picked.count": "{n, plural, one {# ticked} other {# ticked}}",
+  "picked.clear": "Clear",
+  "picked.reject": "Reject {n}",
+  "picked.approve": "Approve {n}",
+  "reject.title":
+    "{n, plural, one {Reject # request?} other {Reject # requests?}}",
+  "reject.consequence":
+    "Each one is refused and nothing it asked is applied. Whoever asked sees your reason, if you give one.",
+  "reject.reason": "Reason",
+  "reject.reasonHint": "Optional. Say what would change your mind.",
+  "empty.title": "Nothing waits for you",
+  "empty.body":
+    "If a job needs you, it shows up here and in the menu’s number.",
+  "empty.session": "Nothing from this job waits for you.",
+  "empty.filtered": "Nothing waiting here.",
+  "result.running": "Approving {at} of {total}",
+  "result.stayHere": "Stay on this page until it ends.",
+  "result.all": "{n, plural, one {# approved} other {# approved}}",
+  "result.some": "{approved} approved, {left} left out",
+  "result.from": "From {name}",
+  "result.fromAll": "From everything that waited",
+  "result.leftTitle": "Not approved, still here",
+  "result.noReason": "It could not be approved. Read it, then try again.",
+  "result.read": "Read it",
+  "result.readOne": "Read it: {title}",
+  "result.notNeeded":
+    "{n, plural, one {# was no longer needed, so nothing was done for it} other {# were no longer needed, so nothing was done for them}}",
+  "result.unmailed":
+    "{n, plural, one {# invitation may not have been emailed.} other {# invitations may not have been emailed.}}",
+  "result.questions": "{n, plural, one {# question} other {# questions}}",
+  "result.alone":
+    "{n, plural, one {# request to decide alone} other {# requests to decide alone}}",
+  "result.and": "{a} and {b}",
+  "result.still": "Still for you: {what}.",
+  "result.nothingLeft": "Nothing else waits for you.",
+  "result.goOn": "Go on",
+  "result.done": "Done",
   failed: "Couldn’t load what is waiting for you.",
   "partial.title": "Some requests couldn’t be loaded",
-  "partial.description":
-    "Part of what waits for you couldn’t be read, so this list may be missing some. What loaded is below.",
   "partial.retry": "Try again",
-  "empty.session": "Nothing from this job waits for you.",
-  "empty.all": "Nothing is waiting on you.",
-  "empty.filtered": "Nothing waiting here.",
-  "layout.note":
-    "Grouped by kind of decision. You can lay requests out another way.",
-  "layout.choose": "Choose a layout",
-  "layout.keep": "Keep this",
-  "prefs.notSaved": "Your review settings weren’t saved",
-  "always.done": "{name} may hand work to another AI without asking",
-  "always.thisAgent": "This AI",
-  "always.doneHint": "Take it back in Review settings.",
-  "always.failed": "The rule wasn’t saved",
-  // What each package asks of the person: the line under its name.
-  "package.ask.questions": "an AI waits on your answer",
-  "package.ask.access": "who may act or see · one at a time",
-  "package.ask.releases": "go or no-go on a deploy",
-  "package.ask.how-things-work":
-    "rules and processes your AIs follow · read each",
-  "package.ask.data-changes": "changes to your records",
-  "package.ask.hand-offs": "work handed to an AI",
-  "package.ask.knowledge":
-    "what your AIs learned · skim, keep, reject the odd one",
-  "package.ask.bookkeeping": "your AIs’ notes on their own jobs",
-  "package.ask.heads-up":
-    "status news and notices from your automations · nothing to decide",
   // A set of decisions handed over as one link (`decision-set.tsx`).
   "guides.title": "Guides to read",
   "guides.description":
@@ -91,45 +140,11 @@ export const en = {
   "decisions.failedRead":
     "Some of these decisions couldn’t be read, so Accept all is off until they can. Try again, or open one to decide it.",
   "decisions.untitled": "Untitled decision",
-  // Group by Project, and the one "approve everything" confirm.
+  // The names of the groups "By project" draws.
   "project.none": "No project",
   "project.another": "Another project",
-  "project.open": "Open project",
-  "project.waiting": "{n} waiting · oldest {age}",
-  "project.waitingNoAge": "{n} waiting",
   "project.namesUnread":
     "Project names couldn’t be read, so projects show without a name.",
-  "sweep.everything": "Approve everything",
-  "sweep.everythingN": "Approve everything ({n})",
-  "sweep.confirm.title":
-    "{n, plural, one {Approve # request?} other {Approve # requests?}}",
-  "sweep.confirm.label": "Approve {n}",
-  "sweep.confirm.scope.all":
-    "Everything this page lists, across every group, as filtered now.",
-  "sweep.confirm.scope.project": "Everything listed under {name}.",
-  "sweep.confirm.scope.another": "Everything listed under another project.",
-  "sweep.confirm.scope.none": "Everything listed under No project.",
-  "sweep.confirm.byType": "By type",
-  "sweep.confirm.type": "{label}: {n}",
-  "sweep.confirm.pushes":
-    "{n, plural, one {# push to a branch} other {# pushes to a branch}}",
-  "sweep.confirm.publishes":
-    "{n, plural, one {# package publish} other {# package publishes}}",
-  "sweep.confirm.deploys": "{n, plural, one {# deploy} other {# deploys}}",
-  "sweep.confirm.ships": "{n, plural, one {# release} other {# releases}}",
-  "sweep.confirm.irreversible":
-    "{n, plural, one {# change that can’t be undone} other {# changes that can’t be undone}}",
-  "sweep.confirm.highRisk":
-    "{n, plural, one {# change that removes something or changes access} other {# changes that remove something or change access}}",
-  "sweep.confirm.recordsOnly":
-    "Approving a release only records your yes. It does not run the push, the publish or the deploy.",
-  "sweep.confirm.each":
-    "Each one is applied on its own. One that fails, or changed since you saw it, is refused alone and stays on this page.",
-  "sweep.confirm.stays":
-    "{n, plural, one {# stays here: it needs your answer or a look from you.} other {# stay here: they need your answer or a look from you.}}",
-  "sweep.confirm.unread":
-    "{n, plural, one {# could not be read, so it is left out. Reload the page to try again.} other {# could not be read, so they are left out. Reload the page to try again.}}",
-  "sweep.confirm.nothing": "Nothing here can be approved in one press.",
   "release.records": "Records your yes; nothing runs.",
   "release.gatePassed": "Gate passed",
   "release.gateFailed": "Gate failed",
@@ -142,42 +157,94 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   title: "Demandes",
-  description: "Tout ce qui attend votre décision, au même endroit.",
+  "view.history": "Historique",
+  "view.waiting": "Retour aux demandes",
+  "list.showMore": "En afficher {n} de plus",
   "list.showAll": "Tout afficher ({n})",
   "list.showFewer": "Afficher moins",
-  "view.waiting": "En attente",
-  "view.history": "Historique",
-  groupBy: "Regrouper par",
-  settings: "Réglages des demandes",
+  "partial.description":
+    "Ce que vous voyez est réel, mais une partie de la liste manque. Approuver ne porte que sur ce qui est affiché.",
+  "answer.title": "À répondre d’abord",
+  "answer.hint": "Ces travaux sont arrêtés tant que vous n’avez pas répondu.",
+  "alone.title": "À décider une par une",
+  "later.title":
+    "{n, plural, one {# autre peut attendre} other {# autres peuvent attendre}}",
+  "later.titleFloor": "{n} ou plus peuvent attendre",
+  "later.hint": "Ces travaux ont continué sans réponse.",
+  "ready.title": "Prêtes pour votre accord",
+  "ready.none": "Rien à approuver d’un seul geste.",
+  "ready.failed": "Les demandes n’ont pas pu être lues.",
+  "ready.capped": "Seules les {n} demandes les plus récentes sont affichées.",
+  approveAll: "{n, plural, one {Approuver 1} other {Tout approuver (#)}}",
+  "by.label": "Regrouper par",
+  "by.job": "Par travail",
+  "by.project": "Par projet",
+  "by.kind": "Par type",
+  "job.unnamed": "Un travail sans nom",
+  "job.askedBy": "Demandé par {name}",
+  "job.unfiled": "Hors de tout travail",
+  "job.small": "{n, plural, one {# petit travail} other {# petits travaux}}",
+  "job.read": "{n, plural, one {La lire} other {Lire les #}}",
+  "job.readFrom":
+    "{n, plural, one {La lire : {name}} other {Lire les # de {name}}}",
+  "job.hide": "Les masquer",
+  "job.hideFrom": "Les masquer : {name}",
+  "job.approveFrom": "Approuver {n} : {name}",
+  "job.forever": "{n, plural, one {1 irréversible} other {# irréversibles}}",
+  "job.foreverNamed": "{what} : {names}",
+  "kind.create": "{noun} à créer",
+  "kind.change": "{noun} à modifier",
+  "kind.remove": "{noun} à supprimer",
+  "kind.release": "Mises en production",
+  "only.access": "Demandes d’accès seulement",
+  "only.changes": "Changements seulement",
+  "only.asks": "Questions seulement",
+  "only.project": "{name} seulement",
+  "only.label": "Afficher",
+  "only.all": "Tout",
+  "picked.label": "Actions sur les demandes cochées",
+  "picked.count": "{n, plural, one {# cochée} other {# cochées}}",
+  "picked.clear": "Effacer",
+  "picked.reject": "Rejeter {n}",
+  "picked.approve": "Approuver {n}",
+  "reject.title":
+    "{n, plural, one {Rejeter # demande ?} other {Rejeter # demandes ?}}",
+  "reject.consequence":
+    "Chacune est refusée et rien de ce qu’elle demandait n’est appliqué. Qui l’a faite voit votre raison, si vous en donnez une.",
+  "reject.reason": "Raison",
+  "reject.reasonHint": "Facultatif. Dites ce qui vous ferait changer d’avis.",
+  "empty.title": "Rien ne vous attend",
+  "empty.body":
+    "Si un travail a besoin de vous, il apparaît ici et dans le nombre du menu.",
+  "empty.session": "Rien de ce travail ne vous attend.",
+  "empty.filtered": "Rien n’attend ici.",
+  "result.running": "Approbation : {at} sur {total}",
+  "result.stayHere": "Restez sur cette page jusqu’à la fin.",
+  "result.all": "{n, plural, one {# approuvée} other {# approuvées}}",
+  "result.some":
+    "{approved, plural, one {# approuvée} other {# approuvées}}, {left, plural, one {# laissée de côté} other {# laissées de côté}}",
+  "result.from": "De {name}",
+  "result.fromAll": "Parmi tout ce qui attendait",
+  "result.leftTitle": "Non approuvées, toujours ici",
+  "result.noReason":
+    "Elle n’a pas pu être approuvée. Lisez-la, puis réessayez.",
+  "result.read": "La lire",
+  "result.readOne": "La lire : {title}",
+  "result.notNeeded":
+    "{n, plural, one {# n’était plus nécessaire : rien n’a été fait} other {# n’étaient plus nécessaires : rien n’a été fait}}",
+  "result.unmailed":
+    "{n, plural, one {# invitation n’a peut-être pas été envoyée par e-mail.} other {# invitations n’ont peut-être pas été envoyées par e-mail.}}",
+  "result.questions": "{n, plural, one {# question} other {# questions}}",
+  "result.alone":
+    "{n, plural, one {# demande à décider seule} other {# demandes à décider une par une}}",
+  "result.and": "{a} et {b}",
+  "result.still": "Encore pour vous : {what}.",
+  "result.nothingLeft": "Rien d’autre ne vous attend.",
+  "result.goOn": "Continuer",
+  "result.done": "Terminé",
   failed: "Impossible de charger ce qui vous attend.",
   "partial.title": "Certaines demandes n’ont pas pu être chargées",
-  "partial.description":
-    "Une partie de ce qui vous attend n’a pas pu être lue : cette liste peut être incomplète. Ce qui a été chargé est ci-dessous.",
   "partial.retry": "Réessayer",
-  "empty.session": "Rien de ce travail ne vous attend.",
-  "empty.all": "Rien ne vous attend.",
-  "empty.filtered": "Rien n’attend ici.",
-  "layout.note":
-    "Regroupées par type de décision. Vous pouvez présenter les demandes autrement.",
-  "layout.choose": "Choisir une présentation",
-  "layout.keep": "Garder ainsi",
-  "prefs.notSaved": "Vos réglages des demandes n’ont pas été enregistrés",
-  "always.done": "{name} peut confier du travail sans vous demander",
-  "always.thisAgent": "Cette IA",
-  "always.doneHint": "Vous pouvez le retirer dans les réglages des demandes.",
-  "always.failed": "La règle n’a pas été enregistrée",
-  "package.ask.questions": "une IA attend votre réponse",
-  "package.ask.access": "qui peut agir ou voir · une par une",
-  "package.ask.releases": "feu vert ou non pour un déploiement",
-  "package.ask.how-things-work":
-    "les règles et procédures que suivent vos IA · à lire une par une",
-  "package.ask.data-changes": "des changements dans vos fiches",
-  "package.ask.hand-offs": "du travail confié à une IA",
-  "package.ask.knowledge":
-    "ce que vos IA ont appris · parcourez, gardez, rejetez l’intrus",
-  "package.ask.bookkeeping": "les notes de vos IA sur leurs propres travaux",
-  "package.ask.heads-up":
-    "des nouvelles d’état et des avis de vos automatisations · rien à décider",
   "guides.title": "Guides à lire",
   "guides.description":
     "{pack} a apporté ces guides. Ils sont désactivés : vos IA ne les suivent pas. Lisez-en un, puis activez-le depuis sa page.",
@@ -226,44 +293,8 @@ export const fr: Catalog<typeof en> = {
   "decisions.untitled": "Décision sans titre",
   "project.none": "Sans projet",
   "project.another": "Un autre projet",
-  "project.open": "Ouvrir le projet",
-  "project.waiting": "{n} en attente · la plus ancienne {age}",
-  "project.waitingNoAge": "{n} en attente",
   "project.namesUnread":
     "Les noms des projets n’ont pas pu être lus : les projets s’affichent sans nom.",
-  "sweep.everything": "Tout approuver",
-  "sweep.everythingN": "Tout approuver ({n})",
-  "sweep.confirm.title":
-    "{n, plural, one {Approuver # demande ?} other {Approuver # demandes ?}}",
-  "sweep.confirm.label": "Approuver {n}",
-  "sweep.confirm.scope.all":
-    "Tout ce que cette page liste, dans tous les groupes, avec le filtre actuel.",
-  "sweep.confirm.scope.project": "Tout ce qui est listé sous {name}.",
-  "sweep.confirm.scope.another": "Tout ce qui est listé sous un autre projet.",
-  "sweep.confirm.scope.none": "Tout ce qui est listé sous Sans projet.",
-  "sweep.confirm.byType": "Par type",
-  "sweep.confirm.type": "{label} : {n}",
-  "sweep.confirm.pushes":
-    "{n, plural, one {# envoi vers une branche} other {# envois vers une branche}}",
-  "sweep.confirm.publishes":
-    "{n, plural, one {# publication de paquet} other {# publications de paquet}}",
-  "sweep.confirm.deploys":
-    "{n, plural, one {# déploiement} other {# déploiements}}",
-  "sweep.confirm.ships":
-    "{n, plural, one {# mise en production} other {# mises en production}}",
-  "sweep.confirm.irreversible":
-    "{n, plural, one {# changement irréversible} other {# changements irréversibles}}",
-  "sweep.confirm.highRisk":
-    "{n, plural, one {# changement qui supprime quelque chose ou modifie un accès} other {# changements qui suppriment quelque chose ou modifient un accès}}",
-  "sweep.confirm.recordsOnly":
-    "Approuver une mise en production enregistre seulement votre accord. Cela ne lance ni l’envoi, ni la publication, ni le déploiement.",
-  "sweep.confirm.each":
-    "Chacune est appliquée séparément. Une qui échoue, ou qui a changé depuis que vous l’avez vue, est refusée seule et reste sur cette page.",
-  "sweep.confirm.stays":
-    "{n, plural, one {# reste ici : elle attend votre réponse ou un regard de votre part.} other {# restent ici : elles attendent votre réponse ou un regard de votre part.}}",
-  "sweep.confirm.unread":
-    "{n, plural, one {# n’a pas pu être lue et n’est donc pas comprise. Rechargez la page pour réessayer.} other {# n’ont pas pu être lues et ne sont donc pas comprises. Rechargez la page pour réessayer.}}",
-  "sweep.confirm.nothing": "Rien ici ne peut être approuvé d’un seul geste.",
   "release.records": "Enregistre votre accord ; rien ne se lance.",
   "release.gatePassed": "Contrôle réussi",
   "release.gateFailed": "Contrôle échoué",

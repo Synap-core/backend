@@ -1,5 +1,8 @@
 /** Compatibility surface for the pre-resource-state field vocabulary. */
-import { userResourceState } from "./user-resource-state.js";
+import {
+  userResourceState,
+  type UserResourceType,
+} from "./user-resource-state.js";
 
 export const userEntityState = Object.assign(userResourceState, {
   itemId: userResourceState.resourceId,
@@ -13,7 +16,7 @@ export type UserEntityState = Omit<
   "resourceId" | "resourceType" | "lastOpenedAt" | "openCount"
 > & {
   itemId: string;
-  itemType: "entity" | "view" | "inbox_item";
+  itemType: UserResourceType;
   lastViewedAt: Date | null;
   viewCount: number;
 };
@@ -23,7 +26,7 @@ export type NewUserEntityState = Omit<
   "resourceId" | "resourceType" | "lastOpenedAt" | "openCount"
 > & {
   itemId: string;
-  itemType: "entity" | "view" | "inbox_item";
+  itemType: UserResourceType;
   lastViewedAt?: Date | null;
   viewCount?: number;
 };

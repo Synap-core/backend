@@ -8,7 +8,17 @@
  * one side only fails the database build.
  */
 
-export type UserResourceType = "entity" | "view" | "inbox_item";
+export type UserResourceType =
+  | "entity"
+  | "view"
+  | "inbox_item"
+  // Opens only (`resourceState.open`): no pin, star or size.
+  | "document"
+  | "session"
+  | "track"
+  | "project"
+  | "workspace"
+  | "playbook";
 export type ResourceSemanticSize = "small" | "medium" | "large";
 
 // ── user_entity_state (resource vocabulary) ─────────────────────────────────
@@ -44,7 +54,7 @@ export interface NewUserResourceState {
 export interface UserEntityState {
   userId: string;
   itemId: string;
-  itemType: "entity" | "view" | "inbox_item";
+  itemType: UserResourceType;
   starred: boolean;
   pinned: boolean;
   semanticSize: ResourceSemanticSize | null;
@@ -57,7 +67,7 @@ export interface UserEntityState {
 export interface NewUserEntityState {
   userId: string;
   itemId: string;
-  itemType: "entity" | "view" | "inbox_item";
+  itemType: UserResourceType;
   starred?: boolean;
   pinned?: boolean;
   semanticSize?: ResourceSemanticSize | null;
