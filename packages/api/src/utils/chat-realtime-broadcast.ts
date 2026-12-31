@@ -9,7 +9,8 @@
  * A 5-second total deadline prevents slow retries from accumulating.
  * Failures are warned but never throw — the API response must not be blocked.
  *
- * TOOL DETAILS — a step's inputs and results go to the person the turn ran for
+ * TOOL DETAILS — a step's inputs and results, and a filed request's
+ * description, go to the person the turn ran for
  * (`userId`): their `user:<id>` room and their in-process stream get the event
  * as sent; every other room, reader and webhook gets it reduced
  * (`tool-step-visibility.ts`).
@@ -140,7 +141,8 @@ export function emitChatEvent(options: ChatBroadcastOptions): void {
   // subscriptions whose owner may read this channel (or, with no channel, the
   // actor's own). Never every subscription on the pod.
   const webhookChannel = explicitChannel ?? payloadChannel;
-  // What everybody but the acting person gets; `data` itself when no step.
+  // What everybody but the acting person gets; `data` itself when it carries
+  // no tool detail.
   const shared = reduceEventData(data);
   const reduced = shared !== data;
   // A shared room's sockets, minus the acting person when they get their own

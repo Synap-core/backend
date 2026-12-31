@@ -275,6 +275,61 @@ describe("live", () => {
     expect(JSON.stringify(holder.webhooks)).not.toMatch(SECRETS);
   });
 
+  const REQUEST = {
+    proposalId: "p-1",
+    toolName: "create_entity",
+    sessionId: SESSION,
+    description: "marker-description",
+    typeKey: "marker-type",
+  };
+  const REDUCED = {
+    proposalId: "p-1",
+    toolName: "create_entity",
+    sessionId: SESSION,
+    description: "",
+  };
+
+  it.each([
+    {
+      event: "ai:proposal",
+      data: { threadId: ROOM, messageId: "m", ...REQUEST },
+      expected: { threadId: ROOM, messageId: "m", ...REDUCED },
+    },
+    {
+      event: "chat:stream",
+      data: { threadId: ROOM, type: "proposal", proposal: REQUEST },
+      expected: { threadId: ROOM, type: "proposal", proposal: REDUCED },
+    },
+    {
+      event: "chat:stream",
+      data: { threadId: ROOM, type: "complete", createdProposals: [REQUEST] },
+      expected: {
+        threadId: ROOM,
+        type: "complete",
+        createdProposals: [REDUCED],
+      },
+    },
+  ])(
+    "keeps a filed request's description for the asker ($event)",
+    async ({ event, data, expected }) => {
+      emitChatEvent({ event, data, userId: "member", channelId: ROOM });
+      await vi.waitFor(() =>
+        expect(bodies.some((b) => b.userId === "member")).toBe(true)
+      );
+      await vi.waitFor(() =>
+        expect(bodies.some((b) => b.channelId === ROOM)).toBe(true)
+      );
+
+      const room = bodies.find((b) => b.channelId === ROOM)!;
+      expect(room.exceptUserId).toBe("member");
+      expect(room.data).toEqual(expected);
+      expect(bodies.find((b) => b.userId === "member")!.data).toEqual(data);
+      for (const other of bodies.filter((b) => b.userId !== "member")) {
+        expect(JSON.stringify(other)).not.toMatch(SECRETS);
+      }
+    }
+  );
+
   it("reduces a finished message for every other reader", async () => {
     emitChatEvent({
       event: "chat:message",
