@@ -5,6 +5,7 @@ import localFont from "next/font/local";
 import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
+import { TranslationGuard } from "./_lib/translation-guard";
 import { DesktopWindowProvider } from "./_lib/desktop-window";
 import { isDesktopWindow } from "../lib/desktop-window";
 import { navCollapsedScript } from "../lib/nav-collapsed";
@@ -126,6 +127,7 @@ export default async function RootLayout({
           />
         ) : null}
         <script dangerouslySetInnerHTML={{ __html: navCollapsedScript() }} />
+        <TranslationGuard />
         <Providers
           podUrl={serverPodUrl()}
           identityId={publicPage ? null : identityId}
