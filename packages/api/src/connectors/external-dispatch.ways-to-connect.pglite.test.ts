@@ -577,16 +577,72 @@ describe("the person's own connection comes before a shared one", () => {
     expect(await pickedWay({ authMethod: "pod_key" })).toBe("pod_key");
   });
 
-  it("their own way could not be read: refused, the shared key does not act", async () => {
-    await shareKey(POD_KEY);
-    h.brokerDown = true;
+  /** The registry row the pod keeps of a sign-in (`capability-nango-sync`). */
+  async function registerSignIn(state = "connected"): Promise<void> {
+    await sql(
+      `insert into secrets (id, user_id, name, capability_id, account_hint, connection_state)
+       values (gen_random_uuid(), $1, 'my desk', $2, 'conn-desk', $3)`,
+      [OWNER, DESK_CAPABILITY, state]
+    );
+  }
+  async function refused(): Promise<
+    Awaited<ReturnType<typeof triggerProviderAction>>
+  > {
     h.decision = "propose";
     const out = await triggerProviderAction({ ...CALL, provider: "desk" });
-    expect(out.success).toBe(false);
-    expect(out.status).toBe(503);
-    expect(out.error).toContain("Could not list your connections");
+    expect(out.success, JSON.stringify(out)).toBe(false);
     expect(h.gated).toEqual([]);
     expect(h.proposals).toEqual([]);
+    return out;
+  }
+
+  it("their own sign-in could not be read: refused, the shared key does not act", async () => {
+    await shareKey(POD_KEY);
+    await registerSignIn();
+    h.brokerDown = true;
+    const out = await refused();
+    expect(out.status).toBe(503);
+    expect(out.error).toContain("Could not list your connections");
+  });
+
+  it("the broker is down and they only ever had the shared key: it still runs", async () => {
+    await shareKey(POD_KEY);
+    h.brokerDown = true;
+    expect(await pickedWay()).toBe("pod_key");
+  });
+
+  it("the broker is down and the registry cannot say: refused", async () => {
+    await shareKey(POD_KEY);
+    h.brokerDown = true;
+    await sql(`update links set link_type = 'gone' where from_id = $1`, [
+      deskId,
+    ]);
+    try {
+      expect((await refused()).status).toBe(503);
+    } finally {
+      await sql(`update links set link_type = 'member_of' where from_id = $1`, [
+        deskId,
+      ]);
+    }
+  });
+
+  it("the broker is down and nothing else is connected: the outage is said, not 'not connected'", async () => {
+    h.brokerDown = true;
+    const out = await refused();
+    expect(out.status).toBe(503);
+    expect(out.errorClass).not.toBe("no_connection");
+  });
+
+  it("their own sign-in has expired: asked to reconnect, nothing acts in its place", async () => {
+    await shareKey(POD_KEY);
+    await connectOwnKey();
+    signIn();
+    await registerSignIn("needs_reauth");
+    const out = await refused();
+    expect(out.status).toBe(424);
+    expect(out.errorClass).toBe("auth");
+    expect(out.error).toContain('"Your account" connection has expired');
+    expect(out.connectWith?.map((w) => w.key)).toEqual(["sign_in"]);
   });
 
   it("an agent acting for the person uses the person's own, under the same gate", async () => {

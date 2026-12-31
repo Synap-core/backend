@@ -326,6 +326,7 @@ import {
   GITHUB_API_BASE_URL,
 } from "./code-host-credential.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { credentialKind } from "../services/capabilities/credential-kind.js";
 import {
   acceptedWays,
   describeWay,
@@ -4562,14 +4563,60 @@ async function listBrokerConnectionsOf(
 }
 
 /**
+ * Does the pod's own registry hold a broker account of this person that serves
+ * this way? Read when the broker did not answer. Anything unsure counts as yes
+ * (no capability found, an account not tagged with a way), since "no" lets a
+ * shared credential act.
+ */
+async function hasOwnBrokerAccount(
+  row: ToolRow,
+  userId: string
+): Promise<boolean> {
+  const [edge] = await db
+    .select({ capabilityId: links.toId })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "tool"),
+        eq(links.fromId, row.methodOf ?? row.id),
+        eq(links.linkType, "member_of"),
+        eq(links.toType, "capability")
+      )
+    )
+    .limit(1);
+  if (!edge) return true;
+  const own = await db
+    .select({
+      authMethod: secrets.authMethod,
+      accountHint: secrets.accountHint,
+      providerIntegrationId: secrets.providerIntegrationId,
+    })
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.capabilityId, edge.capabilityId),
+        eq(secrets.userId, userId),
+        isNull(secrets.deletedAt)
+      )
+    );
+  return own.some(
+    (s) =>
+      credentialKind(s) === "nango" &&
+      (s.authMethod === null || s.authMethod === wayKey(row))
+  );
+}
+
+/**
  * Is this way connected for the acting person, with which credential, and is
  * that credential their own (`own`) or a shared one?
  *   - a per-person binding, or a run that selected a connection: the
  *     capability's registry credential that serves this way (the resolver a
  *     plain tool uses, narrowed by `secretServesWay`);
  *   - a broker way (`nango://`): a live broker connection of the person for
- *     its provider (the account the call pinned, when it pinned one), not
- *     marked needs-reauth. Always their own: the broker lists nobody else's;
+ *     its provider (the account the call pinned, when it pinned one). Always
+ *     their own: the broker lists nobody else's. One marked needs-reauth is a
+ *     fault that asks them to reconnect it. With no answer from the broker,
+ *     the registry says whether they have one (`hasOwnBrokerAccount`);
  *   - a code-host way (`code-host://`): their verified connection, always
  *     their own. The only way there is to use is not read here: its handler
  *     refuses it by itself, so the read would only cost a round trip;
@@ -4629,7 +4676,12 @@ async function probeWay(
   if (!ref || !scheme) return { kind: "not_connected" };
   if (scheme === "nango") {
     const listed = await listBrokerConnections();
-    if (!listed.ok) return { kind: "fault", result: listed.result };
+    if (!listed.ok) {
+      const known = await hasOwnBrokerAccount(row, input.userId).catch(
+        () => true
+      );
+      return { kind: known ? "fault" : "unread", result: listed.result };
+    }
     const config = (row.config ?? {}) as Record<string, unknown>;
     const providerConfigKey =
       typeof config.providerConfigKey === "string" && config.providerConfigKey
@@ -4660,9 +4712,21 @@ async function probeWay(
         )
       )
       .limit(1);
-    return dead
-      ? { kind: "not_connected" }
-      : { kind: "connected", own: true, ref, accountHint: null };
+    if (dead) {
+      return {
+        kind: "fault",
+        result: {
+          success: false,
+          status: 424,
+          errorCode: "bad_request",
+          errorClass: "auth",
+          providerRef: providerConfigKey,
+          error: `Your "${describeWay(row).label}" connection has expired. Nothing ran.${connectAffordance(providerConfigKey)}`,
+          connectWith: [describeWay(row)],
+        },
+      };
+    }
+    return { kind: "connected", own: true, ref, accountHint: null };
   }
   if (scheme === "code-host" && !onlyWay) {
     const read = await codeHostConnected(input.userId);
