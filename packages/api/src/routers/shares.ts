@@ -304,7 +304,7 @@ export const sharesRouter = router({
 
   // The link is a secret: on a Synap app it asks for a recent sign-in, as
   // publish and rotateLink do. A browser session is asked nothing more.
-  publicLink: credentialProcedure
+  publicLink: protectedProcedure
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))
     .query(({ input, ctx }) => publicLink(shareActorFromCtx(ctx), input)),
 

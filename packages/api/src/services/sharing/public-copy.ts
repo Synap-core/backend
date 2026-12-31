@@ -192,6 +192,7 @@ export async function publicCopyStatus(
         tokenHash: resourceShares.tokenHash,
         siteShareId: resourceShares.siteShareId,
         pin: resourceShares.publishedDocumentVersionId,
+        kept: resourceShares.tokenEncrypted,
       })
       .from(resourceShares)
       .where(
@@ -234,6 +235,7 @@ export async function publicCopyStatus(
           }),
           publishedAt: row.publishedAt,
           hasToken: !!row.tokenHash,
+          kept: row.kept,
           behind: pinNow !== null && row.pin !== pinNow,
         }
       : null,

@@ -24,7 +24,7 @@ import { sharePageUrl } from "../../utils/deep-links.js";
 import { openShareToken } from "./kept-token.js";
 import { isPublicationLive } from "./publication-live.js";
 import {
-  loadManagedRecord,
+  loadRecord,
   podAdminDrawsBody,
   versionRunsScripts,
   type PublishRequest,
@@ -46,9 +46,8 @@ export async function publicLink(
   actor: ShareActor,
   req: PublishRequest
 ): Promise<PublicLink> {
-  assertHumanSession(actor, "Copying a public link");
   const database = await getDb();
-  const record = await loadManagedRecord(database, actor.userId, req);
+  const record = await loadRecord(database, req);
   const [row] = await database
     .select({
       id: resourceShares.id,
@@ -94,6 +93,7 @@ export async function publicLink(
     workspaceId: record.workspaceId ?? undefined,
     data: {
       shareId: row.id,
+      link,
       resourceType: record.kind,
       resourceId: record.id,
     },

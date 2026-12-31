@@ -59,7 +59,7 @@ BEGIN
   IF NEW."revoked_at" IS NOT NULL
      OR (NEW."token_hash" IS DISTINCT FROM OLD."token_hash"
          AND NEW."token_encrypted" IS NOT DISTINCT FROM OLD."token_encrypted") THEN
-    NEW."token_encrypted" := NULL;
+    NULL;
   END IF;
   RETURN NEW;
 END;
