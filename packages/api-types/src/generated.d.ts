@@ -66617,7 +66617,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
-			output: {
+			output: never[] | {
 				acts: TeamRoleActs;
 				base: "admin" | "editor" | "owner" | "viewer" | null;
 				cameFrom: "person" | "system" | "template" | null;
