@@ -48,6 +48,10 @@ vi.mock("@synap/database", async (importOriginal) => {
         documents: schema.documents,
         documentVersions: schema.documentVersions,
         proposals: schema.proposals,
+        // A person's role is read before a write: its seats are looked up.
+        workspaces: schema.workspaces,
+        workspaceMembers: schema.workspaceMembers,
+        podMembers: schema.podMembers,
       } as never,
     }),
     uploadDocumentVersionSnapshot: async (i: {

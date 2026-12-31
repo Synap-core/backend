@@ -56,6 +56,11 @@ import {
   apiKeys,
   agents,
   users,
+  podMembers,
+  projectMembers,
+  projects,
+  resourceShares,
+  grantRoles,
 } from "@synap/database/schema";
 import { agentsRouter } from "./agents.js";
 
@@ -107,7 +112,19 @@ async function agentRow(id: string): Promise<AgentRow> {
 }
 
 beforeAll(async () => {
-  for (const t of [workspaces, workspaceMembers, apiKeys, agents, users])
+  for (const t of [
+    workspaces,
+    workspaceMembers,
+    apiKeys,
+    agents,
+    users,
+    // Who reads the pod is asked of its seats and shares, and a seat points to its role.
+    podMembers,
+    projectMembers,
+    projects,
+    resourceShares,
+    grantRoles,
+  ])
     await h.client!.exec(ddlFor(t as unknown as PgTable));
   for (const [id, type, createdBy] of [
     [ALICE, "human", null],

@@ -145,6 +145,10 @@ beforeAll(async () => {
       values ('${POD_ADMIN_SPACE}', 'Pod admin', 'pod-admin');
     insert into workspace_members (workspace_id, user_id, role)
       values ('${POD_ADMIN_SPACE}', '${ALICE}', 'owner');
+    -- The pod's roles are for its people: an account with no seat reads none.
+    insert into pod_members (id, user_id, pod_role)
+      values (gen_random_uuid(), '${ALICE}', 'owner'),
+             (gen_random_uuid(), '${BOB}', 'member');
   `);
 }, 120_000);
 

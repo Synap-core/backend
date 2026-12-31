@@ -403,6 +403,7 @@ describe("/api/files uploads ask the person's team role", () => {
     /** An editor's seat in the space and one on the project, each with a role. */
     const seated = async (inSpace: string | null, onProject: string | null) => {
       const id = randomUUID();
+      SEATED.push(id);
       await q(
         `insert into users (id, email, user_type) values ($1,$2,'human')`,
         [id, `${id}@example.test`]
@@ -502,6 +503,9 @@ describe("a link that reads as its person", () => {
   });
 });
 
+/** Editors the upload tests seated in the space: they read the record as any editor does. */
+const SEATED: string[] = [];
+
 describe("a record's own conversation is read as the record is", () => {
   const ROOM = randomUUID();
   beforeAll(async () => {
@@ -518,7 +522,7 @@ describe("a record's own conversation is read as the record is", () => {
       const readers = await runWithPersonGrantOf(poster, () =>
         listChannelAudienceUserIds(db, ROOM)
       );
-      expect(readers.sort(), poster).toEqual([OWNER, ED].sort());
+      expect(readers.sort(), poster).toEqual([OWNER, ED, ...SEATED].sort());
     }
   });
 
@@ -539,7 +543,7 @@ describe("a record's own conversation is read as the record is", () => {
       },
       () => listChannelAudienceUserIds(db, ROOM)
     );
-    expect(readers.sort()).toEqual([OWNER, ED].sort());
+    expect(readers.sort()).toEqual([OWNER, ED, ...SEATED].sort());
   });
 
   it("a limited person seated in the room: in it for a record they read, out of it for one they do not", async () => {

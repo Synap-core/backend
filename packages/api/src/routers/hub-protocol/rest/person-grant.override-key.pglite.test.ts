@@ -52,6 +52,8 @@ vi.mock("../../../services/external-user-mapping.js", () => ({
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import "../../../access/grant-read.js";
+// A record's room is read through the floor of its kind: they register here.
+import "../../../utils/object-room-floors.js";
 import { hubAuthMiddleware } from "../_middleware/auth.js";
 import { actingPersonMiddleware } from "../_middleware/acting-person.js";
 import { personGrantHubMiddleware } from "../../../access/person-grant.js";

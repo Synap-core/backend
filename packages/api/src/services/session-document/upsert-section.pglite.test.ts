@@ -53,6 +53,10 @@ vi.mock("@synap/database", async (importOriginal) => {
         focusSessions: schema.focusSessions,
         artifacts: schema.artifacts,
         governanceRules: schema.governanceRules,
+        // A person's role is read before a write: its seats are looked up.
+        workspaces: schema.workspaces,
+        workspaceMembers: schema.workspaceMembers,
+        podMembers: schema.podMembers,
       } as never,
     }),
     eventRepository: { append: async () => undefined },
