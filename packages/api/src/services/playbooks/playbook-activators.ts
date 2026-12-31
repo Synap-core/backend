@@ -1364,11 +1364,28 @@ async function applyOnce(input: {
   return { playbookId: pb.id, status: "applied", outcomes };
 }
 
+/** How each sentence about a trigger an edit did not reach starts. */
+export const TRIGGER_NOT_CHANGED = "A trigger of this playbook was not changed";
+
+/** The triggers a pass left as they were though the playbook moved, in words. */
+function triggersNotChanged(outcomes: readonly ActivatorOutcome[]): string[] {
+  return outcomes.flatMap((o) =>
+    o.status === "denied" || o.status === "failed"
+      ? [`${TRIGGER_NOT_CHANGED}, so it works as before: ${o.reason}`]
+      : o.status === "conflict"
+        ? [
+            `${TRIGGER_NOT_CHANGED}, so it works as before: its rule was edited by hand.`,
+          ]
+        : []
+  );
+}
+
 /**
  * The ONE non-fatal wrapper every caller uses (playbooks create / update /
  * archive, the installed-playbook reconcile): the playbook write already
  * committed, so a pass that throws is logged and retried by the next write or
- * boot — never allowed to fail the write that declared the activators.
+ * boot — never allowed to fail the write that declared the activators. Answers
+ * what it left as it was, for the write to say.
  */
 export async function convergePlaybookActivatorsSafely(input: {
   playbookId: string;
@@ -1377,14 +1394,17 @@ export async function convergePlaybookActivatorsSafely(input: {
   ownerUserId?: string;
   atStart?: boolean;
   triggers?: TriggersOnUpdate;
-}): Promise<void> {
+}): Promise<string[]> {
   try {
-    await applyPlaybookActivators(input);
+    return triggersNotChanged((await applyPlaybookActivators(input)).outcomes);
   } catch (err) {
     logger.error(
       { err, playbookId: input.playbookId },
       "playbook activators did not converge — the next write or boot reconcile retries"
     );
+    return [
+      `${TRIGGER_NOT_CHANGED}, so it works as before: its rules could not be read or written.`,
+    ];
   }
 }
 

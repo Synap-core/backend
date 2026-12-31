@@ -408,11 +408,16 @@ export function registerPlaybookExecutors(): void {
       }
 
       // The replay must APPLY, never re-propose — see `assertApplied`.
-      assertApplied(
-        await playbookCaller.update(
-          patch as Parameters<typeof playbookCaller.update>[0]
-        )
+      const updated = await playbookCaller.update(
+        patch as Parameters<typeof playbookCaller.update>[0]
       );
+      assertApplied(updated);
+      const { TRIGGER_NOT_CHANGED } =
+        await import("../../../services/playbooks/playbook-activators.js");
+      // What the edit did not reach is said, never left out.
+      const refusals = (
+        (updated as { warnings?: string[] }).warnings ?? []
+      ).filter((w) => w.startsWith(TRIGGER_NOT_CHANGED));
 
       await transitionProposal(db, {
         to: ProposalStatus.APPROVED,
@@ -432,7 +437,10 @@ export function registerPlaybookExecutors(): void {
         "approved",
         userId
       );
-      return { success: true };
+      return {
+        success: true,
+        ...(refusals.length > 0 ? { refusals } : {}),
+      };
     },
   });
 

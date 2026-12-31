@@ -1025,6 +1025,42 @@ describe("what an approval starts is its person's", () => {
     });
   });
 
+  it("nobody else's request changes a person's automation", async () => {
+    const made = await createRuleGoverned({
+      userId: ANA,
+      workspaceId: SPACE,
+      intent: "Ana's own",
+      scope,
+      sentence: SENTENCE,
+    });
+    const { ruleId } = made as { ruleId: string };
+    const flow = () =>
+      q(
+        `select created_by, status, flow_definition from automations where metadata->>'ruleId'=$1`,
+        [ruleId]
+      );
+    const before = await flow();
+    const carls = await start(
+      "rule",
+      "update",
+      {
+        id: ruleId,
+        intent: "Carl's words",
+        scope,
+        sentence: {
+          ...SENTENCE,
+          actions: [{ type: "notify", config: { message: "Carl's" } }],
+        },
+      },
+      CARL
+    );
+    expect(await approve(carls, BEN)).toMatch(/Only this automation's owner/);
+    expect(await flow()).toEqual(before);
+    expect(await q(`select body from skills where id=$1`, [ruleId])).toEqual([
+      { body: "Ana's own" },
+    ]);
+  });
+
   it("a rule in a reviewed pack", async () => {
     const { ruleCaller } = buildRuleLoopCallers({
       database: db,
@@ -1074,6 +1110,54 @@ describe("what an approval starts is its person's", () => {
       rule: { user_id: ANA },
       automations: [{ created_by: ANA }],
     });
+  });
+
+  it("an edited playbook reaches its trigger, or the answer says it did not", async () => {
+    const { playbooksRouter } =
+      await vi.importActual<typeof import("../../playbooks.js")>(
+        "../../playbooks.js"
+      );
+    const editedFor = (person: string) =>
+      playbooksRouter.createCaller({
+        db,
+        authenticated: true,
+        userId: BEN,
+        workspaceId: SPACE,
+        workspaceRole: "owner",
+        rulesOwnerUserId: person,
+      } as never);
+    const id = randomUUID();
+    await q(
+      `insert into playbooks (id, name, created_by, workspace_id, status, goal_template) values ($1,'Morning look',$2,$3,'active','Look')`,
+      [id, ANA, SPACE]
+    );
+    const activator = { on: "schedule", cron: "0 9 * * *", timezone: "UTC" };
+    const set = (person: string, mode: string) =>
+      editedFor(person).update({
+        id,
+        activators: [{ ...activator, mode }],
+      } as never) as Promise<{ status: string; warnings?: string[] }>;
+    const trigger = () =>
+      q<{ created_by: string; flow: string }>(
+        `select a.created_by, a.flow_definition::text as flow from automations a join skills s on s.id::text = a.metadata->>'ruleId' where a.status='active' and s.metadata->'rule'->'seed'->>'template'=$1`,
+        [`playbook-activator:${id}`]
+      );
+
+    await set(ANA, "propose");
+    const first = await trigger();
+    expect(first.map((t) => t.created_by)).toEqual([ANA]);
+
+    // Her edit, whoever approves it.
+    expect((await set(ANA, "run")).warnings ?? []).toEqual([]);
+    const second = await trigger();
+    expect(second.map((t) => t.created_by)).toEqual([ANA]);
+    expect(second).not.toEqual(first);
+
+    // Somebody else's: her trigger stays, and the answer says so.
+    expect((await set(CARL, "propose")).warnings).toEqual([
+      expect.stringMatching(/^A trigger of this playbook was not changed/),
+    ]);
+    expect(await trigger()).toEqual(second);
   });
 
   it("nothing starts for a person who may not run it there, or for nobody", async () => {

@@ -741,10 +741,10 @@ async function convergeActivatorsAfterWrite(
     triggers?: TriggersOnUpdate;
     ownerUserId?: string;
   }
-): Promise<void> {
+): Promise<string[]> {
   const { convergePlaybookActivatorsSafely } =
     await import("../services/playbooks/playbook-activators.js");
-  await convergePlaybookActivatorsSafely({ playbookId, ...actor });
+  return convergePlaybookActivatorsSafely({ playbookId, ...actor });
 }
 
 /**
@@ -3208,7 +3208,7 @@ export const playbooksRouter = router({
               userId: ctx.userId,
             })
           : [];
-      const warned = toolWarnings.length > 0 ? { warnings: toolWarnings } : {};
+      let warned = toolWarnings.length > 0 ? { warnings: toolWarnings } : {};
 
       // 2d. A pin list is an ordered whitelist on metadata. The request's
       // strategy wins over the stored one: writing ids onto a playbook that
@@ -3444,11 +3444,13 @@ export const playbooksRouter = router({
         input.name !== undefined ||
         (input.status !== undefined && input.status !== existing.status)
       ) {
-        await convergeActivatorsAfterWrite(updated.id, {
+        const notChanged = await convergeActivatorsAfterWrite(updated.id, {
           userId: ctx.userId,
           agentUserId: input.agentUserId,
           ...startPassOf(ctx),
         });
+        if (notChanged?.length)
+          warned = { warnings: [...toolWarnings, ...notChanged] };
       }
 
       return {
