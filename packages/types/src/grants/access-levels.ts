@@ -130,7 +130,7 @@ const specOf = (subject: string): GrantSubjectSpec | undefined =>
  * "edit" would otherwise hand `library.create` ("Add to your Library", 29 Dec
  * 2026) to every key set to edit content, with no word said about it.
  */
-const LEVEL_EXCLUDED: ReadonlySet<string> = new Set(["library.create"]);
+export const LEVEL_EXCLUDED: ReadonlySet<string> = new Set(["library.create"]);
 
 /** The catalog cells a level gives on one subject. */
 function cellsAt(
