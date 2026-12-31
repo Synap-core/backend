@@ -245,6 +245,11 @@ const PLAYBOOK = randomUUID();
 beforeAll(async () => {
   await h.init();
   await h.client!.exec(pgliteAllTablesDdl());
+  // The uniques the rule and trigger writes converge on.
+  await h.client!.exec(
+    `create unique index on links (from_type, from_id, to_type, to_id, link_type) where state = 'active';
+     create unique index on playbook_automations (playbook_id, automation_id);`
+  );
   for (const id of [ANA, BEN, CARL])
     await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
       id,

@@ -573,8 +573,8 @@ describe("approving an agent's computer.run_recipe", () => {
   async function proposeRun(parameters: Record<string, unknown>) {
     const id = randomUUID();
     await q(
-      `INSERT INTO proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id)
-       VALUES ($1, $2, 'capability', $3, 'capability.run', $4::jsonb, 'pending', $5, $5)`,
+      `INSERT INTO proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, created_by, agent_user_id, subject_user_id)
+       VALUES ($1, $2, 'capability', $3, 'capability.run', $4::jsonb, 'pending', $5, $5, $6)`,
       [
         id,
         SPACE,
@@ -588,6 +588,7 @@ describe("approving an agent's computer.run_recipe", () => {
           connectionSelector: null,
         }),
         AGENT,
+        PERSON,
       ]
     );
     return id;
