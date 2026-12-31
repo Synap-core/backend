@@ -100,6 +100,10 @@ const linksOn = (id: string) =>
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  // The signal index as the baseline declares it (one row per record, 0611).
+  await h.client!.exec(
+    `CREATE UNIQUE INDEX "entity_identity_signals_type_value_entity_idx" ON "entity_identity_signals" ("signal_type", "signal_value", "entity_id")`
+  );
   await q(
     `insert into profiles (id, slug, display_name, profile_kind, is_active, scope, entity_scope)
      values ($1, 'person', 'Person', 'kind', true, 'system', 'pod')`,
@@ -193,5 +197,43 @@ describe("the import door acts on the verdict", () => {
     expect(out.action).toBe("matched");
     expect(out.entity.id).toBe(theirs);
     expect(await linksOn(theirs)).not.toEqual([]);
+  });
+});
+
+describe("a signal a record could not hold is filled at its next save", () => {
+  const holders = (value: string) =>
+    q<{ entity_id: string }>(
+      `select entity_id from entity_identity_signals where signal_value = $1 order by entity_id`,
+      [value]
+    ).then((rows) => rows.map((r) => r.entity_id));
+
+  it("a live record gets its signal beside another holder's", async () => {
+    const theirs = await person(BEN, null, "fill@example.test");
+    const mine = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data, version)
+       values ($1,$2,null,'person','Lea Martin',$3::jsonb,'{}'::jsonb,1)`,
+      [mine, ANA, JSON.stringify({ email: "fill@example.test" })]
+    );
+    expect(await holders("fill@example.test")).toEqual([theirs]);
+    await registerIdentitySignals(pgDb as never, mine, [
+      { type: "email", value: "fill@example.test" },
+    ]);
+    expect(await holders("fill@example.test")).toEqual([theirs, mine].sort());
+  });
+
+  it("a record in the bin gets no signal back", async () => {
+    const binned = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data, version, deleted_at)
+       values ($1,$2,null,'person','Lea Martin',$3::jsonb,'{}'::jsonb,1,now())`,
+      [binned, ANA, JSON.stringify({ email: "bin@example.test" })]
+    );
+    expect(
+      await registerIdentitySignals(pgDb as never, binned, [
+        { type: "email", value: "bin@example.test" },
+      ])
+    ).toBe(0);
+    expect(await holders("bin@example.test")).toEqual([]);
   });
 });

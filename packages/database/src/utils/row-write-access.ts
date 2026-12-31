@@ -1,6 +1,9 @@
 /**
- * May `userId` change a stored row directly? The ONE rule behind the api's
- * `assertWorkspaceWrite` and the identity match's verdicts (`match-verdicts.ts`):
+ * May `userId` change a stored row directly? The identity match's verdicts
+ * (`match-verdicts.ts`) ask it, in the database package so the jobs reach it.
+ * It answers what the api's write floor (`assertWorkspaceWrite`) answers; the
+ * matrix test `row-write-access.matrix.pglite` pins the two equal, so a change
+ * to the floor turns it red:
  *  - a row in a space: an owner, admin or editor member
  *    (`isSpaceWriteRole`); with NO member row at all, its owner (`ownsSpace`);
  *  - a row in no space: its owner, or the person behind an owning agent;

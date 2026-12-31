@@ -30,15 +30,14 @@
  */
 
 import { TRPCError } from "@trpc/server";
-// The rule itself lives in @synap/database (`rowWriteRefusal`), shared with
-// the identity match's verdicts: one rule, never a mirror.
-import { rowWriteRefusal } from "@synap/database";
-
-const REFUSAL_MESSAGE = {
-  not_space_writer: "You are not a member of this resource's workspace.",
-  not_owner: "Only the owner can modify this pod-wide resource.",
-  system: "This resource is system-managed and not editable here.",
-} as const;
+import {
+  getWorkspaceMembership,
+  ownsSpace,
+  personOfOwner,
+} from "@synap/database";
+// The write floor's role set is SHARED with the clients' space pickers
+// (`@synap-core/types/workspaces`) — one rule, never a mirror (FX-F3).
+import { isSpaceWriteRole } from "@synap-core/types/workspaces";
 
 export async function assertWorkspaceWrite(
   db: unknown,
@@ -51,11 +50,43 @@ export async function assertWorkspaceWrite(
       message: "Authentication required",
     });
   }
-  const refusal = await rowWriteRefusal(db, userId, row);
-  if (refusal) {
-    throw new TRPCError({
-      code: "FORBIDDEN",
-      message: REFUSAL_MESSAGE[refusal],
-    });
+
+  if (row.workspaceId) {
+    const membership = await getWorkspaceMembership(
+      db,
+      row.workspaceId,
+      userId
+    );
+    const allowed = membership
+      ? isSpaceWriteRole(membership.role)
+      : await ownsSpace(db, row.workspaceId, userId);
+    if (!allowed) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "You are not a member of this resource's workspace.",
+      });
+    }
+    return;
   }
+
+  // Pod-wide row (no workspace): allow only the owner, if there is one. An
+  // agent's row belongs to the person it works for (`personOfOwner`): the
+  // person behind the owning agent writes it too.
+  if (row.ownerId !== undefined) {
+    if (
+      row.ownerId !== userId &&
+      !(row.ownerId && (await personOfOwner(db, row.ownerId)) === userId)
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Only the owner can modify this pod-wide resource.",
+      });
+    }
+    return;
+  }
+
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message: "This resource is system-managed and not editable here.",
+  });
 }

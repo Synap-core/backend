@@ -969,6 +969,12 @@ export async function registerIdentitySignals(
       source,
     }));
   if (rows.length === 0) return 0;
+  // A record in the bin holds no new signal.
+  const live = await db.query.entities.findFirst({
+    where: and(eq(entities.id, entityId), isNull(entities.deletedAt)),
+    columns: { id: true },
+  });
+  if (!live) return 0;
   const inserted = await db
     .insert(entityIdentitySignals)
     .values(rows)

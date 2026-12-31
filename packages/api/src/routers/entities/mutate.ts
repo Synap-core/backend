@@ -25,7 +25,6 @@ import {
   EntityRepository,
   extractIdentitySignals,
   registerIdentitySignals,
-  IDENTITY_SIGNAL_PROPERTY_KEYS,
   ProfileResolutionService,
   assertNoUnfiledAskDefinition,
   getActingAgentUserId,
@@ -1122,14 +1121,11 @@ export const mutateProcs = {
           );
         });
 
-        // 3d. Auto-register identity signals (email/phone/url/handle) — non-blocking.
-        // Only when a signal-relevant key actually changed, so an unrelated
-        // property edit doesn't re-scan + re-write signals every time.
-        const changedKeys = new Set(Object.keys(input.properties));
-        const touchedIdentityKey = Object.values(
-          IDENTITY_SIGNAL_PROPERTY_KEYS
-        ).some((keys) => keys.some((k) => changedKeys.has(k)));
-        if (touchedIdentityKey) {
+        // 3d. Register the record's identity signals (email/phone/url/handle)
+        // at every save — non-blocking. Each record holds its own (0611): a
+        // signal it could not hold before is filled here; one it holds is a
+        // no-op (onConflictDoNothing).
+        {
           const signals = extractIdentitySignals(newProps);
           if (signals.length > 0) {
             runSignalWrite(() =>
