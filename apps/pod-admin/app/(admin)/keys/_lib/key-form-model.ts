@@ -103,9 +103,9 @@ export function holderChoices(
         },
         {
           id: "system",
-          label: "The pod",
+          label: "Automation",
           description:
-            "A system key for automation and scripts, listed as System.",
+            "For scripts and automation, listed as System. It acts as you and reads what you can read.",
         },
       ];
 }

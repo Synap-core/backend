@@ -90,7 +90,15 @@ describe("resolveActingContext — body.userId is bound to identities the caller
     expect(r).toMatchObject({ ok: false, status: 403 });
   });
 
-  it.each(["system", "is_internal"])(
+  it("a system (pod) key naming a different user → 403: it acts as its maker", async () => {
+    const r = await resolveActingContext(
+      ctx({ userId: HUMAN, apiKeyId: "key-3", keyType: "system" }),
+      { userId: VICTIM }
+    );
+    expect(r).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it.each(["is_internal"])(
     "allowlisted %s key naming a different user → acts as that user",
     async (keyType) => {
       const r = await resolveActingContext(
@@ -109,7 +117,7 @@ describe("resolveActingContext — body.userId is bound to identities the caller
   it("allowlisted key's on-behalf-of user is still membership-checked for a workspace write", async () => {
     membership.mockResolvedValue(null);
     const r = await resolveActingContext(
-      ctx({ userId: HUMAN, apiKeyId: "key-3", keyType: "system" }),
+      ctx({ userId: HUMAN, apiKeyId: "key-3", keyType: "is_internal" }),
       { userId: VICTIM, workspaceId: WS }
     );
     expect(r).toMatchObject({ ok: false, status: 403 });
@@ -204,7 +212,7 @@ describe("actingUserIdFor — the identity a request ACTS AS", () => {
   it("an override key still acts as the user it names", () => {
     expect(
       actingUserIdFor(
-        ctx({ userId: HUMAN, apiKeyId: "k", keyType: "system" }),
+        ctx({ userId: HUMAN, apiKeyId: "k", keyType: "is_internal" }),
         VICTIM
       )
     ).toBe(VICTIM);

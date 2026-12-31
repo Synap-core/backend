@@ -5,6 +5,7 @@
  * SECURITY: Keys are displayed ONCE and never stored in plaintext.
  */
 
+import { notifyPodKeyCreated } from "../notifications/pod-key-created-notice.js";
 import { presenceInput } from "../utils/presence-input.js";
 import { presenceProofSchema } from "@synap-core/types/presence";
 import { assertPresenceForRequest } from "../services/presence/gate.js";
@@ -1267,6 +1268,10 @@ export const apiKeysRouter = router({
         timestamp: owed.at,
       });
       await dispatchOwed(owed);
+      await notifyPodKeyCreated({
+        apiKeyId: apiKey.id,
+        keyName: input.keyName,
+      });
 
       return {
         id: apiKey.id,

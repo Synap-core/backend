@@ -612,19 +612,16 @@ export function buildDigestSummary(
  *     floor normally arrives via X-Delegated-Operator-Id, but a client built
  *     without that header authenticates as the "system" sentinel and must still
  *     be able to name the operator whose turn it is processing.
- *   - `system`: pod-admin-minted pod-wide service key (api-keys.ts createSystemKey,
- *     a `podAdminProcedure`).
- * `hub_inbound` (agent), `user_pat` and `service` keys are deliberately absent.
+ * `system` (the pod key, api-keys.ts createSystemKey), `hub_inbound` (agent),
+ * `user_pat` and `service` keys are deliberately absent: each acts as the
+ * person who holds it.
  * A `service` key is SELF-MINTABLE: `POST /setup/service` accepts any human-owned
  * `hub-protocol.write` key, and `resolveActingContext` never applies the key's
  * workspace binding to a no-workspace write — so trusting it here let any key
  * holder mint one and name any pod user. The tRPC door (`guard.ts`
  * `assertMayActAs`) already refused it for the same reason.
  */
-const OVERRIDE_KEY_TYPES: ReadonlySet<string> = new Set([
-  "is_internal",
-  "system",
-]);
+const OVERRIDE_KEY_TYPES: ReadonlySet<string> = new Set(["is_internal"]);
 
 /**
  * Is `requestedUserId` the calling key's OWN agent principal? Under a resolved
@@ -712,8 +709,8 @@ export function actingUserIdFor(
  * an API-key's delegated user (X-External-User-Id mapping / child key). Handlers
  * MUST NOT let a body-supplied `userId` pick a different identity. The rule lives
  * in `actingUserIdFor` (above): a caller may name itself or its own agent
- * principal (which acts as the authenticated user); only an `is_internal` /
- * `system` key may name anyone else; a mismatch is a 403.
+ * principal (which acts as the authenticated user); only an `is_internal`
+ * key may name anyone else; a mismatch is a 403.
  * Then the workspace is bound to that identity: if `body.workspaceId` is given it
  * is membership-checked for the RESOLVED user (no cross-workspace write); if
  * omitted, the write is POD-PERSONAL — `workspaceId` is `null` (an owner-personal
@@ -782,8 +779,8 @@ export async function resolveActingContext(
  *
  *   - workspace row → today's membership check, unchanged;
  *   - pod-personal row → its owner must be an identity the caller may act as
- *     (`mayActAsUser`: itself, its own agent principal, or an `is_internal` /
- *     `system` key — the same identities it could already name on any write).
+ *     (`mayActAsUser`: itself, its own agent principal, or an `is_internal`
+ *     key — the same identities it could already name on any write).
  *     Otherwise the SAME 404 the route returns for a missing row (`notFound`),
  *     so this check is not an existence oracle. A row with no owner fails closed.
  *
@@ -1120,7 +1117,7 @@ export async function getCaller(
   // tools like the CLI) — we simply never honor it and log the discrepancy.
   //
   // INTENTIONAL ASYMMETRY: the sibling `resolveActingContext` (used by WRITE
-  // routes) DOES honor an is_internal/system-key body.userId. Reads here do not — read
+  // routes) DOES honor an is_internal key's body.userId. Reads here do not — read
   // scoping rides on the auth middleware's identity remap (is_internal→operator,
   // agent-key→linkedUserId), already the correct floor, so a read never needs the
   // route to re-pick the user and allowing it would re-open the cross-user read
