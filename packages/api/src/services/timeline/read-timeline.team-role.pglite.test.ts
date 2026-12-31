@@ -196,3 +196,80 @@ describe("a session's timeline follows the reader's team role", () => {
     expect(own).toMatchObject({ subject: { id: OF[FW]!.eng } });
   });
 });
+
+describe("a session's timeline names nothing of a record the reader's role does not read", () => {
+  const WHY = "released because of the Zed account";
+  const ASK = "Approve the Zed discount";
+  const wrapped = (reader: string) =>
+    runWithPersonGrantOf(reader, () =>
+      readTimeline(
+        { kind: "session", id: OF[reader]!.session },
+        { userId: reader, isHubProtocol: true }
+      )
+    );
+
+  beforeAll(async () => {
+    for (const reader of [FW, ED]) {
+      const o = OF[reader]!;
+      // A released link from the session to the deal, with its reason.
+      await q(
+        `insert into links (id, workspace_id, from_type, from_id, to_type, to_id, link_type, state, released_at, released_by, release_reason)
+         values ($1,$2,'session',$3,'entity',$4,'relates_to','released',$5,$6,$7)`,
+        [randomUUID(), W, o.session, o.deal, at(-10), reader, WHY]
+      );
+      // A request about the deal, filed in the session.
+      await q(
+        `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, created_by, session_id, data, revision_history, created_at, updated_at)
+         values ($1,'pending','update','entity',$2,$3,$4,$5,$6::jsonb,'[]'::jsonb,$7,$7)`,
+        [
+          randomUUID(),
+          o.deal,
+          W,
+          reader,
+          o.session,
+          JSON.stringify({
+            targetType: "entity",
+            targetId: o.deal,
+            changeType: "update",
+            targetName: SECRET,
+            summary: ASK,
+            data: { title: SECRET },
+          }),
+          at(-5),
+        ]
+      );
+      // A later event on the deal, in the session.
+      await q(
+        `insert into events (id, type, user_id, subject_id, subject_type, data, timestamp, session_id, workspace_id)
+         values ($1,'entity.update.completed',$2,$3,'entity',$4::jsonb,$5,$6,$7)`,
+        [
+          randomUUID(),
+          reader,
+          o.deal,
+          JSON.stringify({ title: SECRET, properties: { value: 987654 } }),
+          at(-4),
+          o.session,
+          W,
+        ]
+      );
+    }
+  }, 60_000);
+
+  it("the control reads the deal's link, request and events", async () => {
+    const t = JSON.stringify(await wrapped(ED));
+    expect(t).toContain(OF[ED]!.deal);
+    expect(t).toContain(WHY);
+    expect(t).toContain(ASK);
+  });
+
+  it("the Field worker reads none of it", async () => {
+    const t = JSON.stringify(await wrapped(FW));
+    expect(t).not.toContain(OF[FW]!.deal);
+    expect(t).not.toContain(WHY);
+    expect(t).not.toContain(ASK);
+    expect(t).not.toContain(SECRET);
+    expect(t).not.toContain("987654");
+    // CONTROL: the session itself is still read.
+    expect(t).toContain(OF[FW]!.session);
+  });
+});
