@@ -1370,13 +1370,18 @@ export const TRIGGER_NOT_CHANGED = "A trigger of this playbook was not changed";
 /** The triggers a pass left as they were though the playbook moved, in words. */
 function triggersNotChanged(outcomes: readonly ActivatorOutcome[]): string[] {
   return outcomes.flatMap((o) =>
-    o.status === "denied" || o.status === "failed"
-      ? [`${TRIGGER_NOT_CHANGED}, so it works as before: ${o.reason}`]
-      : o.status === "conflict"
-        ? [
-            `${TRIGGER_NOT_CHANGED}, so it works as before: its rule was edited by hand.`,
-          ]
-        : []
+    // A refusal's own words; an error's text stays in the log.
+    o.status === "failed" || /Failed query:/.test(o.reason ?? "")
+      ? [
+          `${TRIGGER_NOT_CHANGED}, so it works as before: its rule could not be written.`,
+        ]
+      : o.status === "denied"
+        ? [`${TRIGGER_NOT_CHANGED}, so it works as before: ${o.reason}`]
+        : o.status === "conflict"
+          ? [
+              `${TRIGGER_NOT_CHANGED}, so it works as before: its rule was edited by hand.`,
+            ]
+          : []
   );
 }
 
