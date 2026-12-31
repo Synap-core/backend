@@ -33,6 +33,7 @@
  */
 
 import { entities, eq, findStartedPlaybook, getDb } from "@synap/database";
+import type { Playbook } from "@synap/database/schema";
 import { GATE_DOOR_REACH } from "@synap/governance-policy";
 import {
   isPodDataRunTool,
@@ -43,6 +44,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import { isUuid } from "@synap-core/types/property-render";
 import { GOVERNANCE_DECISION_KEY } from "../../utils/proposal-governance-decision.js";
+import { MEASURE_CHECK_VERB } from "../capabilities/measure-check.js";
 
 const logger = createLogger({ module: "ordinary-run" });
 
@@ -110,14 +112,19 @@ const ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   GOVERNANCE_DECISION_KEY,
 ]);
 
+/** The names, on a run's input, that say who works it or one of its steps. */
+export const RUNNER_PARAMS: ReadonlySet<string> = new Set([
+  "agentUserId",
+  "stageRunners",
+]);
+
 /**
  * Param names the run itself reads as a choice of who works
  * (`runWorkOfSession` → `params.agentUserId`, the stage runner → the run
  * input's `stageRunners`), never as a value: refused even when declared.
  */
 const RESERVED_PARAMS: ReadonlySet<string> = new Set([
-  "agentUserId",
-  "stageRunners",
+  ...RUNNER_PARAMS,
   "runId",
 ]);
 
@@ -263,26 +270,9 @@ async function playbookMayRunOnATap(
   if ((await playbookRunRefusal(playbook, workspaceId, db)) !== null)
     return false;
 
-  // One run of Synap AI: no fan-out, no blueprint, no engine of its own.
-  if (playbook.executor !== "is-agent" || playbook.scope === "project")
-    return false;
+  // One run: no blueprint, no fan-out.
+  if (playbook.scope === "project") return false;
   if ((asBag(playbook.inputStrategy)?.kind ?? "none") !== "none") return false;
-  const stages = Array.isArray(playbook.stages)
-    ? (playbook.stages as unknown[]).map(asBag)
-    : [];
-  if (
-    stages.some(
-      (s) =>
-        !s ||
-        !Object.entries(s).every(
-          ([k, v]) =>
-            PLAIN_STAGE_KEYS.has(k) ||
-            v == null ||
-            (Array.isArray(v) && v.length === 0)
-        )
-    )
-  )
-    return false;
 
   // Only values the playbook asks for (or the record a rule passes along).
   const declared = new Set(
@@ -308,6 +298,75 @@ async function playbookMayRunOnATap(
       return false;
   }
 
+  // Who works it, exactly as the replay asks (no agent named, no agent on it):
+  // Synap AI. An agent the person remembered refuses even while it sleeps, so
+  // the answer does not turn on whether it wakes before the run starts.
+  const { resolveRunChoice } = await import("../playbooks/run-playbook.js");
+  const choice = await resolveRunChoice({
+    userId,
+    workspaceId,
+    playbook,
+    ...(run.runOn === "synap_ai" ? { runOn: "synap_ai" as const } : {}),
+  });
+  if (
+    choice.handOff !== null ||
+    choice.runOn.executor !== "is-agent" ||
+    choice.runOn.agentUserId !== null ||
+    choice.runOn.passedOver !== null
+  )
+    return false;
+
+  // The rest is what every tapped start of work asks.
+  return worksInsideThePod(playbook, { workspaceId, userId });
+}
+
+/** Does a list of checks hold one run by a tool, other than the pod's measure? */
+export function runsACapability(criteria: unknown): boolean {
+  if (criteria == null) return false;
+  if (!Array.isArray(criteria)) return true;
+  return criteria.some((c) => {
+    const check = asBag(asBag(c)?.check);
+    return (
+      check?.kind === "capability" && check.capability !== MEASURE_CHECK_VERB
+    );
+  });
+}
+
+/**
+ * Can work on this playbook only stay inside the pod, done by Synap AI alone?
+ * THE one reading of a definition for the in-app lane: a run about to start
+ * (above) and a run about to go on (`ordinary-step.ts`). No engine of its own,
+ * plain steps only, checks that run no tool, tools on the pod's own data or that
+ * read a record, and the "safe run" rule itself for the rest.
+ */
+export async function worksInsideThePod(
+  playbook: Playbook,
+  { workspaceId, userId }: { workspaceId: string; userId: string }
+): Promise<boolean> {
+  if (playbook.executor !== "is-agent") return false;
+  const stages = Array.isArray(playbook.stages)
+    ? (playbook.stages as unknown[]).map(asBag)
+    : [];
+  if (
+    stages.some(
+      (s) =>
+        !s ||
+        !Object.entries(s).every(
+          ([k, v]) =>
+            PLAIN_STAGE_KEYS.has(k) ||
+            v == null ||
+            (Array.isArray(v) && v.length === 0)
+        )
+    )
+  )
+    return false;
+
+  // Its checks: graded from the work itself, never by running a tool.
+  if (
+    [playbook.criteria, ...stages.map((s) => s!.criteria)].some(runsACapability)
+  )
+    return false;
+
   // Tools: the pod's own data, or a record read whose every verb is a read.
   const tools = [
     ...readToolsList(playbook.tools),
@@ -326,24 +385,6 @@ async function playbookMayRunOnATap(
     )
       return false;
   }
-
-  // Who works it, exactly as the replay asks (no agent named, no agent on it):
-  // Synap AI. An agent the person remembered refuses even while it sleeps, so
-  // the answer does not turn on whether it wakes before the run starts.
-  const { resolveRunChoice } = await import("../playbooks/run-playbook.js");
-  const choice = await resolveRunChoice({
-    userId,
-    workspaceId,
-    playbook,
-    ...(run.runOn === "synap_ai" ? { runOn: "synap_ai" as const } : {}),
-  });
-  if (
-    choice.handOff !== null ||
-    choice.runOn.executor !== "is-agent" ||
-    choice.runOn.agentUserId !== null ||
-    choice.runOn.passedOver !== null
-  )
-    return false;
 
   // The rest is the "safe run" rule itself: runners, steps that run another
   // playbook, tools, and no capability linked to the playbook.

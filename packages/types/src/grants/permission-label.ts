@@ -190,11 +190,11 @@ export function permissionLabelNamed(
   const { subject, kind, action } = permissionParts(permission);
   if (subject === "*") return FULL_ACCESS_LABEL;
   // The narrow in-app right (founder, 29 Dec 2026): a trusted app lets the
-  // person approve an everyday change, or start a playbook that cannot act
-  // outside the pod, with a tap. Never sending, deleting,
-  // sharing or paying: those keep the pod's own confirm page.
+  // person approve an everyday change or a simple import, start a playbook that
+  // cannot act outside the pod or let it go on, with a tap. Never sending,
+  // deleting, sharing or paying: those keep the pod's own confirm page.
   if (subject === "proposal" && action === "approve_ordinary") {
-    return "Approve everyday changes and start playbooks with a tap in the app (never sending, deleting or sharing)";
+    return "Approve everyday changes and simple imports, start playbooks and move them to their next step, with a tap in the app (never sending, deleting or sharing)";
   }
   if (subject === "proposal" && action && isDecisionPermission(permission)) {
     return `${grantActionLabel(action)} changes waiting for your review`;
@@ -268,7 +268,7 @@ function permissionLabelFr(
   const { subject, kind, action } = permissionParts(permission);
   if (subject === "*") return "Accès complet";
   if (subject === "proposal" && action === "approve_ordinary") {
-    return "Approuver les modifications courantes et lancer des processus d’un geste dans l’application (jamais d’envoi, de suppression ni de partage)";
+    return "Approuver les modifications courantes et les imports simples, lancer des processus et les faire passer à l’étape suivante, d’un geste dans l’application (jamais d’envoi, de suppression ni de partage)";
   }
   if (subject === "proposal" && action && isDecisionPermission(permission)) {
     return `${grantActionLabel(action)} les modifications en attente de votre validation`;
