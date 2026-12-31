@@ -38,6 +38,9 @@ vi.mock("@synap/events", () => ({ getBoss: () => boss }));
 import { handleWebhookDelivery } from "@synap/jobs/workers/webhook-worker.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { deliverWebhooksForEvent } from "../webhook-delivery.js";
+import { runWithPersonGrantOf } from "../../access/person-grant.js";
+import { canRead, userPrincipal } from "../../access/door.js";
+import { entities } from "@synap/database/schema";
 
 const OWNER = randomUUID();
 const VIEWER = randomUUID();
@@ -167,5 +170,87 @@ describe("what leaves through a space's webhook, by who set it up", () => {
     h.sent.length = 0;
     await did(VIEWER);
     expect(reached()).toEqual(["viewer"]);
+  });
+});
+
+/**
+ * Team roles (0597): each subscriber is judged under their OWN role, whoever
+ * edits. LIMITED is an editor whose role reads engagements only.
+ */
+describe("a record's webhook follows its owner's team role, not the editor's", () => {
+  const LIMITED = randomUUID();
+  const DEAL = randomUUID();
+  const VISIT = randomUUID();
+
+  beforeAll(async () => {
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      LIMITED,
+      `${LIMITED}@example.test`,
+    ]);
+    const role = randomUUID();
+    await q(
+      `insert into grant_roles (id, scope, name, permissions, for_people, base, acts)
+       values ($1,'pod','Field worker','{entity.engagement.read}'::text[],true,'editor','{}'::jsonb)`,
+      [role]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
+      [randomUUID(), SPACE, LIMITED, role]
+    );
+    for (const [id, slug] of [
+      [DEAL, "deal"],
+      [VISIT, "engagement"],
+    ]) {
+      const profile = randomUUID();
+      await q(
+        `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints) values ($1,$2,$3,'kind','system','workspace',true,'{}'::jsonb)`,
+        [profile, slug, slug]
+      );
+      await q(
+        `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data) values ($1,$2,$3,$4,$5,'n','{}'::jsonb,'{}'::jsonb)`,
+        [id, OWNER, SPACE, profile, slug]
+      );
+    }
+    const hook = randomUUID();
+    NAME[hook] = "limited";
+    await q(
+      `insert into webhook_subscriptions (id, user_id, workspace_id, direction, name, url, event_types, secret, active, retry_config)
+       values ($1,$2,$3,'outbound','s','https://hook.example/x',$4,'sec',true,'{"maxRetries":0}'::jsonb)`,
+      [hook, LIMITED, SPACE, `{${EVENT}}`]
+    );
+  });
+
+  /** `who` edits the record: the delivery runs inside their request. */
+  const edited = async (who: string, entityId: string) => {
+    h.sent.length = 0;
+    await runWithPersonGrantOf(who, () =>
+      deliverWebhooksForEvent(EVENT, {}, { kind: "entity", entityId })
+    );
+    return reached();
+  };
+
+  it("the owner edits a deal: not to the member whose role does not read deals", async () => {
+    expect(await edited(OWNER, DEAL)).toEqual(["owner", "viewer"]);
+    // CONTROL: a record the role reads still reaches them.
+    expect(await edited(OWNER, VISIT)).toEqual(["limited", "owner", "viewer"]);
+  });
+
+  it("the limited member's own edit does not narrow the others", async () => {
+    expect(await edited(LIMITED, DEAL)).toEqual(["owner", "viewer"]);
+  });
+
+  it("for the person in the request the answer is the one they always had", async () => {
+    for (const [who, deal] of [
+      [OWNER, true],
+      [LIMITED, false],
+    ] as const) {
+      const [inside, alone] = [
+        await runWithPersonGrantOf(who, () =>
+          canRead(userPrincipal(who), { table: entities, id: DEAL })
+        ),
+        await canRead(userPrincipal(who), { table: entities, id: DEAL }),
+      ];
+      expect([inside, alone]).toEqual([deal, deal]);
+    }
   });
 });

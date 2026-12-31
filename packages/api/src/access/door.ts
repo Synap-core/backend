@@ -98,19 +98,22 @@ export type ReadTarget =
  * May `p` read `target`? A failed read throws: it is never "no".
  * A room it cannot parse, or of a prefix it does not know, is not readable.
  *
- * A ROOM is read under the person's team roles (0597), entered here: the
- * realtime server asks outside any request, at the join and at every sweep of
- * the open sockets, and both must answer the same.
+ * Judged under `p`'s OWN team roles (0597), entered here for every target,
+ * never under those of whoever is in the request: a webhook asks for its
+ * owner inside another person's edit, and the realtime server asks outside
+ * any request. For the person in the request nothing is read again.
  */
 export async function canRead(
   p: Principal,
   target: ReadTarget
 ): Promise<boolean> {
-  if ("table" in target) {
-    return (await readRow(p, target.table, target.id)) !== null;
-  }
-  if ("workspace" in target) return readsWorkspace(p, target.workspace);
-  return runWithPersonGrantOf(p.userId, () => readsRoom(p, target.room));
+  return runWithPersonGrantOf(p.userId, async () => {
+    if ("table" in target) {
+      return (await readRow(p, target.table, target.id)) !== null;
+    }
+    if ("workspace" in target) return readsWorkspace(p, target.workspace);
+    return readsRoom(p, target.room);
+  });
 }
 
 /**
@@ -213,8 +216,8 @@ async function readRow(
 
 /**
  * Which of `ids` (uuids; the caller filters the rest) `p` may read in
- * `table`: ONE read through the table's registered floor and the key's
- * grant, as `canRead` does for one row. Live rows only: a
+ * `table`: ONE read through the table's registered floor, the key's grant and
+ * `p`'s own team roles, as `canRead` does for one row. Live rows only: a
  * deleted row is never among them. A failed read throws, never "none".
  */
 export async function readableIds(
@@ -225,18 +228,20 @@ export async function readableIds(
   if (ids.length === 0) return new Set();
   const columns: Record<string, boolean> = { id: true };
   if ("workspaceId" in table) columns.workspaceId = true;
-  const rows = await runWithGrant(p.grant, () =>
-    scopedDb(contextOf(p)).findMany<{
-      id: string;
-      workspaceId?: string | null;
-    }>(table, {
-      where: and(
-        inArray(table.id, [...ids]),
-        table.deletedAt ? isNull(table.deletedAt) : undefined
-      ),
-      columns,
-      limit: ids.length,
-    })
+  const rows = await runWithPersonGrantOf(p.userId, () =>
+    runWithGrant(p.grant, () =>
+      scopedDb(contextOf(p)).findMany<{
+        id: string;
+        workspaceId?: string | null;
+      }>(table, {
+        where: and(
+          inArray(table.id, [...ids]),
+          table.deletedAt ? isNull(table.deletedAt) : undefined
+        ),
+        columns,
+        limit: ids.length,
+      })
+    )
   );
   return new Set(rows.map((r) => r.id));
 }
@@ -283,7 +288,7 @@ async function readsWorkspace(
 
 /**
  * Does the person read the whole live stream of a space (null: the pod)?
- * Under the person grant in force: `canRead` enters `p`'s own for a room.
+ * Under the person grant in force: `canRead` enters `p`'s own.
  */
 function personReadsWholeStreamOf(
   _p: Principal,
