@@ -19,7 +19,7 @@ import {
   sql,
   type SQL,
 } from "drizzle-orm";
-import { QueryBuilder } from "drizzle-orm/pg-core";
+import { QueryBuilder, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { db, runOutsideRequestContext, uuidFromTextSql } from "@synap/database";
 import { entities, links } from "@synap/database/schema";
 import { entityReadVisibleWhere } from "./entity-read-floor.js";
@@ -55,16 +55,13 @@ export function noUnreadableRecord(userId: string, recordId: unknown): SQL {
  * the caller has already decided about.
  */
 export function linkEndsReadable(userId: string, focusId: string): SQL {
-  const end = (type: typeof links.fromType, id: typeof links.fromId) =>
+  const end = (type: AnyPgColumn, id: AnyPgColumn) =>
     or(
       ne(type, "entity"),
       eq(id, focusId),
       noUnreadableRecord(userId, uuidFromTextSql(sql`${id}`))
     )!;
-  return and(
-    end(links.fromType, links.fromId),
-    end(links.toType as typeof links.fromType, links.toId)
-  )!;
+  return and(end(links.fromType, links.fromId), end(links.toType, links.toId))!;
 }
 
 /**
