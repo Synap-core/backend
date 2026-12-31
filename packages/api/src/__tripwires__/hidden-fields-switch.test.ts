@@ -22,8 +22,8 @@ import { describe, expect, it } from "vitest";
  * hidden fields on again is the one line in `team-roles.ts` of the types
  * package.
  *
- * What it does NOT see: a NEW place that shows or applies a hidden field and
- * never reads the switch; it names the five known places only.
+ * It names the four places that show or apply a hidden field; a place added
+ * later joins the list.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../../../..");
