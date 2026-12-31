@@ -13,6 +13,12 @@
 import {
   and,
   connectionSyncState,
+  entities,
+  isNull,
+  ne,
+  notAnAppAgent,
+  runOutsideRequestContext,
+  users,
   DIRECT_IMPORT_CONNECTION_ID,
   drizzleSql,
   eq,
@@ -22,7 +28,9 @@ import {
   secrets,
 } from "@synap/database";
 
+import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { chosenSpaceOf } from "../event-sync/declared-record-kinds.js";
+import { othersReadSpace } from "../event-sync/private-landing.js";
 import { linkDoorFor, type LinkDoor } from "./external-target.js";
 
 export interface StoredLink {
@@ -67,36 +75,113 @@ export async function ownLinkAddresses(
   );
 }
 
+/** The two facts of a record the link rule reads. */
+export interface LinkedRecord {
+  id: string;
+  userId: string | null;
+  workspaceId: string | null;
+}
+
+const READ_ASKS_AT_ONCE = 8;
+
 /**
- * The link rows of a record a reader may be shown. A reader sees the links of:
+ * Does anybody but the record's owner (or an agent the owner created, an
+ * app's agent excepted) read the record? A space the record is in, read by
+ * another member, answers at once; else the entity read floor is asked for
+ * each other account, outside the request that asks (a key grant never
+ * narrows another reader). A failed read throws: it never reads as "nobody".
+ */
+async function othersReadRecord(record: LinkedRecord): Promise<boolean> {
+  const owner = record.userId;
+  if (!owner) return true;
+  if (
+    record.workspaceId &&
+    (await othersReadSpace(record.workspaceId, owner))
+  ) {
+    return true;
+  }
+  return runOutsideRequestContext(async () => {
+    const database = await getDb();
+    const ownAgents = database
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.createdByUserId, owner),
+          eq(users.userType, "agent"),
+          notAnAppAgent(users.id)
+        )
+      );
+    const others = await database
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(ne(users.id, owner), drizzleSql`${users.id} NOT IN (${ownAgents})`)
+      );
+    for (let i = 0; i < others.length; i += READ_ASKS_AT_ONCE) {
+      const asked = await Promise.all(
+        others.slice(i, i + READ_ASKS_AT_ONCE).map(async ({ id }) => {
+          const rows = await database
+            .select({ id: entities.id })
+            .from(entities)
+            .where(
+              and(
+                eq(entities.id, record.id),
+                isNull(entities.deletedAt),
+                entityReadVisibleWhere(id)
+              )
+            )
+            .limit(1);
+          return rows.length > 0;
+        })
+      );
+      if (asked.some(Boolean)) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * The link rows each record's reader may be shown, for many records in one
+ * batched pass. A reader sees the links of:
  *  - their own connections (an agent reads as the person it works for);
  *  - a connection that is not personal: pod-wide, or one whose owner chose the
- *    record's space for it (`intake.space`), so a record imported on purpose
- *    into a space keeps its source mark for everyone who reads that space.
- * Another person's personal link has no row at all. A link whose connection
- * cannot be read, or a direct import (no connection), is shown only to the
- * person who owns the record. One batched read per call; a failed read throws.
+ *    record's space for it (`intake.space` equal to the record's space), so a
+ *    record imported on purpose into a space keeps its source mark for
+ *    everyone who reads that space.
+ * Another person's personal link has no row at all. A link with no known
+ * connection (a direct import, or a connection or intake that cannot be read)
+ * is personal: it is shown only to the person who owns the record, and only
+ * while nobody else reads the record. The link row carries no user of its own,
+ * so the record's owner stands for it (a user on the link comes with a later
+ * change). A failed read throws.
  *
- * The caller has already authorized the read of the record itself.
+ * The caller has already authorized the read of each record.
  */
-export async function linksVisibleTo<L extends { nangoConnectionId: string }>(
-  links: readonly L[],
-  reader: string,
-  record: { userId: string | null; workspaceId: string | null }
+export async function readableLinks<L extends { nangoConnectionId: string }>(
+  rows: readonly { link: L; record: LinkedRecord }[],
+  reader: string
 ): Promise<L[]> {
-  if (links.length === 0) return [];
+  if (rows.length === 0) return [];
   const database = await getDb();
   const readerPerson = (await personOfOwner(database, reader)) ?? reader;
-  const isReader = async (owner: string | null): Promise<boolean> =>
-    !!owner &&
-    (owner === readerPerson ||
-      (await personOfOwner(database, owner)) === readerPerson);
-  const recordOwnerIsReader = await isReader(record.userId);
+  const persons = new Map<string, boolean>();
+  const isReader = async (owner: string | null): Promise<boolean> => {
+    if (!owner) return false;
+    if (owner === readerPerson) return true;
+    if (!persons.has(owner)) {
+      persons.set(
+        owner,
+        (await personOfOwner(database, owner)) === readerPerson
+      );
+    }
+    return persons.get(owner)!;
+  };
 
   const ids = [
     ...new Set(
-      links
-        .map((l) => l.nangoConnectionId)
+      rows
+        .map((r) => r.link.nangoConnectionId)
         .filter((id) => id !== DIRECT_IMPORT_CONNECTION_ID)
     ),
   ];
@@ -114,16 +199,16 @@ export async function linksVisibleTo<L extends { nangoConnectionId: string }>(
           })
           .from(secrets)
           .where(inArray(idText, ids));
-  const chosenText = drizzleSql<string>`${connectionSyncState.connectionId}::text`;
+  const stateConnection = drizzleSql<string>`${connectionSyncState.connectionId}::text`;
   const intakes =
     connections.length === 0
       ? []
       : await database
-          .select({ id: chosenText, intake: connectionSyncState.intake })
+          .select({ id: stateConnection, intake: connectionSyncState.intake })
           .from(connectionSyncState)
           .where(
             inArray(
-              chosenText,
+              stateConnection,
               connections.map((c) => c.id)
             )
           );
@@ -133,18 +218,40 @@ export async function linksVisibleTo<L extends { nangoConnectionId: string }>(
     if (space) chosen.set(row.id, (chosen.get(row.id) ?? new Set()).add(space));
   }
   const byId = new Map(connections.map((c) => [c.id, c]));
-  const ownerOk = new Map<string, boolean>();
-  for (const c of connections) {
-    if (!ownerOk.has(c.owner)) ownerOk.set(c.owner, await isReader(c.owner));
+  const shared = new Map<string, Promise<boolean>>();
+  const sharedRecord = (record: LinkedRecord) => {
+    if (!shared.has(record.id)) shared.set(record.id, othersReadRecord(record));
+    return shared.get(record.id)!;
+  };
+
+  const kept: L[] = [];
+  for (const { link, record } of rows) {
+    const c = byId.get(link.nangoConnectionId);
+    let show: boolean;
+    if (!c) {
+      show = (await isReader(record.userId)) && !(await sharedRecord(record));
+    } else {
+      show =
+        (await isReader(c.owner)) ||
+        c.podWide ||
+        (record.workspaceId !== null &&
+          !!chosen.get(c.id)?.has(record.workspaceId));
+    }
+    if (show) kept.push(link);
   }
-  return links.filter((l) => {
-    const c = byId.get(l.nangoConnectionId);
-    if (!c) return recordOwnerIsReader;
-    if (ownerOk.get(c.owner) || c.podWide) return true;
-    return (
-      record.workspaceId !== null && !!chosen.get(c.id)?.has(record.workspaceId)
-    );
-  });
+  return kept;
+}
+
+/** {@link readableLinks} for the links of ONE record. */
+export function linksVisibleTo<L extends { nangoConnectionId: string }>(
+  links: readonly L[],
+  reader: string,
+  record: LinkedRecord
+): Promise<L[]> {
+  return readableLinks(
+    links.map((link) => ({ link, record })),
+    reader
+  );
 }
 
 /** A door as `entities.get` sends it: `host` only when the door must name it. */

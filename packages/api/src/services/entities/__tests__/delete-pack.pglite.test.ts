@@ -403,6 +403,38 @@ describe("asking: one request, nothing removed", () => {
     ).toMatchObject({ spaces: [], synced: null });
   });
 
+  it("still warns that a source syncs a record, naming no source whose link is another person's", async () => {
+    const space = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Team', $2)`,
+      [space, OWNER]
+    );
+    for (const [user, role] of [
+      [OWNER, "owner"],
+      [OTHER, "viewer"],
+    ] as const) {
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, $3)`,
+        [space, user, role]
+      );
+    }
+    const theirs = randomUUID();
+    await q(
+      `insert into secrets (id, user_id, name, type) values ($1, $2, 'k', 'api_key')`,
+      [theirs, OTHER]
+    );
+    const [record] = await seed(1, { space });
+    await q(
+      `insert into entity_external_links (id, entity_id, provider, external_id, nango_connection_id, status)
+       values (gen_random_uuid(), $1, 'notion', 'ext', $2, 'active')`,
+      [record, theirs]
+    );
+    const filed = await ask([record!]);
+    expect(
+      readDeletePack((await proposalRow(filed.proposalId)).data)
+    ).toMatchObject({ synced: { count: 1, providers: [] } });
+  });
+
   it("files nothing when no record can be asked for", async () => {
     const filed = await ask([randomUUID()]);
     expect(filed).toMatchObject({ status: "nothing_to_remove", count: 0 });

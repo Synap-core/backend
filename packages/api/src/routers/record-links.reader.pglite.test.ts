@@ -61,6 +61,8 @@ const MATE = randomUUID();
 const SPACE = randomUUID();
 const OTHER_SPACE = randomUUID();
 const RECORD = randomUUID();
+const SOLO = randomUUID();
+const SOLO_SPACE = randomUUID();
 const TOOL = randomUUID();
 const CONN = {
   mine: randomUUID(),
@@ -73,18 +75,16 @@ const CONN = {
 const ctxOf = (userId: string) =>
   ({ authenticated: true, userId, workspaceId: null }) as never;
 
-const providersViaGet = async (userId: string) =>
-  (
-    await entitiesRouter.createCaller(ctxOf(userId)).get({ id: RECORD })
-  ).externalLinks
+const providersViaGet = async (userId: string, id = RECORD) =>
+  (await entitiesRouter.createCaller(ctxOf(userId)).get({ id })).externalLinks
     ?.map((l) => l.provider)
     .sort();
 
-const providersViaSources = async (userId: string) =>
+const providersViaSources = async (userId: string, id = RECORD) =>
   (
     await connectorsRouter
       .createCaller(ctxOf(userId))
-      .entitySources({ entityId: RECORD })
+      .entitySources({ entityId: id })
   )
     .map((l) => l.provider)
     .sort();
@@ -99,7 +99,7 @@ beforeAll(async () => {
       `${u}@example.test`,
     ]);
   }
-  for (const w of [SPACE, OTHER_SPACE]) {
+  for (const w of [SPACE, OTHER_SPACE, SOLO_SPACE]) {
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1, $2, $3, '{}'::jsonb)`,
       [w, `W-${w}`, ME]
@@ -112,8 +112,12 @@ beforeAll(async () => {
     );
   }
   await q(
-    `insert into entities (id, user_id, workspace_id, title, type) values ($1, $2, $3, 'Shared', 'note')`,
-    [RECORD, ME, SPACE]
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'owner')`,
+    [randomUUID(), SOLO_SPACE, ME]
+  );
+  await q(
+    `insert into entities (id, user_id, workspace_id, title, type) values ($1, $2, $3, 'Shared', 'note'), ($4, $2, $5, 'Solo', 'note')`,
+    [RECORD, ME, SPACE, SOLO, SOLO_SPACE]
   );
   const secret = (id: string, owner: string, podWide: boolean) =>
     q(
@@ -134,10 +138,10 @@ beforeAll(async () => {
       [TOOL, conn, JSON.stringify({ space })]
     );
   }
-  const link = (provider: string, conn: string) =>
+  const link = (provider: string, conn: string, entity = RECORD) =>
     q(
       `insert into entity_external_links (id, entity_id, provider, external_id, nango_connection_id, status) values ($1, $2, $3, 'ext', $4, 'active')`,
-      [randomUUID(), RECORD, provider, conn]
+      [randomUUID(), entity, provider, conn]
     );
   await link("google", CONN.mine);
   await link("notion", CONN.mates);
@@ -146,30 +150,37 @@ beforeAll(async () => {
   await link("asana", CONN.elsewhere);
   await link("file", "direct-import");
   await link("orphan", randomUUID());
+  await link("file", "direct-import", SOLO);
+  await link("orphan", randomUUID(), SOLO);
 }, 120_000);
 
 describe.each([
   ["entities.get", providersViaGet],
   ["connectors.entitySources", providersViaSources],
 ])("%s: the linked accounts a reader is shown", (_door, read) => {
-  it("shows the importer their own, the shared ones and their direct import", async () => {
-    expect(await read(ME)).toEqual([
-      "asana",
-      "file",
-      "google",
-      "hubspot",
-      "orphan",
-      "slack",
-    ]);
+  it("shows the importer their own and the shared ones", async () => {
+    expect(await read(ME)).toEqual(["asana", "google", "hubspot", "slack"]);
+  });
+
+  it("shows nobody a direct import or an unreadable connection on a record others read", async () => {
+    for (const reader of [ME, MATE]) {
+      const seen = (await read(reader)) ?? [];
+      expect(seen).not.toContain("file");
+      expect(seen).not.toContain("orphan");
+    }
+  });
+
+  it("shows the owner a direct import and an unreadable connection on a record nobody else reads", async () => {
+    expect(await read(ME, SOLO)).toEqual(["file", "orphan"]);
   });
 
   it("shows a colleague who reads the record only their own and the shared ones", async () => {
     expect(await read(MATE)).toEqual(["hubspot", "notion", "slack"]);
   });
 
-  it("shows a colleague no personal link, no direct import and no unreadable connection", async () => {
+  it("shows a colleague no link of another person's personal connection", async () => {
     const seen = (await read(MATE)) ?? [];
-    for (const hidden of ["google", "asana", "file", "orphan"]) {
+    for (const hidden of ["google", "asana"]) {
       expect(seen).not.toContain(hidden);
     }
   });
