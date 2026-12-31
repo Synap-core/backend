@@ -548,6 +548,7 @@ export async function othersMayOpenSession(
     .where(eq(focusSessions.id, sessionId));
   if (!session) return false;
   if (session.owner !== userId) return true;
-  const seated = await rosterSeats(eq(focusSessions.id, sessionId));
+  const seats = rosterSeats(eq(focusSessions.id, sessionId)).as("seats");
+  const seated = await db.select({ memberId: seats.memberId }).from(seats);
   return seated.some((seat) => seat.memberId !== userId);
 }
