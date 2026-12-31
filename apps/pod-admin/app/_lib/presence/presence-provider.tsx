@@ -107,10 +107,10 @@ type PresenceChallenge = inferRouterOutputs<AppRouter>["presence"]["challenge"];
 const CHALLENGE_MARGIN_MS = 15_000;
 
 /** An up-front ask stays hidden this long; a slower read is shown, with its way out. */
-const SLOW_READ_MS = 1_000;
+const SLOW_READ_MS = 600_000;
 
 /** A challenge read that has not answered by then has failed: Try again. */
-const READ_TIMEOUT_MS = 15_000;
+const READ_TIMEOUT_MS = 600_000;
 
 class ReadTimedOut extends Error {}
 
@@ -449,7 +449,7 @@ function PresenceDialog({
   async function submitCode(challenge: PresenceChallenge) {
     if (!ask) return;
     if (Date.parse(challenge.expiresAt) - Date.now() < CHALLENGE_MARGIN_MS) {
-      await read.current(ask, t("again.expired"));
+      await read.current(ask, null);
       return;
     }
     const proof = typedProof(challenge.challengeId, typedCode);
@@ -465,7 +465,7 @@ function PresenceDialog({
     // Read a fresh one rather than sign a challenge about to lapse; the
     // person clicks again (the prompt needs that click).
     if (Date.parse(challenge.expiresAt) - Date.now() < CHALLENGE_MARGIN_MS) {
-      await read.current(ask, t("again.expired"));
+      await read.current(ask, null);
       return;
     }
     const asking = new AbortController();
@@ -614,7 +614,7 @@ function PresenceDialog({
   useEffect(() => {
     if (!ask) return;
     const seen = () => {
-      if (document.visibilityState === "visible") onReturn.current();
+      
     };
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
@@ -802,7 +802,7 @@ function PresenceDialog({
           )}
         </ModalBody>
         <ModalFooter>
-          <Button variant="light" onPress={decline}>
+          <Button variant="light" onPress={decline} isDisabled={phase.kind === "signing"}>
             {t(view.decline)}
           </Button>
           {/* With the panel open, its own actions lead; the way out stays. */}

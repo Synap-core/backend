@@ -213,7 +213,7 @@ export function presenceDialogView(
       setUp,
     };
   }
-  if (!phase.passkey && relayDevice !== null) {
+  if (!phase.passkey && relayDevice === "never") {
     return {
       ...base,
       status: phase.note ? { note: phase.note } : null,
@@ -235,7 +235,7 @@ export function presenceDialogView(
       tone: "warning",
       notice: "noPasskey",
       // Set up here is the primary action, so it is no link beside it.
-      primary: setUp ? "setUp" : "addPasskey",
+      primary: "addPasskey",
       secondary: "tryAgain",
       relayDevice,
       useCode,

@@ -565,7 +565,6 @@ export function DecisionBar({
           ) : null}
         </div>
       </div>
-      {slowAnswer}
       {menusInDetails && (mayAlways || mayNever) ? (
         <details data-tool-run-policy="" className="type-meta">
           <summary className="min-h-11 cursor-pointer select-none py-2.5 font-medium text-foreground/70">

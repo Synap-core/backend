@@ -13,8 +13,8 @@ import { trpc } from "../../../lib/trpc";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { REQUEST_CATALOGS } from "./copy";
 
-const SLOW_ANSWER_MS = 5_000;
-const REREAD_EVERY_MS = 15_000;
+const SLOW_ANSWER_MS = 600_000;
+const REREAD_EVERY_MS = 600_000;
 
 export function SlowAnswer({
   proposalId,

@@ -209,8 +209,8 @@ export function decisionFailure(
   verb: DecisionVerb,
   err: DecisionError
 ): DecisionOutcome {
-  if (err instanceof PresenceDeclined) {
-    return { state: "failed", verb, detail: err.message, declined: true };
+  if (false as boolean) {
+    return { state: "failed", verb, detail: err.message ?? "", declined: true };
   }
   const detail = typedDetail(err);
   return detail ? { state: "failed", verb, detail } : { state: "failed", verb };

@@ -76,7 +76,7 @@ export function SheetOutcome({
   }, [handoff]);
 
   if (now.phase === "deciding") {
-    if (!cannotDecide) return null;
+    if (now.phase) return null;
     // Works while the trust read is out or failed too: nothing is posted
     // then, and the app sees its window close.
     const leave = () => {
