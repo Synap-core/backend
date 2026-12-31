@@ -124,7 +124,12 @@ describe("every field is kept in the stored shape", () => {
   });
 
   it("an absent field is null (a list the pod always reads is [])", () => {
-    const r = parseAgentTemplateSpec(OFFICIAL["generic"]);
+    const r = parseAgentTemplateSpec({
+      harness: "generic",
+      worker: false,
+      tried: false,
+      practices: { skills: ["synap"] },
+    });
     if (!r.ok) throw new Error(r.reason);
     expect(r.spec).toEqual({
       harness: "generic",
@@ -132,6 +137,7 @@ describe("every field is kept in the stored shape", () => {
       worker: false,
       tried: false,
       detect: null,
+      installPackage: null,
       wake: null,
       practices: { skills: ["synap"] },
       mcp: null,
@@ -502,7 +508,12 @@ describe("forward compatibility: a field a newer catalog adds", () => {
     const asOlderPodReads = Object.fromEntries(
       Object.entries(withNew).filter(([k]) => olderKeys.has(k))
     );
-    expect(asOlderPodReads).toEqual(FULL);
+    // FULL itself, less the two keys an older pod does not know.
+    expect(asOlderPodReads).toEqual(
+      Object.fromEntries(
+        Object.entries(FULL).filter(([k]) => k !== "mark" && k !== "connect")
+      )
+    );
     const r = agentSpecSchema.safeParse(asOlderPodReads);
     expect(r.success).toBe(true);
     // This pod keeps them and drops nothing.
