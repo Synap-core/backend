@@ -1,7 +1,8 @@
 /**
  * Entity reads for a pin list. The decision of WHICH id wins stays in
- * `pinned-subject.ts`. This file only answers "which of these ids can this
- * person see?" and "what is the one fallback row?".
+ * `pinned-subject.ts`. This file only answers "which of these ids may the
+ * run read?" and "what is the one fallback row?": what the run reads
+ * (`runReadWhere`), in a space what everybody there reads.
  *
  * The filter and order are the automation query DSL. Copying that grammar
  * here is how a pin fallback and a query node would start to disagree.
@@ -18,7 +19,7 @@ import {
   listableEntityWhere,
 } from "@synap/database";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
-import { runEntityVisibilityWhere } from "@synap/jobs/workers/entity-query-scope.js";
+import { runReadWhere } from "@synap/jobs/workers/entity-query-scope.js";
 import {
   numericPropertyExpr,
   parseQueryFilterConditions,
@@ -53,7 +54,10 @@ export async function loadVisibleEntitiesById(args: {
     .where(
       and(
         inArray(entities.id, [...args.ids]),
-        runEntityVisibilityWhere(args.workspaceId, args.ownerId)
+        await runReadWhere({
+          workspaceId: args.workspaceId,
+          ownerId: args.ownerId,
+        })
       )
     );
 }
@@ -80,7 +84,10 @@ export async function loadVisibleEntityIds(args: {
   const db = await getDb();
   const conditions = [
     inArray(entities.id, [...args.ids]),
-    runEntityVisibilityWhere(args.workspaceId, args.ownerId),
+    await runReadWhere({
+      workspaceId: args.workspaceId,
+      ownerId: args.ownerId,
+    }),
   ];
   if (args.profileSlug) {
     // The kind-aware door: a role-subject playbook's pins are its WEARERS,
@@ -124,7 +131,10 @@ export async function findFallbackSubject(args: {
       args.profileSlug,
       await resolveFacetVisibilityScope(args.ownerId, args.workspaceId)
     ),
-    runEntityVisibilityWhere(args.workspaceId, args.ownerId),
+    await runReadWhere({
+      workspaceId: args.workspaceId,
+      ownerId: args.ownerId,
+    }),
     // THE listing rule: a fallback is a pick from a LIST ("the oldest open
     // deal"), so it never lands on a probe or demo row — except the demo
     // rows of the project this run files into. (The pinned ids above are

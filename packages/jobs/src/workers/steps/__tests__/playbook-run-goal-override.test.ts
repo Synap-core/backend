@@ -34,7 +34,8 @@ const { runnerMock, entityFindFirstMock } = vi.hoisted(() => ({
 }));
 
 // The run floor is SQL; this suite stubs the database.
-vi.mock("../../entity-query-scope.js", () => ({
+vi.mock("../../entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../entity-query-scope.js")>()),
   runEntityVisibilityWhere: () => undefined,
   runReadWhere: async () => undefined,
 }));

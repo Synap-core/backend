@@ -24,7 +24,9 @@ import {
   or,
   isNull,
   desc,
+  inArray,
   automations,
+  automationRuns,
   entities,
   channels,
   focusSessions,
@@ -343,8 +345,10 @@ export async function entityCreateDedupeSkip(input: {
   ownerId: string;
   /** Where a run in no space saves: its earlier records are there. */
   saveWorkspaceId?: string | null;
-  /** What the run reads (`runReadWhere`): a duplicate it may not read is none. */
+  /** What the run reads (`runReadWhere`): a duplicate it may name. */
   readScope?: AutomationReadScope;
+  /** The automation whose earlier runs' records count as made before. */
+  automationId?: string;
 }): Promise<Record<string, unknown> | null> {
   const { dedupeBy, properties, profileSlug, workspaceId, ownerId } = input;
   if (!dedupeBy) return null;
@@ -376,7 +380,15 @@ export async function entityCreateDedupeSkip(input: {
     ownerId,
     readScope: input.readScope,
   });
-  const [existing] = await db
+  // Is it made already? What the run reads is named. Besides it, what this
+  // automation made before and what is kept in, or homed in, its space count
+  // as made, as a yes or no: a record is created once, not again at each run.
+  const same = and(
+    eq(entities.type, profileSlug),
+    isNull(entities.deletedAt),
+    drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
+  );
+  const [named] = await db
     .select({ id: entities.id })
     .from(entities)
     .where(
@@ -384,18 +396,33 @@ export async function entityCreateDedupeSkip(input: {
         saveSpace
           ? or(eq(entities.workspaceId, saveSpace), readable)
           : readable,
-        eq(entities.type, profileSlug),
-        isNull(entities.deletedAt),
-        drizzleSql`${entities.properties}->>${dedupeBy} = ${dedupeStr}`
+        same
       )
     )
     .limit(1);
-  if (existing) {
-    return {
-      status: "skipped",
-      reason: "duplicate",
-      entityId: existing.id,
-    };
+  if (named) {
+    return { status: "skipped", reason: "duplicate", entityId: named.id };
+  }
+  const madeHere = or(
+    workspaceId ? eq(entities.workspaceId, workspaceId) : undefined,
+    workspaceId ? eq(entities.homeWorkspaceId, workspaceId) : undefined,
+    input.automationId
+      ? inArray(
+          entities.correlationId,
+          db
+            .select({ id: automationRuns.id })
+            .from(automationRuns)
+            .where(eq(automationRuns.automationId, input.automationId))
+        )
+      : undefined
+  );
+  if (madeHere) {
+    const [made] = await db
+      .select({ id: entities.id })
+      .from(entities)
+      .where(and(madeHere, same))
+      .limit(1);
+    if (made) return { status: "skipped", reason: "duplicate" };
   }
   return null;
 }
@@ -537,6 +564,7 @@ export async function executeOutputStep(
         ownerId,
         saveWorkspaceId: automationContext.saveWorkspaceId,
         readScope: context.automation?.readScope,
+        automationId: automationContext.automationId,
       });
       if (duplicate) return duplicate;
 

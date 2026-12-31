@@ -45,7 +45,9 @@ import {
   executeQueryStep,
 } from "@synap/jobs/workers/steps/query.js";
 import { entityCreateDedupeSkip } from "@synap/jobs/workers/steps/output.js";
+import { executeMessagesQueryStep } from "@synap/jobs/workers/steps/messages-query.js";
 import { notSharedWords } from "../services/runs/run-content.js";
+import { notSharedOf } from "@synap/jobs/utils/not-listed.js";
 import {
   executeEntityReadStep,
   executeRelatedEntitiesStep,
@@ -59,8 +61,14 @@ const BEN = randomUUID();
 const TEAM = randomUUID(); // Ana and Ben
 const SOLO = randomUUID(); // Ana alone
 const BENS = randomUUID(); // Ben's, Ana a member too
+const SEATS = randomUUID(); // Ana and Carl, who holds a seat there only
+const CARL = randomUUID(); // a seat in Seats, no pod membership
 const KIND = randomUUID();
 const ROLE = randomUUID();
+const POD_ROLE = randomUUID(); // a role worn pod-wide, shared with no space
+const AUTO = randomUUID(); // the automation that made MADE_BEFORE
+const MADE_BEFORE = randomUUID(); // Ana's, no space, made by AUTO's run
+const DOC_DEAL = randomUUID(); // Team deal's body, kept for Ana in no space
 
 const TEAM_DEAL = randomUUID(); // kept in Team
 const ANA_PRIVATE = randomUUID(); // Ana's, in no space
@@ -80,12 +88,16 @@ const ids = (out: unknown) =>
   ((out as { entities: Array<{ id: string }> }).entities ?? [])
     .map((e) => e.id)
     .sort();
-const listed = (space: string | null, readScope?: "space" | "pod") =>
+const listed = (
+  space: string | null,
+  readScope?: "space" | "pod",
+  owner: string = ANA
+) =>
   executeQueryStep(
     { profileSlug: "person", limit: 50 },
     ctx(),
     space,
-    ANA,
+    owner,
     null,
     readScope
   ).then(ids);
@@ -110,10 +122,15 @@ beforeAll(async () => {
       [randomUUID(), id, role]
     );
   }
+  await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+    CARL,
+    `${CARL}@example.test`,
+  ]);
   for (const [id, owner, members] of [
     [TEAM, ANA, [ANA, BEN]],
     [SOLO, ANA, [ANA]],
     [BENS, BEN, [BEN, ANA]],
+    [SEATS, ANA, [ANA, CARL]],
   ] as const) {
     await q(
       `insert into workspaces (id, name, owner_id, settings) values ($1,'w',$2,'{}'::jsonb)`,
@@ -162,6 +179,43 @@ beforeAll(async () => {
       [randomUUID(), ANA, TEAM, TEAM_DEAL, other]
     );
   }
+  await q(
+    `insert into profiles (id, slug, display_name, profile_kind, scope, entity_scope, is_active, ui_hints, workspace_id)
+     values ($1,'vip','Vip','role','system','pod',true,'{}'::jsonb,null)`,
+    [POD_ROLE]
+  );
+  await q(
+    `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties)
+     values ($1,$2,$3,$4,null,'{}'::jsonb)`,
+    [randomUUID(), TEAM_DEAL, POD_ROLE, ANA]
+  );
+  await q(
+    `insert into automations (id, name, workspace_id, status, trigger_type, created_by)
+     values ($1,'a',$3,'active','manual',$2)`,
+    [AUTO, ANA, TEAM]
+  );
+  const run = randomUUID();
+  await q(
+    `insert into automation_runs (id, automation_id, status, started_at) values ($1,$2,'completed',now())`,
+    [run, AUTO]
+  );
+  for (const [id, user, code, correlation, home] of [
+    [MADE_BEFORE, ANA, "made-1", run, null],
+  ] as const) {
+    await q(
+      `insert into entities (id, user_id, workspace_id, profile_id, type, title, properties, system_data, correlation_id, home_workspace_id)
+       values ($1,$2,null,$3,'note','e',$4::jsonb,'{}'::jsonb,$5,$6)`,
+      [id, user, KIND, JSON.stringify({ code }), correlation, home]
+    );
+  }
+  await q(
+    `insert into documents (id, user_id, workspace_id, title) values ($1,$2,null,'body')`,
+    [DOC_DEAL, ANA]
+  );
+  await q(`update entities set document_id = $1 where id = $2`, [
+    DOC_DEAL,
+    TEAM_DEAL,
+  ]);
 });
 
 describe("a run in a space reads what everybody there reads", () => {
@@ -186,6 +240,9 @@ describe("a run in a space reads what everybody there reads", () => {
     };
     expect(out.entities.map((e) => e.id)).toEqual([ANA_SHARED]);
     expect(out.relations.map((r) => r.targetEntityId)).toEqual([ANA_SHARED]);
+    // Its owner is told how many, beside the output and never in it.
+    expect(notSharedOf(out)).toBe(1); // ANA_PRIVATE
+    expect(JSON.stringify(out)).not.toContain(ANA_PRIVATE);
   });
 
   it("CONTROL: alone in a space, or in no space, its owner reads their own", async () => {
@@ -215,6 +272,59 @@ describe("readScope pod never reaches a record kept for one person", () => {
   });
 });
 
+describe("readScope pod never reads past the space's people or its owner", () => {
+  it("a seat-only owner's run reads nothing that only pod members read", async () => {
+    // Carl holds a seat in Seats and is no pod member: Team's and Ben's
+    // records, which every pod member reads, are not his to read.
+    const pod = await listed(SEATS, "pod", CARL);
+    for (const notHis of [TEAM_DEAL, ANA_SHARED, BENS_DEAL, ANA_PRIVATE]) {
+      expect(pod).not.toContain(notHis);
+    }
+    // CONTROL: Ana, a pod member who sits in Seats too, reads them there.
+    expect(await listed(SEATS, "pod")).toEqual(
+      expect.arrayContaining([TEAM_DEAL, BENS_DEAL])
+    );
+  });
+});
+
+describe("a role a record wears in no space", () => {
+  const slugs = async (space: string) =>
+    (
+      (await executeEntityReadStep(
+        { entityId: TEAM_DEAL },
+        ctx(),
+        space,
+        ANA
+      )) as { entity: { facetSlugs: string[] } }
+    ).entity.facetSlugs;
+
+  it("shows in a space only once everybody there reads it", async () => {
+    expect(await slugs(TEAM)).not.toContain("vip");
+    await q(
+      `insert into space_access (object_type, object_id, workspace_id) values ('profile',$1,$2)`,
+      [POD_ROLE, TEAM]
+    );
+    expect(await slugs(TEAM)).toContain("vip");
+    await q(`delete from space_access where object_id = $1`, [POD_ROLE]);
+  });
+});
+
+describe("the documents a messages query adds", () => {
+  it("are only those everybody in the space reads", async () => {
+    const docs = async (space: string) =>
+      (
+        (await executeMessagesQueryStep(
+          { subjectEntityId: TEAM_DEAL, includeDocuments: true },
+          ctx(),
+          space,
+          ANA
+        )) as { documents?: Array<{ documentId: string }> }
+      ).documents?.map((d) => d.documentId) ?? [];
+    // Team's deal is everybody's; its body, kept for Ana in no space, is not.
+    expect(await docs(TEAM)).not.toContain(DOC_DEAL);
+  });
+});
+
 describe("the other reads of a run follow the same floor", () => {
   const dedupe = (space: string) =>
     entityCreateDedupeSkip({
@@ -229,6 +339,24 @@ describe("the other reads of a run follow the same floor", () => {
     expect(await dedupe(TEAM)).toBeNull();
     // CONTROL: alone in the space, the owner's own record is the duplicate.
     expect(await dedupe(SOLO)).toMatchObject({ entityId: ANA_DUP });
+  });
+
+  const made = (code: string, automationId?: string) =>
+    entityCreateDedupeSkip({
+      dedupeBy: "code",
+      properties: { code },
+      profileSlug: "note",
+      workspaceId: TEAM,
+      ownerId: ANA,
+      automationId,
+    });
+
+  it("what the automation made before is made, unnamed: never made again", async () => {
+    const out = await made("made-1", AUTO);
+    expect(out).toMatchObject({ status: "skipped", reason: "duplicate" });
+    expect(out).not.toHaveProperty("entityId");
+    // CONTROL: another automation's run made nothing of it.
+    expect(await made("made-1", randomUUID())).toBeNull();
   });
 });
 

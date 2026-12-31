@@ -8,7 +8,6 @@ import {
   and,
   or,
   isNull,
-  isNotNull,
   inArray,
   entities,
   entityFacets,
@@ -16,9 +15,16 @@ import {
   relations,
   automationClaims,
   drizzleSql,
+  ownerPrivateVisibleWhere,
 } from "@synap/database";
+import type { SQL } from "@synap/database";
 import { inRunSpace } from "../../utils/run-space.js";
-import { runReadWhere } from "../entity-query-scope.js";
+import {
+  entityQueryVisibilityWhere,
+  runFacetReadWhere,
+  runReadWhere,
+} from "../entity-query-scope.js";
+import { withNotShared } from "../../utils/not-listed.js";
 import type { AutomationReadScope } from "@synap-core/types/automations";
 import { resolveTemplate, resolveBoundValue } from "../template-resolve.js";
 import type { StepContext } from "../automation-executor-types.js";
@@ -75,12 +81,13 @@ export async function executeEntityReadStep(
         // Role facets follow the same workspace/pod lens as the entity. A
         // workspace-local role must not influence a run elsewhere in the pod.
         inRunSpace(entityFacets.workspaceId, workspaceId),
-        // Pod-wide facets have a private owner floor; workspace-local facets
-        // are visible to members of this already-authorized workspace lens.
-        or(
-          isNotNull(entityFacets.workspaceId),
-          eq(entityFacets.userId, viewerUserId)
-        )
+        // Workspace-local facets show within this already-authorized lens; a
+        // pod-wide one is its owner's, and everybody's who reads the run.
+        await runFacetReadWhere({
+          workspaceId,
+          ownerId: viewerUserId,
+          readScope,
+        })
       )
     );
 
@@ -162,7 +169,7 @@ export async function executeRelatedEntitiesStep(
     return { entities: [], relations: [], count: 0 };
 
   const readable = await runReadWhere({ workspaceId, ownerId, readScope });
-  const conditions = [inArray(entities.id, visibleRelatedIds), readable];
+  const conditions: SQL[] = [inArray(entities.id, visibleRelatedIds)];
   for (const [key, rawValue] of Object.entries(data.propertyEquals ?? {})) {
     const value = resolveBoundValue(rawValue, context);
     conditions.push(
@@ -179,6 +186,26 @@ export async function executeRelatedEntitiesStep(
   );
   if (anyPropertyMatches.length > 0)
     conditions.push(or(...anyPropertyMatches)!);
+  // What its owner reads where the run looks that the run leaves out, for
+  // its owner alone (`countNotShared`, for the `query` step).
+  const [notShared] = workspaceId
+    ? await db
+        .select({ n: drizzleSql<number>`count(*)::int` })
+        .from(entities)
+        .where(
+          and(
+            ...conditions,
+            entityQueryVisibilityWhere({ workspaceId, ownerId }),
+            ownerPrivateVisibleWhere(
+              entities.workspaceId,
+              entities.userId,
+              ownerId
+            ),
+            drizzleSql`(${readable}) is not true`
+          )
+        )
+    : [];
+  conditions.push(readable);
   const related = await db
     .select({
       id: entities.id,
@@ -209,7 +236,10 @@ export async function executeRelatedEntitiesStep(
       r.sourceEntityId === entityId ? r.targetEntityId : r.sourceEntityId;
     return reached.has(other ?? "") || (workspaceId !== null && !other);
   });
-  return { entities: related, relations: shown, count: related.length };
+  return withNotShared(
+    { entities: related, relations: shown, count: related.length },
+    Number(notShared?.n ?? 0)
+  );
 }
 
 /**

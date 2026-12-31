@@ -18,3 +18,30 @@ export const NOT_LISTED_KEY = "__notListed";
  * left out). Same rule: for the owner alone, never in the output.
  */
 export const NOT_SHARED_KEY = "__notShared";
+
+/**
+ * How a step hands its executor what it left out because not everybody who
+ * reads the run may read it, beside its output and never in it: a symbol
+ * key, which JSON leaves out, so the stored output, later steps and the
+ * space never see it.
+ */
+const NOT_SHARED_COUNT = Symbol("notShared");
+
+/** `output`, carrying `n` for its executor alone (nothing when 0). */
+export function withNotShared<T extends object>(output: T, n: number): T {
+  if (n > 0)
+    Object.defineProperty(output, NOT_SHARED_COUNT, {
+      value: n,
+      enumerable: false,
+    });
+  return output;
+}
+
+/** What a step's output carries for its executor: 0 when nothing. */
+export function notSharedOf(output: unknown): number {
+  const n =
+    output && typeof output === "object"
+      ? (output as { [NOT_SHARED_COUNT]?: unknown })[NOT_SHARED_COUNT]
+      : undefined;
+  return typeof n === "number" ? n : 0;
+}
