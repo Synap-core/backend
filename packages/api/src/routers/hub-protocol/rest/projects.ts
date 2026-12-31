@@ -557,6 +557,27 @@ export function registerProjectsRoutes(app: HubHono): void {
           )
         );
 
+        // The reply and the log count only the links of the person's own
+        // records.
+        const ownIds = new Set(
+          memberEntityIds.length
+            ? (
+                await tx
+                  .select({ id: entities.id })
+                  .from(entities)
+                  .where(
+                    and(
+                      inArray(entities.id, memberEntityIds),
+                      ownedByPersonSql(entities.userId, userId)
+                    )
+                  )
+              ).map((e) => e.id)
+            : []
+        );
+        const ownLinks = memberRows.filter(
+          (r) => r.sourceEntityId && ownIds.has(r.sourceEntityId)
+        ).length;
+
         // 2) Of the members, hard-delete ONLY the pod-wide ones
         //    (workspaceId IS NULL) that are the person's own and belong to NO
         //    OTHER project. A record with no space belongs to its owner alone;
@@ -725,9 +746,8 @@ export function registerProjectsRoutes(app: HubHono): void {
           deleteEntityIds,
           documentIds,
           storageKeys,
-          // Every belongs_to_project edge for this project is removed across
-          // steps 3 + 4 — the membership count is the exact deleted total.
-          relationsDeleted: memberRows.length,
+          // Steps 3 + 4 remove every belongs_to_project edge of this project.
+          relationsDeleted: ownLinks,
         };
       });
 

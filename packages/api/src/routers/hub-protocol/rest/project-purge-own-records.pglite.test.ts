@@ -140,12 +140,18 @@ describe("POST /projects/:id/purge — only the person's own records are deleted
   it("the person's record filed only there goes, with its document", async () => {
     const project = await seedProject(A);
     const mine = await seedRecord(A);
+    const theirs = await seedRecord(B);
     await file(mine.id, project.id);
+    await file(theirs.id, project.id);
 
     const res = await purge(project, A);
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ podWideEntitiesDeleted: 1 });
+    expect(await res.json()).toMatchObject({
+      podWideEntitiesDeleted: 1,
+      relationsDeleted: 1,
+    });
+    expect(await filedIn(theirs.id, project.id)).toBe(false);
     expect(await recordExists(mine.id)).toBe(false);
     expect(await documentExists(mine.doc.id)).toBe(false);
     expect(h.blobsDeleted).toContain(mine.doc.key);
@@ -161,7 +167,10 @@ describe("POST /projects/:id/purge — only the person's own records are deleted
     const res = await purge(project, A);
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ podWideEntitiesDeleted: 0 });
+    expect(await res.json()).toMatchObject({
+      podWideEntitiesDeleted: 0,
+      relationsDeleted: 0,
+    });
     expect(await recordExists(theirs.id)).toBe(true);
     expect(await documentExists(theirs.doc.id)).toBe(true);
     expect(h.blobsDeleted).not.toContain(theirs.doc.key);
