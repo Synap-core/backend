@@ -996,14 +996,23 @@ describe("the websites an agent's cell needs", () => {
       },
       true,
     ],
-  ])("%s cannot say yes", async (_who, ctx, browser) => {
-    await define("No yes", { rendererSource: code(API), sites: [API] });
+  ])("%s cannot say yes", async (who, ctx, browser) => {
+    // A cell of its own: one row's wrong yes never fails the next one.
+    const made = await define(`No yes ${who}`, {
+      rendererSource: code(API),
+      sites: [API],
+    });
+    expect(made.http, made.error).toBe(201);
     const [ask] = await asks();
     const run = () => approve("cell/allow_sites", ask!, ADMIN, ctx);
     await expect(browser ? runAsBrowserPerson(run) : run()).rejects.toThrow(
       /Only a person/
     );
-    expect((await rowOf("generated:no-yes"))!.external_hosts).toBeNull();
+    const { rows } = await q<{ external_hosts: string[] | null }>(
+      `select external_hosts from widget_definitions where id = $1`,
+      [ask!.target_id]
+    );
+    expect(rows).toEqual([{ external_hosts: null }]);
     expect(await asks()).toHaveLength(1);
   });
 
@@ -1037,13 +1046,16 @@ describe("the websites an agent's cell needs", () => {
     expect(open[0]!.id).not.toBe(old!.id);
   });
 
-  it("a list changed on the stored request opens nothing", async () => {
+  it("a site added to the stored request's list opens nothing", async () => {
     await define("Padded", { rendererSource: code(API), sites: [API] });
     const [ask] = await asks();
     const data = JSON.parse(
-      JSON.stringify(ask!.data).replaceAll(API, EVIL)
+      JSON.stringify(ask!.data).replaceAll(`["${API}"]`, `["${API}","${EVIL}"]`)
     ) as Record<string, unknown>;
-    await expect(yes("cell/allow_sites", { ...ask!, data })).rejects.toThrow();
+    expect(JSON.stringify(data)).toContain(EVIL);
+    await expect(yes("cell/allow_sites", { ...ask!, data })).rejects.toThrow(
+      /changed since/
+    );
     expect((await rowOf("generated:padded"))!.external_hosts).toBeNull();
   });
 
