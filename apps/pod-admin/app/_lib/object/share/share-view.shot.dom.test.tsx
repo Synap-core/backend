@@ -116,6 +116,7 @@ const draw = (
     download: null,
     publicCopy: null,
     people: null,
+    sending: null,
     person: share,
   };
   return renderShot({

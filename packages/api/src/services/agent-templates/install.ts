@@ -62,6 +62,7 @@ export const AGENT_TEMPLATE_FIELDS = [
   "worker",
   "tried",
   "detect",
+  "installPackage",
   "wake",
   "practices",
   "toolProfile",
@@ -91,6 +92,7 @@ export const AGENT_TEMPLATE_FIELDS = [
  * `doors`: `resolveHarnessFacts` reads them); or `connect`, the copy text a
  * person is shown to connect the agent (a deeplink, a command, steps: a
  * person pastes or opens it, so a stranger's is never applied by an agent);
+ * or `installPackage`, which program a person is offered to install;
  * or `tried`, which the pod writes and a person may apply from Synap's
  * catalog, never an agent. `mark` (a logo id) is not here: it is a name,
  * never text a person runs.
@@ -108,6 +110,7 @@ export const AGENT_TEMPLATE_PERSON_ONLY_FIELDS = [
   "mcp",
   "home",
   "connect",
+  "installPackage",
 ] as const satisfies ReadonlyArray<(typeof AGENT_TEMPLATE_FIELDS)[number]>;
 
 /**
@@ -274,6 +277,7 @@ export async function installAgentTemplate(input: {
     worker: spec.worker,
     tried: input.official ? spec.tried : false,
     detect: spec.detect,
+    installPackage: spec.installPackage,
     wake: spec.wake,
     practices: spec.practices,
     toolProfile: spec.toolProfile,

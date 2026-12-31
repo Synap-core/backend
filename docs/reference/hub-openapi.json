@@ -10504,6 +10504,10 @@
           "worker": { "type": "boolean" },
           "tried": { "type": "boolean" },
           "detect": {},
+          "installPackage": {
+            "type": ["string", "null"],
+            "description": "The tool package (a capability) that installs the program; null = none."
+          },
           "mcp": {},
           "home": {},
           "accepts": {
@@ -10533,6 +10537,7 @@
           "aliases",
           "worker",
           "tried",
+          "installPackage",
           "accepts",
           "timeoutSeconds",
           "mark"
