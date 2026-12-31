@@ -26,6 +26,7 @@ import {
 import { randomUUID } from "crypto";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { PENDING_APPROVAL_BATCH_MAX } from "@synap-core/types/external-connect";
 import {
   AGENT_WRITE_MODES,
@@ -141,6 +142,10 @@ import {
 
 import { kratosAdmin, safeTokenEqual } from "@synap/auth";
 import { acceptInviteFor } from "../../workspaces/accept-invite-for.js";
+import {
+  assertInviteStillGives,
+  INVITE_ROLE_NOT_GIVEN,
+} from "../../../services/invite-team-role.js";
 import { readPageInviteSubject } from "../../../services/sharing/page-share-rows.js";
 import {
   isKnownInviteType,
@@ -2468,6 +2473,15 @@ export function registerSetupRoutes(app: HubHono): void {
     // A page whose share is over gives nothing: no account is made for it.
     if (invite.type === "page" && !(await readPageInviteSubject(invite))) {
       return c.json({ error: "Invite not found or already used" }, 404);
+    }
+
+    // An invite whose role its inviter can no longer give: the same, before
+    // any account is made.
+    try {
+      await assertInviteStillGives(invite);
+    } catch (err) {
+      if (!(err instanceof TRPCError)) throw err;
+      return c.json({ error: err.message, code: INVITE_ROLE_NOT_GIVEN }, 409);
     }
 
     // Create Kratos identity. On 409, tell the user to sign in — do NOT reuse

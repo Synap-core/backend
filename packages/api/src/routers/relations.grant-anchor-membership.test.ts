@@ -78,6 +78,12 @@ vi.mock("../utils/permission-check.js", () => ({
   checkPermissionOrPropose: mockCheckPermission,
 }));
 vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
+// Never more than the actor holds: `services/team-roles.width.pglite.test.ts`,
+// against real rows. This suite has no seats to read.
+vi.mock("../services/team-roles.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertMayGiveSeatRole: vi.fn(async () => undefined),
+}));
 // protectedProcedure's mutation middleware consults the split-brain guard,
 // which reads sync_generation from the live DB — stub it (same as
 // proposals-revert.test.ts) so no Postgres connection is opened.

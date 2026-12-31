@@ -114,6 +114,11 @@ export interface GrantRoleInput {
   forPeople?: boolean;
   /** A team role's answers per act; undefined on an update keeps them. */
   acts?: TeamRoleActs;
+  /**
+   * The fields a new team role hides (`kind.field`). Read at creation only:
+   * `setCannotSee` and a template's update change them later.
+   */
+  cannotSee?: readonly string[];
 }
 
 /**
@@ -247,6 +252,9 @@ export class GrantRoleRepository {
         forPeople: people,
         base,
         acts: people ? validTeamRoleActs(input.acts ?? {}, base!) : {},
+        ...(people && input.cannotSee?.length
+          ? { cannotSee: [...new Set(input.cannotSee)].sort() }
+          : {}),
         cameFrom: people ? "person" : null,
       })
       .returning();
