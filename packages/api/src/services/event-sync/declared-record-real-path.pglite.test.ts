@@ -1266,6 +1266,19 @@ describe("e) one person's connection matches only records its owner reads", () =
     expect(matches()).toEqual({});
   });
 
+  it("a record the owner can no longer read, carrying this connection's own link, is left alone and not made again", async () => {
+    // Moved to a space the owner does not read: its own link would collide
+    // with a new record's, so each run would otherwise make another.
+    const id = await seed(THEIRS, OWNER);
+    const before = await stored(id);
+    h.items = [track({ plays: 12 })];
+    await steadyRun();
+    h.items = [track({ plays: 13 })];
+    await steadyRun();
+    expect(await stored(id)).toEqual(before);
+    expect(await tracks()).toHaveLength(1);
+  });
+
   it("a space the owner chose keeps today's behaviour on a shared record", async () => {
     const id = await seed(SHARED, OWNER);
     h.intake = { space: WS };

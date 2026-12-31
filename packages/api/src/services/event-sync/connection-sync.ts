@@ -882,8 +882,8 @@ export async function buildSyncGraphOperations(
     if (personal) {
       // Only a record the owner reads is a match; one others read is left
       // untouched and remembered for the owner alone (`private-landing.ts`).
-      const verdict = await personal.classify(existingId);
-      if (verdict === "shared" && existingId) {
+      const verdict = await personal.classify(existingId, e.identity);
+      if (verdict === "held" && existingId) {
         personal.remember(e.identity.source, e.identity.externalId, existingId);
         privateHeld.add(e.ref);
         continue;
@@ -1663,8 +1663,8 @@ export async function upsertSyncGraph(
       strongId =
         knownId || adopted ? null : await strongIdentityMatch(e, ctx.owner);
       const found = knownId ?? adopted ?? strongId;
-      const verdict = await personal.classify(found);
-      if (verdict === "shared" && found) {
+      const verdict = await personal.classify(found, e.identity);
+      if (verdict === "held" && found) {
         personal.remember(e.identity.source, e.identity.externalId, found);
         privateHeld.add(e.ref);
         continue;

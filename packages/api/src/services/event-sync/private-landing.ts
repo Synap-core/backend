@@ -148,8 +148,18 @@ export async function keepConnectionRecordsPrivate(
  * A connection with a chosen space, or a pod-wide one, is unchanged.
  */
 export interface PrivateMatching {
-  /** What a matched record is for this connection. */
-  classify(entityId: string | null): Promise<"none" | "own" | "shared">;
+  /**
+   * What a matched record is for this connection's item:
+   *  - `none`: not a match (nothing, or a record the owner may not read);
+   *  - `own`: a record only the owner reads, matched and written as before;
+   *  - `held`: a record others read, or one the owner can no longer read that
+   *    carries this connection's own link for the item: nothing is written on
+   *    it, and no second record is made (its link would collide).
+   */
+  classify(
+    entityId: string | null,
+    item: { source: string; externalId: string }
+  ): Promise<"none" | "own" | "held">;
   /** The record this connection's item was matched to before, if any. */
   known(source: string, externalId: string): string | null;
   /** Keep the association (held until `flush`). */
@@ -236,9 +246,23 @@ async function buildPrivateMatching(
       )
       .then((rows) => rows.map((r) => r.id)));
   return {
-    async classify(entityId) {
+    async classify(entityId, item) {
       if (!entityId) return "none";
-      if (!(await this.canMatch(entityId))) return "none";
+      if (!(await this.canMatch(entityId))) {
+        const [own] = await db
+          .select({ id: entityExternalLinks.id })
+          .from(entityExternalLinks)
+          .where(
+            and(
+              eq(entityExternalLinks.entityId, entityId),
+              eq(entityExternalLinks.provider, item.source),
+              eq(entityExternalLinks.externalId, item.externalId),
+              eq(entityExternalLinks.nangoConnectionId, ctx.connectionId)
+            )
+          )
+          .limit(1);
+        return own ? "held" : "none";
+      }
       const readers = await othersOf();
       if (readers.length === 0) return "own";
       // The entity read floor of every other person: the one question "who
@@ -253,7 +277,7 @@ async function buildPrivateMatching(
           )
         )
         .limit(1);
-      return seen ? "shared" : "own";
+      return seen ? "held" : "own";
     },
     known(source, externalId) {
       const key = matchKey(source, externalId);
