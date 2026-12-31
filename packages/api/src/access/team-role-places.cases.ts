@@ -60,6 +60,11 @@ const task = (space: Space, ...filed: Project[]): PlaceCase["record"] => ({
   space,
   filed,
 });
+const session = (space: Space, ...filed: Project[]): PlaceCase["record"] => ({
+  kind: "session",
+  space,
+  filed,
+});
 const when = (
   seats: PlaceCase["seats"],
   rows: Array<[string, PlaceCase["record"], boolean]>
@@ -162,6 +167,17 @@ export const PLACE_CASES: readonly PlaceCase[] = [
   ...when({ A: "default", P: "guest" }, [
     ["the edited row says nothing to a member of A", deal("A", "P"), true],
   ]).map((c) => ({ ...c, viewer: PLACE_ROLES.tasks })),
+  ...when({ A: "default", P: "noSessions" }, [
+    ["a session in no project is not P's to answer", session("A"), true],
+    ["nor one in no space and no project", session(null), true],
+    ["a session of P", session("A", "P"), false],
+    ["a session of Q, no seat there", session("A", "Q"), true],
+  ]),
+  ...when({ A: "noSessions", B: "default" }, [
+    ["a session of A", session("A"), false],
+    ["a session of A, its project's space or not", session("A", "P"), false],
+    ["a session of B", session("B"), true],
+  ]),
   ...when({ A: "owner", P: "tasks" }, [
     ["what sits in a space they own is not limited", deal("A", "P"), true],
   ]),

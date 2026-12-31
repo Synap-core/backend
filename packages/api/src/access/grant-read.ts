@@ -921,16 +921,15 @@ function personKeyReadClause(
     const read = reads(seat.permissions);
     if (!read) return [];
     return [
-      not(
-        and(
-          filed.in([...seat.projectIds!]),
-          guests.includes(seat) ? unseated : undefined,
-          sql`(${read}) IS NOT TRUE`,
-          owned.length > 0 && s!.workspaceColumn
-            ? sql`(${inArray(s!.workspaceColumn, [...owned])}) IS NOT TRUE`
-            : undefined
-        )!
-      ),
+      // A row in no project answers NULL to "filed in": it is not limited here.
+      sql`(${and(
+        filed.in([...seat.projectIds!]),
+        guests.includes(seat) ? unseated : undefined,
+        sql`(${read}) IS NOT TRUE`,
+        owned.length > 0 && s!.workspaceColumn
+          ? sql`(${inArray(s!.workspaceColumn, [...owned])}) IS NOT TRUE`
+          : undefined
+      )}) IS NOT TRUE`,
     ];
   });
   return and(reached, ...limits);
