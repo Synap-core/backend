@@ -283,6 +283,8 @@ const RECORDED_SHAPES: Record<number, string> = {
   // 73: this test's own shape code run in Node (the same script reproduces the
   // recorded 72 hash); CI checks it.
   73: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
+  // 74: the same tables; what moved is the frame's own SDK (one way to open).
+  74: "e33e4b2686c08de782e6917ae492508b3c901f1025a6a6f2d4925465f29f5f08",
 };
 
 describe("the frame contract's version", () => {
