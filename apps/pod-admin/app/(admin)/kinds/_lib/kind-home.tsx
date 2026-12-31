@@ -329,7 +329,11 @@ function LatelyCard({ ctx }: { ctx: KindCtx }) {
             <ResourceRow
               key={r.id}
               Icon={ctx.mark.Icon}
-              primary={r.title?.trim() || t("records.untitled")}
+              primary={
+                r.contentWithheld
+                  ? t("records.private")
+                  : r.title?.trim() || t("records.untitled")
+              }
               secondary={t("lately.when", {
                 stage: r.status
                   ? (stageByKey.get(r.status)?.label ??
