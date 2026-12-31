@@ -1,14 +1,17 @@
 /**
- * `flowUsesOwnerAccountsWith`: which flows work with their owner's accounts,
- * so only the owner starts them by hand (`assertMayStartAutomation`).
+ * `flowUsesOwnerAccountsWith`: which flows work with their owner's accounts
+ * or lens, so only the owner starts them by hand (`assertMayStartAutomation`).
  *
  * Each row is one a looser rule would get wrong: a connection read through a
- * skill, a built-in verb `flowReach` reads as reaching nothing, a step type
- * the rule has not judged, a reader behind `web.read`. The pod-only rows pin
- * that a shared button stays shared. The steps' skills come from a stub
- * lookup, the same shape `readFlowStepSkillLookup` returns; the reach is read
- * by the real `flowReach`. Not covered here: the external-channel count (it
- * reads the channels table) and the door itself (the pglite test of
+ * skill, a built-in verb `flowReach` reads as reaching nothing, a read in the
+ * owner's lens, the pod's AI run for the owner, a step type the rule has not
+ * judged. The pod-only rows pin that a shared button of plain pod writes
+ * stays shared. Every key of `BUILTIN_VERBS` must be classified (pod-only or
+ * the owner's), so a new built-in fails here until somebody decides. The
+ * steps' skills come from a stub lookup, the same shape
+ * `readFlowStepSkillLookup` returns; the reach is read by the real
+ * `flowReach`. Not covered here: the external-channel count (it reads the
+ * channels table) and the door itself (the pglite test of
  * `automations.trigger`).
  */
 import { describe, expect, it, vi } from "vitest";
@@ -22,7 +25,12 @@ import {
   type SkillReachRow,
   type StepSkillLookup,
 } from "../proposals/part-reach.js";
-import { flowUsesOwnerAccountsWith } from "./outward-flow.js";
+import {
+  flowUsesOwnerAccountsWith,
+  OWNER_SCOPED_BUILTINS,
+  POD_ONLY_BUILTINS,
+} from "./outward-flow.js";
+import { BUILTIN_VERBS } from "../capabilities/builtin-verbs.js";
 
 const SKILLS: Record<string, SkillReachRow> = {
   "gmail.send": {
@@ -32,6 +40,8 @@ const SKILLS: Record<string, SkillReachRow> = {
   },
   "ai.generate": { name: "ai.generate", kind: "builtin" },
   "entity.create": { name: "entity.create", kind: "builtin" },
+  "entity_facet.attach": { name: "entity_facet.attach", kind: "builtin" },
+  "entity.query": { name: "entity.query", kind: "builtin" },
   "connector.health_check": { name: "connector.health_check", kind: "builtin" },
   "computer.run_recipe": { name: "computer.run_recipe", kind: "builtin" },
   "web.read": { name: "web.read", kind: "builtin" },
@@ -82,6 +92,15 @@ describe("a flow that works with its owner's accounts", () => {
       flowOf(step("web.read", { url: "https://x.test", reader: "jina" })),
     ],
     ["a verb no skill answers", flowOf(step("nobody.answers"))],
+    [
+      "web.read of a public page",
+      flowOf(step("web.read", { url: "https://x.test" })),
+    ],
+    ["the pod's AI, run for the owner", flowOf(step("ai.generate"))],
+    ["a records read in the owner's lens", flowOf(step("entity.query"))],
+    ["a query step", flowOf({ type: "query", data: {} })],
+    ["a conversations read", flowOf({ type: "messages_query", data: {} })],
+    ["a record read", flowOf({ type: "entity_read", data: {} })],
     ["a playbook step", flowOf({ type: "playbook_run", data: {} })],
     ["sandboxed code", flowOf({ type: "compute", data: {} })],
     ["another automation", flowOf({ type: "sub_automation", data: {} })],
@@ -110,17 +129,12 @@ describe("a flow that works with its owner's accounts", () => {
 describe("a flow that stays a shared button", () => {
   it.each([
     [
-      "the pod's AI, then a record",
-      flowOf(step("ai.generate"), step("entity.create")),
+      "a record, then a role on it",
+      flowOf(step("entity.create"), step("entity_facet.attach")),
     ],
     [
-      "web.read of a public page",
-      flowOf(step("web.read", { url: "https://x.test" })),
-    ],
-    [
-      "reads, a decision and a pod write",
+      "a decision and a pod write",
       flowOf(
-        { type: "query", data: {} },
         { type: "condition", data: {} },
         { type: "output", data: { outputType: "entity_update", config: {} } }
       ),
@@ -137,5 +151,27 @@ describe("a flow that stays a shared button", () => {
     ],
   ])("%s", (_label, flow) => {
     expect(uses(flow)).toBe(false);
+  });
+});
+
+describe("every built-in verb is classified", () => {
+  it("each key of BUILTIN_VERBS is pod-only or the owner's, never both", () => {
+    const keys = Object.keys(BUILTIN_VERBS);
+    // Non-vacuity: the registry is read, and holds the verbs named here.
+    expect(keys.length).toBeGreaterThan(50);
+    expect(keys).toContain("entity.create");
+    expect(keys).toContain("messaging.send");
+    const unclassified = keys.filter(
+      (k) => !POD_ONLY_BUILTINS.has(k) && !OWNER_SCOPED_BUILTINS.has(k)
+    );
+    expect(unclassified).toEqual([]);
+    expect(
+      [...POD_ONLY_BUILTINS].filter((k) => OWNER_SCOPED_BUILTINS.has(k))
+    ).toEqual([]);
+    // A name in either list that is no longer a built-in is stale.
+    const stale = [...POD_ONLY_BUILTINS, ...OWNER_SCOPED_BUILTINS].filter(
+      (k) => !keys.includes(k)
+    );
+    expect(stale).toEqual([]);
   });
 });

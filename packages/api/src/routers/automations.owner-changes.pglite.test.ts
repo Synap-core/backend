@@ -24,7 +24,10 @@
  *     itself: the editor re-runs an automation that fires for a channel they
  *     read; params of their own, or an automation that does not fire for
  *     that channel, are refused and nothing starts;
- *   - `move`: only the owner moves it, alone or carried by a playbook.
+ *   - `move`: only the owner moves it, alone or carried by a playbook;
+ *   - a flow that starts another automation names only its own person's:
+ *     the editor's create naming the owner's automation is refused, the
+ *     owner's is not.
  *
  * Stubbed: the chat-door gate (`checkPermissionOrPropose`: the agent's rules
  * let it through), the tRPC read-only and audit middlewares.
@@ -106,6 +109,7 @@ import {
   eq,
   resolveAutomationPrincipal,
   runWithActingAgent,
+  SUB_AUTOMATION_OTHER_OWNER,
 } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
@@ -748,6 +752,54 @@ describe("a channel re-run by someone who is not the owner", () => {
     expect(
       (await q<{ id: string }>(`select id from automation_runs`)).rows
     ).toEqual([]);
+  });
+});
+
+describe("a flow that starts another automation", () => {
+  const starting = (childId: string) => ({
+    nodes: [
+      {
+        id: "n1",
+        type: "trigger",
+        position: { x: 0, y: 0 },
+        data: { triggerType: "manual", label: "Manual", config: {} },
+      },
+      {
+        id: "sub",
+        type: "sub_automation",
+        position: { x: 0, y: 100 },
+        data: { label: "Then", automationId: childId },
+      },
+    ],
+    edges: [{ id: "e1", source: "n1", target: "sub" }],
+  });
+  const create = (userId: string) =>
+    caller(userId).create({
+      workspaceId: WS,
+      name: "Chain",
+      triggerType: "manual",
+      triggerConfig: {},
+      flowDefinition: starting(AUTOMATION),
+      status: "draft",
+    });
+
+  it("the editor's flow may not start the owner's automation, and nothing is saved", async () => {
+    await expect(create(EDITOR)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: SUB_AUTOMATION_OTHER_OWNER,
+    });
+    expect(
+      (
+        await q<{ id: string }>(
+          `select id from automations where name = 'Chain'`
+        )
+      ).rows
+    ).toEqual([]);
+  });
+
+  it("the owner's flow starts the owner's automation", async () => {
+    const out = await create(OWNER);
+    expect(out.status).toBe("created");
   });
 });
 

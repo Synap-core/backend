@@ -28,6 +28,7 @@ import {
   assertMayStartAutomation,
   assertOwnerChangesAutomation,
   assertRunInputAllowed,
+  assertSubAutomationsSameOwner,
 } from "../services/automations/owner-rule.js";
 import {
   checkPermissionOrPropose,
@@ -979,6 +980,11 @@ async function checkAutomationDefinition(
     throw new TRPCError({ code: "BAD_REQUEST", message: flowError });
   }
   assertFilteredAiFanout(input.flowDefinition);
+  await assertSubAutomationsSameOwner(
+    database,
+    createdBy,
+    input.flowDefinition
+  );
   return { playbooksById };
 }
 
@@ -3423,6 +3429,11 @@ export const automationsRouter = router({
           });
         }
         assertFilteredAiFanout(input.flowDefinition);
+        await assertSubAutomationsSameOwner(
+          database,
+          existing.createdBy,
+          input.flowDefinition
+        );
         await placeFlowByPlaybooks(
           database,
           updateFlow.playbooksById,

@@ -26,7 +26,14 @@
  *    accounts theirs. They pause, archive or delete it, or copy it.
  */
 import { TRPCError } from "@trpc/server";
-import { entities, ownedByPerson } from "@synap/database";
+import {
+  automations,
+  entities,
+  inArray,
+  ownedByPerson,
+  samePersonOwns,
+  SUB_AUTOMATION_OTHER_OWNER,
+} from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
 import { canRead, userPrincipal } from "../../access/door.js";
 import { personNameOf } from "../../utils/record-write-rule.js";
@@ -169,6 +176,54 @@ export async function assertRunInputAllowed(
       !!userId &&
       (await canRead(userPrincipal(userId), { table: entities, id: subject }));
     if (!readable) refuse();
+  }
+}
+
+/** The automations a flow's `sub_automation` steps start, written out. */
+function subAutomationIds(flow: unknown): string[] {
+  const nodes = (flow as { nodes?: unknown } | null)?.nodes;
+  if (!Array.isArray(nodes)) return [];
+  return [
+    ...new Set(
+      nodes.flatMap((n) => {
+        const node = n as { type?: unknown; data?: { automationId?: unknown } };
+        const id = node?.data?.automationId;
+        return node?.type === "sub_automation" && typeof id === "string"
+          ? [id]
+          : [];
+      })
+    ),
+  ];
+}
+
+/**
+ * A flow may start only its own person's automations (`samePersonOwns`): the
+ * child runs as ITS owner, on input this flow maps. Asked where a flow is
+ * saved, for a plain refusal; the executor asks again at run time. A child
+ * that does not exist is left to the flow's own validation.
+ */
+export async function assertSubAutomationsSameOwner(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any drizzle handle (db / tx)
+  database: any,
+  ownerId: string,
+  flow: unknown
+): Promise<void> {
+  const ids = subAutomationIds(flow);
+  if (ids.length === 0) return;
+  const rows = (await database
+    .select({ id: automations.id, createdBy: automations.createdBy })
+    .from(automations)
+    .where(inArray(automations.id, ids))) as Array<{
+    id: string;
+    createdBy: string;
+  }>;
+  for (const row of rows) {
+    if (!(await samePersonOwns(database, ownerId, row.createdBy))) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: SUB_AUTOMATION_OTHER_OWNER,
+      });
+    }
   }
 }
 

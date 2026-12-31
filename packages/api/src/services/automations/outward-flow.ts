@@ -118,21 +118,10 @@ export function outwardAutomationReason(flow: OutwardFlow): string {
 }
 
 /**
- * The steps that run on whatever the owner can reach, so what they touch is
- * not written in the flow: a playbook, a command, sandboxed code, another
- * automation.
- */
-const OWNER_REACH_STEP_TYPES = new Set([
-  "playbook_run",
-  "command",
-  "compute",
-  "sub_automation",
-]);
-
-/**
- * The steps that only read, decide or write inside the pod. Any step type
- * not here and not a capability, skill, fetch or output counts as using the
- * owner's accounts (fail closed: a new step type is refused until it is
+ * Steps that only decide, shape or wait: they read nothing of the owner's and
+ * reach nothing outside. A `capability` / `skill` step is judged by its verb
+ * (below); a `fetch` or `output` by what it reaches. Any other step type
+ * counts as the owner's (fail closed: a new step type is refused until it is
  * judged here).
  */
 const POD_ONLY_STEP_TYPES = new Set([
@@ -145,30 +134,109 @@ const POD_ONLY_STEP_TYPES = new Set([
   "loop",
   "guard",
   "claim",
-  "query",
-  "entity_read",
-  "related_entities",
-  "messages_query",
-  "runs_query",
-  "proposals_query",
 ]);
 
 /**
- * Built-in verbs that act through the person who runs them: their connected
- * accounts, their computer, their search or reader provider. `flowReach`
- * reads a built-in as reaching nothing, so these are named here.
+ * Built-in verbs that only WRITE into the pod, through their own governed
+ * door, attributed to the run: they read nothing private of the owner's and
+ * spend none of their accounts. Every other verb (a read in the owner's lens,
+ * the pod's AI run for the owner, an outward send, a governance or install
+ * act, a skill that is not built in) counts as the owner's.
  */
-const OWNER_ACCOUNT_BUILTINS = new Set([
-  "connector.health_check",
-  "computer.run_recipe",
-  "messaging.accounts",
-  "messaging.send",
-  "channel.history",
-  "channel.ingest",
-  "library.search",
-  "web.search",
-  "capability.rotate_key",
+export const POD_ONLY_BUILTINS: ReadonlySet<string> = new Set([
+  "channel.create",
+  "feed.post",
+  "entity.create",
+  "entity.update",
+  "entity_facet.attach",
+  "entity_facet.update",
+  "entity_facet.detach",
+  "graph.link",
+  "document.create",
+  "number.claim",
+]);
+
+/**
+ * The built-ins judged as the owner's, written out so that every key of
+ * `BUILTIN_VERBS` is classified one way or the other: a new built-in fails
+ * `owner-accounts.test.ts` until somebody decides. The rule itself never
+ * reads this list: anything not in {@link POD_ONLY_BUILTINS} is the owner's.
+ */
+export const OWNER_SCOPED_BUILTINS: ReadonlySet<string> = new Set([
+  "output.generate",
+  "ai.triage",
+  "ai.generate",
+  "message.interpret",
+  "entity.query",
+  "channel.resolve",
+  "channel.ensure",
+  "channel.bind",
+  "graph.relations",
+  "feed.read",
+  "entity.delete",
+  "document.update",
+  "document.read",
+  "document.freeze_charts",
+  "document.stamp_diagnostics",
+  "lens.page",
+  "measure.check",
+  "entity_facet.list",
+  "market.search",
+  "market.install",
   "inbound_source.connect",
+  "market.scaffold",
+  "tool.request",
+  "computer.run_recipe",
+  "connector.health_check",
+  "capability.rotate_key",
+  "channel.ingest",
+  "messaging.send",
+  "messaging.accounts",
+  "channel.history",
+  "governance.recommend_tighten",
+  "governance.recommend_raise_ceiling",
+  "governance.recommend_raise_proposal_cap",
+  "governance.recommend_tighten_posture",
+  "automation.recommend_health",
+  "pod_health.read_section",
+  "perf.report",
+  "playbook.update",
+  "automation.update",
+  "automation.activate",
+  "automation.pause",
+  "automation.delete",
+  "automation.archive",
+  "view.update",
+  "cell.update",
+  "playbook.archive",
+  "skill.update_rule",
+  "profile.propose_retire",
+  "pod_hygiene.propose_pack",
+  "property_def.propose_retire",
+  "web.read",
+  "http.get_json",
+  "http.allow_host",
+  "agent_report.mark_fixed",
+  "web.search",
+  "library.search",
+  "library.add",
+  "library.add_status",
+  "snippet.render",
+  "document.generate",
+  "pdf.ocr",
+  "pdf.compress",
+  "pdf.merge",
+  "pdf.split",
+  "pdf.redact",
+  "pdf.to_pdf",
+  "pdf.to_markdown",
+  "pdf.from_document",
+  "pdf.info",
+  "design.read",
+  "design.catalog",
+  "design.apply",
+  "storybook.sync",
+  "storybook.changed",
 ]);
 
 export interface OwnerAccountsUse {
@@ -187,9 +255,10 @@ function holdsVaultRef(value: unknown): boolean {
 }
 
 /**
- * Does this flow act with its OWNER's accounts (a connection, a vault key,
- * their computer, an outside conversation) or with something that cannot be
- * read (counted as yes)? An automation runs as its owner, so such a flow is
+ * Does this flow act with its OWNER's accounts or lens (a connection, a vault
+ * key, their computer, an outside conversation, a read of what they can see,
+ * a verb that is not a plain pod write) or with something that cannot be read
+ * (counted as yes)? An automation runs as its owner, so such a flow is
  * started by hand only by its owner (`assertMayStartAutomation`). Read in the
  * owner's lens, with the review's own reader (`flowReach`).
  */
@@ -213,9 +282,8 @@ export function flowUsesOwnerAccountsWith(
     const node = bag(n);
     const type = typeof node.type === "string" ? node.type : "";
     const data = bag(node.data);
-    if (OWNER_REACH_STEP_TYPES.has(type)) return yes(`a ${type} step`);
     if (type === "capability" || type === "skill") {
-      const key =
+      const row =
         type === "capability"
           ? typeof data.verbId === "string"
             ? lookup.byVerb(data.verbId)
@@ -223,22 +291,14 @@ export function flowUsesOwnerAccountsWith(
           : typeof data.skillId === "string"
             ? lookup.byId(data.skillId)
             : undefined;
-      const name = typeof key?.name === "string" ? key.name : "";
-      if (key?.kind === "builtin" && OWNER_ACCOUNT_BUILTINS.has(name)) {
-        return yes(`the ${name} step`);
-      }
-      if (
-        key?.kind === "builtin" &&
-        name === "web.read" &&
-        bag(data.inputMapping).reader !== undefined
-      ) {
-        return yes("the web.read step through a reader");
-      }
-      continue;
+      const name = typeof row?.name === "string" ? row.name : "";
+      if (row?.kind === "builtin" && POD_ONLY_BUILTINS.has(name)) continue;
+      return yes(`the ${name || "unread"} step`);
     }
     if (type === "fetch" || type === "output") continue;
-    if (!POD_ONLY_STEP_TYPES.has(type))
+    if (!POD_ONLY_STEP_TYPES.has(type)) {
       return yes(`a ${type || "nameless"} step`);
+    }
   }
   return { uses: false, why: null };
 }
