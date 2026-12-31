@@ -495,6 +495,17 @@ export function computeCanReviewApprovalFromFacts(args: {
       : { allowed: false, reason: "not-authorized" };
   }
 
+  // Its person may always refuse it, even one filed in a session they cannot
+  // read: a refusal runs nothing, and nobody else may decide it.
+  if (
+    purpose === "reject" &&
+    facts.personalOwner !== undefined &&
+    facts.personalOwner === userId &&
+    !facts.viewerIsAgent
+  ) {
+    return { allowed: true, reason: "owner" };
+  }
+
   // SESSION RUNG (founder decision 2026-09-27): nobody decides what they cannot
   // read. A proposal about (or filed in) a session the viewer may not read is refused for
   // every purpose, whatever their workspace role — the review right is

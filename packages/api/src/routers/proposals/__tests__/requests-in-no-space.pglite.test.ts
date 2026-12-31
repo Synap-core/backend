@@ -1301,4 +1301,40 @@ describe("a request in no space about records only their owner reads", () => {
     });
     expect(owner).toBe(BEN);
   });
+
+  it("her own request filed in a session of his she cannot read: she may always refuse it, not approve it", async () => {
+    await placeThings();
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id, session_id, revision_history)
+       values ($1,null,'pending','update','entity',$2,$3::jsonb,$4,$4,$5,'[]'::jsonb)`,
+      [
+        id,
+        randomUUID(),
+        JSON.stringify({
+          changeType: "update",
+          data: { title: WORDS },
+          actsWithAccountOf: ANA,
+        }),
+        ANA,
+        BENS_SESSION,
+      ]
+    );
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(inArray(proposals.id, [id]));
+    expect(
+      (
+        await resolveViewerReviewVerdicts({
+          userId: ANA,
+          roster: true,
+          rows: [row!],
+        })
+      ).get(id)
+    ).toMatchObject({ viewerCanReview: false, viewerCanRefuse: true });
+    await expect(refusesAs(ANA, row!)).resolves.toBeUndefined();
+    // Nobody else decides it.
+    await expect(refusesAs(BEN, row!)).rejects.toBeTruthy();
+  });
 });
