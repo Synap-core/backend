@@ -264,7 +264,7 @@ async function buildPrivateMatching(
         and(
           ne(users.id, owner),
           ne(users.id, ctx.owner),
-          drizzleSql`NOT (COALESCE(${users.userType}, '') = 'agent' AND ${users.createdByUserId} IS NOT DISTINCT FROM ${owner})`
+          drizzleSql`NOT (COALESCE(${users.userType}, '') = 'agent' AND ${users.createdByUserId} IS NOT DISTINCT FROM ${owner} AND ${notAnAppAgent(users.id)})`
         )
       )
       .then((rows) => rows.map((r) => r.id)));
