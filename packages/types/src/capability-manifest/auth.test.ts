@@ -579,8 +579,11 @@ describe("a tool that always uses the company account", () => {
   it("is refused on one of several ways to connect", () => {
     const def = github();
     Object.assign(def.tools[0]!.methods[1]!, { authBinding: "fixed" });
-    expect(capabilityAuthProblems(def).map((p) => p.path)).toContain(
-      "tools[0].methods[1].authBinding"
+    const [problem, ...rest] = capabilityAuthProblems(def);
+    expect(rest).toEqual([]);
+    expect(problem!.path).toBe("tools[0].methods[1].authBinding");
+    expect(problem!.message).toContain(
+      "not for one of several ways to connect"
     );
   });
 
