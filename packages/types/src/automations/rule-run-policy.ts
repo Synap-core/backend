@@ -236,6 +236,53 @@ export function readAutomationAudience(
   return { ok: true, value: raw as AutomationAudience };
 }
 
+/**
+ * WHAT A RUN IN A SPACE READS (founder, 31 Dec 2026, the record twin of
+ * decision eff3f76e). A run's records land where others read them: its steps,
+ * its history, what it writes. So it reads a record only when everybody who
+ * reads what it writes may read it too.
+ *
+ *   space  (DEFAULT) everybody in the run's space: its records, and the
+ *          records in no space that are shared with all of them.
+ *   pod    everyone on the pod: what every member of the pod may read, in any
+ *          space. Never a record kept for one person.
+ *
+ * A run in no space reads as its owner, unchanged. Kept on `triggerConfig` so
+ * a change bumps the version and lapses the owner's approval of the
+ * definition (`automationDefinitionHash`). Changed by the owner, or by a pod
+ * admin (`assertOwnerChangesAutomation`). Read by the executor (`@synap/jobs`),
+ * validated by the create / update doors.
+ */
+export const AUTOMATION_READ_SCOPE_KEY = "readScope" as const;
+export const AUTOMATION_READ_SCOPES = ["space", "pod"] as const;
+export type AutomationReadScope = (typeof AUTOMATION_READ_SCOPES)[number];
+export const DEFAULT_AUTOMATION_READ_SCOPE: AutomationReadScope = "space";
+
+export type AutomationReadScopeRead =
+  { ok: true; value: AutomationReadScope } | { ok: false; error: string };
+
+/** Read + validate `triggerConfig.readScope`. Absent / null ⇒ `space`. */
+export function readAutomationReadScope(
+  triggerConfig: unknown
+): AutomationReadScopeRead {
+  const raw = (triggerConfig as Record<string, unknown> | null | undefined)?.[
+    AUTOMATION_READ_SCOPE_KEY
+  ];
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: DEFAULT_AUTOMATION_READ_SCOPE };
+  }
+  if (
+    typeof raw !== "string" ||
+    !(AUTOMATION_READ_SCOPES as readonly string[]).includes(raw)
+  ) {
+    return {
+      ok: false,
+      error: `triggerConfig.${AUTOMATION_READ_SCOPE_KEY} must be one of ${AUTOMATION_READ_SCOPES.map((a) => `"${a}"`).join(", ")} (got ${JSON.stringify(raw)}).`,
+    };
+  }
+  return { ok: true, value: raw as AutomationReadScope };
+}
+
 // ── 5. Save space ───────────────────────────────────────────────────────────
 
 /**

@@ -259,13 +259,10 @@ describe("linked documents", () => {
   const docs = (out: Out) =>
     (out.documents ?? []).map((d) => d.documentId).sort();
 
-  it("follow the owner's own read rule, subject and linked records alike", async () => {
-    expect(docs(await read(ANA, TEAM, data))).toEqual(
-      [DOC_ANA, DOC_DEAL].sort()
-    );
-    expect(docs(await read(BEN, TEAM, data))).toEqual(
-      [DOC_BEN, DOC_DEAL].sort()
-    );
+  it("follow the owner's own read rule and everybody's in the space, subject and linked records alike", async () => {
+    // Each one's note is kept in no space: theirs, not the space's.
+    expect(docs(await read(ANA, TEAM, data))).toEqual([DOC_DEAL]);
+    expect(docs(await read(BEN, TEAM, data))).toEqual([DOC_DEAL]);
   });
 });
 
