@@ -5,13 +5,26 @@
  * Uses entity_property_index when available, falls back to JSONB queries.
  */
 
-import { sql, eq, and, or, exists, inArray, type SQL } from "drizzle-orm";
-import { QueryBuilder } from "drizzle-orm/pg-core";
+import {
+  sql,
+  eq,
+  and,
+  or,
+  not,
+  exists,
+  inArray,
+  isNull,
+  type SQL,
+} from "drizzle-orm";
+import { QueryBuilder, alias } from "drizzle-orm/pg-core";
 import {
   entities,
   entityFacets,
   entityPropertyIndex,
+  profiles,
+  relations,
 } from "../schema/index.js";
+import { liveRelationWhere } from "../schema/relations.js";
 import { PropertyMergingService } from "./property-merging-service.js";
 import {
   facetRoleExists,
@@ -22,6 +35,8 @@ import type * as schema from "../schema/index.js";
 import {
   VIEW_FILTER_OPERATORS,
   VIEW_FILTER_CORE_FIELDS,
+  VIEW_FILTER_RELATION_FIELD,
+  isRelativeDayValue,
   isViewFilterStatusField,
   type EntityFilter,
   type FilterOperator as ViewFilterOperator,
@@ -65,7 +80,23 @@ export interface StatusFilterSubject {
    * kind rows, whose status is the entity column. Absent = role rows only.
    */
   kindScope?: SQL;
+  /**
+   * A role's FIELDS live on its facet too: a `properties.<slug>` clause reads
+   * `entity_facets.properties` inside the same facet EXISTS (a role list with
+   * no kind row). The calling door has checked the slug against the role's
+   * declared fields (unknown and secret ones refused) before setting it.
+   */
+  fieldsOnFacet?: boolean;
 }
+
+/**
+ * Who reads a `relation` filter: the predicate a link's OTHER end must meet
+ * to count (the reader's read floor and the listing rule, built by the
+ * calling door on the aliased `entities` it is given). A relation filter
+ * compiled without one THROWS: the compiler never counts links to records
+ * the reader cannot see.
+ */
+export type RelationFilterFloor = (other: typeof entities) => SQL;
 
 export interface CompiledFilter {
   sql: SQL;
@@ -104,7 +135,8 @@ export class ViewFilterCompiler {
     scopeProfileIds?: string[],
     propertyMetaMap?: Map<string, PropertyFilterMeta>,
     workspaceId?: string | null,
-    statusSubject?: StatusFilterSubject
+    statusSubject?: StatusFilterSubject,
+    relationFloor?: RelationFilterFloor
   ): Promise<CompiledFilter | null> {
     // When `propertyMetaMap` is provided (the normal path from
     // compileFilters → buildPropertyMetaMap), it carries both the resolved
@@ -114,11 +146,23 @@ export class ViewFilterCompiler {
     // caller invokes compileFilter directly without a pre-built map.
     const { field, operator, value } = filter;
 
+    // A day relative to today is the READER's day: the calling door resolves
+    // it in their zone (`resolveRelativeDays`). Never compiled as words.
+    if (isRelativeDayValue(value)) {
+      throw new Error(
+        `Filter value "${value}" is a day relative to today and was not resolved to the reader's day`
+      );
+    }
+
     // Check if this is a property field (starts with "properties.")
     const isPropertyField = field.startsWith("properties.");
 
     if (isViewFilterStatusField(field)) {
       return this.compileStatusFilter(filter, statusSubject);
+    }
+
+    if (field === VIEW_FILTER_RELATION_FIELD) {
+      return this.compileRelationFilter(filter, relationFloor);
     }
 
     if (!isPropertyField) {
@@ -132,6 +176,26 @@ export class ViewFilterCompiler {
       throw new Error(
         `Filter field "${field}" is not a property field (expected "properties.<slug>")`
       );
+    }
+
+    // A role's field: its facet's properties, under the facet EXISTS the
+    // status reads (never the entity's own bag, nor the entity index).
+    if (statusSubject?.fieldsOnFacet && statusSubject.roleProfileIds.length) {
+      const onFacet = this.compileJSONBPropertyFilter(
+        propertySlug,
+        operator,
+        value,
+        entityFacets.properties
+      );
+      return {
+        sql: facetRoleExists(
+          this.db,
+          [...statusSubject.roleProfileIds],
+          statusSubject.facetScope,
+          onFacet.sql
+        ),
+        usesIndex: false,
+      };
     }
 
     // Resolve propertyDefIds + indexed flag (pre-resolved if provided,
@@ -209,7 +273,8 @@ export class ViewFilterCompiler {
     scopeProfileIds?: string[],
     propertyMetaMap?: Map<string, PropertyFilterMeta>,
     workspaceId?: string | null,
-    statusSubject?: StatusFilterSubject
+    statusSubject?: StatusFilterSubject,
+    relationFloor?: RelationFilterFloor
   ): Promise<SQL | null> {
     if (filters.length === 0) {
       return null;
@@ -235,7 +300,8 @@ export class ViewFilterCompiler {
         scopeProfileIds,
         resolvedMetaMap,
         workspaceId,
-        statusSubject
+        statusSubject,
+        relationFloor
       );
       if (compiled !== null) {
         compiledFilters.push(compiled.sql);
@@ -374,6 +440,73 @@ export class ViewFilterCompiler {
       sql: subject.kindScope
         ? (or(onFacet, and(subject.kindScope, onEntity)) as SQL)
         : onFacet,
+      usesIndex: false,
+    };
+  }
+
+  /**
+   * The relation clause (`{field: "relation", relation}`): `[NOT] EXISTS` a
+   * link of `relation.type` from the listed thing (`out`) or to it (`in`),
+   * whose other end is live, of `relation.kind` and in `relation.statuses`
+   * when given, and passes the reader's floor (`relationFloor`).
+   * `is_not_empty` = has one; `is_empty` = has none.
+   */
+  private compileRelationFilter(
+    filter: EntityFilter,
+    relationFloor: RelationFilterFloor | undefined
+  ): CompiledFilter {
+    const r = filter.relation;
+    if (!r) {
+      throw new Error(
+        `A "${VIEW_FILTER_RELATION_FIELD}" filter names its link: { type, direction, kind?, statuses? }`
+      );
+    }
+    if (filter.operator !== "is_not_empty" && filter.operator !== "is_empty") {
+      throw new Error(
+        `A "${VIEW_FILTER_RELATION_FIELD}" filter is is_not_empty (has such a link) or is_empty (has none), not ${filter.operator}`
+      );
+    }
+    if (!relationFloor) {
+      throw new Error(
+        `A "${VIEW_FILTER_RELATION_FIELD}" filter is not read here: this door does not say who reads the linked records`
+      );
+    }
+    const link = relations;
+    const other = alias(entities, "relation_filter_other");
+    const thingCol =
+      r.direction === "out" ? link.sourceEntityId : link.targetEntityId;
+    const otherCol =
+      r.direction === "out" ? link.targetEntityId : link.sourceEntityId;
+    const linked = this.db
+      .select({ one: sql`1` })
+      .from(link)
+      .innerJoin(other, eq(other.id, otherCol))
+      .where(
+        and(
+          eq(thingCol, entities.id),
+          liveRelationWhere(),
+          eq(link.type, r.type),
+          eq(link.sourceKind, "entity"),
+          eq(link.targetKind, "entity"),
+          isNull(other.deletedAt),
+          r.kind
+            ? inArray(
+                other.profileId,
+                this.db
+                  .select({ id: profiles.id })
+                  .from(profiles)
+                  .where(eq(profiles.slug, r.kind))
+              )
+            : undefined,
+          r.statuses ? inArray(other.status, r.statuses) : undefined,
+          relationFloor(other as unknown as typeof entities)
+        )
+      );
+    return {
+      sql:
+        filter.operator === "is_not_empty"
+          ? exists(linked)
+          : not(exists(linked)),
       usesIndex: false,
     };
   }
@@ -611,9 +744,12 @@ export class ViewFilterCompiler {
   private compileJSONBPropertyFilter(
     propertyKey: string,
     operator: string,
-    value: unknown
+    value: unknown,
+    /** The bag read: the entity's own, or a role facet's (`fieldsOnFacet`). */
+    propertiesCol:
+      | typeof entities.properties
+      | typeof entityFacets.properties = entities.properties
   ): CompiledFilter {
-    const propertiesCol = entities.properties;
     const text = sql`(${propertiesCol}->>${propertyKey})`;
     // Stored text cast to a timestamp behind a CASE guard: a value that is not
     // a date becomes NULL (no match) instead of aborting the query.
@@ -898,7 +1034,7 @@ function negateIncludingMissing(positive: SQL): SQL {
  * as jsonb, never as `->>` text, so a stored string "[]" stays a value.
  */
 function jsonbEmpty(
-  propertiesCol: typeof entities.properties,
+  propertiesCol: typeof entities.properties | typeof entityFacets.properties,
   propertyKey: string
 ): SQL {
   return sql`COALESCE(${propertiesCol}->${propertyKey}, 'null'::jsonb) IN ('null'::jsonb, '""'::jsonb, '[]'::jsonb)`;

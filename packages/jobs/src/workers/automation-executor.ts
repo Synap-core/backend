@@ -52,6 +52,9 @@ import {
   isLiveRunStatus,
   automationOwnerHasSpaceAccess,
   AUTOMATION_OWNER_LEFT_SPACE,
+  samePersonOwns,
+  SUB_AUTOMATION_OTHER_OWNER,
+  SUB_AUTOMATION_SPACE_LEFT,
   setAutomationStatus,
   resolveAutomationPrincipal,
   automationAsksFirst,
@@ -137,6 +140,7 @@ import {
 } from "./steps/control-flow.js";
 import { isPolicyBlocked } from "../utils/automation-governance.js";
 import { withDeclinesOfRule } from "../utils/own-write-on-declined.js";
+import { forLaterSteps, tellLeftOut } from "../utils/left-out-conversations.js";
 import { executeMessagesQueryStep } from "./steps/messages-query.js";
 import {
   executeRunsQueryStep,
@@ -795,7 +799,10 @@ async function executeAutomationFlow(params: {
     const seeded = seedResumeState(completedNodeIds, ledgerRows);
     for (const nodeId of seeded.completed) alreadyCompleted.add(nodeId);
     for (const [nodeId, entry] of Object.entries(seeded.priorSteps)) {
-      context.steps[nodeId] = entry;
+      context.steps[nodeId] = {
+        ...entry,
+        output: forLaterSteps(entry.output),
+      };
     }
 
     // Track which nodes to skip (condition branches not taken), and the edges on
@@ -989,6 +996,17 @@ async function executeAutomationFlow(params: {
         tokensUsed: t.tokensTotal,
         finishReason: t.finishReason,
       };
+    };
+
+    /** Its person is told what a read left out (a dry run only shows it). */
+    const sayLeftOut = async (read: unknown) => {
+      if (dry || !(read as { leftOut?: unknown } | null)?.leftOut) return;
+      await tellLeftOut({
+        automationId,
+        ownerId,
+        workspaceId: workspaceId ?? null,
+        what: "read",
+      });
     };
 
     /** What a dry run's previews read about this run. Null in a live run. */
@@ -1336,7 +1354,7 @@ async function executeAutomationFlow(params: {
               runSuspended = true;
 
               // Mark step as completed and return early — execution will resume after delay
-              context.steps[node.id] = { output };
+              context.steps[node.id] = { output: forLaterSteps(output) };
               stepsCompleted++;
 
               await db
@@ -1689,6 +1707,7 @@ async function executeAutomationFlow(params: {
                           workspaceId,
                           ownerId
                         );
+                        await sayLeftOut(childOutput);
                         break;
                       case "runs_query":
                         childOutput = await executeRunsQueryStep(
@@ -1762,6 +1781,26 @@ async function executeAutomationFlow(params: {
                           context
                         );
                         break;
+                      // Pure functions of THIS item's context (L-loop): a
+                      // per-record sum or "A, else B", read by the body nodes
+                      // after it as {{steps.<id>.output.result}} (compute)
+                      // or {{steps.<id>.output.value}} (select).
+                      case "compute":
+                        childOutput = executeComputeStep(
+                          childNode.data as Parameters<
+                            typeof executeComputeStep
+                          >[0],
+                          context
+                        );
+                        break;
+                      case "select":
+                        childOutput = executeSelectStep(
+                          childNode.data as Parameters<
+                            typeof executeSelectStep
+                          >[0],
+                          context
+                        );
+                        break;
                       default:
                         throw new Error(
                           `Loop child node type "${childNode.type}" is not supported inside a loop`
@@ -1789,10 +1828,9 @@ async function executeAutomationFlow(params: {
                     // Store under BOTH the per-iteration key AND the plain id, so
                     // a later node in the SAME iteration can reference it as
                     // {{steps.<id>.output...}} (the natural authoring form).
-                    context.steps[`${childNode.id}_iter${i}`] = {
-                      output: childOutput,
-                    };
-                    context.steps[childNode.id] = { output: childOutput };
+                    const next = { output: forLaterSteps(childOutput) };
+                    context.steps[`${childNode.id}_iter${i}`] = next;
+                    context.steps[childNode.id] = next;
 
                     // Per-item filter tripped false → skip the rest of THIS item's
                     // body (the condition's output is already recorded above).
@@ -2006,6 +2044,7 @@ async function executeAutomationFlow(params: {
                 workspaceId,
                 ownerId
               );
+              await sayLeftOut(output);
               break;
             }
 
@@ -2215,6 +2254,33 @@ async function executeAutomationFlow(params: {
                 subjectEntityIdFromPayload(resolvedPayload) ??
                 run?.subjectEntityId;
 
+              // The child runs as ITS owner, on the input this flow maps, so
+              // only the same person's automation may be started from here,
+              // and only while that person still holds the child's space
+              // (`samePersonOwns`, `automationOwnerHasSpaceAccess`). Checked
+              // before the child run is written; the save doors refuse it too.
+              const childAutomation = await db.query.automations.findFirst({
+                where: eq(automations.id, targetId),
+              });
+              if (!childAutomation) {
+                throw new Error(
+                  `sub_automation: target automation ${targetId} not found`
+                );
+              }
+              if (
+                !(await samePersonOwns(db, ownerId, childAutomation.createdBy))
+              ) {
+                throw new Error(SUB_AUTOMATION_OTHER_OWNER);
+              }
+              if (
+                !(await automationOwnerHasSpaceAccess(db, {
+                  ownerId,
+                  workspaceId: childAutomation.workspaceId,
+                }))
+              ) {
+                throw new Error(SUB_AUTOMATION_SPACE_LEFT);
+              }
+
               await db.insert(automationRuns).values({
                 id: childRunId,
                 automationId: targetId,
@@ -2225,16 +2291,6 @@ async function executeAutomationFlow(params: {
                 triggerPayload: resolvedPayload,
                 startedAt: new Date(),
               });
-
-              // Look up the child automation owner
-              const childAutomation = await db.query.automations.findFirst({
-                where: eq(automations.id, targetId),
-              });
-              if (!childAutomation) {
-                throw new Error(
-                  `sub_automation: target automation ${targetId} not found`
-                );
-              }
 
               // Execute synchronously
               const childOutput = await executeAutomationFlow({
@@ -2398,7 +2454,7 @@ async function executeAutomationFlow(params: {
       await persistStepDiagnostics(stepRun.id, stepDiagnostics, node.id);
 
       if (succeeded && dry) {
-        context.steps[node.id] = { output };
+        context.steps[node.id] = { output: forLaterSteps(output) };
         stepsCompleted++;
         recordDry(
           dryPreview ?? {
@@ -2416,7 +2472,7 @@ async function executeAutomationFlow(params: {
         );
       } else if (succeeded) {
         // Record step output
-        context.steps[node.id] = { output };
+        context.steps[node.id] = { output: forLaterSteps(output) };
         stepsCompleted++;
 
         await db

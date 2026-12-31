@@ -12,8 +12,8 @@
  * (`recordCellVersion`, `cell-versions.ts`, migration 0480). Versions are only
  * ever added. Who makes a version live (founder, 6 and 7 Dec 2026): an owner
  * or admin of the cell's space, a pod admin for a pod-wide cell; an agent
- * always proposes (the floor at the top of `defineCell`). This writer does not
- * check the person: its callers do (`cell-live-rule.ts` names them). The
+ * where the pod's settings let it (30 Dec 2026), else it proposes. This writer
+ * judges nobody, agent or person: its callers do (`cell-live-rule.ts`). The
  * direct doors ask the governance gate, which asks `manage` of a person for
  * `cell/define`; an approval asks `cellLiveRefusal` of the approver; the
  * install doors (`trustLevel: "installed"`) keep their own gates. A tripwire
@@ -48,6 +48,7 @@ import {
 } from "@synap-core/types/cell-bridge";
 import { slugify } from "../sharing/site-config.js";
 import { execFieldsChanged } from "../capabilities/skill-exec-fields.js";
+import { isBrowserPersonSession } from "../../utils/device-session.js";
 import {
   cellContentFingerprint,
   withCellContentFingerprint,
@@ -302,6 +303,9 @@ export async function storedCellContentForPayload(
   );
 }
 
+/** The payload key under which a `cell/define` review shows the sites the cell keeps reaching. */
+export const KEPT_CELL_SITES_KEY = "keptExternalHosts" as const;
+
 /**
  * A `cell/define` payload stamped with the fingerprint of what its approval
  * writes to the row at `workspaceId` (decision Q9): the gate stamps it when the
@@ -314,9 +318,18 @@ export async function stampCellDefinePayload<T extends Record<string, unknown>>(
   workspaceId: string | null,
   reader?: CellRowReader
 ) {
-  return withCellContentFingerprint(
+  const stored = await storedCellContentForPayload(
     payload,
-    await storedCellContentForPayload(payload, workspaceId, reader)
+    workspaceId,
+    reader
+  );
+  // The new source would run with the sites a person allowed for the old one:
+  // whoever approves it reads that list. Always the row's, never the caller's.
+  const { [KEPT_CELL_SITES_KEY]: _claimed, ...rest } = payload;
+  const kept = stored?.externalHosts ?? [];
+  return withCellContentFingerprint(
+    (kept.length > 0 ? { ...rest, [KEPT_CELL_SITES_KEY]: kept } : rest) as T,
+    stored
   );
 }
 
@@ -408,10 +421,12 @@ export interface DefineCellInput {
    * per-frame CSP by `buildFrameCsp` — added to `connect-src` / `img-src` and
    * to nothing else. Absent / empty ⇒ the frame reaches no external origin.
    *
-   * ONLY the package-install path passes this. The AI cell-define doors
-   * (`POST /cells/define`, `synap_create_cell`) deliberately do not accept it:
-   * a frame's egress is a grant a human approves at install, not one an agent
-   * writes for itself.
+   * ONLY two callers pass this, each after a person saw the list: the
+   * package-install path, and a person's own save in their browser session
+   * (`widgetDefinitions.upsert`, through `resolveCellSites`, `cell-sites.ts`).
+   * The AI cell-define doors (`POST /cells/define`, `synap_create_cell`)
+   * deliberately do not accept it: a frame's egress is a grant a person gives,
+   * not one an agent writes for itself.
    *
    * Same omit-is-silence rule as `viewTypes` / `contentKind` / `version`:
    * undefined on an upsert of an EXISTING row leaves the stored list untouched,
@@ -424,7 +439,7 @@ export interface DefineCellInput {
    * cell's egress, by any door but an install, loses the installed trust.
    * (`sync.ts` still floors an incoming row to `"generated"`.)
    *
-   * Origins are NOT validated here: `buildFrameCsp` is the single parser of the
+   * Origins are NOT parsed here: `buildFrameCsp` is the single parser of the
    * string before it reaches a CSP directive, and adding a second one is
    * exactly the shape of CVE-2022-41042.
    */
@@ -507,6 +522,12 @@ export interface DefineCellInput {
    * (below). Never taken from a request body: only the install functions set it.
    */
   trustLevel?: "installed";
+  /**
+   * The door knows this save did not come from a screen that shows the list (a
+   * browser session, but not pod admin's): new code then takes the sites back,
+   * as it does with no session at all.
+   */
+  listUnseen?: true;
   /**
    * The `cell/define` proposal whose approval this write is, kept on the
    * version it records (`widget_definition_versions.proposal_id`). Only the
@@ -602,22 +623,6 @@ function normalizeStringList(
   return cleaned.length > 0 ? cleaned : null;
 }
 
-/** Machine-readable reason on the refusal below. */
-export const AGENT_CELL_REQUIRES_PROPOSAL =
-  "AGENT_CELL_REQUIRES_PROPOSAL" as const;
-
-export class AgentCellRequiresProposalError extends Error {
-  readonly code = AGENT_CELL_REQUIRES_PROPOSAL;
-  constructor(readonly cellName: string) {
-    super(
-      `An agent cannot define the cell '${cellName}' directly. Define it with ` +
-        `synap_create_cell (REST: POST /api/hub/cells/define) — it is filed as ` +
-        `a proposal — and it materializes once a person approves it.`
-    );
-    this.name = "AgentCellRequiresProposalError";
-  }
-}
-
 export interface DefinedCell {
   id: string;
   typeKey: string;
@@ -635,13 +640,6 @@ export interface DefinedCell {
 }
 
 export async function defineCell(input: DefineCellInput): Promise<DefinedCell> {
-  // D1 floor: an agent never defines a cell directly, whichever door it came
-  // through (hub /cells/install and an unattributed /cells/define had no gate).
-  // The governed doors propose before reaching here; an approved proposal is
-  // materialised by the human approving it, outside the acting-agent scope.
-  if (getActingAgentUserId()) {
-    throw new AgentCellRequiresProposalError(input.name);
-  }
   const placeOn = input.placeOn;
   if (input.tx) {
     if (placeOn) {
@@ -720,6 +718,45 @@ export function emitCellWritten(
   });
 }
 
+/**
+ * Does this write change the code of a cell that reaches sites, with nobody
+ * having seen the list? (`writeCell`, then: the sites are taken back.)
+ */
+async function losesItsSites(
+  input: DefineCellInput,
+  db: DbOrTx
+): Promise<boolean> {
+  if (input.proposalId || input.trustLevel === "installed") return false;
+  if (!input.listUnseen && isBrowserPersonSession()) return false;
+  const workspaceId = input.workspaceId ?? null;
+  const typeKey = await resolveCellTypeKey(input, workspaceId, db);
+  const [row] = await db
+    .select({
+      externalHosts: widgetDefinitions.externalHosts,
+      rendererSource: widgetDefinitions.rendererSource,
+      deps: widgetDefinitions.deps,
+    })
+    .from(widgetDefinitions)
+    .where(
+      and(
+        eq(widgetDefinitions.typeKey, typeKey),
+        workspaceId
+          ? eq(widgetDefinitions.workspaceId, workspaceId)
+          : isNull(widgetDefinitions.workspaceId)
+      )
+    )
+    .limit(1);
+  if (!row?.externalHosts?.length) return false;
+  return (
+    row.rendererSource !== input.rendererSource ||
+    execFieldsChanged(
+      ["deps"],
+      { deps: input.deps ?? {} },
+      { deps: row.deps ?? {} }
+    )
+  );
+}
+
 /** The cell write itself, inside a transaction (its own, the placing one, or the caller's). */
 async function writeCell(
   input: DefineCellInput,
@@ -729,6 +766,10 @@ async function writeCell(
   if (depsError) {
     throw new Error(`defineCell: ${depsError}`);
   }
+  // A person allowed those sites for the code they saw. New code from anywhere
+  // else (a key, a job, a hub call) starts with none, unless the change was
+  // reviewed (the review lists the sites) or installed by a person.
+  const sites = (await losesItsSites(input, db)) ? [] : input.externalHosts;
   // What cannot mount is refused here, the one writer, whichever door came in
   // (a door that proposes ran it already; an approval re-runs it on the source
   // it materialises).
@@ -740,7 +781,7 @@ async function writeCell(
       workspaceId: input.workspaceId,
       rendererType: input.rendererType,
       deps: input.deps,
-      externalHosts: input.externalHosts,
+      externalHosts: sites,
     },
     db
   );
@@ -749,7 +790,7 @@ async function writeCell(
   const typeKey = await resolveCellTypeKey(input, workspaceId, db);
 
   const viewTypes = normalizeStringList(input.viewTypes);
-  const externalHosts = normalizeStringList(input.externalHosts);
+  const externalHosts = normalizeStringList(sites);
   // Declared reads / writes: refused here when outside the ceiling, whichever
   // door came in. Reads are always written (`readsAsWritten`); writes are
   // omit-is-silence on update, like `viewTypes`.
@@ -940,17 +981,21 @@ async function writeCell(
   // `installed` (it re-approves the egress too, so it wins over the demotion).
   // Any other write demotes: a changed egress to `generated` (above), and an
   // `installed` row to `generated` (its content is no longer what the person
-  // installed). A `trusted` or `generated` row otherwise keeps its level.
+  // installed). A `trusted` or `generated` row otherwise keeps its level,
+  // except under an agent's own write: nobody read that code, so it is
+  // `generated` whatever the row was.
   const trustUpdate =
     input.trustLevel === "installed"
       ? { trustLevel: "installed" as const }
       : "trustLevel" in trustDemotion
         ? trustDemotion
-        : {
-            trustLevel: drizzleSql<
-              "trusted" | "installed" | "generated"
-            >`CASE WHEN ${widgetDefinitions.trustLevel} = 'installed' THEN 'generated' ELSE ${widgetDefinitions.trustLevel} END`,
-          };
+        : getActingAgentUserId()
+          ? { trustLevel: "generated" as const }
+          : {
+              trustLevel: drizzleSql<
+                "trusted" | "installed" | "generated"
+              >`CASE WHEN ${widgetDefinitions.trustLevel} = 'installed' THEN 'generated' ELSE ${widgetDefinitions.trustLevel} END`,
+            };
 
   // ONE instant for the insert's timestamps, set here rather than left to the
   // column default: `now()` has microsecond precision, the `Date` the write

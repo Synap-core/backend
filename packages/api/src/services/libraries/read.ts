@@ -47,6 +47,7 @@ import {
   LIBRARY_STORAGES,
   type LibraryStorage,
   type SQL,
+  liveRelationWhere,
 } from "@synap/database";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
 import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
@@ -273,7 +274,8 @@ export function libraryItemWhere(libraryId: string): SQL {
         and(
           eq(relations.sourceEntityId, entities.id),
           eq(relations.targetEntityId, libraryId),
-          eq(relations.type, LIBRARY_ITEM_RELATION)
+          eq(relations.type, LIBRARY_ITEM_RELATION),
+          liveRelationWhere()
         )
       )
   );
@@ -314,7 +316,8 @@ export async function countLibraryItems(
           relations.targetEntityId,
           pod.map((l) => l.id)
         ),
-        readableEntityWhere(userId)
+        readableEntityWhere(userId),
+        liveRelationWhere()
       )
     )
     .groupBy(relations.targetEntityId, entities.type);

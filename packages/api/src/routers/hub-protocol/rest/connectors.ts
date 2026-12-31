@@ -7,6 +7,7 @@
  * Static routes BEFORE any /:id dynamic route (Hono rule).
  */
 
+import { sessionOfWrite } from "../_middleware/session.js";
 import type { Context } from "hono";
 import { createRoute, z } from "@hono/zod-openapi";
 import { AskSchema } from "@synap-core/types/ask";
@@ -48,7 +49,10 @@ import { SOURCE_FEED_MAX_LIMIT } from "../../../services/event-sync/source-feed.
 import { readSourceItems } from "../../../services/event-sync/source-items.js";
 import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
 import { PROVIDER_PATH_MAX_CHARS } from "../../../connectors/provider-path.js";
-import { materializeConnectorTools } from "../../../connectors/materialize-tools.js";
+import {
+  materializeConnectorTools,
+  providersAwaitingInstall,
+} from "../../../connectors/materialize-tools.js";
 import {
   disconnectOwnedConnection,
   reconcileLiveConnections,
@@ -269,6 +273,13 @@ const AppToolSchema = z
     name: z.string(),
     state: z.enum(["connected", "not_connected", "expired"]),
     connectUrl: z.string().nullable(),
+    /**
+     * Present (true) only while the account IS connected but its install
+     * waits on a pod admin's approval. Optional on purpose: `state` keeps its
+     * three values, so an app that never heard of this field reads "connected"
+     * as before; one that has can say "waiting for an admin".
+     */
+    awaitingAdmin: z.literal(true).optional(),
   })
   .openapi("ConnectorAppTool");
 
@@ -409,6 +420,11 @@ export function registerConnectorsRoutes(app: HubHono): void {
         // Offered tools plus the accounts the person already holds, whoever
         // they are: an app shows the team's list, never a pod admin's own.
         const team = await readTeamTools();
+        // Read-only: which of the held accounts wait on an admin's approval.
+        // A failed read says nothing extra, never "connected" differently.
+        const awaiting = await providersAwaitingInstall(
+          listed.connections.map((conn) => conn.provider)
+        ).catch(() => new Set<string>());
         const tools = visibleProviders(
           declared.integrations.map((i) => ({
             id: i.uniqueKey,
@@ -442,6 +458,9 @@ export function registerConnectorsRoutes(app: HubHono): void {
                   service: t.id,
                   appReturn: back ? { appId, url: back } : null,
                 }),
+                ...(mine.length > 0 && awaiting.has(t.id)
+                  ? { awaitingAdmin: true as const }
+                  : {}),
               };
             }),
             nangoStatus: "ok" as const,
@@ -1807,10 +1826,10 @@ export function registerConnectorsRoutes(app: HubHono): void {
           workspaceId,
           agentUserId: resolvedAgentUserId,
           // Session provenance resolution mirrors the canonical proposals door
-          // (`proposals.ts`): explicit body field > the VERIFIED `X-Session-Id`
-          // resolved once by the hub middleware > null. Null is the correct
-          // value for non-session agent activity — nothing is synthesised.
-          sessionId: sessionId ?? c.get("sessionId") ?? null,
+          // (`proposals.ts`): the body's, when it is the caller's, else the
+          // VERIFIED `X-Session-Id`, else null. Null is the correct value for
+          // non-session agent activity — nothing is synthesised.
+          sessionId: (await sessionOfWrite(c, sessionId)) ?? null,
         });
 
         // Gate routed to a reviewable proposal instead of executing.

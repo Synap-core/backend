@@ -52,6 +52,7 @@ import {
   postToFrame,
   FRAME_NAVIGATE_TYPE,
   FRAME_SURFACE_OPEN_TYPE,
+  cellMaySendPersonOp,
   type CellBridgeTarget,
   type CommandBarContext,
   type CommandBarDictatedReason,
@@ -84,6 +85,8 @@ import {
   useFrameTurn,
 } from "../object/content/use-frame-turn";
 import { frameT } from "../object/content/frame-copy";
+import { asksForAnotherSite } from "../object/content/html-frame-links";
+import { useCommandBarHost } from "./command-bar-host";
 import { useDictation } from "./input-extras";
 import { dictationReason } from "./voice-model";
 
@@ -97,10 +100,32 @@ import { dictationReason } from "./voice-model";
 export const COMMAND_BAR_OVERLAY_CLASS =
   "fixed inset-0 z-[60] flex items-start justify-center bg-[color:color-mix(in_srgb,var(--synap-background)_55%,transparent)] backdrop-blur-[2px] pt-[9vh]";
 export const COMMAND_BAR_BOX_CLASS = "relative w-[min(640px,92vw)]";
+/**
+ * The same two where the bar is the whole page (`command-bar-host.ts`): no
+ * scrim, no top offset, and under the host's own question (`z-50`).
+ */
+export const COMMAND_BAR_BARE_OVERLAY_CLASS =
+  "fixed inset-0 z-40 flex items-start justify-center";
+export const COMMAND_BAR_BARE_BOX_CLASS = "relative w-full max-w-[640px]";
 
 /** The bar's height until the cell says its own, and the most it takes. */
 export const COMMAND_BAR_INITIAL_HEIGHT = 440;
 export const COMMAND_BAR_MAX_VIEWPORT = 0.72;
+
+/**
+ * The height the bar gets of what its cell asked. `room` is the window it is
+ * laid over; for a window that follows the bar it is the SCREEN: a share of
+ * its own height would make both shrink at every answer.
+ */
+export function commandBarHeight(asked: number, room: number): number {
+  return Math.max(
+    120,
+    Math.min(asked, Math.round(room * COMMAND_BAR_MAX_VIEWPORT))
+  );
+}
+
+/** Most the desktop app's window needs for a bar that says no height. */
+export const COMMAND_BAR_WINDOW_HEIGHT = 640;
 
 export type CommandBarFrameState = "starting" | "ready" | "failed";
 
@@ -170,7 +195,23 @@ export function CommandBarFrame({
   const client = utils.client;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [status, setStatus] = useState<CommandBarFrameState>("starting");
-  const [height, setHeight] = useState(COMMAND_BAR_INITIAL_HEIGHT);
+  const host = useCommandBarHost();
+  const app = host?.app ?? null;
+  const appRef = useRef(app);
+  appRef.current = app;
+  const away = host?.away ?? false;
+  // What the cell asked last; how much of it fits is read as it is drawn.
+  const [asked, setAsked] = useState<number | null>(null);
+  const height =
+    asked === null
+      ? COMMAND_BAR_INITIAL_HEIGHT
+      : commandBarHeight(
+          asked,
+          app ? window.screen.availHeight : window.innerHeight
+        );
+  useEffect(() => {
+    if (open) app?.size(height);
+  }, [open, app, height]);
   const dictated = useRef<string | null>(null);
   const dictating = useRef(false);
   const { resolvedTheme } = useTheme();
@@ -276,6 +317,11 @@ export function CommandBarFrame({
     [source, ready, refusal]
   );
   const live = srcDoc !== "" && status !== "failed";
+  // The bar speaks for the person with ONE op (`send_line`, frame contract 72),
+  // and only when its INSTALLED row declares it, which only a renderer bundle
+  // from Synap may store. A local pack's cell never does: its code is not the
+  // pod's verified bundle. No other person-gesture op is ever allowed here.
+  const maySend = !query.local && cellMaySendPersonOp(query.data, "send_line");
   const lensKey = context.workspaceId ?? "";
   const projectKey = context.projectId ?? "";
 
@@ -322,6 +368,7 @@ export function CommandBarFrame({
       // The bar may search pod-wide ("Elsewhere in your pod", frame contract
       // 39): only this host honours the frame's ask; the pod checks the cell.
       podLens: true,
+      ...(maySend ? { acts: ["send_line"] as const } : {}),
       ...(localHost.readSurface ? { readSurface: localHost.readSurface } : {}),
       ...(localHost.readOnly ? { readOnly: true } : {}),
       theme: () => themeRef.current,
@@ -334,16 +381,7 @@ export function CommandBarFrame({
             ? "ready"
             : "failed"
         ),
-      onResize: (h) =>
-        setHeight(
-          Math.max(
-            120,
-            Math.min(
-              h,
-              Math.round(window.innerHeight * COMMAND_BAR_MAX_VIEWPORT)
-            )
-          )
-        ),
+      onResize: setAsked,
     });
     const onMessage = (event: MessageEvent) => {
       const frame = (frameRef.current?.contentWindow ??
@@ -359,7 +397,13 @@ export function CommandBarFrame({
         const pick = parseCommandBarItem(event.data, sentItemIds.current);
         if (pick) onItemRef.current?.(pick.id);
       }
-      if (openRef.current && closesCommandBar(event, frame))
+      // In a window of its own the bar stays under the question another site
+      // asks first: closed, it would take the question away with it.
+      if (
+        openRef.current &&
+        closesCommandBar(event, frame) &&
+        !(appRef.current && asksForAnotherSite(event.data))
+      )
         onCloseRef.current();
       // Its dictate request: this frame's window only, and only while the
       // bar is open (a hidden bar never records).
@@ -384,7 +428,7 @@ export function CommandBarFrame({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [live, client, cellKey, lensKey, projectKey, localHost]);
+  }, [live, client, cellKey, lensKey, projectKey, localHost, maySend]);
 
   // A cell that never says it is ready failed: the host's own bar opens.
   useEffect(() => {
@@ -420,13 +464,15 @@ export function CommandBarFrame({
     }
   }, [voicePhase, voiceProblem]);
 
-  // Hidden or dismissed: the microphone stops and nothing is sent.
+  // Hidden or dismissed: the microphone stops and nothing is sent. So it
+  // does while the window is away, where the cell, still open, is told.
   useEffect(() => {
-    if (open) return;
+    if (open && !away) return;
+    if (open && dictating.current) tellRef.current("idle");
     dictating.current = false;
     dictated.current = null;
     voiceRef.current.cancel();
-  }, [open]);
+  }, [open, away]);
 
   // Shown or hidden: the cell is told, with the page it is on and, on a
   // show, the words it was handed and the host's pages.
@@ -492,7 +538,9 @@ export function CommandBarFrame({
         aria-hidden={open ? undefined : true}
         className={
           open
-            ? COMMAND_BAR_OVERLAY_CLASS
+            ? host
+              ? COMMAND_BAR_BARE_OVERLAY_CLASS
+              : COMMAND_BAR_OVERLAY_CLASS
             : "pointer-events-none fixed left-0 top-0 h-px w-px overflow-hidden opacity-0"
         }
         onMouseDown={(e) => {
@@ -506,7 +554,7 @@ export function CommandBarFrame({
           // Placement only: the cell draws its own surface (field, list,
           // card). A card here too drew a box around the palette's own
           // (founder, 11 Dec 2026). Width for a one-list palette.
-          className={COMMAND_BAR_BOX_CLASS}
+          className={host ? COMMAND_BAR_BARE_BOX_CLASS : COMMAND_BAR_BOX_CLASS}
         >
           {guard("start")}
           {srcDoc && (

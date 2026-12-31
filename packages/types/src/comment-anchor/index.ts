@@ -279,9 +279,9 @@ export type ScreenShown = z.infer<typeof ScreenShownSchema>;
 
 /**
  * WHAT WAS ON SCREEN when the person commented: what was shown, the route on
- * the pod's own origin, the build seen and the viewport (CSS pixels). No
- * screenshot in this slice (founder decision a918b09c). `selection` is the
- * text the person had selected, when the frame sends it.
+ * the pod's own origin, the build seen and the viewport (CSS pixels).
+ * `selection` is the text the person had selected, when the frame sends it.
+ * `screenshot` is a picture the person added (founder decision 83a6e701).
  */
 export const ScreenLocatorSchema = z
   .object({
@@ -303,6 +303,12 @@ export const ScreenLocatorSchema = z
         text: z.string().trim().min(1).max(SCREEN_SELECTION_MAX),
       })
       .strict()
+      .optional(),
+    /** A pod file (its id). Shape only: a reader fetches it through the file
+     *  door, under that reader's own floor. */
+    screenshot: z
+      .string()
+      .uuid("screenshot is a pod file id (a uuid)")
       .optional(),
   })
   .strict();

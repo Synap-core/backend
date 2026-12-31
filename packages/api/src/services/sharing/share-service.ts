@@ -60,7 +60,8 @@ import {
   ProjectMemberRepository,
   WorkspaceRepository,
   getActingAgentUserId,
-  personOfOwner,
+  liveRelationWhere,
+  personOwnsSpace,
 } from "@synap/database";
 import {
   entities,
@@ -697,7 +698,8 @@ export async function applyShare(
         and(
           eq(relations.sourceEntityId, target.id),
           eq(relations.targetEntityId, anchor.id),
-          eq(relations.type, VISIBLE_TO)
+          eq(relations.type, VISIBLE_TO),
+          liveRelationWhere()
         )
       )
       .limit(1);
@@ -1092,7 +1094,8 @@ export async function unshareResource(
         and(
           eq(relations.sourceEntityId, target.id),
           eq(relations.targetEntityId, anchor.id),
-          eq(relations.type, VISIBLE_TO)
+          eq(relations.type, VISIBLE_TO),
+          liveRelationWhere()
         )
       );
     for (const edge of edges) {
@@ -1804,7 +1807,8 @@ export async function listShares(
       .where(
         and(
           eq(relations.targetEntityId, anchor.id),
-          eq(relations.type, VISIBLE_TO)
+          eq(relations.type, VISIBLE_TO),
+          liveRelationWhere()
         )
       )
       .orderBy(desc(relations.createdAt))
@@ -1845,7 +1849,8 @@ export async function listShares(
         .where(
           and(
             eq(relations.sourceEntityId, target.id),
-            eq(relations.type, VISIBLE_TO)
+            eq(relations.type, VISIBLE_TO),
+            liveRelationWhere()
           )
         )
         .limit(cap);
@@ -2049,15 +2054,12 @@ export async function ownsWorkspace(
   workspaceId: string
 ): Promise<boolean> {
   const [ws] = await database
-    .select({ ownerId: workspaces.ownerId })
+    .select({ id: workspaces.id })
     .from(workspaces)
     .where(eq(workspaces.id, workspaceId))
     .limit(1);
   if (!ws) throw notFound("Workspace");
-  return (
-    ws.ownerId === userId ||
-    (await personOfOwner(database, userId)) === ws.ownerId
-  );
+  return personOwnsSpace(database, workspaceId, userId);
 }
 
 async function assertWorkspaceOwner(

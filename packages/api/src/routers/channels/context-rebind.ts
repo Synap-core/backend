@@ -5,8 +5,9 @@
  * bind and unbind approvals, `signal.unbindChannel`).
  *
  * A channel's context decides who reads it (`channelVisibilityWhere`): a
- * session's room is its roster's, an object's room follows its object, a
- * person's conversation follows its person. So a rebind is an ACCESS change,
+ * session's room is its roster's, an object's room follows its object, and an
+ * app key reads the conversations of the records it reads
+ * (`channelFollowsEntityWhere`). So a rebind is an ACCESS change,
  * and a member reaching the door was not enough (room wave, lane S):
  *
  *   1. a SESSION'S room (`focus_session`, stamped by its one mint) and an

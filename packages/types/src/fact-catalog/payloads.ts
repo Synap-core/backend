@@ -216,7 +216,7 @@ export const LinkTransitionPayload = z.looseObject({
 
 /** The status watcher's signal (`services/status/watcher.ts` `raise`). */
 export const StatusSignalPayload = z.looseObject({
-  /** stuck | late | approaching | hold_review_due | a dev signal. */
+  /** stuck | late | approaching | hold_review_due | quiet | a dev signal. */
   signal: z.string(),
   subjectType: z.string(),
   subjectId: id,
@@ -466,6 +466,15 @@ export const AccessRequestDecidedPayload = z.looseObject({
   requestId: id,
   status: z.enum(["allowed", "dismissed"]),
   decidedByUserId: id,
+});
+
+/**
+ * `automation.conversation_left_out`: it read less, a message did not start it,
+ * or the message named no conversation. Its person's own event, in no space.
+ */
+export const AutomationConversationLeftOutPayload = z.looseObject({
+  what: z.enum(["read", "start", "unnamed"]),
+  inSpace: z.boolean(),
 });
 
 /** `automation.turned_off`: the pod moved it to `error`; why, as its author reads it. */

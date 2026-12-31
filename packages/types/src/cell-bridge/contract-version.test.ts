@@ -35,6 +35,7 @@ import {
   CELL_BRIDGE_READ_OPS,
   CELL_BRIDGE_WRITE_OPS,
   CELL_BRIDGE_WRITE_WAIT_MS,
+  SEND_LINE_TARGET_KINDS,
   isCellBridgeSynapOnlyReadOp,
   FRAME_CONTEXT_RESULT_TYPE,
   FRAME_OPEN_KINDS,
@@ -61,6 +62,7 @@ import {
   FRAME_ROOM_EVENT_TYPE,
   SURFACE_CONTEXT_FIELDS,
   CELL_BRIDGE_PERSON_ONLY_READ_OPS,
+  ENTITY_AGGREGATE_FNS,
   FRAME_CONNECT_SOURCE_KIND,
   parseFrameOpen,
 } from "./index.js";
@@ -178,6 +180,11 @@ import {
  * 68 adds a document's comment threads (`comments.threads`).
  * 69 adds where a typed line could be sent and what the command bar keeps
  * (`palette.route`, `capture_text`, `keep_link`).
+ * 70 adds `entities.aggregate`'s `count`, and from 70 also the aggregate's
+ * fns (`aggregateFns`).
+ * 71 adds the ordered members of a record (`relations.members`).
+ * 72 adds the line the bar sends into a conversation (`sendLine.preview`,
+ * `send_line`).
  */
 const RECORDED_SHAPES: Record<number, string> = {
   2: "8e24b5185ac8d9d03739fc7af589ec8801e6f9da758a4125a7fd1c2dcb87b70b",
@@ -264,6 +271,14 @@ const RECORDED_SHAPES: Record<number, string> = {
   68: "319c5139f510396198437c688f09c6b30b2a23b5a53e7689de993dc3507d64eb",
   // 69: printed by this test in backend#3136's draft run.
   69: "2d227f9571e23ba4a21bca8f6d1aa1a3c8b81d7dfc9c9b3856d51e8010e524b5",
+  // 70 adds the aggregate's fns (`count`): this test's own shape code run with
+  // node on the devbox over the built types (the same script reproduces the
+  // recorded 69 hash); the devbox run checks it.
+  70: "058808cae03388934d9562c5ef5c46a80fc0502c371db1ac6c4f4cc73fd41af0",
+  // 71: printed by this test in backend#3187's draft run.
+  71: "a42357eaa7cb673ac20e38d6e0b7be3db33e8b33666d3ef56aa306d97cdaf448",
+  // 72: printed by this test on the devbox, on top of #3187.
+  72: "780f30fbd8eda9b8bb7dd09a17bcc35a7251e0e2dc4bc29f60bbc1d99b281b99",
 };
 
 describe("the frame contract's version", () => {
@@ -336,6 +351,7 @@ describe("the frame contract's version", () => {
             ...CELL_BRIDGE_PERSON_ONLY_READ_OPS,
             FRAME_CONNECT_SOURCE_KIND,
           ],
+          aggregateFns: ENTITY_AGGREGATE_FNS,
         })
       )
       .digest("hex");
@@ -632,6 +648,22 @@ describe("the frame contract at 69 (routes)", () => {
   });
 });
 
+describe("the frame contract at 70 (members)", () => {
+  it("is at least 70 from where a record's members could be read on (relations.members: the record and a page; unaffected by a project filter)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(70);
+    expect(CELL_BRIDGE_READ_OPS["relations.members"]).toEqual([
+      "id",
+      "limit",
+      "offset",
+    ]);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["relations.members"]).toBe(
+      "unaffected"
+    );
+    expect(CELL_BRIDGE_PROJECT_SPACE_OPS.has("relations.members")).toBe(false);
+    expect(CELL_BRIDGE_POD_LENS_OPS.has("relations.members")).toBe(false);
+  });
+});
+
 describe("the frame contract at 69 (keeps)", () => {
   it("is at least 69 from what the bar keeps on (capture_text, keep_link: the words alone, governed by the view's trust)", () => {
     expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(69);
@@ -640,7 +672,42 @@ describe("the frame contract at 69 (keeps)", () => {
     expect(CELL_BRIDGE_WRITE_WAIT_MS).toEqual({
       capture_text: 90_000,
       keep_link: 30_000,
+      send_line: 30_000,
     });
+  });
+});
+
+describe("the frame contract at 72 (the bar sends a line)", () => {
+  it("is at least 72 from who runs a conversation on (sendLine.preview: the target, Synap-only, read by id on the viewer's floor)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(72);
+    expect(CELL_BRIDGE_READ_OPS["sendLine.preview"]).toEqual([
+      "targetKind",
+      "targetId",
+    ]);
+    expect(isCellBridgeSynapOnlyReadOp("sendLine.preview")).toBe(true);
+    expect(CELL_BRIDGE_PROJECT_FILTER_OPS["sendLine.preview"]).toBe(
+      "unaffected"
+    );
+    // Not a pod-wide read: the target is named by its id.
+    expect(CELL_BRIDGE_POD_LENS_OPS.has("sendLine.preview")).toBe(false);
+  });
+
+  it("is at least 72 from a sent line on (send_line: the target, the words, one request id, the answered question; 30 s)", () => {
+    expect(CELL_BRIDGE_CONTRACT_VERSION).toBeGreaterThanOrEqual(72);
+    expect(CELL_BRIDGE_WRITE_OPS.send_line).toEqual({
+      targetKind: "string!",
+      targetId: "uuid!",
+      text: "text!",
+      clientRequestId: "uuid!",
+      answering: "uuid",
+    });
+    expect(CELL_BRIDGE_WRITE_WAIT_MS.send_line).toBe(30_000);
+    expect(SEND_LINE_TARGET_KINDS).toEqual([
+      "track",
+      "entity",
+      "document",
+      "session",
+    ]);
   });
 });
 

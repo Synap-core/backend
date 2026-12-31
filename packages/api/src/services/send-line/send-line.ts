@@ -451,7 +451,7 @@ export async function sendLineWords(p: {
       throw refuse(
         "PRECONDITION_FAILED",
         SEND_LINE_REFUSALS.noRoom,
-        "This session has no room to speak in. Nothing was sent."
+        "This session has no conversation yet. Nothing was sent."
       );
     }
     channelId = (

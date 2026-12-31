@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  cellOutsideOrigins,
   checkCellSource,
   formatCellSourceRefusal,
   HOST_PROVIDED_FRAME_SPECIFIERS,
@@ -332,5 +333,31 @@ describe("kit layers (frame contract v6)", () => {
       'import x from "@synap/kit/";',
     ])
       expect(frame(s), s).toEqual(["unprovided_import"]);
+  });
+});
+
+describe("cellOutsideOrigins: the sites a person is asked about", () => {
+  const source = [
+    'fetch("https://api.vendor.com/a");',
+    "fetch(`https://api.vendor.com/b?q=${encodeURIComponent(q)}`);",
+    'new WebSocket("wss://live.vendor.com/s");',
+    '// fetch("https://commented.example/x");',
+    'const LINK = "https://only-a-link.example";',
+  ].join("\n");
+
+  it("each requested origin once, in order; a comment or a link is not a request", () => {
+    expect(cellOutsideOrigins(source)).toEqual([
+      "https://api.vendor.com",
+      "wss://live.vendor.com",
+    ]);
+  });
+
+  it("leaves out what is allowed already, an https site covering its socket", () => {
+    expect(
+      cellOutsideOrigins(source, [
+        "https://live.vendor.com",
+        "https://api.vendor.com",
+      ])
+    ).toEqual([]);
   });
 });

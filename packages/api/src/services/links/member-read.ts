@@ -35,6 +35,7 @@ import {
   listableEntityWhere,
   ProfileResolutionService,
 } from "@synap/database";
+import { RELATIONS_MEMBERS_PAGE_MAX } from "@synap-core/types/cell-bridge";
 import {
   planEntityFields,
   type EffectivePropertyDef,
@@ -47,7 +48,7 @@ import { rowsOf } from "../../utils/execute-rows.js";
 import { memberPlanOf, parentComplete } from "../event-sync/member-progress.js";
 import { readRecordMemberProgress } from "../event-sync/sync-state-store.js";
 
-export const MEMBERS_PAGE_MAX = 100;
+export const MEMBERS_PAGE_MAX = RELATIONS_MEMBERS_PAGE_MAX;
 /** The most of its own fields one member row carries. */
 const ROW_FIELDS_MAX = 3;
 /** Fields one quiet line cannot say. */

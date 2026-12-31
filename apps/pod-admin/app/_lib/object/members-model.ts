@@ -90,11 +90,15 @@ export function membersCount(
 /** A number field that names its unit in its slug (`durationSeconds`) reads as a length of time. */
 const IN_SECONDS = /(^|[^a-z])seconds$|Seconds$/;
 
-/** One row's own fields as short texts, each with its field's name. */
+/**
+ * One row's own fields as short texts, each with its field's name. `short`:
+ * the value is a number or a length of time, which the row never cuts; only
+ * text gives way when the row is narrow.
+ */
 export function memberFacts(
   member: Pick<MemberItem, "title" | "kind" | "fields">,
   fieldDefs: MembersAnswer["fieldDefs"]
-): Array<{ key: string; label: string; value: string }> {
+): Array<{ key: string; label: string; value: string; short: boolean }> {
   const values = Object.fromEntries(
     member.fields.map((f) => [f.slug, f.value])
   );
@@ -110,6 +114,7 @@ export function memberFacts(
     return {
       key,
       label,
+      short: typeof raw === "number",
       value:
         typeof raw === "number" && IN_SECONDS.test(key)
           ? formatDuration(raw * 1000) || value

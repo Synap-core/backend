@@ -965,6 +965,12 @@ type ApproveManyItem = {
   relationsFailed?: ProposalExecutorResult["relationsFailed"];
   /** Parts the executor declined to apply, each a reviewer sentence — see ProposalExecutorResult. */
   refusals?: ProposalExecutorResult["refusals"];
+  /**
+   * Set only when the request ended with nothing applied because it was no
+   * longer needed (`applied: "none"`, with why): counted apart from the
+   * approved and the failed. `approveSession` goes on past such a step.
+   */
+  effect?: { applied: "none"; reason: string };
   /** A new invitation's email: did it go — see ProposalExecutorResult. */
   invitation?: ProposalExecutorResult["invitation"];
   /**
@@ -1210,6 +1216,16 @@ async function approveOneOfMany(args: {
         reasonCode: "PARTIAL_APPLY",
         partial: result.partial,
       };
+    } else if (result.effect?.applied === "none") {
+      // Nothing was applied, on purpose, and the executor says why (a request
+      // whose records moved on): nothing went wrong, so it is not a failure,
+      // and `effect` says it is not an approval either.
+      return {
+        proposalId,
+        success: true,
+        effect: result.effect,
+        refusals: [result.effect.reason],
+      };
     } else {
       // The shared door returned a falsy `success` WITHOUT throwing, so
       // there is no `TRPCError` to read a code off. This is the one
@@ -1319,6 +1335,14 @@ export const proposalsRouter = router({
          */
         excludeBookkeeping: z.boolean().optional(),
         /**
+         * Leave out proposals filed under an undecided agent DRAFT session,
+         * as `groups` does for the needs-you count
+         * (`notUnderTriagePendingSessionWhere`, the one triage rule): a queue
+         * that lists or approves everything waiting must not reach into a
+         * draft nobody accepted. In SQL, so drafts never fill the page.
+         */
+        excludeDraftSessions: z.boolean().optional(),
+        /**
          * Filter to proposals produced by a specific automation's runs.
          * Resolved through `automation_step_runs`/`automation_runs`
          * (`proposals.stepRunId` → `runId` → `automationId`) — `proposals`
@@ -1399,6 +1423,10 @@ export const proposalsRouter = router({
 
       if (input.excludeBookkeeping) {
         conditions.push(notSessionBookkeepingWhere());
+      }
+
+      if (input.excludeDraftSessions) {
+        conditions.push(notUnderTriagePendingSessionWhere(proposals.sessionId));
       }
 
       /** Filter to proposals with a specific correlationId (used to link back to focus sessions) */

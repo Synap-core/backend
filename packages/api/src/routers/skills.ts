@@ -6,6 +6,7 @@
  * Skills are stored in the backend, executed in the Intelligence Service.
  */
 
+import { withoutWebhookToken } from "../services/tools/webhook-token.js";
 import { proofCheckedByApproval } from "../utils/presence-input.js";
 import {
   bornOnUnlessUnproved,
@@ -28,6 +29,7 @@ import {
   getActingAgentUserId,
   ownerAndActor,
   readPodInternalDefault,
+  setSkillVersionContext,
   userVisibleWhere,
   type OwnerAndActor,
   type SQL,
@@ -2227,6 +2229,8 @@ export const skillsRouter = router({
       // The write and its fact commit together (durable events W-d2), on
       // both paths.
       const { updated: _updated, owed } = await db.transaction(async (tx) => {
+        // Who wrote these words: the row keeps its owner whoever edits it.
+        await setSkillVersionContext(tx, { authorId: userId });
         let rows: Awaited<ReturnType<typeof writeSkillRow>>;
         if (filedBase) {
           const [current] = await tx
@@ -2965,7 +2969,7 @@ export const skillsRouter = router({
       const requiredTools = toolIds.length
         ? await db.select().from(tools).where(inArray(tools.id, toolIds))
         : [];
-      return { skill, tools: requiredTools };
+      return { skill, tools: requiredTools.map(withoutWebhookToken) };
     }),
 
   /**

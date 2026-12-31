@@ -30,6 +30,7 @@ import {
   lte,
   profiles,
   relations,
+  liveRelationWhere,
 } from "@synap/database";
 import { isRelationDependencyType } from "@synap-core/types/connections";
 import { AccessContext, scopedDb } from "../../access/index.js";
@@ -163,7 +164,8 @@ async function newestRelationEdges(
         inArray(anchor, [...ids]),
         isNotNull(other),
         types ? inArray(relations.type, [...types]) : undefined,
-        scopedDb(access).predicate(relations)
+        scopedDb(access).predicate(relations),
+        liveRelationWhere()
       )
     )
     .as("ranked");

@@ -11,7 +11,8 @@
  *     `in` to it, counting only the other ends the reader may read and that
  *     are listed (never a demo or probe row);
  *   · `property` — a property present (or one of `in`) on the thing, or for
- *     a role on the role it wears first, then on the thing.
+ *     a role on the role it wears first, then on the thing; a list of
+ *     properties is met by any one of them.
  * Each unmet one is a `requirement` source with its `blockerKey`, its
  * `clearedBy` and its owner's ball, which `deriveThingBlocker` orders with
  * every other wait.
@@ -37,10 +38,12 @@ import {
   isNull,
   listableEntityWhere,
   ProfileResolutionService,
+  liveRelationWhere,
 } from "@synap/database";
 import { entityFacets, profiles, relations } from "@synap/database/schema";
 import {
   findLifecycleOption,
+  requirementProperties,
   type LifecycleOptionRequirement,
 } from "@synap-core/types/lifecycle";
 import type { WaitingOnSource } from "@synap-core/types/units";
@@ -198,14 +201,15 @@ export async function readRequirementSources(
         !(thing.profileSlug && r.forKinds.includes(thing.profileSlug))
       )
         continue;
-      // A role's own value first (it is what the role wears), else the thing's.
+      // A role's own value first (it is what the role wears), else the
+      // thing's; of a list, any one property is enough.
       const met =
         r.kind === "property"
-          ? propertyMet(
-              propertyMet(worn[r.property])
-                ? worn[r.property]
-                : own[r.property],
-              r.in
+          ? requirementProperties(r).some((name) =>
+              propertyMet(
+                propertyMet(worn[name]) ? worn[name] : own[name],
+                r.in
+              )
             )
           : null;
       pending.push({
@@ -282,6 +286,7 @@ async function countLinks(
       .where(
         and(
           eq(relations.sourceKind, "entity"),
+          liveRelationWhere(),
           eq(relations.targetKind, "entity"),
           inArray(thingCol, [...new Set(mine.map((a) => a.entityId))]),
           inArray(relations.type, [...new Set(mine.map((a) => a.relation))]),

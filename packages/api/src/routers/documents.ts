@@ -15,7 +15,6 @@ import {
 } from "../services/document-delete/delete-document.js";
 import { restoreDocument } from "../services/document-delete/restore-document.js";
 import {
-  podAdminProcedure,
   podProcedure,
   protectedProcedure,
   router,
@@ -77,6 +76,7 @@ import {
   loadEditableDocument,
   loadReadableDocument,
 } from "../utils/document-edit-access.js";
+import { AccessContext, scopedDb } from "../access/index.js";
 import { rosterReadFor } from "../access/session-visibility.js";
 import {
   readDocumentOwner,
@@ -509,14 +509,21 @@ export const documentsRouter = router({
       if (!parsed.ok) {
         throw new TRPCError({ code: "BAD_REQUEST", message: parsed.problem });
       }
-      const source = await loadReadableDocument(userId, input.documentId);
-      // The page lands where its document lives; writing there is checked on
-      // that space, never on a request-supplied id.
+      // The version its maker may read, as `get` answers it: the release for
+      // who reads releases only (none yet: NO_RELEASE), else the text as it is.
+      const { document: source, ...body } = await readDocumentAt(
+        userId,
+        input.documentId,
+        undefined
+      );
+      // What is written is the PAGE, which is its maker's (`ownerId`) and lands
+      // where its document lives: writing there is checked on that space, never
+      // on a request-supplied id. Who may only read a document in no space
+      // makes a page of their own; nothing here writes to the document.
       await assertWorkspaceWrite(db, userId, {
         workspaceId: source.workspaceId,
         ownerId: userId,
       });
-      const body = await readCurrentDocumentBody(source);
       if (body.omitted || !readsAsMarkdown(source, body.content)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -565,7 +572,13 @@ export const documentsRouter = router({
    * them anyone can open (`services/make-page/made-pages.ts`).
    */
   madePages: protectedProcedure
-    .input(z.object({ documentId: z.string().uuid() }))
+    .input(
+      z.object({
+        documentId: z.string().uuid(),
+        /** Which exist, and nothing of who can open them: one query. */
+        names: z.boolean().optional(),
+      })
+    )
     .query(async ({ ctx, input }) => {
       const userId = requireUserId(ctx.userId);
       await loadReadableDocument(userId, input.documentId);
@@ -576,7 +589,8 @@ export const documentsRouter = router({
           source: ctx.source ?? null,
           keyType: ctx.keyType ?? null,
         },
-        input.documentId
+        input.documentId,
+        { names: input.names }
       );
     }),
 
@@ -1374,29 +1388,43 @@ export const documentsRouter = router({
         ilike(documents.title, "%.markdown")
       );
 
-      const docs = await db
-        .select({
-          id: documents.id,
-          title: documents.title,
-          type: documents.type,
-          mimeType: documents.mimeType,
-          updatedAt: documents.updatedAt,
-          createdAt: documents.createdAt,
-          size: documents.size,
-          userId: documents.userId,
-          scope: documents.scope,
-          refreshAutomationId: documents.refreshAutomationId,
-        })
-        .from(documents)
-        .where(input.markdownOnly ? and(base, markdownish) : base)
-        .orderBy(desc(documents.updatedAt))
-        .limit(input.limit);
+      const docs = await scopedDb(AccessContext.from(ctx)).findMany<
+        Pick<
+          typeof documents.$inferSelect,
+          | "id"
+          | "title"
+          | "type"
+          | "mimeType"
+          | "updatedAt"
+          | "createdAt"
+          | "size"
+          | "userId"
+          | "scope"
+          | "refreshAutomationId"
+        >
+      >(documents, {
+        columns: {
+          id: true,
+          title: true,
+          type: true,
+          mimeType: true,
+          updatedAt: true,
+          createdAt: true,
+          size: true,
+          userId: true,
+          scope: true,
+          refreshAutomationId: true,
+        },
+        where: input.markdownOnly ? and(base, markdownish) : base,
+        orderBy: [desc(documents.updatedAt)],
+        limit: input.limit,
+      });
 
       return { documents: docs, total: docs.length };
     }),
 
   /**
-   * Read document body for admin preview. Workspace members; UTF-8 text / markdown only (no PDF/DOCX).
+   * Read a document of the space, by the document rule; UTF-8 text / markdown only (no PDF/DOCX).
    */
   getInWorkspace: workspaceProcedure
     .input(z.object({ documentId: z.string().uuid() }))
@@ -1409,19 +1437,12 @@ export const documentsRouter = router({
         });
       }
 
-      const [document] = await db
-        .select(documentReadColumns)
-        .from(documents)
-        .where(
-          and(
-            eq(documents.id, input.documentId),
-            eq(documents.workspaceId, workspaceId),
-            isNull(documents.deletedAt)
-          )
-        )
-        .limit(1);
+      const document = await loadReadableDocument(
+        requireUserId(ctx.userId),
+        input.documentId
+      );
 
-      if (!document) {
+      if (document.workspaceId !== workspaceId) {
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Document not found in this workspace.",
@@ -1470,120 +1491,6 @@ export const documentsRouter = router({
           language: document.language,
           mimeType: document.mimeType,
           updatedAt: document.updatedAt,
-        },
-        content,
-      };
-    }),
-
-  /**
-   * Pod-admin document listing across all workspaces.
-   * Markdown-safe mode focuses on markdown/text files.
-   */
-  listGlobal: podAdminProcedure
-    .input(
-      z.object({
-        markdownOnly: z.boolean().default(true),
-        limit: z.number().min(1).max(500).default(200),
-      })
-    )
-    .query(async ({ input }) => {
-      const base = and(
-        isNull(documents.deletedAt),
-        isNotNull(documents.storageKey)
-      );
-
-      const markdownish = or(
-        eq(documents.type, "markdown"),
-        eq(documents.type, "text"),
-        ilike(documents.title, "%.md"),
-        ilike(documents.title, "%.markdown")
-      );
-
-      const docs = await db
-        .select({
-          id: documents.id,
-          title: documents.title,
-          type: documents.type,
-          mimeType: documents.mimeType,
-          updatedAt: documents.updatedAt,
-          createdAt: documents.createdAt,
-          size: documents.size,
-          userId: documents.userId,
-          workspaceId: documents.workspaceId,
-        })
-        .from(documents)
-        .where(input.markdownOnly ? and(base, markdownish) : base)
-        .orderBy(desc(documents.updatedAt))
-        .limit(input.limit);
-
-      return { documents: docs, total: docs.length };
-    }),
-
-  /**
-   * Pod-admin text/markdown preview across all workspaces.
-   */
-  getGlobal: podAdminProcedure
-    .input(z.object({ documentId: z.string().uuid() }))
-    .query(async ({ input }) => {
-      const [document] = await db
-        .select(documentReadColumns)
-        .from(documents)
-        .where(
-          and(eq(documents.id, input.documentId), isNull(documents.deletedAt))
-        )
-        .limit(1);
-
-      if (!document) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Document not found.",
-        });
-      }
-
-      if (!document.storageKey) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "This document has no file storage (e.g. whiteboard). Open it in Synap Browser.",
-        });
-      }
-
-      if (document.type === "pdf" || document.type === "docx") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Admin preview does not support PDF or Word files.",
-        });
-      }
-
-      const title = document.title ?? "";
-      const allowedType =
-        document.type === "markdown" ||
-        document.type === "text" ||
-        document.type === "code" ||
-        /\.md$/i.test(title) ||
-        /\.markdown$/i.test(title);
-
-      if (!allowedType) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "Admin preview supports markdown, plain text, and code files only.",
-        });
-      }
-
-      const contentBuffer = await storage.downloadBuffer(document.storageKey);
-      const content = contentBuffer.toString("utf-8");
-
-      return {
-        document: {
-          id: document.id,
-          title: document.title,
-          type: document.type,
-          language: document.language,
-          mimeType: document.mimeType,
-          updatedAt: document.updatedAt,
-          workspaceId: document.workspaceId,
-          userId: document.userId,
         },
         content,
       };

@@ -4,7 +4,7 @@
  * account finds that space through `settings.linkedAgentId`; a person's
  * account never lands in an agent's space they own.
  *
- * Real: the home query on PGlite (workspaces from the drizzle schema).
+ * Real: the home query on PGlite (the tables from the drizzle schema).
  */
 import { describe, it, expect, vi, beforeAll } from "vitest";
 
@@ -25,7 +25,7 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: drizzle(client, { schema }) };
 });
 
-import { workspaces } from "@synap/database/schema";
+import { users, workspaceMembers, workspaces } from "@synap/database/schema";
 import { pgliteSchemaDdl } from "../../__tests__/pglite-ddl.js";
 
 const { accountHomeWorkspace } = await import("./account-home-workspace.js");
@@ -37,7 +37,7 @@ const PERSONAL = "11111111-1111-4111-8111-111111111111";
 const AGENT_SPACE = "22222222-2222-4222-8222-222222222222";
 
 beforeAll(async () => {
-  await h.client!.exec(pgliteSchemaDdl([workspaces]));
+  await h.client!.exec(pgliteSchemaDdl([workspaces, workspaceMembers, users]));
   // The agent's space is the OLDER one: a person's account must still skip it.
   await h.client!.query(
     `insert into workspaces (id, name, owner_id, workspace_type, settings, created_at)

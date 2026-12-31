@@ -709,6 +709,10 @@ export {
   coverEventEndWaits,
   eventEndWaitEffect,
 } from "./services/event-end/run-event-end.js";
+// "...and the record matches": the list door's compiler, for the matcher.
+export { recordClauseWhere } from "./utils/record-clause-where.js";
+export { askAboutFactWaitEffect } from "./services/dev-loop/ask-after-wait.js";
+export { coverPendingAsks } from "./services/dev-loop/cover-pending-asks.js";
 export {
   coverDateReachedWaits,
   dateReachedWaitEffect,

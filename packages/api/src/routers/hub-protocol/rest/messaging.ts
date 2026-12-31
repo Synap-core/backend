@@ -37,6 +37,10 @@ import type { MessagingAccount as DbMessagingAccount } from "@synap/database";
 
 import { getMessagingConnector } from "../../../connectors/index.js";
 import {
+  callerOwnsMessagingAccount,
+  podHasSeveralMembers,
+} from "../../../connectors/messaging-account-scope.js";
+import {
   describeMessagingService,
   UNIPILE_NOT_CONFIGURED_MESSAGE,
 } from "../../../connectors/unipile-connection.js";
@@ -415,9 +419,12 @@ export function registerMessagingRoutes(app: HubHono): void {
         // retired v1 Unipile account), claim the live accounts no one else
         // holds.
         // write-gate: ungated by design — mirrors the provider's live account list into the caller's own rows (only accounts no one holds); no content, nothing a proposal could ask the person about.
+        // Only on a pod of one person: with several, an account nobody holds
+        // could be anyone's, and is claimed only through the hosted sign-in.
         if (
           liveAccounts.length > 0 &&
-          !dbAccounts.some((row) => liveByExternalId.has(row.externalId))
+          !dbAccounts.some((row) => liveByExternalId.has(row.externalId)) &&
+          !(await podHasSeveralMembers())
         ) {
           const held = new Set(
             (
@@ -587,8 +594,22 @@ export function registerMessagingRoutes(app: HubHono): void {
             .filter((row) => row.userId !== userId)
             .map((row) => row.externalId)
         );
+        // With several people on the pod, an account nobody holds is not
+        // claimed here: it could be anyone's, and is claimed only through the
+        // hosted sign-in. The caller's own rows are still refreshed.
+        const severalMembers = await podHasSeveralMembers();
+        const heldByCaller = new Set(
+          (
+            await db.query.messagingAccounts.findMany({
+              columns: { externalId: true },
+              where: eq(messagingAccounts.userId, userId),
+            })
+          ).map((row) => row.externalId)
+        );
         const mine = liveAccounts.filter(
-          (account) => !heldByOthers.has(account.externalId)
+          (account) =>
+            !heldByOthers.has(account.externalId) &&
+            (!severalMembers || heldByCaller.has(account.externalId))
         );
 
         // write-gate: ungated by design — mirrors the provider's status and name of the caller's own accounts into their rows and claims only accounts no one holds; no content, the GET above does the same on every read.
@@ -1042,7 +1063,10 @@ export function registerMessagingRoutes(app: HubHono): void {
             where: and(
               eq(channels.channelType, ChannelType.EXTERNAL),
               eq(channels.contextObjectType, "entity"),
-              eq(channels.contextObjectId as any, resolvedEntityId)
+              eq(channels.contextObjectId as any, resolvedEntityId),
+              // Reading the record is not reading the conversations with it:
+              // only the caller's own (the one channel floor).
+              channelVisibilityWhere(userId)
             ),
           });
 
@@ -1056,6 +1080,7 @@ export function registerMessagingRoutes(app: HubHono): void {
           const userAccountByProvider = new Map(
             userAccounts.map((a) => [a.provider, a])
           );
+          const ownAccountIds = new Set(userAccounts.map((a) => a.externalId));
 
           // Build per-channel metadata; determine effective account per channel
           type ConvSummary = {
@@ -1077,8 +1102,12 @@ export function registerMessagingRoutes(app: HubHono): void {
             const meta = (ch.metadata ?? {}) as ChannelMetadata;
             const provider = ch.externalSource ?? "";
             const ownAccount = userAccountByProvider.get(provider);
+            // The live read below runs as this account, so it is always one
+            // of the caller's own, never the channel owner's.
             const effectiveAccountId =
-              ownAccount?.externalId ?? meta.accountId ?? "";
+              meta.accountId && ownAccountIds.has(meta.accountId)
+                ? meta.accountId
+                : (ownAccount?.externalId ?? "");
             return {
               ch,
               meta,
@@ -1119,8 +1148,12 @@ export function registerMessagingRoutes(app: HubHono): void {
                 participantName:
                   match?.participantName ?? meta.participantName ?? "Unknown",
                 participantExternalId: match?.participantExternalId ?? "",
-                lastMessageAt: match?.lastMessageAt ?? new Date().toISOString(),
-                lastMessagePreview: match?.lastMessagePreview ?? "",
+                lastMessageAt:
+                  match?.lastMessageAt ??
+                  meta.lastMessageAt ??
+                  new Date().toISOString(),
+                lastMessagePreview:
+                  match?.lastMessagePreview ?? meta.lastMessagePreview ?? "",
                 unread: match?.unread ?? false,
                 accountId: effectiveAccountId,
                 readOnly,
@@ -1658,14 +1691,7 @@ export function registerMessagingRoutes(app: HubHono): void {
       // SECURITY — verify the requested provider account belongs to the caller
       // before streaming its live messages. Without this, any caller could read
       // another user's conversation by passing that account's id (IDOR).
-      const ownAccount = await db.query.messagingAccounts.findFirst({
-        where: and(
-          eq(messagingAccounts.userId, userId),
-          eq(messagingAccounts.externalId, accountId)
-        ),
-        columns: { id: true },
-      });
-      if (!ownAccount) {
+      if (!(await callerOwnsMessagingAccount(userId, accountId))) {
         return c.json({ error: "Account not found" }, 404);
       }
       try {
@@ -1777,14 +1803,7 @@ export function registerMessagingRoutes(app: HubHono): void {
       // `GET .../messages`. A connector that sends as no account
       // (`requiresAccount()` false) ignores the id, so none is demanded.
       if (connector.requiresAccount()) {
-        const ownAccount = await db.query.messagingAccounts.findFirst({
-          where: and(
-            eq(messagingAccounts.userId, userId),
-            eq(messagingAccounts.externalId, accountId)
-          ),
-          columns: { id: true },
-        });
-        if (!ownAccount)
+        if (!(await callerOwnsMessagingAccount(userId, accountId)))
           return c.json({ error: "Account not found" }, 404) as never;
       }
       try {

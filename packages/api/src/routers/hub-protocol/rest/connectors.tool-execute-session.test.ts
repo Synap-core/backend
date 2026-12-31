@@ -29,6 +29,7 @@ vi.mock("../../../connectors/external-dispatch.js", () => ({
 // Only the two sibling imports this route file pulls in beyond the dispatcher.
 vi.mock("../../../connectors/materialize-tools.js", () => ({
   materializeConnectorTools: async () => ({}),
+  providersAwaitingInstall: async () => new Set<string>(),
 }));
 vi.mock(
   "../../../services/capabilities/capability-nango-sync.js",
@@ -37,6 +38,15 @@ vi.mock(
     detachNangoConnectionRegistry: async () => {},
   })
 );
+
+// Whose session it is has its own test (`body-session-id.pglite.test.ts`).
+vi.mock("../_middleware/session.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  sessionOfWrite: async (
+    c: { get: (key: string) => unknown },
+    named?: string
+  ) => named ?? c.get("sessionId"),
+}));
 
 const { registerConnectorsRoutes } = await import("./connectors.js");
 

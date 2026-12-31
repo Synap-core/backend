@@ -35,7 +35,10 @@ import { VoiceSetupPopover } from "./voice-setup";
 
 // ─── Attach ─────────────────────────────────────────────────────────────────
 
-export function useAttachment() {
+export function useAttachment(
+  /** Why a picked file can't ride here; null = it can. */
+  problemOf: (file: File) => Words | null = attachmentProblem
+) {
   const [file, setFile] = useState<File | null>(null);
   const [problem, setProblem] = useState<Words | null>(null);
   return {
@@ -44,7 +47,7 @@ export function useAttachment() {
     /** A picked file rides only if it can: a refused one is said, not held. */
     pick(picked: File | null) {
       if (!picked) return;
-      const why = attachmentProblem(picked);
+      const why = problemOf(picked);
       setProblem(why);
       if (!why) setFile(picked);
     },
@@ -64,18 +67,23 @@ export function AttachControl({
   attach,
   isDisabled,
   size = "md",
+  picture = false,
 }: {
   attach: Attachment;
   isDisabled?: boolean;
   size?: "sm" | "md";
+  /** Offer pictures only (the input's own check is `pictureProblem`). */
+  picture?: boolean;
 }) {
   const t = useT(COMMAND_BAR_CATALOGS);
+  const label = t(picture ? "attach.picture" : "attach.add");
   const input = useRef<HTMLInputElement | null>(null);
   return (
     <>
       <input
         ref={input}
         type="file"
+        accept={picture ? "image/*" : undefined}
         hidden
         tabIndex={-1}
         aria-hidden
@@ -86,13 +94,13 @@ export function AttachControl({
           e.target.value = "";
         }}
       />
-      <Tooltip content={t("attach.add")} {...ICON_TIP}>
+      <Tooltip content={label} {...ICON_TIP}>
         <Button
           isIconOnly
           radius="full"
           variant="light"
           size={size}
-          aria-label={t("attach.add")}
+          aria-label={label}
           data-attach-control
           isDisabled={isDisabled}
           onPress={() => input.current?.click()}

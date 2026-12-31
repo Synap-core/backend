@@ -1,5 +1,5 @@
 /**
- * Who a made page is shared with BY NAME, as state: pure (no React, no
+ * Who a web page is shared with BY NAME, as state: pure (no React, no
  * reads). What it reads is `shares.listPageShares`; what a share did is
  * `shares.sharePage` (`services/sharing/page-share.ts` on the pod).
  *
@@ -9,6 +9,7 @@
 
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "@synap-core/api-types";
+import { isShownChanged } from "./page-sending-model";
 
 type Out = inferRouterOutputs<AppRouter>["shares"];
 export type PageShareListing = Out["listPageShares"];
@@ -18,7 +19,7 @@ export type PagePerson = PageShareListing["people"][number];
 export const PEOPLE_SHOWN = 2;
 
 export type PeopleRead =
-  /** Not asked yet, or not a made page. */
+  /** Not asked yet, or not a web page. */
   | { state: "idle" }
   | { state: "loading" }
   | { state: "failed" }
@@ -35,7 +36,7 @@ export function peopleReadOf(input: {
   if (!input.asked) return { state: "idle" };
   const code = input.error?.data?.code;
   if (code === "FORBIDDEN") return { state: "refused", why: "notAllowed" };
-  // A page the pod just made is always a page: what it lacks is a space.
+  // Asked for a page only: what it lacks is a space.
   if (code === "BAD_REQUEST") return { state: "refused", why: "noSpace" };
   if (input.error) return { state: "failed" };
   return input.data
@@ -93,6 +94,15 @@ export function endDateToSend(input: {
 }
 
 type PersonInvite = Exclude<Out["sharePage"], { status: "proposed" }>["person"];
+/** What sharing a page, or a copy of a view (which has no end date), answered. */
+type SharedAnswer =
+  | { status: "proposed"; proposalId: string }
+  | {
+      status: "created" | "updated" | "exists";
+      email: string;
+      person: PersonInvite;
+      expiresAt?: Date | string | null;
+    };
 /** What the pod knows of an email it can't say went. */
 export type InviteMailIssue = NonNullable<PersonInvite["emailIssue"]>;
 
@@ -117,10 +127,7 @@ export type PageInvite =
   | { kind: "joined"; email: string }
   | { kind: "proposed"; email: string };
 
-export function pageInviteOf(
-  result: Out["sharePage"],
-  email: string
-): PageInvite {
+export function pageInviteOf(result: SharedAnswer, email: string): PageInvite {
   if (result.status === "proposed") return { kind: "proposed", email };
   const { person } = result;
   switch (person.status) {
@@ -140,7 +147,7 @@ export function pageInviteOf(
             issue: person.emailIssue ?? "not_sent",
             email: result.email,
             token: person.token ?? null,
-            until: earliest(person.expiresAt, result.expiresAt),
+            until: earliest(person.expiresAt, result.expiresAt ?? null),
           };
   }
 }
@@ -153,6 +160,10 @@ const earliest = (...ends: (Date | string | null)[]): Date | null => {
 export type PeopleFailure =
   /** The page could not be read first, or has no version: nothing was asked. */
   | "notRead"
+  /** The page is not what was shown any more: nothing was sent. */
+  | "pageChanged"
+  /** The page has changes no version holds, and they could not be saved. */
+  | "notSaved"
   | "noVersion"
   /** The pod refused, and said why: nothing was done. */
   | "changed"
@@ -188,6 +199,7 @@ export function peopleFailureOf(error: unknown): PeopleFailure {
   switch (e?.data?.code) {
     // The list moved under it.
     case "CONFLICT":
+      return isShownChanged(error) ? "pageChanged" : "changed";
     case "NOT_FOUND":
       return "changed";
     case "FORBIDDEN":

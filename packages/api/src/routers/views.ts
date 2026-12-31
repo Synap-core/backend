@@ -40,6 +40,7 @@ import {
   documentVersions,
   entities,
   profiles,
+  liveRelationWhere,
   relations,
   profileScopeConditions,
   loadFacetSlugsBatch,
@@ -53,6 +54,7 @@ import {
   storedVersionValues,
   uploadDocumentVersionSnapshot,
   projectMembers,
+  resourceShares,
   listableEntityWhere,
   holdEchoes,
   getRequestGrant,
@@ -74,9 +76,15 @@ import { paginatedInput, buildPaginatedResponse } from "../utils/pagination.js";
 import { resolveFacetVisibilityScope } from "../utils/workspace-membership.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { projectLensWhere, accessScopeWhere } from "../utils/project-scope.js";
+import { relationFilterFloor } from "../access/entity-read-floor.js";
+import { withReaderDays } from "../utils/entity-list-filters.js";
 import { membersOfWhere, readMembersOf } from "../utils/members-of-scope.js";
 import { escapeLikePattern } from "../utils/like-pattern.js";
-import { viewPinFor, withStoredSharePin } from "../utils/view-share-pin.js";
+import {
+  viewPinFor,
+  metadataKeepingSharePin,
+  withoutSharePin,
+} from "../utils/view-share-pin.js";
 import {
   viewReadableWhere,
   exposedViewMemberWhere,
@@ -87,6 +95,7 @@ import {
   isProjectBoardManager,
 } from "../utils/project-board.js";
 import { recordSessionArtifact } from "../services/focus-sessions/record-session-artifact.js";
+import { revokeRows } from "../services/sharing/page-share-rows.js";
 import { loadVisibleProject } from "../services/projects/load-visible-project.js";
 import {
   ScopedBoardError,
@@ -212,7 +221,7 @@ function viewLensWhere(
 // role-as-lens (facetLens) + full exposure (project + visible_to). Previously
 // hand-rolled with owner-only pod-wide + project-only exposure, so a role-shared
 // entity was invisible in a co-member's view while showing in their list.
-function entityLensWhereForViews(
+export function entityLensWhereForViews(
   userId: string,
   lens: string | null | undefined,
   includePodWide: boolean
@@ -908,7 +917,7 @@ export const viewsRouter = router({
       const baseMetadata = {
         entityCount: 0,
         createdBy: ctx.userId,
-        ...withStoredSharePin(input.metadata ?? {}),
+        ...withoutSharePin(input.metadata ?? {}),
       };
 
       // Canvas views need a yjsRoomId for Yjs collaboration
@@ -1499,11 +1508,13 @@ export const viewsRouter = router({
         const filterCompiler = new ViewFilterCompiler(dbInstance);
         try {
           const compiledFilters = await filterCompiler.compileFilters(
-            filters,
+            // A day relative to today is the viewer's day, in their zone.
+            await withReaderDays(filters, ctx.userId),
             view.scopeProfileIds,
             propertyMetaMap,
             ctx.workspaceId,
-            statusSubject
+            statusSubject,
+            relationFilterFloor(ctx.userId)
           );
 
           if (compiledFilters) {
@@ -1629,7 +1640,8 @@ export const viewsRouter = router({
               .where(
                 and(
                   inArray(relations.sourceEntityId, entityIds),
-                  inArray(relations.targetEntityId, entityIds)
+                  inArray(relations.targetEntityId, entityIds),
+                  liveRelationWhere()
                 )
               )
           : [];
@@ -1768,7 +1780,7 @@ export const viewsRouter = router({
         await db
           .update(views)
           .set({
-            metadata: withStoredSharePin(input.metadata, view.metadata),
+            metadata: metadataKeepingSharePin(input.metadata),
             updatedAt: new Date(),
           })
           .where(eq(views.id, input.id));
@@ -1919,7 +1931,10 @@ export const viewsRouter = router({
             snapshotUpdatedAt: input.snapshotUpdatedAt,
             // Merge the metadata patch onto existing metadata (never replace).
             metadata: input.metadata
-              ? withStoredSharePin({ ...metadata, ...input.metadata }, metadata)
+              ? (metadataKeepingSharePin({
+                  ...metadata,
+                  ...input.metadata,
+                }) as unknown as Record<string, unknown>)
               : undefined,
           },
           ctx.userId,
@@ -2165,6 +2180,12 @@ export const viewsRouter = router({
           ctx.userId,
           fact
         );
+        // Copies of it sent to people stop with it.
+        await revokeRows(
+          tx,
+          eq(resourceShares.resourceId, input.id),
+          ctx.userId
+        );
         return oweEvent(tx, {
           ...owedOf(fact),
           subjectType: "view",
@@ -2250,10 +2271,7 @@ export const viewsRouter = router({
       await db
         .update(views)
         .set({
-          metadata: {
-            ...metadata,
-            entityOrders,
-          },
+          metadata: metadataKeepingSharePin({ ...metadata, entityOrders }),
           updatedAt: new Date(),
         })
         .where(eq(views.id, input.viewId));

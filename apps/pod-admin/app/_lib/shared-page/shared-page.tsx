@@ -25,7 +25,7 @@ export function SharedPage({ shareId }: { shareId: string }) {
   const locale = ambientCatalogLocale();
   const t = sharedPageT(locale);
   const read = trpc.shares.openPage.useQuery(
-    { shareId },
+    { shareId, locale },
     {
       gcTime: 0,
       retry: (count, err) => !MISSES.has(err.data?.code ?? "") && count < 2,
@@ -55,6 +55,13 @@ export function SharedPage({ shareId }: { shareId: string }) {
                   ? t("sharedBy", { name: shared.sharedBy, date })
                   : t("sharedOn", { date })}
               </p>
+              {shared.copy && (
+                <p className="type-meta text-foreground/65">
+                  {t(shared.copy.more ? "copy.first" : "copy.all", {
+                    rows: shared.copy.rows,
+                  })}
+                </p>
+              )}
             </header>
             <PublishedPageFrame page={shared.page} title={title} />
           </article>

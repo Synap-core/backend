@@ -60,6 +60,7 @@ vi.mock("../../lib/trpc", async () => ({
           error: null,
         }),
       },
+      saveVersion: { useMutation: () => ({}) },
       exportPdf: {
         useMutation: () => ({
           isPending: false,
@@ -217,8 +218,8 @@ describe("Share in the reader: one state, held outside the popovers", () => {
   });
 });
 
-describe("a page made from a document, on its own page", () => {
-  const openShareOf = async (madePage: boolean) => {
+describe("a web page, on its own address", () => {
+  const openShareOf = async (webPage: boolean) => {
     h.type = "html";
     h.copy = {
       availability: "allowed",
@@ -238,7 +239,7 @@ describe("a page made from a document, on its own page", () => {
           layout="fill"
           header={{ kind: "document", title: "Q3 page" }}
           shareDocumentId="p1"
-          shareMadePage={madePage}
+          shareWebPage={webPage}
         >
           <p>body</p>
         </OpenReader>
@@ -251,7 +252,7 @@ describe("a page made from a document, on its own page", () => {
     expect(await openShareOf(true)).toContain("Stop sharing");
   });
 
-  it("any other stored page still says it cannot be published", async () => {
+  it("a page that is the body of something else still says it cannot be published", async () => {
     const text = await openShareOf(false);
     expect(text).toContain("Only a text document");
     expect(text).not.toContain("Stop sharing");

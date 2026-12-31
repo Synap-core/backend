@@ -178,6 +178,10 @@ vi.mock("@synap/database", async (importOriginal) => ({
       messages: { findFirst: () => Promise.resolve(landedMessage) },
     },
     update: () => chainable(undefined),
+    // The stored delivery's arrival time (an account event's time limit).
+    select: () => ({
+      from: () => ({ where: () => ({ limit: () => Promise.resolve([]) }) }),
+    }),
   },
   eq: (col: unknown, val: unknown) => ({ col, val }),
   and: (...conds: unknown[]) => ({ and: conds }),

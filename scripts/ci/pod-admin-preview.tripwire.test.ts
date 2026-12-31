@@ -42,6 +42,15 @@ describe("pod-admin-preview.yml", () => {
     );
   });
 
+  it("a read of several pages is never cut short: that kills it under pipefail (a PR over 100 files)", () => {
+    const wf = WF.replace(/\\\n\s*/g, " ");
+    const paged = wf.split("\n").filter((l) => l.includes("--paginate"));
+    expect(paged.length).toBeGreaterThan(1);
+    const cut = /\|\s*(grep\s+(-\w*q|--quiet)|head\b)/;
+    expect(cut.test("gh api --paginate x | grep -q y")).toBe(true);
+    expect(paged.filter((l) => cut.test(l))).toEqual([]);
+  });
+
   it("never builds a fork, on either door", () => {
     const resolve = jobBlock("resolve");
     expect(resolve).toContain(

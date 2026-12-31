@@ -141,6 +141,8 @@ export const STEP_TOUCHES: Record<
   messages_query: {
     records: (o) =>
       all(
+        // How many of its person's conversations it left out is theirs to know.
+        o.leftOut === undefined ? [] : null,
         Array.isArray(o.messages) &&
           (o.messages.length === 0 || typeof o.channelId === "string")
           ? typeof o.channelId === "string"
@@ -319,6 +321,7 @@ export const EVENT_TOUCHES: Readonly<
 export const UNDECLARED_EVENTS: ReadonlySet<string> = new Set([
   "access_request",
   "apiKey",
+  // That an automation left out its person's conversation: theirs alone.
   "automation",
   "playbook",
   // The pod's own setup: a kind, a relation type, a cell, who is in a project.

@@ -2,13 +2,10 @@
 
 /**
  * Réglages (the client scope's Settings, audit a48761f2 PA-G-06) — the person's language,
- * then (founder B-3, B-4, 27 Oct 2026) the same choices the Review page and
- * its layout offer make, in one place:
+ * then how their AIs act and what they always or never allow:
  *
  *   Language           English · Français: `users.setLocale`, the language
  *                      every surface reads from `users.me.locale`
- *   Group by           Package (default) · Work · Agent · Time
- *   Layout per package for each package that has a second layout
  *   How your AIs act   the pod's two defaults for every agent and the
  *                      floors that always ask (`pod-defaults.tsx`; pod
  *                      admins switch them, everyone reads them)
@@ -20,26 +17,13 @@
  *   GitHub pushes      whether the person's AIs' code runs may push, and to
  *                      which repositories (`agent-code-push.tsx`; the
  *                      person-only door `preferences.setAgentCodePush`).
- *
- * The first two read and write `uiPreferences.review` through
- * `useReviewPreferences` — the one door all three surfaces share.
  */
 
 import { useEffect, useState } from "react";
 import { Switch, addToast } from "@heroui/react";
 import { SUPPORTED_LOCALES } from "@synap-core/types/i18n";
 import { TRPCClientError } from "@trpc/client";
-import {
-  REVIEW_GROUP_BYS,
-  REVIEW_PACKAGES,
-  REVIEW_PACKAGE_LAYOUTS,
-} from "@synap-core/types/proposals/review-package";
-import {
-  resolveObjectNoun,
-  resolveReviewGroupByLabel,
-  resolveReviewLayoutLabel,
-  resolveReviewPackageLabel,
-} from "@synap-core/types/vocabulary";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../../lib/auth-redirect";
 import { PageHeader, PageShell } from "../../../components/page-header";
@@ -50,7 +34,6 @@ import {
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../../components/resource-row";
-import { useReviewPreferences } from "../../../review/_lib/review-preferences";
 import {
   handOffRuleFor,
   isHandOffRule,
@@ -71,19 +54,8 @@ import { useConsoleRole } from "../../../components/side-nav-role";
 
 const CATALOGS = { en, fr };
 
-/** What each grouping does — one line under the control. */
-const GROUP_BY_HINT = {
-  package: "groupBy.hint.package",
-  work: "groupBy.hint.work",
-  agent: "groupBy.hint.agent",
-  time: "groupBy.hint.time",
-  project: "groupBy.hint.project",
-} as const;
-
 export function ReviewSettings() {
   const t = useT(CATALOGS);
-  const prefs = useReviewPreferences();
-  const utils = trpc.useUtils();
   // Hand-off rules are a power-user choice: only whoever is shown the admin
   // console sets them (founder, 15 Dec 2026, managed pods U5).
   const isAdmin = useConsoleRole() === "admin";
@@ -92,61 +64,8 @@ export function ReviewSettings() {
       <PageHeader title={t("title")} description={t("description")} />
       <div className="flex flex-col gap-4">
         <LanguageSetting />
+        {isAdmin && <PodContentLanguageSetting />}
         <AppearanceSetting />
-
-        <SectionCard
-          title={t("groupBy.title")}
-          hint={t(GROUP_BY_HINT[prefs.groupBy])}
-        >
-          {prefs.isLoading ? (
-            <ResourceRowSkeleton count={1} />
-          ) : prefs.isError ? (
-            <ResourceRowError
-              message={t("groupBy.unread")}
-              onRetry={() => void utils.preferences.get.invalidate()}
-            />
-          ) : (
-            <SegmentedChoice
-              ariaLabel={t("groupBy.title")}
-              className=""
-              active={prefs.groupBy}
-              options={REVIEW_GROUP_BYS.map((g) => ({
-                key: g,
-                label: resolveReviewGroupByLabel(g),
-              }))}
-              onSelect={prefs.setGroupBy}
-            />
-          )}
-        </SectionCard>
-
-        <SectionCard title={t("layout.title")} hint={t("layout.hint")}>
-          <ul className="-mx-2 divide-y divide-foreground/[0.05]">
-            {REVIEW_PACKAGES.filter(
-              (pkg) => REVIEW_PACKAGE_LAYOUTS[pkg].length > 1
-            ).map((pkg) => (
-              <li
-                key={pkg}
-                className="flex min-h-12 flex-wrap items-center gap-3 px-3 py-2"
-              >
-                <span className="min-w-0 flex-1 type-caption font-medium text-foreground">
-                  {resolveReviewPackageLabel(pkg)}
-                </span>
-                <SegmentedChoice
-                  ariaLabel={t("layout.aria", {
-                    name: resolveReviewPackageLabel(pkg),
-                  })}
-                  className=""
-                  active={prefs.layoutOf(pkg)}
-                  options={REVIEW_PACKAGE_LAYOUTS[pkg].map((l) => ({
-                    key: l,
-                    label: resolveReviewLayoutLabel(l),
-                  }))}
-                  onSelect={(l) => prefs.setLayout(pkg, l)}
-                />
-              </li>
-            ))}
-          </ul>
-        </SectionCard>
 
         <PodPurposeCard />
         <PodModeCard />
@@ -198,6 +117,52 @@ function LanguageSetting() {
           if (next !== locale) setLocale.mutate({ locale: next });
         }}
       />
+    </SectionCard>
+  );
+}
+
+/**
+ * The language the pod's names are written in (`podContentLanguage.set`): a
+ * pod admin's choice, apart from the person's own screen language above.
+ */
+function PodContentLanguageSetting() {
+  const t = useT(CATALOGS);
+  const utils = trpc.useUtils();
+  const state = trpc.podContentLanguage.get.useQuery();
+  const set = trpc.podContentLanguage.set.useMutation({
+    onSuccess: () => void utils.podContentLanguage.get.invalidate(),
+    onError: (err) => {
+      if (redirectToLoginIfUnauthorized(err)) return;
+      addToast({ title: t("podLanguage.failed"), color: "danger" });
+    },
+  });
+  return (
+    <SectionCard title={t("podLanguage.title")} hint={t("podLanguage.hint")}>
+      {state.isLoading ? (
+        <ResourceRowSkeleton count={1} />
+      ) : state.isError || !state.data ? (
+        <ResourceRowError
+          message={t("podLanguage.unread")}
+          onRetry={() => void state.refetch()}
+        />
+      ) : (
+        <SegmentedChoice
+          ariaLabel={t("podLanguage.title")}
+          className=""
+          active={
+            set.isPending && set.variables
+              ? set.variables.language
+              : state.data.language
+          }
+          options={SUPPORTED_LOCALES.map((l) => ({
+            key: l,
+            label: t(`language.${l}`),
+          }))}
+          onSelect={(next) => {
+            if (next !== state.data.language) set.mutate({ language: next });
+          }}
+        />
+      )}
     </SectionCard>
   );
 }

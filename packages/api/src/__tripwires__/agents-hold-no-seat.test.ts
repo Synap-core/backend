@@ -126,6 +126,8 @@ const SEAT_WRITERS: Record<string, number> = {
   // A fresh pod's general space seats its OWNER (the pod owner, a person:
   // `resolvePodOwnerUserId`, or the owner's own seed).
   "database/src/utils/ensure-general-space.ts": 1,
+  // The person a space is named after, checked to be one (`personOfOwner`).
+  "database/src/utils/space-owner.ts": 1,
   "jobs/src/workers/materializer.ts": 1,
 };
 

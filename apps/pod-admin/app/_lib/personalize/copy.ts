@@ -13,7 +13,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   "panel.title": "Make a page",
   step: "Step {n} of 2",
-  "start.title": "Its pages",
+  "start.title": "Update one of your pages",
   "start.public": "Anyone with the link",
   "start.pdf": "Laid out as a PDF",
   "pdf.title": "Make a PDF",
@@ -22,6 +22,8 @@ export const en = {
     "This is the sheet it is printed on: white, in light colours. The pages may break differently in the PDF.",
   "pdf.slides": "One slide a page.",
   "pdf.release": "Made from its release, not from the changes made since.",
+  "pdf.scripts":
+    "A PDF shows the page before anything in it runs: what a button opens, or what the page draws for itself, isn’t in it.",
   "pdf.make": "Make the PDF",
   "start.unknown": "Not checked: whether it is public",
   "start.others": "Made by someone else",
@@ -145,14 +147,13 @@ export const en = {
     "{who}, and {n, plural, one {1 person} other {{n} people}} you shared it with",
   "share.who.invited":
     "{n, plural, one {1 person is invited} other {{n} people are invited}}, and can open it after joining.",
-  "share.named.on": "A public copy shows the writer’s name and the date.",
+  "share.named.on": "A public link shows the writer’s name and the date.",
   "share.named.off": "The writer’s name and the date are left out.",
   "share.pages.failed": "Couldn’t check the pages made from this document.",
   "share.others": "Also open to anyone with the link",
   "share.others.more": "and {n} more",
   "share.others.unknown":
     "Pages other people made from this document couldn’t be checked.",
-  "source.madeFrom": "Made from",
   "source.unreadable": "Made from a document you can’t open",
   "source.changed": "The document changed since this page was made.",
   "source.regenerate": "Regenerate",
@@ -160,12 +161,19 @@ export const en = {
   "source.regenerated":
     "A new version of the page is made. The earlier version is kept.",
   "source.readFailed": "Couldn’t check the page’s document.",
+  "switch.menu": "The document and its pages",
+  "switch.list": "All its pages",
+  "switch.document": "Document",
+  "switch.here": "open now",
+  "switch.reading": "Reading its pages…",
+  "switch.make": "Make a page or slides",
+  "switch.more": "Only its {n} newest pages are listed.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "panel.title": "Créer une page",
   step: "Étape {n} sur 2",
-  "start.title": "Ses pages",
+  "start.title": "Mettre à jour une de vos pages",
   "start.public": "Toute personne qui a le lien",
   "start.pdf": "Mise en page PDF",
   "pdf.title": "Créer un PDF",
@@ -175,6 +183,8 @@ export const fr: Catalog<typeof en> = {
   "pdf.slides": "Une diapositive par page.",
   "pdf.release":
     "Créé à partir de sa version publiée, sans les modifications faites depuis.",
+  "pdf.scripts":
+    "Un PDF montre la page avant que quoi que ce soit n’y fonctionne : ce qu’un bouton ouvre, ou ce que la page dessine elle-même, n’y est pas.",
   "pdf.make": "Créer le PDF",
   "start.unknown": "Non vérifié : si elle est publique",
   "start.others": "Créée par quelqu’un d’autre",
@@ -303,7 +313,7 @@ export const fr: Catalog<typeof en> = {
     "{who}, et {n, plural, one {1 personne} other {{n} personnes}} avec qui vous l’avez partagé",
   "share.who.invited":
     "{n, plural, one {1 personne est invitée et pourra l’ouvrir} other {{n} personnes sont invitées et pourront l’ouvrir}} après avoir accepté.",
-  "share.named.on": "Une copie publique montre le nom de l’auteur et la date.",
+  "share.named.on": "Un lien public montre le nom de l’auteur et la date.",
   "share.named.off": "Le nom de l’auteur et la date ne sont pas affichés.",
   "share.pages.failed":
     "Impossible de vérifier les pages créées à partir de ce document.",
@@ -311,7 +321,6 @@ export const fr: Catalog<typeof en> = {
   "share.others.more": "et {n} de plus",
   "share.others.unknown":
     "Les pages créées par d’autres à partir de ce document n’ont pas pu être vérifiées.",
-  "source.madeFrom": "Créée à partir de",
   "source.unreadable":
     "Créée à partir d’un document que vous ne pouvez pas ouvrir",
   "source.changed": "Le document a changé depuis la création de cette page.",
@@ -320,6 +329,13 @@ export const fr: Catalog<typeof en> = {
   "source.regenerated":
     "Une nouvelle version de la page est créée. La version précédente est conservée.",
   "source.readFailed": "Impossible de vérifier le document de la page.",
+  "switch.menu": "Le document et ses pages",
+  "switch.list": "Toutes ses pages",
+  "switch.document": "Document",
+  "switch.here": "ouvert maintenant",
+  "switch.reading": "Lecture de ses pages…",
+  "switch.make": "Créer une page ou un diaporama",
+  "switch.more": "Seules ses {n} pages les plus récentes sont affichées.",
 };
 
 export const PERSONALIZE_CATALOGS = { en, fr };

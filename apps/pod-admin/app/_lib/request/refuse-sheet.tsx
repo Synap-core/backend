@@ -232,3 +232,65 @@ export function RefuseSheet({
     </fieldset>
   );
 }
+
+/**
+ * "Ask for a change…": what should differ, in the person's words, which are
+ * the reason the request is rejected with. No words, nothing to send.
+ */
+export function AskChangeSheet({
+  busy,
+  pending,
+  onSend,
+  onCancel,
+}: {
+  busy: boolean;
+  pending: boolean;
+  onSend: (words: string) => void;
+  onCancel: () => void;
+}) {
+  const t = useT(REQUEST_CATALOGS);
+  const [words, setWords] = useState("");
+  // As the Refuse sheet: the focus moves in, and Esc goes back.
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => field.current?.focus(), []);
+  return (
+    <div
+      data-ask-change=""
+      className="flex flex-col gap-3"
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || pending) return;
+        e.stopPropagation();
+        onCancel();
+      }}
+    >
+      <Textarea
+        ref={field}
+        minRows={2}
+        label={t("change.label")}
+        value={words}
+        onValueChange={setWords}
+        isDisabled={busy}
+      />
+      <p className="type-meta text-foreground/80">{t("change.consequence")}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          color="primary"
+          className="min-h-11"
+          isLoading={pending}
+          isDisabled={busy || words.trim().length === 0}
+          onPress={() => onSend(words.trim())}
+        >
+          {t("change.send")}
+        </Button>
+        <Button
+          variant="light"
+          className="min-h-11"
+          isDisabled={busy}
+          onPress={onCancel}
+        >
+          {t("refuse.cancel")}
+        </Button>
+      </div>
+    </div>
+  );
+}

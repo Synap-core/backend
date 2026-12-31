@@ -115,9 +115,11 @@ export async function fenceSessionRuns(
  * SQL boolean: the run of the `session_runners` row in scope (same session,
  * key and process) said it ENDED on one of its rows. Ended is the run's,
  * never one row's: its claim's row (`key:<id>`) and its conversation's row
- * are one run. Its rows are qualified by the table's own name, so it holds
- * inside an UPDATE or a select of it. THE rule for the fence writes here
- * and the claim's held check and fence (`services/focus-sessions/run-fence.ts`).
+ * are one run. A subagent's row (`<harness>-subagent`) shares its lead's
+ * process: its end is its own, never the run's. Its rows are qualified by the
+ * table's own name, so it holds inside an UPDATE or a select of it. THE rule
+ * for the fence writes here and the claim's held check and fence
+ * (`services/focus-sessions/run-fence.ts`).
  */
 export function runEndedSql(): SQL<boolean> {
   return sql<boolean>`EXISTS (
@@ -125,6 +127,8 @@ export function runEndedSql(): SQL<boolean> {
     WHERE ended_sr.session_id = session_runners.session_id
       AND ended_sr.api_key_id IS NOT DISTINCT FROM session_runners.api_key_id
       AND ended_sr.process_key = session_runners.process_key
+      AND (ended_sr.harness NOT LIKE '%-subagent'
+        OR ended_sr.client_key = session_runners.client_key)
       AND ended_sr.state = 'ended')`;
 }
 

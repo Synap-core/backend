@@ -43,6 +43,7 @@ export const en = {
   "row.quickLook": "Quick look",
   "row.quickLookOne": "Quick look: {title}",
   "row.select": "Select {title}",
+  "row.cut": "Long: open it to read all of it",
   "row.oneAtATimeAccess": "Access requests are reviewed one at a time",
   "row.oneAtATimeAsk": "Questions are answered one at a time",
   "row.approveOne": "Approve {title}",
@@ -89,6 +90,12 @@ export const en = {
     "{verb, select, reject {Nothing is applied. The request closes as rejected, your reason goes in the conversation, the AI picks another route.} other {Nothing is shared. The request closes as refused, your reason goes in the conversation, the AI picks another route.}}",
   "refuse.proposalConsequence":
     "If you reject it, nothing is applied and {who} sees your reason.",
+  // Ask for a change: a rejection that says what should differ.
+  "change.ask": "Ask for a change…",
+  "change.label": "What should be different? The AI reads this.",
+  "change.consequence":
+    "Nothing is applied. This request closes, and the AI can ask again with your change.",
+  "change.send": "Send back",
   // ── The ask ────────────────────────────────────────────────────────────
   "ask.showCurrent": "Show the current question",
   "ask.movedOnBody": "It was answered, handed back, or the job ended.",
@@ -97,6 +104,10 @@ export const en = {
   // What turning an ask down does, said in the Refuse sheet.
   "ask.refuseConsequence":
     "The request closes. The AI gets your reason in the conversation and picks its next step.",
+  // Where the question was asked: "On <document> · <heading>".
+  "ask.about": "On {title}",
+  "ask.about.document": "a document",
+  "ask.about.entity": "an item",
   // The why under the question, clamped to two lines, opened in place.
   "ask.whyMore": "Read more",
   "ask.whyLess": "Read less",
@@ -224,6 +235,7 @@ export const fr: Catalog<typeof en> = {
   "row.quickLook": "Aperçu",
   "row.quickLookOne": "Aperçu : {title}",
   "row.select": "Sélectionner {title}",
+  "row.cut": "Longue : ouvrez-la pour tout lire",
   "row.oneAtATimeAccess": "Les demandes d’accès se décident une par une",
   "row.oneAtATimeAsk": "Les questions se répondent une par une",
   "row.approveOne": "Approuver {title}",
@@ -266,6 +278,11 @@ export const fr: Catalog<typeof en> = {
     "{verb, select, reject {Rien n’est appliqué. La demande est close comme rejetée, votre raison va dans la conversation, l’IA prend une autre voie.} other {Rien n’est partagé. La demande est close comme refusée, votre raison va dans la conversation, l’IA prend une autre voie.}}",
   "refuse.proposalConsequence":
     "Si vous la rejetez, rien n’est appliqué et {who} voit votre raison.",
+  "change.ask": "Demander un changement…",
+  "change.label": "Qu’est-ce qui doit être différent ? L’IA le lit.",
+  "change.consequence":
+    "Rien n’est appliqué. Cette demande est close, et l’IA peut redemander avec votre changement.",
+  "change.send": "Renvoyer",
   "ask.showCurrent": "Voir la question actuelle",
   "ask.movedOnBody":
     "Elle a reçu une réponse, a été rendue, ou le travail s’est terminé.",
@@ -273,6 +290,9 @@ export const fr: Catalog<typeof en> = {
     "L’IA dit l’avoir fait finalement. Vérifiez avant de répondre.",
   "ask.refuseConsequence":
     "La demande se ferme. L’IA reçoit votre raison dans la conversation et choisit la suite.",
+  "ask.about": "Sur {title}",
+  "ask.about.document": "un document",
+  "ask.about.entity": "un élément",
   "ask.whyMore": "Lire la suite",
   "ask.whyLess": "Réduire",
   "ask.whatToDo": "Ce qu’il faut faire",

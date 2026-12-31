@@ -52,6 +52,7 @@ import {
 import { appliedPackageVersion } from "../applied-package-version.js";
 import { applyLayerOne, type LayerOneResult } from "./layer-one.js";
 import { applyTemplateHome, shippedCellKeys } from "./template-home.js";
+import { applyTemplateKindPages } from "./template-kind-pages.js";
 import type { FromCatalog } from "./chosen-version.js";
 import { declaresLayerTwo } from "./layer-two-keys.js";
 import {
@@ -63,6 +64,7 @@ import { planTemplateApply, type TemplateApplyAction } from "./plan.js";
 import { resolveTarget } from "./resolve-target.js";
 import type { DeclaredAutomation } from "../automations/template-automation-row.js";
 import {
+  giveFirstInstallNames,
   itemsWaiting,
   movesRefused,
   readTemplateItems,
@@ -819,6 +821,48 @@ async function applyOnce(
         logger.warn(
           { err, workspaceId, packageSlug: identity.packageSlug },
           "template apply: the template's Home was not applied (non-fatal)"
+        );
+      }
+    }
+    // The pages it declares for its kinds, the same way (`template-kind-pages.ts`).
+    if (layerOne) {
+      try {
+        await applyTemplateKindPages({
+          workspaceId,
+          userId,
+          packageSlug: identity.packageSlug,
+          definition: layerOne.resyncedDefinition ?? definition,
+          shipped: shippedCellKeys(identity.packageSlug, body),
+        });
+      } catch (err) {
+        logger.warn(
+          { err, workspaceId, packageSlug: identity.packageSlug },
+          "template apply: the template's kind pages were not applied (non-fatal)"
+        );
+      }
+    }
+    // A first install's names in the pod's language, now that layer 2 made
+    // its playbooks: what an update would tick (`giveFirstInstallNames`).
+    if (
+      identity.packageSlug &&
+      (outcome === "created" ||
+        (core.status === "composed" && core.reconcile.firstInstall === true))
+    ) {
+      try {
+        await giveFirstInstallNames({
+          workspaceId,
+          packageSlug: identity.packageSlug,
+          userId,
+          template: {
+            ...(layerOne?.resyncedDefinition ?? definition),
+            playbooks: body?.playbooks,
+          },
+        });
+      } catch (err) {
+        // Its items keep the template's words; the next update offers them.
+        logger.warn(
+          { err, workspaceId, packageSlug: identity.packageSlug },
+          "template apply: a first install's names in the pod's language were not given (non-fatal)"
         );
       }
     }

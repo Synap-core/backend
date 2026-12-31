@@ -59,6 +59,7 @@ import type { NeedsYouFold } from "../needs-you/rule.js";
 import type { WaitKind } from "../units/wait-kind.js";
 import type { ProcessStepRunnerKind } from "../processes/steps.js";
 import type { DeviceStatus } from "../device-manifest/index.js";
+import type { CalendarPeriod } from "../time/zone.js";
 import type { CliUpdateRefusal } from "../host-jobs/index.js";
 import type { RunEndResult } from "../run-activity/live.js";
 import type { ProcessNeed } from "../processes/read.js";
@@ -1354,6 +1355,55 @@ export function resolveNoun(
   };
 }
 
+/**
+ * The noun of a RECORD's kind, with its grammar. A profile may carry the slug
+ * of one of the pod's own objects ({@link OBJECT_KINDS}): `track` is a song in
+ * a music space and a goal's token in the pod, so {@link resolveNoun} said
+ * "Delete 6,379 goals" of songs. A record's kind is said by its own name:
+ * `name` (the profile's display name) when the caller has it, else its slug.
+ * The table's word, translated, is used only when it is that same word.
+ *
+ * Use it wherever the token is a profile slug. An object of the pod (a real
+ * goal) keeps {@link resolveNoun} / {@link resolveObjectNoun}.
+ */
+export function resolveRecordNoun(
+  kind: string | null | undefined,
+  opts: { name?: string | null; locale?: Locale } = {}
+): Noun {
+  const own = opts.name?.trim() || humanizeToken(kind ?? "");
+  const table = resolveObjectNoun(kind, "en");
+  const curated = !opts.name?.trim() && isRecordRow(kind);
+  if (!kind || curated || table.toLowerCase() === own.toLowerCase())
+    return resolveNoun(kind, opts.locale);
+  return {
+    one: own,
+    other: pluralizeFallback(own),
+    gender: "n",
+    elides: takesAn(own),
+  };
+}
+
+/** Does the registry's row for this token describe records (`category: entity`)? */
+function isRecordRow(kind: string | null | undefined): boolean {
+  return !!kind && OBJECT_KINDS[canonicalKind(kind)]?.category === "entity";
+}
+
+/** {@link resolveRecordNoun}'s word, singular. */
+export function resolveRecordKind(
+  kind: string | null | undefined,
+  locale?: Locale
+): string {
+  return resolveRecordNoun(kind, { locale }).one;
+}
+
+/** {@link resolveRecordNoun}'s word, plural. */
+export function resolveRecordKindPlural(
+  kind: string | null | undefined,
+  locale?: Locale
+): string {
+  return resolveRecordNoun(kind, { locale }).other;
+}
+
 /** English: "an" before a noun that starts with a vowel letter (the door's rule since `withArticle`). */
 function takesAn(noun: string): boolean {
   return /^[aeiou]/i.test(noun.trim());
@@ -1503,6 +1553,8 @@ export function buildObjectActionTitle(params: {
   fallbackAction?: string | null;
   /** The kind of thing acted on (profileSlug wins over targetType). */
   objectKind?: string | null;
+  /** `objectKind` is a RECORD's kind (a profile slug): {@link resolveRecordNoun}. */
+  ofRecord?: boolean;
   /** The specific object's name, when known. */
   objectName?: string | null;
   mood?: VerbMood;
@@ -1532,7 +1584,11 @@ export function buildObjectActionTitle(params: {
   // Entity"), so it is suppressed in favour of the concrete profile slug.
   const kind =
     objectKind && objectKind.toLowerCase() !== "entity" ? objectKind : null;
-  const nounEn = kind ? resolveObjectNoun(kind, "en") : "";
+  const nounIn = (loc: Locale): Noun =>
+    params.ofRecord
+      ? resolveRecordNoun(kind, { locale: loc })
+      : resolveNoun(kind, loc);
+  const nounEn = kind ? nounIn("en").one : "";
   const preposition = kind ? titlePreposition(actionToken) : "";
   const headEn = [
     verbEn || vocabularySentencesEn["vocabulary.title.fallbackVerb"],
@@ -1549,7 +1605,7 @@ export function buildObjectActionTitle(params: {
       : shownVerb;
   }
   if (!verb) {
-    const noun = nounParams(resolveNoun(kind, locale));
+    const noun = nounParams(nounIn(locale));
     return name
       ? t("vocabulary.title.noVerb.named", { ...noun, name })
       : t("vocabulary.title.noVerb", noun);
@@ -1560,7 +1616,7 @@ export function buildObjectActionTitle(params: {
   return looseSentence(t)(key, {
     verb,
     name,
-    ...nounParams(resolveNoun(kind, locale)),
+    ...nounParams(nounIn(locale)),
   });
 }
 
@@ -2967,6 +3023,22 @@ export const DEVICE_STATUS_LABELS = {
 export type DeviceStatusLabelRows = typeof DEVICE_STATUS_LABELS;
 
 /**
+ * A CALENDAR PERIOD (`CalendarPeriod`, `@synap-core/types/time`): what a
+ * goal's check counts over ("this month") and a choice the New goal form
+ * offers when a template asks for one. Keyed by EVERY period.
+ */
+export const CALENDAR_PERIOD_LABELS = {
+  day: "Day",
+  week: "Week",
+  month: "Month",
+  quarter: "Quarter",
+  year: "Year",
+} as const satisfies Readonly<Record<CalendarPeriod, string>>;
+
+/** The calendar period rows, exactly typed: the keys of the `calendarPeriod.*` catalog. */
+export type CalendarPeriodLabelRows = typeof CALENDAR_PERIOD_LABELS;
+
+/**
  * A NEED's name (0426, `NEEDS` in `@synap-core/types/needs`): what a process
  * read, the need picker and a run's "missing" line call it. Keyed by EVERY
  * need slug; `needs-labels.test.ts` pins each English word to `NEEDS`' own
@@ -3166,6 +3238,24 @@ export function resolveStepFieldLabel(
 }
 
 /**
+ * A calendar period's name (`month` → "Month"), in `opts.locale` (else the
+ * ambient catalog locale), through `calendarPeriod.<period>`. An unknown
+ * token humanizes; none is "".
+ */
+export function resolveCalendarPeriodLabel(
+  period: string | null | undefined,
+  opts?: { locale?: Locale }
+): string {
+  if (!period) return "";
+  const key = period.trim().toLowerCase();
+  if (!Object.hasOwn(CALENDAR_PERIOD_LABELS, key)) return humanizeToken(period);
+  return (
+    translatedWord(`calendarPeriod.${key}`, catalogLocaleOf(opts?.locale)) ??
+    CALENDAR_PERIOD_LABELS[key as keyof CalendarPeriodLabelRows]
+  );
+}
+
+/**
  * A device's status (`online`, `offline`, `degraded`, `unknown`), in
  * `opts.locale` (else the ambient catalog locale), through
  * `deviceStatus.<status>`. An unknown token humanizes; none is "".
@@ -3304,6 +3394,27 @@ export function resolveProcessHealthReason(
   return t(
     `vocabulary.processHealth.${health.reason}.reason` as ProcessHealthPlainReasonKey
   );
+}
+
+/**
+ * A record gone QUIET (the status watcher's `quiet` signal), in words. `date`
+ * is already in words: the last exchange on record or, when `never`, the day
+ * the count starts (the record was created, or took its role).
+ */
+export function resolveQuietSignalWords(
+  p: { name: string; days: number; date: string; never: boolean },
+  opts?: { locale?: Locale }
+): { headline: string; detail: string } {
+  const t = sentences(catalogLocaleOf(opts?.locale));
+  return {
+    headline: t("vocabulary.signal.quiet.headline", {
+      name: p.name,
+      n: p.days,
+    }),
+    detail: p.never
+      ? t("vocabulary.signal.quiet.never", { date: p.date })
+      : t("vocabulary.signal.quiet.last", { date: p.date }),
+  };
 }
 
 type ProcessHealthLabelKey = `vocabulary.processHealth.${Exclude<
@@ -3721,6 +3832,7 @@ const PACKAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
   worker: "Takes handed work",
   tried: "Tried on a computer",
   detect: "How it is found on a computer",
+  installPackage: "What installs it",
   wake: "How a computer starts it",
   practices: "Skills its agents get",
   toolProfile: "Tools its agents start with",
@@ -5280,6 +5392,7 @@ export const vocabularyEn = buildVocabularyEn({
   stepRunners: STEP_RUNNER_KIND_LABELS,
   stepFields: STEP_FIELD_LABELS,
   deviceStatuses: DEVICE_STATUS_LABELS,
+  calendarPeriods: CALENDAR_PERIOD_LABELS,
   needs: NEED_LABELS,
   intents: INTENT_LABELS,
   agentWakeStates: AGENT_WAKE_STATE_LABELS,

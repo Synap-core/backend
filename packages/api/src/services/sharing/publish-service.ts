@@ -43,7 +43,9 @@
  * dedicated `share/publish` door would need a new gate pair in
  * governance-policy + its dist rebuilt; publishing IS sharing with the public
  * audience, so the one floored door is the honest home.) Approval replays
- * {@link planPublish} on the proposal's subject and publishes WITHOUT a token;
+ * {@link planPublish} on the proposal's subject and publishes WITHOUT a token,
+ * the VERSION the request names, and only while the record still says what it
+ * said then ({@link publicationAsAsked});
  * the signed-in owner then calls publish again, which mints the missing token.
  *
  * UNPUBLISH narrows, so it is DIRECT for everyone (agents included), like
@@ -57,7 +59,7 @@
  */
 
 import { TRPCError } from "@trpc/server";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   getDb,
   getRequestApiKeyId,
@@ -65,6 +67,7 @@ import {
   eq,
   isNull,
   desc,
+  readDocumentVersionContent,
 } from "@synap/database";
 import {
   entities,
@@ -87,11 +90,15 @@ import {
 import { projectPublishedProperties } from "./public-read.js";
 import { isPublicationLive } from "./publication-live.js";
 import { isFramePage } from "../surfaces/frame-read.js";
-import { isPublicCopyDrawn } from "@synap-core/types/documents";
+import {
+  isPublicCopyDrawn,
+  pageRunsScripts,
+} from "@synap-core/types/documents";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   PUBLISHED_PAGE_KEY,
   buildPublishedPage,
-  pageReadsForReview,
+  pageAsAsked,
 } from "./published-page.js";
 import {
   agentOf,
@@ -406,6 +413,108 @@ export async function latestCheckpointId(
   return v?.id ?? null;
 }
 
+/** What an approved request asked to publish. */
+export interface PublicationHeld {
+  /** The version it named; null when the record had no text to pin. */
+  versionId: string | null;
+  fingerprint: string;
+  /** Its page, when its text is one (`pageAsAsked`): name, space and reads. */
+  pageFingerprint: string | null;
+}
+
+const publicationChanged = () =>
+  new TRPCError({
+    code: "CONFLICT",
+    message:
+      "This changed since it was asked to be published (its name, its space, its public fields, its text or what it reads), so nothing was published. Reject this request and ask to publish it again as it is now.",
+  });
+
+/** The page is not the one its publisher was shown: nothing goes public. */
+const shownChanged = () =>
+  new TRPCError({
+    code: "CONFLICT",
+    message:
+      "This page changed since it was shown (its text, its name, its space or what it reads), so nothing was published. Read it again, then publish it.",
+  });
+
+/**
+ * What a publication of this plan holds beside its version and its page, as one
+ * value: the space, the record and its document, its name, and the public
+ * fields with their values. `snapshot` is the one about to be stored, so what is
+ * compared is what is published.
+ */
+async function publicationHolds(
+  database: Db,
+  plan: PublishPlan,
+  snapshot: Record<string, string | number | boolean>
+): Promise<{ title: string | null; fingerprint: string }> {
+  const [record] =
+    plan.resourceType === "document"
+      ? await database
+          .select({ title: documents.title })
+          .from(documents)
+          .where(eq(documents.id, plan.resourceId))
+          .limit(1)
+      : await database
+          .select({ title: entities.title })
+          .from(entities)
+          .where(eq(entities.id, plan.resourceId))
+          .limit(1);
+  const title = record?.title ?? null;
+  const fingerprint = createHash("sha256")
+    .update(
+      stableStringify({
+        space: plan.workspaceId,
+        record: [plan.resourceType, plan.resourceId, plan.documentId],
+        title,
+        snapshot,
+      })
+    )
+    .digest("hex");
+  return { title, fingerprint };
+}
+
+/** A version of this record's document, or undefined. */
+async function versionOf(
+  database: Db,
+  plan: PublishPlan,
+  versionId: string | null
+): Promise<{ number: number; released: boolean } | undefined> {
+  if (!versionId || !plan.documentId) return undefined;
+  const [v] = await database
+    .select({ number: documentVersions.version, kind: documentVersions.kind })
+    .from(documentVersions)
+    .where(
+      and(
+        eq(documentVersions.id, versionId),
+        eq(documentVersions.documentId, plan.documentId)
+      )
+    )
+    .limit(1);
+  return v && { number: v.number, released: v.kind === "release" };
+}
+
+/** What a request to publish shows, and what holds its approval to it. */
+async function publicationAsAsked(database: Db, plan: PublishPlan) {
+  const snapshot = await buildPublishedSnapshot(database, plan);
+  const versionId = await publishPinId(database, plan.documentId);
+  const version = await versionOf(database, plan, versionId);
+  const { title, fingerprint } = await publicationHolds(
+    database,
+    plan,
+    snapshot
+  );
+  return {
+    publicTitle: title,
+    versionId,
+    versionNumber: version?.number ?? null,
+    versionReleased: version?.released ?? false,
+    // Names only: a value goes public once, when it is approved.
+    publicFields: Object.keys(snapshot).sort(),
+    publicationFingerprint: fingerprint,
+  };
+}
+
 export type PublishResult =
   | { status: "proposed"; proposalId: string }
   | {
@@ -436,7 +545,11 @@ export type PublishResult =
  */
 export async function publishResource(
   actor: ShareActor,
-  req: PublishRequest & { reasoning?: string }
+  req: PublishRequest & {
+    reasoning?: string;
+    /** A web page as its publisher was shown it (`pageSending`). */
+    shown?: { versionId: string; pageFingerprint: string };
+  }
 ): Promise<PublishResult> {
   // ATTRIBUTION FLOOR — the one rule of every share door.
   const agentUserId = attributedShareCaller(
@@ -446,10 +559,19 @@ export async function publishResource(
   const database = await getDb();
   const plan = await planPublish(database, actor.userId, req);
   // An HTML page: the reads its publication will freeze onto the public web,
-  // shown to whoever reviews the publish (decision D2).
-  const pageReads = (await isPageDocument(database, plan.documentId))
-    ? await pageReadsForReview(database, plan.documentId!)
+  // shown to whoever reviews the publish (decision D2), and what holds the
+  // approval to them, from ONE read of it.
+  const page = (await isPageDocument(database, plan.documentId))
+    ? await pageAsAsked(database, plan.documentId!)
     : null;
+  const asked = await publicationAsAsked(database, plan);
+  if (
+    req.shown &&
+    (req.shown.versionId !== asked.versionId ||
+      req.shown.pageFingerprint !== page?.pageFingerprint)
+  ) {
+    throw shownChanged();
+  }
 
   const perm = await checkPermissionOrPropose({
     userId: actor.userId,
@@ -468,7 +590,10 @@ export async function publishResource(
       resolvedResourceType: plan.resourceType,
       resolvedResourceId: plan.resourceId,
       workspaceId: plan.workspaceId,
-      ...(pageReads ? { pageReads } : {}),
+      ...asked,
+      ...(page
+        ? { pageReads: page.pageReads, pageFingerprint: page.pageFingerprint }
+        : {}),
     },
   });
   if ("denied" in perm && perm.denied) {
@@ -481,6 +606,16 @@ export async function publishResource(
     userId: actor.userId,
     agentUserId,
     agentApiKeyId: agentUserId ? (getRequestApiKeyId() ?? null) : null,
+    // Held to what was shown, by the rule an approved request is held to.
+    ...(req.shown
+      ? {
+          held: {
+            versionId: asked.versionId,
+            fingerprint: asked.publicationFingerprint,
+            pageFingerprint: req.shown.pageFingerprint,
+          },
+        }
+      : {}),
     // Belt and braces: an agent is never granted here (ADMIN floor); if it
     // ever were, it still gets no token; nor does a key.
     mintToken: mayReceiveShareSecret(actor, agentUserId),
@@ -501,11 +636,17 @@ export async function applyPublish(
     /** The key the agent's publish proposal was filed with (its grant bounds the page's reads). */
     agentApiKeyId?: string | null;
     sourceProposalId?: string;
+    /** What was asked, or shown to who publishes: no more and no newer. */
+    held?: PublicationHeld;
     mintToken: boolean;
   }
 ): Promise<Extract<PublishResult, { status: "published" | "republished" }>> {
+  // A request says "ask again"; a person's own press, "read it again".
+  const changed = opts.sourceProposalId ? publicationChanged : shownChanged;
   const snapshot = await buildPublishedSnapshot(database, plan);
-  const pin = await publishPinId(database, plan.documentId);
+  const pin = opts.held
+    ? opts.held.versionId
+    : await publishPinId(database, plan.documentId);
   // An HTML page also keeps what its published mode answers from.
   const page = (await isPageDocument(database, plan.documentId))
     ? await buildPublishedPage(database, {
@@ -517,8 +658,29 @@ export async function applyPublish(
               apiKeyId: opts.agentApiKeyId ?? null,
             }
           : null,
+        ...(opts.held?.pageFingerprint
+          ? {
+              asked: {
+                fingerprint: opts.held.pageFingerprint,
+                changed,
+              },
+            }
+          : {}),
       })
     : null;
+  // Last, over the very snapshot that is stored: nothing is written before it.
+  if (opts.held) {
+    const current = await publicationHolds(database, plan, snapshot);
+    const versionGone = pin !== null && !(await versionOf(database, plan, pin));
+    if (
+      versionGone ||
+      current.fingerprint !== opts.held.fingerprint ||
+      // A page the request does not hold, or one that is no page any more.
+      !!page !== !!opts.held.pageFingerprint
+    ) {
+      throw changed();
+    }
+  }
   const stored: Record<string, unknown> = page
     ? { ...snapshot, [PUBLISHED_PAGE_KEY]: page }
     : snapshot;
@@ -646,6 +808,7 @@ export async function applyPublish(
   const pageUrl = minted
     ? sharePageUrl(minted, {
         podAdminDraws: await podAdminDrawsBody(database, plan.documentId),
+        runsScripts: page !== null && (await versionRunsScripts(database, pin)),
       })
     : undefined;
   return {
@@ -682,6 +845,26 @@ async function bodyDocument(
     .where(and(eq(documents.id, documentId), isNull(documents.deletedAt)))
     .limit(1);
   return doc ?? null;
+}
+
+/** Does the web page this version holds run anything (`pageRunsScripts`)? */
+async function versionRunsScripts(
+  database: Db,
+  versionId: string | null
+): Promise<boolean> {
+  if (!versionId) return false;
+  const [version] = await database
+    .select({
+      content: documentVersions.content,
+      storageKey: documentVersions.storageKey,
+      mimeType: documentVersions.mimeType,
+    })
+    .from(documentVersions)
+    .where(eq(documentVersions.id, versionId))
+    .limit(1);
+  return (
+    !!version && pageRunsScripts(await readDocumentVersionContent(version))
+  );
 }
 
 /** Is this document an HTML page (what a published page is made of)? */

@@ -104,7 +104,8 @@ import { sendLineRouter } from "../../../routers/send-line.js";
 import { rememberAskRoom } from "../../focus-sessions/ask-session.js";
 import { setSessionHold } from "../../focus-sessions/object-hold.js";
 import { recordOwnerRoomReply } from "../../focus-sessions/session-answer.js";
-import { deliveryOf } from "../send-line.js";
+import { SEND_LINE_KINDS, deliveryOf } from "../send-line.js";
+import { SEND_LINE_TARGET_KINDS } from "@synap-core/types/cell-bridge";
 
 const OWNER = "user-1";
 const STRANGER = "user-2";
@@ -270,6 +271,12 @@ beforeAll(async () => {
     `insert into users (id, email, name) values ($1, 'a@example.test', 'A'), ($2, 'b@example.test', 'B'), ($3, 'c@example.test', 'C')`,
     [OWNER, STRANGER, AGENT]
   );
+});
+
+describe("the frame contract's targets (frame contract 72)", () => {
+  it("are the service's own kinds, in order: the bar names no kind the door refuses", () => {
+    expect([...SEND_LINE_TARGET_KINDS]).toEqual([...SEND_LINE_KINDS]);
+  });
 });
 
 describe("preview", () => {

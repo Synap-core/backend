@@ -133,7 +133,7 @@ export function registerCommentsRoutes(app: HubHono): void {
       "person saw while a work session ran, in that session's room; " +
       "`screen` is `{shown: {kind:'page'} | {kind, id}, route (a path on the " +
       "pod's own origin), build: {source:'local-pack', version?, setSha256?} " +
-      "| {source:'preview', tag, sha?}, viewport: {w, h}, selection?: {text}}`. " +
+      "| {source:'preview', tag, sha?}, viewport: {w, h}, selection?: {text}, screenshot?: a pod file id}`. " +
       "It needs read access to the session; its room is opened only for the " +
       "session's owner, and the owner's comment wakes the session's agent. " +
       "`parentId` replies in a thread instead (exactly one of the two). " +

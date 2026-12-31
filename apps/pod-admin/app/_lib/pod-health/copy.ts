@@ -43,6 +43,10 @@ export const en = {
   "alert.backup.critical": "Your pod’s backups are failing",
   "alert.job.warning": "A background job on your pod keeps failing",
   "alert.job.critical": "A background job on your pod keeps failing",
+  "alert.closedFiles.warning":
+    "Search still shows titles of files that left their space",
+  "alert.closedFiles.critical":
+    "Search still shows titles of files that left their space",
   "alert.vaultKey.warning":
     "Your pod keeps webhook signing secrets in plain text",
   "alert.vaultKey.critical":
@@ -134,6 +138,10 @@ export const fr: Catalog<typeof en> = {
   "alert.backup.critical": "Les sauvegardes de votre pod échouent",
   "alert.job.warning": "Une tâche de fond de votre pod échoue sans cesse",
   "alert.job.critical": "Une tâche de fond de votre pod échoue sans cesse",
+  "alert.closedFiles.warning":
+    "La recherche montre encore des titres de fichiers sortis de leur espace",
+  "alert.closedFiles.critical":
+    "La recherche montre encore des titres de fichiers sortis de leur espace",
   "alert.vaultKey.warning":
     "Votre pod conserve en clair des secrets de signature de webhooks",
   "alert.vaultKey.critical":

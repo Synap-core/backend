@@ -199,6 +199,10 @@ export * from "./run-tools.js";
 // `export *` does not bring a name into LOCAL scope: the composition merge
 // below unions `tools` with this reader.
 import { readToolsList } from "./run-tools.js";
+import {
+  isTerminalLifecycleCategory,
+  type LifecycleCategory,
+} from "@synap-core/types/lifecycle";
 
 /**
  * Fallback used only when a pinned list has nobody eligible. The filter and
@@ -1601,6 +1605,12 @@ export interface PlaybookStageEndAsk {
   ask: SlotAsk;
   /** A `choose` ask's options read from the pod at raise time. */
   optionsFrom?: PlaybookStageEndAskOptionsFrom;
+  /**
+   * The "go" answer: a `choose` option's value (its label when it has none), or
+   * `"yes"` for a `confirm`. Answering with it moves the run to the next stage;
+   * any other answer leaves the stage as it is. Absent: no answer moves it.
+   */
+  advanceOn?: string;
 }
 
 /**
@@ -1818,6 +1828,56 @@ export function stagesMapSubjectStatus(stages: readonly unknown[]): boolean {
       stageStatusValue(s, "subjectStatus") !== null ||
       stageStatusValue(s, "onApproved") !== null
   );
+}
+
+/** Where a record stands on its kind's declared path: its status key and the kind's statuses. */
+export interface SubjectPath {
+  current: string | null;
+  options: ReadonlyArray<{ key: string; category?: string | null }>;
+}
+
+/**
+ * Is there work left for this playbook on a record where it stands? A paid
+ * invoice was bound to "Bill a client" because one of its stages is "paid".
+ *  - a playbook that names the status as one of its starts (an activator) fits;
+ *  - a finished record fits no other;
+ *  - an open one past every status the stages carry is past the playbook.
+ * No path, or no status, is not judged here (true). PURE: the caller loads the
+ * path (the kind's statuses) and the playbook's `subjectProfile` and `stages`.
+ */
+export function workLeft(
+  p: { subjectProfile: unknown; stages: unknown },
+  path: SubjectPath | null | undefined
+): boolean {
+  if (!path || path.current === null) return true;
+  const { current, options } = path;
+  const raw = (p.subjectProfile as { activators?: unknown } | null)?.activators;
+  const startsAt = (Array.isArray(raw) ? raw : []).some((a) => {
+    const status = (a as { status?: unknown } | null)?.status;
+    return Array.isArray(status)
+      ? status.includes(current)
+      : status === current;
+  });
+  if (startsAt) return true;
+  const at = options.findIndex((o) => o.key === current);
+  if (
+    isTerminalLifecycleCategory(
+      options[at]?.category as LifecycleCategory | null | undefined
+    )
+  )
+    return false;
+  // A status its path does not know: nothing says what it means, so no.
+  if (options.length > 0 && at < 0) return false;
+  const stages = Array.isArray(p.stages) ? (p.stages as unknown[]) : [];
+  if (!stagesMapSubjectStatus(stages)) return true;
+  if (stageForSubjectStatus(stages, current) !== null) return true;
+  const last = Math.max(
+    -1,
+    ...options.map((o, i) =>
+      stageForSubjectStatus(stages, o.key) !== null ? i : -1
+    )
+  );
+  return at < last;
 }
 
 /**

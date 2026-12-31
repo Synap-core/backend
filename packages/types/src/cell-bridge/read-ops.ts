@@ -48,7 +48,7 @@ export const CELL_BRIDGE_READ_OPS = {
   // `latest` read. `trackId` reads the goal's project across every space the
   // reader may read. The answer: `{ value, counted, skipped }`, `skipped`
   // the records it reads that hold no number (or, where the date is read, no
-  // date).
+  // date). `fn: "count"` reads no field: how many records match, each once.
   "entities.aggregate": [
     "profileSlug",
     "field",
@@ -330,6 +330,16 @@ export const CELL_BRIDGE_READ_OPS = {
   // `PALETTE_ROUTE_QUERY_MAX_CHARS` (a sentence, not a search word); the lens
   // is the host's, as `palette.search`'s.
   "palette.route": ["query", "anchorKind", "anchorId"],
+  // WHO RUNS the conversation a line would go to, and whether a question waits
+  // in it (frame contract 72, `SendLinePreview`): the viewer's own
+  // `sendLine.preview`, answered as the pod gives it. The target is the frame's
+  // to name (`targetKind`: one of `SEND_LINE_TARGET_KINDS`; `targetId`: its id,
+  // checked as an id by the door), and the pod reads it on the VIEWER'S floor:
+  // a target the viewer may not read is NOT_FOUND, never "nobody there". It
+  // writes nothing and makes no room. Synap-only (`CELL_BRIDGE_SYNAP_ONLY_READ_OPS`):
+  // who is in charge of a conversation is the person's, never a third-party
+  // cell's.
+  "sendLine.preview": ["targetKind", "targetId"],
   // The person's AI commands (frame contract 39): `intelligence.listCommands`
   // (the commands the viewer may see in the lens, newest first), lean
   // (`intelligenceCommandsAnswer`: each its id, title, a short preview and
@@ -356,6 +366,12 @@ export const CELL_BRIDGE_READ_OPS = {
   // what a frame's board offers when an arrow between two records is saved as
   // a relation. No params. The host's space lens.
   "relations.types": [],
+  // The MEMBERS of one record, in the order a service lists them (frame
+  // contract 71: a playlist's songs): `relations.members`' answer, one page of
+  // at most `RELATIONS_MEMBERS_PAGE_MAX` rows (`limit`, `offset`; each row
+  // carries up to three of its own fields), the total counting only what the
+  // viewer may read. `id`: the record. The host's space lens.
+  "relations.members": ["id", "limit", "offset"],
   // TIME (frame contract 33, `time-reads.ts`): both windows are `[from, to)`,
   // required, at most their scope's cap wide (`TIME_READ_CAPS`, the founder's
   // ladder), so a read of time is always bounded. `events.window`: what happened, newest first, through the events
@@ -542,7 +558,9 @@ export type CellBridgeReadOp = keyof typeof CELL_BRIDGE_READ_OPS;
 /**
  * What `entities.aggregate` makes of the numbers it reads (frame contract
  * 65): their sum, their mean, the least, the most, or the one of the record
- * dated last (`dateField`, else when it was made).
+ * dated last (`dateField`, else when it was made). `count` reads no number:
+ * how many records match (its statuses, filters, and the dates read), each
+ * once, so `field` is not needed with it.
  */
 export const ENTITY_AGGREGATE_FNS = [
   "sum",
@@ -550,6 +568,7 @@ export const ENTITY_AGGREGATE_FNS = [
   "min",
   "max",
   "latest",
+  "count",
 ] as const;
 export type EntityAggregateFn = (typeof ENTITY_AGGREGATE_FNS)[number];
 
@@ -633,6 +652,10 @@ export const CELL_BRIDGE_SYNAP_ONLY_READ_OPS: ReadonlySet<CellBridgeReadOp> =
     // Frame contract 68: what was said about a document is the person's
     // conversation, read only by Synap's own document page.
     "comments.threads",
+    // Frame contract 72: who runs a conversation, and the question waiting in
+    // it, is the person's. Only the command bar of ours asks it, before it
+    // sends the person's line there (`send_line`).
+    "sendLine.preview",
   ]);
 
 /** True only for a read a Synap bundle alone may make. */
@@ -942,6 +965,9 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   // The viewer's live sessions a line could go to: not proven to narrow to a
   // project inside a space, so refused like the search (contract 69).
   "palette.route": "refused",
+  // Frame contract 72: ONE object by its id, read on the viewer's floor like
+  // `sessions.get`: the id names the target, so a project filter narrows nothing.
+  "sendLine.preview": "unaffected",
   // Frame contract 39: what the words name is the vocabulary's, not a set of
   // records; the AI commands are what the space runs.
   "query.understand": "unaffected",
@@ -953,6 +979,8 @@ export const CELL_BRIDGE_PROJECT_FILTER_OPS: Readonly<
   "relations.from": "unaffected",
   // Frame contract 61: the vocabulary of links, not a set of records.
   "relations.types": "unaffected",
+  // Frame contract 71: one record's members, not a set of the space's records.
+  "relations.members": "unaffected",
   // Frame contract 33: events carry no project (`CELL_BRIDGE_PROJECT_REFUSED_OPS`);
   // what is dated narrows to the project inside the space, as the list does.
   "events.window": "refused",

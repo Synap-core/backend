@@ -111,6 +111,9 @@ import {
   focusSessions,
   sessionRunners,
   users,
+  proposals,
+  gt,
+  isNotNull,
   eq,
   desc,
   drizzleSql,
@@ -132,6 +135,7 @@ import {
   runnerLiveSql,
   type RunnerState,
 } from "@synap/database";
+import { alias } from "drizzle-orm/pg-core";
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import {
@@ -497,6 +501,15 @@ export function parseRunnerClientKey(
 }
 
 /**
+ * A subagent's runner row (`<harness>-subagent`, e.g. `claude-code-subagent`,
+ * synap-bridge#2): it runs inside its lead's process under the lead's agent
+ * user, so it never says who holds the session nor where it runs.
+ */
+export function isSubagentHarness(harness: string | null | undefined): boolean {
+  return typeof harness === "string" && harness.endsWith("-subagent");
+}
+
+/**
  * THIS request's runner: the client key it is recorded under, and its parts.
  * A client that named its conversation is that conversation. A worker's run
  * that never got one (it died before its harness printed its id, 0497) is
@@ -832,7 +845,8 @@ function rememberWriteStamp(key: string, at: number): void {
  *   - `ended` is recorded on the process's rows even past the live window: a
  *     run that went quiet for minutes still records its end, with the exit
  *     code and the verdict when it says them; on EVERY row of that process
- *     on the calling key (its claim's row included, 0510);
+ *     on the calling key (its claim's row included, 0510); a subagent's end
+ *     moves its own rows only, its lead's process goes on;
  *   - a worker's poll naming its live runs (`X-Synap-Running`) keeps their
  *     rows live ({@link bumpRunningRunners}).
  */
@@ -940,7 +954,8 @@ export async function reportRunnerState(
             // key (0510): its claim's row (`key:<id>`, written before the run
             // had a conversation) is the same run, and left live it would hold
             // the session (RUN_HELD) for the next claim, a resume right after.
-            ended && processKey
+            // Never a subagent's: it shares its lead's process, which goes on.
+            ended && processKey && !isSubagentHarness(runner.parsed.harness)
               ? or(
                   eq(sessionRunners.clientKey, clientKey),
                   eq(sessionRunners.apiKeyId, runner.parsed.apiKeyId)
@@ -1184,6 +1199,154 @@ export interface SessionRunner {
   fenced?: { at: string; by: string; epoch: number | null };
   /** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
   conversation: AgentConversationRef | null;
+}
+
+/** One conversation a person's agents are running now, with the sessions it works. */
+export interface LiveRunner extends SessionRunner {
+  sessions: Array<{ id: string; title: string | null }>;
+}
+
+/** How long after its last write an agent with no runner is still shown. */
+export const SEEN_WRITING_WINDOW_SECONDS = 300;
+
+/**
+ * An agent SEEN writing to a person's sessions, with no runner: it has a
+ * program and a computer, no conversation, no state and nothing to reopen. It
+ * is not a run, and says nothing about taking work.
+ */
+export interface SeenWriting {
+  agentUserId: string;
+  /** The agent's type, as a harness slug; null = it states none. */
+  harness: string | null;
+  computer: string | null;
+  machineUserId: string;
+  lastSeenAt: string;
+  sessions: Array<{ id: string; title: string | null }>;
+}
+
+/**
+ * The agents on a computer that wrote to the person's sessions in the last
+ * {@link SEEN_WRITING_WINDOW_SECONDS}, DERIVED from the write receipts: the
+ * gate files a `proposals` row (applied or waiting) for an agent's write, with
+ * its session. Nothing is stored for this, so no reader of `session_runners`
+ * has to tell it apart from a run.
+ *
+ * An agent with no computer (a hosted chat app) is left out: it is not running
+ * anywhere. `without` = the agents already listed by a live runner.
+ *
+ * Cost: the newest end of `idx_proposals_created_at_id` (0288), so the pod's
+ * writes of the window, whatever its history or the person's session count.
+ * A failed read THROWS.
+ */
+export async function loadSeenWriting(
+  userId: string,
+  opts: { now?: Date; database?: typeof db; without?: Set<string> } = {}
+): Promise<SeenWriting[]> {
+  const since = new Date(
+    (opts.now ?? new Date()).getTime() - SEEN_WRITING_WINDOW_SECONDS * 1000
+  );
+  const agent = alias(users, "seen_agent");
+  const machine = alias(users, "seen_machine");
+  const lastWrite = drizzleSql<string>`max(${proposals.createdAt})`;
+  const rows = await (opts.database ?? db)
+    .select({
+      agentUserId: agent.id,
+      harness: agent.agentType,
+      machineUserId: agent.hostUserId,
+      computer: machine.name,
+      sessionId: focusSessions.id,
+      title: focusSessions.title,
+      lastWrite,
+    })
+    .from(proposals)
+    .innerJoin(
+      focusSessions,
+      and(
+        eq(focusSessions.id, proposals.sessionId),
+        eq(focusSessions.userId, userId)
+      )
+    )
+    .innerJoin(agent, eq(agent.id, proposals.agentUserId))
+    .leftJoin(machine, eq(machine.id, agent.hostUserId))
+    .where(and(gt(proposals.createdAt, since), isNotNull(agent.hostUserId)))
+    .groupBy(agent.id, machine.name, focusSessions.id)
+    .orderBy(desc(lastWrite));
+  const out = new Map<string, SeenWriting>();
+  // Newest first: an agent's first row is its last write.
+  for (const r of rows) {
+    if (opts.without?.has(r.agentUserId)) continue;
+    const seen = out.get(r.agentUserId) ?? {
+      agentUserId: r.agentUserId,
+      harness: r.harness,
+      computer: r.computer,
+      machineUserId: r.machineUserId!,
+      lastSeenAt: new Date(r.lastWrite).toISOString(),
+      sessions: [],
+    };
+    seen.sessions.push({ id: r.sessionId, title: r.title });
+    out.set(r.agentUserId, seen);
+  }
+  return [...out.values()];
+}
+
+/**
+ * Everything of a person's that is running NOW, across their sessions, most
+ * recently seen first: one row per conversation and process (a conversation
+ * that works two sessions has two rows in the ledger, one here). The same
+ * projection as a session's runners ({@link loadSessionRunnersFor}), over the
+ * sessions the person OWNS.
+ *
+ * NOT every conversation open on a computer: a runner exists only for one that
+ * touched a session, and leaves after `RUNNER_LIVE_WINDOW_SECONDS` of silence.
+ * A failed read THROWS.
+ */
+export async function loadLiveRunners(
+  userId: string,
+  opts: {
+    now?: Date;
+    database?: typeof db;
+    templates?: readonly InstalledAgentTemplate[];
+  } = {}
+): Promise<LiveRunner[]> {
+  const now = opts.now ?? new Date();
+  const database = opts.database ?? db;
+  const held = await database
+    .selectDistinct({ id: focusSessions.id, title: focusSessions.title })
+    .from(sessionRunners)
+    .innerJoin(focusSessions, eq(focusSessions.id, sessionRunners.sessionId))
+    .where(
+      and(
+        eq(sessionRunners.userId, userId),
+        eq(focusSessions.userId, userId),
+        runnerLiveSql("session_runners", { now })
+      )
+    );
+  const bySession = await loadSessionRunnersFor(
+    held.map((s) => s.id),
+    { ...opts, now, limit: 100 }
+  );
+  const out = new Map<string, LiveRunner>();
+  for (const session of held) {
+    for (const r of bySession.get(session.id) ?? []) {
+      if (!r.live) continue;
+      // A run with no conversation id yet is told apart by its agent.
+      const key = JSON.stringify([
+        r.harness,
+        r.conversationId || r.agentUserId,
+        r.processId,
+      ]);
+      const seen = out.get(key);
+      // The row seen last says what it is doing now.
+      const latest = seen && seen.lastSeenAt >= r.lastSeenAt ? seen : r;
+      out.set(key, {
+        ...latest,
+        sessions: [...(seen?.sessions ?? []), session],
+      });
+    }
+  }
+  return [...out.values()].sort((a, b) =>
+    b.lastSeenAt.localeCompare(a.lastSeenAt)
+  );
 }
 
 /**

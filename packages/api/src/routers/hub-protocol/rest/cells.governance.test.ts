@@ -87,6 +87,7 @@ vi.mock("../../../services/cells/define-cell.js", async () => {
     // The REAL define-time check: it runs before the gate, and reads nothing
     // for a source that mounts.
     assertCellSourceMounts: actual.assertCellSourceMounts,
+    resolveCellTypeKey: actual.resolveCellTypeKey,
     CellDefinitionError: actual.CellDefinitionError,
     defineCell: async (input: Record<string, unknown>) => {
       h.defineCalls.push(input);
@@ -105,6 +106,10 @@ vi.mock("./_shared.js", () => ({
   logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
   hasScope: (scopes: string[], scope: string) => scopes.includes(scope),
   verifyWorkspaceReadAccess: async () => h.workspaceAccess,
+  // Reached only when a tile waits for approval; no test here places one.
+  getCaller: async () => {
+    throw new Error("no view change expected here");
+  },
 }));
 
 // Total, for the same reason as `_shared.js` above: the door's module graph
@@ -194,6 +199,8 @@ describe("POST /cells/define — agent caller is governed", () => {
       status: "proposed",
       proposalId: "proposal-1",
       reviewPath: "/open/proposal-1",
+      // The key approval will write.
+      typeKey: "generated:my-cell",
     });
     // The renderer source never reached widget_definitions.
     expect(h.defineCalls).toHaveLength(0);
