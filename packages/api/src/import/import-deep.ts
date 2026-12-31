@@ -25,7 +25,6 @@ import { shouldMaterializeAsDocument } from "@synap-core/types/documents";
 import {
   db,
   resolveIdentity,
-  entities,
   KnowledgeFormConflictError,
   completeKnowledgeClaim,
   moveMisnamedLifecycle,

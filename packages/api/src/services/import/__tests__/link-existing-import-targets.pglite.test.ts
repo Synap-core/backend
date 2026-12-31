@@ -20,7 +20,7 @@ import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
-import { entities, type db as DatabaseHandle } from "@synap/database";
+import type { db as DatabaseHandle } from "@synap/database";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import type { ImportItem } from "../../../import/import-items.js";
