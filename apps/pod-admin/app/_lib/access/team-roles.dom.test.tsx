@@ -890,26 +890,21 @@ describe("a role's page: a change that gives more waits for Save", () => {
     });
   });
 
-  it("Saved goes away when one of two saves fails", async () => {
-    mountField(["entity.task.read", "entity.task.update"]);
-    const list = h.answers.get("grantRoles.list") as Array<
-      Record<string, unknown>
-    >;
-    h.answers.set(
-      "grantRoles.list",
-      list.map((r) =>
-        r.id === ID.field ? { ...r, acts: { "message.post": "goes_ahead" } } : r
-      )
-    );
+  it("Saved goes away when one of the two saves of one Save fails", async () => {
+    mountField(["entity.task.read"]);
     h.refuse.set("grantRoles.setActs", {
       message: "no",
       data: { code: "FORBIDDEN" },
     });
-    await openActs();
-    // A narrower answer applies at once through setActs, and is refused.
-    await choose("Posting a message, for Field worker", "never");
+    // A wider permission and a freer act wait together; Save sends both.
     await act(async () => box("Task: Change")!.click());
-    expect(h.sent.map((s) => s.path)).toContain("grantRoles.update");
+    await openActs();
+    await choose("Posting a message, for Field worker", "goes_ahead");
+    await act(async () => button("Save")!.click());
+    expect(h.sent.map((s) => s.path).sort()).toEqual([
+      "grantRoles.setActs",
+      "grantRoles.update",
+    ]);
     expect(document.querySelector('[role="status"]')).toBeNull();
   });
 
