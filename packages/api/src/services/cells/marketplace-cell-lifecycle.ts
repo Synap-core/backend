@@ -21,6 +21,7 @@ import { canWrite, userPrincipal } from "../../access/door.js";
 import { isPodAdmin } from "../../utils/workspace-role.js";
 import { admitOfficialDefinition } from "../capabilities/official-catalog-trust.js";
 import { defineCell, validateDeps } from "./define-cell.js";
+import { askForLostSites } from "./ask-for-lost-sites.js";
 import { resolveCellContentKind } from "./install-cell-from-definition.js";
 
 /** A refusal or a failure, with the HTTP status the Hub door answers. */
@@ -232,7 +233,7 @@ export async function installMarketplaceCell(input: {
   // realtime event MCP's synap_create_cell and POST /cells/define use.
   // Pass the pre-existing marketplace typeKey scheme explicitly so
   // already-installed cells keep resolving under it.
-  const { typeKey } = await defineCell({
+  const written = await defineCell({
     name: cell.name,
     rendererSource: cell.code,
     workspaceId,
@@ -262,5 +263,6 @@ export async function installMarketplaceCell(input: {
     trustLevel: "installed",
     userId,
   });
-  return { ok: true, typeKey };
+  await askForLostSites(written, userId);
+  return { ok: true, typeKey: written.typeKey };
 }

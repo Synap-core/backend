@@ -18,6 +18,8 @@ import {
   type ProposalExecutorArgs,
 } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
+import type { DefineCellInput } from "../../../services/cells/define-cell.js";
+import { assertPodAdminPerson } from "../../../services/cells/pod-admin-person.js";
 import { readCellPlacement } from "../../../services/cells/place-cell-on-view.js";
 import {
   declaredFrameIoFields,
@@ -37,12 +39,8 @@ import {
   proposedCellContent,
   payloadSites,
   stampedCellFingerprint,
-  type CellContent,
 } from "../../../services/cells/cell-content-fingerprint.js";
-import {
-  assertPodAdminPerson,
-  setCellSites,
-} from "../../../services/cells/cell-sites-request.js";
+import { setCellSites } from "../../../services/cells/cell-sites-request.js";
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -179,6 +177,16 @@ export async function applyCellDefineProposal(
     );
   }
 
+  // THE WEBSITES IT KEEPS AND ASKS FOR: the review lists them and the stamp
+  // checked above covers them, so approving allows them for this code. That
+  // yes is a person's in pod admin, like every other one.
+  const reached = [...(content?.externalHosts ?? [])];
+  if (reached.length > 0) assertPodAdminPerson(args.ctx);
+  const allowed =
+    reached.length > 0
+      ? { externalHosts: reached, sitesAllowedBy: "person" as const }
+      : {};
+
   // A proposal that NAMES a draft version (`cells.versions.sendForReview`)
   // applies THAT draft, the immutable version the reviewer was shown, and the
   // live version it keeps names it (`approved_from`).
@@ -187,7 +195,8 @@ export async function applyCellDefineProposal(
     proposal.workspaceId ?? null,
     proposedTypeKey,
     userId,
-    input.proposalId
+    input.proposalId,
+    allowed
   );
   if (namedDraft) {
     await markCellProposalApproved(args, input.proposalId);
@@ -199,103 +208,96 @@ export async function applyCellDefineProposal(
     };
   }
 
-  // THE WEBSITES IT ASKS FOR: approving allows them, so this yes is held to the
-  // rule of every other one. The stamp checked above is the fingerprint of this
-  // source with this whole list.
-  let externalHosts: string[] | undefined;
-  if (payloadSites(innerData).length > 0 && content) {
-    assertPodAdminPerson(args.ctx);
-    externalHosts = await allowedSitesOf(content, stamp ?? undefined);
-  }
-
-  const cell = await defineCell({
-    name,
-    rendererSource,
-    externalHosts,
-    typeKey: proposedTypeKey,
-    // SCOPE = THE REVIEWED SCOPE, never the payload. This used to read
-    // `innerData.workspaceId ?? proposal.workspaceId ?? null`, so the
-    // caller-supplied gate `data` chose the cell's scope.
-    //
-    // PRECISION on the reachable vector (measured, not assumed — the first
-    // reading of this bug overstated it): `??` falls through on a payload
-    // `null`, so a payload could NOT force POD-GLOBAL. What it COULD do is
-    // REDIRECT: a payload naming workspace B out-votes a proposal reviewed
-    // under workspace A, and a payload workspace NARROWS a pod-wide
-    // proposal into one workspace. Both write the cell at a scope no
-    // reviewer approved, which is the defect regardless of direction.
-    //
-    // The two doors that mint these proposals (MCP `synap_create_cell`,
-    // Hub `POST /cells/define`) always write the SAME value into both
-    // places, so this is a no-op for every legitimate caller today; the
-    // divergence appears the moment the two can differ — e.g. `revise`
-    // re-targets `proposals.workspaceId` (that path re-authorizes the
-    // DESTINATION, and pod-wide requires pod-admin) while leaving the
-    // stored `data.workspaceId` untouched, at which point the stale payload
-    // would win over the scope a reviewer actually approved.
-    // Matches `view/create` (executors/view.ts), which already reads only
-    // `proposal.workspaceId ?? null`.
-    workspaceId: proposal.workspaceId ?? null,
-    description: (innerData.description as string | null | undefined) ?? null,
-    // View-renderer affinity, carried in the gate `data` by the doors that
-    // accept it (Hub `POST /cells/define`, MCP `synap_create_cell`).
-    // Absent ⇒ undefined ⇒ defineCell leaves any stored affinity untouched.
-    viewTypes: Array.isArray(innerData.viewTypes)
-      ? (innerData.viewTypes as string[])
-      : undefined,
-    // Renderer SLOT, carried in the gate `data` by the same two doors.
-    // Absent ⇒ undefined ⇒ defineCell leaves an existing row's slot
-    // untouched and lets a new row take the column default. Re-validated
-    // against the SSOT rather than trusted: the payload is caller-supplied,
-    // and an unrecognised value must not reach the column.
-    contentKind: (CONTENT_KINDS as readonly string[]).includes(
-      innerData.contentKind as string
-    )
-      ? (innerData.contentKind as ContentKind)
-      : undefined,
-    // Presentation fields, carried by the Hub widget-definitions door (and
-    // the legacy `widget/register` payload). Each is re-validated, never
-    // trusted; absent ⇒ undefined ⇒ defineCell derives (mechanism) or leaves
-    // the stored value alone.
-    // The same reading `proposedCellContent` fingerprints, so the check above
-    // and this write cannot disagree on the mechanism.
-    rendererType: gatedRendererTypeOf(innerData.rendererType),
-    category:
-      typeof innerData.category === "string" ? innerData.category : undefined,
-    icon: typeof innerData.icon === "string" ? innerData.icon : undefined,
-    configSchema: isPlainObject(innerData.configSchema)
-      ? innerData.configSchema
-      : undefined,
-    defaultConfig: isPlainObject(innerData.defaultConfig)
-      ? innerData.defaultConfig
-      : undefined,
-    defaultSize: isSize(innerData.defaultSize)
-      ? innerData.defaultSize
-      : undefined,
-    // Where the reviewed cell lands (`placeOn`, carried in the gate `data` by
-    // MCP `synap_create_cell` and Hub `POST /cells/define`). Approving defines
-    // the cell AND places its tile, in one transaction, as the APPROVER: a
-    // view they may not write, or one that is gone, refuses the whole act and
-    // the proposal stays pending. Re-validated, never trusted.
-    placeOn: readCellPlacement(innerData.placeOn),
-    // What the frame declares it reads / writes, carried by the same two
-    // doors. Re-checked against the ceiling, never trusted: a payload that no
-    // longer parses is refused and the proposal stays pending. An agent's
-    // approved define stays `generated` (no `trustLevel`): its writes propose.
-    // READS = WHAT REVIEW SHOWED (side-effects review 7201a122 FX-5, R-C2):
-    // review runs a candidate with the reads its payload declares and, when
-    // it declares none, reads nothing (`frame-read.ts`, proposal surface).
-    // Approving one that declares none therefore stores `[]` (reads nothing),
-    // never NULL (undeclared: every ceiling op answered) and never the old
-    // declaration of the row it updates. Only this approve path: a person's
-    // own define, Synap's built-ins and package installs (`cell/install`,
-    // `installRendererBundle`) keep NULL as undeclared.
-    ...frameIo,
-    reads: frameIo.reads ?? [],
-    // The version this approval keeps names it (`widget_definition_versions`).
-    proposalId: input.proposalId,
-    userId,
-  });
+  const cell = await asCellSitesRefusal(() =>
+    defineCell({
+      name,
+      rendererSource,
+      ...allowed,
+      typeKey: proposedTypeKey,
+      // SCOPE = THE REVIEWED SCOPE, never the payload. This used to read
+      // `innerData.workspaceId ?? proposal.workspaceId ?? null`, so the
+      // caller-supplied gate `data` chose the cell's scope.
+      //
+      // PRECISION on the reachable vector (measured, not assumed — the first
+      // reading of this bug overstated it): `??` falls through on a payload
+      // `null`, so a payload could NOT force POD-GLOBAL. What it COULD do is
+      // REDIRECT: a payload naming workspace B out-votes a proposal reviewed
+      // under workspace A, and a payload workspace NARROWS a pod-wide
+      // proposal into one workspace. Both write the cell at a scope no
+      // reviewer approved, which is the defect regardless of direction.
+      //
+      // The two doors that mint these proposals (MCP `synap_create_cell`,
+      // Hub `POST /cells/define`) always write the SAME value into both
+      // places, so this is a no-op for every legitimate caller today; the
+      // divergence appears the moment the two can differ — e.g. `revise`
+      // re-targets `proposals.workspaceId` (that path re-authorizes the
+      // DESTINATION, and pod-wide requires pod-admin) while leaving the
+      // stored `data.workspaceId` untouched, at which point the stale payload
+      // would win over the scope a reviewer actually approved.
+      // Matches `view/create` (executors/view.ts), which already reads only
+      // `proposal.workspaceId ?? null`.
+      workspaceId: proposal.workspaceId ?? null,
+      description: (innerData.description as string | null | undefined) ?? null,
+      // View-renderer affinity, carried in the gate `data` by the doors that
+      // accept it (Hub `POST /cells/define`, MCP `synap_create_cell`).
+      // Absent ⇒ undefined ⇒ defineCell leaves any stored affinity untouched.
+      viewTypes: Array.isArray(innerData.viewTypes)
+        ? (innerData.viewTypes as string[])
+        : undefined,
+      // Renderer SLOT, carried in the gate `data` by the same two doors.
+      // Absent ⇒ undefined ⇒ defineCell leaves an existing row's slot
+      // untouched and lets a new row take the column default. Re-validated
+      // against the SSOT rather than trusted: the payload is caller-supplied,
+      // and an unrecognised value must not reach the column.
+      contentKind: (CONTENT_KINDS as readonly string[]).includes(
+        innerData.contentKind as string
+      )
+        ? (innerData.contentKind as ContentKind)
+        : undefined,
+      // Presentation fields, carried by the Hub widget-definitions door (and
+      // the legacy `widget/register` payload). Each is re-validated, never
+      // trusted; absent ⇒ undefined ⇒ defineCell derives (mechanism) or leaves
+      // the stored value alone.
+      // The same reading `proposedCellContent` fingerprints, so the check above
+      // and this write cannot disagree on the mechanism.
+      rendererType: gatedRendererTypeOf(innerData.rendererType),
+      category:
+        typeof innerData.category === "string" ? innerData.category : undefined,
+      icon: typeof innerData.icon === "string" ? innerData.icon : undefined,
+      configSchema: isPlainObject(innerData.configSchema)
+        ? innerData.configSchema
+        : undefined,
+      defaultConfig: isPlainObject(innerData.defaultConfig)
+        ? innerData.defaultConfig
+        : undefined,
+      defaultSize: isSize(innerData.defaultSize)
+        ? innerData.defaultSize
+        : undefined,
+      // Where the reviewed cell lands (`placeOn`, carried in the gate `data` by
+      // MCP `synap_create_cell` and Hub `POST /cells/define`). Approving defines
+      // the cell AND places its tile, in one transaction, as the APPROVER: a
+      // view they may not write, or one that is gone, refuses the whole act and
+      // the proposal stays pending. Re-validated, never trusted.
+      placeOn: readCellPlacement(innerData.placeOn),
+      // What the frame declares it reads / writes, carried by the same two
+      // doors. Re-checked against the ceiling, never trusted: a payload that no
+      // longer parses is refused and the proposal stays pending. An agent's
+      // approved define stays `generated` (no `trustLevel`): its writes propose.
+      // READS = WHAT REVIEW SHOWED (side-effects review 7201a122 FX-5, R-C2):
+      // review runs a candidate with the reads its payload declares and, when
+      // it declares none, reads nothing (`frame-read.ts`, proposal surface).
+      // Approving one that declares none therefore stores `[]` (reads nothing),
+      // never NULL (undeclared: every ceiling op answered) and never the old
+      // declaration of the row it updates. Only this approve path: a person's
+      // own define, Synap's built-ins and package installs (`cell/install`,
+      // `installRendererBundle`) keep NULL as undeclared.
+      ...frameIo,
+      reads: frameIo.reads ?? [],
+      // The version this approval keeps names it (`widget_definition_versions`).
+      proposalId: input.proposalId,
+      userId,
+    })
+  );
 
   await markCellProposalApproved(args, input.proposalId);
   return {
@@ -307,32 +309,10 @@ export async function applyCellDefineProposal(
   };
 }
 
-/** The sites of an approved definition, through the one rule, or refused. */
-async function allowedSitesOf(
-  content: CellContent,
-  approvedContentSha256: string | undefined
-): Promise<string[] | undefined> {
-  const { resolveCellSites } =
-    await import("../../../services/cells/cell-sites.js");
-  const sites = [...(content.externalHosts ?? [])];
-  return asCellSitesRefusal(async () =>
-    resolveCellSites({
-      sites,
-      approvedContentSha256,
-      stored: [],
-      source: content.rendererSource,
-      rendererType: content.rendererType,
-      deps: undefined,
-      reads: content.reads,
-      isPerson: true,
-    })
-  );
-}
-
 /** Run a site decision; its refusal keeps the proposal open, in plain words. */
 async function asCellSitesRefusal<T>(run: () => Promise<T>): Promise<T> {
   const { CellSitesError } =
-    await import("../../../services/cells/cell-sites.js");
+    await import("../../../services/cells/cell-site-rules.js");
   try {
     return await run();
   } catch (err) {
@@ -389,7 +369,8 @@ async function approveNamedDraft(
   reviewedWorkspaceId: string | null,
   proposedTypeKey: string | undefined,
   userId: string,
-  proposalId: string
+  proposalId: string,
+  allowed: Pick<DefineCellInput, "externalHosts" | "sitesAllowedBy">
 ): Promise<{ cellId: string } | null> {
   const {
     approveCellDraft,
@@ -467,6 +448,7 @@ async function approveNamedDraft(
       version: named.version,
       userId,
       proposalId,
+      allowed,
     });
   } catch (err) {
     if (err instanceof CellVersionError) {

@@ -49,8 +49,8 @@ import {
 import { slugify } from "../sharing/site-config.js";
 import { execFieldsChanged } from "../capabilities/skill-exec-fields.js";
 import { keepsItsSites } from "./cell-keeps-sites.js";
-import { isBrowserPersonSession } from "../../utils/device-session.js";
 import { cellSitesNote } from "./cell-sites-note.js";
+import { readSites } from "./cell-site-rules.js";
 import {
   payloadSites,
   cellContentFingerprint,
@@ -453,28 +453,17 @@ export interface DefineCellInput {
    * per-frame CSP by `buildFrameCsp` — added to `connect-src` / `img-src` and
    * to nothing else. Absent / empty ⇒ the frame reaches no external origin.
    *
-   * ONLY two callers pass this, each after a person saw the list: the
-   * package-install path, and a person's own save in their browser session
-   * (`widgetDefinitions.upsert`, through `resolveCellSites`, `cell-sites.ts`).
-   * (Also the person's yes to a request, `setCellSites` and the
-   * `cell/define` approval.) The AI cell-define doors (`POST /cells/define`,
-   * `synap_create_cell`) never pass it: they take the `sites` the cell NEEDS
-   * ({@link declaredSites}), and a person allows them.
+   * It grants nothing by itself: without {@link sitesAllowedBy} a list can
+   * only shorten what the row has. The AI cell-define doors (`POST
+   * /cells/define`, `synap_create_cell`) do not accept it: they take the
+   * `sites` the cell NEEDS ({@link declaredSites}), and a person allows them.
    *
-   * Same omit-is-silence rule as `viewTypes` / `contentKind` / `version`:
-   * undefined on an upsert of an EXISTING row leaves the stored list untouched,
-   * so a source-only re-push cannot erase a declared grant. Pass an explicit
-   * `[]` or `null` to clear it.
+   * Omitted: the stored list stays while the code, its modules and its reads
+   * did not grow, and goes otherwise (`sitesAsWritten`, the one place that
+   * decides, for a package update too). An explicit `[]` or `null` clears it.
    *
    * CHANGING it on an existing row demotes `trustLevel` to `generated` (see
-   * `defineCell`). Load-bearing since the install doors stamp `installed`
-   * (`trustLevel`): a re-push that re-points an installed
-   * cell's egress, by any door but an install, loses the installed trust.
-   * (`sync.ts` still floors an incoming row to `"generated"`.)
-   *
-   * Origins are NOT parsed here: `buildFrameCsp` is the single parser of the
-   * string before it reaches a CSP directive, and adding a second one is
-   * exactly the shape of CVE-2022-41042.
+   * `defineCell`), unless an install stamps its own.
    */
   externalHosts?: string[] | null;
   /**
@@ -482,6 +471,13 @@ export interface DefineCellInput {
    * what an agent says the cell needs, or what a person just took back.
    */
   declaredSites?: readonly string[];
+  /**
+   * WHO allowed exactly this `externalHosts` for exactly this write, having
+   * seen it: a `person` (their own save through `resolveCellSites`, or the
+   * approval of a request that lists it) or a `package` (the list it declares,
+   * accepted with its install). Never taken from a request body.
+   */
+  sitesAllowedBy?: "person" | "package";
   /**
    * PACKAGE VERSION this cell was installed at — the source-link half cells
    * were missing (B3). `widget_definitions.version` is a REAL column that has
@@ -560,12 +556,6 @@ export interface DefineCellInput {
    * (below). Never taken from a request body: only the install functions set it.
    */
   trustLevel?: "installed";
-  /**
-   * The door knows this save did not come from a screen that shows the list (a
-   * browser session, but not pod admin's): new code then takes the sites back,
-   * as it does with no session at all.
-   */
-  listUnseen?: true;
   /**
    * The `cell/define` proposal whose approval this write is, kept on the
    * version it records (`widget_definition_versions.proposal_id`). Only the
@@ -673,6 +663,8 @@ export interface DefinedCell {
    * write stamps its own.
    */
   contentSha256: string | null;
+  /** Websites it could reach and, written like this, no longer can. */
+  lostSites: string[];
   /** With `placeOn`: the tile the cell now has on that view. */
   placed?: { viewId: string; blockId: string; alreadyPlaced: boolean };
 }
@@ -757,16 +749,25 @@ export function emitCellWritten(
 }
 
 /**
- * Does this write change the code of a cell that reaches sites, or widen what
- * it reads, with nobody having seen the list? (`writeCell`, then: the sites
- * are taken back.)
+ * THE WEBSITES A CELL HOLDS ONCE WRITTEN: decided here, for every write.
+ *
+ *   - a list somebody allowed (`sitesAllowedBy`) is held to the website rules
+ *     and written;
+ *   - any other write keeps what the row has only while its code, its modules
+ *     and its reads did not grow (`keepsItsSites`), and may only shorten it.
+ *     Else the cell starts with none: a review, a draft, an install and an
+ *     agent's push all alike.
+ *
+ * `write` undefined: the column is left alone. `lost`: what the row had and no
+ * longer has; the code may still name them, the frame blocks them.
  */
-async function losesItsSites(
+async function sitesAsWritten(
   input: DefineCellInput,
   db: DbOrTx
-): Promise<boolean> {
-  if (input.proposalId || input.trustLevel === "installed") return false;
-  if (!input.listUnseen && isBrowserPersonSession()) return false;
+): Promise<{ write: string[] | undefined; lost: string[] }> {
+  if (input.sitesAllowedBy && input.externalHosts !== undefined) {
+    return { write: readSites(input.externalHosts ?? []), lost: [] };
+  }
   const workspaceId = input.workspaceId ?? null;
   const typeKey = await resolveCellTypeKey(input, workspaceId, db);
   const [row] = await db
@@ -786,12 +787,64 @@ async function losesItsSites(
       )
     )
     .limit(1);
-  if (!row?.externalHosts?.length) return false;
-  return !keepsItsSites(row, {
+  const had = row?.externalHosts ?? [];
+  const stated = input.externalHosts;
+  if (!row || had.length === 0) {
+    return { write: stated === undefined ? undefined : [], lost: [] };
+  }
+  const keeps = keepsItsSites(row, {
     rendererSource: input.rendererSource,
     deps: input.deps,
     reads: await readsAsWritten(input, typeKey, workspaceId, db),
   });
+  if (!keeps) {
+    // A writer that states a list knows what it leaves out: nothing is lost.
+    return { write: [], lost: stated === undefined ? had : [] };
+  }
+  return {
+    write:
+      stated === undefined ? undefined : had.filter((h) => stated?.includes(h)),
+    lost: [],
+  };
+}
+
+/**
+ * Take websites back from a stored cell: always possible, whatever else the
+ * cell holds, so it runs none of the checks of a write. The row keeps `keep`
+ * out of what it has, and nothing else of it moves (its trust stays: it runs
+ * the same code with less reach). Called with the row locked.
+ */
+export async function takeBackSites(
+  tx: DbOrTx,
+  cellId: string,
+  keep: readonly string[],
+  userId: string
+): Promise<void> {
+  const [row] = await tx
+    .select()
+    .from(widgetDefinitions)
+    .where(eq(widgetDefinitions.id, cellId))
+    .limit(1);
+  if (!row) throw new Error(`takeBackSites: cell ${cellId} is not there`);
+  const left = (row.externalHosts ?? []).filter((h) => keep.includes(h));
+  await tx
+    .update(widgetDefinitions)
+    .set({
+      externalHosts: left.length > 0 ? left : null,
+      contentSha256:
+        row.rendererSource && row.rendererType
+          ? cellContentFingerprint({
+              rendererType: row.rendererType,
+              rendererSource: row.rendererSource,
+              deps: row.deps,
+              externalHosts: left,
+              reads: row.reads,
+            })
+          : null,
+      updatedAt: new Date(),
+    })
+    .where(eq(widgetDefinitions.id, cellId));
+  await recordCellVersion(tx, cellId, { createdBy: userId });
 }
 
 /** The cell write itself, inside a transaction (its own, the placing one, or the caller's). */
@@ -803,10 +856,7 @@ async function writeCell(
   if (depsError) {
     throw new Error(`defineCell: ${depsError}`);
   }
-  // A person allowed those sites for the code they saw. New code from anywhere
-  // else (a key, a job, a hub call) starts with none, unless the change was
-  // reviewed (the review lists the sites) or installed by a person.
-  const sites = (await losesItsSites(input, db)) ? [] : input.externalHosts;
+  const { write: sites, lost: lostSites } = await sitesAsWritten(input, db);
   // What cannot mount is refused here, the one writer, whichever door came in
   // (a door that proposes ran it already; an approval re-runs it on the source
   // it materialises).
@@ -819,7 +869,8 @@ async function writeCell(
       rendererType: input.rendererType,
       deps: input.deps,
       externalHosts: sites,
-      declaredSites: input.declaredSites,
+      // A site it just lost may still be named: the frame blocks it.
+      declaredSites: [...(input.declaredSites ?? []), ...lostSites],
     },
     db
   );
@@ -1252,5 +1303,5 @@ async function writeCell(
     approvedFrom: input.approvedFromVersion,
   });
 
-  return { id, typeKey, changeType, advice, contentSha256 };
+  return { id, typeKey, changeType, advice, contentSha256, lostSites };
 }

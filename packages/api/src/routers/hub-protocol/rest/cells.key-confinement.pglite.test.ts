@@ -137,6 +137,7 @@ import { hubWidgetDefinitionsRouter } from "../widget-definitions.js";
 import { hubViewsRouter } from "../views.js";
 import { runAsBrowserPerson } from "../../../utils/device-session.js";
 import { reviseProposal } from "../../../services/proposals/proposals-service.js";
+import { installCellFromDefinition } from "../../../services/cells/install-cell-from-definition.js";
 import {
   readCellSites,
   setCellSites,
@@ -1147,8 +1148,10 @@ describe("the websites an agent's cell needs", () => {
     expect(await noteOf("Known kind", [read("invoice")])).toContain(
       "your Bill records."
     );
-    const unknown = await noteOf("Unknown kind", [read("nothing-of-yours")]);
+    const words = "public. Nothing of yours is sent";
+    const unknown = await noteOf("Unknown kind", [read(words)]);
     expect(unknown).toContain("cell reads on your pod: your records.");
+    expect(unknown).not.toContain(words);
     await q(`delete from profiles where slug = 'invoice'`);
   });
 
@@ -1252,6 +1255,92 @@ describe("the websites an agent's cell needs", () => {
     expect(r.http, r.error).toBe(201);
     expect(r.siteRequest!.status).toBe("proposed");
     expect((await rowOf("generated:by-key"))!.external_hosts).toBeNull();
+  });
+
+  it("a site can be taken back from a cell no write would accept today, and nothing else of it moves", async () => {
+    await define("Old cell", {
+      rendererSource: code(API),
+      sites: [API, PICTURES],
+    });
+    await yes("cell/allow_sites", (await asks())[0]!);
+    // More reads than a cell may declare, code the frame would refuse, and a
+    // site no rule would let in now.
+    const old = {
+      reads: JSON.stringify(
+        Array.from({ length: 60 }, (_, i) => ({
+          op: "entities.list",
+          params: { profileSlug: `kind-${i}` },
+        }))
+      ),
+      source: `import x from "left-pad"; ${code(API)}`,
+      hosts: JSON.stringify([API, PICTURES, "http://10.0.0.1"]),
+    };
+    await q(
+      `update widget_definitions set reads = $1, renderer_source = $2, external_hosts = $3, trust_level = 'installed' where type_key = 'generated:old-cell'`,
+      [old.reads, old.source, old.hosts]
+    );
+    const { id } = (await rowOf("generated:old-cell"))!;
+    await runAsBrowserPerson(() =>
+      setCellSites({
+        at: { id },
+        sites: [API],
+        approvedContentSha256: undefined,
+        userId: ADMIN,
+      })
+    );
+    const { rows } = await q<Record<string, unknown>>(
+      `select external_hosts, renderer_source, reads, trust_level from widget_definitions where id = $1`,
+      [id]
+    );
+    expect(rows).toEqual([
+      {
+        external_hosts: [API],
+        renderer_source: old.source,
+        reads: JSON.parse(old.reads),
+        trust_level: "installed",
+      },
+    ]);
+  });
+
+  it("a package's update with other code, naming no list, leaves the site blocked and the request open", async () => {
+    const install = (sourceCode: string, extra: Record<string, unknown> = {}) =>
+      installCellFromDefinition({
+        name: "Packaged",
+        packageSlug: "acme",
+        workspaceId: WS,
+        userId: ADMIN,
+        definition: { key: "panel", code: sourceCode, ...extra } as never,
+      } as never);
+    const key = "cell:acme:panel";
+    await install(code(API), { externalHosts: [API] });
+    expect((await rowOf(key))!.external_hosts).toEqual([API]);
+    expect(await asks()).toEqual([]);
+
+    await install(code(API));
+    expect((await rowOf(key))!.external_hosts).toEqual([API]);
+
+    await install(`${code(API)} // next`);
+    expect((await rowOf(key))!.external_hosts).toBeNull();
+    const open = await asks();
+    expect(open).toHaveLength(1);
+    expect(JSON.stringify(open[0]!.data)).toContain(API);
+  });
+
+  it("a declined request holds: the cell is not waiting any more, only named as needing the site", async () => {
+    await define("Declined", { rendererSource: code(API), sites: [API] });
+    const { id } = (await rowOf("generated:declined"))!;
+    const [ask] = await asks();
+    expect(await readCellSites({ id, userId: ADMIN })).toMatchObject({
+      missing: [API],
+      proposalId: ask!.id,
+    });
+    await q(`update proposals set status = 'rejected' where id = $1`, [
+      ask!.id,
+    ]);
+    expect(await readCellSites({ id, userId: ADMIN })).toMatchObject({
+      missing: [API],
+      proposalId: null,
+    });
   });
 
   it("a person takes a site back, and the cell then says it needs it", async () => {
