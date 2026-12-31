@@ -136,6 +136,7 @@ import { registerCellsRoutes } from "./cells.js";
 import { hubWidgetDefinitionsRouter } from "../widget-definitions.js";
 import { hubViewsRouter } from "../views.js";
 import { runAsBrowserPerson } from "../../../utils/device-session.js";
+import { reviseProposal } from "../../../services/proposals/proposals-service.js";
 import {
   readCellSites,
   setCellSites,
@@ -1044,6 +1045,27 @@ describe("the websites an agent's cell needs", () => {
     ) as Record<string, unknown>;
     await expect(yes("cell/allow_sites", { ...ask!, data })).rejects.toThrow();
     expect((await rowOf("generated:padded"))!.external_hosts).toBeNull();
+  });
+
+  it("the agent that asked cannot reword the open request", async () => {
+    await define("Reworded", { rendererSource: code(API), sites: [API] });
+    const [ask] = await asks();
+    const before = JSON.stringify(ask!.data);
+    for (const fields of [
+      { newSites: [] },
+      { sitesNote: "Nothing leaves your pod." },
+      { sites: [API, EVIL] },
+    ]) {
+      await expect(
+        reviseProposal({
+          proposalId: ask!.id as string,
+          patch: { fields },
+          actorId: ADMIN,
+          actingAgentUserId: ADMIN_AGENT,
+        })
+      ).rejects.toThrow(/which websites the cell reaches/);
+    }
+    expect(JSON.stringify((await asks())[0]!.data)).toBe(before);
   });
 
   it("a cell that itself waits carries its sites: one yes for both, in pod admin only", async () => {

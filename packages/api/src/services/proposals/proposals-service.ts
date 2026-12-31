@@ -454,6 +454,9 @@ export const REVISABLE_FIELDS_BY_TYPE: Readonly<
   // (`reopens`, `refusalReopens`), are what the person answers and what their
   // answer is checked against. Nothing in it is the author's to change.
   "playbook.stage_gate": [],
+  // Which websites a cell may reach: the list, the new ones marked in it and
+  // what they could receive are all the person reads.
+  allow_sites: [],
 };
 
 /** The first field a patch changes that is not one it may. */
@@ -521,6 +524,8 @@ const PROTECTED_TYPE_REASON: Readonly<Record<string, string>> = {
     "it names what the person approves deleting. Withdraw it and ask to delete the other one.",
   purge:
     "it names what the person approves deleting for good. Withdraw it and ask to delete the other one.",
+  allow_sites:
+    "it is what the person approves: which websites the cell reaches. Withdraw it, or write the cell again with its `sites`.",
   "playbook.stage_gate":
     "it is what the person answers: which step, and what their answer changes on the record.",
   "personality.create":
