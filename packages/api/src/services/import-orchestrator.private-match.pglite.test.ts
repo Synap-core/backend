@@ -119,6 +119,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { normalizeIdentitySignal } from "@synap/database";
 import { ImportOrchestrator } from "./import-orchestrator.js";
+import { syncConnectionToImport } from "./connector-import-bridge.js";
 
 const OWNER = randomUUID();
 const BASIC =
@@ -190,6 +191,12 @@ const PLAN = {
   warnings: [],
   overallConfidence: 0.9,
 };
+
+const CSV_WITH_EMPLOYER = [
+  "First Name,Last Name,URL,Email Address,Company,Position",
+  `Ada,Quill,${li("ada-quill")},,Acme,CTO`,
+  `Fay,New,${li("fay-new")},,Acme,Coach`,
+].join("\n");
 
 const CONN = randomUUID();
 const MEMBER = randomUUID();
@@ -308,10 +315,10 @@ const seedAda = async (workspace: string | null) => {
     [ADA, normalizeIdentitySignal("linkedin_url", li("ada-quill"))]
   );
 };
-const analyze = (withStamp: boolean) =>
+const analyze = (withStamp: boolean, csv: string = CSV) =>
   new ImportOrchestrator(ctx()).analyze({
     source: "csv",
-    items: [{ path: "Connections.csv", content: CSV }],
+    items: [{ path: "Connections.csv", content: csv }],
     ...(withStamp ? { connectionSync: stamp } : {}),
   });
 
@@ -360,6 +367,80 @@ describe("a pull from a person's own connection", () => {
     const all = await people();
     expect(all.filter((p) => p.title.startsWith("Ada"))).toHaveLength(1);
     expect(all.some((p) => p.title.startsWith("Fay"))).toBe(true);
+  }, 120_000);
+
+  it("an edge to an item left out at approval is skipped, never failed; the other edge lands", async () => {
+    await seedAda(null);
+    await q(`delete from relations`);
+    const analyzed = await analyze(true, CSV_WITH_EMPLOYER);
+    const { rows: filed } = await q<{ ops: Array<{ op: string }> }>(
+      `select data -> 'operations' as ops from proposals where id = $1`,
+      [analyzed.proposalId]
+    );
+    // The employer column made edges (else this proves nothing).
+    expect(
+      filed[0]!.ops.filter((o) => o.op === "create_relation").length
+    ).toBeGreaterThan(0);
+    await q(`update entities set workspace_id = $2 where id = $1`, [
+      ADA,
+      SHARED,
+    ]);
+    const before = await person(ADA);
+    const applied = (await new ImportOrchestrator(ctx()).apply({
+      source: "csv",
+      proposalId: analyzed.proposalId!,
+    })) as { relationsFailed?: unknown[] };
+    expect(applied.relationsFailed ?? []).toEqual([]);
+    expect(await person(ADA)).toEqual(before);
+    const { rows: edges } = await q<{ source_entity_id: string }>(
+      `select source_entity_id, target_entity_id from relations`
+    );
+    expect(edges.length).toBeGreaterThan(0);
+    for (const e of edges as Array<{
+      source_entity_id: string;
+      target_entity_id: string;
+    }>) {
+      expect([e.source_entity_id, e.target_entity_id]).not.toContain(ADA);
+    }
+  }, 120_000);
+
+  it("a pull through the bridge reaches the approval with its connection: filed, then approved", async () => {
+    await seedAda(null);
+    await q(`update secrets set account_hint = $2 where id = $1`, [
+      CONN,
+      "u:pod:acme",
+    ]);
+    const connector = {
+      type: "nango",
+      kind: "sync",
+      read: async () => ({
+        kind: "sync" as const,
+        records: [
+          { model: "Contact", data: { name: "Zed Quill", note: "a record" } },
+        ],
+      }),
+    };
+    const pulled = await syncConnectionToImport({
+      ctx: ctx() as never,
+      connectionId: "u:pod:acme",
+      model: "Contact",
+      connector: connector as never,
+    });
+    expect(pulled.proposalId).toBeTruthy();
+    const { rows } = await q<{ cs: Record<string, unknown> }>(
+      `select data -> 'connectionSync' as cs from proposals where id = $1`,
+      [pulled.proposalId]
+    );
+    expect(rows[0]!.cs).toMatchObject({
+      connectionId: CONN,
+      kinds: ["Contact"],
+      keepSyncing: false,
+    });
+    const applied = (await new ImportOrchestrator(ctx()).apply({
+      source: "connector_sync",
+      proposalId: pulled.proposalId!,
+    })) as { success?: boolean };
+    expect(applied.success ?? true).toBe(true);
   }, 120_000);
 
   it("an import without the connection's stamp writes on that record as before", async () => {
