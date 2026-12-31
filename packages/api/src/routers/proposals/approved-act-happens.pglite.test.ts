@@ -156,7 +156,7 @@ beforeAll(async () => {
   }
   await q(
     `insert into grant_roles (id, name, permissions, for_people, base, acts, came_from)
-     values ($1, 'Asks first', array['entity.*.read','entity.*.create','entity.*.update','entity.*.delete'], true, 'editor', '{"record.change":"asks_first","record.delete":"asks_first"}'::jsonb, 'person')`,
+     values ($1, 'Asks first', array['*'], true, 'editor', '{"record.change":"asks_first","record.delete":"asks_first"}'::jsonb, 'person')`,
     [CAUTIOUS]
   );
   await q(
@@ -436,6 +436,14 @@ it("where any editor may decide, an editor who may decide it is named too", asyn
       (err: unknown) => String(err)
     );
   await q(`update users set name = 'Bea' where id = $1`, [EDITOR_2]);
+  // Names are given for up to three people: the editor whose role asks first
+  // reads as a plain viewer here, so the people who may decide stay three.
+  const seat = (role: string) =>
+    q(
+      `update workspace_members set role = $3 where workspace_id = $1 and user_id = $2`,
+      [MONEY, VIEWER, role]
+    );
+  await seat("viewer");
   try {
     const act = ACTS.delete!;
     const mine = await asked(act, EDITOR);
@@ -452,6 +460,7 @@ it("where any editor may decide, an editor who may decide it is named too", asyn
     await approve(EDITOR_2, mine.proposalId);
     expect(await act.happened(mine.id)).toBe(true);
   } finally {
+    await seat("editor");
     await policy({});
     await q(`update users set name = null where id = $1`, [EDITOR_2]);
   }

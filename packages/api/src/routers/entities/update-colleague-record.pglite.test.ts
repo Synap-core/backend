@@ -205,7 +205,7 @@ beforeAll(async () => {
     );
   await q(
     `insert into grant_roles (id, name, permissions, for_people, base, acts, came_from)
-     values ($1, 'Asks first', array['entity.*.read','entity.*.create','entity.*.update','entity.*.delete'], true, 'editor', '{"record.change":"asks_first","record.delete":"asks_first"}'::jsonb, 'person')`,
+     values ($1, 'Asks first', array['*'], true, 'editor', '{"record.change":"asks_first","record.delete":"asks_first"}'::jsonb, 'person')`,
     [CAUTIOUS]
   );
   await q(
