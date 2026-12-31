@@ -92,6 +92,8 @@ export interface PageShareStepsProps {
   /** The paper its PDF is made on; undefined for slides, their own sheet. */
   paper: PageSettings | undefined;
   spaceName: string | null;
+  /** What anybody it is sent to sees otherwise than here. */
+  note?: ReactNode;
   /** What a public link shows that its owner should know. */
   publicNote?: ReactNode;
   /** The page's own address, for who already has access. */
@@ -207,6 +209,7 @@ export function PageShareSteps(props: PageShareStepsProps) {
           people={people}
           listed={listing?.people ?? []}
           sending={sending}
+          note={props.note}
           onInvite={(input) =>
             void people.onInvite(input).then((came) => {
               if (!came) return;
@@ -231,7 +234,12 @@ export function PageShareSteps(props: PageShareStepsProps) {
           sending={sending}
           maySend={offered.send}
           spaceName={props.spaceName}
-          note={props.publicNote}
+          note={
+            <>
+              {props.note}
+              {props.publicNote}
+            </>
+          }
           copyFailed={copyFailed}
           onCopyResult={copied(publicCopy.onCopyResult)}
           onAskStop={() => go({ at: "stopPublic" })}

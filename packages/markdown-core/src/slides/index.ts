@@ -4,7 +4,6 @@
  */
 export {
   DECK_COLORS,
-  LINE_KINDS,
   MAX_DECK_CHARS,
   MAX_OBJECTS,
   MAX_SLIDES,
@@ -12,29 +11,20 @@ export {
   SHAPES,
   SLIDE_HEIGHTS,
   SLIDE_WIDTH,
-  TEXT_ALIGNS,
-  TEXT_MARKS,
   TEXT_STYLES,
-  plainRuns,
   readDeck,
   sameDeck,
   slideName,
   type Deck,
   type DeckColor,
   type DeckSize,
-  type LineKind,
   type ReadDeck,
   type Shape,
   type ShapeObject,
   type Slide,
   type SlideObject,
   type TableObject,
-  type TextAlign,
-  type TextLine,
-  type TextMark,
   type TextObject,
-  type TextRun,
-  type TextSource,
   type TextStyle,
 } from "./model.js";
 export {
@@ -62,7 +52,6 @@ export {
 } from "./ops.js";
 export {
   DECK_CSS,
-  lineHtml,
   objectBody,
   objectClass,
   objectStyle,
@@ -70,4 +59,9 @@ export {
   slideHtml,
 } from "./render.js";
 export { safeHref } from "../made-page/escape.js";
-export { deckFromMade, sourceKey, type MadeDeckInput } from "./from-made.js";
+export { deckFromMade } from "./from-made.js";
+export {
+  sourceKey,
+  type MadeInput as MadeDeckInput,
+} from "../structure/made-markup.js";
+export * from "../structure/text.js";

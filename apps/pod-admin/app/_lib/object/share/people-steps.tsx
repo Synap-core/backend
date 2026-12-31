@@ -6,7 +6,7 @@
  * acts are `usePagePeople`; the confirm of Stop is a step of its own.
  */
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Checkbox, Input } from "@heroui/react";
 import { CalendarPlus, CircleSlash } from "lucide-react";
 import { ambientCatalogLocale } from "@synap-core/types/i18n";
@@ -75,11 +75,14 @@ export function InviteStep({
   people,
   listed,
   sending,
+  note,
   onInvite,
 }: {
   people: PagePeople;
   listed: readonly PagePerson[];
   sending: PageSending;
+  /** What they see otherwise than here. */
+  note?: ReactNode;
   onInvite: (input: { unfinished: boolean }) => void;
 }) {
   const t = exportT();
@@ -156,6 +159,7 @@ export function InviteStep({
       )}
       <p className={LINE}>{t("share.invite.explain")}</p>
       <WhatGoesOut sending={sending} />
+      {note}
       <SendingNote sending={sending} door="person" />
       {people.pending?.act === "invite" && !sending.saving && (
         <p className={LINE} role="status">

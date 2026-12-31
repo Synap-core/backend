@@ -125,6 +125,8 @@ export const en = {
   "share.who.invited":
     "{n, plural, one {1 person is invited} other {{n} people are invited}}, and can open it after joining.",
   "share.named.on": "A public link shows the writer’s name and the date.",
+  "share.views":
+    "Whoever opens this page or its PDF sees only the title of each Synap view: {names}. Change a title in Edit.",
   "source.unreadable": "Made from a document you can’t open",
   "source.changed": "The document changed since this page was made.",
   "source.regenerate": "Regenerate",
@@ -261,6 +263,8 @@ export const fr: Catalog<typeof en> = {
   "share.who.invited":
     "{n, plural, one {1 personne est invitée et pourra l’ouvrir} other {{n} personnes sont invitées et pourront l’ouvrir}} après avoir accepté.",
   "share.named.on": "Un lien public montre le nom de l’auteur et la date.",
+  "share.views":
+    "Qui ouvre cette page ou son PDF voit seulement le titre de chaque vue Synap : {names}. Un titre se change dans Modifier.",
   "source.unreadable":
     "Créée à partir d’un document que vous ne pouvez pas ouvrir",
   "source.changed": "Le document a changé depuis la création de cette page.",

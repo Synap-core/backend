@@ -40,6 +40,7 @@ export {
   parseRecipe,
   recipeKey,
   settingsOf,
+  shownViews,
   templatesOf,
   type PageLanguage,
   type PageRecipe,

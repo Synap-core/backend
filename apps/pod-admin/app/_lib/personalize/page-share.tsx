@@ -43,6 +43,8 @@ import { PanelHost } from "./panel-host";
 export interface MadeFrom {
   /** The document it was made from. */
   sourceId: string;
+  /** The titles of the Synap views on it: all a reader sees of them. */
+  views?: readonly string[];
   recipe: PageRecipe;
   /** The paper its PDF is made on; null for the usual one. */
   paper: PageSettings | null;
@@ -73,6 +75,7 @@ export function PageShare({
   const { running } = download.state;
   const label = resolveActionLabel("share", "imperative", locale);
   const who = sharedWithWords(now);
+  const views = made?.views ?? [];
   const settings = made?.recipe.settings;
   const named = settings?.byline === true || settings?.cover === "byline";
   const onOpenChange = (next: boolean) => {
@@ -109,6 +112,16 @@ export function PageShare({
               : (made?.paper ?? DEFAULT_PAPER)
           }
           spaceName={spaceName}
+          note={
+            views.length > 0 && (
+              <p
+                className="type-meta leading-relaxed text-foreground/65"
+                data-shown-views=""
+              >
+                {t("share.views", { names: views.join(", ") })}
+              </p>
+            )
+          }
           publicNote={
             made &&
             named && (

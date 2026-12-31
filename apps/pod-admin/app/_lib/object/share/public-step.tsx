@@ -101,7 +101,7 @@ export function PublicStep({
   /** False: the link there is, and Stop, but nothing new goes. */
   maySend: boolean;
   spaceName: string | null;
-  /** What a public link shows that its owner should know. */
+  /** What whoever opens it sees that its owner should know. */
   note?: ReactNode;
   copyFailed: boolean;
   onCopyResult: (ok: boolean) => void;

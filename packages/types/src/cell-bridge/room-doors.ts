@@ -258,9 +258,14 @@ export const FILE_IMAGE_FRAME_MIME_TYPES = [
 ] as const;
 /** The largest image a frame is handed (bytes); a larger one opens as a file. */
 export const FILE_IMAGE_FRAME_MAX_BYTES = 4 * 1024 * 1024;
+/**
+ * The largest one handed over when a frame asks for it `large`: to make it
+ * smaller itself (a picture put on a page), never to draw it as it is.
+ */
+export const FILE_IMAGE_FRAME_LARGE_MAX_BYTES = 10 * 1024 * 1024;
 /** The answer cap of `files.image` (JSON characters): the base64 and its fields. */
 export const FILE_IMAGE_FRAME_ANSWER_MAX_CHARS =
-  Math.ceil(FILE_IMAGE_FRAME_MAX_BYTES / 3) * 4 + 4096;
+  Math.ceil(FILE_IMAGE_FRAME_LARGE_MAX_BYTES / 3) * 4 + 4096;
 
 /** True only for an image type a frame is handed the bytes of. */
 export function isFrameImageMimeType(mimeType: unknown): boolean {
