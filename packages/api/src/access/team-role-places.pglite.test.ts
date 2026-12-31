@@ -338,15 +338,10 @@ const CASES = PLACE_CASES.map(
 );
 
 describe("the same table answers for reading and for changing", () => {
-  it("has cases on both sides, and marks only those another rule would change", () => {
+  it("has cases on both sides", () => {
     expect(CASES.length).toBeGreaterThan(50);
     expect(PLACE_CASES.some((c) => c.allowed)).toBe(true);
     expect(PLACE_CASES.some((c) => !c.allowed)).toBe(true);
-    const marked = PLACE_CASES.filter(
-      (c) => c.ifProjectOnlyLimits !== undefined
-    );
-    expect(marked.length).toBeGreaterThan(0);
-    expect(marked.every((c) => c.ifProjectOnlyLimits !== c.allowed)).toBe(true);
   });
 
   it.each(CASES)("reads: %s", async (_title, c) => {
@@ -811,11 +806,16 @@ describe("what goes ahead without asking, on a project they own", () => {
     )?.answer;
   };
 
-  it("is theirs to do with no limiting role, and asks first with one", async () => {
-    expect(await answer({ A: "default", P: "owner" })).toBe("goes_ahead");
+  it("is what the space's role allows, and never more", async () => {
+    // An Editor in the space asks first, whatever they hold on the project.
+    expect(await answer({ A: "default", P: "owner" })).toBe("asks_first");
+    expect(await answer({ A: "viewer", P: "default" })).toBe("never");
+    // No seat in the space: the project's is the one they hold.
     expect(await answer({ P: "owner" })).toBe("goes_ahead");
     expect(await answer({ A: "tasks", P: "owner" })).toBe("asks_first");
     expect(await answer({ pod: "tasks", P: "owner" })).toBe("asks_first");
+    // A role given on the project loosens it no more than a default seat.
+    expect(await answer({ A: "readers", P: "deals" })).toBe("never");
   });
 });
 

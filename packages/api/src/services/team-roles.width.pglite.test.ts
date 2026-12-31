@@ -85,6 +85,7 @@ import {
 import { entities } from "@synap/database/schema";
 import { personGrantReadClause } from "../access/grant-read.js";
 import { teamRoleWriteDenial } from "../utils/team-role-write-check.js";
+import { mayDeleteProject } from "./projects/may-delete-project.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { grantRolesRouter } from "../routers/grant-roles.js";
 import { relationsRouter } from "../routers/relations.js";
@@ -856,6 +857,44 @@ describe("somebody limited in the space, on a project they own", () => {
     await expect(give(await person(), "editor")).rejects.toMatchObject(WIDER);
   });
 
+  it("nor by a wider role they hold there", async () => {
+    const { me, project } = await owns(await role(JOBS));
+    const wider = await role(["entity.*.read", "entity.*.update"]);
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values (gen_random_uuid(), $1, $2, 'editor', $3)`,
+      [project, me, wider]
+    );
+    const other = await person();
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), $1, $2, 'viewer')`,
+      [project, other]
+    );
+    await expect(
+      roles(me).seatTeamRole({
+        at: { kind: "project", projectId: project },
+        userId: other,
+        teamRoleId: wider,
+      } as never)
+    ).rejects.toMatchObject(WIDER);
+  });
+
+  it("they delete the project they made only as their role allows", async () => {
+    const may = async (teamRole: string | null) => {
+      const { me, project } = await owns(teamRole);
+      return mayDeleteProject(
+        { id: project, userId: me, workspaceId: JOBS_SPACE },
+        me
+      );
+    };
+    expect(await may(null)).toEqual({ allowed: true });
+    expect(
+      await may(await role(["project.read", "project.update"]))
+    ).toMatchObject({
+      allowed: false,
+      reason: expect.stringContaining("project.delete"),
+    });
+  });
+
   it("CONTROL: with no limiting role, nothing changes for them", async () => {
     const { me, give, may } = await owns(null);
     await give(me, "viewer");
@@ -891,5 +930,54 @@ describe("a guest seat beside a seat in the space", () => {
         remove: true,
       })
     ).resolves.toMatchObject({ status: "unfiled" });
+  });
+});
+
+describe("a record taken out of a project", () => {
+  it("a record is not taken out of a project by somebody whose role there allows less", async () => {
+    const project = randomUUID();
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1, $2, $3, 'Site C')`,
+      [project, OLGA, JOBS_SPACE]
+    );
+    const record = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data)
+       values ($1, $2, $3, 'job', 'A job', '{}'::jsonb, '{}'::jsonb)`,
+      [record, OLGA, JOBS_SPACE]
+    );
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state)
+       values (gen_random_uuid(), $1, $2, $3, 'belongs_to_project', 'active')`,
+      [OLGA, record, project]
+    );
+    const filed = async () =>
+      (
+        await q(
+          `select 1 from relations where source_entity_id = $1 and target_entity_id = $2 and state = 'active'`,
+          [record, project]
+        )
+      ).length;
+    const reader = await role(["entity.job.read"]);
+    const member = await person();
+    await seat(JOBS_SPACE, member, "editor");
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values (gen_random_uuid(), $1, $2, 'viewer', $3)`,
+      [project, member, reader]
+    );
+    const takeOut = (userId: string) =>
+      fileEntitiesGoverned({
+        userId,
+        projectId: project,
+        entityIds: [record],
+        remove: true,
+      });
+    await expect(takeOut(member)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(await filed()).toBe(1);
+    // CONTROL: an editor of the space with no seat on the project does.
+    const other = await person();
+    await seat(JOBS_SPACE, other, "editor");
+    await expect(takeOut(other)).resolves.toMatchObject({ status: "unfiled" });
+    expect(await filed()).toBe(0);
   });
 });

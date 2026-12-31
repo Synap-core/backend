@@ -3,10 +3,8 @@
  * places: ONE table, read by the test of what they read and by the test of what
  * they change (`team-role-places.pglite.test.ts`), so the two never disagree.
  *
- * The nearest place answers: each project the record is filed in where their role
- * limits records (all of them must allow it), the role in its space for any
- * other project (a default seat on one lifts no limit), else the role in its
- * space, else the one at the pod. A
+ * The role in the record's space answers, else the one at the pod, and each
+ * role on a project it is filed in limits it further, never less. A
  * role that does not name records sets no limit on them, in its own place.
  */
 
@@ -81,11 +79,6 @@ export interface PlaceCase {
   /** The default Viewer row, as an owner edited it (what a guest holds). */
   viewer?: readonly string[];
   allowed: boolean;
-  /**
-   * The answer if a role on a project could only limit FURTHER than the role in
-   * the space, never answer in front of it. Set only where that differs.
-   */
-  ifProjectOnlyLimits?: boolean;
 }
 
 const deal = (space: Space, ...filed: Project[]): PlaceCase["record"] => ({
@@ -113,11 +106,6 @@ const when = (
   rows: Array<[string, PlaceCase["record"], boolean]>
 ): PlaceCase[] =>
   rows.map(([name, record, allowed]) => ({ name, seats, record, allowed }));
-
-const ifProjectOnlyLimits = (
-  answer: boolean,
-  cases: PlaceCase[]
-): PlaceCase[] => cases.map((c) => ({ ...c, ifProjectOnlyLimits: answer }));
 
 export const PLACE_CASES: readonly PlaceCase[] = [
   ...when({ A: "tasks", B: "documents" }, [
@@ -293,6 +281,13 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ["a document of A is no project's to answer", page("document", "A"), true],
     ["nor is a view of P", page("view", "A", "P"), true],
   ]),
+  ...when({ A: "noPages", P: "nothing" }, [
+    [
+      "a view of P, limited in A: P's role adds none",
+      page("view", "A", "P"),
+      false,
+    ],
+  ]),
   ...when({ A: "noPages", P: "default" }, [
     [
       "a view of P, limited in A: nothing lifts it",
@@ -315,16 +310,13 @@ export const PLACE_CASES: readonly PlaceCase[] = [
   ...when({ A: "default", P: "owner" }, [
     ["no limit anywhere, an owner's seat on P", deal("A", "P"), true],
   ]),
-  ...ifProjectOnlyLimits(
-    false,
-    when({ A: "tasks", P: "deals" }, [
-      [
-        "a role given on P that names deals answers there",
-        deal("A", "P"),
-        true,
-      ],
-    ])
-  ),
+  ...when({ A: "tasks", P: "deals" }, [
+    [
+      "a role given on P that names deals lifts nothing in A",
+      deal("A", "P"),
+      false,
+    ],
+  ]),
   ...when({ A: "tasks", P: "deals" }, [
     ["and says nothing of a deal filed nowhere", deal("A"), false],
   ]),

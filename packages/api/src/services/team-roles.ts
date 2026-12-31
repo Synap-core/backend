@@ -45,6 +45,7 @@ import {
   TeamRoleRefusal,
   type TeamRolePlace,
   type TeamRoleSeat,
+  type HeldTeamRole,
   type TeamRoleView,
   mayNarrow,
   renewPersonGrants,
@@ -122,6 +123,8 @@ interface Own {
   seatRole: string | null;
   permissions: string[];
   role: Pick<TeamRoleView, "id" | "base" | "acts" | "systemKey">;
+  /** On a project: the role that limits them in its space, or at the pod. */
+  beneath?: Own;
 }
 
 const OWNER: Own = {
@@ -130,6 +133,13 @@ const OWNER: Own = {
   permissions: ["*"],
   role: { id: null, base: "owner", acts: {}, systemKey: "owner" },
 };
+
+const ownOf = (held: HeldTeamRole): Own => ({
+  owner: held.seatRole === "owner",
+  seatRole: held.seatRole,
+  permissions: held.role.permissions,
+  role: held.role,
+});
 
 async function ownAt(
   actorId: string,
@@ -148,14 +158,15 @@ async function ownAt(
       "owner"
   )
     return OWNER;
-  let held = await teamRoleOf(conn, actorId, place);
-  // A default seat on the project gives no more than the role that limits them
-  // in its space, or at the pod.
-  if (held?.seat === "project" && !mayNarrow(held.role)) {
-    const beneath = await teamRoleOf(conn, actorId, {
+  const held = await teamRoleOf(conn, actorId, place);
+  // A role on the project gives no more than the one that limits them in its
+  // space, or at the pod: what they give is within both.
+  let beneath: Own | undefined;
+  if (held?.seat === "project") {
+    const under = await teamRoleOf(conn, actorId, {
       workspaceId: place.workspaceId,
     });
-    if (beneath && mayNarrow(beneath.role)) held = beneath;
+    if (under && mayNarrow(under.role)) beneath = ownOf(under);
   }
   if (at.kind === "pod" && podRole === "admin" && held?.seatRole !== "admin") {
     const admin = await systemTeamRole(conn, "admin");
@@ -167,12 +178,7 @@ async function ownAt(
     };
   }
   if (!held) return null;
-  return {
-    owner: held.seatRole === "owner",
-    seatRole: held.seatRole,
-    permissions: held.role.permissions,
-    role: held.role,
-  };
+  return { ...ownOf(held), ...(beneath ? { beneath } : {}) };
 }
 
 /** `data.reasonCode` of the refusal of a role wider than the giver's own. */
@@ -229,6 +235,10 @@ async function widerThan(
   conn: RoleConn = db
 ): Promise<string | null> {
   if (!own) return "you hold no role here.";
+  if (own.beneath) {
+    const why = await widerThan(own.beneath, role, conn);
+    if (why) return why;
+  }
   if (own.owner) return null;
   const wider = permitsBeyond(role, {
     permissions: own.permissions,
