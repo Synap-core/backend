@@ -105,7 +105,11 @@ export async function mayApproveOwn(
     const { computeCanReviewApproval } =
       await import("../routers/proposals/review-authority.js");
     const { allowed } = await computeCanReviewApproval({
-      proposal,
+      proposal: {
+        ...proposal,
+        subjectUserId: proposal.subjectUserId ?? null,
+        createdBy: proposal.createdBy ?? null,
+      },
       userId: asker,
       roster: true,
       purpose: "approve",

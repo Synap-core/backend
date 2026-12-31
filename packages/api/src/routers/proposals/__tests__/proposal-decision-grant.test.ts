@@ -255,6 +255,8 @@ describe("an AGENT key rejects only what its agent authored", () => {
       targetType: "entity",
       targetId: null,
       sessionId: null,
+      subjectUserId: null,
+      createdBy: null,
       projectId: null,
       status,
     }) as const;
@@ -343,6 +345,8 @@ describe("a key bounded to some spaces decides only there (D3, PR #29 M1)", () =
       targetType: "entity",
       targetId: null,
       sessionId: null,
+      subjectUserId: null,
+      createdBy: null,
       projectId: null,
     }) as const;
   async function review(

@@ -118,6 +118,8 @@ type Row = {
   targetType: string;
   targetId: string | null;
   sessionId: string | null;
+  subjectUserId: string | null;
+  createdBy: string | null;
   proposalType: string | null;
 };
 
@@ -129,6 +131,8 @@ const install = (workspaceId: string | null, data: unknown): Row => ({
   targetType: "capability",
   targetId: `market:${(data as { kind: string }).kind}:x`,
   sessionId: null,
+  subjectUserId: null,
+  createdBy: null,
   proposalType: "capability.install",
 });
 
@@ -157,6 +161,8 @@ const CATALOG_REQUEST: Row = {
   targetType: "installation",
   targetId: randomUUID(),
   sessionId: null,
+  subjectUserId: null,
+  createdBy: null,
   proposalType: "request",
 };
 
@@ -178,6 +184,8 @@ const workspaceRow = (over: Partial<Row>): Row => ({
   targetType: "workspace",
   targetId: null,
   sessionId: null,
+  subjectUserId: null,
+  createdBy: null,
   proposalType: "create",
   ...over,
 });

@@ -322,12 +322,12 @@ type ReviewedProposal = {
   /** Its project, for a key's project fence (D3); absent reads as none. */
   projectId?: string | null;
   /**
-   * Its own person (`subjectUserId`), for the personal rung. Absent: the rung
-   * reads the account's stamp only, never wider.
+   * Its own person and who filed it, for the personal rung. Required, never
+   * optional: without them a personal request is nobody's, and its own person
+   * is refused. A select that forgets one must not compile.
    */
-  subjectUserId?: string | null;
-  /** Who filed it: the personal rule's last resort for its person. */
-  createdBy?: string | null;
+  subjectUserId: string | null;
+  createdBy: string | null;
 };
 
 /** Of these personal requests, those nobody is left to decide (`proposal-visibility.ts`). */
@@ -343,10 +343,10 @@ function personalOwnerOf(row: ReviewedProposal): string | null | undefined {
   return personalRequestOwner({
     targetType: row.targetType,
     proposalType: row.proposalType ?? null,
-    subjectUserId: row.subjectUserId ?? null,
+    subjectUserId: row.subjectUserId,
     data: row.data,
     workspaceId: row.workspaceId,
-    createdBy: row.createdBy ?? null,
+    createdBy: row.createdBy,
   });
 }
 
@@ -508,8 +508,14 @@ export function computeCanReviewApprovalFromFacts(args: {
   // PERSONAL RUNG (`personal-proposal-targets.ts`): the person of a request on
   // their own account decides it, whatever the space's policy, once they may
   // read it (the rungs above). An agent never decides one as its person.
+  // Deleting for good stays a pod admin's act on one's own record too: its
+  // executor refuses anybody else, so only Refuse is theirs.
   if (facts.personalOwner === userId && !facts.viewerIsAgent) {
-    return { allowed: true, reason: "owner" };
+    return purpose === "approve" &&
+      proposalPurgesRecord(proposal) &&
+      !facts.viewerIsPodAdmin
+      ? { allowed: false, reason: "not-authorized" }
+      : { allowed: true, reason: "owner" };
   }
 
   // CELL RUNG (founder, 7 Dec 2026, `services/cells/cell-live-rule.ts`):
@@ -957,7 +963,7 @@ export async function resolveBatchedReviewAuthorityFacts(args: {
     recordUnreadable: recordFacts.recordUnreadable(row as ReviewedProposal),
     partNotShown: recordFacts.partNotShown(row as ReviewedProposal),
     recordOwnerDecides: recordFacts.ownerDecides(row as ReviewedProposal),
-    personalOwner: personalOwnerOf(row),
+    personalOwner: personalOwnerOf(row as ReviewedProposal),
     personalHasNoPerson: Boolean(row.id && noPerson.has(row.id)),
   });
 }
@@ -1016,13 +1022,18 @@ export async function resolveViewerReviewVerdicts(args: {
       purpose: "approve",
       facts,
     });
-    // A pod admin who may only REFUSE one nobody is left to decide: Refuse
-    // stays on offer, Approve is not, and the reason says why.
+    // Refuse stays on offer while Approve is not, and the reason says why: to
+    // a pod admin for one nobody is left to decide, and to its own person for
+    // one only a pod admin may carry out.
     const refuseOnly =
       !allowed &&
-      facts.personalHasNoPerson === true &&
-      facts.viewerIsPodAdmin &&
-      !facts.viewerIsAgent;
+      facts.personalOwner !== undefined &&
+      computeCanReviewApprovalFromFacts({
+        proposal: r,
+        userId,
+        purpose: "reject",
+        facts,
+      }).allowed;
     out.set(r.id, {
       viewerCanReview: allowed,
       // "not-authorized: requires admin" — the code plus which authority would
@@ -1129,6 +1140,8 @@ export async function assertCanRetargetProposalDestination(args: {
     | "targetId"
     | "sessionId"
     | "proposalType"
+    | "subjectUserId"
+    | "createdBy"
   >;
   destWorkspaceId: string | null;
   userId: string;
@@ -1165,6 +1178,8 @@ export async function assertCanRetargetProposalDestination(args: {
       // into a space the author owns was judged by the owner rung, which
       // admits the author (finding 15f4851e).
       proposalType: proposal.proposalType,
+      subjectUserId: proposal.subjectUserId,
+      createdBy: proposal.createdBy,
     },
     userId,
     roster,

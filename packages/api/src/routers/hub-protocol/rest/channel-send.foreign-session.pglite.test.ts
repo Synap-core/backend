@@ -543,6 +543,8 @@ const reviewed = (c: Case) => ({
   targetId: CHANNEL[c],
   sessionId: SESSION_OF[c],
   proposalType: "messaging.external.send",
+  subjectUserId: OWNER,
+  createdBy: AGENT,
 });
 
 /** The ladder as the revise core / approve door ask it, under the CRM grant. */

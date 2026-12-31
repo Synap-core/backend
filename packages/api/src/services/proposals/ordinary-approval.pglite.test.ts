@@ -527,6 +527,8 @@ describe("the shape rule, on its own", () => {
     proposalType: "create",
     data: { data: { profileSlug: "note", title: "x" } },
     sessionId: null,
+    subjectUserId: PERSON,
+    createdBy: PERSON,
     ...over,
   });
 

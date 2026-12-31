@@ -157,6 +157,8 @@ async function listVerdicts(
     targetType: string;
     targetId: string | null;
     sessionId: string | null;
+    subjectUserId: string | null;
+    createdBy: string | null;
   }>
 ) {
   const factsFor = await resolveBatchedReviewAuthorityFacts({
@@ -209,6 +211,8 @@ const agentOwnedRow = {
   targetType: "entity",
   targetId: null,
   sessionId: null,
+  subjectUserId: null,
+  createdBy: null,
 };
 
 describe("PRE-MERGE HOLE 1 — the list had no agent-class floor", () => {
@@ -260,6 +264,8 @@ describe("PRE-MERGE HOLE 1 — the list had no agent-class floor", () => {
         targetType: "entity",
         targetId: null,
         sessionId: null,
+        subjectUserId: null,
+        createdBy: null,
       },
       userId: AGENT,
       purpose: "approve",
@@ -286,6 +292,8 @@ describe("PRE-MERGE HOLE 1 — the list had no agent-class floor", () => {
       targetType: "entity",
       targetId: null,
       sessionId: null,
+      subjectUserId: null,
+      createdBy: null,
     };
     expect(
       (await listVerdicts(AGENT, [notMine])).get("p-someone-else")
@@ -306,6 +314,8 @@ describe("PRE-MERGE HOLE 2 — pod-wide rows were an unconditional allow", () =>
     targetType: "entity",
     targetId: null,
     sessionId: null,
+    subjectUserId: null,
+    createdBy: null,
   };
 
   it("a stranger no longer gets a review affordance on someone else's pod-wide proposal", async () => {
@@ -347,6 +357,8 @@ describe("the batched resolution is O(1) in page size, not O(rows)", () => {
       targetType: "entity",
       targetId: null,
       sessionId: null,
+      subjectUserId: null,
+      createdBy: null,
     }));
 
     await listVerdicts(HUMAN, rows);
@@ -372,6 +384,8 @@ describe("the batched resolution is O(1) in page size, not O(rows)", () => {
       targetType: "entity",
       targetId: null,
       sessionId: null,
+      subjectUserId: null,
+      createdBy: null,
     });
     const podAdminReads = () =>
       h.queryReads.filter((r) => r === "workspaces.findFirst").length;
@@ -405,6 +419,8 @@ describe("a pod admin decides a member's SPACE proposal (G1)", () => {
     targetType: "entity",
     targetId: null,
     sessionId: null,
+    subjectUserId: null,
+    createdBy: null,
   };
 
   it("a pod admin with no seat in the space gets viewerCanReview:true", async () => {
@@ -454,6 +470,8 @@ describe("PRE-MERGE HOLE 3 — the agent-owner rung was never resolved", () => {
     targetType: "entity",
     targetId: null,
     sessionId: null,
+    subjectUserId: null,
+    createdBy: null,
   };
 
   it("the human who OWNS the acting agent gets viewerCanReview:true as a plain member", async () => {
@@ -482,6 +500,8 @@ describe("PRE-MERGE HOLE 3 — the agent-owner rung was never resolved", () => {
         targetType: "entity",
         targetId: null,
         sessionId: null,
+        subjectUserId: null,
+        createdBy: null,
       },
       userId: HUMAN,
       purpose: "approve",
@@ -534,6 +554,8 @@ describe("PRE-MERGE HOLE 3 — the agent-owner rung was never resolved", () => {
       targetType: "entity",
       targetId: null,
       sessionId: null,
+      subjectUserId: null,
+      createdBy: null,
     };
     const factsFor = await resolveBatchedReviewAuthorityFacts({
       userId: HUMAN,
@@ -569,6 +591,8 @@ describe("the ORDER of the rungs is the guarantee", () => {
       targetType: "entity",
       targetId: null,
       sessionId: null,
+      subjectUserId: null,
+      createdBy: null,
     };
 
     // Proof the role rung WOULD grant on these exact inputs: same policy, same

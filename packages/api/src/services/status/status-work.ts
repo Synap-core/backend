@@ -441,6 +441,8 @@ async function reviewableBy(
         sessionId: proposals.sessionId,
         proposalType: proposals.proposalType,
         projectId: proposals.projectId,
+        subjectUserId: proposals.subjectUserId,
+        createdBy: proposals.createdBy,
       })
       .from(proposals)
       .where(inArray(proposals.id, ids));

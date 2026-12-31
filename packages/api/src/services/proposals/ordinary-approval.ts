@@ -205,8 +205,8 @@ export interface OrdinaryProposalRow {
   agentUserId?: string | null;
   sessionId: string | null;
   projectId?: string | null;
-  subjectUserId?: string | null;
-  createdBy?: string | null;
+  subjectUserId: string | null;
+  createdBy: string | null;
 }
 
 const asBag = (v: unknown): Record<string, unknown> | null =>

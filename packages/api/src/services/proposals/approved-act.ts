@@ -29,6 +29,8 @@ interface AskedAct {
   workspaceId: string | null;
   agentUserId?: string | null;
   proposedByUserId?: string | null;
+  subjectUserId?: string | null;
+  createdBy?: string | null;
   data: unknown;
 }
 
@@ -98,7 +100,11 @@ async function othersWhoDecide(
   const may: typeof people = [];
   for (const person of people) {
     const { allowed } = await computeCanReviewApproval({
-      proposal,
+      proposal: {
+        ...proposal,
+        subjectUserId: proposal.subjectUserId ?? null,
+        createdBy: proposal.createdBy ?? null,
+      },
       userId: person.id,
       roster: true,
       purpose: "approve",
