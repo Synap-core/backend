@@ -43,7 +43,7 @@ import {
 } from "../schema/pod-settings.js";
 import { workspaceMembers, workspaces } from "../schema/workspaces.js";
 import { setPodRole } from "../utils/pod-role.js";
-import { seatRoleWrite } from "../utils/seat-role-write.js";
+import { newSpaceSeat, seatRoleWrite } from "../utils/seat-role-write.js";
 import { seatNamedOwner } from "../utils/space-owner.js";
 import { podVisibleWorkspaceWhere } from "../utils/user-visible-where.js";
 
@@ -132,7 +132,7 @@ export async function handOverPodOwnership(
     const seatOwner = async (workspaceId: string) => {
       await tx
         .insert(workspaceMembers)
-        .values({ workspaceId, userId: toUserId, role: "owner" })
+        .values({ workspaceId, userId: toUserId, ...newSpaceSeat("owner") })
         .onConflictDoUpdate({
           target: [workspaceMembers.workspaceId, workspaceMembers.userId],
           set: seatRoleWrite(workspaceMembers, "owner"),
@@ -179,7 +179,11 @@ export async function handOverPodOwnership(
       // A pod admin is an admin of every pod-visible space (materialization).
       await tx
         .insert(workspaceMembers)
-        .values({ workspaceId: id, userId: fromUserId, role: "admin" })
+        .values({
+          workspaceId: id,
+          userId: fromUserId,
+          ...newSpaceSeat("admin"),
+        })
         .onConflictDoNothing();
     }
     if (spaceIds.length > 0) {

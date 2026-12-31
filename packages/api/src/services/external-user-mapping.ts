@@ -40,6 +40,7 @@ import {
   isSystemWorkspace,
   type ApiKeyExternalUserRecord,
   type ApiKeyExternalUserMetadata,
+  newSpaceSeat,
 } from "@synap/database";
 
 import { createLogger } from "@synap-core/core";
@@ -374,7 +375,7 @@ async function provisionMapping(
               id: randomUUID(),
               workspaceId,
               userId: newUserId,
-              role: "editor",
+              ...newSpaceSeat("editor"),
               invitedBy: opts.parentOwnerUserId,
             });
             seatedIn.push(workspaceId);

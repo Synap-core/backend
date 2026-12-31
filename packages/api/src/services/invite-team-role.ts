@@ -117,11 +117,11 @@ type InviteGift = {
 async function giftOf(invite: InviteGift, conn: RoleTx) {
   const at = seatedByInvite(invite);
   if (!at) return null;
-  if (!invite.teamRoleId) {
+  const role = await inviteTeamRoleOf(invite, conn);
+  if (!role && !invite.teamRoleId) {
     await defaultRow(systemKeyOfSeatRole(invite.role, at.kind), conn);
     return { at, role: { seatRole: invite.role } };
   }
-  const role = await inviteTeamRoleOf(invite, conn);
   // Its `role` alone would be the default row: more than what was given.
   if (!role)
     throw new TRPCError({
@@ -178,15 +178,20 @@ export function inviteSpaceSeatRole(role: InviteRole): LegacyInviteRole {
 
 /**
  * The role an invite names, as it is now (a role changes after the invite is
- * sent): null for an invite from before 0608, which gives its `role` alone,
- * and for a role since archived or made unfit, which gives nothing
+ * sent). An invite from before 0608 names none: as Viewer it gives Member, who
+ * posts and comments as an invited viewer did when it was sent (`wasChosen`);
+ * as anything else it gives its `role` alone (null). Null also a role since archived or made unfit, which gives nothing
  * (`assertInviteStillGives` refuses it first).
  */
 export async function inviteTeamRoleOf(
-  invite: { teamRoleId: string | null },
+  invite: Pick<InviteGift, "teamRoleId" | "role">,
   conn: RoleTx = db
 ): Promise<InviteRole | null> {
-  if (!invite.teamRoleId) return null;
+  if (!invite.teamRoleId) {
+    if (invite.role !== "viewer") return null;
+    const member = await defaultRow("member", conn);
+    return givable(member) ? member : null;
+  }
   const read = await new GrantRoleRepository(conn).lock(
     { id: invite.teamRoleId },
     "share"

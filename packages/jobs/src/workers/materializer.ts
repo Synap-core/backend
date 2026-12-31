@@ -55,6 +55,7 @@ import {
   storedSessionSource,
   proposalProjectExplicitOnly,
   EXPOSURE_GRANT_RELATION_TYPE,
+  newProjectSeat,
 } from "@synap/database";
 import {
   entities,
@@ -1364,7 +1365,7 @@ async function materializeProjectMember(
   await commit(async (tx) => {
     const [made] = await tx
       .insert(projectMembers)
-      .values({ projectId, userId, role })
+      .values({ projectId, userId, ...newProjectSeat(role) })
       .onConflictDoNothing()
       .returning({ id: projectMembers.id });
     return made ? made.id : false;

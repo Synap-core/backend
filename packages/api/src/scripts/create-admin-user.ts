@@ -8,6 +8,7 @@ import {
   getDb,
   mirrorPodRoleFromSpace,
   nextFreeWorkspaceName,
+  newSpaceSeat,
 } from "@synap/database";
 import { and, eq } from "drizzle-orm";
 import { users, workspaces, workspaceMembers } from "@synap/database/schema";
@@ -93,7 +94,7 @@ async function ensurePodAdminWorkspace(
     await db.insert(workspaceMembers).values({
       workspaceId: podAdminId,
       userId: identityId,
-      role: "owner",
+      ...newSpaceSeat("owner"),
     });
     console.error(`[create-admin] Granted ${identityId} pod-admin owner`);
   }
@@ -362,7 +363,7 @@ export async function ensureWorkspaceForUser(
     await db.insert(workspaceMembers).values({
       workspaceId: workspace.id,
       userId: identityId,
-      role: "admin",
+      ...newSpaceSeat("admin"),
     });
   }
 

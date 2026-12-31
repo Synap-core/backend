@@ -29,6 +29,7 @@ import {
   podAdmins,
   podRoleOf,
   seatNamedOwner,
+  newSpaceSeat,
 } from "@synap/database";
 import { users, workspaceMembers, workspaces } from "@synap/database/schema";
 
@@ -476,7 +477,7 @@ export async function materializePodAdminsIntoWorkspace(
       Array.from(roleByUser.entries()).map(([userId, role]) => ({
         workspaceId,
         userId,
-        role,
+        ...newSpaceSeat(role),
       }))
     )
     .onConflictDoNothing();
