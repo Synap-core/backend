@@ -85,6 +85,8 @@ const VIEWER = "vera-viewer"; // a space viewer, and a pod member
 const MEMBER = "pat-member"; // a pod member with no space seat
 const POSTER = "polly-poster"; // a space viewer whose role may post
 const STRANGER = "sam-no-seat";
+const SEATED = "sol-seated"; // a space editor, seated Viewer on two projects
+const BEFORE = "bo-from-before"; // a space viewer seat from before roles were given
 const LISTENER = "lou-listens"; // a space editor who never comments on one project
 const AGENT = "scout-for-vera";
 const WS = randomUUID();
@@ -92,6 +94,9 @@ const SESSION = randomUUID();
 const SHARED_DOC = randomUUID();
 const PROJECT = randomUUID();
 const PROJECT_DOC = randomUUID();
+const CHOSEN = randomUUID(); // SEATED's Viewer role was chosen there, not on PROJECT
+const CHOSEN_DOC = randomUUID();
+const CHOSEN_RECORD = randomUUID();
 const PROJECT_RECORD = randomUUID();
 
 const migration = (file: string) =>
@@ -135,7 +140,17 @@ beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
   await h.client!.exec(migration("0505_grant_roles_pod_wide.sql"));
   await h.client!.exec(migration("0597_team_roles.sql"));
-  for (const id of [OWNER, EDITOR, VIEWER, MEMBER, POSTER, STRANGER, LISTENER])
+  for (const id of [
+    OWNER,
+    EDITOR,
+    VIEWER,
+    MEMBER,
+    POSTER,
+    STRANGER,
+    LISTENER,
+    SEATED,
+    BEFORE,
+  ])
     await q(
       `insert into users (id, email, name, user_type) values ($1,$2,$1,'human')`,
       [id, `${id}@x.test`]
@@ -172,6 +187,11 @@ beforeAll(async () => {
       `insert into pod_members (id, user_id, pod_role) values ($1,$2,$3)`,
       [randomUUID(), user, role]
     );
+  // Viewer is the role somebody chose for them, not a seat from before.
+  await q(
+    `update workspace_members set team_role_id = (select id from grant_roles where system_key = 'viewer') where user_id = $1`,
+    [VIEWER]
+  );
   // One run channel and one own document per person, in the space (the
   // member's own with no space: the pod seat answers).
   for (const who of [OWNER, EDITOR, VIEWER, MEMBER, POSTER]) {
@@ -196,22 +216,37 @@ beforeAll(async () => {
   );
   // A project with a record and its document, and an editor of the space whose
   // role on that project never comments.
+  for (const [project, doc, record] of [
+    [PROJECT, PROJECT_DOC, PROJECT_RECORD],
+    [CHOSEN, CHOSEN_DOC, CHOSEN_RECORD],
+  ] as const) {
+    await q(
+      `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site')`,
+      [project, OWNER, WS]
+    );
+    await q(
+      `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision)
+       values ($1,$2,$3,'Site notes','markdown',1,1)`,
+      [doc, OWNER, WS]
+    );
+    await q(
+      `insert into entities (id, user_id, workspace_id, title, type, document_id) values ($1,$2,$3,'Site','note',$4)`,
+      [record, OWNER, WS, doc]
+    );
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
+      [randomUUID(), OWNER, record, project]
+    );
+  }
   await q(
-    `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site A')`,
-    [PROJECT, OWNER, WS]
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor'),($4,$2,$5,'viewer')`,
+    [randomUUID(), WS, SEATED, randomUUID(), BEFORE]
   );
   await q(
-    `insert into documents (id, user_id, workspace_id, title, type, current_version, content_revision)
-     values ($1,$2,$3,'Site notes','markdown',1,1)`,
-    [PROJECT_DOC, OWNER, WS]
-  );
-  await q(
-    `insert into entities (id, user_id, workspace_id, title, type, document_id) values ($1,$2,$3,'Site','note',$4)`,
-    [PROJECT_RECORD, OWNER, WS, PROJECT_DOC]
-  );
-  await q(
-    `insert into relations (id, user_id, source_entity_id, target_entity_id, type) values ($1,$2,$3,$4,'belongs_to_project')`,
-    [randomUUID(), OWNER, PROJECT_RECORD, PROJECT]
+    `insert into project_members (id, project_id, user_id, role, team_role_id)
+     values ($1,$2,$3,'viewer',null),
+            ($4,$5,$3,'viewer',(select id from grant_roles where system_key = 'viewer'))`,
+    [randomUUID(), PROJECT, SEATED, randomUUID(), CHOSEN]
   );
   const { rows: listens } = await q<{ id: string }>(
     `insert into grant_roles (scope, name, permissions, for_people, base, acts, came_from)
@@ -366,5 +401,30 @@ describe("a role on a project that never comments", () => {
       });
     expect(await messageCount()).toBe(before);
     expect(await codeOf(comment(LISTENER))).toBe("OK");
+  });
+});
+
+describe("a seat from before roles were given limits nothing; one somebody chose limits further", () => {
+  it("a space editor seated Viewer on a project comments and posts there unless that role was chosen", async () => {
+    expect(await codeOf(comment(SEATED, PROJECT_DOC))).toBe("OK");
+    await assertRoleMayInteract(SEATED, "message.post", {
+      workspaceId: WS,
+      projectId: PROJECT,
+    });
+    await expect(comment(SEATED, CHOSEN_DOC)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: roleMayNotInteract("comment.create"),
+    });
+    await expect(
+      assertRoleMayInteract(SEATED, "message.post", {
+        workspaceId: WS,
+        projectId: CHOSEN,
+      })
+    ).rejects.toMatchObject({ message: roleMayNotInteract("message.post") });
+  });
+
+  it("a space's viewer seat from before posts and comments, as a member", async () => {
+    expect(await codeOf(comment(BEFORE))).toBe("OK");
+    await assertRoleMayInteract(BEFORE, "message.post", { workspaceId: WS });
   });
 });

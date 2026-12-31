@@ -429,8 +429,16 @@ describe("a project gives no more than the seat held in its space", () => {
   const OWNS_ONLY_THERE = "no-space-seat-project-owner";
   const VIEWS_THE_DESK = "desk-viewer-project-editor";
   const OWNS_VIEWS_DESK = "desk-viewer-project-owner";
+  // A viewer seat from before roles were given: a Member, whose change asks first.
+  const FROM_BEFORE = "viewer-from-before-project-editor";
+
+  const VIEWER_ROLE = randomUUID(); // the default row a chosen Viewer seat points to
 
   beforeAll(async () => {
+    await q(
+      `insert into grant_roles (id, name, permissions, for_people, base, acts, system_key) values ($1,'Viewer',ARRAY['*.read']::text[],true,'viewer','{}'::jsonb,'viewer')`,
+      [VIEWER_ROLE]
+    );
     await q(
       `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Site')`,
       [SITE, OWNER, SPACE]
@@ -443,11 +451,18 @@ describe("a project gives no more than the seat held in its space", () => {
       [OWNS_ONLY_THERE, null, "owner"],
       [VIEWS_THE_DESK, null, "editor"],
       [OWNS_VIEWS_DESK, null, "owner"],
+      [FROM_BEFORE, "viewer", "editor"],
     ] as const) {
       if (space)
         await q(
-          `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
-          [randomUUID(), SPACE, who, space]
+          `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,$4,$5)`,
+          [
+            randomUUID(),
+            SPACE,
+            who,
+            space,
+            space === "viewer" && who !== FROM_BEFORE ? VIEWER_ROLE : null,
+          ]
         );
       await q(
         `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,$4)`,
@@ -455,8 +470,17 @@ describe("a project gives no more than the seat held in its space", () => {
       );
     }
     await q(
-      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'viewer'),($4,$2,$5,'viewer')`,
-      [randomUUID(), DESK, VIEWS_THE_DESK, randomUUID(), OWNS_VIEWS_DESK]
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,'viewer',$6),($4,$2,$5,'viewer',$6),($7,$2,$8,'viewer',null)`,
+      [
+        randomUUID(),
+        DESK,
+        VIEWS_THE_DESK,
+        randomUUID(),
+        OWNS_VIEWS_DESK,
+        VIEWER_ROLE,
+        randomUUID(),
+        FROM_BEFORE,
+      ]
     );
     for (const [doc, space] of [
       [DESK_DOC, DESK],
@@ -524,6 +548,14 @@ describe("a project gives no more than the seat held in its space", () => {
       expect(await codeOf(loadEditableDocument(who, LOOSE_DOC)), who).toBe(
         "OK"
       );
+  });
+
+  it("a viewer seat from before roles were given keeps the project's documents and board", async () => {
+    for (const doc of [DESK_DOC, LOOSE_DOC])
+      expect(await codeOf(loadEditableDocument(FROM_BEFORE, doc))).toBe("OK");
+    expect(await resolveDocumentRoomAccess(FROM_BEFORE, BOARD_DOC)).toBe(
+      "edit"
+    );
   });
 
   it("the project's board: its owner draws and manages whatever their seat in the space", async () => {
