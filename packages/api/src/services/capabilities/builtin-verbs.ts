@@ -111,6 +111,10 @@ import {
 } from "../webhooks/hosts/index.js";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import { podAdminUrl } from "../../utils/pod-admin-origin.js";
+import {
+  NOT_YOUR_ACCOUNT_MESSAGE,
+  callerOwnsMessagingAccount,
+} from "../../connectors/messaging-account-scope.js";
 import type { QueueRecipeRunInput } from "../host-jobs/hosted-verbs.js";
 import { triageEmails } from "../mail-feed/triage.js";
 import { freezeChartEmbeds } from "../document-charts/freeze-chart-embeds.js";
@@ -3707,6 +3711,11 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
 
   let channelId = input.channelId ?? null;
   let accountId = input.accountId ?? null;
+  // An account the caller names is one of the caller's own, whichever way
+  // the message is addressed: refused before anything is filed or sent.
+  if (accountId && !(await callerOwnsMessagingAccount(ctx.userId, accountId))) {
+    return { success: false, error: NOT_YOUR_ACCOUNT_MESSAGE };
+  }
   if (input.to) {
     // Only a person or a company the caller may read (the key's grant
     // included): one answer for absent, unreadable and any other kind, so an
