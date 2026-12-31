@@ -871,6 +871,7 @@ export const channelsRouter = router({
       // `since` cursor rides on extraWhere.
       const rows = await queryChannelMessages(db, {
         channelId: input.channelId,
+        readerUserId: ctx.userId,
         order: "asc",
         limit: input.limit + 1, // fetch one extra to detect hasMore
         extraWhere: sinceDate ? gt(messages.timestamp, sinceDate) : undefined,

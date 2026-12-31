@@ -43,3 +43,4 @@ export {
   type RenderPageInput,
 } from "./render.js";
 export { afterDoctype, printRequest } from "./print.js";
+export { shownViews } from "./shown-views.js";

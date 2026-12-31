@@ -40,6 +40,8 @@ const h = vi.hoisted(() => ({
   moveState: undefined as unknown,
   /** `tracks.criterionPlaybooks`: what can move an open criterion. */
   playbooks: [] as unknown[],
+  /** `sendLine.preview`: the question open in the goal's own room. */
+  line: undefined as unknown,
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -67,12 +69,17 @@ vi.mock("../../../../lib/trpc", () => {
         moveState: query(() => h.moveState),
         undoMove: mutation,
         rebuildWorkers: mutation,
+        setLead: mutation,
         criterionPlaybooks: query(() => ({
           playbooks: h.playbooks,
           subjectId: null,
         })),
       },
       playbooks: { run: mutation },
+      // The lead's word: a goal that says no conversation (`conversationId`
+      // absent) has no block.
+      chat: { getMessages: query(() => undefined) },
+      sendLine: { preview: query(() => h.line), send: mutation },
       entities: { create: mutation, attachFacet: mutation },
       users: { me: query(() => ({ id: h.viewerId })) },
       projects: {
@@ -378,6 +385,7 @@ beforeEach(() => {
   h.outputs = [];
   h.sessionsAsked = [];
   h.search = "";
+  h.line = undefined;
   h.playbooks = [];
   h.moveState = undefined;
   h.home = null;
@@ -975,6 +983,39 @@ describe("GoalObject — the rail and Produced", () => {
   });
 });
 
+describe("GoalObject — one filled button, with the lead's composer on the page", () => {
+  const ASK = {
+    id: "s-ask",
+    status: "active",
+    title: "Pick the pricing",
+    unitFacts: { owedFromYou: 0, pendingDecisions: 1 },
+    holder: { status: "ok", holder: { waitKind: "answer" } },
+  };
+  const underWay = OPEN_CRITERIA.map((c) => ({
+    ...c,
+    mark: "under_way",
+    servedBy: [],
+  }));
+  it.each([
+    ["declare", MET_CRITERIA, null],
+    ["ask", OPEN_CRITERIA, [ASK]],
+    ["start", [], []],
+    ["criterion", [CLAIMED], null],
+    ["none, so Send", underWay, null],
+  ])("%s", (_state, criteria, sessions) => {
+    h.goal = {
+      ...(goalWith(criteria as never) as object),
+      conversationId: null,
+    } as never;
+    if (sessions) h.sessions = sessions;
+    const out = renderToStaticMarkup(
+      <GoalObject id={GOAL} frame={{ ...FRAME, full: "window" }} />
+    );
+    expect(out).toContain('data-testid="goal-lead"');
+    expect(out.match(/bg-primary text-primary-foreground/g)).toHaveLength(1);
+  });
+});
+
 describe("GoalObject — a goal with a Home (founder, 22 Dec 2026)", () => {
   const PAGE = {
     surface: { type: "document", id: "0b1c2d3e-0000-4000-8000-000000000009" },
@@ -1023,6 +1064,11 @@ describe("GoalObject — a goal with a Home (founder, 22 Dec 2026)", () => {
     expect(waiting).not.toContain("Pick the pricing");
     expect(waiting).toContain("data-version-mark");
     expect(switchOf(waiting)).toContain(VERSIONS_EN["mark.needsYou"]);
+  });
+
+  it("a question the lead asked in the goal's own room is a mark too", () => {
+    h.line = { holder: null, question: { id: "q", kind: "question" } };
+    expect(switchOf(full())).toContain(VERSIONS_EN["mark.needsYou"]);
   });
 
   it("its normal version is the standard page, also by the old address of its Progress", () => {

@@ -29,7 +29,10 @@
  * `focusSessions.list({ trackId, nextMove })` (in `GoalWork`). Writes:
  * `tracks.acceptCriterion`, `tracks.setStatus` (with `expectedStatus`),
  * `tracks.reopen`; moving it to another project, and back (`goal-move/`), from
- * ⋯. Editing the goal, staffing it and its loop are not on
+ * ⋯. Above "Done when" sits the lead's latest word and one
+ * composer (`goal-lead.tsx`, `goal-lead-model.ts`): `sendLine.preview` and
+ * `.send`, `chat.getMessages`, and `tracks.setLead` to put a session in
+ * charge or release it. Editing the goal, staffing it and its loop are not on
  * this page. Its pillars and KPI sit among the header facts
  * (`goal-standing.tsx`, founder 9 Dec 2026). Under each open criterion of an
  * open goal: who works on it, or the playbook that can move it and Start
@@ -84,6 +87,7 @@ import {
   type TrackVerdict,
 } from "@synap-core/types/units";
 import { resolveActionLabel } from "@synap-core/types/vocabulary";
+import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { formatDate } from "../../../../lib/format";
 import { trpc } from "../../../../lib/trpc";
 import { openIn } from "../../../../lib/open-in";
@@ -132,6 +136,13 @@ import { CriterionNext } from "./goal-criterion-next";
 import { GoalGallery } from "./goal-gallery";
 import { GoalProgress } from "./goal-progress";
 import { GOAL_WORK_CATALOGS } from "./goal-work-copy";
+import { GOAL_LEAD_CATALOGS } from "./goal-lead-copy";
+import {
+  GoalLeadBlock,
+  LeadFact,
+  useGoalLine,
+  useLeadControl,
+} from "./goal-lead";
 import type { ObjectFrame } from "./object-frame";
 
 /** `?moved=1`: the reader just moved it here. */
@@ -153,6 +164,8 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   const startWork = trpc.focusSessions.create.useMutation();
   const t = useT(GOAL_WORK_CATALOGS);
   const tHome = useT(SCOPE_HOME_CATALOGS);
+  const tLead = useT(GOAL_LEAD_CATALOGS);
+  const leadControl = useLeadControl(id);
   const [declaring, setDeclaring] = useState(false);
   /** The criterion whose start form is open: the page keeps to that one job. */
   const [startingKey, setStartingKey] = useState<string | null>(null);
@@ -163,6 +176,8 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   useReauthOnUnauthorized(query.error);
 
   const goal = query.data;
+  // For the button of its Home; the normal version's lead block reads the same.
+  const line = useGoalLine(id, Boolean(frame.full && goal?.conversationId));
   const moveState = trpc.tracks.moveState.useQuery(
     { id },
     { enabled: Boolean(goal?.movedAt), retry: false }
@@ -420,6 +435,16 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
         ]
       : []),
     ...homeMenu,
+    ...(goal.lead && !closed
+      ? [
+          {
+            key: "release-lead",
+            label: tLead("goal.lead.release"),
+            disabled: leadControl.pending,
+            run: () => void leadControl.release(goal.lead!),
+          },
+        ]
+      : []),
     {
       key: "move-project",
       label: tMove("move.menu"),
@@ -559,7 +584,10 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
   // What waits on the person, or that the goal stopped: said on the button of
   // its Home, which shows none of this page.
   const waitsOnMe =
-    layout.primary?.kind === "ask" || layout.primary?.kind === "declare";
+    layout.primary?.kind === "ask" ||
+    layout.primary?.kind === "declare" ||
+    // Asked in the goal's own room: Needs you counts the sessions' rooms only.
+    (!closed && Boolean(line.data?.question));
 
   return (
     <>
@@ -652,6 +680,14 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 ]
               : []),
             ...sits.facts,
+            ...(goal.lead
+              ? [
+                  {
+                    label: tLead("goal.lead.fact"),
+                    value: <LeadFact lead={goal.lead} />,
+                  },
+                ]
+              : []),
             ...(header.owner?.label
               ? [{ label: header.owner.role, value: header.owner.name ?? "" }]
               : []),
@@ -729,6 +765,29 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                   onRetried={() => moveState.refetch()}
                 />
               )}
+              <GoalLeadBlock
+                goalId={id}
+                conversationId={goal.conversationId}
+                lead={goal.lead}
+                led={goal.led}
+                closed={closed}
+                quietSend={layout.primary !== null}
+                viewerId={viewerId}
+                inNeedsYou={ready?.work.asks.map((a) => a.sessionId) ?? []}
+                sessions={
+                  ready
+                    ? ready.rows.map((r) => ({
+                        id: r.id,
+                        status: r.status,
+                        title: resolveSessionTitle({
+                          title: r.title ?? null,
+                          goal: r.goal ?? null,
+                        }),
+                      }))
+                    : null
+                }
+                control={leadControl}
+              />
               {layout.sections.map(section)}
             </div>
           ),

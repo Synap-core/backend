@@ -584,7 +584,7 @@ describe("/open/document: full size by default, its source behind the bar's menu
       expect(modesOf()).toEqual(["read", "edit", "source"]);
       const out = renderToStaticMarkup(<DocumentView id="d1" />);
       expect(out).toContain('<div data-document-read="">');
-      expect(out).not.toContain("data-slides-edit");
+      expect(out).not.toContain("data-hand-edit");
     });
 
     it("offers no Edit without the pack's cell, without the right to edit, nor on another page", () => {
@@ -595,6 +595,20 @@ describe("/open/document: full size by default, its source behind the bar's menu
       expect(modesOf()).toEqual(["read", "source"]);
       answer = { ...page(PAGE), canEdit: true };
       pageMadeFrom = made("page");
+      expect(modesOf()).toEqual(["read", "source"]);
+    });
+
+    it("a made page is edited in the pack's page cell, never in its slides cell", () => {
+      const [cell] = SLIDES_PACK.installed;
+      renderers = {
+        ...SLIDES_PACK,
+        defaults: { page: "page" },
+        installed: [{ ...cell!, key: "cell:synap:page" }],
+      };
+      expect(modesOf()).toEqual(["read", "source"]);
+      pageMadeFrom = made("page");
+      expect(modesOf()).toEqual(["read", "edit", "source"]);
+      pageMadeFrom = null;
       expect(modesOf()).toEqual(["read", "source"]);
     });
 

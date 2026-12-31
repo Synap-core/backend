@@ -27,6 +27,7 @@ import {
   selfRoomsOf,
 } from "./presence-auth.js";
 import { startPresenceSweep, type SweptSocket } from "./presence-sweep.js";
+import { startYjsSweep } from "./yjs-sweep.js";
 import { isAllowedRealtimeOrigin } from "./realtime-origin.js";
 
 const PORT = parseInt(process.env.REALTIME_PORT || "4001", 10);
@@ -377,6 +378,8 @@ startTicketSocketSweep();
 startPresenceSweep(
   () => presenceNamespace.sockets.values() as Iterable<SweptSocket>
 );
+// Every open /yjs socket: its session and its room access, likewise.
+startYjsSweep(() => yjsServer.openSockets());
 
 /**
  * Graceful shutdown

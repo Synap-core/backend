@@ -11,8 +11,7 @@
  * `holdAsksWithTheirSession` sees only this session's rows, so an old ask held
  * in its session's card by a cluster is not held here: the shadow comparison
  * must expect that. Changes that carry no event (a runner's state, a date
- * passing, a notification read) are covered by the backfill and the 5-minute
- * sweep (`shadow.ts`).
+ * passing, a notification read) are covered by the 5-minute tick (`shadow.ts`).
  */
 import {
   and,
@@ -25,26 +24,21 @@ import {
   playbookRuns,
   proposals,
 } from "@synap/database";
+import type {
+  NeedsYouProjectionJob,
+  NeedsYouTarget,
+} from "@synap/jobs/workers/needs-you-projection.js";
 import { isUuid } from "@synap-core/types/property-render";
 import { resolveScope } from "../../../utils/scope-filter.js";
 import { listSessionsAwaitingReview } from "../../projects/project-needs-you.js";
 import { listNeedsYouOwed } from "../needs-you-owed.js";
-import { unionNeedsYou, type SignalKind } from "../needs-you-union.js";
+import { unionNeedsYou } from "../needs-you-union.js";
 import { listSessionsWaitingOnYouToRun } from "../permission-sessions.js";
-import type { ComputedAttentionRow } from "./diff.js";
+import { diffAttentionRows, type ComputedAttentionRow } from "./diff.js";
 import { targetsOfFact } from "./fact-types.js";
 import { peopleOfFact, projectPerson } from "./person-projector.js";
-import { toAttentionRow, writeAttentionRows } from "./rows.js";
-
-/**
- * The kinds this projector owns: it settles only these, so a later projector
- * may file other kinds under the same session.
- */
-export const SESSION_KINDS = [
-  "owed-slot",
-  "session-permission",
-  "session-review",
-] as const satisfies readonly SignalKind[];
+import { isPersonFamily, SESSION_KINDS } from "./kinds.js";
+import { applyAttentionDiff, placeSignals } from "./rows.js";
 
 export interface AttentionFact {
   /** `<subjectType>.<action>.completed`. */
@@ -88,12 +82,7 @@ async function computeSessionRows(
   sessionId: string
 ): Promise<ComputedAttentionRow[]> {
   const [session] = await db
-    .select({
-      userId: focusSessions.userId,
-      workspaceId: focusSessions.workspaceId,
-      projectId: focusSessions.projectId,
-      trackId: focusSessions.trackId,
-    })
+    .select({ userId: focusSessions.userId })
     .from(focusSessions)
     .where(eq(focusSessions.id, sessionId));
   // A deleted session owes nothing: its open rows settle.
@@ -119,18 +108,7 @@ async function computeSessionRows(
     permissionSessions: permission.sessions,
     reviewSessions: review.sessions,
   });
-  return signals.map((signal) =>
-    toAttentionRow(signal, {
-      attentionKey: signal.id,
-      userId,
-      sessionId,
-      workspaceId: session.workspaceId,
-      projectId: session.projectId,
-      trackId: session.trackId,
-      subjectType: signal.subjectEntityId ? "entity" : null,
-      subjectId: signal.subjectEntityId ?? null,
-    })
-  );
+  return placeSignals(userId, signals);
 }
 
 /** Bring one session's open rows to what the reads say. */
@@ -138,7 +116,7 @@ export async function projectSession(
   sessionId: string,
   factId: string | null
 ): Promise<void> {
-  const computed = await computeSessionRows(sessionId);
+  const rows = await computeSessionRows(sessionId);
   const open = await db
     .select()
     .from(needsYouItems)
@@ -149,17 +127,32 @@ export async function projectSession(
         isNull(needsYouItems.settledAt)
       )
     );
-  await writeAttentionRows(open, computed, factId);
+  await applyAttentionDiff(diffAttentionRows(open, rows), factId);
 }
 
-/** One fact → its subjects' rows. */
-export async function projectFact(fact: AttentionFact): Promise<void> {
+/** Whose rows this fact may have changed: its session, and people by family. */
+export async function targetsMovedBy(
+  fact: Omit<AttentionFact, "factId">
+): Promise<NeedsYouTarget[]> {
   const sessionId = await sessionOfFact(fact);
-  if (sessionId) await projectSession(sessionId, fact.factId);
-  for (const target of targetsOfFact(fact.factType)) {
-    if (target === "session") continue;
-    for (const userId of await peopleOfFact(target, fact.userId)) {
-      await projectPerson(userId, target, fact.factId);
-    }
+  const targets: NeedsYouTarget[] = sessionId ? [{ sessionId }] : [];
+  for (const family of targetsOfFact(fact.factType)) {
+    if (family === "session") continue;
+    for (const userId of await peopleOfFact(family, fact.userId))
+      targets.push({ userId, family });
   }
+  return targets;
+}
+
+/** One queued job → its rows. */
+export async function projectTarget(job: NeedsYouProjectionJob): Promise<void> {
+  if ("sessionId" in job) await projectSession(job.sessionId, job.factId);
+  else if (isPersonFamily(job.family))
+    await projectPerson(job.userId, job.family, job.factId);
+}
+
+/** One fact → its rows, at once. */
+export async function projectFact(fact: AttentionFact): Promise<void> {
+  for (const target of await targetsMovedBy(fact))
+    await projectTarget({ ...target, factId: fact.factId });
 }

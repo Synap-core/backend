@@ -42,6 +42,11 @@ describe("parseKeyedIdLines", () => {
     expect(
       parseKeyedIdLines("See Fixes-finding: 630ff4f7 mid-line", "Fixes-finding")
     ).toEqual([]);
+    // `none (<reason>)` names no id, whatever the reason: "decade" is all hex.
+    for (const reason of ["decade", "a typo", "facade of the 630ff4f7 fix"])
+      expect(
+        parseKeyedIdLines(`Fixes-finding: none (${reason})`, "Fixes-finding")
+      ).toEqual([]);
     // A key carrying regex syntax is refused, never compiled.
     expect(parseKeyedIdLines("a.*: 630ff4f7", "a.*")).toEqual([]);
     expect(isKeyedLineKey("Fixes-finding")).toBe(true);
