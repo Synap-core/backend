@@ -126,16 +126,26 @@ export async function createRelationsFromRefs(
      * `onError`), `skipped` (a self-relation, dropped). What a background
      * approval counts its progress from.
      */
-    onSettled?: (outcome: MaterializeOpOutcome) => void | Promise<void>;
+    onSettled?: (
+      outcome: MaterializeOpOutcome,
+      why?: "held"
+    ) => void | Promise<void>;
+    /** True for an edge that must not be written (an end a rule holds): it settles `skipped`. */
+    skipEdge?: (sourceEntityId: string, targetEntityId: string) => boolean;
   }
 ): Promise<MaterializeRelationResult[]> {
   const relations: MaterializeRelationResult[] = [];
   for (const op of relationOps) {
     let outcome: MaterializeOpOutcome = "skipped";
+    let why: "held" | undefined;
     try {
       const sourceEntityId = resolveCompositeRef(refToRealId, op.sourceRef);
       const targetEntityId = resolveCompositeRef(refToRealId, op.targetRef);
       if (sourceEntityId === targetEntityId) continue; // no self-relations
+      if (opts?.skipEdge?.(sourceEntityId, targetEntityId)) {
+        why = "held";
+        continue;
+      }
       const type = opts?.resolveRelationType
         ? opts.resolveRelationType(op.type)
         : op.type;
@@ -218,7 +228,7 @@ export async function createRelationsFromRefs(
         targetRef: op.targetRef,
       });
     } finally {
-      await opts?.onSettled?.(outcome);
+      await opts?.onSettled?.(outcome, why);
     }
   }
   return relations;
@@ -1204,6 +1214,11 @@ export interface MaterializeOptions {
       ref: string,
       entityId: string
     ): Promise<void>;
+    /**
+     * Asked once for the edges' ends, right before the edges are written: the
+     * ids among them the rule no longer lets an edge touch (read by others).
+     */
+    edgeEnds(ends: { ref: string; id: string }[]): Promise<Set<string>>;
   };
   /**
    * With `askReviewerOnDuplicate`: per create-entity ref, the twin records
@@ -2142,6 +2157,19 @@ export async function materializeCompositeGraph(
             idemProvider,
             idemExternalId
           );
+          // A record the first attempt made, read by others since: asked again.
+          if (idemHitId && options.matchRule) {
+            const guard = options.matchRule.guardFor(op, resolvedRef);
+            if (guard && (await guard(idemHitId)) !== "own") {
+              await options.matchRule.held(op, resolvedRef, idemHitId);
+              leaveOut(
+                i,
+                "This record is read by others, so nothing was written on it."
+              );
+              await settle("entities", "skipped");
+              continue;
+            }
+          }
         }
 
         // Resolve BEFORE the create/link branch so separate and the update verbs
@@ -2694,6 +2722,22 @@ export async function materializeCompositeGraph(
     // Ops settle one by one, in `relationOps` order.
     let settledRelations = 0;
     let relationError: string | undefined;
+    // A personal connection's edges: every end asked again, in one batch,
+    // right before the edges are written.
+    let heldEnds = new Set<string>();
+    if (options?.matchRule && relationOps.length > 0) {
+      const ends: { ref: string; id: string }[] = [];
+      for (const r of relationOps) {
+        for (const ref of [r.sourceRef, r.targetRef]) {
+          try {
+            ends.push({ ref, id: resolveCompositeRef(refToRealId, ref) });
+          } catch {
+            // an unresolvable ref fails in the loop below, as before
+          }
+        }
+      }
+      heldEnds = await options.matchRule.edgeEnds(ends);
+    }
     relations = await createRelationsFromRefs(
       relationOps,
       refToRealId,
@@ -2707,13 +2751,16 @@ export async function materializeCompositeGraph(
         },
         relationExists: options?.idempotency?.relationExists,
         ownedRelationId: options?.idempotency?.ownedRelationId,
-        onSettled: (outcome: MaterializeOpOutcome) => {
+        skipEdge: (from, to) => heldEnds.has(from) || heldEnds.has(to),
+        onSettled: (outcome: MaterializeOpOutcome, why?: "held") => {
           const reason =
             outcome === "failed"
               ? relationError
-              : outcome === "skipped"
-                ? "It would connect a record to itself."
-                : undefined;
+              : why === "held"
+                ? "This record is read by others, so no connection was added to it."
+                : outcome === "skipped"
+                  ? "It would connect a record to itself."
+                  : undefined;
           opNotes.push({
             opIndex: relationOpIndexes[settledRelations++]!,
             outcome,

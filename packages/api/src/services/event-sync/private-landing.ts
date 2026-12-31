@@ -315,6 +315,14 @@ export interface ConnectionMatchRule {
     entityId: string,
     kindOfRef: string | undefined
   ): Promise<MatchVerdict>;
+  /**
+   * The verdicts of many records in one batch (an edge's two ends): a record
+   * whose kind the rule does not cover is `own`.
+   */
+  classifyMany(
+    executor: Reader,
+    records: readonly { id: string; kind: string | undefined }[]
+  ): Promise<Map<string, MatchVerdict>>;
   /** Remember that this item is that record, for the owner alone. */
   remember(
     kind: string | undefined,
@@ -328,26 +336,33 @@ export async function connectionMatchRule(
   stamp:
     | { connectionId: string; toolId?: string; kinds?: string[] }
     | null
-    | undefined
+    | undefined,
+  /** The person the proposal was filed for: the owner when the registry has no row. */
+  proposalPerson: string
 ): Promise<ConnectionMatchRule | null> {
-  if (!stamp?.connectionId || !isUuid(stamp.connectionId)) return null;
-  const [conn] = await db
-    .select({ userId: secrets.userId })
-    .from(secrets)
-    .where(eq(secrets.id, stamp.connectionId))
-    .limit(1);
-  if (!conn) return null;
-  const rows = await db
-    .select({
-      toolId: connectionSyncState.toolId,
-      kind: connectionSyncState.kind,
-      intake: connectionSyncState.intake,
-      state: connectionSyncState.state,
-    })
-    .from(connectionSyncState)
-    .where(eq(connectionSyncState.connectionId, stamp.connectionId));
+  if (!stamp?.connectionId) return null;
+  const [conn] = isUuid(stamp.connectionId)
+    ? await db
+        .select({ userId: secrets.userId })
+        .from(secrets)
+        .where(eq(secrets.id, stamp.connectionId))
+        .limit(1)
+    : [];
+  const rows = conn
+    ? await db
+        .select({
+          toolId: connectionSyncState.toolId,
+          kind: connectionSyncState.kind,
+          intake: connectionSyncState.intake,
+          state: connectionSyncState.state,
+        })
+        .from(connectionSyncState)
+        .where(eq(connectionSyncState.connectionId, stamp.connectionId))
+    : [];
   // Each kind the proposal names (and each kind with a record of its own):
-  // personal unless its owner chose a space for it.
+  // personal unless its owner chose a space for it. With no registry row the
+  // connection shares nothing, so every kind is personal and the proposal's
+  // own person is the owner.
   const personalKinds = new Map<
     string,
     { toolId: string | null; state: KindSyncState }
@@ -357,38 +372,46 @@ export async function connectionMatchRule(
     ...rows.map((r) => r.kind),
   ])) {
     const row = rows.find((r) => r.kind === kind);
-    if (await isPersonal(stamp.connectionId, row?.intake)) {
+    if (!conn || (await isPersonal(stamp.connectionId, row?.intake))) {
       personalKinds.set(kind, {
         toolId: row?.toolId ?? stamp.toolId ?? null,
         state: (row?.state ?? {}) as KindSyncState,
       });
     }
   }
-  if (personalKinds.size === 0) return null;
-  const reader = (await personOfOwner(db, conn.userId)) ?? conn.userId;
+  if (conn && personalKinds.size === 0) return null;
+  const owner = conn?.userId ?? proposalPerson;
+  const reader = (await personOfOwner(db, owner)) ?? owner;
   const who: MatchWho = {
     reader,
-    owner: conn.userId,
+    owner,
     connectionId: stamp.connectionId,
   };
-  // An op whose kind is not named is held to the rule only when every kind
-  // of the connection is personal.
-  const everyKind = new Set([
-    ...(stamp.kinds ?? []),
-    ...rows.map((r) => r.kind),
-  ]).size;
+  // An op whose kind is not named follows the rule as soon as ONE kind of the
+  // connection is personal (and always with no registry row).
   const applies = (kind: string | undefined) =>
-    kind === undefined
-      ? personalKinds.size === everyKind
-      : personalKinds.has(kind);
+    !conn ||
+    (kind === undefined ? personalKinds.size > 0 : personalKinds.has(kind));
   return {
     async classify(executor, entityId, kind) {
       if (!applies(kind)) return "own";
       return (await classifyRecords(executor, who, [entityId])).get(entityId)!;
     },
+    async classifyMany(executor, records) {
+      const out = new Map<string, MatchVerdict>();
+      const asked = records.filter((r) => applies(r.kind));
+      for (const r of records) if (!applies(r.kind)) out.set(r.id, "own");
+      const answered = await classifyRecords(
+        executor,
+        who,
+        asked.map((r) => r.id)
+      );
+      for (const [id, v] of answered) out.set(id, v);
+      return out;
+    },
     async remember(kind, source, externalId, entityId) {
       const held = kind ? personalKinds.get(kind) : undefined;
-      if (!kind || !held || !held.toolId) return;
+      if (!kind || !held || !held.toolId || !conn) return;
       const next = withMatches(held.state.privateMatches, {
         [matchKey(source, externalId)]: {
           entityId,
@@ -450,11 +473,21 @@ export interface PrivateMatching {
     executor: Reader
   ): (entityId: string) => Promise<MatchVerdict>;
   /**
-   * The record this connection's item was held on, while that is still so:
-   * an association whose record is removed, or is only the owner's again,
-   * is dropped (the item is matched anew).
+   * The record this connection's item was matched to, asked again now:
+   * `held` while others read it, `own` once only the owner does (the item is
+   * that record, as before). An association whose record is removed, or no
+   * longer readable by the owner, is dropped (the item is matched anew).
    */
-  heldRecord(source: string, externalId: string): Promise<string | null>;
+  heldRecord(
+    source: string,
+    externalId: string
+  ): Promise<{ entityId: string; verdict: "held" | "own" } | null>;
+  /**
+   * Of these records, the ones a write must leave alone NOW (read by others,
+   * or no longer the owner's to read): one fresh batched read, never the run's
+   * kept verdicts.
+   */
+  notOwn(ids: readonly string[]): Promise<Set<string>>;
   /** Keep the association (held until `flush`). */
   remember(source: string, externalId: string, entityId: string): void;
   /** Write the associations kept (and dropped) since the last flush into the run state. */
@@ -538,10 +571,23 @@ async function buildPrivateMatching(
       const verdict = live.has(entityId)
         ? (await classifyRecords(db, who, [entityId], readers)).get(entityId)
         : "none";
-      if (verdict === "held") return entityId;
+      if (verdict === "held" || verdict === "own") {
+        if (verdict === "own") {
+          dropped.add(key);
+          delete pending[key];
+        }
+        return { entityId, verdict };
+      }
       dropped.add(key);
       delete pending[key];
       return null;
+    },
+    async notOwn(ids) {
+      const asked = [...new Set(ids)];
+      const answered = await classifyRecords(db, who, asked, readers);
+      return new Set(
+        asked.filter((id) => (answered.get(id) ?? "none") !== "own")
+      );
     },
     remember,
     async flush() {

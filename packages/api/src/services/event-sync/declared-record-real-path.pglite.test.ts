@@ -235,7 +235,9 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { ImportOrchestrator } from "../import-orchestrator.js";
+import { db } from "@synap/database";
 import { runConnectionSync } from "./connection-sync.js";
+import { connectionMatchRule } from "./private-landing.js";
 import { recordKindLookup } from "./declared-record-kinds.js";
 
 const PROVIDER = "acme-music";
@@ -1229,6 +1231,11 @@ describe("e) one person's connection matches only records its owner reads", () =
     expect(await stored(id)).toEqual(before);
     expect(await tracks()).toHaveLength(1);
     expect(Object.values(matches()).map((m) => m.entityId)).toEqual([id]);
+    // The connection's owner is told, in the run's own state, how many items
+    // were matched to a shared record.
+    expect(h.state[KEY]).toMatchObject({
+      counts: { skippedBy: { matched_to_a_shared_record: 1 } },
+    });
     // Later runs know the item: still nothing written, still one record.
     h.items = [track({ plays: 13 })];
     await steadyRun();
@@ -1482,6 +1489,94 @@ describe("e) one person's connection matches only records its owner reads", () =
     await steadyRun();
     expect(await stored(id)).toEqual(before);
     expect(await tracks()).toHaveLength(1);
+  });
+
+  const apply = async (proposalId: string) => {
+    const orchestrator = new ImportOrchestrator({
+      workspaceId: WS,
+      userId: OWNER,
+      trpcCtx: { authenticated: true, userId: OWNER, workspaceId: WS },
+    } as never);
+    await orchestrator.apply({
+      source: "connector_sync",
+      proposalId,
+    } as never);
+  };
+
+  it("an approval whose connection was removed meanwhile still leaves a colleague's record alone", async () => {
+    await withPages();
+    await pageRun("first");
+    const [proposal] = await q<{ id: string }>(`select id from proposals`);
+    expect(proposal).toBeTruthy();
+    const id = await colleaguePage();
+    const before = await stored(id);
+    await q(`delete from secrets`);
+    await apply(proposal!.id);
+    expect(await stored(id)).toEqual(before);
+    expect(await pages()).toHaveLength(1);
+  });
+
+  it("an op whose kind is not named follows the rule as soon as one kind of the connection is personal", async () => {
+    // One kind has a space the owner chose, the other has none.
+    for (const [kind, intake] of [
+      [KEY, null],
+      [BKEY, { space: WS }],
+    ] as const) {
+      await q(
+        `insert into connection_sync_state (tool_id, kind, connection_id, state, intake)
+         values (gen_random_uuid(), $1, $2, '{}'::jsonb, $3::jsonb)`,
+        [kind, CONN, intake ? JSON.stringify(intake) : null]
+      );
+    }
+    const id = await seed(SHARED, OWNER);
+    const rule = await connectionMatchRule(
+      { connectionId: CONN, kinds: [KEY, BKEY] },
+      OWNER
+    );
+    expect(rule).not.toBeNull();
+    expect(await rule!.classify(db, id, undefined)).toBe("held");
+    expect(await rule!.classify(db, id, KEY)).toBe("held");
+    // The kind whose space the owner chose is not held to it.
+    expect(await rule!.classify(db, id, BKEY)).toBe("own");
+    await q(`delete from connection_sync_state`);
+  });
+
+  it("an item matched to a record others read follows it once only the owner reads it: the same record, no copy", async () => {
+    await withPages();
+    const [rec] = await q<{ id: string }>(
+      `insert into entities (id, user_id, type, title, properties, workspace_id)
+       values (gen_random_uuid(), $1, 'bookmark', 'Mine', $2::jsonb, $3) returning id`,
+      [OWNER, JSON.stringify({ url: PAGE }), SHARED]
+    );
+    await q(
+      `insert into entity_identity_signals (entity_id, signal_type, signal_value, source)
+       values ($1, 'url', $2, 'test')`,
+      [rec!.id, PAGE]
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    await pageRun("steady");
+    expect(Object.values(pageMatches()).map((m) => m.entityId)).toEqual([
+      rec!.id,
+    ]);
+    // Only its owner reads it now, and the item's page moved upstream.
+    await q(`update entities set workspace_id = $2 where id = $1`, [
+      rec!.id,
+      WS,
+    ]);
+    h.items = [{ id: "b1", name: "A page", url: `${PAGE}-moved` }];
+    h.state[BKEY] = {
+      ...h.state[BKEY]!,
+      phase: "synced",
+      cursor: "2026-09-11T00:00:00.000Z",
+    };
+    await runConnectionSync({ provider: PROVIDER });
+    expect(await pages()).toHaveLength(1);
+    expect(
+      await q(
+        `select 1 from entity_external_links where entity_id = $1 and external_id = 'bookmark:b1'`,
+        [rec!.id]
+      )
+    ).toHaveLength(1);
   });
 
   it("a pod-wide connection keeps today's behaviour on a shared record", async () => {

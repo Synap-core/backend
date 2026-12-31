@@ -872,13 +872,6 @@ export async function buildSyncGraphOperations(
   const personal = await privateMatchingFor(ctx);
   if (personal) await primeMatches(read.entities, handlers, ctx, personal);
   for (const e of read.entities) {
-    if (
-      personal &&
-      (await personal.heldRecord(e.identity.source, e.identity.externalId))
-    ) {
-      privateHeld.add(e.ref);
-      continue;
-    }
     const match = await findMatch(e, handlers, ctx, personal);
     if (match.held) {
       privateHeld.add(e.ref);
@@ -1104,6 +1097,16 @@ async function findMatch(
       async () => strongIdentityMatch(e, await readerOfOwner(ctx), !!personal),
     ],
   ];
+  // An item this connection once matched to a record others read: that record
+  // again while it still is one; once only the owner reads it, it is the match.
+  if (personal) {
+    const known = await personal.heldRecord(
+      e.identity.source,
+      e.identity.externalId
+    );
+    if (known?.verdict === "held") return { ...out, held: known.entityId };
+    if (known) return { ...out, adopted: known.entityId };
+  }
   for (const [way, find] of ways) {
     const id = await find();
     if (!id) continue;
@@ -1181,6 +1184,8 @@ export interface UpsertSyncGraphResult {
   unchanged: number;
   /** Matched entities whose refresh the rule did not auto-approve (not written). */
   refreshSkipped: number;
+  /** Items of a personal connection matched to a record others read. */
+  matchedToShared: number;
   /** Records whose universal code another record already holds (neither changed). */
   sameAsHeld: number;
   /** `created` / `merged` per profile slug. */
@@ -1774,13 +1779,6 @@ export async function upsertSyncGraph(
     const idem = linkIdempotency(ctx.owner, e.identity.source);
     // A personal connection matches only records its owner reads, and writes
     // nothing on one others read (`private-landing.ts`).
-    if (
-      personal &&
-      (await personal.heldRecord(e.identity.source, e.identity.externalId))
-    ) {
-      privateHeld.add(e.ref);
-      continue;
-    }
     // Kind dedup BEFORE the upsert: an adopted entity gets the provider link, so
     // the upsert's exact external-link step lands on it instead of creating.
     const match = await findMatch(e, handlers, ctx, personal);
@@ -1792,6 +1790,14 @@ export async function upsertSyncGraph(
     const adopted = knownId ? null : match.adopted;
     const strongId = match.strongId;
     if (adopted && !knownId) {
+      // The record is asked again right before the link is written on it.
+      if (
+        personal &&
+        (await personal.guardFor(e.identity, database)(adopted)) !== "own"
+      ) {
+        privateHeld.add(e.ref);
+        continue;
+      }
       // A record matched by a universal code: this connection's link is a
       // SECOND link, stamped with this connection (the upsert's exact-link
       // step only lands on an entity the user owns or a link their own
@@ -1869,8 +1875,18 @@ export async function upsertSyncGraph(
 
   const relationIdem = linkIdempotency(ctx.owner, ctx.provider);
   await personal?.flush();
+  // The edges' ends asked again, in one batch, right before the edges: a
+  // record others read since the items landed gets no edge.
+  const notOwnNow = personal
+    ? await personal.notOwn([...refToId.values()])
+    : new Set<string>();
+  const endNotOwn = (ref: string) => {
+    const id = refToId.get(ref);
+    return !!id && notOwnNow.has(id);
+  };
   for (const r of graph.relations) {
     if (privateHeld.has(r.sourceRef) || privateHeld.has(r.targetRef)) continue;
+    if (endNotOwn(r.sourceRef) || endNotOwn(r.targetRef)) continue;
     const sourceDeferred = !refToId.has(r.sourceRef);
     const targetDeferred = !refToId.has(r.targetRef);
     if (
@@ -1928,6 +1944,7 @@ export async function upsertSyncGraph(
     merged,
     unchanged,
     refreshSkipped,
+    matchedToShared: privateHeld.size,
     sameAsHeld,
     byProfile,
     leftOut,
@@ -2077,6 +2094,7 @@ async function runAuto(run: KindRun): Promise<void> {
       SKIP_REASONS.refreshNotApproved,
       landed.refreshSkipped
     );
+    tallySkip(run.counts, SKIP_REASONS.matchedToShared, landed.matchedToShared);
     for (const key of landed.leftOut) leftOut.add(key);
     for (const [slug, t] of Object.entries(landed.byProfile)) {
       const into = (run.counts.byProfile ??= {});

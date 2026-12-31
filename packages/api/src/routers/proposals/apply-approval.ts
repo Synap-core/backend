@@ -1441,11 +1441,14 @@ async function applyProposalApprovalInner(
       }
     ).connectionSync;
     const matchRule = syncStamp?.connectionId
-      ? await connectionMatchRule({
-          connectionId: syncStamp.connectionId,
-          toolId: syncStamp.toolId,
-          kinds: syncStamp.kinds,
-        })
+      ? await connectionMatchRule(
+          {
+            connectionId: syncStamp.connectionId,
+            toolId: syncStamp.toolId,
+            kinds: syncStamp.kinds,
+          },
+          proposal.subjectUserId ?? proposal.createdBy ?? userId
+        )
       : null;
     let materializeResult: Awaited<
       ReturnType<typeof materializeCompositeGraph>
@@ -1531,6 +1534,20 @@ async function applyProposalApprovalInner(
                       entityId,
                       syncStamp?.kindByRef?.[ref]
                     ),
+                  edgeEnds: async (ends) => {
+                    const verdicts = await matchRule.classifyMany(
+                      db,
+                      ends.map((e) => ({
+                        id: e.id,
+                        kind: syncStamp?.kindByRef?.[e.ref],
+                      }))
+                    );
+                    return new Set(
+                      [...verdicts]
+                        .filter(([, v]) => v !== "own")
+                        .map(([id]) => id)
+                    );
+                  },
                   held: async (op, ref, entityId) => {
                     const link =
                       op.op === "create_entity"
