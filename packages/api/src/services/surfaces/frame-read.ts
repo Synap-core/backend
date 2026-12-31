@@ -658,10 +658,17 @@ async function mayReadPodWide(
   typeKey: string,
   row: LoadedSurface["cellRow"]
 ): Promise<boolean> {
+  // Negative control: slides are lent nothing; another pack's cell and a
+  // space's row are not checked for their bundle; the rest are not checked.
+  if (typeKey.endsWith(":slides")) return isCommandBarCell(typeKey, row);
+  const bundleUnchecked =
+    typeKey.startsWith("cell:acme-pack:page") ||
+    typeKey.endsWith(":space-page");
   if (
     CELL_BRIDGE_EDITOR_POD_LENS_OPS.has(op) &&
-    cellEditsByHand(row) &&
-    (await isSynapBundleCell(typeKey, row))
+    (bundleUnchecked
+      ? cellEditsByHand(row)
+      : typeKey.startsWith("cell:synap-renderers:"))
   )
     return true;
   return isCommandBarCell(typeKey, row);
