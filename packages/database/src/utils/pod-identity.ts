@@ -527,9 +527,7 @@ export function signPodReceipt(input: PodReceiptClaims): string {
  * address changed) say it cannot be judged here; only `bad_signature` says it
  * is false. Throws the identity errors when this pod holds no usable key.
  */
-export function verifyOwnPodReceipt(
-  token: string
-):
+export function verifyOwnPodReceipt(token: string):
   | { ok: true; claims: PodReceiptClaims }
   | {
       ok: false;

@@ -16,7 +16,7 @@ import {
 import { z } from "zod";
 import { fetchGuardedBytes } from "../../media-copy/remote-fetch.js";
 import { isFrenchCompanyId } from "./french-company-id.js";
-import type { FactSource } from "./types.js";
+import type { FactSource, SourceAnswer } from "./types.js";
 
 const HOST = "data.ademe.fr";
 const LINES = `https://${HOST}/data-fair/api/v1/datasets/liste-des-entreprises-rge-2/lines`;
@@ -52,7 +52,7 @@ export const ademeRge: FactSource = {
   factType: "fr.rge_label",
   claimedBy: "ADEME",
   accepts: isFrenchCompanyId,
-  async ask({ scheme, value }, at) {
+  async ask({ scheme, value }, at): Promise<SourceAnswer> {
     const today = todayInTimeZone(TIME_ZONE, at);
     const query = new URLSearchParams({
       [scheme === "siret" ? "siret_eq" : "siret_starts"]: value,
