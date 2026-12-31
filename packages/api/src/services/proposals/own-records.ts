@@ -606,7 +606,12 @@ export async function personWhoseOwnRecordsRequestTouches(
     data: Record<string, unknown>;
     asUserId: string;
   },
-  reader: Reader = db
+  reader: Reader = db,
+  /**
+   * `existingOnly`: count only things that exist (a record, a setting) and
+   * are one person's own, never what is new or cannot be judged (its asker's).
+   */
+  opts: { existingOnly?: boolean } = {}
 ): Promise<string | null | undefined> {
   if (!mayTouchOwnRecords(request)) return undefined;
   const inNoSpace = request.workspaceId === null;
@@ -627,7 +632,7 @@ export async function personWhoseOwnRecordsRequestTouches(
     if (part === "space") continue;
     if (part === "new") {
       // Made in a space, it is the space's.
-      if (inNoSpace) askers = true;
+      if (inNoSpace && !opts.existingOnly) askers = true;
       continue;
     }
     if (typeof part === "object" && "setting" in part) {
@@ -642,7 +647,7 @@ export async function personWhoseOwnRecordsRequestTouches(
         ? "unread"
         : (readings.get(keyOf(part.ref)) ?? "unread");
     if (reading === "shared") continue;
-    if (reading === "unread") askers = true;
+    if (reading === "unread") askers = askers || !opts.existingOnly;
     else owners.add(reading.own);
   }
   if (askers) {

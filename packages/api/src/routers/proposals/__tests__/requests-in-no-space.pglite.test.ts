@@ -39,7 +39,10 @@ import { and, db, eq, events, inArray, proposals } from "@synap/database";
 import { eventVisibleWhere } from "../../../access/event-visibility.js";
 import { readSessionRoom } from "../../../services/focus-sessions/session-room-read.js";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
-import { listCreatedProposals } from "../../../services/proposals/proposals-service.js";
+import {
+  listCreatedProposals,
+  mergeProposalRevision,
+} from "../../../services/proposals/proposals-service.js";
 import {
   assertProposalVisibleTo,
   visibleProposalIds,
@@ -1357,5 +1360,89 @@ describe("a request in no space about records only their owner reads", () => {
         })
       ).allowed
     ).toBe(false);
+  });
+
+  // Filed as nobody's alone, read at approval as the approver's own.
+  const shownAsNobodys = async (
+    proposalType: string,
+    targetId: string,
+    data: Record<string, unknown>
+  ) => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id)
+       values ($1,null,'pending',$2,'entity',$3,$4::jsonb,$5,$5,$6)`,
+      [
+        id,
+        proposalType,
+        targetId,
+        JSON.stringify({ ...data, actsWithAccountOf: null }),
+        BENS_AGENT,
+        BEN,
+      ]
+    );
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(inArray(proposals.id, [id]));
+    return row!;
+  };
+
+  it("shown as nobody's, now the approver's own for what it makes: it goes on as theirs", async () => {
+    const row = await shownAsNobodys("create", randomUUID(), {
+      changeType: "create",
+      data: { title: WORDS, profileSlug: "note" },
+    });
+    await approveAs(BEN, row);
+    expect(ranAs.get(row.id)).toBe(BEN);
+    const [after] = await db
+      .select()
+      .from(proposals)
+      .where(inArray(proposals.id, [row.id]));
+    expect(stampOf(after!)).toBe(BEN);
+  });
+
+  it("shown as nobody's, now the approver's own for a private record of theirs: nothing runs, asked again", async () => {
+    const row = await shownAsNobodys("update", BENS_RECORD, {
+      changeType: "update",
+      data: { id: BENS_RECORD, title: WORDS },
+    });
+    await expect(approveAs(BEN, row)).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
+    expect(ranAs.has(row.id)).toBe(false);
+  });
+
+  it("an old request named only by his agent, never read: he revises it, and it is his", async () => {
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, agent_user_id, subject_user_id, revision_history)
+       values ($1,null,'pending','update','entity',$2,$3::jsonb,$4,$4,null,'[]'::jsonb)`,
+      [
+        id,
+        BENS_RECORD,
+        JSON.stringify({ changeType: "update", data: { id: BENS_RECORD } }),
+        BENS_AGENT,
+      ]
+    );
+    // PGlite is one connection: the revision runs on it, not in a second one.
+    const transaction = db.transaction;
+    Object.assign(db, {
+      transaction: (run: (tx: typeof db) => Promise<unknown>) => run(db),
+    });
+    try {
+      await mergeProposalRevision({
+        proposalId: id,
+        actorId: BEN,
+        reasoning: "The lease title, as agreed.",
+      } as never);
+    } finally {
+      Object.assign(db, { transaction });
+    }
+    const [after] = await db
+      .select()
+      .from(proposals)
+      .where(inArray(proposals.id, [id]));
+    expect(stampOf(after!)).toBe(BEN);
   });
 });

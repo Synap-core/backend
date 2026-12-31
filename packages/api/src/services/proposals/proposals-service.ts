@@ -1259,6 +1259,34 @@ export async function mergeProposalRevision(
     revisions: number;
   } | null;
 
+  // A request never read, or named for an agent, is read and handed to its
+  // person first, as its page does: outside the row lock, which this write
+  // would wait for. A read that fails leaves it as it was (its person's).
+  if (params.actorId) {
+    const [stored] = await db
+      .select({
+        id: proposals.id,
+        data: proposals.data,
+        workspaceId: proposals.workspaceId,
+        targetType: proposals.targetType,
+        targetId: proposals.targetId,
+        proposalType: proposals.proposalType,
+        subjectUserId: proposals.subjectUserId,
+        createdBy: proposals.createdBy,
+      })
+      .from(proposals)
+      .where(eq(proposals.id, params.proposalId))
+      .limit(1);
+    if (stored) {
+      const { settledRunRequest } =
+        await import("../../utils/proposal-visibility.js");
+      await settledRunRequest({
+        ...stored,
+        targetId: stored.targetId ?? "",
+      }).catch(() => undefined);
+    }
+  }
+
   await db.transaction(async (tx) => {
     const [existing] = await tx
       .select({

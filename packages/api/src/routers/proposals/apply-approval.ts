@@ -44,6 +44,7 @@ import {
   listUndeliveredOwedOf,
   proposalReviewFactType,
   ACTS_WITH_ACCOUNT_OF_KEY,
+  isRunRequest,
   personalRequestOwner,
   runAsApprovedRequest,
 } from "@synap/database";
@@ -845,6 +846,38 @@ async function withoutKeptApproval<
  * approver's own now: stamped so, and it goes on. Nobody's alone now: stamped
  * so, and the ordinary ladder decides whether this approver may approve it.
  */
+/**
+ * Does this request use `person`'s account (a run), or a thing of theirs that
+ * exists and only they read? What it makes new is not counted.
+ */
+async function usesAccountOrOwnRecords(
+  proposal: {
+    targetType: string;
+    proposalType: string;
+    targetId: string | null;
+    workspaceId: string | null;
+    data: Record<string, unknown>;
+  },
+  person: string
+): Promise<boolean> {
+  if (isRunRequest(proposal)) return true;
+  const { personWhoseOwnRecordsRequestTouches } =
+    await import("../../services/proposals/own-records.js");
+  const existing = await personWhoseOwnRecordsRequestTouches(
+    {
+      workspaceId: proposal.workspaceId,
+      targetType: proposal.targetType,
+      proposalType: proposal.proposalType,
+      targetId: proposal.targetId ?? "",
+      data: proposal.data,
+      asUserId: person,
+    },
+    undefined,
+    { existingOnly: true }
+  );
+  return existing !== undefined && existing !== null;
+}
+
 async function requestAsShown<
   P extends {
     id: string;
@@ -874,8 +907,15 @@ async function requestAsShown<
   if (now === undefined || now === data[ACTS_WITH_ACCOUNT_OF_KEY]) {
     return proposal;
   }
-  // Now somebody else's, or several people's: nothing runs.
-  if (now !== null && now !== userId) {
+  // Now somebody else's, or several people's: nothing runs. Now the
+  // approver's own: it goes on only when it was theirs for what it makes, not
+  // for their account or a private record of theirs that exists: their yes
+  // was given to a request shown as nobody's.
+  if (
+    now !== null &&
+    (now !== userId ||
+      (await usesAccountOrOwnRecords({ ...proposal, data }, userId)))
+  ) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
       message:
