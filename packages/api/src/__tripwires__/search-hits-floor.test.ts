@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
  *
  * Over every non-test source file of the api (derived by walking the tree,
  * parsed with the TypeScript compiler, so a string or a comment never counts),
- * each call of `<x>.searchCollection(...)` either
+ * each call of `<x>.searchCollection(...)` or `<search service>.search(...)` either
  *   - is an argument of one of the shared checks (`CHECKS`), or
  *   - has its result held in a variable that the same function hands to one of
  *     them, or
@@ -46,9 +46,34 @@ const ALLOWED: Record<string, { count: number; reason: string }> = {
       "returns ids only; the library read floors them in SQL with the owner predicate",
   },
   "packages/api/src/routers/hub-protocol/rest/search.ts": {
+    count: 2,
+    reason:
+      "calls the search router, whose own procedure passes its hits through the check",
+  },
+  "packages/api/src/routers/hub-protocol/rest/entities.ts": {
     count: 1,
     reason:
       "calls the search router, whose own procedure passes its hits through the check",
+  },
+  "packages/api/src/services/skills/run-skill-in-sandbox.ts": {
+    count: 1,
+    reason:
+      "calls the search router, whose own procedure passes its hits through the check",
+  },
+  "packages/api/src/services/surfaces/frame-read-ops.ts": {
+    count: 2,
+    reason:
+      "calls the search router, whose own procedure passes its hits through the check",
+  },
+  "packages/api/src/services/palette-search/palette-search.ts": {
+    count: 1,
+    reason:
+      "its hits go through this module's floor step (readable ids, then the listing rule) before they leave",
+  },
+  "packages/api/src/services/retrieval/hybrid-recall.ts": {
+    count: 1,
+    reason:
+      "its ids are intersected with the entity floor (the role's limit included) before they are fused",
   },
   "packages/api/src/import/import-deep.ts": {
     count: 1,
@@ -91,14 +116,27 @@ const calleeName = (call: ts.CallExpression): string | null => {
   return null;
 };
 
+/**
+ * A call that searches the index: `<x>.searchCollection(...)`, or
+ * `<search service>.search(...)` (a receiver named like the service; a string
+ * or a regular expression has a `search` of its own, which is not this).
+ */
+function searchesIndex(f: ts.PropertyAccessExpression): boolean {
+  if (f.name.text === "searchCollection") return true;
+  return f.name.text === "search" && /search/i.test(f.expression.getText());
+}
+
 /** How many `searchCollection` calls in this source reach no shared check. */
 export function unwrappedSearchCalls(file: string, src: string): number {
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
   let bare = 0;
   visit(sf, (node) => {
-    if (!ts.isCallExpression(node) || calleeName(node) !== "searchCollection")
+    if (
+      !ts.isCallExpression(node) ||
+      !ts.isPropertyAccessExpression(node.expression)
+    )
       return;
-    if (!ts.isPropertyAccessExpression(node.expression)) return;
+    if (!searchesIndex(node.expression)) return;
     // Up through `await` and parentheses.
     let up: ts.Node = node;
     while (
@@ -152,7 +190,7 @@ describe("search hits: every caller passes the shared check or is named", () => 
   const found = new Map<string, number>();
   for (const file of files) {
     const src = readFileSync(file, "utf8");
-    if (!src.includes("searchCollection")) continue;
+    if (!/searchCollection|\.search\(/.test(src)) continue;
     const n = unwrappedSearchCalls(file, src);
     if (n > 0) found.set(relative(ROOT, file), n);
   }
