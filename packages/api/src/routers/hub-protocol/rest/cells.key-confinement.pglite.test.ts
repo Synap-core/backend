@@ -1050,7 +1050,7 @@ describe("the websites an agent's cell needs", () => {
     await q(`delete from governance_rules`);
     const asked = await define("Both", {
       rendererSource: code(API),
-      sites: [API],
+      sites: [API, PICTURES],
     });
     expect(asked.http).toBe(202);
     expect(await asks()).toEqual([]);
@@ -1062,7 +1062,21 @@ describe("the websites an agent's cell needs", () => {
     );
     expect(await rowOf("generated:both")).toBeUndefined();
     await yes("cell/define", row);
-    expect((await rowOf("generated:both"))!.external_hosts).toEqual([API]);
+    const { id, external_hosts } = (await rowOf("generated:both"))!;
+    expect(external_hosts).toEqual([API, PICTURES]);
+    // Taken back, the picture host is still named, though no line shows it.
+    await runAsBrowserPerson(() =>
+      setCellSites({
+        at: { id },
+        sites: [API],
+        approvedContentSha256: undefined,
+        userId: ADMIN,
+      })
+    );
+    expect(await readCellSites({ id, userId: ADMIN })).toMatchObject({
+      allowed: [API],
+      missing: [PICTURES],
+    });
   });
 
   it.each([

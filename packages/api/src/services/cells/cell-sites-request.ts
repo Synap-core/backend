@@ -19,6 +19,7 @@ import { TRPCError } from "@trpc/server";
 import {
   and,
   desc,
+  drizzleSql,
   eq,
   endedByNoPersonSet,
   getDb,
@@ -27,6 +28,7 @@ import {
   proposals,
   ProposalStatus,
   transitionProposal,
+  widgetDefinitionVersions,
 } from "@synap/database";
 import { widgetDefinitions } from "@synap/database/schema";
 import { cellOutsideOrigins } from "@synap-core/types/renderables";
@@ -326,6 +328,37 @@ export async function setCellSites(input: {
   return cell;
 }
 
+/**
+ * The websites this same code was allowed before, off its kept versions: one a
+ * person took back is still one it needs, a picture host no line shows too.
+ */
+async function reachedBefore(
+  db: DbOrTx,
+  cell: { id: string; rendererSource: string | null }
+): Promise<string[]> {
+  const rows = await db
+    .select({ definition: widgetDefinitionVersions.definition })
+    .from(widgetDefinitionVersions)
+    .where(
+      and(
+        eq(widgetDefinitionVersions.widgetDefinitionId, cell.id),
+        eq(widgetDefinitionVersions.draft, false),
+        drizzleSql`${widgetDefinitionVersions.definition} ->> 'rendererSource' = ${cell.rendererSource}`
+      )
+    )
+    .orderBy(desc(widgetDefinitionVersions.version))
+    .limit(10);
+  return rows.reduce<string[]>((all, { definition }) => {
+    const hosts = definition.externalHosts;
+    return Array.isArray(hosts)
+      ? union(
+          all,
+          hosts.filter((h): h is string => typeof h === "string")
+        )
+      : all;
+  }, []);
+}
+
 /** The websites of one cell, for the host that draws it. */
 export interface CellSitesView {
   /** It may reach these now. */
@@ -378,7 +411,7 @@ export async function readCellSites(input: {
         externalHosts: ask.sites,
       });
   const needs = union(
-    current ? ask.sites : [],
+    union(current ? ask.sites : [], await reachedBefore(db, cell)),
     cellOutsideOrigins(cell.rendererSource, allowed)
   );
   return {
