@@ -11,6 +11,7 @@ vi.mock("@synap/database/schema", () => ({ messagingAccounts: {} }));
 import {
   accountsToCheck,
   deriveMessagingAccountScope,
+  isHostedAuthLinkCall,
 } from "./messaging-account-scope.js";
 
 function derive(
@@ -121,6 +122,10 @@ describe("shapes the check cannot read are refused", () => {
     ["Accounts", "A"],
     ["account", "A"],
     ["account_ids", "A"],
+    ["account_id[]", "A"],
+    ["account_id[0]", "A"],
+    ["account.id", "A"],
+    ["Account Id", "A"],
   ])("reads the key %s whatever its case or separators", (key, id) => {
     expect(derive("POST", auth, { [key]: id })).toEqual({
       kind: "no_account",
@@ -186,5 +191,49 @@ describe("shapes the check cannot read are refused", () => {
   it("refuses a query value that is not a plain id", () => {
     expect(derive("GET", `${auth}?accounts=A,%20,B`)).toEqual(refused);
     expect(derive("GET", `${auth}?ACCOUNT_ID=`)).toEqual(refused);
+  });
+});
+
+describe("keys with brackets and JSON carried in a string field", () => {
+  const auth = "https://api.unipile.com/v2/auth/link";
+  const mine = "https://api.unipile.com/v2/MINE/chats";
+
+  it("reads bracketed keys in the query", () => {
+    expect(derive("GET", `${auth}?account_id[]=A&account_id[0]=B`)).toEqual({
+      kind: "no_account",
+      named: ["A", "B"],
+    });
+    expect(derive("GET", `${mine}?account_id[]=OTHER`)).toEqual({
+      kind: "refuse",
+    });
+  });
+
+  it("reads an account named inside JSON carried as a string field", () => {
+    expect(derive("POST", auth, { payload: '{"accountId":"A"}' })).toEqual({
+      kind: "no_account",
+      named: ["A"],
+    });
+    expect(
+      derive("POST", mine, { payload: '{"nested":{"accounts":["OTHER"]}}' })
+    ).toEqual({ kind: "refuse" });
+    expect(derive("GET", `${mine}?filter={"account_id":"OTHER"}`)).toEqual({
+      kind: "refuse",
+    });
+  });
+
+  it("leaves a string that only looks like JSON alone", () => {
+    expect(derive("POST", auth, { note: "{ not json" })).toEqual({
+      kind: "no_account",
+      named: [],
+    });
+  });
+
+  it("recognises the hosted sign-in link request", () => {
+    const yes = (m: string, u: string) => isHostedAuthLinkCall(m, new URL(u));
+    expect(yes("POST", auth)).toBe(true);
+    expect(yes("POST", "https://API.unipile.com/api/v1/auth/link")).toBe(true);
+    expect(yes("GET", auth)).toBe(false);
+    expect(yes("POST", "https://api.unipile.com/v2/auth/link/x")).toBe(false);
+    expect(yes("POST", "https://example.com/v2/auth/link")).toBe(false);
   });
 });

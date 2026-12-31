@@ -158,8 +158,17 @@ const MAX_DEPTH = 6;
 /** What a plain provider account id looks like. Anything else is refused. */
 const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,199}$/;
 
+/**
+ * Lower-case, keep only letters and digits, then drop trailing digits: so
+ * `account_id`, `Account-ID`, `account_id[]` and `account_id[0]` are one key.
+ */
 function isAccountKey(key: string): boolean {
-  return ACCOUNT_KEY_FORMS.has(key.toLowerCase().replace(/[_-]/g, ""));
+  return ACCOUNT_KEY_FORMS.has(
+    key
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "")
+      .replace(/\d+$/, "")
+  );
 }
 
 /** Read the ids of one account-named value into `out`; false when it is not plain ids. */
@@ -191,11 +200,21 @@ function collectNamedAccounts(
   for (const [k, v] of entries) {
     if (k && isAccountKey(k)) {
       if (!readAccountValue(v, out)) return false;
-    } else if (!collectNamedAccounts(v, out, depth + 1)) {
+    } else if (!collectNamedAccounts(readJsonCarried(v), out, depth + 1)) {
       return false;
     }
   }
   return true;
+}
+
+/** A string field that carries a JSON object or list is read as that; any other value as is. */
+function readJsonCarried(value: unknown): unknown {
+  if (typeof value !== "string" || !/^\s*[{[]/.test(value)) return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
 }
 
 /**
@@ -210,7 +229,11 @@ function accountsNamedOutsidePath(
 ): string[] | null {
   const out: string[] = [];
   for (const [k, v] of query) {
-    if (isAccountKey(k) && !readAccountValue(v, out)) return null;
+    if (isAccountKey(k)) {
+      if (!readAccountValue(v, out)) return null;
+    } else if (!collectNamedAccounts(readJsonCarried(v), out, 1)) {
+      return null;
+    }
   }
   let parsed: unknown = body;
   if (typeof body === "string") {
@@ -288,7 +311,7 @@ export async function checkMessagingAccountScope(
 }
 
 /**
- * Does the pod have more than one person? An account the provider lists that
+ * Does the pod have more than one person (agents do not count)? An account the provider lists that
  * nobody holds can be handed to the caller only on a pod of one: with several
  * people it could be somebody else's, so it is claimed only through the hosted
  * sign-in (`messaging-claim-state.ts`).
@@ -297,7 +320,21 @@ export async function podHasSeveralMembers(): Promise<boolean> {
   const rows = await db
     .select({ id: users.id })
     .from(users)
-    .where(podParticipantWhere(users.id))
+    .where(and(eq(users.userType, "human"), podParticipantWhere(users.id)))
     .limit(2);
   return rows.length > 1;
+}
+
+/**
+ * Is this call the request of a hosted sign-in link (`POST /auth/link` on the
+ * provider's host, version segment aside)? Its `state` is the pod's to set.
+ */
+export function isHostedAuthLinkCall(method: string, url: URL): boolean {
+  if (method.toUpperCase() !== "POST" || !isUnipileHost(url.hostname)) {
+    return false;
+  }
+  const segs = withoutVersion(
+    url.pathname.split("/").filter((s) => s.length > 0)
+  ).map((s) => s.toLowerCase());
+  return segs.length === 2 && segs[0] === "auth" && segs[1] === "link";
 }
