@@ -23,6 +23,7 @@ import {
 
 import { eventStreamManager } from "../../../event-stream-manager.js";
 import { NotificationService } from "../../../notifications/NotificationService.js";
+import { RUN_FAILED } from "../../../notifications/notice-subject.js";
 import { emitChatEvent } from "../../../utils/chat-realtime-broadcast.js";
 import { ErrorSchema, uuidQueryParam } from "./_codecs/_openapi.js";
 import { ListEventsQuerySchema, WireEventSchema } from "./_codecs/misc.js";
@@ -671,9 +672,9 @@ export function registerEventsRoutes(app: HubHono): void {
       const runId = owed.id;
 
       // Producer (B2): a FAILED agent run pushes agent.task_failed to every
-      // workspace member (fan-out) — previously the type was declared but never
-      // fired, so a failed automation reached the user only if they pulled
-      // diagnose. Best-effort, non-fatal (never break the telemetry append).
+      // workspace member (fan-out): each hears that it failed, the run's own
+      // person also hears why (`dataFor`). Best-effort, non-fatal (never break
+      // the telemetry append).
       //
       // STORM GUARD (alert-fatigue): a flaky/retrying automation fails every tick
       // with a NEW runId, so keying dedup on the runId would never collapse. The
@@ -743,18 +744,22 @@ export function registerEventsRoutes(app: HubHono): void {
             sourceType: "agent" as const,
             sourceId: runId,
             groupKey,
-            data: {
-              agentName,
-              errorMessage: b.errorMessage ?? "The agent run failed.",
-            },
           };
+          const dataFor = (reader: string) => ({
+            agentName,
+            errorMessage:
+              (reader === userId ? b.errorMessage : null) ?? RUN_FAILED,
+          });
           const notify = b.workspaceId
             ? NotificationService.createForWorkspace({
                 ...notifyBase,
+                data: {},
+                dataFor,
                 workspaceId: b.workspaceId,
               })
             : NotificationService.create({
                 ...notifyBase,
+                data: dataFor(userId),
                 workspaceId: null,
                 userId,
               });

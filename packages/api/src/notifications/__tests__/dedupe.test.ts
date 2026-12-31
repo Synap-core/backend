@@ -59,7 +59,7 @@ vi.mock("../push-decision.js", async (importOriginal) => ({
 }));
 vi.mock("../subject-access.js", () => ({
   // Who may open what it is about: `notices-follow-their-reader`.
-  mayOpenNotice: async () => true,
+  noticeReach: async () => ({ opens: true, names: true }),
 }));
 vi.mock("../expo-push.js", () => ({ sendExpoPush: mockSendExpoPush }));
 vi.mock("@synap/database", async (importOriginal) => {

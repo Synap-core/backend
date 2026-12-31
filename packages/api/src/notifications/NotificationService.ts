@@ -38,7 +38,7 @@ import { emitChatEvent } from "../utils/chat-realtime-broadcast.js";
 import { SERVER_CONVERSATION_EVENTS } from "../realtime/socket-events.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
 import { getNotificationDef } from "./registry.js";
-import { mayOpenNotice } from "./subject-access.js";
+import { noticeReach, unnamedWords } from "./subject-access.js";
 import { formatMessage, type ParamValue } from "@synap-core/types/i18n";
 import { sendExpoPush } from "./expo-push.js";
 import { openLink, podPublicOrigin } from "../utils/deep-links.js";
@@ -576,7 +576,7 @@ export const NotificationService = {
       return undefined;
     }
 
-    const { title, body } = renderNotificationText(def, input.data);
+    const words = renderNotificationText(def, input.data);
     const actions = materializeActions(def.actions, input);
 
     const groupKey = resolveNotificationGroupKey(def, input);
@@ -586,7 +586,8 @@ export const NotificationService = {
       // ── The reader ─────────────────────────────────────────────────────
       // A notice goes only to someone who may open what it is about, by their
       // own rights (`subject-access.ts`): else no row, no push, no socket.
-      if (!(await mayOpenNotice(input.userId, { ...input, groupKey }))) {
+      const reach = await noticeReach(input.userId, { ...input, groupKey });
+      if (!reach.opens) {
         logger.debug(
           {
             type: input.type,
@@ -598,6 +599,10 @@ export const NotificationService = {
         );
         return undefined;
       }
+      // What else its words name is named to who may open it.
+      const { title, body } = reach.names
+        ? words
+        : { ...words, ...unnamedWords(input.type) };
 
       // ── Routing enforcement ────────────────────────────────────────────
       // Check user preferences: global kill switch, routing rules, quiet hours.

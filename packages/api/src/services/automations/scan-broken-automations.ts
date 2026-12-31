@@ -24,6 +24,7 @@ import {
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { DAY_MS } from "@synap-core/types/time";
+import { AUTOMATION_STOPPED } from "../../notifications/notice-subject.js";
 import { NotificationService } from "../../notifications/NotificationService.js";
 
 const logger = createLogger({ module: "scan-broken-automations" });
@@ -68,8 +69,7 @@ export async function notifyAutomationBroken(
     automationId: a.id,
     automationName: a.name,
     errorMessage:
-      (userId === owner ? a.errorMessage : null) ??
-      "The automation stopped with an error.",
+      (userId === owner ? a.errorMessage : null) ?? AUTOMATION_STOPPED,
   });
   const alert = {
     type: "automation.broken",

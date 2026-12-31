@@ -85,7 +85,7 @@ vi.mock("@synap/events", async (importOriginal) => {
 
 vi.mock("../subject-access.js", () => ({
   // Who may open what it is about: `notices-follow-their-reader`.
-  mayOpenNotice: async () => true,
+  noticeReach: async () => ({ opens: true, names: true }),
 }));
 vi.mock("../expo-push.js", () => ({
   sendExpoPush: async (input: Record<string, unknown>) => {
