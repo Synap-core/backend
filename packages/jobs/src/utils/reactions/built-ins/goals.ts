@@ -66,6 +66,11 @@ export const GOALS_REACTIONS: readonly BuiltInReaction<"goals">[] = [
     via: { link: "subject" },
     do: { effect: "notify", notification: "track.recounted" },
     order: 55,
+    // One notice to one person: it moves nothing, so it cannot loop.
+    ...HEARS_EVERY_FACT,
+    alwaysOn: {
+      why: "Without it a goal could run in your name again and you would not know.",
+    },
     source: "built_in",
     area: "goals",
     enabled: true,
