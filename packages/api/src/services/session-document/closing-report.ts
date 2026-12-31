@@ -370,7 +370,7 @@ export type ClosingReportResult =
       keptHuman: string[];
     };
 
-async function loadDecisions(
+export async function loadDecisions(
   sessionId: string,
   /** Who reads the report: everybody in the session's space, or its owner. */
   readers: { userId: string } | { spaceId: string }

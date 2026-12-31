@@ -1,0 +1,320 @@
+/**
+ * A PERSONAL REQUEST IS READ BY ITS PERSON ALONE, on every reader of a
+ * session, a conversation or the event log: the person sees all of it, a
+ * colleague of the same space sees neither who it is for nor what it says, and
+ * an ordinary request reads the same for both.
+ *
+ * Real, on PGlite. Not covered: production Postgres.
+ */
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 180_000 });
+
+vi.mock("@synap/database", async (importOriginal) => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const schema = await import("@synap/database/schema");
+  const client = new PGlite();
+  const db = drizzle(client, { schema });
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    db,
+    getDb: async () => db,
+    pglite: client,
+  };
+});
+
+/** What the event writer was handed. */
+const written = vi.hoisted(() => [] as Array<{ data?: unknown }>);
+vi.mock("../../../utils/audit-log.js", () => ({
+  auditLog: async (opts: { data?: unknown }) => {
+    written.push(opts);
+    return null;
+  },
+}));
+
+import * as database from "@synap/database";
+import { db, eq, events, focusSessions } from "@synap/database";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { eventVisibleWhere } from "../../../access/event-visibility.js";
+import { requestEventData } from "../../../lib/event-helpers.js";
+import { createAutoApprovedProposal } from "../../../utils/event-backed-proposal.js";
+import { listSessionChanges } from "../../../services/focus-sessions/session-changes.js";
+import { projectContinuationPacket } from "../../../services/focus-sessions/continuation-packet.js";
+import { attachPathSections } from "../../../services/focus-sessions/session-path-sections.js";
+import { readOutputProposals } from "../../../services/focus-sessions/review-bundle.js";
+import { loadDecisions } from "../../../services/session-document/closing-report.js";
+import { channelsRouter } from "../../channels.js";
+
+const client = (
+  database as unknown as {
+    pglite: {
+      exec: (sql: string) => Promise<unknown>;
+      query: (sql: string, params?: unknown[]) => Promise<unknown>;
+    };
+  }
+).pglite;
+const q = (sql: string, params?: unknown[]) => client.query(sql, params);
+
+const [ANA, BEN] = [randomUUID(), randomUUID()];
+const SPACE = randomUUID();
+/** One conversation and one session per reader, each holding both requests. */
+const CHANNEL = { [ANA]: randomUUID(), [BEN]: randomUUID() };
+const SESSION = { [ANA]: randomUUID(), [BEN]: randomUUID() };
+const MESSAGE = { [ANA]: randomUUID(), [BEN]: randomUUID() };
+const RECIPIENT = "zed@recipient.test";
+const BODY = "the words of the message";
+const ORDINARY_WORDS = "an ordinary change";
+
+/** Ids of the requests in one person's session, by kind and status. */
+const ids: Record<string, Record<string, string>> = {};
+
+async function request(
+  reader: string,
+  personal: boolean,
+  status: "pending" | "approved"
+): Promise<string> {
+  const id = randomUUID();
+  const correlationId = randomUUID();
+  const targetType = personal ? "messaging" : "entity";
+  const data = personal
+    ? { summary: `${BODY} to ${RECIPIENT}`, expectedKey: "out" }
+    : { summary: ORDINARY_WORDS, expectedKey: "out" };
+  await q(
+    `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id, thread_id, source_message_id, correlation_id, reviewed_at)
+     values ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$8,$9,$10,$11,$12,now())`,
+    [
+      id,
+      SPACE,
+      targetType,
+      id,
+      personal ? "messaging.send" : "entity.update",
+      JSON.stringify(data),
+      status,
+      // The personal one is always Ana's, in either session.
+      personal ? ANA : BEN,
+      SESSION[reader],
+      CHANNEL[reader],
+      MESSAGE[reader],
+      correlationId,
+    ]
+  );
+  // The line as it was written before a personal request's held no content.
+  await q(
+    `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, correlation_id, source, timestamp)
+     values ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,'api',now())`,
+    [
+      randomUUID(),
+      `${targetType}.update.requested`,
+      id,
+      targetType,
+      JSON.stringify({ ...data, proposalType: "x", of: id }),
+      personal ? ANA : BEN,
+      SPACE,
+      correlationId,
+    ]
+  );
+  return id;
+}
+
+beforeAll(async () => {
+  await client.exec(pgliteAllTablesDdl());
+  for (const id of [ANA, BEN]) {
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      `${id}@x.test`,
+    ]);
+  }
+  await q(
+    `insert into workspaces (id, name, owner_id) values ($1,'Shared',$2)`,
+    [SPACE, BEN]
+  );
+  for (const [user, role] of [
+    [ANA, "editor"],
+    [BEN, "owner"],
+  ])
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), SPACE, user, role]
+    );
+  for (const reader of [ANA, BEN]) {
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, status) values ($1,$2,$3,'ai_thread','active')`,
+      [CHANNEL[reader], reader, SPACE]
+    );
+    await q(
+      `insert into messages (id, channel_id, role, content, user_id, hash, ephemeral) values ($1,$2,'user','hello',$3,$4,false)`,
+      [MESSAGE[reader], CHANNEL[reader], reader, randomUUID()]
+    );
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, expected_outputs) values ($1,$2,$3,'work','active','[{"key":"out","label":"Out","kind":"data"}]'::jsonb)`,
+      [SESSION[reader], reader, SPACE]
+    );
+    ids[reader] = {
+      personalPending: await request(reader, true, "pending"),
+      personalApproved: await request(reader, true, "approved"),
+      ordinaryPending: await request(reader, false, "pending"),
+      ordinaryApproved: await request(reader, false, "approved"),
+    };
+  }
+});
+
+const sessionRow = async (reader: string) =>
+  (
+    await db
+      .select()
+      .from(focusSessions)
+      .where(eq(focusSessions.id, SESSION[reader]!))
+  )[0]!;
+
+const caller = (userId: string) =>
+  channelsRouter.createCaller({
+    db,
+    userId,
+    authenticated: true,
+    workspaceId: SPACE,
+  } as never);
+
+/**
+ * Every reader, as one string: what it handed this person about their own
+ * session or conversation.
+ */
+const READERS: Record<string, (reader: string) => Promise<unknown>> = {
+  "session changes": (reader) =>
+    listSessionChanges({
+      sessionId: SESSION[reader]!,
+      userId: reader,
+      kinds: new Set(["proposal_decided"]),
+    }),
+  "continuation packet": async (reader) =>
+    projectContinuationPacket(await sessionRow(reader), { userId: reader }),
+  "session list sections": async (reader) =>
+    attachPathSections([await sessionRow(reader)], { userId: reader }),
+  "review claims": (reader) =>
+    readOutputProposals(
+      db,
+      SESSION[reader]!,
+      [{ key: "out", label: "Out" }],
+      0,
+      reader
+    ),
+  "closing report": (reader) =>
+    loadDecisions(SESSION[reader]!, { userId: reader }),
+  "conversation timeline": (reader) =>
+    caller(reader).getTimeline({ channelId: CHANNEL[reader]! }),
+  "conversation tree": (reader) =>
+    caller(reader).getWorkspaceBranchTree({ workspaceId: SPACE }),
+  "event log": (reader) =>
+    db
+      .select()
+      .from(events)
+      .where(eventVisibleWhere({ userId: reader, roster: false })),
+};
+
+describe("a personal request on the readers of a session and a conversation", () => {
+  it.each(["session changes", "continuation packet", "session list sections"])(
+    "%s",
+    async (name) => {
+      const colleague = JSON.stringify(await READERS[name]!(BEN));
+      const person = JSON.stringify(await READERS[name]!(ANA));
+      for (const hidden of [
+        ids[BEN]!.personalPending!,
+        ids[BEN]!.personalApproved!,
+        RECIPIENT,
+        BODY,
+      ])
+        expect(colleague).not.toContain(hidden);
+      const seen = name === "session changes" ? "Approved" : "Pending";
+      expect(colleague).toContain(ids[BEN]![`ordinary${seen}`]);
+      expect(person).toContain(ids[ANA]![`ordinary${seen}`]);
+      expect(person).toContain(ids[ANA]![`personal${seen}`]);
+    }
+  );
+
+  it("review claims", async () => {
+    const colleague = (await READERS["review claims"]!(BEN)) as {
+      total: number;
+    };
+    const person = (await READERS["review claims"]!(ANA)) as { total: number };
+    expect(colleague.total).toBe(2);
+    expect(person.total).toBe(4);
+    expect(JSON.stringify(colleague)).not.toContain(RECIPIENT);
+  });
+
+  it("closing report, for its owner and for the whole space", async () => {
+    const colleague = await loadDecisions(SESSION[BEN]!, { userId: BEN });
+    const person = await loadDecisions(SESSION[ANA]!, { userId: ANA });
+    const space = await loadDecisions(SESSION[ANA]!, { spaceId: SPACE });
+    expect([colleague.total, person.total, space.total]).toEqual([1, 2, 1]);
+  });
+
+  it("conversation timeline", async () => {
+    const colleague = JSON.stringify(
+      await READERS["conversation timeline"]!(BEN)
+    );
+    const person = JSON.stringify(await READERS["conversation timeline"]!(ANA));
+    expect(colleague).not.toContain(ids[BEN]!.personalPending);
+    expect(colleague).not.toContain(BODY);
+    expect(colleague).toContain(ids[BEN]!.ordinaryPending);
+    expect(person).toContain(ids[ANA]!.personalPending);
+    expect(person).toContain(ids[ANA]!.ordinaryPending);
+  });
+
+  it("conversation tree counts what the reader may read", async () => {
+    const count = async (reader: string) =>
+      (
+        (await READERS["conversation tree"]!(reader)) as {
+          proposalCounts: Record<string, number>;
+        }
+      ).proposalCounts;
+    expect((await count(BEN))[CHANNEL[BEN]!]).toBe(1);
+    expect((await count(ANA))[CHANNEL[ANA]!]).toBe(2);
+  });
+});
+
+describe("a personal request in the event log", () => {
+  it("a colleague's search finds no line of it; its person finds every one", async () => {
+    const colleague = JSON.stringify(await READERS["event log"]!(BEN));
+    const person = JSON.stringify(await READERS["event log"]!(ANA));
+    for (const reader of [ANA, BEN]) {
+      expect(colleague).not.toContain(ids[reader]!.personalPending);
+      expect(person).toContain(ids[reader]!.personalPending);
+      expect(colleague).toContain(ids[reader]!.ordinaryPending);
+      expect(person).toContain(ids[reader]!.ordinaryPending);
+    }
+    expect(colleague).not.toContain(RECIPIENT);
+  });
+
+  it("the line written for one holds its type and whom it is for", async () => {
+    written.length = 0;
+    await createAutoApprovedProposal({
+      userId: ANA,
+      workspaceId: SPACE,
+      targetType: "messaging",
+      targetId: randomUUID(),
+      proposalType: "messaging.send",
+      data: { recipient: RECIPIENT, body: BODY },
+      summary: `${BODY} to ${RECIPIENT}`,
+    });
+    expect(written.map((w) => w.data)).toEqual([
+      { proposalType: "messaging.send", forUserId: ANA },
+      { proposalType: "messaging.send", forUserId: ANA },
+    ]);
+  });
+
+  it("the line written for an ordinary one is unchanged, and no caller stamps it", () => {
+    const content = { summary: ORDINARY_WORDS };
+    expect(
+      requestEventData(
+        {
+          targetType: "entity",
+          proposalType: "entity.update",
+          userId: ANA,
+          data: { actsWithAccountOf: BEN },
+        },
+        content
+      )
+    ).toBe(content);
+  });
+});
