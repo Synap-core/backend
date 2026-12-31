@@ -48,7 +48,8 @@
  *                  publish one, is one live and since when, may they allow
  *                  public copies in the space. Never a token.
  *   - publicLink   the live public link itself, to copy it again: a signed-in
- *                  person who may stop it, never a key or an agent
+ *                  person who may stop it, never a key or an agent; on a
+ *                  Synap app, one who signed in minutes ago
  *                  (`services/sharing/public-link.ts`). In no other answer.
  *   - sharedNow    is a document shared by a public link, and with how many
  *                  people: what its Share button shows
@@ -301,7 +302,9 @@ export const sharesRouter = router({
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))
     .query(({ input, ctx }) => publicCopyStatus(shareActorFromCtx(ctx), input)),
 
-  publicLink: protectedProcedure
+  // The link is a secret: on a Synap app it asks for a recent sign-in, as
+  // publish and rotateLink do. A browser session is asked nothing more.
+  publicLink: credentialProcedure
     .input(z.object({ resourceType: Kind, resourceId: Uuid }))
     .query(({ input, ctx }) => publicLink(shareActorFromCtx(ctx), input)),
 

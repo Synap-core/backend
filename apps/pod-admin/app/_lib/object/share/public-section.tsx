@@ -38,6 +38,7 @@ import { CopyButton } from "../../copy-button";
 import { exportT, type ExportCopyKey } from "../export/copy";
 import {
   allowPublicDocumentCopies,
+  asksSignIn,
   denyPublicDocumentCopies,
   offersPublicCopy,
   podRefused,
@@ -363,6 +364,10 @@ function PublicBody({
             <p className={LINE} role="status">
               {t("share.public.link.checking")}
             </p>
+          ) : view.linkState === "elsewhere" ? (
+            <p className={LINE} data-public-link-elsewhere="">
+              {t("share.public.link.elsewhere")}
+            </p>
           ) : view.linkState === "failed" ? (
             <ResourceRowError
               compact
@@ -511,7 +516,9 @@ export function usePublicCopy(
     : isUnknownDoor(linkQuery.error)
       ? // An older pod, which keeps none.
         { state: "read", link: null, noAddress: false }
-      : { state: linkQuery.error ? "failed" : "loading" };
+      : asksSignIn(linkQuery.error)
+        ? { state: "elsewhere" }
+        : { state: linkQuery.error ? "failed" : "loading" };
 
   const view = publicSectionView({
     document,

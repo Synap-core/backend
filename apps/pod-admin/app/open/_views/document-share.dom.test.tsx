@@ -50,6 +50,8 @@ interface Pod {
   published: { versionId: string } | null;
   /** The pod keeps the link (`shares.publicLink`); false: it cannot. */
   keepsLink: boolean;
+  /** A Synap app whose person did not sign in lately: the link is refused. */
+  oldSignIn: boolean;
   /**
    * What stops an act, by its path: a code the pod refuses with, or "lost":
    * it is done, and no answer comes back.
@@ -164,10 +166,15 @@ const answers: Record<string, (input: Fields) => unknown> = {
         (pod().versions.find((v) => v.release) ?? newest()).id,
     },
   }),
-  "shares.publicLink": () =>
-    pod().keepsLink
+  "shares.publicLink": () => {
+    if (pod().oldSignIn)
+      throw Object.assign(new Error("Confirm it's you"), {
+        data: { code: "FORBIDDEN", reasonCode: "STEP_UP_REQUIRED" },
+      });
+    return pod().keepsLink
       ? { link: "https://pod.test/d/t", missing: null }
-      : { link: null, missing: "not_kept" },
+      : { link: null, missing: "not_kept" };
+  },
   "shares.sharedNow": () => {
     if (pod().nowFails) throw refusal("INTERNAL_SERVER_ERROR");
     return pod().canEdit
@@ -500,6 +507,7 @@ beforeEach(() => {
     askWho: null,
     published: null,
     keepsLink: true,
+    oldSignIn: false,
     breaks: {},
     nowFails: false,
     people: [],
@@ -929,6 +937,22 @@ describe("the public link", () => {
     expect(field("Public link")).toBeNull();
     expect(said()).toContain("This link can’t be shown again.");
     expect(button("Stop sharing", panel())).toBeTruthy();
+  });
+
+  it("on a Synap app without a recent sign-in: shared as ever, and never a reason to stop it", async () => {
+    live();
+    pod().oldSignIn = true;
+    await openShare();
+    // What is shared is known without the link itself.
+    expect(host.querySelector("[data-shared-mark]")).toBeTruthy();
+    expect(row("public")!.textContent).toContain("Anyone with the link");
+    expect(panel().querySelector('[aria-label="Copy public link"]')).toBeNull();
+    await press(row("public"));
+    expect(said()).toContain(
+      "The link works, but it can’t be shown here. Open Synap in a browser to copy it."
+    );
+    expect(said()).not.toContain("create it again");
+    expect(said()).not.toContain("Couldn’t read the link");
   });
 
   it("an older version is marked on its row, and one press updates it", async () => {

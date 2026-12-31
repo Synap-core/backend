@@ -80,6 +80,8 @@ export const en = {
   "share.link.stop.consequence":
     "The link stops working for everyone who has it. It can’t be brought back.",
   "share.public.link.checking": "Reading the link…",
+  "share.public.link.elsewhere":
+    "The link works, but it can’t be shown here. Open Synap in a browser to copy it.",
   "share.public.link.unread": "Couldn’t read the link.",
   "share.public.failed.unsure":
     "No confirmation came back: it may have happened or not. Check where it stands here, then try again.",
@@ -489,6 +491,8 @@ export const fr: Catalog<typeof en> = {
   "share.link.stop.consequence":
     "Le lien ne fonctionnera plus pour personne. Il ne pourra pas être rétabli.",
   "share.public.link.checking": "Lecture du lien…",
+  "share.public.link.elsewhere":
+    "Le lien fonctionne, mais il ne peut pas être affiché ici. Ouvrez Synap dans un navigateur pour le copier.",
   "share.public.link.unread": "Impossible de lire le lien.",
   "share.public.failed.unsure":
     "Aucune confirmation n’est arrivée : c’est peut-être fait, ou non. Vérifiez ici où cela en est, puis réessayez.",

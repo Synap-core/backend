@@ -292,11 +292,13 @@ function TheLink({
         {t(
           view.linkState === "loading"
             ? "share.public.link.checking"
-            : view.noAddress
-              ? "share.public.link.noAddress"
-              : view.canUpdate
-                ? "share.link.notKept"
-                : "share.link.notKept.closed"
+            : view.linkState === "elsewhere"
+              ? "share.public.link.elsewhere"
+              : view.noAddress
+                ? "share.public.link.noAddress"
+                : view.canUpdate
+                  ? "share.link.notKept"
+                  : "share.link.notKept.closed"
         )}
       </p>
     );

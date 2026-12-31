@@ -6,7 +6,8 @@
  *            field-crypto door. A pod with no field key keeps nothing: the
  *            link is then handed out once, as before.
  *   opened   by {@link publicLink} alone, for one record at a time, to a
- *            person signed in here or in a Synap app, who may stop that link ({@link loadManagedRecord},
+ *            signed-in person (on a Synap app, one who signed in minutes
+ *            ago: the door is a `credentialProcedure`) who may stop that link ({@link loadManagedRecord},
  *            what `revokePublication` itself asks). Never to a key or an agent.
  *   cleared  when the link is stopped, in the same write (`revokePublication`);
  *            the table's own trigger holds every other revoke to it.

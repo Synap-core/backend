@@ -49,6 +49,8 @@ export interface PublicCopyStatusRead {
 export type PublicLinkRead =
   | { state: "loading" }
   | { state: "failed" }
+  /** A Synap app, whose person did not sign in lately: a browser shows it. */
+  | { state: "elsewhere" }
   /** `link: null`: the pod did not keep it, or has no address for it. */
   | { state: "read"; link: string | null; noAddress: boolean };
 
@@ -86,6 +88,13 @@ const REFUSED: readonly string[] = [
   "PRECONDITION_FAILED",
   "TOO_MANY_REQUESTS",
 ];
+
+/** The pod gives this only after a recent sign-in, which a browser has. */
+export function asksSignIn(error: unknown): boolean {
+  const data = (error as { data?: { reasonCode?: unknown } | null } | null)
+    ?.data;
+  return data?.reasonCode === "STEP_UP_REQUIRED";
+}
 
 /** Did the pod answer that it did nothing? Without that answer, it may have. */
 export function podRefused(error: unknown): boolean {

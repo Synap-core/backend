@@ -5,8 +5,9 @@
  *
  * Each row rules something out:
  *   - the link comes back to who may stop it, and is the one first handed out;
- *     a viewer, a stranger, an agent and every key are refused; the person
- *     signed in to a Synap app is that person;
+ *     a viewer, a stranger, an agent and every key are refused;
+ *   - on a Synap app, only a recent sign-in gets it; elsewhere the refusal
+ *     says why (`STEP_UP_REQUIRED`), so the panel can;
  *   - each time it is handed back, one audit line says so, without the link;
  *   - what is stored is not the token, and neither the token nor its stored
  *     form is in any list, status or audit line;
@@ -264,10 +265,23 @@ describe("the public link, copied again", () => {
     });
   });
 
-  it("comes back to the person signed in to a Synap app: it is them", async () => {
+  it("on a Synap app, asks for a recent sign-in, as making it does", async () => {
     const { pageUrl } = await publish();
-    const inApp = caller(A, { sessionKind: "person_device" });
-    expect((await inApp.publicLink(REF)).link).toBe(pageUrl);
+    const inApp = (minutesAgo: number) =>
+      caller(A, {
+        sessionKind: "person_device",
+        session: {
+          device: {
+            id: "device-1",
+            authTime: new Date(Date.now() - minutesAgo * 60_000),
+          },
+        },
+      }).publicLink(REF);
+    expect((await inApp(1)).link).toBe(pageUrl);
+    await expect(inApp(60)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      cause: { reasonCode: "STEP_UP_REQUIRED" },
+    });
   });
 
   it("each time it is handed back, one audit line says so, without the link", async () => {
