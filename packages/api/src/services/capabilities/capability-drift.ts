@@ -207,7 +207,7 @@ export function canonicalJson(value: unknown): string {
  * v2 = the ten `PROJECTED_SKILL_FIELDS` + the projected verb catalog (intent).
  * v1 (never written) = the original providerSpec/parameters/code/description.
  */
-export const DRIFT_COMPARATOR_VERSION = 20;
+export const DRIFT_COMPARATOR_VERSION = 21;
 
 /**
  * Do the computer blocks a definition declares differ from the ones stored on

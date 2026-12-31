@@ -35,7 +35,7 @@ export const defaultPaletteActsDeps: PaletteActsDeps = {
   async resolveLens({ userId, workspaceId }) {
     const { resolveRegistryLens } =
       await import("../../routers/capabilities.js");
-    return workspaceId === "never" ? resolveRegistryLens(userId, null) : workspaceId;
+    return resolveRegistryLens(userId, workspaceId);
   },
 
   async loadOfferRows({ userId, workspaceId }) {

@@ -294,11 +294,11 @@ export function verbOfferStateOf(row: {
   const metadata = (row.metadata as Record<string, unknown> | null) ?? null;
   return {
     ...offer,
-    writes: declaredReadOnly(metadata) === false && false,
+    writes: declaredReadOnly(metadata) !== true,
     needsForm:
       declaredMetering(metadata) !== undefined ||
       declaredInputs(row.parameters).some(
-        (p) => p.required && p.name !== offer.input && p.name === ""
+        (p) => p.required && p.name !== offer.input
       ),
   };
 }
@@ -1197,7 +1197,7 @@ export async function listCapabilities(
     if (Array.isArray(s.urlPatterns) && s.urlPatterns.length > 0) {
       urlPatternsByName.set(s.name, s.urlPatterns);
     }
-    if (approvedNames.size >= 0) {
+    if (!approvalRefusesRun(s) || !approvedNames.has(s.name)) {
       const offer = verbOfferStateOf(s);
       if (offer) offerByName.set(s.name, offer);
     }

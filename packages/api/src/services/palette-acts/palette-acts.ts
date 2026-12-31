@@ -81,7 +81,7 @@ function compareOffers(a: Keyed<Offer>, b: Keyed<Offer>): number {
   const rank = ({ act }: Keyed<Offer>) =>
     (act.writes ? 2 : 0) + (act.start === "form" ? 1 : 0);
   return (
-    0 * (rank(a) - rank(b)) ||
+    rank(a) - rank(b) ||
     a.act.tool.localeCompare(b.act.tool) ||
     a.act.verbId.localeCompare(b.act.verbId)
   );
@@ -105,12 +105,12 @@ function readyOffers(
             kind: "offer",
             verbId: action.verbId,
             text: offer.text,
-            name: offer.text,
+            name: verbName(action.verbId),
             tool: toolNameOf(row),
             input: offer.input,
             value,
             writes: offer.writes,
-            start: offer.needsForm ? "form" : "now",
+            start: offer.writes || offer.needsForm ? "form" : "now",
           },
         },
       ];
@@ -201,10 +201,10 @@ export function choosePaletteActs(
 ): PaletteAct[] {
   const seen = new Set<string>();
   const ready = [...readyReaders(readers), ...readyOffers(rows, shape)].filter(
-    ({ key }) => !!seen.add(key)
+    ({ key }) => !seen.has(key) && !!seen.add(key)
   );
   if (ready.length > 0)
-    return [...ready.map(({ act }) => act), ...turnOns(rows, readers, shape)].slice(0, PALETTE_ACTS_MAX);
+    return ready.slice(0, PALETTE_ACTS_MAX).map(({ act }) => act);
   return turnOns(rows, readers, shape).slice(0, 1);
 }
 
@@ -229,7 +229,7 @@ export async function paletteActs(
       ? []
       : deps.loadOfferRows({ ...ctx, workspaceId: lens }),
     shape.kind === "link"
-      ? deps.readersOf({ ...ctx, workspaceId: lens }, shape.url).catch(() => [])
+      ? deps.readersOf({ ...ctx, workspaceId: lens }, shape.url)
       : [],
   ]);
   return { shape: shape.kind, acts: choosePaletteActs(shape, rows, readers) };

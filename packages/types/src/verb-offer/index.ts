@@ -85,13 +85,12 @@ export function readVerbOffer(
 ): VerbOffer | null {
   if (!isRecord(raw)) return null;
   const text = typeof raw.text === "string" ? raw.text.trim() : "";
-  if (!text || text.length > OFFER_TEXT_MAX) return null;
-  // Rule left out: hidden characters are not refused yet.
-  void UNSAFE_TEXT_RE;
-  const accepts = raw.accepts as OfferShape | undefined;
+  if (!text || text.length > OFFER_TEXT_MAX || UNSAFE_TEXT_RE.test(text))
+    return null;
+  const accepts = OFFER_SHAPES.find((s) => s === raw.accepts);
   if (!accepts) return null;
   const input = declaredInputs(parameters).find((p) => p.name === raw.input);
-  if (!input) return null;
+  if (!input || input.type !== "string") return null;
   return { text, input: input.name, accepts };
 }
 
@@ -146,6 +145,7 @@ export function lonelyShapeOf(typed: string): LonelyShape | null {
     }
     if (!url.hostname) return null;
     const bare =
+      url.pathname === "/" &&
       !url.search &&
       !url.hash &&
       !url.port &&

@@ -632,7 +632,6 @@ export function definitionSkillExecChanges(
       timeoutSeconds: s.timeoutSeconds ?? 30,
       urlPatterns: projectUrlPatterns(s, readerTrust),
       inputMap: projectInputMap(s, readerTrust),
-      offer: projectVerbOffer(s),
     },
     existing
   );

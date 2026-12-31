@@ -1562,7 +1562,8 @@ export const skillsRouter = router({
       if (
         (input.intent !== undefined ||
           input.urlPatterns !== undefined ||
-          input.inputMap !== undefined) &&
+          input.inputMap !== undefined ||
+          input.offer !== undefined) &&
         !isDefinitionApplier(ctx)
       ) {
         throw new TRPCError({
@@ -1982,7 +1983,8 @@ export const skillsRouter = router({
       if (
         (input.intent !== undefined ||
           input.urlPatterns !== undefined ||
-          input.inputMap !== undefined) &&
+          input.inputMap !== undefined ||
+          input.offer !== undefined) &&
         !isDefinitionApplier(ctx) &&
         !personApprovedEdit
       ) {
