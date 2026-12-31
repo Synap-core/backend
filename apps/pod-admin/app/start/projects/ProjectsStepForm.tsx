@@ -22,7 +22,10 @@ import { navHref } from "../../../lib/console-nav";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { EntryCard } from "../../(admin)/marketplace/_lib/catalog-tab";
 import { marketEntryOf } from "../../(admin)/marketplace/_lib/market-address";
-import { useMarketplaceModal } from "../../(admin)/marketplace/_lib/marketplace-modal";
+import {
+  OpensMarketplace,
+  useGoToMarketplace,
+} from "../../(admin)/marketplace/_lib/marketplace-link";
 import { ResourceRowError } from "../../(admin)/components/resource-row";
 import { StepActions, stepAction } from "../_lib/step-actions";
 import { keyOf } from "../_lib/entry-key";
@@ -39,7 +42,7 @@ export function ProjectsStepForm({
   projectsCount: number | null;
 }) {
   const t = useT(CATALOGS);
-  const market = useMarketplaceModal();
+  const goToMarketplace = useGoToMarketplace();
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
   const catalog = trpc.marketplace.list.useQuery(
     { kind: "template", limit: 100 },
@@ -61,7 +64,6 @@ export function ProjectsStepForm({
       )
     : [];
   const acted = added.size > 0 || (projectsCount ?? 0) > 0;
-  const browse = () => market?.open({ filter: { kind: "template" } });
 
   return (
     <>
@@ -95,11 +97,7 @@ export function ProjectsStepForm({
             {t("emptyTitle")}
           </p>
           <p className="type-meta text-foreground/70">{t("empty")}</p>
-          {market ? (
-            <Button size="sm" variant="flat" radius="md" onPress={browse}>
-              {t("browse")}
-            </Button>
-          ) : (
+          <OpensMarketplace request={() => ({ filter: { kind: "template" } })}>
             <Button
               as={Link}
               href={navHref("marketplace")}
@@ -109,7 +107,7 @@ export function ProjectsStepForm({
             >
               {t("browse")}
             </Button>
-          )}
+          </OpensMarketplace>
         </div>
       )}
 
@@ -120,15 +118,12 @@ export function ProjectsStepForm({
               <EntryCard
                 entry={entry}
                 showSource={false}
-                onOpen={
-                  market
-                    ? (row) =>
-                        market.open({
-                          entry: marketEntryOf(row),
-                          onInstalled: () =>
-                            setAdded((prev) => new Set(prev).add(keyOf(row))),
-                        })
-                    : undefined
+                onOpen={(row) =>
+                  goToMarketplace({
+                    entry: marketEntryOf(row),
+                    onInstalled: () =>
+                      setAdded((prev) => new Set(prev).add(keyOf(row))),
+                  })
                 }
               />
               <p className="flex items-center gap-2 px-1 type-meta text-foreground/65">

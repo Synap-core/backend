@@ -11,7 +11,7 @@ export const en = {
     "{n, plural, =0 {Signed in on no browser} one {Signed in on # browser} other {Signed in on # browsers}}",
   "signIns.titleUnknown": "Where you’re signed in",
   "signIns.hint":
-    "Your pod can’t tell which browser each one is. If one isn’t yours, sign it out: a browser that is yours can simply sign in again.",
+    "Synap can’t tell which browser each one is. If one isn’t yours, sign it out: a browser that is yours can simply sign in again.",
   "signIns.empty":
     "{app} keeps the access you gave it. Open it to sign in again.",
   "signIns.failed": "Couldn’t load where you’re signed in.",
@@ -40,9 +40,9 @@ export const fr: Catalog<typeof en> = {
     "{n, plural, =0 {Connecté sur aucun navigateur} one {Connecté sur # navigateur} other {Connecté sur # navigateurs}}",
   "signIns.titleUnknown": "Où vous êtes connecté",
   "signIns.hint":
-    "Votre pod ne sait pas de quel navigateur il s’agit. Si l’un d’eux n’est pas le vôtre, déconnectez-le : un navigateur à vous pourra simplement se reconnecter.",
+    "Synap ne sait pas de quel navigateur il s’agit. Si l’un d’eux n’est pas le vôtre, déconnectez-le : un navigateur à vous pourra simplement se reconnecter.",
   "signIns.empty":
-    "{app} garde l’accès que vous lui avez donné. Ouvrez l’app pour vous reconnecter.",
+    "{app} garde l’accès que vous lui avez donné. Ouvrez l’application pour vous reconnecter.",
   "signIns.failed": "Impossible de charger où vous êtes connecté.",
   "signIns.loading": "Chargement des navigateurs connectés",
   "signIns.signedIn": "Connecté {when}",
@@ -56,7 +56,7 @@ export const fr: Catalog<typeof en> = {
     "Dernière activité : {when}. Il perd l’accès à sa prochaine requête. Vos autres navigateurs restent connectés, et {app} garde l’accès que vous lui avez donné.",
   "signIns.confirmAllTitle": "Vous déconnecter de {app} partout ?",
   "signIns.confirmAll":
-    "Chaque navigateur perd l’accès à sa prochaine requête, et rien n’est envoyé à {app} jusqu’à votre prochaine connexion. L’app garde l’accès que vous lui avez donné : pour le retirer, révoquez-la.",
+    "Chaque navigateur perd l’accès à sa prochaine requête, et rien n’est envoyé à {app} jusqu’à votre prochaine connexion. L’application garde l’accès que vous lui avez donné : pour le retirer, révoquez-la.",
   "signIns.cancel": "Annuler",
   "signIns.doneOne": "Navigateur déconnecté",
   "signIns.doneAll": "Déconnecté partout",

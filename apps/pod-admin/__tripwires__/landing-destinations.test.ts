@@ -26,6 +26,7 @@ describe("landing destinations exist", () => {
   const present = existsSync(LANDING);
 
   const routes = [
+    // `account/renderer` (the renderer's plans and licence) among them.
     ...ACCOUNT_PAGES.map((page) => `account/${page}`),
     // The phone's install hatch (`MOBILE_FALLBACK`), the page Relay itself
     // links (`relay-app/src/lib/pair-hint.ts` `RELAY_DOWNLOAD_URL`).

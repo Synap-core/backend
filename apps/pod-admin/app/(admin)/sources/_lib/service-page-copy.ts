@@ -41,7 +41,8 @@ export const fr: Catalog<typeof en> = {
   "feed.removeConfirm": "Retirer",
   "feed.removed": "Flux retiré",
   "feed.removeFailed": "Impossible de retirer le flux",
-  "feed.adminOnly": "Seul un admin du pod peut lire ou retirer un flux.",
+  "feed.adminOnly":
+    "Seul un administrateur du pod peut lire ou retirer un flux.",
 };
 
 export const SERVICE_PAGE_CATALOGS = { en, fr };

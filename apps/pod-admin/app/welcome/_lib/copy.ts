@@ -57,7 +57,7 @@ export const fr: Catalog<typeof en> = {
   "done.line": "Tout est fait ou mis de côté ici. Votre accueil est prêt.",
   "done.home": "Aller à votre accueil",
   "step.accounts.title": "Connectez vos comptes",
-  "step.apps.title": "Les apps de confiance de votre admin",
+  "step.apps.title": "Les applications de confiance de votre administrateur",
   "step.ai.title": "Connectez votre IA",
   "step.access.title": "Gardez votre accès",
   "step.next": "Ensuite",
@@ -69,18 +69,20 @@ export const fr: Catalog<typeof en> = {
   "step.failed": "Impossible de vérifier cette étape.",
   "step.reopen": "Le faire maintenant",
   "accounts.lead":
-    "Votre admin a installé ces outils. Chacun fonctionne avec votre propre compte : connectez le vôtre.",
+    "Votre administrateur a installé ces outils. Chacun fonctionne avec votre propre compte : connectez le vôtre.",
   "accounts.connect": "Connecter",
   "accounts.connect.named": "Connecter {name}",
   "accounts.connected": "Connecté",
-  "accounts.waits": "Connecté, en attente de l’approbation de votre admin",
+  "accounts.waits":
+    "Connecté, en attente de l’approbation de votre administrateur",
   "accounts.none":
-    "Votre admin n’a pas encore installé d’outil qui demande votre compte.",
+    "Votre administrateur n’a pas encore installé d’outil qui demande votre compte.",
   "accounts.noBroker":
-    "Les comptes ne peuvent pas encore être connectés : votre admin doit d’abord le configurer.",
+    "Les comptes ne peuvent pas encore être connectés : votre administrateur doit d’abord le configurer.",
   "apps.lead":
-    "Votre admin a approuvé ces apps pour tout le monde. Elles n’agissent que dans vos propres espaces.",
-  "apps.none": "Votre admin n’a pas encore approuvé d’app pour tout le monde.",
+    "Votre administrateur a approuvé ces applications pour tout le monde. Elles n’agissent que dans vos propres espaces.",
+  "apps.none":
+    "Votre administrateur n’a pas encore approuvé d’application pour tout le monde.",
   "apps.open": "Ouvrir",
   "apps.open.named": "Ouvrir {name}",
   "ai.lead":

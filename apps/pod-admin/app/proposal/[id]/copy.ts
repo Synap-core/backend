@@ -907,7 +907,7 @@ export function proposalPageT() {
  * then your AIs, both pod-wide), what still asks, and, for an approve, the
  * opt-in "Also approve the N waiting like this one". The option and rule
  * words are the derivation's (`@synap-core/types`); the sheet's own words are
- * here. A rule set from a request is taken back in Settings › Review, which
+ * here. A rule set from a request is taken back in Settings › How I review, which
  * lists the "your AIs" rows too, or in Exceptions.
  * `never.reason` is the rejection reason the AI reads.
  */

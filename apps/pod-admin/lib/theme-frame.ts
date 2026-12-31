@@ -1,7 +1,7 @@
 /**
  * The person's console theme, handed to every renderer frame.
  *
- * The theme a pod admin sets (Settings › Appearance, `lib/theme-file.ts`) is
+ * The theme a pod admin sets (Settings › Look, `lib/theme-file.ts`) is
  * compiled once and injected by the root layout as `<style id="pa-theme">`.
  * A frame is its own document and inherits none of it, so every frame host
  * (a module frame, a page frame, the command bar) reads that stylesheet back

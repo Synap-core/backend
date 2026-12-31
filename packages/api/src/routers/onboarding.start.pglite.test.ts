@@ -20,8 +20,6 @@ const h = vi.hoisted(() => ({
   },
   db: null as unknown,
   admins: new Set<string>(),
-  owners: new Set<string>(),
-  operationsOn: new Set<string>(),
   link: null as null | { podId: string; url: string | null },
   fetch: vi.fn(),
   waysIn: 0 as number | Error,
@@ -58,27 +56,6 @@ vi.mock("../utils/workspace-role.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   isPodAdmin: async (userId: string) => h.admins.has(userId),
 }));
-// The console a person is shown: the real rule (`consoleViewFor`) over the
-// fake roles above; its own read is tested in
-// `preferences.console-view.pglite.test.ts`.
-vi.mock("../services/preferences/console-view.js", async () => {
-  const { consoleViewFor } = await import("@synap-core/types/console");
-  return {
-    readConsoleView: async (userId: string) => {
-      const podRole = h.owners.has(userId)
-        ? ("owner" as const)
-        : h.admins.has(userId)
-          ? ("admin" as const)
-          : null;
-      const showOperations = h.operationsOn.has(userId);
-      return {
-        podRole,
-        showOperations,
-        view: consoleViewFor(podRole, showOperations),
-      };
-    },
-  };
-});
 vi.mock("../services/presence/proof.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   // `presenceWaysIn` counts a passkey as one way: N ways = N device keys.
@@ -255,8 +232,6 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       [ADMIN, MEMBER]
     );
     h.admins = new Set([ADMIN]);
-    h.owners = new Set();
-    h.operationsOn = new Set();
     h.link = { podId: "pod-1", url: "https://cp.example" };
     h.fetch.mockReset();
     h.waysIn = 0;
@@ -308,17 +283,19 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect(h.fetch).not.toHaveBeenCalled();
     });
 
-    it("an owner who keeps operations off is never due: they see the member console (M4)", async () => {
-      h.admins = new Set();
-      h.owners = new Set([ADMIN]);
+    it("whoever runs the pod keeps their setup while they view the console as a member", async () => {
       await addSpace({}, "pod-admin"); // an empty pod: due for whoever runs it
-      const s = await caller(ADMIN).startState();
-      expect(s.due).toBe(false);
-      expect(s.steps).toEqual([]);
-      expect(h.fetch).not.toHaveBeenCalled();
-      // Operations on: they run the pod, so setup is theirs again.
-      h.operationsOn.add(ADMIN);
-      expect((await caller(ADMIN).startState()).due).toBe(true);
+      const own = await caller(ADMIN).startState();
+      expect(own.due).toBe(true);
+      await q(
+        `insert into user_preferences (user_id, ui_preferences) values ($1, '{"console":{"viewAs":"member"}}'::jsonb)`,
+        [ADMIN]
+      );
+      const asMember = await caller(ADMIN).startState();
+      await q(`delete from user_preferences where user_id = $1`, [ADMIN]);
+      expect(asMember.due).toBe(true);
+      expect(asMember.steps).toEqual(own.steps);
+      expect(asMember.next).toEqual(own.next);
     });
 
     it.each([
@@ -381,15 +358,14 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect(after!.progress.currentActionId).toBe("start:projects");
     });
 
-    it("walks the admin trail in order: intent, tools, projects, apps, ai, access, then done", async () => {
+    it("walks the admin trail in order: intent, tools, projects, ai, access, then done; apps is never next", async () => {
       await caller(ADMIN).recordStartStep({
         step: "intent",
         patch: { slug: "crm", source: "here" },
       });
       for (const [step, nextId] of [
         ["tools", "start:projects"],
-        ["projects", "start:apps"],
-        ["apps", "start:ai"],
+        ["projects", "start:ai"],
         ["ai", "start:access"],
       ] as const) {
         await caller(ADMIN).recordStartStep({ step, patch: {} });
@@ -488,7 +464,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect(state.due).toBe(false);
     });
 
-    it("enforces transitions: no step past the next one", async () => {
+    it("takes the steps in any order, once the first question is answered", async () => {
       await expect(
         caller(ADMIN).recordStartStep({ step: "tools", patch: {} })
       ).rejects.toMatchObject({ code: "CONFLICT" }); // intent is next
@@ -496,12 +472,9 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
         step: "intent",
         patch: { slug: "crm", source: "here" },
       });
-      await expect(
-        caller(ADMIN).recordStartStep({ step: "access", patch: {} })
-      ).rejects.toMatchObject({ code: "CONFLICT" }); // security is LAST
-      await expect(
-        caller(ADMIN).recordStartStep({ step: "apps", patch: {} })
-      ).rejects.toMatchObject({ code: "CONFLICT" }); // tools is next
+      await caller(ADMIN).recordStartStep({ step: "access", patch: {} });
+      await caller(ADMIN).recordStartStep({ step: "ai", patch: {} });
+      expect((await caller(ADMIN).startState()).next).toBe("start:tools");
       // A step that is no longer pod admin's is unknown, not recordable.
       await expect(
         caller(ADMIN).recordStartStep({
@@ -518,6 +491,94 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect((await progressOf(ADMIN))!.progress.values.start.intent.slug).toBe(
         "content-os"
       );
+    });
+
+    it("completes without the apps step ever being recorded", async () => {
+      await caller(ADMIN).recordStartStep({
+        step: "intent",
+        patch: { slug: "crm", source: "here" },
+      });
+      for (const step of ["access", "ai", "projects"] as const) {
+        await caller(ADMIN).recordStartStep({ step, patch: {} });
+        expect((await progressOf(ADMIN))!.status).toBe("active");
+      }
+      await caller(ADMIN).recordStartStep({ step: "tools", patch: {} });
+      const row = await progressOf(ADMIN);
+      expect(row!.status).toBe("completed");
+      // Passed over, not made up: the stored values never say it was seen.
+      expect(row!.progress.values.start.apps).toBeUndefined();
+    });
+
+    it("a journey whose every step is done by facts still waits for one record to complete", async () => {
+      await caller(ADMIN).recordStartStep({
+        step: "intent",
+        patch: { slug: "crm", source: "here" },
+      });
+      await addTool();
+      await addProject(ADMIN);
+      await addAgentKey();
+      h.waysIn = 2;
+      const s = await caller(ADMIN).startState();
+      expect([s.due, s.next]).toEqual([true, "start:done"]);
+      await caller(ADMIN).recordStartStep({ step: "access", patch: {} });
+      expect((await caller(ADMIN).startState()).due).toBe(false);
+    });
+
+    it("a ready-made space installed from anywhere settles its step, and the journey completes with no projects record", async () => {
+      await caller(ADMIN).recordStartStep({
+        step: "intent",
+        patch: { slug: "crm", source: "here" },
+      });
+      await addSpace({}, "pod-admin");
+      await addGeneral();
+      const projects = async () =>
+        (await caller(ADMIN).startState()).steps.find(
+          (x) => x.id === "start:projects"
+        )!.done;
+      // What every pod is born with is not a space someone started from.
+      expect(await projects()).toBe(false);
+      await addSpace();
+      expect(await projects()).toBe(true);
+      for (const step of ["tools", "ai", "access"] as const) {
+        await caller(ADMIN).recordStartStep({ step, patch: {} });
+      }
+      const row = await progressOf(ADMIN);
+      expect(row!.status).toBe("completed");
+      expect(row!.progress.values.start.projects).toBeUndefined();
+    });
+
+    it.each([null, "offered", "completed", "dismissed"])(
+      "a pod with old spaces, journey %s: reading neither opens, completes nor writes it",
+      async (status) => {
+        await addSpace();
+        if (status) {
+          await seedJourney(ADMIN, status, {
+            completedActionIds: [],
+            values: {},
+          });
+        }
+        expect((await caller(ADMIN).startState()).due).toBe(false);
+        expect((await progressOf(ADMIN))?.status ?? null).toBe(status);
+      }
+    );
+
+    it("a journey under way on a pod with old spaces stays open: only the person's next act can complete it", async () => {
+      await addSpace();
+      const at = { at: "t0" };
+      await seedJourney(ADMIN, "active", {
+        completedActionIds: [],
+        values: {
+          start: {
+            v: 1,
+            intent: { slug: "crm", source: "here", at: "t0" },
+            tools: at,
+            ai: at,
+          },
+        },
+      });
+      const s = await caller(ADMIN).startState();
+      expect([s.due, s.next]).toEqual([true, "start:access"]);
+      expect((await progressOf(ADMIN))!.status).toBe("active");
     });
 
     it("refuses a non-admin, an unknown start, a derived step and a completed journey", async () => {
@@ -575,6 +636,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
         agentsConnected: 0,
         toolsInstalled: 0,
         projectsCount: 0,
+        spacesCount: 0,
         waysIn: 0,
       });
       expect(s.steps.map((x) => x.id)).toEqual([
@@ -690,6 +752,7 @@ describe("onboarding start reads (real procedures, PGlite)", () => {
       expect(s.next).toBe("start:tools");
       expect(s.steps.filter((x) => x.done).map((x) => x.id)).toEqual([
         "start:intent",
+        "start:apps",
         "start:access",
       ]);
       await caller(ADMIN).recordStartStep({ step: "tools", patch: {} });

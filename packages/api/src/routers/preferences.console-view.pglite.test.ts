@@ -1,10 +1,9 @@
 /**
- * `preferences.consoleView` / `setShowOperations` on PGlite through the REAL
- * doors (founder, 15 Dec 2026, managed pods U1/U2): the pod OWNER is shown
- * the member console until their own "Show pod operations" choice is on, and
- * can turn it off again; a pod ADMIN always gets the admin console; anyone
- * else the member console. The choice is MERGED into `uiPreferences` (the
- * rest of the row survives).
+ * `preferences.consoleView` / `setViewAs` on PGlite through the REAL doors
+ * (decision 7020a986, 29 Dec 2026): a pod owner or admin is shown the admin
+ * console until they view as a member; nobody views as more than their own
+ * role. The choice is MERGED into `uiPreferences` and into its `console` key
+ * (the rest of the row survives).
  */
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
@@ -107,49 +106,89 @@ beforeAll(async () => {
   await as(OWNER).updateViewMode({ context: "entities", mode: "table" });
 });
 
+/** The caller's stored `uiPreferences`. */
+async function storedUi(userId: string) {
+  const { rows } = await h.client!.query<{ ui: Record<string, unknown> }>(
+    `select ui_preferences as ui from user_preferences where user_id = $1`,
+    [userId]
+  );
+  return rows[0]?.ui;
+}
+
+const ownerView = {
+  podRole: "owner",
+  viewAs: "owner",
+  view: "admin",
+  showOperations: true,
+};
+
 describe("preferences.consoleView", () => {
-  it("shows the owner the member console until they turn operations on", async () => {
-    expect(await as(OWNER).consoleView()).toEqual({
+  it("shows the owner the admin console, until they view as a member, and back", async () => {
+    expect(await as(OWNER).consoleView()).toEqual(ownerView);
+    const member = {
       podRole: "owner",
-      showOperations: false,
+      viewAs: "member",
       view: "member",
-    });
-    expect(await as(OWNER).setShowOperations({ showOperations: true })).toEqual(
-      { podRole: "owner", showOperations: true, view: "admin" }
-    );
-    expect((await as(OWNER).consoleView()).view).toBe("admin");
-    // And off again, at any time.
-    await as(OWNER).setShowOperations({ showOperations: false });
-    expect((await as(OWNER).consoleView()).view).toBe("member");
-  });
-
-  it("keeps the rest of uiPreferences when the choice is saved", async () => {
-    await as(OWNER).setShowOperations({ showOperations: true });
-    const ui = (
-      await h.client!.query<{ ui: Record<string, unknown> }>(
-        `select ui_preferences as ui from user_preferences where user_id = $1`,
-        [OWNER]
-      )
-    ).rows[0]?.ui;
-    expect(ui?.console).toEqual({ showOperations: true });
-    expect(ui?.viewModes).toEqual({ entities: "table" });
-  });
-
-  it("always gives an admin the admin console, whatever they saved", async () => {
-    await as(ADMIN).setShowOperations({ showOperations: false });
-    expect(await as(ADMIN).consoleView()).toEqual({
-      podRole: "admin",
       showOperations: false,
-      view: "admin",
+    };
+    expect(await as(OWNER).setViewAs({ viewAs: "member" })).toEqual(member);
+    expect(await as(OWNER).consoleView()).toEqual(member);
+    expect(await as(OWNER).setViewAs({ viewAs: "admin" })).toEqual({
+      ...ownerView,
+      viewAs: "admin",
     });
+    expect(await as(OWNER).setViewAs({ viewAs: "owner" })).toEqual(ownerView);
+  });
+
+  it("keeps the member console of an owner who had turned operations off, until they choose", async () => {
+    await h.client!.query(
+      `update user_preferences set ui_preferences = '{"viewModes":{"entities":"table"},"console":{"showOperations":false}}'::jsonb where user_id = $1`,
+      [OWNER]
+    );
+    expect((await as(OWNER).consoleView()).viewAs).toBe("member");
+    expect(await as(OWNER).setViewAs({ viewAs: "owner" })).toEqual(ownerView);
+    expect(await as(OWNER).consoleView()).toEqual(ownerView);
+  });
+
+  it("keeps what sits beside the choice, in uiPreferences and in its console key", async () => {
+    await h.client!.query(
+      `update user_preferences set ui_preferences = '{"viewModes":{"entities":"table"},"console":{"showOperations":true,"later":"kept"}}'::jsonb where user_id = $1`,
+      [OWNER]
+    );
+    await as(OWNER).setViewAs({ viewAs: "admin" });
+    expect(await storedUi(OWNER)).toEqual({
+      viewModes: { entities: "table" },
+      console: { showOperations: true, later: "kept", viewAs: "admin" },
+    });
+  });
+
+  it("shows an admin the admin console, or a member's when they ask, never the owner's", async () => {
+    const admin = {
+      podRole: "admin",
+      viewAs: "admin",
+      view: "admin",
+      showOperations: true,
+    };
+    expect(await as(ADMIN).consoleView()).toEqual(admin);
+    expect((await as(ADMIN).setViewAs({ viewAs: "member" })).view).toBe(
+      "member"
+    );
+    await expect(as(ADMIN).setViewAs({ viewAs: "owner" })).rejects.toThrow(
+      /your own role/
+    );
+    // Refused: what they had chosen stays.
+    expect((await as(ADMIN).consoleView()).viewAs).toBe("member");
   });
 
   it("never gives anyone else the admin console", async () => {
-    await as(MEMBER).setShowOperations({ showOperations: true });
+    await expect(as(MEMBER).setViewAs({ viewAs: "admin" })).rejects.toThrow(
+      /your own role/
+    );
     expect(await as(MEMBER).consoleView()).toEqual({
       podRole: null,
-      showOperations: true,
+      viewAs: "member",
       view: "member",
+      showOperations: false,
     });
   });
 });
