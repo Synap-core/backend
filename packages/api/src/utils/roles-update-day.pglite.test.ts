@@ -6,12 +6,14 @@
  * point to no role), then the REAL migrations 0505, 0597 and 0607, then the
  * real functions and the real permission gate.
  *
- *  - a space's viewer from before is a Member: posts, comments, starts a
+ *  - a viewer nobody chose does what they did before until an owner answers
+ *    (`UNCHOSEN_VIEWERS`, the one line): in a space, a Member who posts, comments, starts a
  *    session, and their change to a record is FILED, as it was;
  *  - a Viewer chosen now only views: each of those is refused, nothing filed;
- *  - a project seat from before limits nothing; a chosen one does;
+ *  - such a seat on a project limits nothing; a chosen one does;
+ *  - the line turned over, each of them only views;
  *  - every new seat says its role was chosen, through its real writer;
- *  - an open invite from before gives Member where it said viewer;
+ *  - an open invite from before makes a seat nobody chose either;
  *  - one's own conversation with one's AI, and one's own record in no space,
  *    stay one's own;
  *  - a default row marked by the migration alone counts as not edited.
@@ -86,14 +88,17 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  isUnchosenViewer,
   ProjectMemberRepository,
   roleAnswerOf,
   teamRoleOf,
   WorkspaceMemberRepository,
 } from "@synap/database";
-import { INTERACTION_ROLE_ACTS } from "@synap-core/types/grants";
+import {
+  INTERACTION_ROLE_ACTS,
+  UNCHOSEN_VIEWERS,
+} from "@synap-core/types/grants";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { inviteTeamRoleOf } from "../services/invite-team-role.js";
 import {
   assertMayGiveProjectSeat,
   ROLE_WIDER_THAN_GIVER,
@@ -315,13 +320,56 @@ describe("a seat says whether its role was chosen", () => {
     }
   });
 
-  it("an open invite from before gives Member where it said viewer, and nothing more elsewhere", async () => {
-    expect(
-      (await inviteTeamRoleOf({ teamRoleId: null, role: "viewer" }))?.systemKey
-    ).toBe("member");
-    expect(
-      await inviteTeamRoleOf({ teamRoleId: null, role: "editor" })
-    ).toBeNull();
+  it("an open invite from before makes a seat nobody chose, until somebody does", async () => {
+    const invite = { role: "viewer" as const, teamRoleId: null };
+    const someone = await person();
+    await new WorkspaceMemberRepository(h.db as never, events).add(
+      {
+        workspaceId: SPACE,
+        userId: someone,
+        role: invite.role,
+        unchosen: isUnchosenViewer(invite),
+      },
+      OWNER
+    );
+    expect(await seatOf(someone)).toEqual({ role: "viewer", key: null });
+    expect(isUnchosenViewer({ role: "viewer", teamRoleId: randomUUID() })).toBe(
+      false
+    );
+    expect(isUnchosenViewer({ role: "editor", teamRoleId: null })).toBe(false);
+  });
+
+  it("the one line turned over: a viewer nobody chose only views, in a space and on a project", async () => {
+    const onProject = await person();
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'editor')`,
+      [SPACE, onProject]
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), $1, $2, 'viewer')`,
+      [PROJECT, onProject]
+    );
+    const says = async () => [
+      (await roleAnswerOf(h.db, "message.post", OLD, { workspaceId: SPACE }))
+        ?.answer,
+      (
+        await roleAnswerOf(h.db, "message.post", onProject, {
+          workspaceId: SPACE,
+          projectId: PROJECT,
+        })
+      )?.answer,
+      (await roleAnswerOf(h.db, "message.post", CHOSEN, { workspaceId: SPACE }))
+        ?.answer,
+    ];
+    const was = UNCHOSEN_VIEWERS.until;
+    try {
+      UNCHOSEN_VIEWERS.until = "as_before";
+      expect(await says()).toEqual(["goes_ahead", "goes_ahead", "never"]);
+      UNCHOSEN_VIEWERS.until = "views";
+      expect(await says()).toEqual(["never", "never", "never"]);
+    } finally {
+      UNCHOSEN_VIEWERS.until = was;
+    }
   });
 });
 

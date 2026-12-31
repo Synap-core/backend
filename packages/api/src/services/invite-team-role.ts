@@ -178,21 +178,16 @@ export function inviteSpaceSeatRole(role: InviteRole): LegacyInviteRole {
 
 /**
  * The role an invite names, as it is now (a role changes after the invite is
- * sent). An invite from before 0608 names none: as Viewer it gives Member, who
- * posts and comments as an invited viewer did when it was sent (`wasChosen`);
- * as anything else it gives its `role` alone (null). Null too for a role since
- * archived or made unfit, which gives nothing (`assertInviteStillGives` refuses
- * it first).
+ * sent): null for an invite from before 0608, which gives its `role` alone (a
+ * viewer's seat it makes is one nobody chose, `isUnchosenViewer`), and for a role
+ * since archived or made unfit, which gives nothing (`assertInviteStillGives`
+ * refuses it first).
  */
 export async function inviteTeamRoleOf(
-  invite: Pick<InviteGift, "teamRoleId" | "role">,
+  invite: { teamRoleId: string | null },
   conn: RoleTx = db
 ): Promise<InviteRole | null> {
-  if (!invite.teamRoleId) {
-    if (invite.role !== "viewer") return null;
-    const member = await defaultRow("member", conn);
-    return givable(member) ? member : null;
-  }
+  if (!invite.teamRoleId) return null;
   const read = await new GrantRoleRepository(conn).lock(
     { id: invite.teamRoleId },
     "share"
