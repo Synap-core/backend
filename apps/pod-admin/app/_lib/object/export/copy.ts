@@ -791,7 +791,8 @@ export const fr: Catalog<typeof en> = {
   "share.view.failed.often":
     "Vous avez vérifié beaucoup d’adresses en peu de temps : rien n’a été fait. Attendez dix minutes, puis réessayez.",
   "share.view.list.on": "Copie du {date}",
-  "share.view.holds": "Depuis le {date}, cette personne a la même copie de la vue.",
+  "share.view.holds":
+    "Depuis le {date}, cette personne a la même copie de la vue.",
   "share.view.holds.undated": "Cette personne a une copie de la vue.",
   "share.view.again": "Envoyer l’état actuel",
   "share.view.stop.consequence":
