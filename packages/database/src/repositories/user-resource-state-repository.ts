@@ -15,6 +15,13 @@ export interface UpdateUserResourceStateData {
   lastOpenedAt?: Date;
 }
 
+/**
+ * An open this soon after the last one is the same visit: a reload, a second
+ * tab, Back. It moves `lastOpenedAt` and adds nothing to `openCount`, which
+ * also bounds how fast an object can gain weight in the rankings that read it.
+ */
+export const SAME_VISIT_MS = 30 * 60_000;
+
 export class UserResourceStateRepository {
   constructor(private readonly db: PostgresJsDatabase<typeof schema>) {}
 
@@ -111,7 +118,11 @@ export class UserResourceStateRepository {
         ],
         set: {
           lastOpenedAt: now,
-          openCount: sql`${userResourceState.openCount} + 1`,
+          // A NULL last open (pinned, never opened) is not "within the visit".
+          openCount: sql`case when ${userResourceState.lastOpenedAt} > ${sql.param(
+            new Date(now.getTime() - SAME_VISIT_MS),
+            userResourceState.lastOpenedAt
+          )} then ${userResourceState.openCount} else ${userResourceState.openCount} + 1 end`,
           updatedAt: now,
         },
       })
