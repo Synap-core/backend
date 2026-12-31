@@ -592,7 +592,7 @@ describe("a person who may only ask", () => {
     );
 
   it("an editor's yes opens their goal and its home: both are theirs", async () => {
-    const synap = await project("Asked");
+    const synap = await project("Only asked");
     await start(synap, "Pricing", {}, caller(U, true));
     const request = await stored(M);
     await approve(X, request);

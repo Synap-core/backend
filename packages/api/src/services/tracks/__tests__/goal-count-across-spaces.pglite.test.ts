@@ -463,7 +463,9 @@ describe("a goal somebody else reopens", () => {
   it("tells its person, once, by whom; a goal they reopen themselves tells nobody", async () => {
     const told = () => h.notices.filter((n) => n.type === "track.recounted");
     const reopen = async (by: string) => {
-      const w = await work((t) => [noneOverdue(t)], { status: "archived" });
+      const w = await work((t) => [noneOverdue(t), atLeastPaid(t, 1)], {
+        status: "archived",
+      });
       await q(
         `insert into track_participants (id, track_id, principal_kind, principal_id, role, decided_by) values (gen_random_uuid(), $1, 'person', $2, 'judge', $3)`,
         [w.trackId, WIDE, OWNER]
