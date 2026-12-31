@@ -334,7 +334,7 @@ describe("Create account and join goes through the one accept door", () => {
       ["seat-2", "seat2@example.com", { type: "pod" }],
     ] as const) {
       await h.client!.query(
-        `insert into users (id, email, name) values ($1, $2, 'New')`,
+        `insert into users (id, email, name, user_type) values ($1, $2, 'New', 'human')`,
         [id, email]
       );
       const created = await owner().createInvite({

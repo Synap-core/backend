@@ -277,6 +277,10 @@ describe("a viewer from before", () => {
       expect(await filed()).toBe(before + 1);
       UNCHOSEN_VIEWERS.until = "views";
       expect(await start("Read the plan of the review")).toBe("FORBIDDEN");
+      // A refusal files nothing: it is its own line, so a count that moves is read here.
+      expect(await filed(), "the refused start filed something").toBe(
+        before + 1
+      );
       UNCHOSEN_VIEWERS.until = "members";
       expect(await start("Read the plan of the party")).toBe("created");
       expect(await filed()).toBe(before + 1);
