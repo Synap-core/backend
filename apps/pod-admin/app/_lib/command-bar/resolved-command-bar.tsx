@@ -53,6 +53,11 @@ import {
   type CommandBarFrameState,
 } from "./command-bar-frame";
 import { CommandBarStarting } from "./command-bar-starting";
+import {
+  CommandBarWarmup,
+  rememberedCommandBarParts,
+  type CommandBarParts,
+} from "./command-bar-warmup";
 import type { CommandBarSlotProps } from "./command-bar";
 import { useHostPages } from "./use-host-pages";
 import { useHostItems, type HostItemsDoor } from "./use-host-items";
@@ -159,6 +164,11 @@ export function ResolvedCommandBar({
     [cellKey]
   );
 
+  // What this browser's last bar was made of, asked for while the slot is
+  // read; after mount, since the server has no such memory.
+  const [parts, setParts] = useState<CommandBarParts | null>(null);
+  useEffect(() => setParts(rememberedCommandBarParts()), []);
+
   // What was typed in the field while the cell started (null: nothing, the
   // opening's own words stand). It goes to whichever bar takes over.
   const [typed, setTyped] = useState<string | null>(null);
@@ -206,6 +216,7 @@ export function ResolvedCommandBar({
 
   return (
     <>
+      {parts && frameState === "starting" && <CommandBarWarmup parts={parts} />}
       {cellKey && frameState !== "failed" && (
         <Frame
           key={cellKey}
