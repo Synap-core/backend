@@ -354,7 +354,7 @@ async function ask(
   proposalType: string,
   data: Record<string, unknown>,
   person: string | null = ANA,
-  at: { target?: string; agent?: string } = {}
+  at: { target?: string; targetId?: string; agent?: string } = {}
 ): Promise<typeof proposals.$inferSelect> {
   const id = randomUUID();
   await q(
@@ -366,7 +366,7 @@ async function ask(
       proposalType,
       at.target ??
         (proposalType.startsWith("messaging") ? "messaging" : "provider"),
-      randomUUID(),
+      at.targetId ?? randomUUID(),
       JSON.stringify(data),
       person,
       at.agent ?? null,
@@ -461,6 +461,24 @@ describe("each account a run can use", () => {
       "applied"
     );
     expect(h.sent).toEqual([`mail-${ANA}`]);
+  });
+
+  it("a message on a conversation goes out for its own person only", async () => {
+    // Each of them has a conversation; the request is Ana's.
+    const onChannelOf = async (person: string) => {
+      const channelId = randomUUID();
+      await q(
+        `insert into channels (id, user_id, channel_type, status, external_source, external_id) values ($1,$2,'external','active','telegram',$3)`,
+        [channelId, person, `t-${channelId}`]
+      );
+      return ask("messaging.external.send", { channelId, body: "Hello" }, ANA, {
+        targetId: channelId,
+      });
+    };
+    expect(await approve(await onChannelOf(BEN), BEN)).toEqual(REFUSED);
+    expect(h.sent).toEqual([]);
+    expect(await approve(await onChannelOf(ANA), ANA)).toBe("applied");
+    expect(h.sent).toEqual([`chat-${ANA}`]);
   });
 
   it("a mailbox behind a bridge is a person's too", async () => {
@@ -752,6 +770,39 @@ describe("what an approval starts is its person's", () => {
     );
     expect(await approve(nobodys, BEN)).toMatch(/does not say whose it is/);
     expect(h.started).toEqual([]);
+  });
+
+  it.each([
+    ["session", "focus_session", "create", { goal: "Sort" }],
+    ["goal", "track", "create", { projectId: randomUUID(), name: "G" }],
+    [
+      "orchestrator",
+      "focus_session",
+      "orchestrate",
+      { goal: "Run these", sessionIds: [randomUUID()] },
+    ],
+  ])(
+    "no %s for a person who may not start one there",
+    async (_what, target, type, data) => {
+      const carls = await start(target, type, data, CARL);
+      expect(await approve(carls, BEN)).toMatch(
+        /may not start it in this space/
+      );
+      expect(h.started).toEqual([]);
+      expect(
+        await q(`select 1 from focus_sessions where id=$1`, [carls.targetId])
+      ).toEqual([]);
+    }
+  );
+
+  it("a goal is not handed on for nobody", async () => {
+    const nobodys = await start(
+      "track",
+      "assign_agent",
+      { id: randomUUID(), addAgentId: ANAS_AGENT },
+      null
+    );
+    expect(await approve(nobodys, BEN)).toMatch(/does not say whose it is/);
   });
 });
 

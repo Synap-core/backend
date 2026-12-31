@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { db, personOfOwner, type ApprovedRequest } from "@synap/database";
 
 /**
@@ -44,4 +45,29 @@ export async function personOfApprovedRequest(
     message:
       "This request does not say whose it is, so nothing was started. Ask again.",
   });
+}
+
+/**
+ * {@link personOfApprovedRequest}, who may still start work in the request's
+ * space: somebody else's yes gives them no right they do not have there.
+ */
+export async function personStartingRequest(
+  proposal: Parameters<typeof approvedRequestOf>[0],
+  approvedBy: string
+): Promise<string> {
+  const personId = await personOfApprovedRequest(proposal, approvedBy);
+  if (personId === approvedBy || !proposal.workspaceId) return personId;
+  try {
+    await assertWorkspaceWrite(db, personId, {
+      workspaceId: proposal.workspaceId,
+    });
+  } catch (err) {
+    if (!(err instanceof TRPCError) || err.code !== "FORBIDDEN") throw err;
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "The person this request is for may not start it in this space, so nothing was started.",
+    });
+  }
+  return personId;
 }

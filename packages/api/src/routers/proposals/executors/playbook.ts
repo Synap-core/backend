@@ -1,5 +1,4 @@
-import { personOfApprovedRequest } from "../../../services/proposals/approved-request.js";
-import { assertWorkspaceWrite } from "../../../utils/workspace-write-access.js";
+import { personStartingRequest } from "../../../services/proposals/approved-request.js";
 import { TRPCError } from "@trpc/server";
 import {
   db,
@@ -739,29 +738,11 @@ export function registerPlaybookExecutors(): void {
 
       // The run is its person's: it starts as them, with their rights in this
       // space (checked here, before the claim). The approver only allows it.
-      const runsAs = await personOfApprovedRequest(proposal, userId);
-      const runnerSeat =
+      const runsAs = await personStartingRequest(proposal, userId);
+      const runnerRole =
         runsAs === userId
-          ? membership
-          : await getWorkspaceMembership(db, workspaceId, runsAs);
-      const mayRun =
-        runsAs === userId ||
-        (!!runnerSeat &&
-          (await assertWorkspaceWrite(db, runsAs, { workspaceId }).then(
-            () => true,
-            (err: unknown) => {
-              if (err instanceof TRPCError && err.code === "FORBIDDEN")
-                return false;
-              throw err;
-            }
-          )));
-      if (!runnerSeat || !mayRun) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "The person this run is for may not start it in this space, so nothing was started.",
-        });
-      }
+          ? membership.role
+          : (await getWorkspaceMembership(db, workspaceId, runsAs))?.role;
 
       // Re-read the playbook AT APPROVAL TIME and refuse the runs whose
       // arguments the gate discarded (see the ⚠️ note above).
@@ -883,7 +864,7 @@ export function registerPlaybookExecutors(): void {
         authenticated: true as const,
         userId: runsAs,
         workspaceId,
-        workspaceRole: runnerSeat.role,
+        workspaceRole: runnerRole,
         // "A decision exists for this write": `playbooks.run` then checks the
         // PERSON it runs as. Without it, a proposal filed by an agent whose policy is
         // "propose" re-proposed on every approval.

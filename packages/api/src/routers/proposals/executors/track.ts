@@ -49,7 +49,7 @@ import {
   type ProposalEffect,
 } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
-import { personOfApprovedRequest } from "../../../services/proposals/approved-request.js";
+import { personStartingRequest } from "../../../services/proposals/approved-request.js";
 import {
   startTrack,
   getTrack,
@@ -226,7 +226,7 @@ export function registerTrackExecutors(): void {
         },
         // Its person's goal: the runs it starts later are theirs, and every
         // floor above is re-read as them. The approver only allows it.
-        actor: { userId: await personOfApprovedRequest(proposal, userId) },
+        actor: { userId: await personStartingRequest(proposal, userId) },
       });
       assertApplied(result);
 

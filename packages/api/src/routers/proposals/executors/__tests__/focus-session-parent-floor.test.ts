@@ -27,6 +27,9 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
   return {
     ...actual,
+    getWorkspaceMembership: async () => ({ role: "editor" }),
+    // Nobody here is an agent: each id stands for itself.
+    personOfOwner: async (_db: unknown, id: string) => id,
     recordSessionSpawn: async (input: Record<string, unknown>) => {
       h.spawnCalls.push(input);
       return { linked: true, suspendedIntentRecorded: false };

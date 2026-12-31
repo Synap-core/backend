@@ -150,7 +150,7 @@ export const en = {
   "refusal.notStarted":
     "This request does not say whose it is, so nothing was started. Ask again.",
   "refusal.mayNotStart":
-    "The person this run is for may not start it in this space, so nothing was started.",
+    "The person this request is for may not start it in this space, so nothing was started.",
   "refusal.wrongRuntime":
     "This request is another person's, and this pod runs skills on the Intelligence Service, which cannot keep it to their accounts. Nothing ran.",
   "stopped.filed":
@@ -623,7 +623,7 @@ export const fr: Catalog<typeof en> = {
   "refusal.notStarted":
     "Cette demande n’indique pas pour qui elle est faite, rien n’a donc été lancé. Refaites la demande.",
   "refusal.mayNotStart":
-    "La personne pour qui ce travail est demandé ne peut pas le lancer dans cet espace, rien n’a donc été lancé.",
+    "La personne pour qui cette demande est faite ne peut pas le lancer dans cet espace, rien n’a donc été lancé.",
   "refusal.wrongRuntime":
     "Cette demande est celle d’une autre personne, et ce pod exécute les compétences sur l’Intelligence Service, qui ne peut pas s’en tenir à ses comptes. Rien n’a été exécuté.",
   "stopped.filed":
