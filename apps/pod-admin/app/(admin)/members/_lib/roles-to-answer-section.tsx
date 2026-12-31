@@ -105,7 +105,11 @@ export function RolesToAnswerSection() {
               wrap
               primary={name}
               secondary={[
-                ...(p.places.length > 0 ? p.places : [t("answer.pod")]),
+                ...(p.places.length > 0
+                  ? p.places.map(
+                      (at) => at.name ?? t(`answer.other.${at.kind}`)
+                    )
+                  : [t("answer.pod")]),
                 ...(p.invited ? [t("answer.invited")] : []),
               ].join(" · ")}
               actions={buttons(p.key, name)}

@@ -61,7 +61,10 @@ const person = (key: string, name: string) => ({
   key,
   name,
   email: null,
-  places: ["Research"],
+  places: [
+    { kind: "space", name: "Research" },
+    { kind: "project", name: null },
+  ],
   invited: false,
 });
 const buttons = (host: HTMLElement) => [...host.querySelectorAll("button")];
@@ -84,6 +87,7 @@ describe("people waiting for their owner's answer", () => {
     h.people = [person("a", "Ana"), person("b", "Ben")];
     const host = mount();
     expect(host.textContent).toContain("2 people joined before roles existed");
+    expect(host.textContent).toContain("Research · another project");
     expect(buttons(host).map((b) => b.textContent)).toEqual([
       "All take part (Member)",
       "All only read (Viewer)",

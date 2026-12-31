@@ -39,6 +39,8 @@ import {
 } from "@synap/database/schema";
 import { TRPCError } from "@trpc/server";
 import { auditLog } from "../../utils/audit-log.js";
+import { userVisibleWhere } from "../../utils/user-visible-where.js";
+import { visibleProjectsWhere } from "../projects/admin-list.js";
 
 /** The two answers, as the rows they give. */
 export const ROLE_ANSWER_KEYS = ["member", "viewer"] as const;
@@ -231,14 +233,62 @@ export async function ownersToAsk(): Promise<Map<string, number>> {
   return out;
 }
 
+/**
+ * A place somebody holds a role in. `name` is null when the owner who asks may
+ * not open it: what is private stays private, and all such places of one sort
+ * are one entry.
+ */
+export interface PlaceToAnswer {
+  kind: "space" | "project";
+  name: string | null;
+}
+
+/** Of these places, the ones this person may open, by the usual read rules. */
+async function openTo(
+  personId: string,
+  held: readonly Held[]
+): Promise<Set<string>> {
+  const spaceIds = [...spacesOf(held)];
+  const projectIds = [
+    ...new Set(
+      held.flatMap((h) => (h.kind === "project" ? [h.projectId] : []))
+    ),
+  ];
+  const spaces =
+    spaceIds.length === 0
+      ? []
+      : await db
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .where(
+            and(
+              inArray(workspaces.id, spaceIds),
+              userVisibleWhere(workspaces.id, personId)
+            )
+          );
+  const onProjects =
+    projectIds.length === 0
+      ? []
+      : await db
+          .select({ id: projects.id })
+          .from(projects)
+          .where(
+            and(
+              inArray(projects.id, projectIds),
+              visibleProjectsWhere(personId)
+            )
+          );
+  return new Set([...spaces, ...onProjects].map((r) => r.id));
+}
+
 /** One person to answer for, as an owner reads them. */
 export interface PersonToAnswer {
   /** What the answer names them by. */
   key: string;
   name: string | null;
   email: string | null;
-  /** Where they hold it, in words; empty for an invite to the whole pod. */
-  places: string[];
+  /** Where they hold it; empty for an invite to the whole pod. */
+  places: PlaceToAnswer[];
   /** They have not joined yet: an invite is all there is. */
   invited: boolean;
 }
@@ -248,7 +298,9 @@ export async function peopleToAnswer(
   personId: string
 ): Promise<PersonToAnswer[]> {
   const people = new Map<string, PersonToAnswer>();
-  for (const h of await theirsToAnswer(db, personId)) {
+  const held = await theirsToAnswer(db, personId);
+  const open = await openTo(personId, held);
+  for (const h of held) {
     const one = people.get(h.person) ?? {
       key: h.person,
       name: h.name,
@@ -256,7 +308,13 @@ export async function peopleToAnswer(
       places: [],
       invited: h.kind === "invite",
     };
-    if (h.place && !one.places.includes(h.place)) one.places.push(h.place);
+    const at = h.kind === "project" ? h.projectId : h.spaceId;
+    if (at) {
+      const kind = h.kind === "project" ? "project" : "space";
+      const name = open.has(at) ? h.place : null;
+      if (!one.places.some((p) => p.kind === kind && p.name === name))
+        one.places.push({ kind, name });
+    }
     people.set(h.person, one);
   }
   const words = (p: PersonToAnswer) => p.name ?? p.email ?? "";

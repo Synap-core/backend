@@ -168,14 +168,17 @@ describe("who is asked, and about whom", () => {
         key: ANA,
         name: "Ana",
         email: "Ana@x.test",
-        places: ["Research", "Launch"],
+        places: [
+          { kind: "space", name: null },
+          { kind: "project", name: null },
+        ],
         invited: false,
       },
       {
         key: BEN,
         name: "Ben",
         email: "Ben@x.test",
-        places: ["Sales"],
+        places: [{ kind: "space", name: "Sales" }],
         invited: false,
       },
     ]);
@@ -183,6 +186,39 @@ describe("who is asked, and about whom", () => {
 
   it("a space's owner reads their space's people only", async () => {
     expect(await named(SPACE_OWNER)).toEqual(["Ana"]);
+  });
+
+  it("a place is named only to an owner who may open it; several others are one", async () => {
+    // Research and its project are somebody else's: the pod's owner is in
+    // neither, and reads no name of theirs. One more space like it.
+    const third = randomUUID();
+    await q(
+      `insert into workspaces (id, name, owner_id, settings) values ($1,'Diary',$2,'{}'::jsonb)`,
+      [third, SPACE_OWNER]
+    );
+    await seat(third, SPACE_OWNER, "owner");
+    await seat(third, ANA, "viewer");
+    const ana = async (who: string) =>
+      (await peopleToAnswer(who)).find((p) => p.key === ANA)?.places;
+    expect(await ana(OWNER)).toEqual([
+      { kind: "space", name: null },
+      { kind: "project", name: null },
+    ]);
+    expect(JSON.stringify(await peopleToAnswer(OWNER))).not.toMatch(
+      /Research|Diary|Launch/
+    );
+    expect(await ana(SPACE_OWNER)).toEqual(
+      expect.arrayContaining([
+        { kind: "space", name: "Research" },
+        { kind: "space", name: "Diary" },
+        { kind: "project", name: "Launch" },
+      ])
+    );
+    // The answer covers all of it all the same.
+    await answerRoles({ personId: OWNER, role: "viewer", keys: [ANA] });
+    expect(await held(ANA)).toEqual(["viewer", "viewer", "viewer"]);
+    await q(`delete from workspace_members where workspace_id = $1`, [third]);
+    await q(`delete from workspaces where id = $1`, [third]);
   });
 
   it("an admin of the pod and of the space, and the person themself, read nobody", async () => {
