@@ -39628,6 +39628,21 @@ export interface PublicCopyStatus {
 		publishedAt: Date | null;
 	} | null;
 }
+export interface PublicLink {
+	/** The page a person opens, or null. */
+	link: string | null;
+	/**
+	 * Why there is none: no link is live, it was not kept (made before links
+	 * were, or this pod cannot encrypt it), or the pod hands out no page for it.
+	 */
+	missing: "no_address" | "not_kept" | "not_live" | null;
+}
+export interface SharedNow {
+	/** A public link works now. */
+	publicLink: boolean | null;
+	/** How many people have it by name; one whose access ended is not counted. */
+	people: number | null;
+}
 /** What a share did about the person's way in. */
 export interface PagePersonInvite {
 	/** `joined`: they already accepted, so they read it now. */
@@ -39810,21 +39825,6 @@ export interface PageSendingVersion {
 	createdAt: Date;
 	/** It holds the page exactly as it is now. */
 	isCurrent: boolean;
-}
-export interface PublicLink {
-	/** The page a person opens, or null. */
-	link: string | null;
-	/**
-	 * Why there is none: no link is live, it was not kept (made before links
-	 * were, or this pod cannot encrypt it), or the pod hands out no page for it.
-	 */
-	missing: "no_address" | "not_kept" | "not_live" | null;
-}
-export interface SharedNow {
-	/** A public link works now. */
-	publicLink: boolean | null;
-	/** How many people have it by name; one whose access ended is not counted. */
-	people: number | null;
 }
 export interface PageSending {
 	/** What it is a part of, so it is not sent on its own; null = a page to send. */
