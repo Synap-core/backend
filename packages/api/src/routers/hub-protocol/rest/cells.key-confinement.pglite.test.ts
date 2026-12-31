@@ -92,8 +92,12 @@ vi.mock("@synap/jobs", async (importOriginal) => ({
   getBoss: () => ({ send: async () => undefined }),
 }));
 vi.mock("@synap/storage", () => ({ storage: {} }));
+/** What the pages of the space are told, live. */
+const live = vi.hoisted(() => ({ told: [] as unknown[] }));
 vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
-  emitChatEvent: () => undefined,
+  emitChatEvent: (event: unknown) => {
+    live.told.push(event);
+  },
 }));
 vi.mock("../../../utils/audit-log.js", () => ({
   auditLog: vi.fn(async () => null),
@@ -1039,6 +1043,7 @@ describe("the websites an agent's cell needs", () => {
     );
     expect((await rowOf("generated:swapped"))!.external_hosts).toBeNull();
 
+    live.told.length = 0;
     await define("Swapped", {
       rendererSource: code(API, EVIL),
       sites: [API, EVIL],
@@ -1046,6 +1051,13 @@ describe("the websites an agent's cell needs", () => {
     const open = await asks();
     expect(open).toHaveLength(1);
     expect(open[0]!.id).not.toBe(old!.id);
+    // An open page drops the old request: it is told the request is withdrawn.
+    expect(live.told).toContainEqual(
+      expect.objectContaining({
+        workspaceId: WS,
+        data: { proposalId: old!.id, status: "withdrawn", workspaceId: WS },
+      })
+    );
   });
 
   it("a site added to the stored request's list opens nothing", async () => {
