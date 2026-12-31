@@ -93,6 +93,7 @@ import {
 import { kratosAdmin } from "@synap/auth";
 import { registerSetupRoutes } from "./hub-protocol/rest/setup.js";
 import { workspacesRouter } from "./workspaces.js";
+import { holdsNoSeat } from "../access/pod-access.js";
 
 const OWNER = "owner-1";
 const STUDIO = randomUUID();
@@ -318,6 +319,38 @@ describe("Create account and join goes through the one accept door", () => {
         }),
       ])
     );
+  });
+
+  it("an account holds no seat until it accepts, and holds one the moment it has (the pod's kinds are for its people)", async () => {
+    for (const [id, email, invite] of [
+      [
+        "seat-1",
+        "seat1@example.com",
+        { type: "workspace", workspaceId: PLAZA },
+      ],
+      ["seat-2", "seat2@example.com", { type: "pod" }],
+    ] as const) {
+      await h.client!.query(
+        `insert into users (id, email, name) values ($1, $2, 'New')`,
+        [id, email]
+      );
+      const created = await owner().createInvite({
+        ...invite,
+        email,
+        role: invite.type === "pod" ? "admin" : "editor",
+      } as never);
+      const ctx = { userId: id };
+      expect(await holdsNoSeat(ctx), `${id} before`).toBe(true);
+      await workspacesRouter
+        .createCaller({
+          db: h.db,
+          authenticated: true,
+          userId: id,
+          workspaceId: PLAZA,
+        } as never)
+        .acceptInvite({ token: created.token });
+      expect(await holdsNoSeat(ctx), `${id} after`).toBe(false);
+    }
   });
 
   it("a pod invite sends the member's access and reports when the CP linked Synap Cloud", async () => {
