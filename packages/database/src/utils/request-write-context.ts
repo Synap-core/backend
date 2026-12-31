@@ -550,6 +550,45 @@ export function heldPersonGrants(): HeldPersonGrant[] {
   return out;
 }
 
+/**
+ * ONE read of a person's roles for one request: the procedures of a batch
+ * share the request object and so the read. Keyed by that object and the
+ * person: nothing outlives the request and nothing crosses people. A failed
+ * read is dropped, so it is asked again.
+ *
+ * `rolesEpoch` counts role changes made by THIS process (`renewPersonGrants`):
+ * an entry read before one is read again, so a role changed in a batch counts
+ * for what comes after it. A change made by another process is seen at the next
+ * request, which is all a per-request read ever promised. Nothing longer lived
+ * than a request may use this: a live message asks anew for each message.
+ */
+const readInRequest = new WeakMap<
+  object,
+  Map<string, { epoch: number; read: Promise<unknown> }>
+>();
+let rolesEpoch = 0;
+
+export function personRolesChanged(): void {
+  rolesEpoch += 1;
+}
+
+export function sharedInRequest<T>(
+  request: object,
+  personId: string,
+  read: () => Promise<T>
+): Promise<T> {
+  let people = readInRequest.get(request);
+  if (!people) readInRequest.set(request, (people = new Map()));
+  const held = people.get(personId);
+  if (held && held.epoch === rolesEpoch) return held.read as Promise<T>;
+  const entry = { epoch: rolesEpoch, read: read() };
+  people.set(personId, entry);
+  entry.read.catch(() => {
+    if (people.get(personId) === entry) people.delete(personId);
+  });
+  return entry.read as Promise<T>;
+}
+
 /** The person the request's person grant was already built for, if any. */
 export function personGrantBuiltFor(): string | undefined {
   return storage.getStore()?.personGrantOf;

@@ -34,6 +34,8 @@ vi.mock("../services/status/status-floor.js", () => ({
 vi.mock("../access/person-grant.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   runWithPersonGrantOf: async (_id: unknown, fn: () => unknown) => fn(),
+  personGrantsForMessage: async () => async (_id: unknown, fn: () => unknown) =>
+    fn(),
 }));
 
 /** An entity row as `EntityRepository` emits it (JSON: timestamps are strings). */

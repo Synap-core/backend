@@ -52,7 +52,7 @@ import { entityToWire } from "../routers/hub-protocol/rest/_codecs/entity.js";
 import { validateEmitPayload } from "@synap/events/realtime-schemas";
 import { entityAudience } from "../services/status/status-floor.js";
 import { maskAnswer } from "../access/hidden-fields.js";
-import { runWithPersonGrantOf } from "../access/person-grant.js";
+import { personGrantsForMessage } from "../access/person-grant.js";
 
 const logger = createLogger({ module: "domain-event-bridge" });
 
@@ -351,9 +351,20 @@ async function sendToEntityReaders(
       (id): id is string => typeof id === "string" && id.length > 0
     )
   );
+  // One question for all of them, asked for this message.
+  let asPerson: Awaited<ReturnType<typeof personGrantsForMessage>>;
+  try {
+    asPerson = await personGrantsForMessage([...recipients]);
+  } catch (err) {
+    logger.warn(
+      { ...ctx, entityId, err },
+      "pod-wide entity push not sent: its readers' roles could not be read"
+    );
+    return;
+  }
   for (const userId of recipients) {
     try {
-      const seen = await runWithPersonGrantOf(userId, () => maskAnswer(data));
+      const seen = await asPerson(userId, () => maskAnswer(data));
       postToBridge(
         JSON.stringify({ event: socketEvent, data: seen, userId }),
         ctx
