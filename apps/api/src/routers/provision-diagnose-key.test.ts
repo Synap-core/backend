@@ -165,8 +165,8 @@ describe("GET /diagnose-intelligence", () => {
 });
 
 /**
- * `GET /api/provision/debug` (issuer-authenticated, rendered by the CP admin
- * dashboard) used to return the first 8 characters of PROVISIONING_TOKEN. It
+ * `GET /api/provision/debug` (pod admin, the pod's Control Plane, or an
+ * in-container caller: `podDiagnosticsReader`) used to return the first 8 characters of PROVISIONING_TOKEN. It
  * now returns the same fingerprint as /diagnose-intelligence (SEC-F2), and its
  * audience is the ONE pod audience spelling (PUBLIC_URL, no trailing slash).
  */

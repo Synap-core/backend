@@ -29,6 +29,9 @@ const h = vi.hoisted(() => ({
   registry: new Map<string, unknown>(),
   jwks: new Map<string, unknown[]>(),
   writes: [] as unknown[],
+  // A pod admin's session, when set.
+  admin: false,
+  fetch: undefined as unknown as ReturnType<typeof vi.fn>,
 }));
 
 vi.mock("@synap-core/core", async (importOriginal) => {
@@ -56,11 +59,12 @@ vi.mock("./provision-intelligence-probe.js", () => ({
 }));
 vi.mock("@synap/auth", () => ({
   courierStatus: () => ({}),
-  getSession: async () => null,
+  getSession: async () =>
+    h.admin ? { identity: { id: "admin-identity" } } : null,
 }));
 vi.mock("./account-recovery-deps.js", () => ({
-  findAccountByIdentity: async () => null,
-  isPodAdmin: async () => false,
+  findAccountByIdentity: async () => (h.admin ? { userId: "admin" } : null),
+  isPodAdmin: async () => h.admin,
 }));
 vi.mock(
   "../../../../packages/api/src/utils/issuer-url-safety.js",
@@ -120,6 +124,9 @@ vi.mock("@synap/database", async (importOriginal) => {
     TrustedIssuerService: class {
       async getByUrl(url: string) {
         return h.registry.get(url) ?? null;
+      }
+      async list() {
+        return [];
       }
     },
     consumeFederatedAssertionReceipt: async () => "consumed",
@@ -213,6 +220,7 @@ const DOORS = [
     type: "provision",
     accepted: 200,
   },
+  { method: "GET", path: "/debug", type: "pod-status", accepted: 200 },
   // The reader shared by `/status` and `/diagnose-intelligence`.
   { method: "GET", path: "/reader", type: "pod-status", accepted: 200 },
 ];
@@ -223,6 +231,7 @@ const PAST_WITH_NO_LINK: Record<string, number> = {
   "/register-intelligence": 400,
   "/reset-intelligence": 409,
   "/validate-credentials": 409,
+  "/debug": 200,
   "/reader": 200,
 };
 
@@ -246,6 +255,9 @@ const linkWith = (issuer: string | null) => {
 beforeEach(() => {
   clearJwksCache();
   h.writes = [];
+  h.admin = false;
+  h.fetch = vi.fn(async () => Response.json({ version: "v1" }));
+  vi.stubGlobal("fetch", h.fetch);
   h.registry.clear();
   approve(CP, CONTROL_PLANE_ISSUER_SCOPES);
   // An issuer approved for an app connection holds no issuer-wide scope.
@@ -301,5 +313,43 @@ it("a refused key delivery to a pod with no link says what to approve", async ()
   const res = await call(DOORS[1]!, APP);
   expect(await res.json()).toMatchObject({
     error: expect.stringContaining("every permission in pod admin"),
+  });
+});
+
+describe("GET /debug", () => {
+  const door = { method: "GET", path: "/debug", type: "pod-status" };
+
+  it("refuses an approved issuer that is not the pod's Control Plane, with nothing probed", async () => {
+    linkWith(CP);
+    approve(APP, CONTROL_PLANE_ISSUER_SCOPES);
+    const res = await call(door, APP);
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: expect.any(String) });
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a call with no credential, with nothing probed", async () => {
+    linkWith(CP);
+    const res = await app.request("/debug");
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: expect.any(String) });
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+
+  it("gives the pod's Control Plane the details", async () => {
+    linkWith(CP);
+    const res = await call(door, CP);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ kratos: { healthy: true } });
+  });
+
+  it("gives a pod admin's session the details", async () => {
+    linkWith(CP);
+    h.admin = true;
+    const res = await app.request("/debug", {
+      headers: { cookie: "ory_kratos_session=test" },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ kratos: { healthy: true } });
   });
 });

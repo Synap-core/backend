@@ -885,8 +885,8 @@ async function statusReader(
 }
 
 /**
- * Who may read the pod's DIAGNOSTICS (`/diagnose-intelligence`, the details of
- * `/status/release`): the `/status` details reader (the pod's approved Control
+ * Who may read the pod's DIAGNOSTICS (`/diagnose-intelligence`, `/debug`, the
+ * details of `/status/release`): the `/status` details reader (the pod's approved Control
  * Plane through the trusted-issuer door, or a pod admin's session), plus an
  * in-container caller over loopback (`isDirectLoopbackCall`, decided on the
  * socket, never a header): the update engine reads `/status/release` that way
@@ -904,6 +904,10 @@ export async function podDiagnosticsReader(
   const cp = await readControlPlaneLink();
   return statusReader(c, cp);
 }
+
+/** The answer of a diagnostics route to anyone but `podDiagnosticsReader`'s "details". */
+const DIAGNOSTICS_REFUSAL =
+  "Intelligence diagnostics are for a pod admin or the pod's Control Plane.";
 
 /** `owner` of the details status: the pod's owner, none, or a failed read. */
 async function readOwnerForCp(): Promise<
@@ -1169,25 +1173,19 @@ provisionRouter.get("/status", async (c) => {
 // ─── GET /api/provision/debug ────────────────────────────────────────────────
 //
 // Operator debug endpoint: returns pod trust state, Kratos health, and token
-// configuration without exposing secrets. Requires a valid approved-issuer
-// JWT, so only a Pod operator's trusted control surface can call this.
+// configuration without exposing secrets.
+// Pod admin, the pod's Control Plane, or an in-container caller only
+// (`podDiagnosticsReader`); anyone else gets a 401 and nothing is probed.
 
 provisionRouter.get("/debug", async (c) => {
+  const reader = await podDiagnosticsReader(c);
+  if (reader !== "details") {
+    return c.json({ error: DIAGNOSTICS_REFUSAL }, 401);
+  }
+
   const podPublicUrl = podAudience();
   if (!podPublicUrl) {
     return c.json({ error: "PUBLIC_URL not configured" }, 500);
-  }
-
-  const authHeader = c.req.header("Authorization") ?? "";
-  if (!authHeader.startsWith("Bearer ")) {
-    return c.json({ error: "Missing Authorization header" }, 401);
-  }
-  const token = authHeader.slice(7);
-  const payload = await verifyTrustedIssuerJwt(token, {
-    audience: podPublicUrl,
-  });
-  if (!payload) {
-    return c.json({ error: "Issuer is not approved for this Pod" }, 401);
   }
 
   const kratosAdminUrl =
@@ -1293,13 +1291,7 @@ provisionRouter.get("/diagnose-intelligence", async (c) => {
   // anonymous hit learns nothing and makes the pod call nothing.
   const reader = await podDiagnosticsReader(c);
   if (reader !== "details") {
-    return c.json(
-      {
-        error:
-          "Intelligence diagnostics are for a pod admin or the pod's Control Plane.",
-      },
-      401
-    );
+    return c.json({ error: DIAGNOSTICS_REFUSAL }, 401);
   }
 
   const issues: string[] = [];
