@@ -49,6 +49,7 @@ import {
   type ProposalEffect,
 } from "../execution-registry.js";
 import { assertApplied, reportApproved } from "./shared.js";
+import { personOfApprovedRequest } from "../../../services/proposals/approved-request.js";
 import {
   startTrack,
   getTrack,
@@ -194,7 +195,7 @@ export function registerTrackExecutors(): void {
           : {}),
         ...(data.kpi && typeof data.kpi === "object" ? { kpi: data.kpi } : {}),
         // What the goal holds (0345) — re-parsed by the same door; the
-        // approver's start confirms the kind of work it carries.
+        // start confirms the kind of work it carries.
         ...pickTrackGoalInput(data),
         // A reopen (R8): re-checked by the same door (still closed, still the
         // newest version), then linked `new --replaces--> old`.
@@ -223,7 +224,9 @@ export function registerTrackExecutors(): void {
           proposalId: input.proposalId,
           agentUserId: proposal.agentUserId ?? null,
         },
-        actor: { userId },
+        // Its person's goal: the runs it starts later are theirs, and every
+        // floor above is re-read as them. The approver only allows it.
+        actor: { userId: await personOfApprovedRequest(proposal, userId) },
       });
       assertApplied(result);
 

@@ -8,6 +8,7 @@
  * Rejecting the proposal runs nothing, so nothing is written.
  */
 import { TRPCError } from "@trpc/server";
+import { personOfApprovedRequest } from "../../../services/proposals/approved-request.js";
 import { registerProposalExecutor } from "../execution-registry.js";
 import { reportApproved } from "./shared.js";
 
@@ -35,13 +36,15 @@ export function registerFocusSessionOrchestrateExecutor(): void {
         });
       }
       const agentId = str(data.agentId);
+      // The orchestrator is the request's person's, over their own sessions.
+      const ownerId = await personOfApprovedRequest(proposal, userId);
 
       // THE route again, at approval: the agent may have been paused since.
       if (agentId) {
         const { handOffRefusal } =
           await import("../../../services/focus-sessions/agent-hand-off.js");
         const refused = await handOffRefusal({
-          ownerId: userId,
+          ownerId,
           agentId,
           agentName: str(data.agentName),
           // The orchestrator session runs no playbook (`applyOrchestration`)
@@ -60,9 +63,8 @@ export function registerFocusSessionOrchestrateExecutor(): void {
       const { applyOrchestration } =
         await import("../../../services/focus-sessions/start-orchestrator.js");
       const result = await applyOrchestration({
-        // The approver: the picked sessions are re-read on THEIR owner floor,
-        // so a reviewer who does not own them orchestrates nothing.
-        ownerId: userId,
+        // The picked sessions are re-read on this person's owner floor.
+        ownerId,
         orchestratorSessionId,
         sessionIds,
         brief,
