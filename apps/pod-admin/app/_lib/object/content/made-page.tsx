@@ -21,7 +21,6 @@ import {
   renderPage,
   type PageLanguage,
   type PageRecipe,
-  type PageSettings,
   type PageType,
   type PageVariables,
 } from "@synap-core/markdown-core/made-page";
