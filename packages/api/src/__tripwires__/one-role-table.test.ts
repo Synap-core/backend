@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { expectNoneFound, offBy } from "../__tests__/scan-count.js";
+import { expectNoneFound } from "../__tests__/scan-count.js";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 

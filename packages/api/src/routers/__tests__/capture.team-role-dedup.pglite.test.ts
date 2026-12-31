@@ -9,7 +9,6 @@
  * read-only guard and intake recording.
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
-import { randomUUID } from "node:crypto";
 
 const DEAL = "d0000000-0000-4000-8000-000000000001";
 const IS_BODY = {
@@ -199,12 +198,14 @@ async function duplicatesFor(user: string) {
   const caller = captureRouter.createCaller({
     authenticated: true,
     userId: user,
-    workspaceId: null,
+    // The space a capture is made in comes from the request, as the header
+    // sets it.
+    workspaceId: W,
     sessionId: null,
     agentUserId: null,
   } as never);
   return runWithPersonGrantOf(user, () =>
-    caller.structure({ text: "Acme Inc renewal call", workspaceId: W })
+    caller.structure({ text: "Acme Inc renewal call" })
   );
 }
 

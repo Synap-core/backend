@@ -49,6 +49,7 @@ import {
   screenSyncEventsForPeer,
   screenSupplementaryRowsForPeer,
   type SyncRowKind,
+  type SQL,
   newSpaceSeat,
 } from "@synap/database";
 import {
@@ -455,6 +456,11 @@ app.get("/pull", async (c) => {
 // POST /receive-supplementary — Accept supplementary table rows from a push peer
 // ============================================================================
 
+/** A seat as written here: its role pointer may be a statement naming the row. */
+type SeatValues = Omit<typeof workspaceMembers.$inferInsert, "teamRoleId"> & {
+  teamRoleId?: string | SQL | null;
+};
+
 const supplementaryInputSchema = z.object({
   table: z.string(),
   rows: z.array(z.record(z.string(), z.unknown())),
@@ -542,7 +548,8 @@ const SUPPLEMENTARY_TABLES: Partial<
     let processed = 0;
     for (const row of rows) {
       try {
-        const values: typeof workspaceMembers.$inferInsert = {
+        // The role pointer is the local system row, written as a statement.
+        const values: SeatValues = {
           id: row.id as string,
           workspaceId: row.workspaceId as string,
           userId: row.userId as string,
@@ -556,7 +563,7 @@ const SUPPLEMENTARY_TABLES: Partial<
             : new Date(),
           invitedBy: (row.invitedBy as string) ?? null,
         };
-        const updateSet: Partial<typeof workspaceMembers.$inferInsert> = {
+        const updateSet: Partial<SeatValues> = {
           role: values.role,
           teamRoleId: values.teamRoleId,
         };

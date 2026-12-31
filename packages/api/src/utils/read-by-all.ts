@@ -93,7 +93,7 @@ export async function readByAll(
     .select({ id: table.id })
     .from(table)
     .where(and(inArray(table.id, [...ids]), ...floors));
-  return new Set(rows.map((r) => r.id));
+  return new Set(rows.map((r) => String(r.id)));
 }
 
 /** A body follows its record, a canvas its view, a report its session. */

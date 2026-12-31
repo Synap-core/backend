@@ -5,7 +5,7 @@
  * are read by whoever holds a seat somewhere (a person with no seat is no pod
  * reader); the kinds their pages need are given to everybody who holds a seat.
  */
-import { beforeAll, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 
 const h = vi.hoisted(() => ({
