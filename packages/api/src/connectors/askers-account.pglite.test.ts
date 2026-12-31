@@ -418,6 +418,13 @@ describe("whose connection it is decides", () => {
 
 describe("a message that names no account", () => {
   const message = async () => {
+    // Both hold a mailbox: whose is used is the only question.
+    for (const person of [CLAIRE, BOB]) {
+      await q(
+        `insert into messaging_accounts (id, user_id, provider, external_id) values ($1,$2,'email',$3)`,
+        [randomUUID(), person, `mailbox-of-${person}`]
+      );
+    }
     const id = randomUUID();
     await q(
       `insert into proposals (id, created_by, workspace_id, target_type, target_id, proposal_type, status, data, agent_user_id, subject_user_id, created_at, updated_at)
