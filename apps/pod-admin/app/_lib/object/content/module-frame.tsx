@@ -1340,6 +1340,8 @@ export function ModuleFrame({
               // The person's theme, before the brand (`frameTokensWithBrand`).
               themeCss: personThemeFrameCss(),
               hotkeys,
+              // A clicked link comes to `useFrameLinkDoor`, below.
+              links: true,
               // A cell in review reaches no host, whatever it is granted.
               ...(reviewKey ? { review: true } : {}),
             }),

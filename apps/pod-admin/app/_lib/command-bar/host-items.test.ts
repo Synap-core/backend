@@ -80,6 +80,37 @@ describe("cells", () => {
     for (const i of cells) runHostItem(targets, i.id, d);
     expect(d.push.mock.calls).toEqual([["/open/cell/episode-x7k2"]]);
   });
+
+  const labels = (
+    cells: { typeKey: string; name: string; workspaceId: string | null }[]
+  ) =>
+    hostItems({ theme: "system", pinned: [], external: [], cells, words })
+      .items.filter((i) => i.group === "Cells")
+      .map((i) => i.label);
+
+  it("one made for every space is a row; a package's renderer for every space is not", () => {
+    expect(
+      labels([
+        { typeKey: "generated:episode", name: "Episode", workspaceId: null },
+        { typeKey: "episode-x7k2", name: "Other", workspaceId: null },
+        {
+          typeKey: "cell:synap-renderers:whiteboard",
+          name: "Whiteboard",
+          workspaceId: null,
+        },
+        { typeKey: "cell:shop:prices", name: "Prices", workspaceId: "s1" },
+      ])
+    ).toEqual(["Episode", "Other", "Prices"]);
+  });
+
+  it("one key in a space and in every space is one row", () => {
+    expect(
+      labels([
+        { typeKey: "generated:episode", name: "Episode", workspaceId: "s1" },
+        { typeKey: "generated:episode", name: "Episode", workspaceId: null },
+      ])
+    ).toEqual(["Episode"]);
+  });
 });
 
 describe("the person's apps and pins", () => {
