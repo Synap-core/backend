@@ -356,6 +356,10 @@ describe("an event about a record kept for its person", () => {
       expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
       await closes(await session([OTHER]));
       expect([fired(mine), fired(theirs)]).toEqual([2, 1]);
+      // Named as its own subject, as a status move names it.
+      const moved = await session([OTHER]);
+      await closes(moved, moved);
+      expect([fired(mine), fired(theirs)]).toEqual([3, 2]);
     });
 
     const inputsOf = async (automationId: string) =>
@@ -498,7 +502,7 @@ describe("an event about a record kept for its person", () => {
         `insert into project_tracks (id, project_id, user_id, name) values ($1, $2, $3, 'Book the lake house')`,
         [goal, project, PERSON]
       );
-      const signals = () =>
+      const signals = (days: number) =>
         handleAutomationTriggerMatch({
           data: {
             eventType: type,
@@ -509,11 +513,11 @@ describe("an event about a record kept for its person", () => {
             data: {
               subjectId: goal,
               signal: "late",
-              headline: "Book the lake house is late",
+              headline: `Book the lake house is ${days} days late`,
             },
           } as never,
         });
-      await signals();
+      await signals(1);
       expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
       expect((await inputsOf(mine))[0]!.data).toEqual({
         subjectId: goal,
@@ -524,10 +528,10 @@ describe("an event about a record kept for its person", () => {
         `insert into project_members (id, project_id, user_id, role) values ($1, $2, $3, 'viewer')`,
         [randomUUID(), project, OTHER]
       );
-      await signals();
+      await signals(2);
       expect([fired(mine), fired(theirs)]).toEqual([2, 1]);
       expect((await inputsOf(theirs))[0]!.data).toMatchObject({
-        headline: "Book the lake house is late",
+        headline: "Book the lake house is 2 days late",
       });
     });
 

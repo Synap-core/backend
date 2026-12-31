@@ -51,6 +51,7 @@ import {
   canUserSeeChannel,
   channelsEverybodyReads,
   everybodyReadsClause,
+  hasObjectRoomFloor,
   readableObjectIds,
   type ReadFloorType,
 } from "@synap/database/channel-visibility";
@@ -1592,8 +1593,9 @@ export function conversationJudged(
  * with the reason its person sees (`pauseAutomationOwnerLeftSpace`, the
  * executor's own pause), and starts no run: a run would hold the event's
  * fields. Never stopped in silence. An automation nobody owns, or a record
- * that is no longer there, starts nothing of anybody else's. A failed read
- * throws: the job is retried, never fired on a guess.
+ * that is no longer there, starts nothing of anybody else's. A failed read, or
+ * a process that never registered the rule, throws: the job is retried, never
+ * fired on a guess nor dropped.
  */
 export async function dropNotReadingTheRecord<
   T extends { id: string; createdBy: string; workspaceId: string | null },
@@ -1627,6 +1629,11 @@ export async function dropNotReadingTheRecord<
   const reads = new Map<string, boolean>();
   for (const person of new Set(persons.values())) {
     if (!person) continue;
+    if (!hasObjectRoomFloor(type)) {
+      throw new Error(
+        `No read floor is registered for ${type} in this process: who reads it cannot be judged.`
+      );
+    }
     const readable = await readableObjectIds(db, type, person, [recordId]);
     reads.set(person, readable.has(recordId));
   }
@@ -2314,10 +2321,12 @@ export async function handleAutomationTriggerMatch(job: {
   // a space its words are left out of the input below, so it still starts.
   const work = workJudged(eventType, subjectId, data);
   if (allAutomations.length > 0) {
-    const recordId =
+    const about =
       conversationJudged(eventType, data) === undefined
         ? deriveEventScopeEntityId({ eventType, subjectId, data })
         : undefined;
+    // A move of a session or a goal names itself as its subject: no record.
+    const recordId = about === work?.id ? undefined : about;
     const keptEvent = await dropNotReadingTheRecord(
       await dropNotReadingTheRecord(
         [...allAutomations],

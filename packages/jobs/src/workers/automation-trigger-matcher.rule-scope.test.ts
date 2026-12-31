@@ -89,6 +89,12 @@ vi.mock("@synap-core/core", async (importOriginal) => ({
     debug: vi.fn(),
   }),
 }));
+// The person is alone in the space: nobody else to ask about the record (the
+// rule itself: `creation-field-filters.pglite.test.ts`, @synap/api).
+vi.mock("./entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./entity-query-scope.js")>()),
+  runReaders: async () => null,
+}));
 vi.mock("@synap/database", (importOriginal) =>
   databaseMock(importOriginal, {
     // The pod-wide branch answers to the event's PERSON (decision 782c862e):

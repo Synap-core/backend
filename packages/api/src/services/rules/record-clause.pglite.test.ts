@@ -576,7 +576,7 @@ describe("the live matcher", () => {
 
   it("a message on a private record that meets the clause starts nothing in a space two people share, and nothing says why", async () => {
     const mine = await automation(deals(big), {
-      config: { eventPattern: "message.received" },
+      config: { eventPattern: "external_message.received.completed" },
     });
     const room = randomUUID();
     await q(
