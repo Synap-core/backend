@@ -331,17 +331,22 @@ import {
 } from "../services/event-sync/live-verbs.js";
 import {
   CODE_HOST_GITHUB,
+  codeHostConnected,
   codeHostToken,
   GITHUB_API_BASE_URL,
 } from "./code-host-credential.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { credentialKind } from "../services/capabilities/credential-kind.js";
 import {
   acceptedWays,
   describeWay,
+  isOwnCredential,
   noWayConnectedMessage,
+  pickOwnFirst,
   secretServesWay,
   verbAcceptedWays,
   wayKey,
+  type WayAnswer,
   type WayRow,
   type WayToConnect,
 } from "./ways-to-connect.js";
@@ -669,6 +674,19 @@ type SecretWayColumns = {
   providerIntegrationId: string | null;
 };
 
+/**
+ * A principal's registry credentials, the person's own first (the same "own"
+ * as `isOwnCredential`), then one they share with the pod, then another's.
+ */
+function ownCredentialFirst(userId: string) {
+  return [
+    desc(
+      drizzleSql`(${secrets.userId} = ${userId} AND NOT ${secrets.isPodWide})`
+    ),
+    desc(drizzleSql`(${secrets.userId} = ${userId})`),
+  ];
+}
+
 async function resolveBoundCredentialRef(
   tool: Pick<ToolRow, "id" | "name" | "authBinding" | "credentialRef"> & {
     /**
@@ -694,7 +712,12 @@ async function resolveBoundCredentialRef(
      */
     serves?: (secret: SecretWayColumns) => boolean;
   }
-): Promise<{ ref: string; accountHint?: string | null }> {
+): Promise<{
+  ref: string;
+  accountHint?: string | null;
+  /** The credential is the person's own (`isOwnCredential`), not a shared one. */
+  own?: boolean;
+}> {
   const capabilityToolId = tool.methodOf ?? tool.id;
   const serves = ctx.serves ?? (() => true);
   // ── Runtime connection selector (Wave 4) ────────────────────────────────────
@@ -765,21 +788,28 @@ async function resolveBoundCredentialRef(
             `Connection "${selector.connectionId}" is a shared account/OAuth connection, which cannot be used pod-wide for "${tool.name}". Only vault keys can be shared pod-wide.`
           );
         }
-        return { ref: tool.credentialRef, accountHint: row.accountHint };
+        return {
+          ref: tool.credentialRef,
+          accountHint: row.accountHint,
+          own: isOwnCredential(row, ctx.userId),
+        };
       }
-      return { ref: `vault://${row.id}` };
+      return {
+        ref: `vault://${row.id}`,
+        own: isOwnCredential(row, ctx.userId),
+      };
     }
 
     // contextObjectId → the capability's connection bound to that context object.
     // Resolve the actor's OWN connection first, else a POD-WIDE (0211) shared vault
-    // key for the same context — never another member's private key. `desc(own)`
-    // orders own-first so a member's own connection always wins over the pod-wide.
-    const ownFirst = desc(drizzleSql`(${secrets.userId} = ${ctx.userId})`);
+    // key for the same context — never another member's private key. Ordered
+    // own-first so a member's own connection always wins over the pod-wide.
     const bound = await db
       .select({
         id: secrets.id,
         accountHint: secrets.accountHint,
         userId: secrets.userId,
+        isPodWide: secrets.isPodWide,
         authMethod: secrets.authMethod,
         providerIntegrationId: secrets.providerIntegrationId,
       })
@@ -792,7 +822,7 @@ async function resolveBoundCredentialRef(
           isNull(secrets.deletedAt)
         )
       )
-      .orderBy(ownFirst)
+      .orderBy(...ownCredentialFirst(ctx.userId))
       .limit(ctx.serves ? BOUND_CANDIDATES : 1);
     const row = bound.find(serves);
     if (!row) {
@@ -808,9 +838,13 @@ async function resolveBoundCredentialRef(
           `The connection bound to context object "${selector.contextObjectId}" is a shared account/OAuth connection, which cannot be used pod-wide for "${tool.name}".`
         );
       }
-      return { ref: tool.credentialRef, accountHint: row.accountHint };
+      return {
+        ref: tool.credentialRef,
+        accountHint: row.accountHint,
+        own: isOwnCredential(row, ctx.userId),
+      };
     }
-    return { ref: `vault://${row.id}` };
+    return { ref: `vault://${row.id}`, own: isOwnCredential(row, ctx.userId) };
   }
 
   const binding = tool.authBinding ?? "static";
@@ -896,13 +930,14 @@ async function resolveBoundCredentialRef(
 
   // Map the binding's principal to the secret's context and look up the connection
   // scoped to THIS capability. Resolves the actor's OWN connection first, else a
-  // POD-WIDE (0211) shared vault key for the same context — own wins (`desc(own)`).
+  // POD-WIDE (0211) shared vault key for the same context — own wins.
   // NEVER falls back to an unrelated secret or another member's private key. This
   // branch always yields a `vault://` ref, so widening stays VAULT ONLY by design.
-  const ownFirstBinding = desc(drizzleSql`(${secrets.userId} = ${ctx.userId})`);
   const bound = await db
     .select({
       id: secrets.id,
+      userId: secrets.userId,
+      isPodWide: secrets.isPodWide,
       authMethod: secrets.authMethod,
       accountHint: secrets.accountHint,
       providerIntegrationId: secrets.providerIntegrationId,
@@ -917,7 +952,7 @@ async function resolveBoundCredentialRef(
         isNull(secrets.deletedAt)
       )
     )
-    .orderBy(ownFirstBinding)
+    .orderBy(...ownCredentialFirst(ctx.userId))
     .limit(ctx.serves ? BOUND_CANDIDATES : 1);
   const row = bound.find(serves);
   if (!row) {
@@ -927,7 +962,7 @@ async function resolveBoundCredentialRef(
       } for "${tool.name}". Bind one in the capability's Authentication step.`
     );
   }
-  return { ref: `vault://${row.id}` };
+  return { ref: `vault://${row.id}`, own: isOwnCredential(row, ctx.userId) };
 }
 
 // ── External messaging send ──────────────────────────────────────────────────
@@ -2960,9 +2995,11 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
     userId,
     agentUserId: input.agentUserId,
     workspaceId: input.workspaceId,
+    // A way to connect has no capability link of its own: its anchor does, and
+    // the anchor is what the gate approved.
     boundToCallingCapability: await isOwnCapabilityKey(
       secretRow,
-      tool.id,
+      tool.methodOf ?? tool.id,
       userId
     ),
   });
@@ -4526,18 +4563,19 @@ async function skillNameOf(skillId: string): Promise<string | null> {
   return row?.name ?? null;
 }
 
-type WayProbe =
-  | { kind: "connected"; ref: string; accountHint: string | null }
-  | { kind: "not_connected" }
-  | { kind: "fault"; result: TriggerProviderActionResult };
+type WayProbe = WayAnswer<
+  { ref: string; accountHint: string | null },
+  { result: TriggerProviderActionResult }
+>;
 
 /**
  * Pick the way to connect a call uses (`ways-to-connect.ts` has the rule):
- * the ways the verb accepts, of those the first in preference order the
- * acting person has connected. A pinned way is used or refused, never
- * swapped. A probe that FAILED (the broker did not answer) ends the pick with
- * that failure: a way that could not be read is never taken as "not
- * connected", which would quietly act as another identity.
+ * the ways the verb accepts, of those the first in preference order connected
+ * with the acting person's OWN credential, else the first with a shared one.
+ * A pinned way is used or refused, never swapped. A probe that FAILED (the
+ * broker did not answer) ends the pick with that failure: a way that could
+ * not be read is never taken as "not connected", which would quietly act as
+ * another identity.
  */
 async function pickWayToConnect(args: {
   anchor: ToolRow;
@@ -4594,12 +4632,13 @@ async function pickWayToConnect(args: {
   const listBrokerConnections = () =>
     (brokerList ??= listBrokerConnectionsOf(input.userId));
 
-  for (const row of candidates) {
-    const probe = await probeWay(row, ways, input, listBrokerConnections);
-    if (probe.kind === "fault") return { ok: false, result: probe.result };
-    if (probe.kind === "connected") {
-      return { ok: true, row, ref: probe.ref, accountHint: probe.accountHint };
-    }
+  const pick = await pickOwnFirst(candidates, (row) =>
+    probeWay(row, ways, input, listBrokerConnections, candidates.length === 1)
+  );
+  if (pick?.kind === "fault") return { ok: false, result: pick.result };
+  if (pick) {
+    const { ref, accountHint } = pick.answer;
+    return { ok: true, row: pick.way, ref, accountHint };
   }
   const connectWith = candidates.map(describeWay);
   return {
@@ -4657,16 +4696,67 @@ async function listBrokerConnectionsOf(
 }
 
 /**
- * Is this way connected for the acting person, and with which credential?
+ * Does the pod's own registry hold a broker account of this person that serves
+ * this way? Read when the broker did not answer. Anything unsure counts as yes
+ * (no capability found, an account not tagged with a way), since "no" lets a
+ * shared credential act.
+ */
+async function hasOwnBrokerAccount(
+  row: ToolRow,
+  userId: string
+): Promise<boolean> {
+  const [edge] = await db
+    .select({ capabilityId: links.toId })
+    .from(links)
+    .where(
+      and(
+        eq(links.fromType, "tool"),
+        eq(links.fromId, row.methodOf ?? row.id),
+        eq(links.linkType, "member_of"),
+        eq(links.toType, "capability"),
+        liveLinkWhere()
+      )
+    )
+    .limit(1);
+  if (!edge) return true;
+  const own = await db
+    .select({
+      authMethod: secrets.authMethod,
+      accountHint: secrets.accountHint,
+      providerIntegrationId: secrets.providerIntegrationId,
+    })
+    .from(secrets)
+    .where(
+      and(
+        eq(secrets.capabilityId, edge.capabilityId),
+        eq(secrets.userId, userId),
+        isNull(secrets.deletedAt)
+      )
+    );
+  return own.some(
+    (s) =>
+      credentialKind(s) === "nango" &&
+      (s.authMethod === null || s.authMethod === wayKey(row))
+  );
+}
+
+/**
+ * Is this way connected for the acting person, with which credential, and is
+ * that credential their own (`own`) or a shared one?
  *   - a per-person binding, or a run that selected a connection: the
  *     capability's registry credential that serves this way (the resolver a
  *     plain tool uses, narrowed by `secretServesWay`);
  *   - a broker way (`nango://`): a live broker connection of the person for
- *     its provider (the account the call pinned, when it pinned one), not
- *     marked needs-reauth;
+ *     its provider (the account the call pinned, when it pinned one). Always
+ *     their own: the broker lists nobody else's. One marked needs-reauth is a
+ *     fault that asks them to reconnect it. With no answer from the broker,
+ *     the registry says whether they have one (`hasOwnBrokerAccount`);
+ *   - a code-host way (`code-host://`): their verified connection, always
+ *     their own. The only way there is to use is not read here: its handler
+ *     refuses it by itself, so the read would only cost a round trip;
  *   - a key way (`vault://<id>`): the key exists (who may use it is the
  *     vault policy's, applied by the handler as for any key);
- *   - a server way (`mcp://`): nothing per person to check.
+ *   - a server way (`mcp://`): nothing per person to check, so shared.
  */
 async function probeWay(
   row: ToolRow,
@@ -4675,7 +4765,9 @@ async function probeWay(
   listBrokerConnections: () => Promise<
     | { ok: true; connections: SyncConnectorConnection[] }
     | { ok: false; result: TriggerProviderActionResult }
-  >
+  >,
+  /** The one way this call can use (a pinned one, or the only one accepted). */
+  onlyWay: boolean
 ): Promise<WayProbe> {
   const selected =
     !!input.connectionSelector &&
@@ -4693,6 +4785,7 @@ async function probeWay(
       });
       return {
         kind: "connected",
+        own: resolved.own === true,
         ref: resolved.ref,
         accountHint: resolved.accountHint ?? null,
       };
@@ -4717,7 +4810,12 @@ async function probeWay(
   if (!ref || !scheme) return { kind: "not_connected" };
   if (scheme === "nango") {
     const listed = await listBrokerConnections();
-    if (!listed.ok) return { kind: "fault", result: listed.result };
+    if (!listed.ok) {
+      const known = await hasOwnBrokerAccount(row, input.userId).catch(
+        () => true
+      );
+      return { kind: known ? "fault" : "unread", result: listed.result };
+    }
     const config = (row.config ?? {}) as Record<string, unknown>;
     const providerConfigKey =
       typeof config.providerConfigKey === "string" && config.providerConfigKey
@@ -4748,21 +4846,45 @@ async function probeWay(
         )
       )
       .limit(1);
-    return dead
-      ? { kind: "not_connected" }
-      : { kind: "connected", ref, accountHint: null };
+    if (dead) {
+      return {
+        kind: "fault",
+        result: {
+          success: false,
+          status: 424,
+          errorCode: "bad_request",
+          errorClass: "auth",
+          providerRef: providerConfigKey,
+          error: `Your "${describeWay(row).label}" connection has expired. Nothing ran.${connectAffordance(providerConfigKey)}`,
+          connectWith: [describeWay(row)],
+        },
+      };
+    }
+    return { kind: "connected", own: true, ref, accountHint: null };
+  }
+  if (scheme === "code-host" && !onlyWay) {
+    const read = await codeHostConnected(input.userId);
+    if (!read.ok) return { kind: "fault", result: read.result };
+    return read.connected
+      ? { kind: "connected", own: true, ref, accountHint: null }
+      : { kind: "not_connected" };
   }
   if (scheme === "vault") {
     const id = ref.replace(/^vault:\/\//i, "");
     if (!isUuid(id)) return { kind: "not_connected" };
     const [key] = await db
-      .select({ id: secrets.id })
+      .select({ userId: secrets.userId, isPodWide: secrets.isPodWide })
       .from(secrets)
       .where(and(eq(secrets.id, id), isNull(secrets.deletedAt)))
       .limit(1);
     return key
-      ? { kind: "connected", ref, accountHint: null }
+      ? {
+          kind: "connected",
+          own: isOwnCredential(key, input.userId),
+          ref,
+          accountHint: null,
+        }
       : { kind: "not_connected" };
   }
-  return { kind: "connected", ref, accountHint: null };
+  return { kind: "connected", own: false, ref, accountHint: null };
 }
