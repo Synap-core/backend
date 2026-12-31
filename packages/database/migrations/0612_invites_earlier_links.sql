@@ -1,0 +1,15 @@
+-- 0612: every link of a pending pod or space invite works until the invite is
+-- accepted, withdrawn or expired.
+--
+-- "Copy a new link" replaced the token, so the link already in the person's
+-- mailbox stopped opening while the invite was still listed as pending. The
+-- pod cannot show an old link again (0353: it keeps a digest, not the token),
+-- so a new one is still minted; the digests of the earlier ones are now kept
+-- here and `findInviteByToken` (@synap/api routers/workspaces/invite-token.ts)
+-- opens the invite with any of them. Digests only, a handful per invite (the
+-- cap is `MAX_EARLIER_LINKS` there). They go with the row, so an accept or a
+-- withdrawal ends every link at once.
+--
+-- NULL = no earlier link. EXPAND only: the previous release never reads it,
+-- and after a rollback an earlier link simply does not open.
+ALTER TABLE "invites" ADD COLUMN IF NOT EXISTS "earlier_token_digests" text[];

@@ -61,6 +61,14 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// What the run reads (`runReadWhere`) asks the database who is in the space;
+// this suite's database answers only the step's own reads. Only that rule is
+// faked; the rest of the scope module is real.
+vi.mock("../entity-query-scope.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../entity-query-scope.js")>()),
+  runReadWhere: async () => undefined,
+}));
+
 // The outbox itself is pinned in steps/output-owed-facts.pglite.test.ts.
 vi.mock("@synap/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@synap/events")>()),

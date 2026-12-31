@@ -25,7 +25,13 @@
  * while the look is not the default.
  */
 
-import { useEffect, useMemo, useState, type Ref } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ReactElement,
+  type Ref,
+} from "react";
 import Link from "next/link";
 import {
   Button,
@@ -88,6 +94,7 @@ export function RendererSwitchView({
   placement = "chip",
   onChangeLook,
   triggerRef,
+  button,
 }: {
   sw: RendererSwitchState;
   subjectKind: RendererSubject["kind"];
@@ -106,6 +113,8 @@ export function RendererSwitchView({
    * a menu item opened (the Look picker) closes, the item itself being gone.
    */
   triggerRef?: Ref<HTMLButtonElement>;
+  /** Opens the ⋯ menu's list from another button ("Create its page"). */
+  button?: ReactElement;
 }) {
   const t = rendererSwitchT();
   const basicName = t("switch.basic");
@@ -141,6 +150,8 @@ export function RendererSwitchView({
     if (c) onChoose(c);
   };
   if (placement === "menu") {
+    // Offered as a way to give it a page: only with something else to pick.
+    if (button && cells.length < 2 && !sw.overridden) return null;
     const canSave = sw.overridden && sw.savable && !sw.sentForReview;
     const own = sw.overridden
       ? [
@@ -176,23 +187,27 @@ export function RendererSwitchView({
     return (
       <Dropdown placement="bottom-end">
         <DropdownTrigger>
-          <Button
-            isIconOnly
-            size="sm"
-            variant="light"
-            radius="md"
-            aria-label={t(sw.overridden ? "menu.aria.notDefault" : "menu.aria")}
-            className="relative shrink-0"
-            data-renderer-switch="menu"
-          >
-            <MoreHorizontal className="h-4 w-4" aria-hidden />
-            {sw.overridden && (
-              <span
-                aria-hidden
-                className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-warning"
-              />
-            )}
-          </Button>
+          {button ?? (
+            <Button
+              isIconOnly
+              size="sm"
+              variant="light"
+              radius="md"
+              aria-label={t(
+                sw.overridden ? "menu.aria.notDefault" : "menu.aria"
+              )}
+              className="relative shrink-0"
+              data-renderer-switch="menu"
+            >
+              <MoreHorizontal className="h-4 w-4" aria-hidden />
+              {sw.overridden && (
+                <span
+                  aria-hidden
+                  className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-warning"
+                />
+              )}
+            </Button>
+          )}
         </DropdownTrigger>
         <DropdownMenu
           aria-label={t("switch.menu")}
@@ -313,6 +328,7 @@ export function RendererSwitch({
   onChangeLook,
   nameOverrides,
   triggerRef,
+  button,
 }: {
   subject: RendererSubject;
   workspaceId: string | null;
@@ -328,6 +344,8 @@ export function RendererSwitch({
   nameOverrides?: ReadonlyMap<string, string>;
   /** The chip's button (`RendererSwitchView`). */
   triggerRef?: Ref<HTMLButtonElement>;
+  /** What opens the ⋯ menu instead of its own button (`RendererSwitchView`). */
+  button?: ReactElement;
 }) {
   const t = rendererSwitchT();
   const utils = trpc.useUtils();
@@ -450,6 +468,7 @@ export function RendererSwitch({
       placement={placement}
       {...(onChangeLook ? { onChangeLook } : {})}
       {...(triggerRef ? { triggerRef } : {})}
+      {...(button ? { button } : {})}
     />
   );
 }

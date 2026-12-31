@@ -10404,6 +10404,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "relations.members": readonly [
 		"id",
+		"type",
 		"limit",
 		"offset"
 	];
@@ -22304,6 +22305,7 @@ declare const OperationalEventTypes: {
 			inSpace: import("zod").ZodBoolean;
 			what: import("zod").ZodEnum<{
 				read: "read";
+				records: "records";
 				start: "start";
 				unnamed: "unnamed";
 			}>;
@@ -74337,6 +74339,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: {
 				cursor?: string | undefined;
 				limit?: number | undefined;
+				marketKey?: string | undefined;
 				status?: "active" | "archived" | "draft" | "paused" | undefined;
 				workspaceId?: string | null | undefined;
 			} | undefined;
@@ -77820,7 +77823,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				subjectId?: string | undefined;
 				target?: {
 					id: string;
-					kind: "document" | "track";
+					kind: "document" | "session" | "track";
 				} | undefined;
 				workspaceId?: string | null | undefined;
 			};
@@ -80652,6 +80655,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				entityId: string;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;

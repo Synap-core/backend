@@ -23,7 +23,10 @@
  *  - for an automation an agent owns, that agent's person (`personOfOwner`,
  *    as the write floor reads it);
  *  - NOT a pod admin: administering the pod does not make the owner's
- *    accounts theirs. They pause, archive or delete it, or copy it.
+ *    accounts theirs. They pause, archive or delete it, or copy it. The one
+ *    setting a pod admin also changes is what its runs read
+ *    (`triggerConfig.readScope`): it decides who may read the run, not what
+ *    the owner's accounts do.
  */
 import { TRPCError } from "@trpc/server";
 import {
@@ -35,7 +38,10 @@ import {
   SUB_AUTOMATION_OTHER_OWNER,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
+import { AUTOMATION_READ_SCOPE_KEY } from "@synap-core/types/automations";
 import { canRead, userPrincipal } from "../../access/door.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import { personNameOf } from "../../utils/record-write-rule.js";
 import { flowUsesOwnerAccounts } from "./outward-flow.js";
 
@@ -64,7 +70,9 @@ export async function assertOwnerChangesAutomation(
     metadata?: unknown;
     state?: unknown;
     status?: string;
-  }
+  },
+  /** The stored trigger, for the one change a pod admin may make. */
+  existing?: { triggerConfig: unknown }
 ): Promise<void> {
   const changesWhatItDoes =
     change.triggerType !== undefined ||
@@ -75,10 +83,51 @@ export async function assertOwnerChangesAutomation(
     (change.status !== undefined && change.status !== "paused");
   if (!changesWhatItDoes) return;
   if (await ownedByPerson(database, ownerId, userId)) return;
+  if (
+    userId &&
+    existing &&
+    changesOnlyReadScope(change, existing.triggerConfig) &&
+    (await isPodAdmin(userId))
+  ) {
+    return;
+  }
   throw new TRPCError({
     code: "FORBIDDEN",
     message: OWNER_CHANGES_AUTOMATION_MESSAGE,
   });
+}
+
+/** The change is the trigger's `readScope` and nothing else. */
+function changesOnlyReadScope(
+  change: {
+    triggerType?: unknown;
+    triggerConfig?: unknown;
+    flowDefinition?: unknown;
+    metadata?: unknown;
+    state?: unknown;
+    status?: string;
+  },
+  stored: unknown
+): boolean {
+  if (
+    change.triggerConfig === undefined ||
+    change.triggerType !== undefined ||
+    change.flowDefinition !== undefined ||
+    change.metadata !== undefined ||
+    change.state !== undefined ||
+    (change.status !== undefined && change.status !== "paused")
+  ) {
+    return false;
+  }
+  const rest = (config: unknown): string => {
+    const bag =
+      config && typeof config === "object" && !Array.isArray(config)
+        ? { ...(config as Record<string, unknown>) }
+        : {};
+    delete bag[AUTOMATION_READ_SCOPE_KEY];
+    return stableStringify(bag);
+  };
+  return rest(change.triggerConfig) === rest(stored);
 }
 
 /** Why a member who is not the owner cannot start this one by hand. */

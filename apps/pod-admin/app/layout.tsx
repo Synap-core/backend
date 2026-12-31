@@ -6,6 +6,7 @@ import { headers } from "next/headers";
 import "./synap-tokens.css";
 import "./globals.css";
 import { Providers } from "./providers";
+import { TranslationGuard } from "./_lib/translation-guard";
 import { DesktopWindowProvider } from "./_lib/desktop-window";
 import { isDesktopWindow } from "../lib/desktop-window";
 import { navCollapsedScript } from "../lib/nav-collapsed";
@@ -17,6 +18,7 @@ import {
   PUBLIC_PAGE_COPY,
   PUBLIC_PAGE_HEADER,
   publicCopyLocale,
+  servedLang,
 } from "../lib/public-copy";
 
 export const metadata: Metadata = {
@@ -34,9 +36,11 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // `lang` is English on the server: this layout cannot read the person's
-  // session. `ConsoleLocaleProvider` sets it from `users.me.locale` on the
-  // client, with the catalog language (rule i18n §4).
+  // `lang` is the language the served page is written in: the reader's own
+  // (their browser's) on a published copy, sign-in, an invite and a consent,
+  // else English, which the console speaks until `users.me.locale` answers.
+  // From there `ConsoleLocaleProvider` / `ReaderLocaleScope` move the words
+  // and `lang` together (rule i18n §4).
   // The proxy sets the identity on every page it gates (and overwrites any
   // client-sent value there); it keys the query cache this browser keeps.
   const h = await headers();
@@ -55,7 +59,7 @@ export default async function RootLayout({
   // stylesheet of custom properties, or null for the console's own look.
   const themeCss = await themeStylesheet();
   return (
-    <html lang={publicLocale ?? "en"} suppressHydrationWarning>
+    <html lang={servedLang(h)} suppressHydrationWarning>
       <body
         suppressHydrationWarning
         className="bg-background text-foreground antialiased min-h-screen font-sans"
@@ -67,6 +71,7 @@ export default async function RootLayout({
           />
         ) : null}
         <script dangerouslySetInnerHTML={{ __html: navCollapsedScript() }} />
+        <TranslationGuard />
         <Providers
           podUrl={serverPodUrl()}
           identityId={publicPage ? null : identityId}
