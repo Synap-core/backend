@@ -48,6 +48,7 @@
  * a `failed` progress event, and a reconnect nudge for an auth failure.
  */
 
+import { keepConnectionRecordsPrivate } from "./private-landing.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createLogger } from "@synap-core/core";
@@ -2436,6 +2437,26 @@ export async function runConnectionSync(opts: {
           unplaced.push(run);
           continue;
         }
+      }
+      // One person's connection lands privately unless its owner chose a
+      // space; a connection that landed records before this rule keeps a
+      // space only its owner reads (`private-landing.ts`).
+      try {
+        if (
+          await keepConnectionRecordsPrivate(ctx, {
+            firstLanding: !state.cursor,
+            landedPrivate: state.landedPrivate === true,
+          })
+        ) {
+          await patchKindState(ctx, {
+            landedPrivate: true,
+            ...(handler.landing ? { landedIn: null } : {}),
+          });
+        }
+      } catch (err) {
+        await run.fail(err);
+        unplaced.push(run);
+        continue;
       }
       (state.cursor ? steady : initial).push(run);
     }

@@ -88,6 +88,7 @@ import {
   type AnchoredCommentPlan,
 } from "../../utils/anchored-comment-turn.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
+import { conversationSessionWhere } from "../../services/focus-sessions/session-room.js";
 import {
   planCaptureCommentTurn,
   withCaptureTurnEntries,
@@ -494,7 +495,7 @@ export const sendMessageProcedure = protectedProcedure
       try {
         const activeFocusSession = await db.query.focusSessions.findFirst({
           where: and(
-            eq(focusSessions.channelId, channelId),
+            conversationSessionWhere(channelId, userId),
             eq(focusSessions.status, "active")
           ),
           columns: { id: true },

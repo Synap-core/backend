@@ -129,7 +129,10 @@
  *      page, a generated cell, a review, a board) is refused 403
  *      `FRAME_READ_SYNAP_ONLY`, logged refused, even when it declares the
  *      read. The install door refuses such a bundle first
- *      (`RENDERER_BUNDLE_ROOM_NOT_SYNAP`).
+ *      (`RENDERER_BUNDLE_ROOM_NOT_SYNAP`). A read any surface may make whose
+ *      procedure also carries a conversation (`FRAME_READS_WITH_WORDS`) is
+ *      answered whole to those three, and without what was said to the rest
+ *      (`frame-said.ts`).
  *  15. A ROOM (`{kind: "room", channelId}`, founder, 20 Dec 2026, the room
  *      package, plan 958051ce): the room a pod app draws on its own site
  *      (the SDK's room handlers) for ONE conversation. The door reads the
@@ -290,6 +293,7 @@ import {
 import { shortMemo } from "./short-memo.js";
 import { judgeRoomRead, type RoomVerdict } from "./frame-room-grant.js";
 import { barMissingIn, barReadsSpace } from "./frame-bar-grant.js";
+import { FRAME_READS_WITH_WORDS } from "./frame-said.js";
 import { TRPCError } from "@trpc/server";
 import {
   assertUserRateLimit,
@@ -615,7 +619,7 @@ export async function isCommandBarCell(
  * `generated`), its key is `cell:<slug>:<key>`, and that bundle's source is
  * `synap` (`FRAME_ROOM_SOURCE`), or, on a lab pod only, a preview of it
  * (`isLabPreviewSource`). One small read of the bundles table, made only for a
- * Synap-only op.
+ * Synap-only op, or one that also carries words (`FRAME_READS_WITH_WORDS`).
  */
 export async function isSynapBundleCell(
   typeKey: string,
@@ -1521,14 +1525,16 @@ export async function frameRead(
   // A conversation is read only by Synap's own bundle, the person's own
   // draft (14) or an app's room of that one conversation (15, its reads
   // pinned to its channel), whatever the surface declares.
-  const synapOnlyRefused =
-    isCellBridgeSynapOnlyReadOp(op) &&
-    input.surface.kind !== "draft" &&
-    input.surface.kind !== "room" &&
-    !(
-      input.surface.kind === "cell" &&
-      (await isSynapBundleCell(input.surface.typeKey, surface.cellRow))
-    );
+  // The same three get what was said in a read any surface may make
+  // (`frame-said.ts`); another gets that read without it.
+  const synapOnly = isCellBridgeSynapOnlyReadOp(op);
+  const synapOwn =
+    (synapOnly || FRAME_READS_WITH_WORDS.has(op)) &&
+    (input.surface.kind === "draft" ||
+      input.surface.kind === "room" ||
+      (input.surface.kind === "cell" &&
+        (await isSynapBundleCell(input.surface.typeKey, surface.cellRow))));
+  const synapOnlyRefused = synapOnly && !synapOwn;
   // A room read: the key's permissions for the op and the tie of an object it
   // names to this room, judged only for a declared read (an undeclared one is
   // refused below, reading nothing), and before the log, so a refusal is
@@ -1774,7 +1780,7 @@ export async function frameRead(
     return runAcrossProjectSpaces(
       input.projectId,
       projectSpaces.ids,
-      (ws) => runFrameReadOp(ctx, op, params, ws),
+      (ws) => runFrameReadOp(ctx, op, params, ws, null, { synapOwn }),
       projectSpaces.names
     );
   }
@@ -1785,6 +1791,7 @@ export async function frameRead(
     narrowSpace ?? surface.workspaceId,
     projectFilter,
     {
+      synapOwn,
       placedWholeGraph: await placedWholeGraphFor(op, input.surface),
       ...(surfaceDocumentId ? { documentId: surfaceDocumentId } : {}),
       ...(op === "data.spaces" && !surface.workspaceId

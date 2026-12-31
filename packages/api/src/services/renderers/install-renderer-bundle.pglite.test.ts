@@ -135,6 +135,7 @@ vi.mock("../cells/install-cell-from-definition.js", async (importOriginal) => {
 });
 
 import { sql } from "drizzle-orm";
+import { runWithActingAgent } from "@synap/database";
 import {
   apiKeys,
   podMembers,
@@ -2082,6 +2083,24 @@ describe("installRendererBundle as a lab preview (UI loop D1)", () => {
       source: "lab-preview",
       version: "lab-preview-abc123",
     });
+    vi.unstubAllEnvs();
+  });
+
+  it("on a lab an agent may preview; an install that is not a preview still refuses it", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const refused = await runWithActingAgent("agent-1", () =>
+      installRendererBundle(bundle(), {
+        userId: "user-1",
+        source: "synap",
+        version: "1.0.0",
+      })
+    ).catch((e) => e);
+    expect((refused as { code?: string }).code).toBe("FORBIDDEN");
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    const out = await runWithActingAgent("agent-1", () => preview(bundle()));
+    expect(out.version).toBe("lab-preview-abc123");
     vi.unstubAllEnvs();
   });
 

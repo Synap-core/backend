@@ -106,6 +106,12 @@ import { TRPCError } from "@trpc/server";
 import type { Context } from "../../types/context.js";
 import type { ObjectScope } from "../retrieval/object-scope.js";
 import { resolveProfileLifecycle } from "../lifecycle/board-lens.js";
+import {
+  askWithoutWords,
+  leanWithoutWords,
+  sessionRowWithoutWords,
+  signalsWithoutWords,
+} from "./frame-said.js";
 
 type Params = Record<string, CellBridgeParamValue>;
 
@@ -658,8 +664,14 @@ export async function runFrameReadOp(
      * took it from the surface (`frameSurfaceDocumentId`), never a param.
      */
     documentId?: string;
+    /**
+     * The surface is Synap's own (rule 14 of the door): it gets what was said too.
+     * Absent = it does not (`frame-said.ts`).
+     */
+    synapOwn?: boolean;
   }
 ): Promise<unknown> {
+  const words = surface?.synapOwn === true;
   if (projectFilter) {
     if (!workspaceId) {
       throw badRequest(`"${op}": a project filter needs a space.`);
@@ -839,8 +851,8 @@ export async function runFrameReadOp(
     case "attention.needsYou": {
       const { signalsRouter } = await import("../../routers/signals.js");
       const caller = signalsRouter.createCaller(ctx);
-      const one = (profileSlug: string) =>
-        caller.list(
+      const one = async (profileSlug: string) => {
+        const read = await caller.list(
           defined({
             lens: "needs-you" as const,
             profileSlug,
@@ -849,6 +861,8 @@ export async function runFrameReadOp(
             workspaceId: ws,
           }) as never
         );
+        return words ? read : signalsWithoutWords(read);
+      };
       const keys = batchKeys(op, p, "profileSlugs", "profileSlug");
       return keys
         ? runFrameBatch(keys, one)
@@ -869,7 +883,7 @@ export async function runFrameReadOp(
         await import("../../routers/focus-sessions.js");
       const profileSlug = str(p.profileSlug);
       const entityId = str(p.entityId);
-      return focusSessionsRouter.createCaller(ctx).list(
+      const rows = await focusSessionsRouter.createCaller(ctx).list(
         defined({
           subject: profileSlug
             ? { profileSlug }
@@ -883,6 +897,7 @@ export async function runFrameReadOp(
           workspaceId: ws,
         }) as never
       );
+      return words ? rows : rows.map(sessionRowWithoutWords);
     }
     case "lifecycle.home": {
       const { lifecycleRouter } = await import("../../routers/lifecycle.js");
@@ -905,7 +920,7 @@ export async function runFrameReadOp(
       const refusal = cellBridgeReadRefusal(op, { workspaceId });
       if (refusal || !ws) throw badRequest(refusal ?? `"${op}" needs a space.`);
       const { signalsRouter } = await import("../../routers/signals.js");
-      return signalsRouter.createCaller(ctx).list(
+      const page = await signalsRouter.createCaller(ctx).list(
         defined({
           lens: "page" as const,
           workspaceId: ws,
@@ -913,6 +928,7 @@ export async function runFrameReadOp(
           since: str(p.since),
         }) as never
       );
+      return words ? page : signalsWithoutWords(page);
     }
     case "documents.get": {
       const { documentsRouter } = await import("../../routers/documents.js");
@@ -966,7 +982,7 @@ export async function runFrameReadOp(
       const id = required(op, "an id", str(p.id));
       const lean = await focusSessionsRouter.createCaller(ctx).getLean({ id });
       return sessionGetAnswer(
-        lean,
+        words ? lean : leanWithoutWords(lean),
         await readSessionProcess(id).catch((err: unknown) => {
           logger.warn(
             { err, sessionId: id },
@@ -982,10 +998,11 @@ export async function runFrameReadOp(
     case "sessions.ask": {
       const { focusSessionsRouter } =
         await import("../../routers/focus-sessions.js");
-      return focusSessionsRouter.createCaller(ctx).askSlot({
+      const ask = await focusSessionsRouter.createCaller(ctx).askSlot({
         id: required(op, "an id", str(p.id)),
         slot: required(op, "a slot", str(p.slot)),
       });
+      return words ? ask : askWithoutWords(ask);
     }
     // The questions waiting on the viewer (frame contract 63): the owed read
     // in the door's space, narrowed to the project under a filter (the space

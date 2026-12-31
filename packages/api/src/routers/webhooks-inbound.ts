@@ -23,7 +23,6 @@ import {
   webhookSubscriptions,
   resolveVaultSecret,
   parseVaultReference,
-  resolveIdentity,
   ProfileResolutionService,
   recordInboundDelivery,
   type RecordInboundDeliveryInput,
@@ -63,6 +62,7 @@ import {
   type ParticipantLookupRecord,
 } from "../services/connectors/inbound-recorder.js";
 import { resolveParticipant } from "../services/connectors/participant-lookup.js";
+import { senderConversation } from "../services/connectors/sender-conversation.js";
 import { recordAcceptedRelation } from "../services/connectors/linkedin-reach-sync.js";
 import { accountHomeWorkspace } from "../services/connectors/account-home-workspace.js";
 import {
@@ -1194,25 +1194,16 @@ type StoredMailgunEmail = z.infer<typeof storedMailgunEmail>;
 async function actOnMailgunEmail(row: StoredInboundDelivery): Promise<void> {
   const email = storedMailgunEmail.parse(row.payload);
 
-  // Resolve the sender to an existing client entity via the strong `email`
-  // signal. Unresolved → fall back to the sender email as the channel key
+  // The sender's conversation: an existing one goes on by its own key; a new
+  // one is keyed by the client the email matches, else the email itself
   // (unlinked channel, same posture as the Fireflies unlinked-transcript path).
-  let resolvedClientEntityId: string | null = null;
-  try {
-    const resolution = await resolveIdentity(db, {
-      userId: row.userId,
-      signals: [{ type: "email", value: email.senderEmail }],
-    });
-    if (resolution.match === "strong" && resolution.entity) {
-      resolvedClientEntityId = resolution.entity.id;
-    }
-  } catch (err) {
-    logger.warn(
-      { err, senderEmail: email.senderEmail },
-      "mailgun webhook: identity resolution failed — falling back to sender-email channel"
-    );
-  }
-  const externalId = resolvedClientEntityId ?? email.senderEmail;
+  const conversation = await senderConversation({
+    provider: "mailgun",
+    userId: row.userId,
+    email: email.senderEmail,
+  });
+  const externalId = conversation.externalId;
+  const resolvedClientEntityId = conversation.contextEntityId;
 
   const result = await recordInboundMessage({
     provider: "mailgun",

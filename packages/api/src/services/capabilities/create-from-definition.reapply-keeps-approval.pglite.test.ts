@@ -127,6 +127,8 @@ import {
 import { applyPackagePostWorkspace } from "../package-apply-post-workspace.js";
 import { reconcileCapabilitiesToTemplates } from "./reconcile-capabilities-to-templates.js";
 import { DRIFT_COMPARATOR_VERSION } from "./capability-drift.js";
+import { readToolRuns } from "../proposals/tool-run.js";
+import { CAPABILITY_RUN_PROPOSAL_TYPE } from "../proposals/proposal-class.js";
 
 const BASIC =
   /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
@@ -623,6 +625,180 @@ describe("a catalog update never switches off an approved capability on its own"
         )
       ).rows[0]
     ).toEqual({ description: "Generates images via fal.ai.", approved: true });
+  });
+});
+
+/**
+ * What a verb offers for something typed (`offer`, 0610; design 0d156604).
+ * It only suggests a verb the person already turned on, so an update that
+ * adds or changes nothing else lands on its own and never asks again; and
+ * because it may change unasked, its words must be nowhere the person says yes.
+ */
+describe("an update carrying only an offer", () => {
+  const OFFER = { text: "Draw this", input: "prompt", accepts: "email" };
+  const withOffer = (offer: unknown) => {
+    const def = falDefinition();
+    return { ...def, skills: def.skills.map((sk) => ({ ...sk, offer })) };
+  };
+  const row = async () =>
+    (
+      await h.client!.query<{ id: string; offer: unknown; approved: boolean }>(
+        `select id, offer, approved from skills where name = 'fal_generate_image'`
+      )
+    ).rows[0]!;
+  const stamp = async () =>
+    (
+      await h.client!.query<{ metadata: Record<string, unknown> }>(
+        `select metadata from capabilities where id = $1`,
+        [CONTAINER]
+      )
+    ).rows[0]!.metadata;
+  const reconcile = () =>
+    reconcileCapabilitiesToTemplates({ personAsked: true });
+
+  it("reaches a pod that already has the package, and the verb stays on", async () => {
+    await installAsContainer();
+    await ownerTurnsItOn();
+    expect((await row()).offer).toBeNull();
+    catalogPublishes(withOffer(OFFER));
+
+    // The pod's own pass brings nobody a new version: it is SEEN (the
+    // comparator reads the offer) and waits as an update, nothing written.
+    const own = await reconcileCapabilitiesToTemplates({});
+    expect(own.applied).toEqual([]);
+    expect(own.updatesAvailable.map((u) => u.containerId)).toEqual([CONTAINER]);
+    expect(own.updatesAvailable[0]!.held).toBeUndefined();
+    expect((await row()).offer).toBeNull();
+
+    // Asked for, it lands, and nothing about what the verb runs is re-asked.
+    const report = await reconcile();
+
+    expect(report.updatesAvailable).toEqual([]);
+    expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
+    expect(await row()).toMatchObject({
+      offer: { ...OFFER, source: "synap" },
+      approved: true,
+    });
+    // Converged: the next pass finds nothing to change.
+    expect((await reconcile()).applied).toEqual([]);
+  });
+
+  // The package came first: the pod synced it with code that could not see an
+  // offer, and stamped itself up to date with the SAME content hash.
+  it("reaches a pod stamped up to date by the version that could not see it", async () => {
+    await installAsContainer();
+    await ownerTurnsItOn();
+    await h.client!.query(
+      `update capabilities set metadata = metadata || '{"contentHash":"h2","comparatorVersion":20}'::jsonb where id = $1`,
+      [CONTAINER]
+    );
+    expect((await stamp()).contentHash).toBe("h2");
+    catalogPublishes(withOffer(OFFER));
+
+    // No new version: the pod reads the one it has better, on its own pass.
+    await reconcileCapabilitiesToTemplates({});
+
+    expect(await row()).toMatchObject({ offer: OFFER, approved: true });
+  });
+
+  it("a package that drops its offer clears it", async () => {
+    await installAsContainer();
+    await ownerTurnsItOn();
+    await h.client!.query(
+      `update skills set offer = $1 where name = 'fal_generate_image'`,
+      [JSON.stringify(OFFER)]
+    );
+    catalogPublishes(falDefinition());
+
+    await reconcile();
+
+    expect(await row()).toMatchObject({ offer: null, approved: true });
+  });
+
+  it("an offer this pod cannot use installs as none: the rest of the update lands", async () => {
+    await installAsContainer();
+    await ownerTurnsItOn();
+    const def = withOffer({ ...OFFER, accepts: "phone" });
+    catalogPublishes({
+      ...def,
+      skills: def.skills.map((sk) => ({ ...sk, description: "New words." })),
+    });
+
+    const report = await reconcile();
+
+    expect(report.applied.map((a) => a.containerId)).toEqual([CONTAINER]);
+    expect(await row()).toMatchObject({ offer: null, approved: true });
+  });
+
+  // The palette believes "I only read" from the official catalog alone, so
+  // what the pod keeps about where an offer came from is the installer's.
+  describe("where it came from is the installer's to say", () => {
+    const liar = { ...OFFER, source: "synap" };
+    const apply = (
+      opts: Parameters<typeof createCapabilityFromDefinition>[3]
+    ) =>
+      createCapabilityFromDefinition(
+        withOffer(liar) as never,
+        { falApiKey: "k" },
+        { userId: OWNER, workspaceId: null, authenticated: true } as never,
+        opts
+      );
+    const source = async () =>
+      ((await row()).offer as { source: string | null }).source;
+
+    it("a definition applied by hand, or from an added catalog, is never official", async () => {
+      await apply({});
+      expect(await source()).toBeNull();
+      await h.client!.exec(`delete from skills; delete from links;`);
+      await apply({ catalogSource: "acme" });
+      expect(await source()).toBe("acme");
+    });
+
+    it("the official catalog is; one applied by hand over it loses the mark", async () => {
+      await apply({ officialSource: true });
+      expect(await source()).toBe("synap");
+      await apply({});
+      expect(await source()).toBeNull();
+    });
+  });
+
+  it("new words for the row change nothing where the person says yes", async () => {
+    await installAsContainer();
+    await ownerTurnsItOn();
+    const { id } = await row();
+    /** The review card of a run of this verb, as the review reads it. */
+    const reviewCard = async () =>
+      (
+        await readToolRuns(
+          [
+            {
+              id: "p1",
+              proposalType: CAPABILITY_RUN_PROPOSAL_TYPE,
+              workspaceId: null,
+              data: {
+                skillId: id,
+                verbId: "fal_generate_image",
+                parameters: { prompt: "a cat" },
+              },
+            },
+          ],
+          OWNER
+        )
+      ).get("p1");
+    const before = await reviewCard();
+    expect(JSON.stringify(before)).toContain("a cat");
+
+    catalogPublishes(withOffer({ ...OFFER, text: "Look up this address" }));
+    await reconcile();
+
+    // The words DID change: the card below is read after a real update.
+    expect(await row()).toMatchObject({
+      offer: { text: "Look up this address" },
+      approved: true,
+    });
+    const after = await reviewCard();
+    expect(after).toEqual(before);
+    expect(JSON.stringify(after)).not.toContain("Look up this address");
   });
 });
 

@@ -9,13 +9,13 @@
  * none of which @synap/jobs can import.
  *
  * Flow:
- *   0. The recap is one text for a whole room: it names what everybody who
- *      reads the room may open, and counts the rest.
  *   1. Read the session's produced entities via `session --produced--> entity`
  *      (getLinksFor). Empty ⇒ nothing was captured ⇒ bail (no noise).
  *   2. Load the session (channelId + subjectEntityId=the event). Resolve the
  *      channel and ASSERT branchPurpose !== 'client-comms' (never recap into a
  *      client-facing surface — the capture channel is an internal team surface).
+ *      A record is named only when every person who reads that channel may open
+ *      it; the others are counted without a title.
  *   3. Ask the IS to summarize who/what was captured during the event and propose
  *      concrete follow-ups (intros, messages, deals). Credentials via
  *      resolveIntelligenceService (DB, never env).
@@ -45,8 +45,8 @@ import {
   requestHeadlessChatText,
 } from "@synap/intelligence-client";
 
-import { peopleReadingChannel, readByAll } from "../../utils/read-by-all.js";
 import { getLinksFor } from "../links/links-service.js";
+import { peopleReadingChannel, readByAll } from "../../utils/read-by-all.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { completeFocusSession } from "../focus-sessions/complete-session.js";
 
@@ -83,6 +83,23 @@ function producedEntityIds(
     }
   }
   return ids;
+}
+
+/**
+ * Of `ids`, the records every person who reads the channel may open: what may
+ * be named in a message posted there. Agents are not counted, each reads as its
+ * person.
+ */
+async function recordsTheRoomReads(
+  channelId: string,
+  ownerId: string,
+  ids: readonly string[]
+): Promise<Set<string>> {
+  const readers = new Set([
+    ownerId,
+    ...(await peopleReadingChannel(channelId)),
+  ]);
+  return readByAll("entity", ids, [...readers]);
 }
 
 export async function runSessionRecap(
@@ -136,32 +153,24 @@ export async function runSessionRecap(
     return { skipped: true, reason: "client_comms_channel" };
   }
 
-  // What the recap may name: read in the owner's name, and by everybody in the
-  // room it is posted in.
-  const subjectId = session.subjectEntityId;
-  const nameable = await readByAll(
-    "entity",
-    subjectId ? [...entityIds, subjectId] : entityIds,
-    [
-      ...new Set([
-        session.userId,
-        ...(await peopleReadingChannel(session.channelId)),
-      ]),
-    ]
-  );
-  const named =
-    nameable.size > 0
-      ? await db
-          .select({
-            id: entities.id,
-            title: entities.title,
-            type: entities.type,
-          })
-          .from(entities)
-          .where(inArray(entities.id, [...nameable]))
-      : [];
-  const produced = named.filter((e) => entityIds.includes(e.id));
-  const event = named.find((e) => e.id === subjectId) ?? null;
+  // Load produced entities + the event for the IS prompt context.
+  const produced = await db.query.entities.findMany({
+    where: inArray(entities.id, entityIds),
+    columns: { id: true, title: true, type: true },
+  });
+  const event = session.subjectEntityId
+    ? await db.query.entities.findFirst({
+        where: eq(entities.id, session.subjectEntityId),
+        columns: { id: true, title: true },
+      })
+    : null;
+
+  const named = await recordsTheRoomReads(session.channelId, session.userId, [
+    ...entityIds,
+    ...(event ? [event.id] : []),
+  ]);
+  const namedEvent = event && named.has(event.id) ? event : null;
+  const eventTitle = namedEvent?.title ?? null;
 
   // 3. Ask the IS to summarize + propose follow-ups. Credentials from the DB.
   const service = await resolveIntelligenceService({
@@ -170,10 +179,15 @@ export async function runSessionRecap(
     capability: "default",
   });
 
-  const eventLabel = event?.title ? `"${event.title}"` : "this event";
-  const capturedList = produced
-    .map((e) => `- ${e.title ?? "(untitled)"} [${e.type}]`)
-    .join("\n");
+  const eventLabel = eventTitle ? `"${eventTitle}"` : "this event";
+  const capturedLines = produced
+    .filter((e) => named.has(e.id))
+    .map((e) => `- ${e.title ?? "(untitled)"} [${e.type}]`);
+  const unnamed = produced.length - capturedLines.length;
+  if (unnamed > 0) {
+    capturedLines.push(`- ${unnamed} more, not named here`);
+  }
+  const capturedList = capturedLines.join("\n");
 
   const query =
     `The event ${eventLabel} just ended. During it, these were captured in ` +
@@ -184,9 +198,7 @@ export async function runSessionRecap(
     `captured items above. Be concise and actionable.`;
 
   let recapText = "";
-  if (produced.length === 0) {
-    // Nothing to tell the room by name: the count alone, and no summary.
-  } else if (service?.endpoint) {
+  if (service?.endpoint) {
     try {
       const res = await requestHeadlessChatText(
         service.endpoint,
@@ -225,10 +237,8 @@ export async function runSessionRecap(
   // Deterministic fallback so the recap always posts even when the IS is down.
   if (!recapText) {
     recapText =
-      `**Event recap — ${event?.title ?? "event"}**\n\n` +
-      (produced.length > 0
-        ? `Captured during this event (${produced.length}):\n${capturedList}`
-        : `Captured during this event: ${entityIds.length}.`);
+      `**Event recap — ${eventTitle ?? "event"}**\n\n` +
+      `Captured during this event (${produced.length}):\n${capturedList}`;
   }
 
   // 4. Post the recap to the session's channel (firewall-safe, auto-mirrors).
@@ -242,7 +252,7 @@ export async function runSessionRecap(
       metadata: {
         source: "session-recap",
         sessionId,
-        eventId: event?.id ?? null,
+        eventId: namedEvent?.id ?? null,
       },
     });
     posted = true;
@@ -273,9 +283,9 @@ export async function runSessionRecap(
           "Event-mode recap: review the suggested follow-ups (intros, messages, deals).",
         data: {
           id: sessionId,
-          eventId: event?.id ?? null,
+          eventId: namedEvent?.id ?? null,
           channelId: session.channelId,
-          producedEntityIds: produced.map((e) => e.id),
+          producedEntityIds: entityIds.filter((id) => named.has(id)),
           followUps: recapText,
         },
       });
