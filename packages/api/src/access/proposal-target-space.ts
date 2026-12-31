@@ -3,10 +3,11 @@
  *
  * A space reads requests about its own things only. So the target's own row
  * says where its request is filed (its space, or none), whatever space the
- * caller names; the caller's space places only what does not exist yet, and
- * the kinds that have no row of their own here (a capability, a send).
+ * caller names; the caller's space places only what a CREATE makes, and the
+ * kinds that have no row of their own here (a capability, a send).
  *
- * A target that is not there and one its caller may not read get one answer.
+ * The caller reads the target when their person does AND their key's grant
+ * does. One that is not there and one they may not read get one answer.
  */
 import {
   and,
@@ -26,9 +27,9 @@ import {
   views,
 } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
-import { isCompositeProposalData } from "@synap-core/types/proposals";
 import { readByAll } from "../utils/read-by-all.js";
 import { AccessContext } from "./context.js";
+import { grantReadPredicate } from "./grant-read.js";
 import { scopedDb } from "./scoped-db.js";
 
 /** The kinds kept in a space, each with its table. */
@@ -97,7 +98,15 @@ async function placeOf(
         : null;
   if (own) {
     const read = await readByAll(own, [id], [userId]);
-    return { workspaceId: row.workspaceId, readable: read.has(id) };
+    const [granted] = await db
+      .select({ id: table.id })
+      .from(table)
+      .where(and(eq(table.id, id), grantReadPredicate(table, userId)))
+      .limit(1);
+    return {
+      workspaceId: row.workspaceId,
+      readable: read.has(id) && Boolean(granted),
+    };
   }
   const [read] = await db
     .select({ id: table.id })
@@ -133,9 +142,8 @@ export async function proposalTargetSpace(input: {
 }): Promise<TargetSpaceVerdict> {
   const named = { ok: true, workspaceId: input.workspaceId } as const;
   const payload = payloadOf(input.data);
-  // What it makes does not exist yet: a new thing, or a plan's things.
-  const makes =
-    input.action === "create" || isCompositeProposalData(input.data as never);
+  // Only a create names what does not exist yet.
+  const makes = input.action === "create";
 
   let kind: PlacedKind;
   let ids: string[];
@@ -185,7 +193,7 @@ export async function proposalTargetSpace(input: {
     ) {
       const on = await placeOf("entity", record, input.userId);
       if (!on?.readable) return NOT_FOUND;
-      spaces.add(on.workspaceId ?? input.workspaceId);
+      spaces.add(on.workspaceId);
       continue;
     }
     return NOT_FOUND;

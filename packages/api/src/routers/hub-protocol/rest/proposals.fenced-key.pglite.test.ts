@@ -265,6 +265,14 @@ const KEYS = {
     principal: AGENT,
     person: OWNER,
   },
+  /** A key limited to CRM of a person who is not in CRM. */
+  crmNoSeat: {
+    id: randomUUID(),
+    permissions: ["entity.*.read", "entity.*.update"],
+    workspaceIds: [CRM],
+    principal: TEAMMATE,
+    person: TEAMMATE,
+  },
   /** The owner's agent, unbounded (`*`): not limited to spaces. */
   full: {
     id: randomUUID(),
@@ -678,6 +686,44 @@ describe("a request is filed in the space its target is kept in", () => {
       (await post("full", update(IN_CRM, { data: { id: record } }))).status
     ).toBe(404);
     expect(await proposalCount()).toBe(before);
+  });
+
+  it("only a create may name what is not there, whatever the change carries", async () => {
+    const before = await proposalCount();
+    for (const [proposalType, data] of [
+      ["update", { title: "x" }],
+      ["delete", {}],
+      [
+        "capture.graph",
+        {
+          operations: [
+            {
+              op: "create_entity",
+              ref: "a",
+              title: "x",
+              profileSlug: "person",
+            },
+          ],
+        },
+      ],
+    ] as const) {
+      const res = await post("full", {
+        targetType: "entity",
+        targetId: randomUUID(),
+        proposalType,
+        workspaceId: CRM,
+        data,
+      });
+      expect(res.status, proposalType).toBe(404);
+    }
+    expect(await proposalCount()).toBe(before);
+  });
+
+  it("the key's grant is not enough: its person must read the target too", async () => {
+    const before = await proposalCount();
+    expect((await post("crmNoSeat", update(IN_CRM))).status).toBe(404);
+    expect(await proposalCount()).toBe(before);
+    expect((await post("crm", update(IN_CRM))).status).toBe(200);
   });
 
   it("one that cannot be resolved is refused as such", async () => {
