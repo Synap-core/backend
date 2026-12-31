@@ -22,7 +22,7 @@ const NOTES_INTERACTION = {
   // The date only moves forward and moves no status, so it cannot loop.
   ...HEARS_EVERY_FACT,
   alwaysOn: {
-    why: "Without it \u201clast spoke to\u201d goes stale, and people you just talked to look neglected.",
+    why: "Without it the last shared contact date goes stale, and people just talked to look neglected.",
   },
   source: "built_in",
   area: "things",
@@ -77,8 +77,7 @@ export const THINGS_REACTIONS: readonly BuiltInReaction<"things">[] = [
     // Only the links an interaction is read from: any other link, by far the
     // most, queues nothing.
     id: "builtin:linked-meeting-notes-last-spoke",
-    title:
-      "A meeting or a talk you link updates when you last spoke to someone",
+    title: "A meeting or a talk you link updates the last shared contact date",
     when: {
       on: "fact",
       type: [OperationalEventTypes.RELATION_CREATED.type],
@@ -89,8 +88,7 @@ export const THINGS_REACTIONS: readonly BuiltInReaction<"things">[] = [
   },
   {
     id: "builtin:sent-outreach-notes-last-spoke",
-    title:
-      "An outreach sent or answered updates when you last spoke to someone",
+    title: "An outreach sent or answered updates the last shared contact date",
     when: {
       subjectType: "entity",
       profileSlug: [OUTREACH_TOUCH_KIND],

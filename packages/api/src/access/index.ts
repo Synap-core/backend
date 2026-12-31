@@ -24,6 +24,8 @@ import "./registry.js";
 // / entity's ONE room is visible exactly when the object is) — built from the
 // rules registered above.
 import "../utils/object-room-floors.js";
+// …and who would learn of a date a private source puts on a record.
+import "../utils/interaction-audience.js";
 
 export { AccessContext, accessFor, type Actor } from "./context.js";
 export {

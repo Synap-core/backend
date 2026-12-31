@@ -206,7 +206,7 @@ export function reactionDoWords(r: ReactionDeclaration): string {
     case "create_next_occurrence":
       return "gets its next occurrence, if it repeats (at most one)";
     case "note_interaction":
-      return "updates when you last spoke to the people it names";
+      return "updates the last shared contact date of the people it names";
     case "tell_other_rooms":
       return "is noted in the other rooms that name it";
     case "ask":

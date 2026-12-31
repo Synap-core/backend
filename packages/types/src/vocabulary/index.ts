@@ -229,6 +229,12 @@ export function sentenceCasePlural(plural: string): string {
   return trimmed ? sentenceCaseWords(trimmed) : "";
 }
 
+/**
+ * The stored last-contact date (`lastInteractionAt`), as every surface names
+ * it: it counts shared contact only, so "never" is not "never spoken to".
+ */
+export const LAST_SHARED_CONTACT_LABEL = "Last shared contact";
+
 /** The per-word sentence-case rule both doors share (first word capitalized). */
 function sentenceCaseWords(text: string): string {
   return text

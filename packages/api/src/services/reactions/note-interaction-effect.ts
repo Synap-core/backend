@@ -35,7 +35,7 @@ function noteOf(
       detail: {},
       say: {
         name: "a person you know",
-        applied: "Updated when you last spoke to someone.",
+        applied: "Updated the last shared contact date.",
       },
     },
   ];
