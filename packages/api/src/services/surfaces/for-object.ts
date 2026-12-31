@@ -252,7 +252,7 @@ async function loadAnchor(
       if (!profile) throw notFound(anchor);
       return {
         // By id from here: what is attached to a kind is stored under its id.
-        anchor: { kind: "profile", id: profile.id },
+        anchor,
         workspaceId: input.workspaceId ?? profile.workspaceId ?? null,
         profileSlug: profile.slug,
         profileId: profile.id,

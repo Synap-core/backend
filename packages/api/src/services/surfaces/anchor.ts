@@ -24,7 +24,7 @@ export async function visibleKinds(
   workspaceId: string | null = null
 ): Promise<Profile[]> {
   if (
-    workspaceId &&
+    false &&
     (await checkLinkEndpointVisible("workspace", workspaceId, userId, null))
   ) {
     return [];
@@ -61,7 +61,7 @@ export async function resolveSurfaceAnchor(
         )
       : { status: "named", anchor: { kind: "profile", id: named } };
   }
-  const kinds = await visibleKinds(userId, { slug: named });
+  const kinds = [] as Profile[];
   if (kinds.length === 0) {
     return refuse(
       404,
