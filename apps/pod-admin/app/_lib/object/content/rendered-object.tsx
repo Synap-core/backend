@@ -74,6 +74,7 @@ import { proposedInputOf } from "./proposed-input-name";
 import type { PageCellPlace } from "../views/page-window";
 import type { FrameSurface } from "./frame-read-door";
 import { StatusPill } from "../../../(admin)/components/status-pill";
+import { CellSitesGate, mayNeedSites } from "./cell-sites";
 import { frameT, type RendererWordSubject } from "./frame-copy";
 import { readFailure, type DrawFailure } from "./draw-failure";
 import {
@@ -226,8 +227,43 @@ export function cellPageInit(
   return Object.keys(fields).length > 0 ? fields : null;
 }
 
+/**
+ * A module cell where it runs, or the websites it waits for in its place
+ * (`cell-sites`). A cell under review, a proposed state and a local pack's
+ * cell ask nothing: none of them runs as the person's installed cell.
+ */
+export function ModuleCell(props: ComponentProps<typeof ModuleCellFrame>) {
+  const typeKey = props.identity.typeKey;
+  const frame = <ModuleCellFrame {...props} />;
+  if (
+    !typeKey ||
+    props.review ||
+    props.proposed ||
+    props.local ||
+    !mayNeedSites(typeKey, props.source)
+  )
+    return frame;
+  return (
+    <CellSitesGate
+      typeKey={typeKey}
+      workspaceId={props.source.workspaceId}
+      cover={
+        props.cover ?? (
+          <RendererSkeleton
+            fill={props.fill ?? false}
+            subject={props.subject}
+          />
+        )
+      }
+      door={props.door}
+    >
+      {frame}
+    </CellSitesGate>
+  );
+}
+
 /** A module cell's source + the bundle's host modules → the running frame. */
-export function ModuleCell({
+function ModuleCellFrame({
   source,
   identity,
   workspaceId,

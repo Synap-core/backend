@@ -69,7 +69,14 @@ vi.mock("../../../../lib/trpc", () => ({
       ),
     },
     profiles: { getEffectiveRenderers: query(() => reads.effective) },
-    widgetDefinitions: { get: query(() => reads.cell, "cell") },
+    widgetDefinitions: {
+      get: query(() => reads.cell, "cell"),
+      // No cell here waits for a website (`cell-sites.dom.test.tsx` does).
+      sites: {
+        useQuery: () => ({ isLoading: false, isError: false, data: null }),
+      },
+      setSites: { useMutation: () => ({}) },
+    },
   },
 }));
 
