@@ -168,7 +168,9 @@ describe("the mail feed posts each email once", () => {
     h.refusedId = "m2";
     expect(await runMailFeed()).toMatchObject({ posted: 2, kept: false });
     h.refusedId = null;
-    expect(await runMailFeed()).toMatchObject({ posted: 0, kept: false });
+    // Nothing new to post: the run never reaches the channel, so it says
+    // nothing about keeping.
+    expect(await runMailFeed()).toMatchObject({ processed: 0, posted: 0 });
     expect(h.sent.filter((id) => id !== "suggestion").sort()).toEqual([
       "m1",
       "m3",
