@@ -42,6 +42,9 @@ import {
   isNull,
   membershipHolderIds,
   isEditedDefault,
+  GUEST_PROJECT_ROLE,
+  namesSubject,
+  ne,
   rolesOfSeats,
   type KeyReach,
   type TeamRoleView,
@@ -51,6 +54,8 @@ import {
   apps,
   devices,
   podMembers,
+  projectMembers,
+  projects,
   users,
   workspaceMembers,
   workspaces,
@@ -65,6 +70,7 @@ import { resolveLocale, type Locale } from "@synap-core/types/i18n";
 import {
   AREA_LEVELS,
   describedPermissions,
+  limitedOnProjects,
   memberRolePermissions,
   resolveHolderAccess,
   type AccessAreaId,
@@ -84,6 +90,7 @@ import {
   podAdminRolesOf,
   type PodAdminRole,
 } from "../utils/workspace-role.js";
+import { GRANT_READ_SPECS } from "../access/grant-read.js";
 import { liveGrantsOfPrincipal } from "./key-grant.js";
 import {
   heldGrantRolesOf,
@@ -401,89 +408,213 @@ async function hostedAgents(
   return { agents, total: rows.length };
 }
 
-/** A member: their role, as grants per space. */
-async function memberGrants(userId: string): Promise<{
-  grants: KeyAccessGrant[];
-  source: AccessSource;
-}> {
-  const podRole = await getPodAdminRole(userId);
-  if (podRole) return memberGrantsOf(podRole, []);
-  const rows = await db
-    .select({
-      workspaceId: workspaceMembers.workspaceId,
-      role: workspaceMembers.role,
-      teamRoleId: workspaceMembers.teamRoleId,
-    })
-    .from(workspaceMembers)
-    .where(inArray(workspaceMembers.userId, membershipHolderIds(userId)));
-  return memberGrantsOf(null, await withHeldRoles(rows));
+/** The seats of the people read (every person's when none is named). */
+async function memberSeatsOf(
+  userId?: string
+): Promise<(userId: string) => MemberSeats> {
+  const holders = userId ? membershipHolderIds(userId) : null;
+  const [spaces, onProjects, atPod] = await Promise.all([
+    db
+      .select({
+        userId: workspaceMembers.userId,
+        workspaceId: workspaceMembers.workspaceId,
+        role: workspaceMembers.role,
+        teamRoleId: workspaceMembers.teamRoleId,
+        invitedBy: workspaceMembers.invitedBy,
+      })
+      .from(workspaceMembers)
+      .where(holders ? inArray(workspaceMembers.userId, holders) : undefined),
+    // A guest's seat is no role given to a member (`nearestSeats`).
+    db
+      .select({
+        userId: projectMembers.userId,
+        projectId: projectMembers.projectId,
+        homeId: projects.workspaceId,
+        role: projectMembers.role,
+        teamRoleId: projectMembers.teamRoleId,
+      })
+      .from(projectMembers)
+      .leftJoin(projects, eq(projects.id, projectMembers.projectId))
+      .where(
+        and(
+          ne(projectMembers.role, GUEST_PROJECT_ROLE),
+          holders ? inArray(projectMembers.userId, holders) : undefined
+        )
+      ),
+    db
+      .select({
+        userId: podMembers.userId,
+        role: podMembers.podRole,
+        teamRoleId: podMembers.teamRoleId,
+      })
+      .from(podMembers)
+      .where(
+        and(
+          isNull(podMembers.removedAt),
+          holders ? inArray(podMembers.userId, holders) : undefined
+        )
+      ),
+  ]);
+  const held = await rolesOfSeats(db, [
+    ...spaces.map((r) => ({ kind: "space" as const, ...seatColumns(r) })),
+    ...onProjects.map((r) => ({ kind: "project" as const, ...seatColumns(r) })),
+    ...atPod.map((r) => ({ kind: "pod" as const, ...seatColumns(r) })),
+  ]);
+  const roleAt = (i: number) => held[i]!.role;
+  const seats = {
+    spaces: spaces.map((r, i) => ({
+      userId: r.userId,
+      workspaceId: r.workspaceId,
+      role: r.role,
+      held: roleAt(i),
+      given: !!(r.invitedBy || r.teamRoleId),
+    })),
+    projects: onProjects.map((r, i) => ({
+      userId: r.userId,
+      projectId: r.projectId,
+      homeId: r.homeId,
+      role: r.role,
+      held: roleAt(spaces.length + i),
+    })),
+    pod: atPod.map((r, i) => ({
+      userId: r.userId,
+      held: roleAt(spaces.length + onProjects.length + i),
+    })),
+  };
+  return (id) => {
+    // One person was asked for: every row read is theirs (an agent's person).
+    const theirs = <T extends { userId: string }>(rows: readonly T[]) =>
+      userId ? [...rows] : rows.filter((r) => r.userId === id);
+    return {
+      spaces: theirs(seats.spaces),
+      projects: theirs(seats.projects),
+      pod: theirs(seats.pod)[0]?.held ?? null,
+    };
+  };
 }
 
-/** A member's space seats with the team role each holds (`rolesOfSeats`). */
-async function withHeldRoles(
-  rows: readonly {
-    workspaceId: string;
-    role: string;
-    teamRoleId: string | null;
-  }[]
-): Promise<MemberSeat[]> {
-  const held = await rolesOfSeats(
-    db,
-    rows.map((r) => ({
-      kind: "space" as const,
-      role: r.role,
-      teamRoleId: r.teamRoleId,
-    }))
-  );
-  return rows.map((r, i) => ({
-    workspaceId: r.workspaceId,
-    role: r.role,
-    held: held[i]!.role,
-  }));
-}
+const seatColumns = (r: { role: string; teamRoleId: string | null }) => ({
+  role: r.role,
+  teamRoleId: r.teamRoleId,
+});
 
 type MemberSeat = {
   workspaceId: string;
   role: string;
   /** The team role the seat holds (`rolesOfSeats`, as enforcement reads it). */
   held: TeamRoleView;
+  /** Somebody invited them, or gave them a role there: not a copied admin seat. */
+  given: boolean;
 };
 
+type MemberSeats = {
+  spaces: MemberSeat[];
+  projects: Array<{
+    projectId: string;
+    /** The space the project sits in. */
+    homeId: string | null;
+    role: string;
+    held: TeamRoleView;
+  }>;
+  pod: TeamRoleView | null;
+};
+
+/** Can the role limit its holder: one made for people, or an edited default? */
+const limits = (held: TeamRoleView) => !held.systemKey || isEditedDefault(held);
+
 /**
- * A member's grants from their pod-admin role (Full everywhere) or the team
- * role each space seat holds: a role a person made or a template shipped
- * reads as what it lists and, where it names nothing, as every read and its
- * base's writes, the checks' own answer (`describedPermissions`); a
- * default row as its member role (`memberRolePermissions`: viewer → See,
- * editor → Change, admin/owner → Full; every area but Secrets below Full).
+ * What a seat reads as. A default row reads as its member role, the one rule
+ * shared with pod admin's Roles page (`member-roles.ts`), until an owner or
+ * admin edits it: then, and for any other role, as what it lists and, where it
+ * names nothing, as every read and its base's writes, the checks' own answer
+ * (`describedPermissions`).
+ */
+const seatPermissions = (seat: { role: string; held: TeamRoleView }) =>
+  limits(seat.held)
+    ? describedPermissions(seat.held)
+    : memberRolePermissions(seat.role);
+
+/** The subjects a project role answers for: those whose rows are filed. */
+const filedSubjects = () => [
+  ...new Set(
+    [...GRANT_READ_SPECS.values()].flatMap((s) => (s.filed ? [s.subject] : []))
+  ),
+];
+
+/**
+ * A member's grants, from the role each of their seats holds, place by place as
+ * enforcement reads them (`personGrantOf`): Full everywhere for the pod's owner,
+ * and for an admin whose pod role was not limited; else what each space seat
+ * and each project seat gives. `limited`: the project roles that allow less
+ * than that on what is filed there (a space's owner is never limited).
  * Pure.
  */
 function memberGrantsOf(
   podRole: string | null,
-  rows: readonly MemberSeat[]
-): { grants: KeyAccessGrant[]; source: AccessSource } {
-  if (podRole)
-    return {
-      grants: [{ permissions: ["*"], expiresAt: null }],
-      source: { kind: "role", role: podRole, id: null, name: podRole },
-    };
-  const grants: KeyAccessGrant[] = [];
-  for (const r of rows) {
-    grants.push({
-      // A default row reads as its member role, the one rule shared with pod
-      // admin's Roles page (`member-roles.ts`), until an owner or admin edits
-      // it: then as what it lists, as enforcement reads it (`isEditedDefault`).
-      permissions:
-        r.held.systemKey && !isEditedDefault(r.held)
-          ? memberRolePermissions(r.role)
-          : describedPermissions(r.held),
+  seats: MemberSeats
+): {
+  grants: KeyAccessGrant[];
+  source: AccessSource;
+  limited: { projectId: string; subjects: string[] }[];
+} {
+  const owned = new Set(
+    seats.spaces.filter((s) => s.role === "owner").map((s) => s.workspaceId)
+  );
+  const limited =
+    podRole === "owner"
+      ? []
+      : seats.projects
+          .filter((p) => limits(p.held) && !(p.homeId && owned.has(p.homeId)))
+          .map((p) => ({
+            projectId: p.projectId,
+            subjects: filedSubjects().filter((s) =>
+              namesSubject(p.held.permissions, s)
+            ),
+          }));
+  const projectGrants = seats.projects.map((p): KeyAccessGrant => ({
+    permissions: seatPermissions(p),
+    projectIds: [p.projectId],
+    expiresAt: null,
+  }));
+  const spaceGrants = (rows: readonly MemberSeat[]) =>
+    rows.map((r): KeyAccessGrant => ({
+      permissions: seatPermissions(r),
       workspaceIds: [r.workspaceId],
       expiresAt: null,
-    });
+    }));
+  if (podRole) {
+    const source: AccessSource = {
+      kind: "role",
+      role: podRole,
+      id: null,
+      name: podRole,
+    };
+    // A role given at the pod answers wherever they hold no seat of their own.
+    if (podRole !== "owner" && seats.pod && limits(seats.pod))
+      return {
+        grants: [
+          { permissions: describedPermissions(seats.pod), expiresAt: null },
+          ...spaceGrants(
+            seats.spaces.filter((s) => s.given || s.role !== podRole)
+          ),
+          ...projectGrants,
+        ],
+        source,
+        limited,
+      };
+    return {
+      grants: [
+        { permissions: ["*"], expiresAt: null },
+        ...(limited.length > 0 ? projectGrants : []),
+      ],
+      source,
+      limited,
+    };
   }
   return {
-    grants,
+    grants: [...spaceGrants(seats.spaces), ...projectGrants],
     source: { kind: "role", role: "member", id: null, name: "member" },
+    limited,
   };
 }
 
@@ -770,7 +901,10 @@ export async function loadHolderAccess(
       if (!self && !(await viewerIsAdmin(viewerId))) throw notFound("Member");
       const person = await userById(ref.id);
       if (!person || person.userType === "agent") throw notFound("Member");
-      const { grants, source } = await memberGrants(person.id);
+      const { grants, source, limited } = memberGrantsOf(
+        await getPodAdminRole(person.id),
+        (await memberSeatsOf(person.id))(person.id)
+      );
       const spaceIds = [
         ...new Set(grants.flatMap((g) => placeSpaceIds(parsePlace(g, "key")))),
       ];
@@ -785,20 +919,24 @@ export async function loadHolderAccess(
           )
         : {};
       const name = person.name ?? person.email ?? "Member";
-      const access = resolveHolderAccess({
-        kind: "member",
-        id: person.id,
-        name,
-        limits: {
-          source: "grants",
-          access: grants.length > 0 ? "granted" : "ungranted",
-          grants,
-        },
-        source,
-        workspaceNames: names,
-        now,
-        locale,
-      });
+      const access = limitedOnProjects(
+        resolveHolderAccess({
+          kind: "member",
+          id: person.id,
+          name,
+          limits: {
+            source: "grants",
+            access: grants.length > 0 ? "granted" : "ungranted",
+            grants,
+          },
+          source,
+          workspaceNames: names,
+          now,
+          locale,
+        }),
+        limited,
+        locale
+      );
       return {
         reading: {
           holder: { kind: "member", id: person.id, name },
@@ -920,47 +1058,31 @@ export async function listHolderAccess(
   now: number = Date.now()
 ): Promise<AccessList> {
   const want = (k: AccessHolderKind) => !opts.kind || opts.kind === k;
-  const [
-    allUsers,
-    allKeys,
-    appRows,
-    deviceRows,
-    spaceRows,
-    memberRows,
-    roles,
-    heldRoles,
-  ] = await Promise.all([
-    db.select().from(users),
-    db.select().from(apiKeys),
-    db
-      .select({
-        publicId: apps.publicId,
-        name: apps.name,
-        agentUserId: apps.agentUserId,
-        revokedAt: apps.revokedAt,
-      })
-      .from(apps)
-      .where(isNull(apps.removedAt)),
-    db
-      .select({
-        id: devices.id,
-        name: devices.name,
-        principalUserId: devices.principalUserId,
-      })
-      .from(devices)
-      .where(isNull(devices.retiredAt)),
-    db.select({ id: workspaces.id, name: workspaces.name }).from(workspaces),
-    db
-      .select({
-        userId: workspaceMembers.userId,
-        workspaceId: workspaceMembers.workspaceId,
-        role: workspaceMembers.role,
-        teamRoleId: workspaceMembers.teamRoleId,
-      })
-      .from(workspaceMembers),
-    podAdminRolesOf(),
-    heldGrantRolesOf(opts.viewerId, new Date(now)),
-  ]);
+  const [allUsers, allKeys, appRows, deviceRows, spaceRows, roles, heldRoles] =
+    await Promise.all([
+      db.select().from(users),
+      db.select().from(apiKeys),
+      db
+        .select({
+          publicId: apps.publicId,
+          name: apps.name,
+          agentUserId: apps.agentUserId,
+          revokedAt: apps.revokedAt,
+        })
+        .from(apps)
+        .where(isNull(apps.removedAt)),
+      db
+        .select({
+          id: devices.id,
+          name: devices.name,
+          principalUserId: devices.principalUserId,
+        })
+        .from(devices)
+        .where(isNull(devices.retiredAt)),
+      db.select({ id: workspaces.id, name: workspaces.name }).from(workspaces),
+      podAdminRolesOf(),
+      heldGrantRolesOf(opts.viewerId, new Date(now)),
+    ]);
   const people = await db
     .select({ userId: podMembers.userId })
     .from(podMembers)
@@ -1164,36 +1286,34 @@ export async function listHolderAccess(
 
   const spaceNames = Object.fromEntries(spaceRows.map((w) => [w.id, w.name]));
   if (want("member")) {
-    const rolesOf = new Map<string, MemberSeat[]>();
-    const seatsHeld = await withHeldRoles(memberRows);
-    memberRows.forEach((m, i) =>
-      rolesOf.set(m.userId, [...(rolesOf.get(m.userId) ?? []), seatsHeld[i]!])
-    );
+    const seatsOf = await memberSeatsOf();
     for (const { userId } of people) {
       const person = userOf.get(userId);
       if (!person || person.userType === "agent") continue;
       const podRole = roles.get(userId) ?? null;
-      const { grants, source } = memberGrantsOf(
-        podRole,
-        rolesOf.get(userId) ?? []
-      );
+      const seats = seatsOf(userId);
+      const { grants, source, limited } = memberGrantsOf(podRole, seats);
       const name = person.name ?? person.email ?? "Member";
-      const access = resolveHolderAccess({
-        kind: "member",
-        id: person.id,
-        name,
-        limits: {
-          source: "grants",
-          access: grants.length > 0 ? "granted" : "ungranted",
-          grants,
-        },
-        source,
-        workspaceNames: spaceNames,
-        now,
-        locale,
-      });
+      const access = limitedOnProjects(
+        resolveHolderAccess({
+          kind: "member",
+          id: person.id,
+          name,
+          limits: {
+            source: "grants",
+            access: grants.length > 0 ? "granted" : "ungranted",
+            grants,
+          },
+          source,
+          workspaceNames: spaceNames,
+          now,
+          locale,
+        }),
+        limited,
+        locale
+      );
       const seat = opts.space
-        ? rolesOf.get(userId)?.find((m) => m.workspaceId === opts.space)
+        ? seats.spaces.find((m) => m.workspaceId === opts.space)
         : undefined;
       const role: AccessListRole | null = seat
         ? { source: "space", role: seat.role }

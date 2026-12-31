@@ -25,6 +25,7 @@ const h = vi.hoisted(() => ({
     exec: (sql: string) => Promise<unknown>;
     query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
   },
+  db: null as unknown,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -35,11 +36,15 @@ vi.mock("@synap/database", async (importOriginal) => {
   const client = new PGlite();
   h.client = client as unknown as typeof h.client;
   const db = drizzle(client, { schema });
+  h.db = db;
   return { ...actual, db, getDb: async () => db };
 });
 
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { listHolderAccess } from "./access-reading.js";
+import { and, eq, personGrantOf, type db as database } from "@synap/database";
+import { entities } from "@synap/database/schema";
+import { personGrantReadClause } from "../access/grant-read.js";
+import { listHolderAccess, loadHolderAccess } from "./access-reading.js";
 
 const M0597 = readFileSync(
   resolve(
@@ -143,6 +148,86 @@ describe("the access reading names the team role a seat holds", () => {
     const field = await levelsOf(FIELD, SALES);
     expect(field.work).toBe("change");
     expect(field.content).toBe("change");
+  });
+
+  it("a role on a project that reads less there is said: only some of the records", async () => {
+    const person = randomUUID();
+    const project = randomUUID();
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      person,
+      `${person}@x.test`,
+    ]);
+    await q(
+      `insert into pod_members (user_id, pod_role) values ($1,'member')`,
+      [person]
+    );
+    await q(
+      `insert into workspace_members (workspace_id, user_id, role) values ($1,$2,'editor')`,
+      [JOBS, person]
+    );
+    await q(
+      `insert into projects (id, user_id, name, workspace_id) values ($1,$2,'Site',$3)`,
+      [project, OWNER, JOBS]
+    );
+    const read = async () => {
+      const { holders } = await listHolderAccess({
+        viewerId: OWNER,
+        kind: "member",
+      });
+      const listed = holders.find((x) => x.id === person)!;
+      // Their own page says the same.
+      const own = (
+        await loadHolderAccess({ kind: "member", id: person }, person)
+      ).reading;
+      expect(own.sentence).toBe(listed.sentence);
+      expect(own.areas).toEqual(listed.areas);
+      return {
+        sentence: listed.sentence,
+        partial: Object.fromEntries(
+          listed.areas.map((a) => [a.area, a.partial])
+        ),
+      };
+    };
+    const before = await read();
+    expect(before.partial.records).toBe(false);
+
+    const [role] = await q<{ id: string }>(
+      `select id from grant_roles where name = 'Field worker'`
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values (gen_random_uuid(),$1,$2,'editor',$3)`,
+      [project, person, role!.id]
+    );
+    const after = await read();
+    expect(after.partial.records).toBe(true);
+    // A project role does not answer for documents: their space's does.
+    expect(after.partial.content).toBe(before.partial.content);
+    expect(after.sentence).toContain("Less on some projects");
+    // The server: a deal filed there is one they do not read.
+    const grant = await personGrantOf(h.db as never, person);
+    const deal = randomUUID();
+    await q(
+      `insert into entities (id, user_id, title, type, workspace_id, properties, system_data) values ($1,$2,'D','deal',$3,'{}'::jsonb,'{}'::jsonb)`,
+      [deal, OWNER, JOBS]
+    );
+    const reads = async () =>
+      (
+        await (h.db as typeof database)
+          .select({ id: entities.id })
+          .from(entities)
+          .where(
+            and(
+              eq(entities.id, deal),
+              personGrantReadClause(entities, grant!, person)
+            )
+          )
+      ).length;
+    expect(await reads()).toBe(1);
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state) values (gen_random_uuid(),$1,$2,$3,'belongs_to_project','active')`,
+      [OWNER, deal, project]
+    );
+    expect(await reads()).toBe(0);
   });
 
   // Last: it edits the Editor row for the rest of the file.

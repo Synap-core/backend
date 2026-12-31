@@ -31,7 +31,9 @@ import type { AppConnectRequestLike } from "../proposals/intent.js";
 import type { Locale } from "../i18n/locale.js";
 import { catalogLocaleOf, sentences } from "../vocabulary/translate.js";
 import {
+  ACCESS_AREAS,
   areaLevels,
+  levelAbove,
   type AccessLayer,
   type AccessSource,
   type AreaAccess,
@@ -93,6 +95,45 @@ import {
  * computer) and a member read a grant with no space the way a key does.
  */
 export type HolderKind = PlaceHolder | "computer" | "device" | "member";
+
+/**
+ * A member's reading when a role given to them on a project allows less there
+ * than their spaces do: the areas it answers for read "only some", and the
+ * sentence says so. `limited`: that role's project and the grant subjects it
+ * answers for.
+ */
+export function limitedOnProjects(
+  access: HolderAccess,
+  limited: readonly { projectId: string; subjects: readonly string[] }[],
+  locale?: Locale
+): HolderAccess {
+  const less = (a: AreaAccess) =>
+    limited.some(({ projectId, subjects }) => {
+      const area = ACCESS_AREAS.find((x) => x.id === a.area)!;
+      if (!area.subjects.some((s) => subjects.includes(s.subject)))
+        return false;
+      const there = a.placeLevels?.find(
+        (p) => p.place.kind === "projects" && p.place.ids.includes(projectId)
+      );
+      return !there || there.partial || levelAbove(a.level, there.level);
+    });
+  const areas = access.areas.map((a) =>
+    a.level !== "none" && less(a)
+      ? {
+          ...a,
+          partial: true,
+          placeLevels: a.placeLevels?.map((p) => ({ ...p, partial: true })),
+        }
+      : a
+  );
+  if (areas.every((a, i) => a === access.areas[i])) return access;
+  const t = sentences(catalogLocaleOf(locale));
+  return {
+    ...access,
+    areas,
+    sentence: `${access.sentence} ${t("vocabulary.access.lessOnProjects")}`,
+  };
+}
 
 /** What a grant with no space means for this holder (`parsePlace`). */
 export function placeHolderOf(kind: HolderKind): PlaceHolder {

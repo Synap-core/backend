@@ -391,6 +391,8 @@ export const vocabularySentencesEn = {
   "vocabulary.access.ended": "Can touch nothing: its access ended",
   "vocabulary.access.ungranted":
     "Can touch nothing: it was never given access.",
+  "vocabulary.access.lessOnProjects":
+    "Less on some projects, where a role given there decides.",
   "vocabulary.access.asksFirst": "Asks you first.",
   "vocabulary.access.asksFirstIn": "Asks you first in {where}.",
   "vocabulary.access.acts": "Acts without asking.",

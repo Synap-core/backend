@@ -1148,6 +1148,8 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.access.ended": "Ne peut rien toucher : son accès a pris fin",
   "vocabulary.access.ungranted":
     "Ne peut rien toucher : aucun accès ne lui a été donné.",
+  "vocabulary.access.lessOnProjects":
+    "Moins sur certains projets, où un rôle donné sur place décide.",
   "vocabulary.access.asksFirst": "Vous demande d’abord.",
   "vocabulary.access.asksFirstIn": "Vous demande d’abord dans {where}.",
   "vocabulary.access.acts": "Agit sans demander.",
