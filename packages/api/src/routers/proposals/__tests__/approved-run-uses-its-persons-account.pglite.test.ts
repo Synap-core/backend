@@ -1,0 +1,522 @@
+/**
+ * AN APPROVED RUN USES ONLY ITS OWN PERSON'S ACCOUNT
+ * (`refusesAccountOf`, @synap/database `request-write-context.ts`).
+ *
+ * A request has one person. Applying it uses a person's own account only when
+ * it is that person's and that person approved it. A key someone else holds
+ * serves it through a grant to that person or to the request's space.
+ *
+ * Real, on PGlite: the apply door (`completeProposalApproval`), the background
+ * job (`runApprovalJob`), the executors, the dispatcher and the vault
+ * resolver. The providers (broker, GitHub, HTTP, messaging) record what
+ * reaches them.
+ */
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { randomUUID } from "node:crypto";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 180_000 });
+
+const h = vi.hoisted(() => {
+  process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
+  process.env.VAULT_SERVER_KEY = "ab".repeat(32);
+  type Client = {
+    exec: (sql: string) => Promise<unknown>;
+    query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+  };
+  const state = {
+    client: null as null | Client,
+    db: null as unknown,
+    /** Everything a provider received. */
+    sent: [] as string[],
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as Client;
+        const db = drizzle(client, { schema }) as unknown as {
+          transaction: unknown;
+          execute: (q: unknown) => Promise<{ rows: unknown[] }>;
+        };
+        db.transaction = async (fn: (tx: unknown) => Promise<unknown>) =>
+          fn(db);
+        // As the pod's own client answers: a list of rows.
+        const execute = db.execute.bind(db);
+        (db as { execute: unknown }).execute = async (q: unknown) => {
+          const { rows } = await execute(q);
+          return Object.assign([...rows], { rows });
+        };
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const db = await h.init();
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    db,
+    getDb: async () => db,
+    readPodEnrollment: () => ({
+      podId: "pod-1",
+      kid: "k",
+      issuer: null,
+      controlPlaneUrl: null,
+      enrolledAt: null,
+    }),
+    podCpAuthHeaders: async () => ({
+      via: "pod-jwt",
+      headers: { Authorization: "Bearer pod-signed" },
+      bearer: "pod-signed",
+    }),
+  };
+});
+vi.mock("@synap-core/core/control-plane-url", () => ({
+  controlPlaneBaseUrl: () => "https://cp.test",
+}));
+vi.mock("@synap/shared-utils", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  safePublicFetch: async (url: string) => {
+    h.sent.push(new URL(url).hostname);
+    return new Response("{}", {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  },
+}));
+vi.mock("../../../connectors/index.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveBroker: async () => ({
+    ok: true,
+    broker: {
+      // Everybody here has connected their own mail account.
+      listConnectionsResult: async (userId: string) => ({
+        ok: true,
+        connections: [
+          {
+            provider: "mail",
+            connectionId: `mail-${userId}`,
+            userId,
+            createdAt: new Date(),
+          },
+        ],
+      }),
+      getConnectionResult: async () => ({ ok: true, connection: null }),
+      proxyRequest: async (req: { connectionId: string }) => {
+        h.sent.push(req.connectionId);
+        return { status: 200, headers: {}, body: {} };
+      },
+    },
+  }),
+  getMessagingConnector: async () => ({
+    requiresAccount: () => true,
+    sendMessage: async (accountId: string) => {
+      h.sent.push(accountId);
+      return { messageId: "m-1" };
+    },
+  }),
+}));
+vi.mock("../../../services/capabilities/gate-capability-execution.js", () => ({
+  gateCapabilityExecution: async () => ({ decision: "run" }),
+}));
+vi.mock("../../../services/skills/execute-skill-via-is.js", () => ({
+  executeSkillViaIS: async () => {
+    h.sent.push("intelligence-service");
+    return { success: true, result: {}, executionTimeMs: 1 };
+  },
+  dryRunSkillViaIS: async () => ({ success: true, executionTimeMs: 1 }),
+}));
+
+import {
+  ACCOUNT_OF_ANOTHER_MESSAGE,
+  db,
+  encryptServerSide,
+  eq,
+  proposals,
+  runAsApprovedRequest,
+  runInsideAutomationRun,
+} from "@synap/database";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { triggerProviderAction } from "../../../connectors/external-dispatch.js";
+import { runApprovalJob } from "../../../services/proposals/approval-runs.js";
+import { runSkill } from "../../../services/skills/run-skill.js";
+import { completeProposalApproval } from "../apply-approval.js";
+import { resolveViewerReviewVerdicts } from "../review-authority.js";
+
+const q = async <T = Record<string, unknown>>(sql: string, p?: unknown[]) =>
+  (await h.client!.query<T>(sql, p)).rows;
+
+/** Asks. */
+const ANA = randomUUID();
+/** Works for Ana. */
+const ANAS_AGENT = randomUUID();
+/** Owns the space Ana asks in. */
+const BEN = randomUUID();
+/** In neither. */
+const CARL = randomUUID();
+const SPACE = randomUUID();
+
+beforeAll(async () => {
+  await h.init();
+  await h.client!.exec(pgliteAllTablesDdl());
+  for (const id of [ANA, BEN, CARL])
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      id,
+      `${id}@x.test`,
+    ]);
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+    [ANAS_AGENT, `${ANAS_AGENT}@x.test`, ANA]
+  );
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1,'Shared',$2,$3::jsonb)`,
+    [
+      SPACE,
+      BEN,
+      JSON.stringify({
+        aiGovernance: { proposalApprovalPolicy: "admins_only" },
+      }),
+    ]
+  );
+  for (const [user, role] of [
+    [ANA, "editor"],
+    [BEN, "owner"],
+  ])
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), SPACE, user, role]
+    );
+  for (const ref of ["nango://mail", "code-host://github"])
+    await q(
+      `insert into tools (id, created_by, name, kind, executor, approved, credential_ref, auth_binding) values ($1,$2,$3,'provider','is-agent',true,$3,'static')`,
+      [randomUUID(), BEN, ref]
+    );
+  for (const person of [ANA, BEN, CARL])
+    await q(
+      `insert into messaging_accounts (id, user_id, provider, external_id, status) values ($1,$2,'telegram',$3,'connected')`,
+      [randomUUID(), person, `chat-${person}`]
+    );
+  vi.stubGlobal("fetch", async () =>
+    Response.json({
+      token: "minted",
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+    })
+  );
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+beforeEach(() => {
+  h.sent.length = 0;
+});
+
+/** A saved key of `owner`, used by a tool of its own; the tool's ref. */
+async function keyOf(owner: string, podWide = false): Promise<string> {
+  const id = randomUUID();
+  const blob = encryptServerSide("sk-1", {
+    column: "secrets.encrypted_data",
+    rowId: id,
+  });
+  await q(
+    `insert into secrets (id, user_id, name, encrypted_data, iv, auth_tag, encryption_mode, is_pod_wide) values ($1,$2,'key',$3,$4,$5,'server',$6)`,
+    [id, owner, blob.encryptedData, blob.iv, blob.authTag, podWide]
+  );
+  await q(
+    `insert into tools (id, created_by, name, kind, executor, approved, credential_ref, auth_binding, config) values ($1,$2,$3,'provider','is-agent',true,$4,'static',$5::jsonb)`,
+    [
+      randomUUID(),
+      owner,
+      `key-${id}`,
+      `vault://${id}`,
+      JSON.stringify({ baseUrl: "https://api.key.test" }),
+    ]
+  );
+  return `vault://${id}`;
+}
+
+async function grant(
+  ref: string,
+  to: { person?: string; space?: string }
+): Promise<string> {
+  const id = randomUUID();
+  await q(
+    `insert into vault_grants (id, grantable_type, grantable_id, granted_to, workspace_id, scope, created_by, use_count) values ($1,'secret',$2,$3,$4,'permanent',$5,0)`,
+    [
+      id,
+      ref.slice("vault://".length),
+      to.person ?? null,
+      to.space ?? null,
+      CARL,
+    ]
+  );
+  return id;
+}
+const usesOf = async (grantId: string) =>
+  (
+    await q<{ use_count: number }>(
+      `select use_count from vault_grants where id=$1`,
+      [grantId]
+    )
+  )[0]!.use_count;
+
+/** File a request in the shared space, Ana's unless said. */
+async function ask(
+  proposalType: string,
+  data: Record<string, unknown>,
+  person: string = ANA
+): Promise<typeof proposals.$inferSelect> {
+  const id = randomUUID();
+  await q(
+    `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+     values ($1,$2,'pending',$3,$4,$5,$6::jsonb,$7,$7)`,
+    [
+      id,
+      SPACE,
+      proposalType,
+      proposalType.startsWith("messaging") ? "messaging" : "provider",
+      randomUUID(),
+      JSON.stringify(data),
+      person,
+    ]
+  );
+  const [row] = await db.select().from(proposals).where(eq(proposals.id, id));
+  return row!;
+}
+const call = (provider: string, person?: string) =>
+  ask(
+    "provider.action",
+    {
+      provider,
+      method: "GET",
+      path: provider.startsWith("code-host")
+        ? "/repos/acme/site"
+        : "/v1/things",
+      workspaceId: SPACE,
+    },
+    person
+  );
+const message = (accountId?: string) =>
+  ask("messaging.external.send", {
+    threadId: "t-1",
+    body: "Hello",
+    platform: "telegram",
+    ...(accountId ? { accountId } : {}),
+  });
+
+/** Approve it as `userId`: "applied", or why it was not. */
+async function approve(
+  proposal: typeof proposals.$inferSelect,
+  userId: string
+): Promise<string> {
+  return completeProposalApproval(
+    {
+      proposal,
+      userId,
+      input: { proposalId: proposal.id },
+      ctx: { db, authenticated: true, userId, workspaceId: SPACE } as never,
+    },
+    null
+  ).then(
+    (r) => (r.success ? "applied" : "not applied"),
+    (err: Error) => err.message
+  );
+}
+/** The sentence as an approval's failure carries it. */
+const REFUSED = expect.stringContaining(
+  ACCOUNT_OF_ANOTHER_MESSAGE.slice(0, -1)
+);
+
+describe("each account a run can use", () => {
+  it.each([
+    ["a broker connection", () => call("nango://mail"), `mail-${ANA}`],
+    ["a code host", () => call("code-host://github"), "api.github.com"],
+    ["a saved key", async () => call(await keyOf(ANA)), "api.key.test"],
+    ["a messaging account", () => message(), `chat-${ANA}`],
+  ])(
+    "%s: used when its person approves their own request, else not",
+    async (_what, file, reached) => {
+      expect(await approve(await file(), ANA)).toBe("applied");
+      expect(h.sent).toEqual([reached]);
+      h.sent.length = 0;
+      // Ben owns the space, and has accounts of his own.
+      expect(await approve(await file(), BEN)).not.toBe("applied");
+      expect(h.sent).toEqual([]);
+    }
+  );
+
+  it.each([
+    ["broker connection", () => call("nango://mail")],
+    ["code host", () => call("code-host://github")],
+    ["saved key", async () => call(await keyOf(BEN))],
+    ["messaging account", () => message()],
+  ])(
+    "the approver's own %s does not serve another's request",
+    async (_what, file) => {
+      expect(await approve(await file(), BEN)).toEqual(REFUSED);
+      expect(h.sent).toEqual([]);
+    }
+  );
+
+  it("an agent's request is its person's", async () => {
+    expect(await approve(await call("nango://mail", ANAS_AGENT), ANA)).toBe(
+      "applied"
+    );
+    expect(h.sent).toEqual([`mail-${ANA}`]);
+  });
+
+  it("an account a third person holds is not used", async () => {
+    expect(await approve(await message(`chat-${CARL}`), ANA)).not.toBe(
+      "applied"
+    );
+    expect(h.sent).toEqual([]);
+  });
+});
+
+describe("a key somebody else holds", () => {
+  it("serves the request through a grant to its person, or to its space", async () => {
+    const toPerson = await keyOf(CARL);
+    const personGrant = await grant(toPerson, { person: ANA });
+    expect(await approve(await call(toPerson), ANA)).toBe("applied");
+    expect(await usesOf(personGrant)).toBe(1);
+
+    const toSpace = await keyOf(CARL);
+    const spaceGrant = await grant(toSpace, { space: SPACE });
+    expect(await approve(await call(toSpace), BEN)).toBe("applied");
+    expect(await usesOf(spaceGrant)).toBe(1);
+    expect(h.sent).toEqual(["api.key.test", "api.key.test"]);
+  });
+
+  it("does not serve it through a grant to the approver alone", async () => {
+    const ref = await keyOf(CARL);
+    const id = await grant(ref, { person: BEN });
+    expect(await approve(await call(ref), BEN)).toEqual(REFUSED);
+    expect(h.sent).toEqual([]);
+    expect(await usesOf(id)).toBe(0);
+  });
+
+  it("a pod-wide key serves whoever approves", async () => {
+    expect(await approve(await call(await keyOf(CARL, true)), BEN)).toBe(
+      "applied"
+    );
+    expect(h.sent).toEqual(["api.key.test"]);
+  });
+});
+
+describe("where the request goes with its run", () => {
+  /** Hand a request to the background job, approved by `userId`. */
+  async function inBackground(userId: string): Promise<string> {
+    const proposal = await call("nango://mail");
+    const runId = randomUUID();
+    await q(
+      `insert into proposal_apply_runs (id, proposal_id, user_id, status, total, revision, input, request_workspace_id) values ($1,$2,$3,'queued',1,0,'{}'::jsonb,$4)`,
+      [runId, proposal.id, userId, SPACE]
+    );
+    return (await runApprovalJob({ runId })).status;
+  }
+
+  it("the background job holds the same rule", async () => {
+    expect(await inBackground(BEN)).toBe("failed");
+    expect(h.sent).toEqual([]);
+    expect(await inBackground(ANA)).toBe("succeeded");
+    expect(h.sent).toEqual([`mail-${ANA}`]);
+  });
+
+  it("a call that names a request outside its run uses no account", async () => {
+    const out = await triggerProviderAction({
+      userId: ANA,
+      provider: "nango://mail",
+      method: "GET",
+      path: "/v1/things",
+      alreadyApproved: true,
+      sourceProposalId: randomUUID(),
+    });
+    expect(out).toMatchObject({
+      success: false,
+      error: ACCOUNT_OF_ANOTHER_MESSAGE,
+    });
+    expect(h.sent).toEqual([]);
+  });
+
+  it("a code skill of an approved request runs on the pod only", async () => {
+    const skillId = randomUUID();
+    await q(
+      `insert into skills (id, user_id, name, kind) values ($1,$2,'s','code')`,
+      [skillId, ANA]
+    );
+    vi.stubEnv("SKILL_RUNTIME", "is");
+    try {
+      const run = () => runSkill({ skillId, userId: ANA });
+      const approved = await runAsApprovedRequest(
+        { approvedBy: ANA, personId: ANA, workspaceId: null },
+        run
+      );
+      expect(approved.success).toBe(false);
+      expect(h.sent).toEqual([]);
+      // Ana running it herself.
+      expect((await run()).success).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("a run that applies no request", () => {
+  const act = () =>
+    triggerProviderAction({
+      userId: ANA,
+      provider: "nango://mail",
+      method: "GET",
+      path: "/v1/things",
+    });
+
+  it("a person acting directly uses their account", async () => {
+    expect((await act()).success).toBe(true);
+    expect(h.sent).toEqual([`mail-${ANA}`]);
+  });
+
+  it("a person's automation uses its owner's account, whoever approved what started it", async () => {
+    const out = await runAsApprovedRequest(
+      { approvedBy: BEN, personId: BEN, workspaceId: SPACE },
+      () => runInsideAutomationRun(act)
+    );
+    expect(out.success).toBe(true);
+    expect(h.sent).toEqual([`mail-${ANA}`]);
+  });
+});
+
+describe("a request on a person's own account", () => {
+  it("is decided by its person under an admins-only policy, never by their agent", async () => {
+    const row = await message();
+    const decides = async (userId: string) =>
+      (
+        await resolveViewerReviewVerdicts({ userId, roster: true, rows: [row] })
+      ).get(row.id)?.viewerCanReview;
+    expect(await decides(ANA)).toBe(true);
+    expect(await decides(ANAS_AGENT)).toBe(false);
+  });
+});
