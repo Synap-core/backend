@@ -86,7 +86,7 @@ describe("needs-you projector: a person's kinds", { timeout: 60_000 }, () => {
     const id = randomUUID();
     await q(
       `insert into notifications (id, user_id, type, category, priority, title, source_type, source_id, status)
-       values ($1, $2, 'test.unregistered', 'ai', 'normal', 'Look at this', 'entity', $3, 'unread')`,
+       values ($1, $2, 'inbox.priority_item', 'ai', 'normal', 'Look at this', 'entity', $3, 'unread')`,
       [id, ME, randomUUID()]
     );
     const created = fact("notification.created.completed", id);

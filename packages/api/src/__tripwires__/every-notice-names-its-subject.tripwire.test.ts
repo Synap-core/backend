@@ -71,6 +71,8 @@ function noticesIn(
   const visit = (node: ts.Node) => {
     if (
       ts.isObjectLiteralExpression(node) &&
+      // `{ type, sourceType }` alone is a table's row, not a notice.
+      node.properties.length > 2 &&
       node.properties.some((p) => nameOf(p) === "sourceType")
     ) {
       const carriesId = node.properties.some(

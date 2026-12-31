@@ -208,11 +208,16 @@ export const NOTICE_SUBJECTS: Readonly<Record<string, SubjectRule>> = {
   "handoff.to_phone": bySource,
 };
 
-/** What `notice` is about. A type with no row names nothing that opens. */
+/**
+ * A stored row of a type the registry no longer has: what its `sourceType`
+ * names, else its space, else nothing that opens.
+ */
+const retired: SubjectRule = (n) =>
+  KIND_OF_SOURCE[n.sourceType] || !n.workspaceId
+    ? bySource(n)
+    : { about: [{ kinds: ["workspace"], id: n.workspaceId }] };
+
+/** What `notice` is about. */
 export function noticeSubjects(notice: NoticeRef): NoticeSubjects {
-  return (
-    NOTICE_SUBJECTS[notice.type]?.(notice) ?? {
-      about: [{ kinds: [], id: null }],
-    }
-  );
+  return (NOTICE_SUBJECTS[notice.type] ?? retired)(notice);
 }
