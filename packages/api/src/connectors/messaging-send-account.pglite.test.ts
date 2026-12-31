@@ -1,16 +1,20 @@
 /**
- * `messaging.send` names a connected account: it must be one of the caller's
- * own. Another person's account is refused before anything is filed, and the
- * governed send door is never reached. The caller's own account passes the
- * check and goes on (here to a conversation that does not exist, so the
- * answer is the conversation's, not the account's).
+ * `messaging.send` on a conversation names a connected account: it must be one
+ * of the caller's own. Another person's account is refused before anything is
+ * filed, and the governed send door is never reached. The caller's own account
+ * goes on to the door. The key's grant is judged first: a key that may not send
+ * there learns nothing about the account (see `channel-send.pglite.test.ts`).
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
 const h = vi.hoisted(() => {
   process.env.DATABASE_URL ??= "postgresql://test:test@localhost:5432/test";
   const state = {
-    client: null as null | { exec: (sql: string) => Promise<unknown> },
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: (sql: string, params?: unknown[]) => Promise<unknown>;
+    },
     db: null as unknown,
     sent: [] as Array<Record<string, unknown>>,
     async init(): Promise<unknown> {
@@ -29,9 +33,8 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@synap/database", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
   const db = await h.init();
-  return { ...actual, db, getDb: async () => db };
+  return databaseMock(importOriginal, { db, getDb: async () => db });
 });
 vi.mock("./external-dispatch.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -39,6 +42,11 @@ vi.mock("./external-dispatch.js", async (importOriginal) => ({
     h.sent.push(input);
     return { success: true };
   },
+}));
+// The conversation's visibility has its own tests; here it is the caller's.
+vi.mock("../utils/channel-visibility.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  canUserSeeChannel: async () => true,
 }));
 
 import { db } from "@synap/database";
@@ -64,6 +72,11 @@ beforeAll(async () => {
     { id: "row-a", userId: USER_A, provider: "linkedin", externalId: "acct-a" },
     { id: "row-b", userId: USER_B, provider: "linkedin", externalId: "acct-b" },
   ] as never);
+  await h.client!.query(
+    `insert into channels (id, user_id, channel_type, scope, status, title, external_source, external_id, external_channel_id, metadata, created_at, updated_at)
+     values ($1,$2,'external','pod','active','Marie','linkedin','chat-1','chat-1','{}',now(),now())`,
+    [CHANNEL, USER_B]
+  );
 });
 
 beforeEach(() => {
@@ -78,7 +91,10 @@ describe("messaging.send with a named account", () => {
     expect(h.sent).toEqual([]);
   });
 
-  it("lets the caller's own account on past the account check", async () => {
-    await expect(send(USER_B, "acct-b")).rejects.toThrow(/Channel not found/);
+  it("goes out through the send door for the caller's own account", async () => {
+    const res = (await send(USER_B, "acct-b")) as Record<string, unknown>;
+    expect(res.success).toBe(true);
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toMatchObject({ accountId: "acct-b", userId: USER_B });
   });
 });

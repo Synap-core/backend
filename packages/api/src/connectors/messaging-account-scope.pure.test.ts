@@ -4,9 +4,12 @@
  * stubbed and never reached.
  */
 import { describe, expect, it, vi } from "vitest";
+import { databaseMock } from "@synap/database/testing";
 
-vi.mock("@synap/database", () => ({ db: {}, and: vi.fn(), eq: vi.fn() }));
-vi.mock("@synap/database/schema", () => ({ messagingAccounts: {} }));
+// The real module is spread; the pure function never reaches the database.
+vi.mock("@synap/database", (importOriginal) =>
+  databaseMock(importOriginal, { db: {} })
+);
 
 import {
   accountsToCheck,
