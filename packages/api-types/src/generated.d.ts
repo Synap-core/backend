@@ -632,6 +632,7 @@ declare const CommentDoorAnchorSchema: z.ZodDiscriminatedUnion<[
 				}, z.core.$strict>
 			], "source">;
 			route: z.ZodString;
+			screenshot: z.ZodOptional<z.ZodString>;
 			selection: z.ZodOptional<z.ZodObject<{
 				text: z.ZodString;
 			}, z.core.$strict>>;
@@ -57564,6 +57565,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							tag: string;
 						};
 						route: string;
+						screenshot?: string | undefined;
 						selection?: {
 							text: string;
 						} | undefined;
@@ -59200,6 +59202,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		madePages: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
+				names?: boolean | undefined;
 			};
 			meta: object;
 			output: {

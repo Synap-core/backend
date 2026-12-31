@@ -36,6 +36,7 @@ import {
   projects,
   relations,
   workspaces,
+  liveRelationWhere,
 } from "@synap/database";
 import { sql as drizzleSql } from "drizzle-orm";
 import {
@@ -153,7 +154,8 @@ async function projectsFiledIn(
     .where(
       and(
         eq(relations.type, BELONGS_TO_PROJECT),
-        inArray(relations.sourceEntityId, [...entityIds])
+        inArray(relations.sourceEntityId, [...entityIds]),
+        liveRelationWhere()
       )
     );
   const projectIds = [
