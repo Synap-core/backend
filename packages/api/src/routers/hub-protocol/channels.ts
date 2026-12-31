@@ -813,12 +813,16 @@ export const channelsRouter = router({
     .query(async ({ input, ctx }) => {
       checkHubRateLimit(ctx.apiKeyId, "pollA2AIChannel");
 
-      const channel = await db.query.channels.findFirst({
-        where: and(
-          eq(channels.id, input.channelId),
-          eq(channels.channelType, ChannelType.AGENT_COLLAB)
-        ),
-      });
+      // One the caller reads; the participant rule below narrows it further.
+      const channel = ctx.userId
+        ? await db.query.channels.findFirst({
+            where: and(
+              eq(channels.id, input.channelId),
+              eq(channels.channelType, ChannelType.AGENT_COLLAB),
+              channelVisibilityWhere(ctx.userId)
+            ),
+          })
+        : undefined;
 
       if (!channel) {
         throw new TRPCError({

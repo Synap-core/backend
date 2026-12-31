@@ -16,7 +16,10 @@ import { type AccessContext, scopedDb } from "../../access/index.js";
 import {
   canUserSeeChannel,
   channelVisibilityWhere,
+  isObjectRoomType,
+  SESSION_ROOM_CONTEXT_TYPE,
 } from "../../utils/channel-visibility.js";
+import { getWorkspaceRole } from "../../utils/workspace-role.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
 import { ChannelMessageMetadataInputSchema } from "../../utils/message-anchor.js";
 
@@ -32,6 +35,7 @@ import {
   isNull,
   exists,
   drizzleSql,
+  ownsSpace,
 } from "@synap/database";
 import {
   channels,
@@ -60,6 +64,7 @@ import { createLogger } from "@synap-core/core";
 
 import { AgentRepository } from "@synap/database";
 import { isUuid } from "@synap-core/types/property-render";
+import { isSpaceManageRole } from "@synap-core/types/workspaces";
 
 const logger = createLogger({ module: "channels" });
 
@@ -832,10 +837,21 @@ export async function listChannelsWithFlags(params: {
   }));
 }
 
+/** A group or collaboration room, not one of a session or of an object. */
+function isSharedSpaceRoom(channel: Channel): boolean {
+  if (channel.contextObjectType === SESSION_ROOM_CONTEXT_TYPE) return false;
+  if (channel.channelType === ChannelType.AGENT_COLLAB) return true;
+  return (
+    channel.channelType === ChannelType.GROUP &&
+    !isObjectRoomType(channel.contextObjectType)
+  );
+}
+
 /**
  * Authorize a channel-membership mutation/read.
  *
- * The caller must be the channel owner OR a recorded channel member; and when
+ * The caller must be the channel owner, a recorded channel member, OR, for a
+ * shared room of a space, an owner or admin of that space; and when
  * the channel is workspace-scoped, a member of that workspace (no cross-tenant
  * access). Returns the channel row so callers reuse it. Throws TRPCError
  * (NOT_FOUND / FORBIDDEN) otherwise. Mirrors the access predicate used by
@@ -856,6 +872,16 @@ export async function assertChannelMembershipAccess(
   if (
     channel.userId === userId &&
     (await canUserSeeChannel(db, channelId, userId))
+  ) {
+    return channel;
+  }
+
+  // An owner or admin of its space manages a shared room, seated or not.
+  if (
+    channel.workspaceId &&
+    isSharedSpaceRoom(channel) &&
+    (isSpaceManageRole(await getWorkspaceRole(userId, channel.workspaceId)) ||
+      (await ownsSpace(db, channel.workspaceId, userId)))
   ) {
     return channel;
   }

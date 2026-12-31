@@ -195,6 +195,11 @@ function learnPerson(userId: string): void {
     });
 }
 
+/** A live key `k` of the agent `u` that is linked to a person. */
+const LIVE_LINKED_KEY = sql.raw(
+  `k.user_id = u.id AND k.linked_user_id IS NOT NULL AND k.is_active AND k.revoked_at IS NULL`
+);
+
 /**
  * Whose space and project memberships `userId` acts through, as a subquery for
  * `inArray(<member user id column>, …)`: an agent is never a member, it acts
@@ -214,7 +219,16 @@ export function membershipHolderIds(userId: string | AnyColumn) {
     if (knownPersons.has(userId)) return sql`(${userId})`;
     learnPerson(userId);
   }
-  return sql`(SELECT COALESCE(k.linked_user_id, u.created_by_user_id) FROM users u LEFT JOIN api_keys k ON k.user_id = u.id AND k.linked_user_id IS NOT NULL AND k.is_active AND k.revoked_at IS NULL WHERE u.id = ${userId} AND u.user_type = 'agent' UNION ALL SELECT ${userId} WHERE NOT EXISTS (SELECT 1 FROM users a WHERE a.id = ${userId} AND a.user_type = 'agent'))`;
+  return sql`(SELECT COALESCE(k.linked_user_id, u.created_by_user_id) FROM users u LEFT JOIN api_keys k ON ${LIVE_LINKED_KEY} WHERE u.id = ${userId} AND u.user_type = 'agent' UNION ALL SELECT ${userId} WHERE NOT EXISTS (SELECT 1 FROM users a WHERE a.id = ${userId} AND a.user_type = 'agent'))`;
+}
+
+/**
+ * `userId` is an agent with no live key linked to a person: it acts for nobody.
+ * Same aliases as {@link membershipHolderIds}, for the same reasons.
+ */
+export function actsForNobody(userId: string | AnyColumn): SQL {
+  if (typeof userId === "string" && knownPersons.has(userId)) return sql`false`;
+  return sql`EXISTS (SELECT 1 FROM users u WHERE u.id = ${userId} AND u.user_type = 'agent' AND NOT EXISTS (SELECT 1 FROM api_keys k WHERE ${LIVE_LINKED_KEY}))`;
 }
 
 export interface OwnerAndActor {
