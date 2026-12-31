@@ -378,6 +378,7 @@ Frame contract 73. Every op a frame may declare in `reads` and ask with `window.
 - `query.understand`: `query`
 - `palette.search`: `query`, `kinds`, `viewTypes`, `limit`
 - `palette.route`: `query`, `anchorKind`, `anchorId`
+- `sendLine.preview`: `targetKind`, `targetId`
 - `intelligence.commands`: `limit`
 - `ask.answer`: `query`, `limit`
 - `relations.from`: `sourceIds`, `type`, `limit`, `offset`

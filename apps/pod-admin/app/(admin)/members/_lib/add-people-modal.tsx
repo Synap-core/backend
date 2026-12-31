@@ -14,6 +14,8 @@ import {
   ModalContent,
   ModalFooter,
   ModalHeader,
+  Radio,
+  RadioGroup,
   Spinner,
 } from "@heroui/react";
 import { Check, Copy, Mail } from "lucide-react";
@@ -22,26 +24,17 @@ import { trpc } from "../../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { ResourceRowError } from "../../components/resource-row";
 import { personError } from "../../../_lib/person-error";
-import { useT } from "../../../../lib/i18n/locale-provider";
+import { resolveMemberRoleLabel } from "@synap-core/types/vocabulary";
+import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
+import { ROLES_CATALOGS } from "../../../_lib/access/roles-copy";
 import type { InviteMailIssue } from "../../../_lib/object/share/page-people-model";
 import { en, fr } from "./copy";
 import { podInviteSentence } from "./pod-invite-words";
 
 const CATALOGS = { en, fr };
 
-const ROLE_OPTIONS: Array<{
-  key: "admin" | "editor" | "viewer";
-  label: string;
-  hint: string;
-}> = [
-  {
-    key: "admin",
-    label: "Admin",
-    hint: "Full access in the spaces they join",
-  },
-  { key: "editor", label: "Editor", hint: "Can read and write content" },
-  { key: "viewer", label: "Viewer", hint: "Read-only access" },
-];
+const INVITE_ROLES = ["admin", "editor", "viewer"] as const;
+type InviteRole = (typeof INVITE_ROLES)[number];
 
 type InviteResultItem = {
   token: string;
@@ -67,8 +60,10 @@ export function AddPeopleModal({
   excludeSpaceIds?: readonly string[];
 }) {
   const t = useT(CATALOGS);
+  const tr = useT(ROLES_CATALOGS);
+  const locale = useConsoleLocale();
   const [email, setEmail] = useState(initialEmail);
-  const [role, setRole] = useState<"admin" | "editor" | "viewer">("editor");
+  const [role, setRole] = useState<InviteRole>("editor");
   const [scope, setScope] = useState<"pod" | "workspaces">(
     spaceId || initialEmail ? "workspaces" : "pod"
   );
@@ -263,27 +258,26 @@ export function AddPeopleModal({
                 isDisabled={sending}
               />
 
-              <div className="flex flex-col gap-1.5">
-                <span className="type-meta font-medium text-foreground/70">
-                  Role
-                </span>
-                <div className="flex gap-2">
-                  {ROLE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => setRole(opt.key)}
-                      disabled={sending}
-                      className={`flex-1 rounded-md border px-3 py-2 text-left transition-colors ${role === opt.key ? "border-primary/60 bg-primary/10 text-primary" : "border-foreground/10 bg-foreground/[0.03] text-foreground/70 hover:border-foreground/20"}`}
-                    >
-                      <div className="type-meta font-medium">{opt.label}</div>
-                      <div className="mt-0.5 type-label opacity-70">
-                        {opt.hint}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <RadioGroup
+                label="Role"
+                size="sm"
+                value={role}
+                isDisabled={sending}
+                onValueChange={(v) => setRole(v as InviteRole)}
+                classNames={{
+                  label: "type-meta font-medium text-foreground/70",
+                }}
+              >
+                {INVITE_ROLES.map((key) => (
+                  <Radio
+                    key={key}
+                    value={key}
+                    description={tr(`role.member.${key}.line`)}
+                  >
+                    {resolveMemberRoleLabel(key, locale)}
+                  </Radio>
+                ))}
+              </RadioGroup>
 
               <div className="flex flex-col gap-1.5">
                 <span className="type-meta font-medium text-foreground/70">

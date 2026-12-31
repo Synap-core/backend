@@ -838,12 +838,14 @@ export {
   cellBridgeWriteRefusal,
   CREATE_RULE_FRAME_SCOPES,
   CREATE_RULE_NEEDS_SPACE,
+  SEND_LINE_TARGET_KINDS,
   createRuleFrameScope,
   commandArgumentValues,
   SESSION_START_PROPOSED,
   RUN_COMMAND_MAX_ARGUMENTS,
   type CreateRuleFrameScopeKind,
   cellMayAct,
+  cellMaySendPersonOp,
   isCellBridgePersonWriteOp,
   isCellBridgeWriteOp,
   pickBridgeFields,
@@ -856,6 +858,8 @@ export {
   type CellBridgeMutateResult,
   type CellBridgeWriteOp,
   type KeepLinkAnswerData,
+  type SendLineAnswerData,
+  type SendLineTargetKind,
   type CellBridgeWritePayload,
 } from "./write-ops.js";
 export {

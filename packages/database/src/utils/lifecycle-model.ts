@@ -4,7 +4,7 @@
  * Every kind and every role declares at most ONE lifecycle: one select
  * property (the link row `profile_properties.is_lifecycle`) whose options are
  * objects `{ key, label?, category, tone?, humanOnly?, stuckAfterDays?,
- * dateBinding?, waits?, requires? }` stored at
+ * quietAfterDays?, dateBinding?, waits?, requires? }` stored at
  * `property_defs.constraints.enumOptions` (the bare `constraints.enum` key list
  * is DERIVED from them by the one mapper, `utils/property-enum.ts`).
  *
@@ -139,6 +139,20 @@ export function parseLifecycleOptions(raw: unknown): {
         );
       } else {
         opt.stuckAfterDays = o.stuckAfterDays;
+      }
+    }
+    if (o.quietAfterDays !== undefined) {
+      // The same range and the same terminal floor as `stuckAfterDays`.
+      if (!isStuckAfterDays(o.quietAfterDays)) {
+        errors.push(
+          `option "${key}" quietAfterDays must be a whole number of days from 1 to ${STUCK_AFTER_DAYS_MAX}`
+        );
+      } else if (TERMINAL_LIFECYCLE_CATEGORIES.includes(o.category)) {
+        errors.push(
+          `option "${key}" is ${o.category}: a finished thing cannot go quiet (quietAfterDays is for open, active or paused options)`
+        );
+      } else {
+        opt.quietAfterDays = o.quietAfterDays;
       }
     }
     if (o.dateBinding !== undefined) {

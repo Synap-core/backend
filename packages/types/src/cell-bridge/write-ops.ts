@@ -110,6 +110,28 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // Neither is a person-gesture op: both are governed by the view's trust.
   capture_text: { text: "text!" },
   keep_link: { url: "text!" },
+  // THE BAR SPEAKS FOR THE PERSON (frame contract 72: ⌘K sends a typed line
+  // into a conversation). `send_line` → sendLine.send (`targetKind`: one of
+  // `SEND_LINE_TARGET_KINDS`; `targetId`: the goal, record, document or
+  // session; `text`: the line, as typed; `clientRequestId`: ONE id per
+  // send, so a retry of a send that landed is answered as that send, never
+  // stored twice; `answering`: the id of the open question the line answers,
+  // absent = "send it beside any open question"). It speaks in the person's
+  // name, so it is a person-gesture op (`CELL_BRIDGE_PERSON_WRITE_OPS`): only
+  // a renderer bundle from Synap declares it, and a host lets only such a
+  // frame send it. The pod still resolves the view's trust, and an untrusted
+  // view's send is refused before anything is stored. Answered `approved`
+  // `{ conversationId, messageId, delivery }` (`SendLineAnswerData`); a
+  // refusal is `denied` with the pod's sentence, a `code` that proves nothing
+  // was stored and `data.reason` (the pod's reasonCode). Read the target
+  // first with the read `sendLine.preview`.
+  send_line: {
+    targetKind: "string!",
+    targetId: "uuid!",
+    text: "text!",
+    clientRequestId: "uuid!",
+    answering: "uuid",
+  },
   // A FILE ATTACHED in a room (frame contract 50, `room-doors.ts`): the
   // person's own upload, sent by the frame as its name, type and bytes
   // (base64, at most `CELL_BRIDGE_MAX_ATTACH_BYTES`); the host stores it
@@ -146,12 +168,14 @@ export type CellBridgeWriteOp = keyof typeof CELL_BRIDGE_WRITE_OPS;
  * never the cell. `capture_text` waits for the pod to organise the words:
  * `capture.submit` gives its structurer 45 s (`STRUCTURE_TIMEOUT_MS`), then a
  * quick retry and the filing, so 90 s. `keep_link` reads the page for its
- * title and picture before it answers, so a slow site gets 30 s. Every other
- * op keeps the usual wait.
+ * title and picture before it answers, so a slow site gets 30 s. `send_line`
+ * (frame contract 72) stores the line and then wakes the room's agent, queued
+ * and never awaited, so it answers fast: 30 s leaves room for a slow pod. Every
+ * other op keeps the usual wait.
  */
 export const CELL_BRIDGE_WRITE_WAIT_MS: Readonly<
   Partial<Record<CellBridgeWriteOp, number>>
-> = { capture_text: 90_000, keep_link: 30_000 };
+> = { capture_text: 90_000, keep_link: 30_000, send_line: 30_000 };
 
 /**
  * What a frame reads when a write's wait ran out. The pod may have stored the
@@ -174,6 +198,8 @@ export const CELL_BRIDGE_PERSON_WRITE_OPS: ReadonlySet<CellBridgeWriteOp> =
     CELL_BRIDGE_ACT_OP,
     "attach_file",
     "save_slides",
+    // Frame contract 72: the bar sends a line in the person's name.
+    "send_line",
     "save_page",
   ]);
 
@@ -183,30 +209,37 @@ export function isCellBridgePersonWriteOp(op: unknown): boolean {
 }
 
 /**
- * May a host let this cell's frame act (`CellFrameHostOptions.acts`)? Only
- * when its stored row (`widget_definitions`, as `widgetDefinitions.get`
- * answers it) declares `act` AND is still as a person installed it
- * (`trustLevel: "installed"`): only a renderer bundle from Synap may store
- * `act` (`parseDeclaredWrites`, the bundle install's source check), and any
- * other write over that row demotes it (`defineCell`), so code changed by
- * another door never acts.
+ * May a host send this person-gesture op (`CellFrameHostOptions.acts`) for
+ * this cell's frame? Only when its stored row (`widget_definitions`, as
+ * `widgetDefinitions.get` answers it) declares THAT op AND is still as a
+ * person installed it (`trustLevel: "installed"`): only a renderer bundle from
+ * Synap may store one (`parseDeclaredWrites`, the bundle install's source
+ * check), and any other write over that row demotes it (`defineCell`), so
+ * code changed by another door never acts. One op never stands for another:
+ * a cell that may send a line may not approve a request.
  */
-export function cellMayAct(row: unknown): boolean {
+export function cellMaySendPersonOp(
+  row: unknown,
+  op: CellBridgeWriteOp
+): boolean {
   if (!row || typeof row !== "object") return false;
   const { writes, trustLevel } = row as {
     writes?: unknown;
     trustLevel?: unknown;
   };
   return (
+    isCellBridgePersonWriteOp(op) &&
     trustLevel === "installed" &&
     Array.isArray(writes) &&
     writes.some(
-      (w) =>
-        !!w &&
-        typeof w === "object" &&
-        (w as { op?: unknown }).op === CELL_BRIDGE_ACT_OP
+      (w) => !!w && typeof w === "object" && (w as { op?: unknown }).op === op
     )
   );
+}
+
+/** May a host let this cell's frame act: its installed row declares `act`. */
+export function cellMayAct(row: unknown): boolean {
+  return cellMaySendPersonOp(row, CELL_BRIDGE_ACT_OP);
 }
 
 /**
@@ -219,7 +252,8 @@ export const CELL_BRIDGE_WRITE_ONE_OF: Readonly<
   update_entity: ["title", "properties"],
 };
 /**
- * A field's rule. `!` = required. `text` a longer text (an answer's words,
+ * A field's rule. `!` = required. `uuid` an optional id (frame contract 72:
+ * absent is fine, a value that is not an id refuses the whole write). `text` a longer text (an answer's words,
  * a session's goal, a rule's words), at most `CELL_BRIDGE_MAX_WRITE_TEXT`
  * characters. `base64!` a file's bytes as base64 (frame contract 50), at
  * most `CELL_BRIDGE_MAX_ATTACH_BASE64_CHARS` characters. `posint` a positive
@@ -232,6 +266,7 @@ export type CellBridgeFieldRule =
   | "text"
   | "text!"
   | "uuid!"
+  | "uuid"
   | "slug64!"
   | "object"
   | "object!"
@@ -290,7 +325,9 @@ export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
  * `run_command` `{ threadId, runId }`. Frame contract 69: `capture_text`
  * answers `approved` with `data` a `CaptureTextAnswerData` (applied, or kept
  * as typed) or `proposed` with the proposal (the organised version waits);
- * `keep_link` answers `approved` with a `KeepLinkAnswerData`.
+ * `keep_link` answers `approved` with a `KeepLinkAnswerData`. Frame contract
+ * 70: `send_line` answers `approved` with a `SendLineAnswerData`, or `denied`
+ * with the pod's sentence, a `code` and `data.reason` (the pod's reasonCode).
  */
 export type CellBridgeMutateResult = {
   status: "approved" | "proposed" | "denied";
@@ -329,6 +366,31 @@ export type CaptureTextAnswerData =
 
 /** `keep_link`'s `data` on an `approved` answer. */
 export type KeepLinkAnswerData = { itemId: string; deduplicated: boolean };
+
+/**
+ * What a line may be sent to (frame contract 72): the targets the pod's
+ * `sendLine` door takes (a test pins it equal to the service's own list).
+ */
+export const SEND_LINE_TARGET_KINDS = [
+  "track",
+  "entity",
+  "document",
+  "session",
+] as const;
+export type SendLineTargetKind = (typeof SEND_LINE_TARGET_KINDS)[number];
+
+/**
+ * `send_line`'s `data` on an `approved` answer, as the pod gave it
+ * (`SendLineSent`): the conversation and the message the line became, and what
+ * became of it (`answered` a waiting question, `woken` the room's agent,
+ * `delivered` to a room somebody is in, `nobody_to_wake`, `unknown` a retry of
+ * a send whose outcome is no longer known). The words ARE stored in each.
+ */
+export type SendLineAnswerData = {
+  conversationId: string;
+  messageId: string;
+  delivery: "answered" | "woken" | "delivered" | "nobody_to_wake" | "unknown";
+};
 
 /** `properties`: at most this many keys. */
 export const CELL_BRIDGE_MAX_PROPERTY_KEYS = 50;
@@ -470,6 +532,7 @@ export function pickBridgeFields(
     const value = given[field];
     switch (rule) {
       case "uuid!":
+      case "uuid":
         if (!isUuid(value))
           return { ok: false, error: `${field} must be an id.` };
         out[field] = value;

@@ -51,7 +51,11 @@ vi.mock("../client-pg.js", () => {
     },
     // The webhook source binder's lookup (webhook-source-declaration.ts).
     select: () => ({
-      from: () => ({ where: () => ({ limit: async () => inboundSources }) }),
+      from: () => ({
+        where: () => ({ limit: async () => inboundSources }),
+        // The pod's content language, read before the merge: none here.
+        orderBy: () => ({ limit: async () => [] }),
+      }),
     }),
     // `.values(v)` is awaited directly by the commands step, chained with
     // `.returning()` by RelationDefRepository and with

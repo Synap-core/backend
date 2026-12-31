@@ -91,26 +91,13 @@ import { clearSpaceContractCache } from "./space-start-read.js";
 import { readSpaceHealth } from "./space-health-sources.js";
 import { runFrameReadOp } from "../surfaces/frame-read-ops.js";
 import type { Context } from "../../types/context.js";
+import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const ALICE = "user-alice";
 const BOB = "user-bob";
 const WS = "55555555-5555-4555-8555-555555555555";
 const WS_HID = "77777777-7777-4777-8777-777777777777"; // Bob's: Alice cannot see it
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const def =
-      c.primary && type === "uuid" ? " default gen_random_uuid()" : "";
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}${def}`;
-  });
-  const schema = cfg.schema ? `"${cfg.schema}".` : "";
-  return `create table if not exists ${schema}"${cfg.name}" (${cols.join(", ")});`;
-}
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
 
@@ -247,7 +234,12 @@ beforeAll(async () => {
     const cfg = getTableConfig(t as PgTable);
     if (cfg.schema)
       await h.client!.exec(`create schema if not exists "${cfg.schema}";`);
-    await h.client!.exec(ddlFor(t as PgTable));
+    await h.client!.exec(
+      pgliteTableDdl(t as PgTable).replace(
+        "create table",
+        "create table if not exists"
+      )
+    );
   }
   await q(
     `insert into users (id, name, email, user_type) values ($1,'Alice',$2,'human'), ($3,'Bob',$4,'human')`,

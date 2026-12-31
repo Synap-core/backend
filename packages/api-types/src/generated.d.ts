@@ -44,6 +44,7 @@ declare const STATUS_SIGNALS: readonly [
 	"late",
 	"approaching",
 	"hold_review_due",
+	"quiet",
 	"pr_green_unmerged",
 	"pr_red_idle",
 	"main_red_unowned"
@@ -6213,6 +6214,24 @@ export interface VisualIdentity {
 	icon?: string;
 }
 /**
+ * A template's labels: its items named in other languages (language packs,
+ * contract "labels:", names only in v1). Shared by the definition a template
+ * is applied with (`WorkspaceDefinitionInput.labels`) and what a space records
+ * of each layer (`TemplateState.labels`, `TemplatePackEntry.labels`). Read on
+ * the pod by ONE reader (`@synap/database` `template-labels.ts`).
+ */
+/** A kind's label: its singular, plural and grammar. */
+export interface TemplateKindLabel {
+	one: string;
+	other?: string;
+	gender?: "f" | "m";
+	elides?: boolean;
+}
+/** A label: a word, or for a kind (`profiles.<slug>`) its {@link TemplateKindLabel}. */
+export type TemplateLabelValue = string | TemplateKindLabel;
+/** language → key → label. */
+export type TemplateLabels = Partial<Record<string, Record<string, TemplateLabelValue>>>;
+/**
  * THE SPACE BRIEF — how an agent works inside one space (workspace).
  *
  * ONE type, ONE reader. Stored at `workspace.settings.onboarding` (the key is
@@ -6445,6 +6464,17 @@ export interface TemplatePackEntry {
 	 * `profiles.<slug>.displayName`): the base's own updates leave them.
 	 */
 	overrides?: string[];
+	/**
+	 * Its labels (`WorkspaceDefinitionInput.labels`, every language), so the
+	 * base's own updates and the other layers name its items in its words
+	 * (`template-labels.ts`).
+	 */
+	labels?: TemplateLabels;
+	/**
+	 * It adds no kind, view or playbook: it only labels the layers beneath. Its
+	 * words fill only a key no other layer labels.
+	 */
+	labelsOnly?: true;
 }
 export interface TemplatePackNotAdded {
 	at: string;
@@ -6507,6 +6537,12 @@ export interface TemplateState {
 	 * A space whose name differs from it was renamed by a person.
 	 */
 	nameFromTemplate?: string;
+	/**
+	 * The space's own template's labels (`WorkspaceDefinitionInput.labels`),
+	 * recorded when it applies, so an extension's pass knows which words the
+	 * base gives (`template-labels.ts`).
+	 */
+	labels?: TemplateLabels;
 	/**
 	 * The template data changes (conversion opKeys) the last stamp is HELD for
 	 * (TEMPLATE-LIFECYCLE Contract C): layer 1 and layer 2 converged, but a
@@ -10340,6 +10376,10 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit",
 		"prefix"
 	];
+	readonly "sendLine.preview": readonly [
+		"targetKind",
+		"targetId"
+	];
 	readonly "sessions.ask": readonly [
 		"id",
 		"slot"
@@ -10525,6 +10565,13 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 		readonly baseRevision: "posint!";
 		readonly deck: "structure!";
 		readonly documentId: "uuid!";
+	};
+	readonly send_line: {
+		readonly answering: "uuid";
+		readonly clientRequestId: "uuid!";
+		readonly targetId: "uuid!";
+		readonly targetKind: "string!";
+		readonly text: "text!";
 	};
 	readonly start_session: {
 		readonly goal: "text!";
@@ -19857,6 +19904,8 @@ export interface StoredEnumOption {
 	humanOnly?: boolean;
 	/** Days in this option before a thing is stuck (`utils/lifecycle-model.ts`). */
 	stuckAfterDays?: number;
+	/** Days with no exchange before a thing here is quiet (same file). */
+	quietAfterDays?: number;
 	/** The date property the option is bound to (`utils/lifecycle-model.ts`). */
 	dateBinding?: string;
 	/**
@@ -19992,6 +20041,27 @@ export interface TemplateNameChange {
 	declined?: true;
 	/** A view: the space's menu or opening board names it, and moves with it. */
 	menuFollows?: true;
+	/**
+	 * A view or a playbook: the template's own word for it, which its stamp
+	 * keeps (`to` is a LABEL when it differs, recorded beside the stamp).
+	 */
+	templateName?: string;
+	/**
+	 * A view: what its menu item's own label and its Home block's title take
+	 * with it (label keys `menu.<view>`, `home.views.<view>`). Each changes only
+	 * where it still shows one of `words`, the template's: a label the person
+	 * wrote stays theirs. `null`: the block shows the view's name again.
+	 */
+	follows?: {
+		homeTitle?: {
+			to: string | null;
+			words: string[];
+		};
+		menu?: {
+			to: string;
+			words: string[];
+		};
+	};
 	/** A kind other spaces use too: how many. */
 	otherSpaces?: number;
 	/** A kind: the space already has another one with the new name. */
@@ -20169,7 +20239,7 @@ export interface ReconcileReport {
 			slug: string;
 		}>;
 		/**
-		 * Fields whose name the template changed (`decideTemplateName`):
+		 * Fields whose name the template changed (`decideFieldLabel`):
 		 * `follows` = this pass writes the template's name (it still held one the
 		 * template gave before), `kept` = the person's own name stays. Absent when
 		 * none.
@@ -20466,61 +20536,6 @@ export interface CurrentHold extends Required<HoldSubjectRef> {
 	/** `reviewBy` has passed: a signal for the watcher, never a move. */
 	reviewDue: boolean;
 }
-/**
- * What a merge wrote onto a PRE-EXISTING entity, with the values it replaced.
- *
- * A strong-identity dedup does not create a row — it enriches one that was
- * already there. Revert must never delete that entity (it is somebody's), but
- * it must be able to put back what the run overwrote. So the merge records,
- * per key, the prior value and the value it wrote; revert restores a key only
- * while it still holds the written value (a key edited since is left alone).
- *
- * JSON cannot hold `undefined`, so "the key did not exist before" is a list
- * (`absentBefore`), never a missing entry in `before`.
- */
-export interface EntityPropertyDiff {
-	entityId: string;
-	/**
-	 * The keys are a ROLE's (this `entity_facets` row, worn by `entityId`), not
-	 * the record's own. Such a diff carries properties only.
-	 */
-	facetId?: string;
-	/** Prior value of every changed key that EXISTED before the merge. */
-	before: Record<string, unknown>;
-	/** Value the merge wrote, for every changed key. */
-	after: Record<string, unknown>;
-	/** Changed keys that did not exist before the merge. */
-	absentBefore: string[];
-	/**
-	 * Body document the write linked onto the entity. Revert takes it off only
-	 * while the entity still points at it.
-	 */
-	bodyDocumentId?: string;
-	/**
-	 * The body the write REPLACED or unlinked (decision B9g), `null` when the
-	 * entity had none. Present only when an update changed the body link; revert
-	 * puts it back while the entity still points at what the write left
-	 * (`bodyDocumentId`, or no body). Absent on a merge record, which only ever
-	 * links onto an entity with no body.
-	 */
-	bodyDocumentIdBefore?: string | null;
-	/**
-	 * Keys the write REMOVED (an update's `deleteProperties`). Their prior value
-	 * is in `before`; revert restores one only while it is still absent.
-	 */
-	absentAfter?: string[];
-	/**
-	 * Entity COLUMNS an update changed (title; `preview` is the description;
-	 * a pod-wide record's home space).
-	 * Revert restores one only while it still holds the written value.
-	 */
-	fields?: {
-		after: Partial<Record<EntityDiffField, string | null>>;
-		before: Partial<Record<EntityDiffField, string | null>>;
-	};
-}
-/** The entity columns an update can change and revert can restore. */
-export type EntityDiffField = "homeWorkspaceId" | "preview" | "title";
 /** IS persona-agent · BYOA external agent (Claude Code, CLI) · hybrid. */
 export type ExecutorRef = "external-agent" | "generate" | "hybrid" | "is-agent";
 /**
@@ -21718,6 +21733,91 @@ export interface CapabilityParamObtain {
 	/** What to do there, in order. 1 to 7 steps. */
 	steps: string[];
 }
+export type DecisionFilingOutcome = {
+	decisionId: string;
+	slotStamped: boolean;
+	status: "filed";
+} | {
+	decisionId: string;
+	status: "updated";
+}
+/**
+ * No longer produced (S10: a relayed answer files as the person). Kept on
+ * the wire type the apps typecheck against until they stop reading it.
+ */
+ | {
+	decisionId?: string;
+	proposalId: string;
+	status: "proposed";
+} | {
+	reason: string;
+	status: "failed";
+};
+export type AnswerExpectedOutputResult = {
+	status: "not_found";
+} | {
+	status: "unknown_label";
+} | {
+	status: "already_done";
+}
+/** `said`: why it is closed, and where the same question stands now. */
+ | {
+	said?: string;
+	status: "retired";
+} | {
+	status: "empty_answer";
+}
+/** The slot's ask is no longer the one the answer was given against. */
+ | {
+	status: "ask_changed";
+}
+/** `askVersion`: the question was revised after the person saw it. */
+ | {
+	status: "ask_revised";
+}
+/** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
+ | {
+	status: "not_open";
+}
+/** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
+ | {
+	status: "no_pending_relay";
+} | {
+	answer: SlotAnswer;
+	/** The slot as it stood BEFORE the answer — who it was delegated to, etc. */
+	before: ExpectedOutput;
+	/**
+	 * The `decision` entity an answered confirm/choose filed or updated
+	 * (`services/decisions/`). `failed` is a LOUD outcome — the answer is
+	 * recorded, the decision is not. Absent for asks that file no decision.
+	 */
+	decision?: DecisionFilingOutcome;
+	/** The DECLARED label (the slot's own casing). */
+	expectedLabel: string;
+	/** `true` ⇒ the slot was the person's and is now back with the agent. */
+	handedBack: boolean;
+	kind: string;
+	/**
+	 * A NO to an orchestrator's `plan-approval` (decision D-O2): the
+	 * orchestrator was closed (`cancelled`, "Plan declined") through the
+	 * one close door, or why not. The held sessions resume either way (the
+	 * answer ends their wait). Absent for every other answer.
+	 */
+	planDeclined?: {
+		closed: true;
+	} | {
+		closed: false;
+		error: string;
+	};
+	session: {
+		agentIds: string[];
+		channelId: string | null;
+		id: string;
+		projectId: string | null;
+		workspaceId: string | null;
+	};
+	status: "answered";
+};
 declare const FACT_CLASSES: readonly [
 	"fact",
 	"projection-signal"
@@ -22804,7 +22904,7 @@ declare const OperationalEventTypes: {
 	};
 	readonly ENTITY_SIGNALED: {
 		readonly class: "fact";
-		readonly description: "Runs once when something passes its due date or is about to, stays too long in one status, or a pause is ready for review.";
+		readonly description: "Runs once when something is late or nearly due, stuck in one status, gone quiet (no contact), or its pause is due a review.";
 		readonly domain: "Entity";
 		readonly filterKeys: [
 			"signal",
@@ -26519,6 +26619,148 @@ export type CoreTable = (typeof CORE_TABLES)[number];
  * V2.1: Added .approved phase for 3-phase flow
  */
 export type GeneratedEventType = `${CoreTable}.create.requested` | `${CoreTable}.create.approved` | `${CoreTable}.create.validated` | `${CoreTable}.update.requested` | `${CoreTable}.update.approved` | `${CoreTable}.update.validated` | `${CoreTable}.delete.requested` | `${CoreTable}.delete.approved` | `${CoreTable}.delete.validated`;
+/** What filing one more question costs, said back on every result (§11.4 Friction). */
+export interface AskCost {
+	/** Open questions in the session, this one included. */
+	openInSession: number;
+	/** The soft cap of open questions per session. */
+	openPerSessionCap: number;
+	/** Questions this agent filed today, this one included. */
+	askedTodayByAgent: number;
+	/** The soft cap of questions per agent per day. */
+	perAgentPerDayCap: number;
+}
+/**
+ * What a room reply did to the slot its question named. `kept_owed` ⇒ the
+ * reply answered the QUESTION only — the slot's typed ask does not take free
+ * words, or the reply was a follow-up in an "ask about it" thread.
+ */
+export type OwnerRoomReplySlotStatus = AnswerExpectedOutputResult["status"] | "kept_owed";
+export type OwnerRoomReplyResult = {
+	status: "failed" | "no_session" | "not_owner";
+} | {
+	/** An agent could be woken, but was woken moments ago: it is not woken again yet. */
+	held?: true;
+	status: "no_open_question";
+	/** A free message that woke the session's agent (`wakeOnFreeMessage`); absent otherwise. */
+	woke?: true;
+} | {
+	questionId: string;
+	/** The slot outcome when the question named one; absent otherwise. */
+	slot?: OwnerRoomReplySlotStatus;
+	status: "answered";
+	woke: boolean;
+}
+/** The question was revised while they replied: nothing was recorded. */
+ | {
+	questionId?: string;
+	status: "ask_revised";
+};
+export type AnswerSessionSlotResult = Exclude<AnswerExpectedOutputResult, {
+	status: "answered";
+}>
+/** The answer does not fit the slot's ask (or the ask resolves by attest). */
+ | {
+	code: AskAnswerRefusalCode;
+	message: string;
+	status: "ask_invalid";
+}
+/** `confirmRelayed` on a slot with no relay waiting for the person's tap. */
+ | {
+	status: "no_pending_relay";
+} | {
+	answer: Extract<AnswerExpectedOutputResult, {
+		status: "answered";
+	}>["answer"];
+	/** The `decision` entity this answer filed or updated. */
+	decision?: Extract<AnswerExpectedOutputResult, {
+		status: "answered";
+	}>["decision"];
+	expectedLabel: string;
+	/**
+	 * A CRITERION slot's answer is a grade: present when the pass/fail went
+	 * through the grade door (`gradeCriterionAsOwner`), which discharged
+	 * the slot. Also present, always `pass`, when the answer handed over a
+	 * person's task that meets a criterion (`criterionMetBy`). `recorded`
+	 * false ⇒ the answer stands but the grade did not land (the criterion
+	 * was removed in between) — said, never hidden.
+	 */
+	graded?: {
+		recorded: boolean;
+		resumed: boolean;
+		verdict: "fail" | "pass";
+	};
+	handedBack: boolean;
+	kind: string;
+	/** The room message now carrying the answer; `null` when no room. */
+	messageId: string | null;
+	/** The agent question this answered, when one was open for the slot. */
+	questionId: string | null;
+	/**
+	 * A handed-over SECRET only: whether the agent that asked may now read
+	 * it (`@synap-core/types/ask` `ProvideSecretGrant`) — the receipt.
+	 */
+	secretGrant?: ProvideSecretGrant;
+	status: "answered";
+	triggered: boolean;
+	/** The agent type woken (an IS turn, or a dispatched agent's `send`), or `null` when none the pod can reach. */
+	wokeAgentType: string | null;
+};
+/**
+ * What a merge wrote onto a PRE-EXISTING entity, with the values it replaced.
+ *
+ * A strong-identity dedup does not create a row — it enriches one that was
+ * already there. Revert must never delete that entity (it is somebody's), but
+ * it must be able to put back what the run overwrote. So the merge records,
+ * per key, the prior value and the value it wrote; revert restores a key only
+ * while it still holds the written value (a key edited since is left alone).
+ *
+ * JSON cannot hold `undefined`, so "the key did not exist before" is a list
+ * (`absentBefore`), never a missing entry in `before`.
+ */
+export interface EntityPropertyDiff {
+	entityId: string;
+	/**
+	 * The keys are a ROLE's (this `entity_facets` row, worn by `entityId`), not
+	 * the record's own. Such a diff carries properties only.
+	 */
+	facetId?: string;
+	/** Prior value of every changed key that EXISTED before the merge. */
+	before: Record<string, unknown>;
+	/** Value the merge wrote, for every changed key. */
+	after: Record<string, unknown>;
+	/** Changed keys that did not exist before the merge. */
+	absentBefore: string[];
+	/**
+	 * Body document the write linked onto the entity. Revert takes it off only
+	 * while the entity still points at it.
+	 */
+	bodyDocumentId?: string;
+	/**
+	 * The body the write REPLACED or unlinked (decision B9g), `null` when the
+	 * entity had none. Present only when an update changed the body link; revert
+	 * puts it back while the entity still points at what the write left
+	 * (`bodyDocumentId`, or no body). Absent on a merge record, which only ever
+	 * links onto an entity with no body.
+	 */
+	bodyDocumentIdBefore?: string | null;
+	/**
+	 * Keys the write REMOVED (an update's `deleteProperties`). Their prior value
+	 * is in `before`; revert restores one only while it is still absent.
+	 */
+	absentAfter?: string[];
+	/**
+	 * Entity COLUMNS an update changed (title; `preview` is the description;
+	 * a pod-wide record's home space).
+	 * Revert restores one only while it still holds the written value.
+	 */
+	fields?: {
+		after: Partial<Record<EntityDiffField, string | null>>;
+		before: Partial<Record<EntityDiffField, string | null>>;
+	};
+}
+/** The entity columns an update can change and revert can restore. */
+export type EntityDiffField = "homeWorkspaceId" | "preview" | "title";
 export type RevertTarget = {
 	id: string;
 	kind: "entity";
@@ -26788,6 +27030,20 @@ export interface Context {
 	 * the first of: the AI service is told, and reads no history back.
 	 */
 	newThread?: boolean;
+	/**
+	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+	 * send-a-line service (`services/send-line`) on the person context it passes
+	 * to `chat.sendMessage`: the words are stored and delivered, and NO model
+	 * turn is started or waited on. `answering` is the open question they may
+	 * answer (an id), or null for "beside it". The send path writes `outcome`
+	 * (what the owner-reply step did) so the service can say how it was delivered.
+	 */
+	sendLine?: {
+		answering: string | null;
+		outcome?: {
+			ownerReply: OwnerRoomReplyResult | null;
+		};
+	};
 	/**
 	 * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
 	 * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
@@ -28809,17 +29065,6 @@ export interface TimeWindowResult {
 	truncated: boolean;
 	/** How many (kind or role, date field) pairs were looked at. 0 = nothing declares a date. */
 	temporalFields: number;
-}
-/** What filing one more question costs, said back on every result (§11.4 Friction). */
-export interface AskCost {
-	/** Open questions in the session, this one included. */
-	openInSession: number;
-	/** The soft cap of open questions per session. */
-	openPerSessionCap: number;
-	/** Questions this agent filed today, this one included. */
-	askedTodayByAgent: number;
-	/** The soft cap of questions per agent per day. */
-	perAgentPerDayCap: number;
 }
 /**
  * Acknowledgment integrity for the write doors: the shared pieces.
@@ -39747,141 +39992,6 @@ export interface FormSummary {
 	createdAt: Date;
 	updatedAt: Date;
 }
-export type DecisionFilingOutcome = {
-	decisionId: string;
-	slotStamped: boolean;
-	status: "filed";
-} | {
-	decisionId: string;
-	status: "updated";
-}
-/**
- * No longer produced (S10: a relayed answer files as the person). Kept on
- * the wire type the apps typecheck against until they stop reading it.
- */
- | {
-	decisionId?: string;
-	proposalId: string;
-	status: "proposed";
-} | {
-	reason: string;
-	status: "failed";
-};
-export type AnswerExpectedOutputResult = {
-	status: "not_found";
-} | {
-	status: "unknown_label";
-} | {
-	status: "already_done";
-}
-/** `said`: why it is closed, and where the same question stands now. */
- | {
-	said?: string;
-	status: "retired";
-} | {
-	status: "empty_answer";
-}
-/** The slot's ask is no longer the one the answer was given against. */
- | {
-	status: "ask_changed";
-}
-/** `askVersion`: the question was revised after the person saw it. */
- | {
-	status: "ask_revised";
-}
-/** `requireOpenAsk`: the person answered it, or it is no longer theirs. */
- | {
-	status: "not_open";
-}
-/** `confirmsRelayAt`: the relay the person confirmed is no longer there. */
- | {
-	status: "no_pending_relay";
-} | {
-	answer: SlotAnswer;
-	/** The slot as it stood BEFORE the answer — who it was delegated to, etc. */
-	before: ExpectedOutput;
-	/**
-	 * The `decision` entity an answered confirm/choose filed or updated
-	 * (`services/decisions/`). `failed` is a LOUD outcome — the answer is
-	 * recorded, the decision is not. Absent for asks that file no decision.
-	 */
-	decision?: DecisionFilingOutcome;
-	/** The DECLARED label (the slot's own casing). */
-	expectedLabel: string;
-	/** `true` ⇒ the slot was the person's and is now back with the agent. */
-	handedBack: boolean;
-	kind: string;
-	/**
-	 * A NO to an orchestrator's `plan-approval` (decision D-O2): the
-	 * orchestrator was closed (`cancelled`, "Plan declined") through the
-	 * one close door, or why not. The held sessions resume either way (the
-	 * answer ends their wait). Absent for every other answer.
-	 */
-	planDeclined?: {
-		closed: true;
-	} | {
-		closed: false;
-		error: string;
-	};
-	session: {
-		agentIds: string[];
-		channelId: string | null;
-		id: string;
-		projectId: string | null;
-		workspaceId: string | null;
-	};
-	status: "answered";
-};
-export type AnswerSessionSlotResult = Exclude<AnswerExpectedOutputResult, {
-	status: "answered";
-}>
-/** The answer does not fit the slot's ask (or the ask resolves by attest). */
- | {
-	code: AskAnswerRefusalCode;
-	message: string;
-	status: "ask_invalid";
-}
-/** `confirmRelayed` on a slot with no relay waiting for the person's tap. */
- | {
-	status: "no_pending_relay";
-} | {
-	answer: Extract<AnswerExpectedOutputResult, {
-		status: "answered";
-	}>["answer"];
-	/** The `decision` entity this answer filed or updated. */
-	decision?: Extract<AnswerExpectedOutputResult, {
-		status: "answered";
-	}>["decision"];
-	expectedLabel: string;
-	/**
-	 * A CRITERION slot's answer is a grade: present when the pass/fail went
-	 * through the grade door (`gradeCriterionAsOwner`), which discharged
-	 * the slot. Also present, always `pass`, when the answer handed over a
-	 * person's task that meets a criterion (`criterionMetBy`). `recorded`
-	 * false ⇒ the answer stands but the grade did not land (the criterion
-	 * was removed in between) — said, never hidden.
-	 */
-	graded?: {
-		recorded: boolean;
-		resumed: boolean;
-		verdict: "fail" | "pass";
-	};
-	handedBack: boolean;
-	kind: string;
-	/** The room message now carrying the answer; `null` when no room. */
-	messageId: string | null;
-	/** The agent question this answered, when one was open for the slot. */
-	questionId: string | null;
-	/**
-	 * A handed-over SECRET only: whether the agent that asked may now read
-	 * it (`@synap-core/types/ask` `ProvideSecretGrant`) — the receipt.
-	 */
-	secretGrant?: ProvideSecretGrant;
-	status: "answered";
-	triggered: boolean;
-	/** The agent type woken (an IS turn, or a dispatched agent's `send`), or `null` when none the pod can reach. */
-	wokeAgentType: string | null;
-};
 export interface ObjectRef {
 	type: ObjectRoomType;
 	id: string;
@@ -46189,6 +46299,49 @@ export type ChangeTrackParticipantsResult = {
 	status: "updated";
 	trackId: string;
 } | ProposedOutcome;
+/** Who can read the words, as a value (never a sentence). */
+export type SendLineAudience = {
+	kind: "object_readers";
+	objectKind: "document" | "entity" | "track";
+} | {
+	kind: "session_room";
+	sessionId: string;
+};
+/** Who is in charge there. A session the caller may not read is only "somebody". */
+export type SendLineHolder = {
+	kind: "session";
+	lastSeenAt: string | null;
+	/** A runner of it is live now (THE runner rule, `RUNNER_LIVE_WINDOW_SECONDS`). */
+	seenRecently: boolean;
+	sessionId: string;
+	title: string;
+} | {
+	kind: "somebody";
+};
+export interface SendLineQuestion {
+	id: string;
+	text: string;
+	/**
+	 * `approval_card` and `commitment` are answered on their card, never here;
+	 * `question` may be answered by a line (`answering: id`) or sent beside.
+	 */
+	kind: "approval_card" | "commitment" | "question";
+	askedAt: string;
+}
+export interface SendLinePreview {
+	name: string | null;
+	/** The room, or null when nobody has spoken there yet. */
+	conversationId: string | null;
+	holder: SendLineHolder | null;
+	audience: SendLineAudience;
+	question: SendLineQuestion | null;
+}
+export type SendLineDelivery = "answered" | "delivered" | "nobody_to_wake" | "unknown" | "woken";
+export interface SendLineSent {
+	conversationId: string;
+	messageId: string;
+	delivery: SendLineDelivery;
+}
 export interface ProposeSetupResult {
 	proposalId: string;
 	/** True when a pending setup already existed and was handed back. */
@@ -52714,7 +52867,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						added: string[];
 						destinations: string[] | null;
 						enabled: boolean;
-						everyMinutes: 15 | 60 | 1440 | 360;
+						everyMinutes: 60 | 15 | 1440 | 360;
 					};
 					drill: {
 						everyDays: 7 | 30 | 14;
@@ -53711,7 +53864,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						kind: "declarative";
 						props?: Record<string, unknown> | undefined;
 						schema: ({
-							level?: 2 | 1 | 3 | undefined;
+							level?: 1 | 2 | 3 | undefined;
 							text: string;
 							type: "heading";
 						} | {
@@ -59667,6 +59820,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				agentUserId: string | null;
+				contentWithheld: boolean;
 				correlationId: string | null;
 				createdAt: Date;
 				createdByKind: ProvenanceKind | null;
@@ -59705,11 +59859,12 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				items: {
+					contentWithheld: boolean;
 					createdAt: Date;
 					id: string;
 					preview: string | null;
 					profileSlug: string;
-					propertiesPreview: string;
+					propertiesPreview: string | null;
 					status: string | null;
 					title: string | null;
 					updatedAt: Date;
@@ -60278,6 +60433,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				externalLinks?: {
 					createdAt: string;
 					externalId: string;
+					host?: string | undefined;
 					provider: string;
 					url?: string | undefined;
 				}[] | undefined;
@@ -69458,6 +69614,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						humanOnly: boolean;
 						key: string;
 						label: string;
+						quietAfterDays?: number | undefined;
 						requires?: ({
 							blockerKey: string;
 							clearedBy?: {
@@ -69532,6 +69689,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					humanOnly: boolean;
 					key: string;
 					label: string;
+					quietAfterDays?: number | undefined;
 					requires?: ({
 						blockerKey: string;
 						clearedBy?: {
@@ -77803,7 +77961,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "declarative";
 					props?: Record<string, unknown> | undefined;
 					schema: ({
-						level?: 2 | 1 | 3 | undefined;
+						level?: 1 | 2 | 3 | undefined;
 						text: string;
 						type: "heading";
 					} | {
@@ -77904,7 +78062,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "declarative";
 					props?: Record<string, unknown> | undefined;
 					schema: ({
-						level?: 2 | 1 | 3 | undefined;
+						level?: 1 | 2 | 3 | undefined;
 						text: string;
 						type: "heading";
 					} | {
@@ -77969,7 +78127,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "declarative";
 					props?: Record<string, unknown> | undefined;
 					schema: ({
-						level?: 2 | 1 | 3 | undefined;
+						level?: 1 | 2 | 3 | undefined;
 						text: string;
 						type: "heading";
 					} | {
@@ -78034,7 +78192,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					kind: "declarative";
 					props?: Record<string, unknown> | undefined;
 					schema: ({
-						level?: 2 | 1 | 3 | undefined;
+						level?: 1 | 2 | 3 | undefined;
 						text: string;
 						type: "heading";
 					} | {
@@ -78305,9 +78463,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				mayEdit?: boolean;
 				parent?: ProjectRef | null | undefined;
 				phaseCategory: PlaybookStageCategory;
-				pillars?: {
+				pillars?: Pillar[] | {
 					readonly status: "unavailable";
-				} | Pillar[] | undefined;
+				} | undefined;
 				project: {
 					colorSlot: number | null;
 					createdAt: Date;
@@ -78327,9 +78485,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					userId: string;
 					workspaceId: string | null;
 				};
-				rootHealth?: {
+				rootHealth?: ProjectRootHealth | {
 					readonly status: "unavailable";
-				} | ProjectRootHealth | undefined;
+				} | undefined;
 				subject: ProjectSubject | null;
 				usedWorkspaceIds: string[];
 				usedWorkspaces: UsedWorkspaceRef[];
@@ -79240,6 +79398,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				cursor?: string | undefined;
 				detail?: "full" | "lean" | "summary" | undefined;
 				excludeBookkeeping?: boolean | undefined;
+				excludeDraftSessions?: boolean | undefined;
 				limit?: number | undefined;
 				offset?: number | undefined;
 				package?: "access" | "bookkeeping" | "data-changes" | "hand-offs" | "heads-up" | "how-things-work" | "knowledge" | "questions" | "releases" | undefined;
@@ -81127,6 +81286,69 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 			meta: object;
 			output: SecretUsage[];
+		}>;
+	}>>;
+	sendLine: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		preview: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				target: {
+					id: string;
+					kind: "document" | "entity" | "session" | "track";
+				};
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
+			};
+			meta: object;
+			output: SendLinePreview;
+		}>;
+		send: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				answering: string | null;
+				clientRequestId: string;
+				target: {
+					id: string;
+					kind: "document" | "entity" | "session" | "track";
+				};
+				text: string;
+				viewContext?: {
+					typeKey?: string | undefined;
+					viewId?: string | undefined;
+				} | undefined;
+			};
+			meta: object;
+			output: SendLineSent;
 		}>;
 	}>>;
 	setup: import("@trpc/server").TRPCBuiltRouter<{

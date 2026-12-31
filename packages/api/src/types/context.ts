@@ -123,6 +123,22 @@ export interface Context {
   newThread?: boolean;
   /**
    * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
+   * send-a-line service (`services/send-line`) on the person context it passes
+   * to `chat.sendMessage`: the words are stored and delivered, and NO model
+   * turn is started or waited on. `answering` is the open question they may
+   * answer (an id), or null for "beside it". The send path writes `outcome`
+   * (what the owner-reply step did) so the service can say how it was delivered.
+   */
+  sendLine?: {
+    answering: string | null;
+    outcome?: {
+      ownerReply:
+        | import("../services/focus-sessions/session-answer.js").OwnerRoomReplyResult
+        | null;
+    };
+  };
+  /**
+   * INTERNAL CHANNEL — never from a request or a request body. Set ONLY by the
    * Hub chat turn door, beside `appTurn`, when an OUTSIDE AI (an agent key)
    * started this Synap AI turn (founder decision 4, 19 Dec 2026). Its text is
    * persisted and sent fenced as untrusted data, and its grant

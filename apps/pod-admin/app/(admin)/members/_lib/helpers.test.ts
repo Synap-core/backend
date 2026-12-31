@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   groupByRole,
   inviteExpiry,
-  POD_ROLES,
   type PodMember,
   memberSpaces,
   membersOfSpace,
 } from "./helpers";
+import { POD_ROLES } from "../../../_lib/access/roles";
 
 const member = (id: string, primaryRole: PodMember["primaryRole"]) =>
   ({

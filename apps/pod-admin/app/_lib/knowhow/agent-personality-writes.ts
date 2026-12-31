@@ -51,11 +51,17 @@ export async function changeHold(
     ReturnType<typeof useAgentPersonalityWrites>,
     "setDefault" | "add" | "remove"
   >,
-  input: { agentUserId: string; slug: string; from: Hold; to: Hold }
+  input: { agentUserId: string; slug: string; from: Hold; to: Hold },
+  /** Told once the pod has taken a new default. */
+  onDefaultSet?: () => void
 ): Promise<void> {
   const { agentUserId, slug, from, to } = input;
   if (from === to) return;
-  if (to === "default") writes.setDefault.mutate({ agentUserId, slug });
+  if (to === "default")
+    writes.setDefault.mutate(
+      { agentUserId, slug },
+      { onSuccess: onDefaultSet }
+    );
   else if (from === "default") {
     if (to === "none") writes.setDefault.mutate({ agentUserId, slug: null });
     else {
