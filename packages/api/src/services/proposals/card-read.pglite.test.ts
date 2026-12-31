@@ -171,7 +171,7 @@ async function fileSkillProposal(): Promise<string> {
   const skillId = randomUUID();
   await q(
     `insert into proposals (id, status, proposal_type, target_type, target_id, workspace_id, agent_user_id, created_by, data, revision_history, created_at, updated_at)
-     values ($1, 'pending', 'create', 'skill', $2, $3, $4, $4, $5::jsonb, '[]'::jsonb, now(), now())`,
+     values ($1, 'pending', 'create', 'skill', $2, $3, $4, $4, ($5::jsonb || '{"actsWithAccountOf":null}'::jsonb), '[]'::jsonb, now(), now())`,
     [
       id,
       skillId,

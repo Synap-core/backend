@@ -71,7 +71,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       const { rows } = await client.query(
         `insert into proposals (id, status, workspace_id, target_type, target_id, proposal_type, data,
            created_by, proposed_by_user_id, subject_user_id, agent_user_id, created_at, updated_at)
-         values ($1,'pending',$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,now(),now()) returning *`,
+         values ($1,'pending',$2,$3,$4,$5,($6::jsonb || '{"actsWithAccountOf":null}'::jsonb),$7,$8,$9,$10,now(),now()) returning *`,
         [
           id,
           input.workspaceId,

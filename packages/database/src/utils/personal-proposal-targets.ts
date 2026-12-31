@@ -243,13 +243,20 @@ const IN_SPACE_RECORD_TAKING_TYPES = [
 
 /**
  * A request that carries a reading (a capability run, a request in no space
- * about records only their owner reads) and was never read, whatever its
- * status (no stamp at all; a stamp of `null` is a reading: nobody's).
- * Deciding it does not read it, so it stays its person's until it is read.
+ * about records only their owner reads, a request about a setting that may be
+ * one person's own) and was never read, whatever its status (no stamp at all;
+ * a stamp of `null` is a reading: nobody's). Its words are its person's while
+ * it waits; a door that decides it reads it first
+ * (`assertMayDecidePersonalRequest`, @synap/api), so the answer, not the
+ * wait, says who decides.
  */
 export function isUnreadRequest(row: PersonalRequestRow): boolean {
   return (
-    (isRunRequest(row) || touchesOwnRecordsInNoSpace(row)) &&
+    (isRunRequest(row) ||
+      touchesOwnRecordsInNoSpace(row) ||
+      (OWN_SETTING_TARGET_TYPES as readonly string[]).includes(
+        row.targetType ?? ""
+      )) &&
     !(
       !!row.data &&
       typeof row.data === "object" &&
@@ -378,6 +385,10 @@ export function unreadRequestSql(): SQL {
       ${proposals.proposalType} = ${sql.raw(`'${RUN_REQUEST_TYPE}'`)}
       OR (${proposals.targetType} = 'capability' AND ${proposals.proposalType} = 'run')
       OR ${touchesOwnRecordsInNoSpaceSql()}
+      OR coalesce(${proposals.targetType}, '') IN (${sql.join(
+        OWN_SETTING_TARGET_TYPES.map((t) => sql`${t}`),
+        sql`, `
+      )})
     )
     AND (${proposals.data} -> ${KEY}) IS NULL
   )`;

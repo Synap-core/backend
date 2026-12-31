@@ -64,6 +64,7 @@ import { registerProposalExecutor } from "../execution-registry.js";
 import { settlePersonalRequests } from "../../../services/proposals/settle-personal-requests.js";
 import { insertPendingProposal, registerRequestReader } from "@synap/database";
 import { personWhoseAccountRequestUses } from "../../../services/proposals/request-account.js";
+import { personWhoseOwnRecordsRequestTouches } from "../../../services/proposals/own-records.js";
 
 const client = (
   database as unknown as {
@@ -1200,5 +1201,87 @@ describe("a request in no space about records only their owner reads", () => {
     expect((await sees(ADMIN, row.id)).page).toBe(true);
     expect(await decides(ADMIN, row)).toBe(true);
     expect(await decides(ANA, row)).toBe(false);
+  });
+
+  it("a setting request whose reading failed is not the admins' to read until it is read, and its asker cannot approve it meanwhile", async () => {
+    await placeSkills();
+    const id = randomUUID();
+    await q(
+      `insert into proposals (id, workspace_id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id, revision_history)
+       values ($1,null,'pending','update','skill',$2,$3::jsonb,$4,$4,'[]'::jsonb)`,
+      [
+        id,
+        PODS_SKILL,
+        JSON.stringify({
+          changeType: "update",
+          data: { id: PODS_SKILL, name: SECRET },
+        }),
+        ANA,
+      ]
+    );
+    expect((await sees(ADMIN, id)).batch).toBe(false);
+    expect(JSON.stringify(await doors["the list"]!(ADMIN))).not.toContain(
+      SECRET
+    );
+    await expect(
+      as(ANA).approve({ proposalId: id, expectedRevision: 0 } as never)
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await settlePersonalRequests();
+    expect((await sees(ADMIN, id)).batch).toBe(true);
+  });
+
+  it("a removal of many records is read in a few statements, not one per record", async () => {
+    const many = Array.from({ length: 1200 }, () => randomUUID());
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties)
+       select x, $2, null, 'note', 'One of many', '{}'::jsonb from unnest($1::text[]) as x`,
+      [many, BEN]
+    );
+    let statements = 0;
+    const counting = {
+      select: (...a: unknown[]) => {
+        statements++;
+        return (db.select as (...b: unknown[]) => unknown).apply(db, a);
+      },
+    } as unknown as typeof db;
+    const owner = await personWhoseOwnRecordsRequestTouches(
+      {
+        workspaceId: null,
+        targetType: "link",
+        proposalType: "delete",
+        targetId: randomUUID(),
+        data: { data: { entityIds: many, toId: randomUUID() } },
+        asUserId: BENS_AGENT,
+      },
+      counting
+    );
+    expect(owner).toBe(BEN);
+    expect(statements).toBeLessThan(15);
+  });
+
+  it("a revised plan is judged by the operations that will be applied, not the copy it was filed with", async () => {
+    const owner = await personWhoseOwnRecordsRequestTouches({
+      workspaceId: null,
+      targetType: "entity",
+      proposalType: "capture.graph",
+      targetId: randomUUID(),
+      data: {
+        operations: [
+          { op: "update_entity", ref: "u", entityId: BENS_RECORD, patch: {} },
+        ],
+        data: {
+          operations: [
+            {
+              op: "create_entity",
+              ref: "a",
+              title: WORDS,
+              profileSlug: "note",
+            },
+          ],
+        },
+      },
+      asUserId: ANA,
+    });
+    expect(owner).toBe(BEN);
   });
 });

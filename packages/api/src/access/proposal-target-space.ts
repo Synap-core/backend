@@ -43,6 +43,7 @@ import {
 import { isUuid } from "@synap-core/types/property-render";
 import { visibleSkillsWhere } from "../services/skills/visibility.js";
 import { readByAll } from "../utils/read-by-all.js";
+import { isOwnSetting } from "../services/proposals/own-records.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { AccessContext } from "./context.js";
 import { grantReadPredicate } from "./grant-read.js";
@@ -169,7 +170,7 @@ async function skillPlace(id: string, userId: string): Promise<Row | null> {
       )
     )
     .limit(1);
-  const own = row.scope === "user";
+  const own = await isOwnSetting("skill", id);
   return {
     workspaceId: own ? null : row.workspaceId,
     readable: Boolean(read),
@@ -197,7 +198,7 @@ async function kindPlace(id: string, userId: string): Promise<Row | null> {
     .where(eq(profiles.id, id))
     .limit(1);
   if (!row) return null;
-  if (row.scope === "user")
+  if (await isOwnSetting("profile", id))
     return { workspaceId: null, readable: row.userId === userId, own: true };
   return {
     workspaceId: row.workspaceId,
@@ -243,7 +244,7 @@ const CONFIG: Record<
       .where(eq(personalities.id, id))
       .limit(1);
     if (!row) return null;
-    const own = row.scope === "person";
+    const own = await isOwnSetting("personality", id);
     return {
       workspaceId: null,
       readable: !own || row.ownerUserId === userId,

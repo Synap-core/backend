@@ -168,10 +168,22 @@ export async function seenOnlyToRefuse(
  * not exist.
  */
 export async function assertMayDecidePersonalRequest(
-  proposal: PersonalRequestRow & { id: string },
+  proposal: PersonalRequestRow & { id: string; targetId?: string | null },
   userId: string,
   act: "approve" | "refuse"
 ): Promise<void> {
+  // A request never read is read now, and the caller's copy is brought up to
+  // date, so this check and the ladder after it judge the answer, never the
+  // wait. A read that fails leaves it unread: judged as its person's.
+  try {
+    const settled = await settledRunRequest({
+      ...proposal,
+      targetId: proposal.targetId ?? "",
+    });
+    proposal.data = settled.data;
+  } catch {
+    // Unread stays the stricter answer; the sweep reads it again.
+  }
   if (!isPersonalRequestOfAnother(proposal, userId)) return;
   if (await seenOnlyToRefuse(proposal, userId)) {
     if (act === "refuse") return;

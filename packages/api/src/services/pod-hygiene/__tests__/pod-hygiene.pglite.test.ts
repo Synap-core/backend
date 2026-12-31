@@ -80,7 +80,7 @@ vi.mock("@synap/database", async (importOriginal) => {
       const { rows } = await client.query(
         `insert into proposals (id, status, workspace_id, target_type, target_id, proposal_type, data,
            created_by, proposed_by_user_id, subject_user_id, created_at, updated_at)
-         values ($1, 'pending', $2, $3, $4, $5, $6::jsonb, $7, $8, $9, now(), now()) returning *`,
+         values ($1, 'pending', $2, $3, $4, $5, ($6::jsonb || '{"actsWithAccountOf":null}'::jsonb), $7, $8, $9, now(), now()) returning *`,
         [
           id,
           input.workspaceId,
@@ -1375,7 +1375,7 @@ describe("retire tombstone + mergedInto (option A)", () => {
     await q(
       `insert into proposals (id, status, workspace_id, target_type, target_id, proposal_type, data,
          created_by, reviewed_at, created_at, updated_at)
-       values ($1, 'approved', $2, 'profile', $3, 'merge', $4::jsonb, $5, now(), now(), now())`,
+       values ($1, 'approved', $2, 'profile', $3, 'merge', ($4::jsonb || '{"actsWithAccountOf":null}'::jsonb), $5, now(), now(), now())`,
       [
         randomUUID(),
         WS_A,

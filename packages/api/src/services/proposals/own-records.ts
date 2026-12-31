@@ -172,7 +172,7 @@ const SETTINGS = {
     ownersOnly: drizzleSql<boolean>`${personalities.scope} = 'person'`,
   },
 } as const;
-type SettingKind = keyof typeof SETTINGS;
+export type SettingKind = keyof typeof SETTINGS;
 
 /** A setting a request names. */
 interface SettingRef {
@@ -310,6 +310,16 @@ export async function settingOwners(
     out.set(keyOf(r), person ? { own: person } : "space");
   }
   return out;
+}
+
+/** Is this setting one person's own (the judgment {@link settingOwners} makes)? */
+export async function isOwnSetting(
+  kind: SettingKind,
+  id: string,
+  reader: Reader = db
+): Promise<boolean> {
+  const ref = { kind, id };
+  return (await settingOwners([ref], reader)).get(keyOf(ref)) !== "space";
 }
 
 /** Every existing thing an object names in {@link ID_FIELDS}. */
