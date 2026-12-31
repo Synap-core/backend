@@ -219,7 +219,8 @@ export const contextRouter = router({
           });
           linkedProposal = await renderProposalForPrompt(
             thread.contextObjectId,
-            { readerUserId: threadUserId }
+            // Whoever gets the answer, not the thread's owner.
+            { readerUserId: ctx.userId! }
           );
         } catch {
           linkedProposal = null;

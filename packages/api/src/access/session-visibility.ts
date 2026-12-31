@@ -46,6 +46,7 @@
  * it (option B was rejected: it would retroactively expose every filed session).
  *
  */
+import { createLogger } from "@synap-core/core";
 import { grantReadPredicate } from "./grant-read.js";
 import {
   and,
@@ -77,6 +78,8 @@ import {
 import { SESSION_DOCUMENT_LABEL } from "../services/session-document/label.js";
 import { workspaceLensWhere } from "../utils/user-visible-where.js";
 import { SESSION_ROOM_CONTEXT_TYPE } from "../utils/channel-visibility.js";
+
+const logger = createLogger({ module: "session-visibility" });
 
 type WorkspaceLens = string | string[] | null | undefined;
 
@@ -535,4 +538,27 @@ export function sessionViewerRole(
   viewerId: string
 ): SessionViewerRole {
   return row.userId === viewerId ? "owner" : "member";
+}
+
+/**
+ * May anybody but `userId` open this session? Its owner, or a seated person.
+ * What cannot be read (the session, its seats) counts as "others may".
+ */
+export async function othersMayOpenSession(
+  sessionId: string,
+  userId: string
+): Promise<boolean> {
+  try {
+    const [session] = await db
+      .select({ owner: focusSessions.userId })
+      .from(focusSessions)
+      .where(eq(focusSessions.id, sessionId));
+    if (!session || session.owner !== userId) return true;
+    const seats = rosterSeats(eq(focusSessions.id, sessionId)).as("seats");
+    const seated = await db.select({ memberId: seats.memberId }).from(seats);
+    return seated.some((seat) => seat.memberId !== userId);
+  } catch (err) {
+    logger.warn({ err, sessionId }, "session seats could not be read");
+    return true;
+  }
 }

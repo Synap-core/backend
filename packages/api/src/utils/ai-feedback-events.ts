@@ -17,6 +17,7 @@
  * telemetry hiccup can never fail the underlying capture/move/delete/revert.
  */
 
+import { isUuid } from "@synap-core/types/property-render";
 import { randomUUID } from "crypto";
 import { auditLog, type AuditLogOpts } from "./audit-log.js";
 import {
@@ -36,6 +37,10 @@ import {
   eq,
   events,
   isConnectionSyncProposal,
+  proposals,
+  personalRequestOwner,
+  inArray,
+  or,
 } from "@synap/database";
 
 const logger = createLogger({ module: "ai-feedback-events" });
@@ -105,6 +110,43 @@ export async function emitAiDecision(opts: {
 }
 
 /**
+ * A correction of a personal request holds no words of it, and names the
+ * request so that the line is read by its person alone.
+ */
+async function withoutPersonalWords<D extends { correlationId: string }>(
+  subjectId: string,
+  data: D
+): Promise<D | (D & { proposalId: string })> {
+  try {
+    const ids = [data.correlationId, subjectId].filter(isUuid);
+    if (ids.length === 0) return data;
+    const rows = await db
+      .select({
+        id: proposals.id,
+        targetType: proposals.targetType,
+        proposalType: proposals.proposalType,
+        subjectUserId: proposals.subjectUserId,
+        data: proposals.data,
+      })
+      .from(proposals)
+      .where(
+        or(inArray(proposals.id, ids), inArray(proposals.correlationId, ids))
+      );
+    const personal = rows.find(
+      (row) => personalRequestOwner(row) !== undefined
+    );
+    if (!personal) return data;
+    const { reason: _words, ...kept } = data as D & { reason?: unknown };
+    return { ...(kept as D), proposalId: personal.id };
+  } catch (err) {
+    // Unreadable: the words are left out rather than shown.
+    logger.warn({ err, subjectId }, "ai_correction: request not read");
+    const { reason: _words, ...kept } = data as D & { reason?: unknown };
+    return kept as D;
+  }
+}
+
+/**
  * Record a user correction of an AI decision. `data.correlationId` MUST be the
  * DECISION's id (the join key) — enforced by the type. Pass the corrected
  * subject as `subjectId` (the entity/proposal id).
@@ -133,6 +175,7 @@ export async function emitAiCorrection(opts: {
       "ai_correction: could not tell whether the subject is a connection-sync import; recording it"
     );
   }
+  const data = await withoutPersonalWords(opts.subjectId, opts.data);
   try {
     await auditLog({
       subjectType: AI_CORRECTION,
@@ -143,7 +186,7 @@ export async function emitAiCorrection(opts: {
       agentUserId: opts.agentUserId ?? undefined,
       workspaceId: opts.workspaceId ?? undefined,
       source: "api",
-      data: opts.data,
+      data,
     });
   } catch (err) {
     logger.warn(

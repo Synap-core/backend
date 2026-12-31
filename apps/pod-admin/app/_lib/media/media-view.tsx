@@ -26,7 +26,7 @@
  * (`inlinePictureSrc`), anything else draws the caller's `fallback`.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Button,
   Modal,
@@ -267,16 +267,28 @@ export function MediaView({
   alt,
   size,
   viaEntityId,
+  onViewerChange,
 }: {
   media: MediaRef;
   alt: string;
   size: MediaSize;
   viaEntityId?: string | null;
+  /**
+   * The full-size viewer opens (told before it does) or is gone: a popover
+   * that holds the picture stays open under it. Pass a stable function.
+   */
+  onViewerChange?: (open: boolean) => void;
 }) {
   const stored = media.via === "stored" ? media : null;
   const sign = useStoredMedia(stored, { viaEntityId });
   const [brokenSrc, setBrokenSrc] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const showViewer = (next: boolean) => {
+    onViewerChange?.(next);
+    setOpen(next);
+  };
+  // Removed while its viewer is open: the viewer is gone too.
+  useEffect(() => () => onViewerChange?.(false), [onViewerChange]);
   const draw = withLoadFailure(
     imageDraw(media, stored ? sign : null, {
       podConfigured: sign.podConfigured,
@@ -297,15 +309,18 @@ export function MediaView({
           setBrokenSrc(null);
           sign.refetch();
         }}
-        onOpen={() => setOpen(true)}
+        onOpen={() => showViewer(true)}
         onMediaError={setBrokenSrc}
       />
       {draw.state === "image" && (
         <Modal
           isOpen={open}
-          onClose={() => setOpen(false)}
+          onClose={() => showViewer(false)}
           size="5xl"
           scrollBehavior="inside"
+          // Above a popover that holds the picture: react-aria puts every
+          // popover at 100000, a modal at 50.
+          classNames={{ wrapper: "z-[100001]", backdrop: "z-[100001]" }}
         >
           <ModalContent>
             <ModalHeader className="flex items-center justify-between gap-3 pr-12 type-row-title font-semibold">

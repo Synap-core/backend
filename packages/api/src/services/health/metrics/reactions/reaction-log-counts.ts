@@ -22,6 +22,7 @@ import {
   eq,
   drizzleSql,
   REACTION_LOG_SUBJECT_TYPE,
+  reactionRequestVisibleWhere,
 } from "@synap/database";
 import { readEvents } from "@synap/database/read-events";
 import type { ReactionDeclaration } from "@synap/jobs/utils/reactions.js";
@@ -70,7 +71,13 @@ export async function readReactionLogCounts(
         >`max(case when jsonb_typeof(${ev.c.data}->'depth') = 'number' then (${ev.c.data}->>'depth')::numeric end)`,
       })
       .from(ev.from)
-      .where(and(ev.where, eq(ev.c.subjectType, REACTION_LOG_SUBJECT_TYPE)))
+      .where(
+        and(
+          ev.where,
+          eq(ev.c.subjectType, REACTION_LOG_SUBJECT_TYPE),
+          reactionRequestVisibleWhere(ev.c.data, null)
+        )
+      )
       .groupBy(ev.c.subjectId, outcome, code);
   });
   return rows.map((r) => ({

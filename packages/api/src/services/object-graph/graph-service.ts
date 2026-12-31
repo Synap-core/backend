@@ -1410,6 +1410,7 @@ export async function proposalNeighborNames(
   });
   // A personal request is named for its person by what it holds, for anyone
   // else by its type.
+  const db = await getDb();
   const mine = rows.length
     ? await db
         .select({ id: proposals.id })

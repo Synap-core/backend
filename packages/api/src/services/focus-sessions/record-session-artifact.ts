@@ -97,6 +97,11 @@ export interface RecordSessionArtifactParams {
    */
   expectedKey?: string | null;
   /**
+   * The personal request whose approval made it: kept on the row, so that the
+   * outputs reader shows it to that request's person alone, and said in no room.
+   */
+  requestId?: string;
+  /**
    * This IS the session's own report (`getOrCreateSessionDocument` alone). Any
    * other caller that names its reserved label, or a slot declared under it,
    * records a plain output: no claim.
@@ -254,11 +259,12 @@ export async function recordSessionArtifact(
         sessionId,
         state: "working",
         placement,
-        ...(expectedLabel
+        ...(expectedLabel || params.requestId
           ? {
               props: {
-                expectedLabel,
+                ...(expectedLabel ? { expectedLabel } : {}),
                 ...(claim.key ? { expectedKey: claim.key } : {}),
+                ...(params.requestId ? { requestId: params.requestId } : {}),
               },
             }
           : {}),
@@ -292,6 +298,7 @@ export async function recordSessionArtifact(
         );
       }
     }
+    if (row?.id && params.requestId) return row.id;
     if (row?.id) {
       // Dynamic: the line's module reaches the room's post door.
       const { recordCreatedLine } = await import("./session-record-line.js");

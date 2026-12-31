@@ -79,3 +79,17 @@ describe("bare /open/:id owns no type list", () => {
     ]);
   });
 });
+
+describe("bare /open/:id and a personal request", () => {
+  // Nobody is signed in on this route: a personal request must go on untyped,
+  // as an id that names nothing does. A source scan (no DB seam, see above).
+  it("the proposal probe leaves personal requests out", () => {
+    const from = HANDLER_BODY.indexOf(".from(proposals)");
+    expect(from).toBeGreaterThan(-1);
+    const probe = HANDLER_BODY.slice(
+      from,
+      HANDLER_BODY.indexOf(".limit(", from)
+    );
+    expect(probe).toContain("not(personalRequestSql())");
+  });
+});

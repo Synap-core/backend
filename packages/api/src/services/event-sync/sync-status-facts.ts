@@ -6,7 +6,11 @@ import { db, inArray } from "@synap/database";
 import { ProposalStatus, secrets } from "@synap/database/schema";
 import { remedyOf } from "@synap-core/types/failures";
 import type { ConnectionSyncStatusDraft } from "./connection-sync.js";
-import { effectivePhase, readProposalStatuses } from "./sync-phase.js";
+import {
+  effectivePhase,
+  readProposalStatuses,
+  requestsNotShown,
+} from "./sync-phase.js";
 
 export {
   effectivePhase,
@@ -27,7 +31,9 @@ export {
  * A failed read throws — never a row that silently lost its identity.
  */
 export async function withConnectionFacts(
-  rows: ConnectionSyncStatusDraft[]
+  rows: ConnectionSyncStatusDraft[],
+  /** Who reads them; `null`: everybody's sources, read by a pod admin. */
+  viewerId: string | null
 ): Promise<ConnectionSyncStatusDraft[]> {
   const connectionIds = [
     ...new Set(rows.flatMap((r) => (r.connectionId ? [r.connectionId] : []))),
@@ -36,7 +42,7 @@ export async function withConnectionFacts(
     ...(r.failure?.enableProposalId ? [r.failure.enableProposalId] : []),
     ...(r.phase === "review_ready" && r.proposalId ? [r.proposalId] : []),
   ]);
-  const [conns, statusOf] = await Promise.all([
+  const [conns, statusOf, notShown] = await Promise.all([
     connectionIds.length === 0
       ? []
       : db
@@ -48,9 +54,25 @@ export async function withConnectionFacts(
           .from(secrets)
           .where(inArray(secrets.id, connectionIds)),
     readProposalStatuses(proposalIds),
+    requestsNotShown(
+      rows.flatMap((r) => (r.proposalId ? [r.proposalId] : [])),
+      viewerId
+    ),
   ]);
   const conn = new Map(conns.map((c) => [String(c.id), c]));
-  return rows.map((row) => {
+  return rows.map((stored) => {
+    // An import that waits for its own person is not shown to anybody else:
+    // the kind reads as synced.
+    const hidden = !!stored.proposalId && notShown.has(stored.proposalId);
+    const row: ConnectionSyncStatusDraft = hidden
+      ? {
+          ...stored,
+          proposalId: undefined,
+          ...(stored.phase === "review_ready"
+            ? { phase: "synced" as const }
+            : {}),
+        }
+      : stored;
     const c = row.connectionId ? conn.get(row.connectionId) : undefined;
     const decided = effectivePhase(
       row.phase,

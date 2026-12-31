@@ -45,6 +45,7 @@ import {
   users,
   uuidFromTextSql,
   type SQL,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   LIVE_PROJECT_TRACK_STATUSES,
@@ -524,6 +525,8 @@ export async function previewGoalMove(input: {
     .where(and(moving, notProbeSession));
   const waiting = and(
     eq(proposals.status, ProposalStatus.PENDING),
+    // Another person's own request is not counted either: it does not exist.
+    personalRequestVisibleWhere(actor.userId),
     or(
       inArray(proposals.sessionId, theirSessions),
       and(eq(proposals.targetType, "track"), inArray(proposals.targetId, ids)),

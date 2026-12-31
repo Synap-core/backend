@@ -45,6 +45,7 @@ import {
   proposalReviewFactType,
   isRunRequest,
   ACTS_WITH_ACCOUNT_OF_KEY,
+  personalRequestOwner,
 } from "@synap/database";
 import { proposals } from "@synap/database/schema";
 import { resolveDailyWriteCeiling } from "@synap/database/agent-governance";
@@ -271,11 +272,44 @@ export function emitProposalReviewed(
   // bell clears — route it to the user's room instead of a workspace room.
   // Workspace is an optional lens, never a delivery requirement.
   if (!workspaceId && !userId) return;
-  emitChatEvent({
-    event: SERVER_CONVERSATION_EVENTS.PROPOSAL_REVIEWED,
-    data: { proposalId, status, ...(workspaceId ? { workspaceId } : {}) },
-    ...(workspaceId ? { workspaceId } : { userId: userId! }),
+  void reviewedEventRoom(proposalId, workspaceId, userId).then((room) => {
+    if (!room) return;
+    emitChatEvent({
+      event: SERVER_CONVERSATION_EVENTS.PROPOSAL_REVIEWED,
+      data: { proposalId, status, ...(workspaceId ? { workspaceId } : {}) },
+      ...room,
+    });
   });
+}
+
+/**
+ * Who hears that a request moved: its space, or the person when it has none. A
+ * personal request is told to its person alone, and one that cannot be read
+ * now only to whoever moved it.
+ */
+async function reviewedEventRoom(
+  proposalId: string,
+  workspaceId: string | null | undefined,
+  userId: string | null | undefined
+): Promise<{ workspaceId: string } | { userId: string } | null> {
+  const mover = userId ? { userId } : null;
+  try {
+    const row = await db.query.proposals.findFirst({
+      where: eq(proposals.id, proposalId),
+      columns: {
+        targetType: true,
+        proposalType: true,
+        subjectUserId: true,
+        data: true,
+      },
+    });
+    const owner = row ? personalRequestOwner(row) : undefined;
+    if (owner !== undefined) return owner ? { userId: owner } : null;
+  } catch (err) {
+    logger.warn({ err, proposalId }, "review event: request could not be read");
+    return mover;
+  }
+  return workspaceId ? { workspaceId } : mover;
 }
 
 /**
@@ -937,7 +971,14 @@ export async function completeProposalApproval(
       // (the materializer ran above), and a failure here must not unwind an
       // approval that already succeeded. Same non-fatal contract as the
       // `satisfyExpectedOutputs` swallow above.
+      // What a personal request made is read with that request
+      // (`recordSessionArtifact`): judged when outputs are read, not now.
+      const requestId =
+        personalRequestOwner(args.proposal) === undefined
+          ? undefined
+          : args.proposal.id;
       await recordSessionArtifact({
+        requestId,
         sessionId: args.proposal.sessionId,
         workspaceId: args.ctx.workspaceId ?? null,
         userId: args.userId,
@@ -969,6 +1010,7 @@ export async function completeProposalApproval(
       );
       if (attachedFile) {
         await recordSessionArtifact({
+          requestId,
           sessionId: args.proposal.sessionId,
           workspaceId: args.ctx.workspaceId ?? null,
           userId: args.userId,
@@ -1508,6 +1550,9 @@ async function applyProposalApprovalInner(
               id: proposal.id,
               sessionId: proposal.sessionId ?? null,
               agentUserId: compositeCtx.agentUserId,
+              ...(personalRequestOwner(proposal) === undefined
+                ? {}
+                : { requestId: proposal.id }),
             },
           }),
           // ── Rule Loop callers (NS1) ─────────────────────────────────────

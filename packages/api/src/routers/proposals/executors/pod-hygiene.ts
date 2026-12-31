@@ -38,6 +38,7 @@ import {
   NOT_PARTLY_APPLIED,
   and,
   workUnitActorOf,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   readPackItems,
@@ -274,7 +275,14 @@ async function applyPackItem(
       const [target] = await db
         .select({ data: proposals.data })
         .from(proposals)
-        .where(eq(proposals.id, targetId));
+        .where(
+          and(
+            eq(proposals.id, targetId),
+            personalRequestVisibleWhere(ctx.approverUserId)
+          )
+        );
+      // Another's personal request is neither ended nor spoken of.
+      if (!target) throw new Error("Proposal not found");
       // Pending, or failed on approval (plan 8032a127 D2), never as a reject
       // that would score its agent. The pack row names who approved it.
       const rows = await transitionProposal(db, {
@@ -297,7 +305,7 @@ async function applyPackItem(
       await discardProposalSourceBlob({
         database: db,
         userId: ctx.ownerUserId,
-        proposalData: target?.data,
+        proposalData: target.data,
       });
       return;
     }

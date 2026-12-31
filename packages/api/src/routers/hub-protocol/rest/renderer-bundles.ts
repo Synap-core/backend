@@ -39,13 +39,13 @@ import { assertPodAdmin } from "../../../trpc.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { configuredPodAdminBase } from "../../../utils/pod-admin-url.js";
 import { toPodAdminOrigin } from "../../../utils/pod-admin-origin.js";
+import { LAB_PREVIEW_SOURCE } from "../../../services/renderers/lab-preview-source.js";
 import {
   installRendererBundle,
   rendererBundleContentHash,
 } from "../../../services/renderers/install-renderer-bundle.js";
 
-/** The `source` stored on a lab preview's rows (the catalog source is `synap`). */
-export const LAB_PREVIEW_SOURCE = "lab-preview" as const;
+export { LAB_PREVIEW_SOURCE };
 
 /** Pod admin's renderers page (`building-blocks/renderers`), or null with no public URL. */
 export function rendererAdminUrl(): string | null {

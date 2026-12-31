@@ -1,7 +1,9 @@
 /**
  * The `tell_other_rooms` effect (`builtin:edited-thing-told-in-its-rooms`,
  * `builtin:moved-thing-told-in-its-rooms`): a thing or a document changed, so
- * every other room that names it gets a line.
+ * every other room that names it gets a line. The line carries its title only
+ * in a room where everybody may open it; elsewhere it says what kind of thing
+ * changed.
  *
  * An act: each line's id comes from the fact and the room, so a second delivery
  * posts nothing, and a retry posts only the lines that are missing
@@ -26,6 +28,7 @@ import {
   roomsNaming,
   type NamedItem,
 } from "@synap/jobs/utils/rooms-naming.js";
+import { peopleReadingChannel, readByAll } from "../../utils/read-by-all.js";
 import { factMessageId } from "./fact-message-id.js";
 
 /** What changed, as the line names it: `document "Q3 plan"`. */
@@ -44,6 +47,17 @@ async function nameOf(item: NamedItem): Promise<string> {
     .where(eq(entities.id, item.subjectId))
     .limit(1);
   return `${entity?.type || "entity"} "${entity?.title || item.subjectId}"`;
+}
+
+/** May everybody who reads this room open it? A room nobody reads: no. */
+async function openToTheRoom(
+  item: NamedItem,
+  channelId: string
+): Promise<boolean> {
+  const readers = await peopleReadingChannel(channelId);
+  if (readers.length === 0) return false;
+  const open = await readByAll(item.subjectType, [item.subjectId], readers);
+  return open.has(item.subjectId);
 }
 
 async function tellingOf(t: ReactionTrigger): Promise<PlannedAct[]> {
@@ -79,7 +93,11 @@ export const tellOtherRoomsReactionEffect: ReactionEffect = {
       write.detail.sessionId as string | null
     );
     if (rooms.length === 0) return { status: "unchanged" };
-    const content = `[Cross-channel update] The ${await nameOf(item)} was updated in another conversation.`;
+    const named = `The ${await nameOf(item)} was updated`;
+    const unnamed =
+      item.subjectType === "document"
+        ? "A document changed"
+        : "A record changed";
     let told = 0;
     for (const room of rooms) {
       const { inserted } = await insertChannelMessage({
@@ -88,7 +106,9 @@ export const tellOtherRoomsReactionEffect: ReactionEffect = {
         userId: room.userId,
         role: MessageRole.SYSTEM,
         authorType: MessageAuthorType.BOT,
-        content,
+        content: `[Cross-channel update] ${
+          (await openToTheRoom(item, room.channelId)) ? named : unnamed
+        } in another conversation.`,
         // A note for the room in the pod, never sent on to an outside tool.
         alreadyDelivered: true,
       });

@@ -14,6 +14,7 @@ import {
   proposals,
   ProposalStatus,
   eq,
+  isAnothersPersonalRequest,
   ProfileResolutionService,
 } from "@synap/database";
 import { planVaultStructure } from "../import/vault-structure.js";
@@ -2347,7 +2348,11 @@ export class ImportOrchestrator {
     const proposal = await db.query.proposals.findFirst({
       where: eq(proposals.id, proposalId),
     });
-    if (!proposal || proposal.proposalType !== "capture.graph") {
+    if (
+      !proposal ||
+      proposal.proposalType !== "capture.graph" ||
+      isAnothersPersonalRequest(proposal, userId)
+    ) {
       throw notFound();
     }
     // The approve door's own authority check — this IS an approval. The acting

@@ -24,9 +24,9 @@
  *
  * The body stands bare: no "Content" row, no Full size button, no Page /
  * Source tabs in it, and no sentence about where the document is read or
- * edited (founder, 4 Dec 2026). The bar holds a Read · Source switch where
+ * edited (founder, 4 Dec 2026). The bar's ⋯ holds "View source" where
  * there is a source to show (a stored page's HTML, a text's Markdown); Read
- * is the default, and Source keeps Read mounted, hidden, so the running page
+ * is the default, and the source keeps Read mounted, hidden, so the running page
  * or the editor keeps its state and scroll. A LIVING document
  * (`isLivingDocument`) keeps its Live mark.
  *

@@ -18,7 +18,7 @@
  */
 
 import { createLogger } from "@synap-core/core";
-import { db, eq, proposals } from "@synap/database";
+import { db, eq, proposals, personalRequestOwner } from "@synap/database";
 import { isProposalUndecided } from "@synap-core/types/proposals/attention";
 import { isFailureHeldOffPerson } from "@synap-core/types/proposals/failure-handling";
 import { NotificationService } from "../../notifications/NotificationService.js";
@@ -53,6 +53,7 @@ export async function notifyUnseenApprovalFailure(
         proposedByUserId: proposals.proposedByUserId,
         createdBy: proposals.createdBy,
         agentUserId: proposals.agentUserId,
+        subjectUserId: proposals.subjectUserId,
         rejectionReason: proposals.rejectionReason,
       })
       .from(proposals)
@@ -69,7 +70,10 @@ export async function notifyUnseenApprovalFailure(
       Boolean(row.agentUserId) ||
       (row.data as { source?: unknown } | null)?.source === "agent";
     if (opts.agentReceipt && !byAgent) return false;
-    const owner = await resolveProposalHumanOwner(row);
+    // A personal request's notice goes to its person, never to who filed it.
+    const person = personalRequestOwner(row);
+    const owner =
+      person === undefined ? await resolveProposalHumanOwner(row) : person;
     if (!owner) return false;
 
     // The proposal's name for its owner, through the one name door the

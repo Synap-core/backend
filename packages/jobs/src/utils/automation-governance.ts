@@ -1102,6 +1102,7 @@ async function proposeAutomationWrite(opts: {
         proposalType: action,
         data: proposalData,
         agentUserId,
+        subjectUserId: opts.subjectUserId ?? agentUserId,
       },
       db
     );

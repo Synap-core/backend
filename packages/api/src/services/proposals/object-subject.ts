@@ -29,6 +29,7 @@
  * Callers must not surface anything but `visible` from a row that is not.
  */
 
+import { readableOrFiledFor } from "./filer-view.js";
 import {
   db,
   eq,
@@ -38,6 +39,8 @@ import {
   documents,
   proposals,
   drizzleSql,
+  and,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -122,6 +125,7 @@ function creatingColumns(viewer: string) {
     reviewedAt: proposals.reviewedAt,
     createdAt: proposals.createdAt,
     visible: drizzleSql<boolean>`(${userVisibleWhere(proposals.workspaceId, viewer)})`,
+    readable: drizzleSql<boolean>`${personalRequestVisibleWhere(viewer)}`,
     changeCount: proposalChangeCountSql(),
   };
 }
@@ -149,9 +153,12 @@ export async function findCreatingProposals(
           .select(cols)
           .from(proposals)
           .where(
-            inArray(
-              proposals.id,
-              stamped.map((o) => o.sourceProposalId!)
+            and(
+              inArray(
+                proposals.id,
+                stamped.map((o) => o.sourceProposalId!)
+              ),
+              readableOrFiledFor(viewer)
             )
           )
       : Promise.resolve([]),
@@ -175,7 +182,12 @@ export async function findCreatingProposals(
           // Only a proposal that APPLIED something can have created the object:
           // a rejected / withdrawn / expired first attempt before a retry is
           // not its birth, and neither is a pending one.
-          .where(inArray(proposals.status, [...APPLYING_STATUSES]))
+          .where(
+            and(
+              inArray(proposals.status, [...APPLYING_STATUSES]),
+              readableOrFiledFor(viewer)
+            )
+          )
           .orderBy(proposals.targetId, proposals.createdAt, proposals.id)
       : Promise.resolve([]),
   ]);
@@ -198,8 +210,24 @@ function normalize(p: {
   reviewedAt: Date | string | null;
   createdAt: Date | string;
   visible: boolean;
+  readable: boolean;
   changeCount: number;
 }): CreatingProposal {
+  // Asked for on another's account: the asker is told its id and where it
+  // stands, so that an accepted one does not read "unknown".
+  if (p.readable !== true && (p.readable as unknown) !== "t") {
+    return {
+      id: p.id,
+      status: p.status,
+      agentUserId: null,
+      proposedByUserId: null,
+      reviewedBy: null,
+      reviewedAt: null,
+      createdAt: new Date(p.createdAt),
+      visible: true,
+      changeCount: 0,
+    };
+  }
   return {
     id: p.id,
     status: p.status,

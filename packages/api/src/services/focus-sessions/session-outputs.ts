@@ -45,8 +45,16 @@ import {
   inArray,
   isNull,
   drizzleSql,
+  not,
+  exists,
+  uuidFromTextSql,
+  personalRequestVisibleWhere,
+  or,
 } from "@synap/database";
-import { normalizeObjectKind } from "@synap-core/types/vocabulary";
+import {
+  normalizeObjectKind,
+  resolveObjectNoun,
+} from "@synap-core/types/vocabulary";
 import { effectiveSlotAsk } from "@synap-core/types/ask";
 import type { NeedsYouBlocks } from "@synap-core/types/needs-you";
 import { isTerminalSessionStatus } from "@synap-core/types/focus-sessions";
@@ -61,6 +69,7 @@ import { createLogger } from "@synap-core/core";
 import { deriveSlotKeys } from "./slot-keys.js";
 import { normalizeExpectedLabel } from "./expected-label.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
+import { readByAll, type ReadableKind } from "../../utils/read-by-all.js";
 import {
   resolveEntityProfileRefs,
   type EntityProfileRef,
@@ -220,6 +229,11 @@ export interface ListSessionOutputsParams {
   sessionId: string;
   /** Honour the human-roster read branch (`sessionReadableWhere`). Default false. */
   roster?: boolean;
+  /**
+   * Everybody who will read what is made of this (a stored report). Default:
+   * `userId` alone.
+   */
+  readers?: readonly string[];
 }
 
 /** Minimal artifact shape the join needs — narrows the select, not the table. */
@@ -539,7 +553,7 @@ export async function listSessionOutputs(
 ): Promise<SessionOutputsResult | null> {
   const session = await loadReadableSession(params);
   if (!session) return null;
-  return (await joinOne(params.db, params.userId, session)).result;
+  return (await joinOne(params, session)).result;
 }
 
 /**
@@ -559,7 +573,7 @@ export async function listSessionOutputsWithOutcomes(
   // Evaluation rows by the session id: the row above is the floor (the same
   // contract `listOutputsForSessions` states for its ledgers).
   const [joined, evaluations] = await Promise.all([
-    joinOne(params.db, params.userId, session),
+    joinOne(params, session),
     params.db
       .select({
         criterionKey: sessionEvaluations.criterionKey,
@@ -596,6 +610,7 @@ export async function listSessionOutputsWithOutcomes(
 
 interface ReadableSession {
   id: string;
+  userId: string;
   expectedOutputs: unknown;
   criteria: unknown;
   status: string | null;
@@ -609,6 +624,7 @@ async function loadReadableSession(
   const [session] = await database
     .select({
       id: focusSessions.id,
+      userId: focusSessions.userId,
       expectedOutputs: focusSessions.expectedOutputs,
       criteria: focusSessions.criteria,
       status: focusSessions.status,
@@ -636,11 +652,15 @@ async function loadReadableSession(
  * load.
  */
 async function joinOne(
-  database: typeof db,
-  userId: string,
+  params: ListSessionOutputsParams,
   session: ReadableSession
 ): Promise<{ result: SessionOutputsResult; slots: ExpectedOutput[] }> {
-  const joined = await listOutputsForSessions(database, [session]);
+  const { userId } = params;
+  const joined = await listOutputsForSessions(
+    params.db,
+    [session],
+    params.readers ?? [userId]
+  );
   const result = joined.get(session.id) ?? {
     outputs: [],
     pendingExpected: [],
@@ -661,26 +681,71 @@ async function joinOne(
 }
 
 /**
+ * What a personal request made (`props.requestId`, `recordSessionArtifact`) is
+ * an output only when every reader may read that request: judged here, so
+ * that a seat given later opens nothing. A row that kept no request id is
+ * known by its session and the request's target. A row written before it kept the
+ * request's id is known by its session and the request's target.
+ */
+function madeForEveryReader(database: typeof db, readers: readonly string[]) {
+  return not(
+    exists(
+      database
+        .select({ one: drizzleSql`1` })
+        .from(proposals)
+        .where(
+          and(
+            or(
+              eq(
+                proposals.id,
+                uuidFromTextSql(
+                  drizzleSql`${artifactsTable.props}->>'requestId'`
+                )
+              ),
+              and(
+                eq(proposals.sessionId, artifactsTable.sessionId),
+                eq(
+                  proposals.targetId,
+                  drizzleSql`${artifactsTable.refId}::text`
+                )
+              )
+            ),
+            not(and(...readers.map(personalRequestVisibleWhere))!)
+          )
+        )
+    )
+  );
+}
+
+/**
  * THE three-ledger fetch + join for a SET of sessions, in a FIXED number of
  * queries whatever the set size: one artifacts read, one produced-edge read,
- * one satisfying-proposal read and the batched title reads — never one
- * per session. Each session is joined on its own by `joinSessionOutputs`
- * (pure, unchanged), so a batch answers exactly what N single-session calls
- * would.
+ * one satisfying-proposal read and the batched title reads (each with the
+ * read of which of them the readers may open) — never one per session. Each
+ * session is joined on its own by `joinSessionOutputs` (pure, unchanged), so a
+ * batch answers exactly what N single-session calls would.
  *
  * AUTHORIZATION IS THE CALLER'S: `sessions` must already be floored (loaded
  * through the session visibility floor). This reads ledgers BY those ids, and
  * the id set is the authorization — the same contract `attachPathSections`
  * states.
  *
+ * `readers` are the people who will read the answer: an output is named, and
+ * carries its kind and preview, only when every one of them may open it.
+ * Otherwise its title is the word for its kind ({@link resolveTitles}).
+ *
  * `pendingExpected[].ask.lookedAt` comes back AS STORED — `{kind, id}`,
- * unnamed — because this batch has no reader. Its callers only count or list
- * produced outputs; a surface that SHOWS an ask reads the per-session door
+ * unnamed. Its callers only count or list produced outputs; a surface that SHOWS an ask reads the per-session door
  * (`listSessionOutputs`), which names each ref through the reader's floor.
  */
 export async function listOutputsForSessions(
   database: typeof db,
-  sessions: ReadonlyArray<{ id: string; expectedOutputs: unknown }>
+  sessions: ReadonlyArray<{
+    id: string;
+    userId: string;
+    expectedOutputs: unknown;
+  }>,
+  readers: readonly string[]
 ): Promise<Map<string, SessionOutputsResult>> {
   const out = new Map<string, SessionOutputsResult>();
   if (sessions.length === 0) return out;
@@ -701,7 +766,12 @@ export async function listOutputsForSessions(
         props: artifactsTable.props,
       })
       .from(artifactsTable)
-      .where(inArray(artifactsTable.sessionId, ids)),
+      .where(
+        and(
+          inArray(artifactsTable.sessionId, ids),
+          madeForEveryReader(database, readers)
+        )
+      ),
     database
       .select({
         sessionId: links.fromId,
@@ -748,22 +818,33 @@ export async function listOutputsForSessions(
         .where(inArray(proposals.id, proposalIds))
     : [];
 
-  const { titles, entityProfiles, media } = await resolveTitles(database, [
-    ...artifactRows.map((a) => ({
-      kind: a.kind,
-      refId: artifactRefId(a as JoinArtifactRow),
-    })),
-    ...producedRows.map((p) => ({ kind: p.toType, refId: p.toId })),
-  ]);
+  const { titles, entityProfiles, media } = await resolveTitles(
+    database,
+    [
+      ...artifactRows.map((a) => ({
+        kind: a.kind,
+        refId: artifactRefId(a as JoinArtifactRow),
+      })),
+      ...producedRows.map((p) => ({ kind: p.toType, refId: p.toId })),
+    ],
+    readers
+  );
 
   const artifactsBySession = groupBy(artifactRows, (a) => a.sessionId);
   const producedBySession = groupBy(producedRows, (p) => p.sessionId);
-  for (const id of ids) {
+  for (const { id, userId: ownerId } of sessions) {
+    // The name an artifact kept of a thing no read answers for (it is gone, or
+    // of a kind with no read here) is its session's owner's alone.
+    const keptNames = readers.every((r) => r === ownerId);
     out.set(
       id,
       joinSessionOutputs({
         artifacts: (artifactsBySession.get(id) ?? []).map((a) => ({
           ...(a as unknown as JoinArtifactRow),
+          title:
+            keptNames || SELF_NAMED_KINDS.has(a.kind)
+              ? a.title
+              : resolveObjectNoun(a.kind),
           expectedLabel: readExpectedLabel(a.props),
           expectedKey: readExpectedKey(a.props),
         })),
@@ -813,6 +894,21 @@ function readExpectedLabel(props: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+/** The kinds with a row to read a live name from. */
+const NAMED_KINDS = [
+  "entity",
+  "document",
+  "view",
+  "automation",
+  "playbook",
+  "track",
+  "project",
+  "workspace",
+] as const satisfies readonly ReadableKind[];
+
+/** Kinds whose artifact IS the thing: there is no other row to open. */
+const SELF_NAMED_KINDS: ReadonlySet<string> = new Set(["cell", "url"]);
+
 /**
  * Live titles for every referenced object, ONE query per backing table that
  * the refs actually name — never one per output — plus ONE profiles read for the entities'
@@ -820,12 +916,9 @@ function readExpectedLabel(props: unknown): string | null {
  * the join uses. A kind with no backing table here (cell, url) simply has no
  * entry and keeps the artifact's own title.
  *
- * The bare `inArray(id)` carries NO visibility predicate, and that is correct
- * ONLY because the write doors now refuse a `refId` the caller cannot already
- * see (`assert-output-ref-visible.ts`). Before that floor existed, posting any
- * uuid to your own session and re-reading the room turned this join into a
- * title oracle over the whole pod. If a kind is added here, add it to the
- * door's floor in the same change.
+ * The bare `inArray(id)` says what EXISTS; `readByAll` says which of it every
+ * one of `readers` may open. A thing that exists and that they may not all open
+ * is titled with the word for its kind, and carries neither kind nor preview.
  *
  * `track`, `project` and `workspace` are named here too, because an APPROVED
  * proposal records its target as a session output (`apply-approval.ts`), and a
@@ -840,7 +933,8 @@ function readExpectedLabel(props: unknown): string | null {
  */
 async function resolveTitles(
   database: typeof db,
-  refs: Array<{ kind: string; refId: string }>
+  refs: Array<{ kind: string; refId: string }>,
+  readers: readonly string[]
 ): Promise<{
   titles: Map<string, string>;
   entityProfiles: Map<string, EntityProfileRef>;
@@ -867,7 +961,15 @@ async function resolveTitles(
   const projectIds = [...(byKind.get("project") ?? [])];
   const workspaceIds = [...(byKind.get("workspace") ?? [])];
 
+  const openable = Promise.all(
+    NAMED_KINDS.map(async (kind) => {
+      const ids = [...(byKind.get(kind) ?? [])];
+      const open = await readByAll(kind, ids, readers);
+      return [...open].map((id) => `${kind}:${id}`);
+    })
+  );
   const [
+    opened,
     entityRows,
     documentRows,
     viewRows,
@@ -877,6 +979,7 @@ async function resolveTitles(
     projectRows,
     workspaceRows,
   ] = await Promise.all([
+    openable,
     entityIds.length
       ? database
           .select({
@@ -944,9 +1047,16 @@ async function resolveTitles(
       : Promise.resolve([]),
   ]);
 
+  const open = new Set(opened.flat());
   const media = new Map<string, SessionOutputMedia>();
-  for (const r of entityRows) {
-    if (r.title) titles.set(`entity:${r.id}`, r.title);
+  const name = (kind: string, id: string, title: string | null) => {
+    const at = `${kind}:${id}`;
+    if (!open.has(at)) titles.set(at, resolveObjectNoun(kind));
+    else if (title) titles.set(at, title);
+    return open.has(at);
+  };
+  const openEntities = entityRows.filter((r) => name("entity", r.id, r.title));
+  for (const r of openEntities) {
     if (r.documentId || r.mimeType) {
       media.set(`entity:${r.id}`, {
         mimeType: r.mimeType?.trim() || null,
@@ -955,24 +1065,24 @@ async function resolveTitles(
     }
   }
   for (const r of documentRows) {
-    titles.set(`document:${r.id}`, r.title);
+    if (!name("document", r.id, r.title)) continue;
     media.set(`document:${r.id}`, {
       mimeType: r.mimeType?.trim() || null,
       documentId: r.id,
       documentType: r.type,
     });
   }
-  for (const r of viewRows) titles.set(`view:${r.id}`, r.name);
-  for (const r of automationRows) titles.set(`automation:${r.id}`, r.name);
-  for (const r of playbookRows) titles.set(`playbook:${r.id}`, r.name);
-  for (const r of trackRows) titles.set(`track:${r.id}`, r.name);
-  for (const r of projectRows) titles.set(`project:${r.id}`, r.name);
-  for (const r of workspaceRows) titles.set(`workspace:${r.id}`, r.name);
+  for (const r of viewRows) name("view", r.id, r.name);
+  for (const r of automationRows) name("automation", r.id, r.name);
+  for (const r of playbookRows) name("playbook", r.id, r.name);
+  for (const r of trackRows) name("track", r.id, r.name);
+  for (const r of projectRows) name("project", r.id, r.name);
+  for (const r of workspaceRows) name("workspace", r.id, r.name);
 
   const entityProfiles = new Map<string, EntityProfileRef>();
   for (const [id, ref] of await resolveEntityProfileRefs(
     database,
-    entityRows
+    openEntities
   )) {
     entityProfiles.set(`entity:${id}`, ref);
   }

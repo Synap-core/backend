@@ -162,33 +162,37 @@ const WORK_OR_RECEIPT = drizzleSql`(
   OR ${focusSessions.metadata}->>'source' = ${RECEIPT_SOURCE}
 )`;
 
-/** Something real happened: a message in its room, a proposal, a declared output. */
-const HAS_SIGNAL = drizzleSql`(
-  EXISTS (SELECT 1 FROM ${proposals} WHERE ${proposals.sessionId} = ${focusSessions.id})
+/**
+ * Something real happened: a message in its room, a proposal, a declared
+ * output. A personal request is its person's alone: it names no session.
+ */
+const hasSignal = () => drizzleSql`(
+  EXISTS (SELECT 1 FROM ${proposals} WHERE ${proposals.sessionId} = ${focusSessions.id} AND NOT ${personalRequestSql()})
   OR (${focusSessions.channelId} IS NOT NULL
       AND EXISTS (SELECT 1 FROM ${messages} WHERE ${messages.channelId} = ${focusSessions.channelId}))
   OR jsonb_array_length(COALESCE(${focusSessions.expectedOutputs}, '[]'::jsonb)) > 0
 )`;
 
-export const EARLY_TITLE_CANDIDATE = and(
-  drizzleSql`${focusSessions.status} IN ('active', 'paused', 'forming')`,
-  NAMED_BY_AUTOMATION,
-  // Early is once: a generated name is not regenerated before close.
-  drizzleSql`COALESCE(${focusSessions.metadata}->>'titleSource', '') <> 'generated'`,
-  drizzleSql`COALESCE((${focusSessions.metadata}->>'titleEarlyAttempts')::int, 0) < ${MAX_TITLE_ATTEMPTS}`,
-  // Rest between attempts. `titleEarlyAttemptedAt` is re-stamped by EVERY early
-  // attempt, so it is already "when we last asked" — a second timestamp field
-  // would be a second name for one fact.
-  drizzleSql`(
+export const earlyTitleCandidate = () =>
+  and(
+    drizzleSql`${focusSessions.status} IN ('active', 'paused', 'forming')`,
+    NAMED_BY_AUTOMATION,
+    // Early is once: a generated name is not regenerated before close.
+    drizzleSql`COALESCE(${focusSessions.metadata}->>'titleSource', '') <> 'generated'`,
+    drizzleSql`COALESCE((${focusSessions.metadata}->>'titleEarlyAttempts')::int, 0) < ${MAX_TITLE_ATTEMPTS}`,
+    // Rest between attempts. `titleEarlyAttemptedAt` is re-stamped by EVERY early
+    // attempt, so it is already "when we last asked" — a second timestamp field
+    // would be a second name for one fact.
+    drizzleSql`(
     ${focusSessions.metadata}->>'titleEarlyAttemptedAt' IS NULL
     OR (${focusSessions.metadata}->>'titleEarlyAttemptedAt')::timestamptz
        < now() - (${TITLE_RETRY_COOLOFF_MINUTES}::int * interval '1 minute')
   )`,
-  drizzleSql`${TEMPLATE_RUN} IS NOT TRUE`,
-  WORK_OR_RECEIPT,
-  drizzleSql`${focusSessions.createdAt} < now() - (${EARLY_MIN_AGE_MINUTES}::int * interval '1 minute')`,
-  HAS_SIGNAL
-);
+    drizzleSql`${TEMPLATE_RUN} IS NOT TRUE`,
+    WORK_OR_RECEIPT,
+    drizzleSql`${focusSessions.createdAt} < now() - (${EARLY_MIN_AGE_MINUTES}::int * interval '1 minute')`,
+    hasSignal()
+  );
 
 /**
  * The session's proposal count — what a rolling rename is keyed on. Built from
@@ -202,7 +206,7 @@ export const EARLY_TITLE_CANDIDATE = and(
  * every API suite whose `@synap/database` stub does not model them.
  */
 const proposalCount = () =>
-  drizzleSql<number>`(SELECT count(*)::int FROM ${proposals} WHERE ${proposals}.${drizzleSql.identifier(proposals.sessionId.name)} = ${focusSessions}.${drizzleSql.identifier(focusSessions.id.name)})`;
+  drizzleSql<number>`(SELECT count(*)::int FROM ${proposals} WHERE ${proposals}.${drizzleSql.identifier(proposals.sessionId.name)} = ${focusSessions}.${drizzleSql.identifier(focusSessions.id.name)} AND NOT ${personalRequestSql()})`;
 
 /** Thresholds already covered by the name the session carries. */
 const ROLL_STAGE = drizzleSql`COALESCE((${focusSessions.metadata}->>'titleRollStage')::int, 0)`;
@@ -227,21 +231,22 @@ export const rollTitleCandidate = () =>
     drizzleSql`${proposalCount()} >= (ARRAY[${drizzleSql.raw(ROLL_THRESHOLDS.join(","))}])[${ROLL_STAGE} + 1]`
   );
 
-export const CLOSE_TITLE_CANDIDATE = and(
-  eq(focusSessions.status, "closed"),
-  NAMED_BY_AUTOMATION,
-  drizzleSql`${focusSessions.metadata}->>'titleRetitledAtClose' IS NULL`,
-  drizzleSql`${TEMPLATE_RUN} IS NOT TRUE`,
-  WORK_OR_RECEIPT,
-  drizzleSql`${focusSessions.closedAt} > now() - (${CLOSE_LOOKBACK_DAYS}::int * interval '1 day')`,
-  // Outcome-aware needs an outcome: the closing summary, or — for a receipt,
-  // which the reaper closes without one — the proposals it holds.
-  drizzleSql`(
+export const closeTitleCandidate = () =>
+  and(
+    eq(focusSessions.status, "closed"),
+    NAMED_BY_AUTOMATION,
+    drizzleSql`${focusSessions.metadata}->>'titleRetitledAtClose' IS NULL`,
+    drizzleSql`${TEMPLATE_RUN} IS NOT TRUE`,
+    WORK_OR_RECEIPT,
+    drizzleSql`${focusSessions.closedAt} > now() - (${CLOSE_LOOKBACK_DAYS}::int * interval '1 day')`,
+    // Outcome-aware needs an outcome: the closing summary, or — for a receipt,
+    // which the reaper closes without one — the proposals it holds.
+    drizzleSql`(
     COALESCE(${focusSessions.verificationReport}->>'summary', '') <> ''
     OR (${focusSessions.metadata}->>'source' = ${RECEIPT_SOURCE}
-        AND EXISTS (SELECT 1 FROM ${proposals} WHERE ${proposals.sessionId} = ${focusSessions.id}))
+        AND EXISTS (SELECT 1 FROM ${proposals} WHERE ${proposals.sessionId} = ${focusSessions.id} AND NOT ${personalRequestSql()}))
   )`
-);
+  );
 
 /**
  * A run or capture that predates derived names. Work sessions are left to
@@ -366,7 +371,7 @@ async function rollingContext(row: CandidateRow): Promise<string> {
       n: drizzleSql<number>`count(*)::int`,
     })
     .from(proposals)
-    .where(eq(proposals.sessionId, row.id))
+    .where(and(eq(proposals.sessionId, row.id), not(personalRequestSql())))
     .groupBy(proposals.targetType);
   if (byKind.length) {
     parts.push(
@@ -449,10 +454,10 @@ async function generatePhase(
     .from(focusSessions)
     .where(
       phase === "early"
-        ? EARLY_TITLE_CANDIDATE
+        ? earlyTitleCandidate()
         : phase === "roll"
           ? rollTitleCandidate()
-          : CLOSE_TITLE_CANDIDATE
+          : closeTitleCandidate()
     )
     .orderBy(
       phase === "close"
@@ -469,7 +474,7 @@ async function generatePhase(
       phase === "early"
         ? await earlyContext(row)
         : isRoll || !closingSummary(row)
-          ? // A receipt closed with no summary (CLOSE_TITLE_CANDIDATE admits
+          ? // A receipt closed with no summary (closeTitleCandidate admits
             // it only when it holds proposals) is named from what it holds.
             await rollingContext(row)
           : closeContext(row);

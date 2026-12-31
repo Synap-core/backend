@@ -9,6 +9,8 @@
  * none of which @synap/jobs can import.
  *
  * Flow:
+ *   0. The recap is one text for a whole room: it names what everybody who
+ *      reads the room may open, and counts the rest.
  *   1. Read the session's produced entities via `session --produced--> entity`
  *      (getLinksFor). Empty ⇒ nothing was captured ⇒ bail (no noise).
  *   2. Load the session (channelId + subjectEntityId=the event). Resolve the
@@ -43,6 +45,7 @@ import {
   requestHeadlessChatText,
 } from "@synap/intelligence-client";
 
+import { peopleReadingChannel, readByAll } from "../../utils/read-by-all.js";
 import { getLinksFor } from "../links/links-service.js";
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { completeFocusSession } from "../focus-sessions/complete-session.js";
@@ -133,17 +136,32 @@ export async function runSessionRecap(
     return { skipped: true, reason: "client_comms_channel" };
   }
 
-  // Load produced entities + the event for the IS prompt context.
-  const produced = await db.query.entities.findMany({
-    where: inArray(entities.id, entityIds),
-    columns: { id: true, title: true, type: true },
-  });
-  const event = session.subjectEntityId
-    ? await db.query.entities.findFirst({
-        where: eq(entities.id, session.subjectEntityId),
-        columns: { id: true, title: true },
-      })
-    : null;
+  // What the recap may name: read in the owner's name, and by everybody in the
+  // room it is posted in.
+  const subjectId = session.subjectEntityId;
+  const nameable = await readByAll(
+    "entity",
+    subjectId ? [...entityIds, subjectId] : entityIds,
+    [
+      ...new Set([
+        session.userId,
+        ...(await peopleReadingChannel(session.channelId)),
+      ]),
+    ]
+  );
+  const named =
+    nameable.size > 0
+      ? await db
+          .select({
+            id: entities.id,
+            title: entities.title,
+            type: entities.type,
+          })
+          .from(entities)
+          .where(inArray(entities.id, [...nameable]))
+      : [];
+  const produced = named.filter((e) => entityIds.includes(e.id));
+  const event = named.find((e) => e.id === subjectId) ?? null;
 
   // 3. Ask the IS to summarize + propose follow-ups. Credentials from the DB.
   const service = await resolveIntelligenceService({
@@ -166,7 +184,9 @@ export async function runSessionRecap(
     `captured items above. Be concise and actionable.`;
 
   let recapText = "";
-  if (service?.endpoint) {
+  if (produced.length === 0) {
+    // Nothing to tell the room by name: the count alone, and no summary.
+  } else if (service?.endpoint) {
     try {
       const res = await requestHeadlessChatText(
         service.endpoint,
@@ -206,7 +226,9 @@ export async function runSessionRecap(
   if (!recapText) {
     recapText =
       `**Event recap — ${event?.title ?? "event"}**\n\n` +
-      `Captured during this event (${produced.length}):\n${capturedList}`;
+      (produced.length > 0
+        ? `Captured during this event (${produced.length}):\n${capturedList}`
+        : `Captured during this event: ${entityIds.length}.`);
   }
 
   // 4. Post the recap to the session's channel (firewall-safe, auto-mirrors).
@@ -253,7 +275,7 @@ export async function runSessionRecap(
           id: sessionId,
           eventId: event?.id ?? null,
           channelId: session.channelId,
-          producedEntityIds: entityIds,
+          producedEntityIds: produced.map((e) => e.id),
           followUps: recapText,
         },
       });

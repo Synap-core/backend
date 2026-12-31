@@ -86,6 +86,7 @@ import {
 } from "../status/status-facts.js";
 import { isOwedSlot } from "./owed-outputs.js";
 import {
+  isSubagentHarness,
   loadSessionRunnersFor,
   type SessionRunner,
 } from "./session-runners.js";
@@ -275,15 +276,6 @@ function holderRunnerOf(r: HolderFactRunner): HolderRunner {
     // rule as "nobody is running it", `cannotRunOfLastRun`).
     reasonCode: r.fenced ? null : (r.reasonCode ?? null),
   };
-}
-
-/**
- * A subagent's runner row (`<harness>-subagent`, e.g. `claude-code-subagent`,
- * synap-bridge#2): it runs inside its lead's process under the lead's agent
- * user, so it never says who holds the session nor where it runs.
- */
-export function isSubagentHarness(harness: string | null | undefined): boolean {
-  return typeof harness === "string" && harness.endsWith("-subagent");
 }
 
 /** The holder before its agent is named: the agent is an id. */
@@ -964,7 +956,7 @@ export async function readSessionHolders(
   };
   try {
     const [externalAgents, runners, liveness, waitingOn] = await Promise.all([
-      readSessionExternalAgentsFor(ids, database),
+      readSessionExternalAgentsFor(ids, database, ctx.userId),
       loadSessionRunnersFor(ids, { database, limit: 100, now }),
       toRead.length > 0
         ? loadSessionLiveness(

@@ -22,7 +22,12 @@ vi.mock("@synap/database", (importOriginal) =>
       select: (cols: Record<string, unknown>) => ({
         from: () => ({
           where: async () =>
-            "accountHint" in cols ? rowsFor.secrets : rowsFor.proposals,
+            "accountHint" in cols
+              ? rowsFor.secrets
+              : "status" in cols
+                ? rowsFor.proposals
+                : // The requests the reader may not know of: none here.
+                  [],
         }),
       }),
     },
@@ -76,10 +81,10 @@ beforeEach(() => {
 
 describe("withConnectionFacts", () => {
   it("names each row's broker connection and its dead credential", async () => {
-    const [a, b] = await withConnectionFacts([
-      failed("a6d38626"),
-      failed("c28bb7ba"),
-    ]);
+    const [a, b] = await withConnectionFacts(
+      [failed("a6d38626"), failed("c28bb7ba")],
+      "owner"
+    );
     expect(a).toMatchObject({
       brokerConnectionId: "8324e5aa",
       connectionState: null,
@@ -91,7 +96,7 @@ describe("withConnectionFacts", () => {
   });
 
   it("an APPROVED enable request is never offered again; the failure is resolved", async () => {
-    const [a] = await withConnectionFacts([failed("a6d38626")]);
+    const [a] = await withConnectionFacts([failed("a6d38626")], "owner");
     expect(a!.failure).toEqual({
       errorClass: "permission",
       next: {
@@ -107,11 +112,11 @@ describe("withConnectionFacts", () => {
 
   it("a PENDING request stays the fix; a REJECTED one is dropped but not resolved", async () => {
     rowsFor.proposals = [{ id: "req-1", status: "pending" }];
-    const [p] = await withConnectionFacts([failed("a6d38626")]);
+    const [p] = await withConnectionFacts([failed("a6d38626")], "owner");
     expect(p!.failure?.enableProposalId).toBe("req-1");
     expect(p!.failure?.remedy).toBe("permission");
     rowsFor.proposals = [{ id: "req-1", status: "rejected" }];
-    const [r] = await withConnectionFacts([failed("a6d38626")]);
+    const [r] = await withConnectionFacts([failed("a6d38626")], "owner");
     expect(r!.failure).not.toHaveProperty("enableProposalId");
     expect(r!.failure).not.toHaveProperty("resolved");
     // Its enable link is still a door the person can open.
@@ -121,7 +126,7 @@ describe("withConnectionFacts", () => {
   it("a permission refusal with no door left is ours (defect 5)", async () => {
     const row = failed("a6d38626");
     const { next: _link, enableProposalId: _req, ...bare } = row.failure;
-    const [a] = await withConnectionFacts([{ ...row, failure: bare }]);
+    const [a] = await withConnectionFacts([{ ...row, failure: bare }], "owner");
     expect(a!.failure).toEqual({ errorClass: "permission", remedy: "our_bug" });
   });
 });
@@ -142,7 +147,7 @@ describe("a review_ready row reads its phase from the decision (defect 2)", () =
 
   it("an APPROVED import is synced, and says it was approved", async () => {
     rowsFor.proposals = [{ id: "imp-1", status: "approved" }];
-    const [a] = await withConnectionFacts([waiting("imp-1")]);
+    const [a] = await withConnectionFacts([waiting("imp-1")], "owner");
     expect(a).toMatchObject({
       phase: "synced",
       lastImport: { proposalId: "imp-1", decision: "approved" },
@@ -151,7 +156,7 @@ describe("a review_ready row reads its phase from the decision (defect 2)", () =
 
   it("a REJECTED import is synced, and says it was declined", async () => {
     rowsFor.proposals = [{ id: "imp-1", status: "rejected" }];
-    const [a] = await withConnectionFacts([waiting("imp-1")]);
+    const [a] = await withConnectionFacts([waiting("imp-1")], "owner");
     expect(a).toMatchObject({
       phase: "synced",
       lastImport: { proposalId: "imp-1", decision: "declined" },
@@ -160,7 +165,7 @@ describe("a review_ready row reads its phase from the decision (defect 2)", () =
 
   it("a PENDING import still waits for review", async () => {
     rowsFor.proposals = [{ id: "imp-1", status: "pending" }];
-    const [a] = await withConnectionFacts([waiting("imp-1")]);
+    const [a] = await withConnectionFacts([waiting("imp-1")], "owner");
     expect(a!.phase).toBe("review_ready");
     expect(a).not.toHaveProperty("lastImport");
   });

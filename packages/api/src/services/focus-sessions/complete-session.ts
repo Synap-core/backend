@@ -46,6 +46,7 @@
  * an agent that walks away from its own questions leaves the person answering
  * into a void. A person's close, a cancel and the reapers are never refused.
  */
+import { filerWord, readableOrFiledFor } from "../proposals/filer-view.js";
 import {
   db,
   focusSessions,
@@ -73,6 +74,7 @@ import {
   oweSlotTransitions,
   workUnitActorOf,
   type WorkUnitActor,
+  isAnothersPersonalRequest,
 } from "@synap/database";
 import { WORKER_TARGET_REASONS } from "@synap-core/types/workers";
 import {
@@ -1144,6 +1146,7 @@ export async function completeFocusSession(
     .where(
       and(
         eq(proposals.sessionId, sessionId),
+        readableOrFiledFor(params.userId),
         eq(proposals.status, ProposalStatus.PENDING)
       )
     )
@@ -1152,7 +1155,18 @@ export async function completeFocusSession(
 
   const pendingProposals = (
     await leaveUnreadableRequestsUnnamed(pendingRows, { userId: params.userId })
-  ).map(packItem);
+  ).map((row) =>
+    isAnothersPersonalRequest(row, params.userId)
+      ? {
+          id: row.id,
+          status: filerWord(row.status),
+          proposalType: null,
+          summary: null,
+          workspaceId: null,
+          createdAt: null,
+        }
+      : packItem(row)
+  );
 
   // Say it out loud. Expiry is honest only if the person closing the session
   // learns it happened — a silent retirement is the lying-count defect the C2

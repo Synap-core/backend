@@ -603,3 +603,23 @@ describe("backfill — derived names, no LLM", () => {
     expect((await row(titled)).title).toBe("Kept");
   });
 });
+
+describe("a personal request names no session", () => {
+  const request = (sessionId: string, targetType: string) =>
+    q(
+      `insert into proposals (id, session_id, target_type, proposal_type, status, data, subject_user_id, created_at)
+       values ($1, $2, $3, 'x.send', 'pending', '{"summary":"To Zed"}'::jsonb, 'user-1', now())`,
+      [randomUUID(), sessionId, targetType]
+    );
+
+  it("a session holding only one is not named; an ordinary request names it", async () => {
+    const own = await session({ outputs: [] });
+    await request(own, "messaging");
+    const plain = await session({ outputs: [] });
+    await request(plain, "entity");
+    const title = answering("A name");
+    await handleSessionTitler({ requestTitle: title });
+    expect((await row(own))?.metadata).toEqual({});
+    expect((await row(plain))?.title).toBe("A name");
+  });
+});

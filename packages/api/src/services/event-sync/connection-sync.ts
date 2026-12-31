@@ -3183,7 +3183,9 @@ export async function getConnectionSyncStatus(input: {
     ? scopeSyncStatusToUser(out, await readOwnedConnectionIds(input.userId))
     : out;
   return withKeepSyncing(
-    await withLandsScope(await withConnectionFacts(visible)),
+    await withLandsScope(
+      await withConnectionFacts(visible, input.userId ?? null)
+    ),
     liveOwner
   );
 }

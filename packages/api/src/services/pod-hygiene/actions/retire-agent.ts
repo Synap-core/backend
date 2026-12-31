@@ -51,6 +51,7 @@ import {
   proposals,
   sessionRunners,
   playbookRuns,
+  personalRequestSql,
 } from "@synap/database";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { isPodAdmin } from "../../../utils/workspace-role.js";
@@ -276,7 +277,13 @@ registerCleanupAction({
       loadAgentPresence([subjectId]),
       resolveAgentReachMany([subjectId]),
       db
-        .select({ at: max(proposals.createdAt) })
+        .select({
+          at: max(proposals.createdAt),
+          // Shown: a personal request counts as activity and is not named.
+          shown: drizzleSql<
+            string | null
+          >`max(${proposals.createdAt}) FILTER (WHERE NOT ${personalRequestSql()})`,
+        })
         .from(proposals)
         .where(eq(proposals.agentUserId, subjectId)),
       db
@@ -328,7 +335,7 @@ registerCleanupAction({
             value: Math.floor((now - Date.parse(iso(idleSince))) / DAY_MS),
           },
           { key: "lastCallAt", value: at(lastCall) },
-          { key: "lastRequestAt", value: at(proposal?.at) },
+          { key: "lastRequestAt", value: at(proposal?.shown) },
           { key: "lastSessionAt", value: at(session?.at) },
           { key: "lastRunAt", value: at(run?.at) },
           { key: "idleThresholdDays", value: AGENT_IDLE_DAYS },

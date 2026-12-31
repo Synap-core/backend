@@ -22,7 +22,7 @@
  * has passed (the status watcher, W6). A passed `reviewBy` never moves
  * anything.
  */
-import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { createLogger } from "@synap-core/core";
 import { ISO_STAMP_PATTERN } from "@synap-core/types/needs-you/rule";
@@ -38,6 +38,7 @@ import {
   type TransitionSubjectType,
 } from "@synap-core/types/lifecycle";
 import { dateNeedsZone, startsAtIn } from "@synap-core/types/time";
+import { personalRequestVisibleWhere } from "../../utils/personal-proposal-targets.js";
 import { personTimeZone } from "../../utils/person-time-zone.js";
 import type * as schema from "../../schema/index.js";
 import { lifecycleTransitionOutbox } from "../../schema/lifecycle-transition-outbox.js";
@@ -147,7 +148,13 @@ export async function assertHoldWaitRefOwned(
     .where(
       and(
         eq(proposals.id, ref.proposalId),
-        eq(focusSessions.userId, ownerUserId!)
+        eq(focusSessions.userId, ownerUserId!),
+        // Somebody else's own request answers as one that does not exist;
+        // whoever asked for it may wait on it.
+        or(
+          personalRequestVisibleWhere(ownerUserId!),
+          eq(proposals.subjectUserId, ownerUserId!)
+        )
       )
     )
     .limit(1);

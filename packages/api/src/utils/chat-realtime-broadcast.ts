@@ -9,6 +9,12 @@
  * A 5-second total deadline prevents slow retries from accumulating.
  * Failures are warned but never throw — the API response must not be blocked.
  *
+ * TOOL DETAILS — a step's inputs and results, and a filed request's
+ * description, go to the person the turn ran for
+ * (`userId`): their `user:<id>` room and their in-process stream get the event
+ * as sent; every other room, reader and webhook gets it reduced
+ * (`tool-step-visibility.ts`).
+ *
  * AUDIENCE — an event about a CHANNEL never goes to `workspace:<id>`. The bridge
  * fans a `workspaceId` out to every socket of every workspace member, which is
  * wider than the channel's read rule for a private thread, a personal channel
@@ -33,6 +39,7 @@ import { dispatchWebhooksForEvent } from "./webhook-delivery.js";
 import { notifyChatTurnObserver } from "./chat-turn-observer.js";
 import { db } from "@synap/database";
 import { listChannelAudienceUserIds } from "./channel-visibility.js";
+import { reduceEventData } from "./tool-step-visibility.js";
 import { SERVER_CONVERSATION_EVENTS as E } from "../realtime/socket-events.js";
 
 /**
@@ -74,6 +81,11 @@ export interface ChatBroadcastOptions {
   channelId?: string | null;
   /** Target a view room (e.g. for view-scoped realtime updates). */
   viewId?: string | null;
+  /**
+   * For `userId` alone: their own sockets and webhook subscriptions, whatever
+   * channel the payload names.
+   */
+  onlyUser?: boolean;
 }
 
 /**
@@ -122,6 +134,12 @@ export function emitChatEvent(options: ChatBroadcastOptions): void {
   // observer transport for all other surfaces.
   notifyChatTurnObserver(options);
   if (!workspaceId && !userId && !channelId && !viewId) return;
+  if (options.onlyUser) {
+    if (!userId) return;
+    dispatchWebhooksForEvent(event, data, { kind: "user", userId });
+    sendWithRetry(event, JSON.stringify({ event, data, userId }));
+    return;
+  }
 
   // An explicit `channelId` comes from an internal door that already
   // authorized the channel; one only found in the payload may be caller-shaped
@@ -134,9 +152,23 @@ export function emitChatEvent(options: ChatBroadcastOptions): void {
   // subscriptions whose owner may read this channel (or, with no channel, the
   // actor's own). Never every subscription on the pod.
   const webhookChannel = explicitChannel ?? payloadChannel;
+  // What everybody but the acting person gets; `data` itself when it carries
+  // no tool detail.
+  const shared = reduceEventData(data);
+  const reduced = shared !== data;
+  // A shared room's sockets, minus the acting person when they get their own
+  // full copy (one socket must not receive both).
+  const actor = userId ? (reduced ? { exceptUserId: userId } : { userId }) : {};
+  const sendFullToActor = () => {
+    if (!reduced || !userId) return;
+    sendWithRetry(
+      event,
+      JSON.stringify({ event, data, userId, ...(viewId && { viewId }) })
+    );
+  };
   dispatchWebhooksForEvent(
     event,
-    data,
+    shared,
     webhookChannel
       ? {
           kind: "channel",
@@ -150,15 +182,20 @@ export function emitChatEvent(options: ChatBroadcastOptions): void {
   if (CHANNEL_ROOM_ONLY_EVENTS.has(event)) {
     // Never the workspace room; the channel room only when explicitly targeted.
     if (!explicitChannel && !userId) return;
-    sendWithRetry(
-      event,
-      JSON.stringify({
+    if (explicitChannel) {
+      sendWithRetry(
         event,
-        data,
-        ...(explicitChannel && { channelId: explicitChannel }),
-        ...(userId && { userId }),
-      })
-    );
+        JSON.stringify({
+          event,
+          data: shared,
+          channelId: explicitChannel,
+          ...actor,
+        })
+      );
+      sendFullToActor();
+    } else {
+      sendWithRetry(event, JSON.stringify({ event, data, userId }));
+    }
     return;
   }
 
@@ -168,7 +205,7 @@ export function emitChatEvent(options: ChatBroadcastOptions): void {
       event,
       JSON.stringify({
         event,
-        data,
+        data: workspaceId || viewId ? shared : data,
         ...(workspaceId && { workspaceId }),
         ...(userId && { userId }),
         ...(viewId && { viewId }),
@@ -180,9 +217,9 @@ export function emitChatEvent(options: ChatBroadcastOptions): void {
   // Channel event: never the workspace room (see AUDIENCE above).
   const channelBody = JSON.stringify({
     event,
-    data,
+    data: shared,
     channelId: aboutChannel,
-    ...(userId && { userId }),
+    ...actor,
     ...(viewId && { viewId }),
   });
   const actorOnly = userId
@@ -199,8 +236,10 @@ export function emitChatEvent(options: ChatBroadcastOptions): void {
         `[Chat] Audience read failed for '${event}' on channel ${aboutChannel}; not fanning out to its readers`,
         err
       );
-      if (explicitChannel) sendWithRetry(event, channelBody);
-      else if (actorOnly) sendWithRetry(event, actorOnly);
+      if (explicitChannel) {
+        sendWithRetry(event, channelBody);
+        sendFullToActor();
+      } else if (actorOnly) sendWithRetry(event, actorOnly);
       return;
     }
     // A payload-named channel the actor cannot read is not theirs to broadcast into.
@@ -209,9 +248,13 @@ export function emitChatEvent(options: ChatBroadcastOptions): void {
       return;
     }
     sendWithRetry(event, channelBody);
+    sendFullToActor();
     for (const member of audience) {
-      if (member === userId) continue; // already reached by channelBody
-      sendWithRetry(event, JSON.stringify({ event, data, userId: member }));
+      if (member === userId) continue; // already reached above
+      sendWithRetry(
+        event,
+        JSON.stringify({ event, data: shared, userId: member })
+      );
     }
   })();
 }

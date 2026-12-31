@@ -28,6 +28,7 @@ import {
   and,
   isNotNull,
   gte,
+  personalRequestOwner,
 } from "@synap/database";
 import { createLogger } from "@synap-core/core";
 import { NotificationService } from "../../notifications/NotificationService.js";
@@ -80,6 +81,9 @@ export async function scanStaleProposals(): Promise<{
       createdBy: proposals.createdBy,
       agentUserId: proposals.agentUserId,
       proposalType: proposals.proposalType,
+      targetType: proposals.targetType,
+      subjectUserId: proposals.subjectUserId,
+      data: proposals.data,
     })
     .from(proposals)
     .where(
@@ -90,7 +94,10 @@ export async function scanStaleProposals(): Promise<{
   const cooldownFloor = new Date(Date.now() - RENOTIFY_COOLDOWN_MS);
 
   for (const p of pending) {
-    const owner = await resolveProposalHumanOwner(p);
+    // A personal request's notice goes to its person, never to who filed it.
+    const person = personalRequestOwner(p);
+    const owner =
+      person === undefined ? await resolveProposalHumanOwner(p) : person;
     // No attributable human owner, or (defensively) no workspace → can't act.
     if (!owner || !p.workspaceId) continue;
 

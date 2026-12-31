@@ -76,12 +76,14 @@ function objectReviewUrl(set: PendingReviewSet): string | null {
  */
 export async function writeReviewSet(input: {
   agentUserId: string | undefined;
+  /** The person the agent works for, who opens the set. */
+  userId: string;
   /** The pending proposals this call filed (the request ledger). */
   filed: readonly FiledProposal[];
   /** The sessions this call's writes were filed under (the request ledger). */
   filings: readonly WriteSessionFiling[];
 }): Promise<WriteReviewSet | null> {
-  const { agentUserId, filed, filings } = input;
+  const { agentUserId, userId, filed, filings } = input;
   if (!agentUserId || filed.length === 0) return null;
   // The group: the sessions this call's proposals and writes were filed
   // under. No session, no group: the agent's other pending proposals may
@@ -93,6 +95,7 @@ export async function writeReviewSet(input: {
   try {
     const set = await pendingReviewSet({
       agentUserId,
+      userId,
       sessionIds,
       leadIds: filed.map((p) => p.id),
       limit: WRITE_REVIEW_SET_CAP,

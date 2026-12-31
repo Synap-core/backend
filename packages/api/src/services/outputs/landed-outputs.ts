@@ -201,6 +201,7 @@ export async function listLandedOutputs(
       ...(query.sessionId ? [eq(focusSessions.id, query.sessionId)] : []),
       scoped.predicate(focusSessions),
     ],
+    viewer,
     { projectLens: query.projectId }
   );
 

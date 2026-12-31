@@ -152,7 +152,7 @@ describe("countWorkerPendingApprovals", () => {
     await proposal({ sessionId: theirs });
     await proposal({ type: "playbook/run", data: { automationId: B } });
     const NONE = randomUUID();
-    const bulk = await countWorkerPendingApprovalsBulk([A, B, NONE]);
+    const bulk = await countWorkerPendingApprovalsBulk([A, B, NONE], "reader");
     expect(Object.fromEntries(bulk)).toEqual({
       [A]: await countWorkerPendingApprovals(A),
       [B]: await countWorkerPendingApprovals(B),

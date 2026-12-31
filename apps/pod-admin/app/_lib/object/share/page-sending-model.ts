@@ -125,7 +125,7 @@ export const READ_WORDS = {
     "surfaces",
     "launcher",
   ],
-  messages: ["chat", "comments"],
+  messages: ["chat", "comments", "sendLine"],
   figures: ["space", "pod", "data"],
   searches: ["find", "search", "palette", "query", "ask"],
   activity: ["events", "resources", "entities.window", "entities.recent"],

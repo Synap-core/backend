@@ -451,3 +451,77 @@ describe("closing report — the pod writes it, never the closing agent (finding
     expect(after.content).not.toContain("All done, trust me.");
   });
 });
+
+describe("closing report: what it names, for everybody who reads the session", () => {
+  const OTHER = "user-2";
+  const [SPACE, ROOM] = [randomUUID(), randomUUID()];
+  const [OWN, SHARED] = [randomUUID(), randomUUID()];
+
+  async function reportOf(seated: boolean): Promise<string> {
+    const id = await newSession({ criteria: CRITERIA });
+    for (const [ref, title] of [
+      [OWN, "The private plan"],
+      [SHARED, "The shared plan"],
+    ])
+      await q(
+        `insert into artifacts (id, session_id, user_id, kind, ref_id, title, origin_kind, state, created_at)
+         values ($1, $2, $3, 'document', $4, $5, 'agent', 'working', now())`,
+        [randomUUID(), id, USER, ref, title]
+      );
+    if (seated) {
+      await q(
+        `insert into channels (id, user_id, channel_type, scope, status, title, context_object_type, context_object_id)
+         values ($1, $2, 'group', 'pod', 'active', 'room', 'focus_session', $3)`,
+        [ROOM, USER, id]
+      );
+      await q(
+        `insert into channel_members (id, channel_id, member_id, member_kind, role) values ($1, $2, $3, 'human', 'member')`,
+        [randomUUID(), ROOM, OTHER]
+      );
+      await q(`update focus_sessions set channel_id = $1 where id = $2`, [
+        ROOM,
+        id,
+      ]);
+    }
+    await close(id);
+    return (await doc(id)).content!;
+  }
+
+  beforeAll(async () => {
+    for (const person of [USER, OTHER])
+      await q(
+        `insert into users (id, email, name, user_type) values ($1, $1, 'P', 'human')`,
+        [person]
+      );
+    await q(
+      `insert into workspaces (id, name, owner_id) values ($1, 'Team', $2)`,
+      [SPACE, USER]
+    );
+    for (const person of [USER, OTHER])
+      await q(
+        `insert into workspace_members (id, workspace_id, user_id, role) values ($1, $2, $3, 'editor')`,
+        [randomUUID(), SPACE, person]
+      );
+    for (const [ref, title, space] of [
+      [OWN, "The private plan", null],
+      [SHARED, "The shared plan", SPACE],
+    ])
+      await q(
+        `insert into documents (id, title, type, storage_key, user_id, workspace_id) values ($1, $2, 'markdown', 'k', $3, $4)`,
+        [ref, title, USER, space]
+      );
+  });
+
+  it("its owner alone: every title", async () => {
+    const content = await reportOf(false);
+    expect(content).toContain("- Document: The private plan");
+    expect(content).toContain("- Document: The shared plan");
+  });
+
+  it("somebody else on it: what both may open, the rest by its kind", async () => {
+    const content = await reportOf(true);
+    expect(content).toContain("- Document: The shared plan");
+    expect(content).toMatch(/^- Document$/m);
+    expect(content).not.toContain("private plan");
+  });
+});

@@ -34,6 +34,16 @@ vi.mock("../../../utils/audit-log.js", () => ({
   },
 }));
 
+/** Who the room events were addressed to. */
+const emitted = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+vi.mock(
+  "../../../utils/chat-realtime-broadcast.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    emitChatEvent: (event: Record<string, unknown>) => emitted.push(event),
+  })
+);
+
 import * as database from "@synap/database";
 import { and, db, eq, events, focusSessions, proposals } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
@@ -47,6 +57,26 @@ import { readOutputProposals } from "../../../services/focus-sessions/review-bun
 import { authoredByUser } from "../../../services/agent-identity-service.js";
 import { withdrawOwnProposal } from "../../proposals.js";
 import { assertProposalVisibleTo } from "../../../utils/proposal-visibility.js";
+import { emitProposalReviewed } from "../apply-approval.js";
+import { renderProposalForPrompt } from "../render-for-prompt.js";
+import { proposalUserFloor } from "../scope-conditions.js";
+import { proposalsRouter } from "../../proposals.js";
+import { othersMayOpenSession } from "../../../access/session-visibility.js";
+import { emitAiCorrection } from "../../../utils/ai-feedback-events.js";
+import { ordinaryApprovalVerdict } from "../../../services/proposals/ordinary-approval.js";
+import { pauseEarnedRuleAfterReverts } from "../../../services/proposals/recommend-tighten.js";
+import { applyCleanupPack } from "../executors/pod-hygiene.js";
+import { completeProposalApproval } from "../apply-approval.js";
+import { registerProposalExecutor } from "../execution-registry.js";
+import { listSessionOutputs } from "../../../services/focus-sessions/session-outputs.js";
+import { findCreatingProposals } from "../../../services/proposals/object-subject.js";
+import { pendingReviewSet } from "../../../services/proposals/pending-review-set.js";
+import { notifyUnseenApprovalFailure } from "../../../services/proposals/unseen-approval-failure.js";
+import { loadOpenRequiredWork } from "../../../services/focus-sessions/close-not-done.js";
+import {
+  cancelRecordMetadataSql,
+  stopSessionWork,
+} from "../../../services/focus-sessions/cancel-session.js";
 import { loadDecisions } from "../../../services/session-document/closing-report.js";
 import { channelsRouter } from "../../channels.js";
 
@@ -135,6 +165,18 @@ async function request(
         SPACE,
       ]
     );
+  // A reviewer's correction: their words, the request named by correlation only.
+  await q(
+    `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
+     values ($1,'ai_correction.reject.completed',$2,'ai_correction',$3::jsonb,$4,$5,'api',now())`,
+    [
+      randomUUID(),
+      randomUUID(),
+      JSON.stringify({ correlationId, reason: data.summary, of: id }),
+      personal ? ANA : BEN,
+      SPACE,
+    ]
+  );
   return id;
 }
 
@@ -233,24 +275,35 @@ const READERS: Record<string, (reader: string) => Promise<unknown>> = {
 };
 
 describe("a personal request on the readers of a session and a conversation", () => {
-  it.each(["session changes", "continuation packet", "session list sections"])(
-    "%s",
-    async (name) => {
-      const colleague = JSON.stringify(await READERS[name]!(BEN));
-      const person = JSON.stringify(await READERS[name]!(ANA));
-      for (const hidden of [
-        ids[BEN]!.personalPending!,
-        ids[BEN]!.personalApproved!,
-        RECIPIENT,
-        BODY,
-      ])
-        expect(colleague).not.toContain(hidden);
-      const seen = name === "session changes" ? "Approved" : "Pending";
-      expect(colleague).toContain(ids[BEN]![`ordinary${seen}`]);
-      expect(person).toContain(ids[ANA]![`ordinary${seen}`]);
-      expect(person).toContain(ids[ANA]![`personal${seen}`]);
-    }
-  );
+  it.each(["session changes", "continuation packet"])("%s", async (name) => {
+    const colleague = JSON.stringify(await READERS[name]!(BEN));
+    const person = JSON.stringify(await READERS[name]!(ANA));
+    for (const hidden of [
+      ids[BEN]!.personalPending!,
+      ids[BEN]!.personalApproved!,
+      RECIPIENT,
+      BODY,
+    ])
+      expect(colleague).not.toContain(hidden);
+    const seen = name === "session changes" ? "Approved" : "Pending";
+    expect(colleague).toContain(ids[BEN]![`ordinary${seen}`]);
+    expect(person).toContain(ids[ANA]![`ordinary${seen}`]);
+    expect(person).toContain(ids[ANA]![`personal${seen}`]);
+  });
+
+  it("session list sections count what the reader may decide", async () => {
+    const [colleague, person] = await Promise.all(
+      [BEN, ANA].map(
+        async (reader) =>
+          (await READERS["session list sections"]!(reader)) as Array<{
+            unitFacts: { pendingDecisions: number };
+          }>
+      )
+    );
+    expect(colleague![0]!.unitFacts.pendingDecisions).toBe(1);
+    expect(person![0]!.unitFacts.pendingDecisions).toBe(2);
+    expect(JSON.stringify(colleague)).not.toContain(RECIPIENT);
+  });
 
   it("review claims", async () => {
     const colleague = (await READERS["review claims"]!(BEN)) as {
@@ -317,8 +370,8 @@ describe("a personal request in the event log", () => {
           .from(events)
           .where(eventVisibleWhere({ userId, roster: false }))
       ).length;
-    // Four ordinary requests and four personal ones, three lines each.
-    expect([await count(BEN), await count(ANA)]).toEqual([12, 24]);
+    // Four ordinary requests and four personal ones, four lines each.
+    expect([await count(BEN), await count(ANA)]).toEqual([16, 32]);
   });
 
   it("looks a request up only for the lines that carry one", async () => {
@@ -343,7 +396,7 @@ describe("a personal request in the event log", () => {
     const probes = [
       ...plan.matchAll(/on proposals[^\n]*\(actual [^)]*loops=(\d+)\)/g),
     ].map((m) => Number(m[1]));
-    expect(probes.every((loops) => loops <= 24)).toBe(true);
+    expect(probes.every((loops) => loops <= 32)).toBe(true);
     await q(`delete from events where type = 'entity.update.completed'`);
   });
 
@@ -386,8 +439,8 @@ describe("a request filed by one person on another's account", () => {
     const id = randomUUID();
     await q(
       `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by)
-       values ($1,$2,'capability',$1,'capability.run',$3::jsonb,'pending',$4,$4)`,
-      [id, SPACE, JSON.stringify({ actsWithAccountOf: ANA }), BEN]
+       values ($1,$2,'capability',$5,'capability.run',$3::jsonb,'pending',$4,$4)`,
+      [id, SPACE, JSON.stringify({ actsWithAccountOf: ANA }), BEN, id]
     );
     return id;
   };
@@ -417,5 +470,410 @@ describe("a request filed by one person on another's account", () => {
       .from(proposals)
       .where(eq(proposals.id, id));
     expect(row!.status).toBe("withdrawn");
+  });
+});
+
+describe("deciding a personal request tells nobody else", () => {
+  it("the review event goes to its person, an ordinary one to the space", async () => {
+    emitted.length = 0;
+    emitProposalReviewed(ids[BEN]!.personalPending!, SPACE, "rejected", ANA);
+    emitProposalReviewed(ids[BEN]!.ordinaryPending!, SPACE, "rejected", BEN);
+    await vi.waitFor(() => expect(emitted).toHaveLength(2));
+    const to = (id: string) =>
+      emitted.find(
+        (e) => (e.data as { proposalId: string }).proposalId === id
+      )!;
+    expect(to(ids[BEN]!.personalPending!).userId).toBe(ANA);
+    expect(to(ids[BEN]!.personalPending!).workspaceId).toBeUndefined();
+    expect(to(ids[BEN]!.ordinaryPending!).workspaceId).toBe(SPACE);
+  });
+
+  it("a session another may open is told apart", async () => {
+    expect(await othersMayOpenSession(SESSION[BEN]!, ANA)).toBe(true);
+    expect(await othersMayOpenSession(SESSION[ANA]!, ANA)).toBe(false);
+  });
+
+  it("a correction of it holds no words and names it", async () => {
+    written.length = 0;
+    const [row] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, ids[ANA]!.personalPending!));
+    await emitAiCorrection({
+      action: "reject",
+      userId: ANA,
+      subjectId: row!.id,
+      workspaceId: SPACE,
+      data: {
+        kind: "extract",
+        correlationId: row!.correlationId!,
+        reason: BODY,
+      },
+    });
+    expect(written.map((w) => w.data)).toEqual([
+      {
+        kind: "extract",
+        correlationId: row!.correlationId,
+        proposalId: row!.id,
+      },
+    ]);
+  });
+
+  it("another's answers as one that is not there", async () => {
+    const reject = (proposalId: string) =>
+      proposalsRouter
+        .createCaller({ db, userId: BEN, authenticated: true } as never)
+        .reject({ proposalId })
+        .then(
+          () => "done",
+          (err: { code: string; message: string }) =>
+            `${err.code} ${err.message}`
+        );
+    expect(await reject(ids[ANA]!.personalPending!)).toBe(
+      await reject(randomUUID())
+    );
+  });
+
+  it("a run never read stays its person's once ended", async () => {
+    for (const status of ["rejected", "withdrawn"]) {
+      const id = randomUUID();
+      await q(
+        `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by)
+         values ($1,$2,'capability',$5,'capability.run','{}'::jsonb,$3,$4,$4)`,
+        [id, SPACE, status, ANA, id]
+      );
+      const sees = async (userId: string) =>
+        (
+          await db
+            .select({ id: proposals.id })
+            .from(proposals)
+            .where(and(eq(proposals.id, id), proposalUserFloor(userId)))
+        ).length;
+      expect([await sees(BEN), await sees(ANA)]).toEqual([0, 1]);
+    }
+  });
+
+  it("goes into a prompt only for who may read it", async () => {
+    const id = ids[BEN]!.personalPending!;
+    expect(await renderProposalForPrompt(id, { readerUserId: BEN })).toBeNull();
+    expect(
+      await renderProposalForPrompt(id, { readerUserId: ANA })
+    ).not.toBeNull();
+  });
+
+  it("is never an ordinary one", async () => {
+    const verdict = async (id: string) => {
+      const [proposal] = await db
+        .select()
+        .from(proposals)
+        .where(eq(proposals.id, id));
+      return ordinaryApprovalVerdict({
+        proposal: { ...proposal!, status: "pending" },
+        userId: ANA,
+        ctx: {},
+        roster: false,
+      });
+    };
+    expect(await verdict(ids[ANA]!.personalPending!)).toEqual({
+      ok: false,
+      why: "not_ordinary",
+    });
+    // The same asker without a grant: refused later, for another reason.
+    expect(await verdict(ids[ANA]!.ordinaryPending!)).toEqual({
+      ok: false,
+      why: "not_an_app_person",
+    });
+  });
+});
+
+describe("an earned rule of Ana's agent", () => {
+  /** A rule for an agent of `person`, with three undone receipts of Ana's. */
+  const ruleOf = async (person: string) => {
+    const [agent, rule] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+      [agent, `${agent}@x.test`, person]
+    );
+    await q(
+      `insert into governance_rules (id, principal_kind, agent_user_id, scope_kind, target_kind, target_pattern, verdict, source_proposal_id, created_by)
+       values ($1,'agent',$2,'pod','action','messaging.send','auto',$3,$4)`,
+      [rule, agent, randomUUID(), person]
+    );
+    for (let i = 0; i < 3; i++) {
+      await q(
+        `insert into proposals (id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, reviewed_at)
+         values ($1,'messaging',$4,'messaging.send',$2::jsonb,'reverted',$3,$3,now())`,
+        [
+          randomUUID(),
+          JSON.stringify({ _autoApprove: { governanceRuleId: rule } }),
+          ANA,
+          randomUUID(),
+        ]
+      );
+    }
+    return rule;
+  };
+
+  it("pauses on her own undos, and never on another's", async () => {
+    expect(await pauseEarnedRuleAfterReverts(await ruleOf(ANA))).toBe(true);
+    expect(await pauseEarnedRuleAfterReverts(await ruleOf(BEN))).toBe(false);
+  });
+});
+
+describe("a cleanup approved by somebody else", () => {
+  it("neither ends a personal request nor says anything of it", async () => {
+    const [target, packId] = [ids[BEN]!.personalPending!, randomUUID()];
+    const packData = {
+      changeType: "update",
+      items: [
+        {
+          ref: "$item0",
+          action: "expire_proposal",
+          targetId: target,
+          label: "Old request",
+          reason: "Its moment passed",
+        },
+      ],
+    };
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data, created_by, subject_user_id)
+       values ($1,'pending','cleanup_pack','pod','pod',$2::jsonb,$3,$3)`,
+      [packId, JSON.stringify(packData), BEN]
+    );
+    const { outcomes } = await applyCleanupPack({
+      proposal: { id: packId, subjectUserId: BEN, data: packData },
+      userId: BEN,
+      input: { proposalId: packId },
+    } as never);
+    expect(outcomes.map((o) => o.outcome)).not.toContain("applied");
+    expect(JSON.stringify(outcomes)).toContain("Proposal not found");
+    const [row] = await db
+      .select({ status: proposals.status })
+      .from(proposals)
+      .where(eq(proposals.id, target));
+    expect(row!.status).toBe("pending");
+  });
+});
+
+describe("what an approved personal request made, on a session shared later", () => {
+  it("is Ana's to see, and never the person seated afterwards", async () => {
+    const [session, room, id, made, file] = [
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+      randomUUID(),
+    ];
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, channel_id, goal, status) values ($1,$2,$3,$4,'solo','active')`,
+      [session, ANA, SPACE, room]
+    );
+    await q(
+      `insert into channels (id, user_id, workspace_id, channel_type, status, context_object_type, context_object_id) values ($1,$2,$3,'ai_thread','active','focus_session',$4)`,
+      [room, ANA, SPACE, session]
+    );
+    // Personal because approving it acts with Ana's account.
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, session_id)
+       values ($1,$2,'entity',$3,'create',$4::jsonb,'pending',$5,$5,$6)`,
+      [
+        id,
+        SPACE,
+        made,
+        JSON.stringify({
+          actsWithAccountOf: ANA,
+          targetName: BODY,
+          // The request also attaches a file.
+          sourceFile: {
+            documentId: file,
+            storageKey: "k",
+            filename: "attached-by-the-request.pdf",
+          },
+        }),
+        ANA,
+        session,
+      ]
+    );
+    registerProposalExecutor({
+      key: "entity/create",
+      async execute({ proposal }) {
+        await q(`update proposals set status = 'approved' where id = $1`, [
+          proposal.id,
+        ]);
+        return { success: true };
+      },
+    });
+    const [proposal] = await db
+      .select()
+      .from(proposals)
+      .where(eq(proposals.id, id));
+    await completeProposalApproval(
+      {
+        proposal: proposal!,
+        userId: ANA,
+        input: { proposalId: id },
+        ctx: { db, authenticated: true, userId: ANA } as never,
+      },
+      null
+    );
+    // Alone, then seated beside: the roster read itself, both answers.
+    expect(await othersMayOpenSession(session, ANA)).toBe(false);
+    // Seated after the approval.
+    await q(
+      `insert into channel_members (id, channel_id, member_id, member_kind) values ($1,$2,$3,'human')`,
+      [randomUUID(), room, BEN]
+    );
+    expect(await othersMayOpenSession(session, ANA)).toBe(true);
+    // A read that fails is never "nobody else".
+    expect(await othersMayOpenSession("not-an-id", ANA)).toBe(true);
+    const outputs = async (userId: string) =>
+      JSON.stringify(
+        await listSessionOutputs({
+          db,
+          userId,
+          sessionId: session,
+          roster: true,
+        })
+      );
+    expect(await outputs(ANA)).toContain(made);
+    const colleague = await outputs(BEN);
+    // Ben does read the session.
+    expect(colleague).not.toBe("null");
+    expect(colleague).not.toContain(made);
+    expect(colleague).not.toContain(BODY);
+    expect(await outputs(ANA)).toContain(file);
+    expect(colleague).not.toContain(file);
+    expect(colleague).not.toContain("attached-by-the-request.pdf");
+
+    // As written before a row kept its request's id.
+    await q(`update artifacts set props = '{}'::jsonb where session_id = $1`, [
+      session,
+    ]);
+    expect(await outputs(ANA)).toContain(made);
+    expect(await outputs(BEN)).not.toContain(made);
+  });
+});
+
+/**
+ * Ben asked for it on Ana's account: Ben (the filer) is told its id and where
+ * it stands; Cal, seated beside them, is told nothing.
+ */
+describe("what whoever asked is still told", () => {
+  const CAL = randomUUID();
+  const asked = async (status: string, session: string) => {
+    const [id, agent, target] = [randomUUID(), randomUUID(), randomUUID()];
+    await q(
+      `insert into proposals (id, workspace_id, target_type, target_id, proposal_type, data, status, subject_user_id, created_by, agent_user_id, session_id)
+       values ($1,$2,'entity',$3,'create',$4::jsonb,$5,$6,$7,$7,$8)`,
+      [
+        id,
+        SPACE,
+        target,
+        JSON.stringify({
+          actsWithAccountOf: ANA,
+          summary: BODY,
+          expectedKey: "out",
+        }),
+        status,
+        BEN,
+        agent,
+        session,
+      ]
+    );
+    return { id, agent, target };
+  };
+  const session = async (owner: string) => {
+    const id = randomUUID();
+    await q(
+      `insert into focus_sessions (id, user_id, workspace_id, goal, status, expected_outputs) values ($1,$2,$3,'work','active','[{"key":"out","label":"Out","kind":"data"}]'::jsonb)`,
+      [id, owner, SPACE]
+    );
+    return id;
+  };
+  const row = async (id: string) =>
+    (await db.select().from(focusSessions).where(eq(focusSessions.id, id)))[0]!;
+
+  it("the review set counts it, with its id alone", async () => {
+    const at = await session(BEN);
+    const { id, agent } = await asked("pending", at);
+    const set = (userId: string) =>
+      pendingReviewSet({
+        agentUserId: agent,
+        userId,
+        sessionIds: [at],
+        leadIds: [],
+        limit: 10,
+      });
+    expect(await set(BEN)).toEqual({ ids: [id], pending: 1, facts: [] });
+    expect((await set(CAL)).pending).toBe(0);
+  });
+
+  it("its slot still waits at the close", async () => {
+    const at = await session(BEN);
+    await asked("pending", at);
+    const work = async (userId: string) =>
+      JSON.stringify(
+        await loadOpenRequiredWork({ ...(await row(at)), userId })
+      );
+    expect(await work(BEN)).toContain("proposal");
+    expect(await work(CAL)).not.toContain("proposal");
+  });
+
+  it("an accepted one is not unknown", async () => {
+    const at = await session(BEN);
+    const { id, target } = await asked("approved", at);
+    const found = async (viewer: string) =>
+      (
+        await findCreatingProposals(
+          db,
+          [{ id: target, sourceProposalId: id } as never],
+          viewer
+        )
+      ).get(target);
+    expect(await found(BEN)).toMatchObject({
+      id,
+      status: "approved",
+      visible: true,
+      reviewedBy: null,
+    });
+    expect(await found(CAL)).toBeUndefined();
+  });
+
+  it("a cancel names what it cannot stop, and keeps none of it", async () => {
+    const at = await session(BEN);
+    const { id } = await asked("approved", at);
+    const outcome = await stopSessionWork({
+      session: { id: at, userId: BEN, channelId: null },
+    });
+    expect(outcome.finished).toEqual([
+      { kind: "proposal", id, detail: "accepted", filerOnly: true },
+    ]);
+    const other = await stopSessionWork({
+      session: { id: at, userId: CAL, channelId: null },
+    });
+    expect(other.finished).toEqual([]);
+    await db
+      .update(focusSessions)
+      .set({
+        metadata: cancelRecordMetadataSql({
+          ...outcome,
+          at: "now",
+          by: BEN,
+          state: "done",
+        }),
+      })
+      .where(eq(focusSessions.id, at));
+    expect(JSON.stringify((await row(at)).metadata)).not.toContain(id);
+  });
+
+  it("a failed approval is told to the account's person, not the filer", async () => {
+    const at = await session(BEN);
+    const { id } = await asked("approval_failed", at);
+    await notifyUnseenApprovalFailure(id, { sentence: "It did not apply." });
+    const told = (await q(
+      `select user_id from notifications where source_id = $1`,
+      [id]
+    )) as { rows: Array<{ user_id: string }> };
+    expect(told.rows.map((r) => r.user_id)).toEqual([ANA]);
   });
 });

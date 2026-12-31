@@ -54,6 +54,7 @@
  * counts with.
  */
 
+import { othersMayOpenSession } from "../../access/session-visibility.js";
 import { createLogger } from "@synap-core/core";
 import {
   db,
@@ -72,6 +73,8 @@ import {
   personTouchedSubjectIds,
   setSessionStatus,
   RECEIPT_IDLE_WINDOW_HOURS,
+  proposals,
+  personalRequestSql,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { parsePullRequestRef, type PullRequestRef } from "@synap-core/types";
@@ -582,11 +585,19 @@ export async function closeDeclinedImportRun(
   ) {
     return false;
   }
+  // Everybody who reads the session reads its summary: what became of a
+  // personal request is not said there.
+  const [personal] = await db
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(and(eq(proposals.sessionId, row.id), personalRequestSql()))
+    .limit(1);
+  const untold = !!personal && (await othersMayOpenSession(row.id, row.userId));
   const closed = await completeFocusSession({
     sessionId: row.id,
     userId: row.userId,
     terminalStatus: "closed",
-    summary: IMPORT_RUN_DECLINED_SUMMARY,
+    summary: untold ? "The import is closed." : IMPORT_RUN_DECLINED_SUMMARY,
     actor: { kind: "system", userId: row.userId },
     ...(cause ? { cause } : {}),
   });

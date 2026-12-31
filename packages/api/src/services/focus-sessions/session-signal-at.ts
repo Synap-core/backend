@@ -65,6 +65,7 @@ import {
   isNull,
   or,
   drizzleSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import type { SQLWrapper } from "drizzle-orm";
 import type { ExpectedOutput } from "@synap/playbooks";
@@ -228,6 +229,7 @@ export async function readSessionSignalAt(p: {
       .where(
         and(
           inArray(proposals.sessionId, sessionIds),
+          personalRequestVisibleWhere(p.ownerId),
           inArray(proposals.status, [...DECIDED_PROPOSAL_STATUSES]),
           drizzleSql`${proposals.reviewedBy} is distinct from ${p.agentUserId}`
         )

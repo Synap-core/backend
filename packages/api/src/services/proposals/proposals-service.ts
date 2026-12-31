@@ -29,6 +29,8 @@ import {
   personalRequestVisibleWhere,
   isRunRequest,
   ACTS_WITH_ACCOUNT_OF_KEY,
+  personalRequestSql,
+  personOfRequest,
 } from "@synap/database";
 import type { ProposalRevision } from "@synap/database";
 import { getRequestGrant } from "@synap/database";
@@ -1559,21 +1561,29 @@ export async function mergeProposalRevision(
       // THE DEDUP INDEX. A pending agent row is unique on its `dedup_hash`
       // (`proposals_agent_dedup_uq`, global across agents), and a failed row is
       // outside that partial index.
-      const dedupHash = existing.agentUserId
-        ? computeProposalDedupHash({
-            workspaceId:
-              params.workspaceId !== undefined
-                ? params.workspaceId
-                : existing.workspaceId,
-            proposalType: existing.proposalType,
-            targetType: existing.targetType,
-            targetId: existing.targetId,
-            data: merged as Record<string, unknown>,
-          })
-        : null;
+      // A personal request is the same only between the same two people, and
+      // with nobody recorded it is the same as none.
+      const person = personOfRequest(existing);
+      const dedupHash =
+        existing.agentUserId && person !== null
+          ? computeProposalDedupHash({
+              workspaceId:
+                params.workspaceId !== undefined
+                  ? params.workspaceId
+                  : existing.workspaceId,
+              proposalType: existing.proposalType,
+              targetType: existing.targetType,
+              targetId: existing.targetId,
+              data: merged as Record<string, unknown>,
+              ...(person === undefined ? {} : { person }),
+            })
+          : null;
       if (dedupHash) {
         const [twin] = await tx
-          .select({ id: proposals.id })
+          .select({
+            id: proposals.id,
+            personal: drizzleSql<boolean>`${personalRequestSql()}`,
+          })
           .from(proposals)
           .where(
             and(
@@ -1583,7 +1593,8 @@ export async function mergeProposalRevision(
             )
           )
           .limit(1);
-        if (twin) throw sameRequestWaiting(twin.id);
+        // A personal twin is not named.
+        if (twin) throw sameRequestWaiting(twin.personal ? null : twin.id);
       }
       // Reopened: the failure is history (kept on the revision entry above),
       // and the row waits for a review again: approval_failed → pending,

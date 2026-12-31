@@ -1161,7 +1161,7 @@ export const BACKGROUND_STARTERS: readonly BackgroundStarter[] = [
           api.NotificationService.create(input)
         );
         registerSessionRecapRunner((input) => api.runSessionRecap(input));
-        registerNeedsYouProjector((fact) => api.projectNeedsYouFact(fact));
+        registerNeedsYouProjector((job) => api.projectNeedsYouTarget(job));
         registerNeedsYouShadowTick(() => api.runNeedsYouShadowTick());
         // The 2-minute IS health cron used to only log a degraded verdict.
         // It now nudges the operator through the SAME connector-health door

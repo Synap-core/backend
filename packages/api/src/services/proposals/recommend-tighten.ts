@@ -78,6 +78,7 @@
  * change on failure; Claude Code's auto mode pauses after repeated blocks.
  */
 
+import { forThePodAdmins } from "./personal-in-recommendations.js";
 import {
   db,
   and,
@@ -94,6 +95,9 @@ import {
   insertPendingProposal,
   ProposalStatus,
   notAnAppAgent,
+  not,
+  personalRequestSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { revokeHostSeeds } from "@synap/database/agent-governance";
 import { createLogger } from "@synap-core/core";
@@ -270,7 +274,7 @@ async function loadAgentProposals(agentId: string): Promise<ScanRow[]> {
       rejectionReason: proposals.rejectionReason,
     })
     .from(proposals)
-    .where(eq(proposals.agentUserId, agentId))
+    .where(and(eq(proposals.agentUserId, agentId), await forThePodAdmins()))
     .orderBy(desc(proposals.createdAt))
     .limit(SCAN_LIMIT);
 }
@@ -702,7 +706,7 @@ export async function pauseEarnedRuleAfterReverts(
   now: Date = new Date()
 ): Promise<boolean> {
   const [rule] = await db
-    .select({ id: governanceRules.id })
+    .select({ id: governanceRules.id, agent: governanceRules.agentUserId })
     .from(governanceRules)
     .where(
       and(
@@ -717,6 +721,14 @@ export async function pauseEarnedRuleAfterReverts(
     .limit(1);
   if (!rule) return false;
 
+  // The governed person's own requests count; another's personal one never
+  // shows on a rule.
+  const [agent] = rule.agent
+    ? await db
+        .select({ person: users.createdByUserId })
+        .from(users)
+        .where(eq(users.id, rule.agent))
+    : [];
   const since = new Date(now.getTime() - PAUSE_WINDOW_DAYS * DAY_MS);
   const [row] = await db
     .select({ n: drizzleSql<number>`count(*)::int` })
@@ -724,6 +736,9 @@ export async function pauseEarnedRuleAfterReverts(
     .where(
       and(
         drizzleSql`${decidingRuleId()} = ${ruleId}`,
+        agent?.person
+          ? personalRequestVisibleWhere(agent.person)
+          : not(personalRequestSql()),
         undone(),
         drizzleSql`${undoneAt()} >= ${since.toISOString()}::timestamptz`
       )

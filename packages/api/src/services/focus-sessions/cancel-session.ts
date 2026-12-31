@@ -40,6 +40,7 @@
  * would replace it).
  */
 
+import { filerWord } from "../proposals/filer-view.js";
 import { rowsOf } from "../../utils/execute-rows.js";
 import {
   db,
@@ -50,6 +51,9 @@ import {
   chatTurns,
   drizzleSql,
   focusSessions,
+  not,
+  personalRequestSql,
+  or,
 } from "@synap/database";
 import type { SQL } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
@@ -64,6 +68,8 @@ export interface CancelRecordItem {
   kind: "job" | "chat_turn" | "proposal";
   id: string;
   detail: string;
+  /** Told to whoever cancels, never kept on the session others read. */
+  filerOnly?: true;
 }
 
 export interface SessionCancelOutcome {
@@ -362,11 +368,19 @@ export async function stopSessionWork(args: {
   // ── what had already landed ────────────────────────────────────────────────
   try {
     const applied = await database
-      .select({ id: proposals.id, status: proposals.status })
+      .select({
+        id: proposals.id,
+        status: proposals.status,
+        personal: drizzleSql<boolean>`${personalRequestSql()}`,
+      })
       .from(proposals)
       .where(
         and(
           eq(proposals.sessionId, session.id),
+          or(
+            not(personalRequestSql()),
+            eq(proposals.subjectUserId, session.userId)
+          ),
           inArray(proposals.status, [
             ProposalStatus.APPROVED,
             ProposalStatus.AUTO_APPROVED,
@@ -378,11 +392,20 @@ export async function stopSessionWork(args: {
           drizzleSql`not (${proposals.targetType} = 'focus_session' and ${proposals.targetId} = ${session.id})`
         )
       );
-    out.finished = applied.map((p) => ({
-      kind: "proposal" as const,
-      id: p.id,
-      detail: `already applied (${p.status}) — revert the session to undo it`,
-    }));
+    out.finished = applied.map((p) =>
+      p.personal
+        ? {
+            kind: "proposal" as const,
+            id: p.id,
+            detail: filerWord(p.status),
+            filerOnly: true as const,
+          }
+        : {
+            kind: "proposal" as const,
+            id: p.id,
+            detail: `already applied (${p.status}) — revert the session to undo it`,
+          }
+    );
   } catch (err) {
     failed(
       "proposal",
@@ -399,11 +422,15 @@ export async function stopSessionWork(args: {
  * (the manifest) and of `metadata`.
  */
 export function cancelRecordMetadataSql(record: SessionCancelRecord): SQL {
+  const kept = {
+    ...record,
+    finished: (record.finished ?? []).filter((item) => !item.filerOnly),
+  };
   return drizzleSql`jsonb_set(
     coalesce(${focusSessions.metadata}, '{}'::jsonb),
     '{run}',
     coalesce(${focusSessions.metadata}->'run', '{}'::jsonb)
-      || jsonb_build_object('cancel', ${JSON.stringify(record)}::jsonb),
+      || jsonb_build_object('cancel', ${JSON.stringify(kept)}::jsonb),
     true
   )`;
 }

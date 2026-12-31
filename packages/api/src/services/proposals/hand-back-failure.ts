@@ -62,6 +62,7 @@
  * meant before this file.
  */
 
+import { othersMayOpenSession } from "../../access/session-visibility.js";
 import { createLogger } from "@synap-core/core";
 import { dispatchOwed, oweEvent, type OwedEvent } from "@synap/events";
 import {
@@ -71,6 +72,7 @@ import {
   eq,
   proposals,
   ProposalStatus,
+  personalRequestOwner,
 } from "@synap/database";
 import {
   decideFailureHandling,
@@ -213,6 +215,7 @@ async function handBack(
       sessionId: proposals.sessionId,
       agentUserId: proposals.agentUserId,
       workspaceId: proposals.workspaceId,
+      subjectUserId: proposals.subjectUserId,
       proposedByUserId: proposals.proposedByUserId,
       createdBy: proposals.createdBy,
       reviewedBy: proposals.reviewedBy,
@@ -266,6 +269,18 @@ async function handBack(
   }
 
   // A temporary failure: the pod tries again on its own, later.
+  // Handing back posts in the session's room: a personal request stays with
+  // its person when somebody else may read there.
+  const person = personalRequestOwner(row);
+  if (
+    decision.owner === "ai" &&
+    person !== undefined &&
+    row.sessionId &&
+    (!person || (await othersMayOpenSession(row.sessionId, person)))
+  ) {
+    decision = { owner: "person", why: "not_fixable" };
+  }
+
   let retry: { attempt: number; nextAt: Date } | undefined;
   if (decision.owner === "system" && approval) {
     const attempt = approval.retries + 1;

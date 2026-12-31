@@ -42,6 +42,7 @@ import {
   focusSessions,
   inArray,
   proposals,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import type { ExpectedOutput } from "@synap/playbooks";
 import {
@@ -105,7 +106,11 @@ async function ownersProposalIds(
     .from(proposals)
     .innerJoin(focusSessions, eq(focusSessions.id, proposals.sessionId))
     .where(
-      and(inArray(proposals.id, uuids), eq(focusSessions.userId, ownerId))
+      and(
+        inArray(proposals.id, uuids),
+        eq(focusSessions.userId, ownerId),
+        personalRequestVisibleWhere(ownerId)
+      )
     );
   return new Set(rows.map((r) => r.id.toLowerCase()));
 }
