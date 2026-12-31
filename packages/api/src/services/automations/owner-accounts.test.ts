@@ -4,7 +4,7 @@
  *
  * Each row is one a looser rule would get wrong: a connection read through a
  * skill, a built-in verb `flowReach` reads as reaching nothing, a read in the
- * owner's lens, the pod's AI run for the owner, a step type the rule has not
+ * owner's lens, the pod's AI fed by such a read, a step type the rule has not
  * judged. The pod-only rows pin that a shared button of plain pod writes
  * stays shared. Every key of `BUILTIN_VERBS` must be classified (pod-only or
  * the owner's), so a new built-in fails here until somebody decides. The
@@ -96,9 +96,12 @@ describe("a flow that works with its owner's accounts", () => {
       "web.read of a public page",
       flowOf(step("web.read", { url: "https://x.test" })),
     ],
-    ["the pod's AI, run for the owner", flowOf(step("ai.generate"))],
     ["a records read in the owner's lens", flowOf(step("entity.query"))],
     ["a query step", flowOf({ type: "query", data: {} })],
+    [
+      "the pod's AI fed by a records read",
+      flowOf(step("entity.query"), step("ai.generate")),
+    ],
     ["a conversations read", flowOf({ type: "messages_query", data: {} })],
     ["a record read", flowOf({ type: "entity_read", data: {} })],
     ["a playbook step", flowOf({ type: "playbook_run", data: {} })],
@@ -131,6 +134,10 @@ describe("a flow that stays a shared button", () => {
     [
       "a record, then a role on it",
       flowOf(step("entity.create"), step("entity_facet.attach")),
+    ],
+    [
+      "the pod's AI on the run's own input, then a record",
+      flowOf(step("ai.generate"), step("entity.create")),
     ],
     [
       "a decision and a pod write",

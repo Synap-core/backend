@@ -138,12 +138,18 @@ const POD_ONLY_STEP_TYPES = new Set([
 
 /**
  * Built-in verbs that only WRITE into the pod, through their own governed
- * door, attributed to the run: they read nothing private of the owner's and
- * spend none of their accounts. Every other verb (a read in the owner's lens,
+ * door, attributed to the run, or run the pod's AI on the text they are
+ * given: they read nothing private of the owner's and spend none of their
+ * accounts. Every other verb (a read in the owner's lens,
  * the pod's AI run for the owner, an outward send, a governance or install
  * act, a skill that is not built in) counts as the owner's.
  */
 export const POD_ONLY_BUILTINS: ReadonlySet<string> = new Set([
+  // The pod's AI on the text the step is given: it reads nothing by itself
+  // and uses no person's account. What feeds it (a read step) is judged on
+  // its own.
+  "ai.generate",
+  "ai.triage",
   "channel.create",
   "feed.post",
   "entity.create",
@@ -164,8 +170,6 @@ export const POD_ONLY_BUILTINS: ReadonlySet<string> = new Set([
  */
 export const OWNER_SCOPED_BUILTINS: ReadonlySet<string> = new Set([
   "output.generate",
-  "ai.triage",
-  "ai.generate",
   "message.interpret",
   "entity.query",
   "channel.resolve",
