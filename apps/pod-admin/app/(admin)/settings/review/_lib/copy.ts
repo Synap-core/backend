@@ -40,7 +40,7 @@ export const en = {
   "podDefaults.turnedOff": "Off: {name}",
   "podDefaults.adminOnly": "Only an admin can change these.",
   "podDefaults.floors": "These always ask",
-  "podDefaults.rulesDoor": "Your approval rules",
+  "podDefaults.rulesDoor": "Your exceptions",
   "podDefaults.switchesFailed": "Couldn’t read the other switches.",
   "podDefaults.floorsFailed": "Couldn’t read what always asks.",
   "podDefaults.change": "Change",
@@ -106,10 +106,10 @@ export const en = {
   "codeHost.passesOff": "Passes are switched off on Synap Cloud.",
   "codeHost.reposFailed":
     "Couldn’t read the repositories this connection covers.",
-  "requestRules.title": "Your approvals",
+  "requestRules.title": "Your exceptions",
   "requestRules.hint":
     "What you answered “always” or “never” on a request. Take one back and that AI asks you again.",
-  "requestRules.failed": "Couldn’t load your approvals.",
+  "requestRules.failed": "Couldn’t load your exceptions.",
   "requestRules.empty":
     "Nothing yet. “Always” or “never” on a request adds a line here.",
   "requestRules.always": "Always, without asking: {what}",
@@ -119,9 +119,9 @@ export const en = {
   "requestRules.takenBack": "{name} asks you again",
   "requestRules.yourAIs": "Your AIs",
   "requestRules.takenBackAll": "Your AIs ask you again",
-  "requestRules.notChanged": "Couldn’t take this approval back",
+  "requestRules.notChanged": "Couldn’t take this exception back",
   "requestRules.notChangedHint": "Nothing changed. Try again.",
-  "requestRules.all": "All approvals",
+  "requestRules.all": "All exceptions",
 } as const;
 
 export const fr: Catalog<typeof en> = {
@@ -158,7 +158,7 @@ export const fr: Catalog<typeof en> = {
   "podDefaults.turnedOff": "Désactivé\u00a0: {name}",
   "podDefaults.adminOnly": "Seul un administrateur peut les modifier.",
   "podDefaults.floors": "Ceci demande toujours",
-  "podDefaults.rulesDoor": "Vos règles d’approbation",
+  "podDefaults.rulesDoor": "Vos exceptions",
   "podDefaults.switchesFailed": "Impossible de lire les autres réglages.",
   "podDefaults.floorsFailed": "Impossible de lire ce qui demande toujours.",
   "podDefaults.change": "Modifier",
@@ -227,10 +227,10 @@ export const fr: Catalog<typeof en> = {
   "codeHost.passesOff": "Les passes sont coupés sur Synap Cloud.",
   "codeHost.reposFailed":
     "Impossible de lire les dépôts que couvre cette connexion.",
-  "requestRules.title": "Vos approbations",
+  "requestRules.title": "Vos exceptions",
   "requestRules.hint":
     "Ce que vous avez répondu «\u00a0toujours\u00a0» ou «\u00a0jamais\u00a0» sur une demande. Retirez-en un et cette IA vous demandera de nouveau.",
-  "requestRules.failed": "Impossible de charger vos approbations.",
+  "requestRules.failed": "Impossible de charger vos exceptions.",
   "requestRules.empty":
     "Rien pour l’instant. «\u00a0Toujours\u00a0» ou «\u00a0jamais\u00a0» sur une demande ajoute une ligne ici.",
   "requestRules.always": "Toujours, sans vous demander\u00a0: {what}",
@@ -240,7 +240,7 @@ export const fr: Catalog<typeof en> = {
   "requestRules.takenBack": "{name} vous demandera de nouveau",
   "requestRules.yourAIs": "Vos IA",
   "requestRules.takenBackAll": "Vos IA vous demanderont de nouveau",
-  "requestRules.notChanged": "Impossible de retirer cette approbation",
+  "requestRules.notChanged": "Impossible de retirer cette exception",
   "requestRules.notChangedHint": "Rien n’a changé. Réessayez.",
-  "requestRules.all": "Toutes les approbations",
+  "requestRules.all": "Toutes les exceptions",
 };
