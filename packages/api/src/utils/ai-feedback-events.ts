@@ -17,7 +17,7 @@
  * telemetry hiccup can never fail the underlying capture/move/delete/revert.
  */
 
-import { isUuid } from "@synap-core/types/uuid";
+import { isUuid } from "@synap-core/types/property-render";
 import { randomUUID } from "crypto";
 import { auditLog, type AuditLogOpts } from "./audit-log.js";
 import {

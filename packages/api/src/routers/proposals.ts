@@ -63,6 +63,7 @@ import {
   transitionProposal,
   declinedStateSet,
   UNDECIDED_PROPOSAL_STATUSES,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { resolveSessionTitle } from "@synap-core/types/focus-sessions";
 import { proposalItemRefs } from "@synap-core/types/whiteboard";
@@ -521,7 +522,7 @@ type RejectManyItem = {
 };
 
 function notFoundError(): TRPCError {
-  return new TRPCError({ code: "NOT_FOUND", message: "Not found" });
+  return new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
 }
 
 function rejectItemFailure(proposalId: string, error: unknown): RejectManyItem {
@@ -1049,7 +1050,7 @@ async function approveOneOfMany(args: {
     if (proposal) assertNotPersonalRequestOfAnother(proposal, userId);
 
     if (!proposal) {
-      throw new TRPCError({ code: "NOT_FOUND", message: "Not found" });
+      throw new TRPCError({ code: "NOT_FOUND", message: "Proposal not found" });
     }
 
     // Diff-scoped approval, before ANY state transition — the same
@@ -5189,7 +5190,11 @@ export const proposalsRouter = router({
           data: true,
           createdAt: true,
         },
-        where: inArray(proposals.id, ids),
+        where: and(
+          inArray(proposals.id, ids),
+          // Another's personal request is not one of this session's, here.
+          personalRequestVisibleWhere(userId)
+        ),
       });
       const wanted = new Set(ids);
       const rows = read.filter(
