@@ -496,9 +496,27 @@ describe("the request: anything but new records and links from them", () => {
     ["choices already made", { dispositions: { a: { status: "accept" } } }],
     ["part of it applied", { materialized: {} }],
     ["a twin found", { duplicateCheck: { status: "possible" } }],
+    ["the deliverable it is, by its label", { expectedLabel: "The list" }],
+    ["the deliverable it is, by its key", { expectedKey: "the-list" }],
     ["a key nobody knows", { frobnicate: true }],
   ])("around it: %s", async (_what, envelope) => {
     await refused(rowOf(PLAIN(), envelope), "not_ordinary");
+  });
+
+  it("a link that files, whatever it points at: the pod reads it as sharing", async () => {
+    const project = randomUUID();
+    await q(`insert into projects (id, user_id, name) values ($1,$2,'P')`, [
+      project,
+      PERSON,
+    ]);
+    const engagement = await record(W);
+    const to = (target: string, type?: string) =>
+      rowOf([create("a"), create("b"), link("a", target, type)]);
+    // The same record, by a link that does not share, is a link like another.
+    await admitted(to(engagement));
+    for (const target of [engagement, "b", project, randomUUID()]) {
+      await refused(to(target, "belongs_to_project"), "not_ordinary");
+    }
   });
 
   it("only this door, and never for another space or pod-wide", async () => {
@@ -547,6 +565,54 @@ describe("the pod as it is now", () => {
         readsPodWide()
       );
     }
+  });
+
+  it("a link of any type to a project, which is no record of the space", async () => {
+    const project = randomUUID();
+    await q(`insert into projects (id, user_id, name) values ($1,$2,'P')`, [
+      project,
+      PERSON,
+    ]);
+    await refused(rowOf([create("a"), link("a", project)]), NO, readsPodWide());
+  });
+
+  it("a record of the same name that came after it was filed: nothing is written", async () => {
+    const ops = [create("a"), create("b")];
+    const row = rowOf(ops);
+    await admitted(row);
+    await q(
+      `insert into proposals (id, status, proposal_type, target_type, target_id, data, comments, revision_history, workspace_id, subject_user_id, created_at, updated_at)
+       values ($1,'pending','import.graph','entity',$2,$3::jsonb,'[]'::jsonb,'[]'::jsonb,$4,$5,now(),now())`,
+      [row.id, row.targetId, JSON.stringify(row.data), W, PERSON]
+    );
+    const twin = await record(W);
+    await q(`update entities set title=$1 where id=$2`, [
+      String(ops[1]!.title).toUpperCase(),
+      twin,
+    ]);
+    await expect(
+      runWithGrant(grantOf(), () =>
+        approveOrdinaryInApp({
+          ctx: {
+            db: h.db,
+            authenticated: true,
+            userId: PERSON,
+            agentUserId: null,
+          } as never,
+          userId: PERSON,
+          proposalId: row.id,
+          expectedRevision: 0,
+          roster: false,
+        })
+      )
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      cause: expect.objectContaining({ reasonCode: "OPEN_THE_SHEET", why: NO }),
+    });
+    const { rows } = await q(`select id from entities where title=$1`, [
+      ops[0]!.title,
+    ]);
+    expect(rows).toEqual([]);
   });
 
   it("a link the app could not see both ends of", async () => {

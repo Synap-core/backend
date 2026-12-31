@@ -40,6 +40,7 @@ import {
   findStartedPlaybook,
   focusSessions,
   getDb,
+  listHolds,
   liveRunStatusWhere,
   playbookRuns,
 } from "@synap/database";
@@ -192,6 +193,19 @@ async function stepMayGoOnATap(
   // step of another run.
   if (session.trackId !== null) return false;
   if (asBag(session.metadata)?.[STAGE_OF_METADATA_KEY] !== undefined)
+    return false;
+
+  // WHY it waits, as the gate itself recorded it (`openStageGate`): the
+  // decision on this very step. A run that waits for anything else, or that
+  // someone paused, or whose pause says nothing, is not this request's to
+  // resume.
+  const [current] = await listHolds(db, {
+    subjects: [{ subjectType: "focus_session", subjectId: session.id }],
+  });
+  if (
+    current?.hold.on !== "decision" ||
+    current.hold.ref !== `stage:${data.stageKey}`
+  )
     return false;
 
   // The live run the executor continues (`enterStage` reads the same row).

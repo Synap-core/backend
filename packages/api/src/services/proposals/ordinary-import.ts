@@ -18,7 +18,14 @@
  *   - a link writes the matching field of its SOURCE record: the source must
  *     be a record this import creates;
  *   - a project shows its records to its members: an import that would be
- *     filed into one keeps the pod's page.
+ *     filed into one keeps the pod's page. So does a link of a type that
+ *     shares (`EXPOSURE_RELATION_TYPES`), whatever it points at: the pod reads
+ *     the type as sharing, and the relation writer refuses it by type
+ *     (`rejectExposureEdge`), an ordinary record at its end included;
+ *   - an import filed as a deliverable of its session is a decision on that
+ *     session too: it keeps the pod's page;
+ *   - every record it creates is looked up first, and one that may already be
+ *     there leaves the choice to the pod's page ({@link hasATwin}).
  * The records created and their links are recorded by the approval, and the
  * pod's undo removes exactly those.
  *
@@ -28,6 +35,7 @@
 
 import {
   entities,
+  extractIdentitySignals,
   getDb,
   getRequestGrant,
   inArray,
@@ -44,6 +52,8 @@ import { grantDeniedKey } from "../../utils/grant-write-check.js";
 import { EXPOSURE_RELATION_TYPES } from "../../utils/project-scope.js";
 import { GOVERNANCE_DECISION_KEY } from "../../utils/proposal-governance-decision.js";
 import { listEffectiveRelationTypes } from "../../utils/relation-types.js";
+import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
+import { findDuplicateCandidates } from "../duplicates/find-duplicate-candidates.js";
 import { resolveVisibleRelationEndpoints } from "../links/relation-writer.js";
 import { mayWriteStoredRow } from "../../utils/stored-row-write.js";
 import { completeKnowledgeProposalProperties } from "./complete-knowledge-proposal.js";
@@ -80,7 +90,8 @@ export function isImportDoor(p: {
  * NOT here, so the page: a file or its documents (`sourceFile`,
  * `sourceDocumentIds`), a project, a sync to keep (`connectionSync`), choices
  * already made (`dispositions`), part of it applied (`materialized`), a twin
- * found (`duplicateCheck`).
+ * found (`duplicateCheck`), the deliverable it is (`expectedLabel`,
+ * `expectedKey`).
  */
 const IMPORT_KEYS: ReadonlySet<string> = new Set([
   "operations",
@@ -98,8 +109,6 @@ const IMPORT_KEYS: ReadonlySet<string> = new Set([
   "requestedEventId",
   "sessionSource",
   "sessionBoundBy",
-  "expectedLabel",
-  "expectedKey",
   "reasoning",
   GOVERNANCE_DECISION_KEY,
 ]);
@@ -211,6 +220,37 @@ function idsIn(value: unknown): string[] {
 }
 
 /**
+ * Is there already a record a create of this import would stop on? The question
+ * the create door asks when an approval replays it (`entities.create`,
+ * `ask_reviewer`), with its arguments: records only, never a near-twin (that
+ * stops no approval). A lookup that failed counts as one.
+ */
+async function hasATwin(
+  db: Awaited<ReturnType<typeof getDb>>,
+  userId: string,
+  op: Bag,
+  properties: Bag | undefined
+): Promise<boolean> {
+  const profileSlug = op.profileSlug as string;
+  const { check, identity } = await findDuplicateCandidates(db, {
+    subject: "entity",
+    userId,
+    profileSlug,
+    title: typeof op.title === "string" ? op.title : null,
+    signals: extractIdentitySignals(properties ?? {}, { kind: profileSlug }),
+    properties: properties ?? null,
+    recordScope: ownerPrivateVisibleWhere(
+      entities.workspaceId,
+      entities.userId,
+      userId
+    ),
+    pending: { creates: [], truncated: false },
+    nearTwins: false,
+  });
+  return identity?.match === "strong" || check.status !== "clear";
+}
+
+/**
  * Does this import, as the pod stands now, only add records of this space and
  * links from them? Anything unread, missing or thrown answers no.
  */
@@ -252,6 +292,7 @@ async function importMayLandOnATap(
   // Each kind, as the approval resolves it: a kind of thing (not a role) whose
   // records live in this space, and only the fields it has.
   const resolver = new ProfileResolutionService(db);
+  const landing: Array<{ op: Bag; properties: Bag | undefined }> = [];
   const targets = new Set(
     plain.links.flatMap((l) => (l.target ? [l.target] : []))
   );
@@ -281,6 +322,7 @@ async function importMayLandOnATap(
         description: op.description,
         content: op.content,
       });
+      landing.push({ op, properties });
       for (const [key, value] of Object.entries(properties ?? {})) {
         const type = fields.get(key);
         if (type === undefined || type === "secret") return false;
@@ -351,6 +393,11 @@ async function importMayLandOnATap(
       )
         return false;
     }
+  }
+
+  // Last, and before anything is written: every record it creates.
+  for (const { op, properties } of landing) {
+    if (await hasATwin(db, userId, op, properties)) return false;
   }
   return true;
 }

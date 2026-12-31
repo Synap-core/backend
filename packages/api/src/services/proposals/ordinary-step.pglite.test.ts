@@ -96,7 +96,7 @@ vi.mock("../playbooks/run-tool-profile.js", async (importOriginal) => ({
   },
 }));
 
-import { runWithGrant, type KeyGrant } from "@synap/database";
+import { runWithGrant, setSessionStatus, type KeyGrant } from "@synap/database";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { approveOrdinaryInApp } from "../../routers/proposals/approve-in-app.js";
 import { registerProposalExecutor } from "../../routers/proposals/execution-registry.js";
@@ -157,6 +157,8 @@ interface Over {
   snapshot?: Bag | null;
   run?: Bag;
   session?: Bag;
+  /** What its pause waits on; null = a pause that says nothing. */
+  hold?: Bag | null;
   data?: Bag;
   row?: Partial<OrdinaryProposalRow>;
 }
@@ -221,6 +223,33 @@ async function gate(over: Over = {}): Promise<OrdinaryProposalRow> {
       JSON.stringify(session.metadata),
     ]
   );
+  if (over.hold !== null) {
+    const transitionId = randomUUID();
+    await q(
+      `insert into lifecycle_transition_outbox (transition_id, transition, created_at)
+       values ($1,$2::jsonb,now())`,
+      [
+        transitionId,
+        JSON.stringify({
+          transitionId,
+          subjectType: "focus_session",
+          subjectId: sessionId,
+          from: "active",
+          to: session.status,
+          category: "paused",
+          userId: PERSON,
+          workspaceId: W,
+          hold: {
+            on: "decision",
+            ref: "stage:check",
+            resumeTo: "active",
+            since: new Date().toISOString(),
+            ...over.hold,
+          },
+        }),
+      ]
+    );
+  }
   const run: Bag = {
     workspaceId: W,
     playbookId,
@@ -482,6 +511,36 @@ describe("the run it holds", () => {
     ["whose run kept no copy", { snapshot: null }],
   ])("%s", async (_what, over) => {
     await refused(over);
+  });
+
+  it.each<[string, Bag | null]>([
+    ["someone paused by hand", { on: "unspecified", ref: null }],
+    ["that waits for a person", { on: "person", ref: `person:${W2}` }],
+    ["that waits for the decision on another step", { ref: "stage:finish" }],
+    ["that waits for a decision nobody named", { ref: null }],
+    ["held on the step by something else than its decision", { on: "thing" }],
+    ["whose pause says nothing", null],
+  ])("one %s", async (_what, hold) => {
+    await refused({ hold });
+  });
+
+  it("one resumed, then paused by hand while the request waited", async () => {
+    const row = await gate();
+    expect(await verdict(row)).toMatchObject({ ok: true });
+    const by = { kind: "human" as const, userId: PERSON };
+    const move = (from: "active" | "paused", to: "active" | "paused") =>
+      setSessionStatus(h.db as never, {
+        sessionId: row.targetId!,
+        from,
+        to,
+        actor: by,
+      });
+    await move("paused", "active");
+    await move("active", "paused");
+    await expect(tap(row)).rejects.toMatchObject({
+      cause: expect.objectContaining({ why: "step_needs_the_sheet" }),
+    });
+    expect(h.ran).toEqual([]);
   });
 
   it("one given a capability by hand", async () => {
