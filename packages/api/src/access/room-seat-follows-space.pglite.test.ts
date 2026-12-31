@@ -62,7 +62,10 @@ vi.mock("../utils/permission-check.js", async (importOriginal) => ({
 import { and, eq } from "drizzle-orm";
 import { db } from "@synap/database";
 import { channels, documents, focusSessions } from "@synap/database/schema";
-import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import {
+  channelMembersUniqueDdl,
+  pgliteAllTablesDdl,
+} from "../__tests__/pglite-ddl.js";
 import { channelsEverybodyReads } from "@synap/database/channel-visibility";
 import {
   channelVisibilityWhere,
@@ -236,6 +239,7 @@ async function readsSession(
 
 beforeAll(async () => {
   await h.client!.exec(pgliteAllTablesDdl());
+  await h.client!.exec(channelMembersUniqueDdl());
   for (const id of [
     OWNER,
     HOST,
