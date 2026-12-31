@@ -30,6 +30,7 @@ import {
   triggerProviderAction,
   type ConnectionSelector,
 } from "../../../connectors/external-dispatch.js";
+import { readReviewedKeys } from "../../../connectors/reviewed-keys.js";
 import type { Context } from "../../../context.js";
 import {
   registerProposalExecutor,
@@ -235,6 +236,8 @@ export function registerCapabilityExecutors(): void {
           // ways, design 26e884d9): the approved run acts with the identity
           // that was reviewed, or is refused — never another way.
           authMethod: (data.authMethod as string | null | undefined) ?? null,
+          // And the key it was reviewed with, or a refusal.
+          reviewedKeys: readReviewedKeys(data),
           // BYPASS the capability-execution gate: a human already approved THIS
           // proposal, so this is the governed Door-2 re-entry — dispatch directly,
           // exactly once, without re-proposing (Wave 3a `alreadyApproved` contract).
@@ -286,6 +289,7 @@ export function registerCapabilityExecutors(): void {
           {
             userId,
             workspaceId: (data.workspaceId as string | undefined) ?? null,
+            reviewedKeys: readReviewedKeys(data),
             sessionId: proposal.sessionId ?? null,
             provenance: {
               agentUserId: proposal.agentUserId ?? null,
@@ -438,6 +442,7 @@ export function registerCapabilityExecutors(): void {
           workspaceId: proposal.workspaceId ?? null,
           connectionSelector:
             (data.connectionSelector as ConnectionSelector | null) ?? null,
+          reviewedKeys: readReviewedKeys(data),
           sessionId: proposal.sessionId ?? null,
           provenance: {
             agentUserId: proposal.agentUserId ?? null,

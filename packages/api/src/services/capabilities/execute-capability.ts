@@ -158,10 +158,12 @@ import {
   describeParameterRepair,
   type ParameterRepair,
 } from "./validate-verb-parameters.js";
-import type {
-  ConnectionSelector,
-  FailureErrorClass,
+import {
+  reviewedKeysFor,
+  type ConnectionSelector,
+  type FailureErrorClass,
 } from "../../connectors/external-dispatch.js";
+import type { ReviewedKeys } from "../../connectors/reviewed-keys.js";
 import {
   createPendingProposal,
   resolveActingChannelId,
@@ -1225,6 +1227,22 @@ export async function executeCapability(input: {
           // Carry the 1-of-N connection selector so an APPROVED run resolves the
           // same connection the original call intended (see runResolvedSkill).
           connectionSelector: input.connectionSelector ?? null,
+          // The key each of its tools is reviewed with: the approved run uses
+          // that one or is refused (`reviewed-keys.ts`). A builtin verb calls
+          // its services itself, so it has none.
+          ...(skillRow.kind === "builtin"
+            ? {}
+            : {
+                reviewedKeys: await reviewedKeysFor(
+                  await requiredToolIdsOf(skillRow.id),
+                  {
+                    userId,
+                    agentUserId: input.agentUserId ?? null,
+                    connectionSelector: input.connectionSelector ?? null,
+                    verb: skillRow.name,
+                  }
+                ),
+              }),
           // C1: correlate an approved run + any retry to one logical invocation.
           ...(input.idempotencyKey
             ? { idempotencyKey: input.idempotencyKey }
@@ -2409,6 +2427,11 @@ async function runResolvedSkillInner(
     workspaceId: string | null;
     connectionSelector?: ConnectionSelector | null;
     /**
+     * The keys an approved request was reviewed with (`reviewed-keys.ts`),
+     * set by the approval executors only.
+     */
+    reviewedKeys?: ReviewedKeys | null;
+    /**
      * The acting agent, when the caller is an agent (null/absent = operator).
      * Threaded to builtin handlers so agent-aware verbs (market.install's
      * always-propose rule) can't be laundered into operator runs by an
@@ -2587,6 +2610,7 @@ async function runResolvedSkillInner(
         connectionSelector: ctx.connectionSelector ?? null,
         sessionId: ctx.sessionId ?? null,
         verb: skill.name,
+        ...(ctx.reviewedKeys ? { reviewedKeys: ctx.reviewedKeys } : {}),
       }
     );
     // executeProviderVerb flattens a provider FAILURE back to its `{success:false,
@@ -2663,6 +2687,7 @@ async function runResolvedSkillInner(
     // a refusal, never the capability's default. `runSkill` refuses it where
     // no sandbox bridge runs (a box script, the IS rollback).
     connectionSelector: ctx.connectionSelector ?? null,
+    ...(ctx.reviewedKeys ? { reviewedKeys: ctx.reviewedKeys } : {}),
     // This run's `:bytes` files: their handles resolve in its bridges only.
     ...(filesResolved.podFiles ? { podFiles: filesResolved.podFiles } : {}),
   });

@@ -60,6 +60,11 @@ vi.mock("@synap/database", async (importOriginal) => {
   };
 });
 
+// This verb declares no tool: the fake `db` above serves the skill lookup only.
+vi.mock("./file-parameters.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  requiredToolIdsOf: async () => [],
+}));
 // The PACKAGE gate is stubbed; the API door in front of it
 // (`gate-capability-execution.ts`, where the session rule is read) runs.
 vi.mock("@synap/capability-gate", async (importOriginal) => ({

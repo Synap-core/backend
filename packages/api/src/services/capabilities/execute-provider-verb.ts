@@ -34,6 +34,7 @@ import {
 } from "../_shared/interpolate.js";
 import { halvedConcurrency } from "../event-sync/sync-pacing.js";
 import { encodeFormBody } from "../../connectors/form-encode.js";
+import type { ReviewedKeys } from "../../connectors/reviewed-keys.js";
 
 type DetailSpec = Omit<ProviderVerbSpec, "tool" | "expand">;
 
@@ -48,6 +49,8 @@ interface CallCtx {
   sessionId?: string | null;
   /** The verb (skill name): which ways to connect may serve it. */
   verb?: string | null;
+  /** The keys an approved request was reviewed with (`reviewed-keys.ts`). */
+  reviewedKeys?: ReviewedKeys | null;
 }
 
 // ── dot-path getter ───────────────────────────────────────────────────────────
@@ -413,6 +416,7 @@ async function executeSingleCall(
     connectionSelector: ctx.connectionSelector,
     sessionId: ctx.sessionId ?? null,
     verb: ctx.verb ?? null,
+    ...(ctx.reviewedKeys ? { reviewedKeys: ctx.reviewedKeys } : {}),
     alreadyApproved: isReadMethod,
   });
 
@@ -595,6 +599,8 @@ export async function executeProviderVerb(
      * it only with the ways it accepts (design 26e884d9).
      */
     verb?: string | null;
+    /** The keys an approved request was reviewed with (`reviewed-keys.ts`). */
+    reviewedKeys?: ReviewedKeys | null;
   }
 ): Promise<unknown> {
   const ctx: CallCtx = {
@@ -604,6 +610,7 @@ export async function executeProviderVerb(
     connectionSelector: opts.connectionSelector ?? null,
     sessionId: opts.sessionId ?? null,
     verb: opts.verb ?? null,
+    reviewedKeys: opts.reviewedKeys ?? null,
   };
 
   const outcome = await executeSingleCall(spec, parameters ?? {}, ctx);
