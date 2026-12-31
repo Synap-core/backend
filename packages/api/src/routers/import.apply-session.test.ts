@@ -37,6 +37,17 @@ vi.mock("./hub-protocol/_middleware/session.js", async (orig) => ({
   },
 }));
 
+// The procedures' own middleware (pod access, read-only floor) reads the
+// database: the router is driven through the bare procedure.
+vi.mock("../trpc.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../trpc.js")>();
+  return {
+    ...actual,
+    podProcedure: actual.t.procedure,
+    workspaceProcedure: actual.t.procedure,
+  };
+});
+
 vi.mock("../services/import-orchestrator.js", async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   ImportOrchestrator: class {
@@ -58,7 +69,7 @@ const ops = [
 ] as unknown[];
 const apply = (input: Record<string, unknown>) =>
   importRouter.createCaller(ctx).applyImport({
-    source: "test",
+    source: "markdown",
     ...input,
   } as never);
 

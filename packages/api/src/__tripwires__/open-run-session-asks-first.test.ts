@@ -109,7 +109,11 @@ describe("a run opened with openRunSession keeps the rule of the session it come
 
   it.each([
     ["a call", "await openRunSession({ userId });", 1],
-    ["a mention in a comment", "// openRunSession({ userId })\nconst a = 1;", 0],
+    [
+      "a mention in a comment",
+      "// openRunSession({ userId })\nconst a = 1;",
+      0,
+    ],
     ["a string", 'const a = "openRunSession(";', 0],
   ])("counts %s", (_what, code, n) => {
     expect(callsOfOpenRunSession(code)).toBe(n);
