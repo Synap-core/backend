@@ -805,6 +805,8 @@ const WITHHELD_FILES: Record<string, string> = {
   "routers/connectors-trpc.ts":
     "`entitySources`: one record's sources, by id, not found otherwise; no record is listed",
   "routers/channels/messaging.ts": "messages collection, not entities",
+  "routers/channels/send-message.ts":
+    "the files a message names, by id, under the sender's floor: not a listing",
   "routers/entities.ts": "`get` — by id",
   "routers/entities/admin.ts":
     "operator data tool (adminList, WITHHELD above): every row is listed, probe and demo included, so it can be inspected and deleted; the read floor here only decides whose content the admin sees and searches",

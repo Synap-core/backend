@@ -30,7 +30,7 @@ import {
   getRequestGrant,
   runWithoutGrant,
 } from "@synap/database";
-import { channelContextItems, channels } from "@synap/database/schema";
+import { channelContextItems } from "@synap/database/schema";
 import { appSessionMiddleware } from "../middleware/app-session.js";
 import { refuseGuestSession } from "../access/guest-containment.js";
 import { dispatchOwed, oweEvent } from "@synap/events";
@@ -725,8 +725,7 @@ async function finishUpload(p: {
     try {
       // Linked to a conversation its person reads; the file is kept either way.
       const readsIt = await canRead(userPrincipal(userId), {
-        table: channels,
-        id: channelId,
+        room: `channel:${channelId}`,
       });
       if (!readsIt) throw new Error("Channel not found");
       await db
