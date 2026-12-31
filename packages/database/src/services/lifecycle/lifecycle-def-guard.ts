@@ -282,6 +282,7 @@ export async function planLifecycleOptionsChange(
         b.tone === o.tone &&
         Boolean(b.humanOnly) === Boolean(o.humanOnly) &&
         b.stuckAfterDays === o.stuckAfterDays &&
+        b.quietAfterDays === o.quietAfterDays &&
         b.dateBinding === o.dateBinding &&
         JSON.stringify(b.waits) === JSON.stringify(o.waits) &&
         JSON.stringify(b.requires) === JSON.stringify(o.requires)

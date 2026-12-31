@@ -68,6 +68,7 @@ import {
   holdExternalMedia,
   personCanWriteSpace,
 } from "../media-copy/hold-external-media.js";
+import type { DocumentRow } from "../../utils/document-edit-access.js";
 import type { ProviderFileRef } from "../../connectors/provider-file-body.js";
 import type { BuiltinVerbContext } from "../capabilities/builtin-verbs.js";
 import {
@@ -554,15 +555,13 @@ async function releaseBodyOf(
 ): Promise<{ content: string; release: SourceRelease } | null> {
   const { readDocumentAt } =
     await import("../document-patch/read-document-at.js");
-  const { DOCUMENT_AT_MISS, DOCUMENT_AT_RELEASED } =
+  const { DOCUMENT_AT_RELEASED, isNoReleaseMiss } =
     await import("../document-patch/document-at.js");
   let read: Awaited<ReturnType<typeof readDocumentAt>>;
   try {
     read = await readDocumentAt(userId, documentId, DOCUMENT_AT_RELEASED);
   } catch (err) {
-    const reason = (err as { cause?: { reasonCode?: unknown } } | null)?.cause
-      ?.reasonCode;
-    if (reason === DOCUMENT_AT_MISS.noRelease) return null;
+    if (isNoReleaseMiss(err)) return null;
     throw err;
   }
   const { release, versionId } = read.at;
@@ -618,11 +617,15 @@ async function loadSourceDocument(
     throw notText();
   }
   // A released document prints its RELEASE (what was agreed), never a newer
-  // draft; one never released prints the live body, as before.
+  // draft; one never released prints the live body, as before. A reader of
+  // released versions only never reaches the live body: with no release they
+  // were refused above, and a release that is not text is not printed.
   const released = await releaseBodyOf(userId, documentId);
   let content: string;
   if (released) {
     content = released.content;
+  } else if (await readsReleasedOnly(userId, doc)) {
+    throw notText();
   } else {
     const body = await new EntityBodyService(db, eventRepository).getBytes(
       documentId
@@ -648,11 +651,22 @@ async function loadSourceDocument(
   };
 }
 
+/** The version rule of `documents.get`: does this person get releases only? */
+async function readsReleasedOnly(
+  userId: string,
+  doc: DocumentRow
+): Promise<boolean> {
+  const { isReleasedOnlyReader } =
+    await import("../../utils/document-edit-access.js");
+  return isReleasedOnlyReader(userId, doc);
+}
+
 /**
  * The document's row on its read floor (`loadReadableDocument`, the floor
  * `documents.get` reads through), or the refusal `DOCUMENT_NOT_READABLE`: for
- * a document that is absent, not the person's to read, or in the trash. The
- * row only, never its stored body.
+ * a document that is absent, not the person's to read, in the trash, or with
+ * no release for a person who reads releases only. The row only, never its
+ * stored body.
  */
 async function readableDocumentRow(userId: string, documentId: string) {
   const { loadReadableDocument } =
@@ -674,6 +688,24 @@ async function readableDocumentRow(userId: string, documentId: string) {
     throw err;
   }
   if (doc.deletedAt) throw notReadable();
+  if (await readsReleasedOnly(userId, doc)) {
+    const { currentReleaseOf } =
+      await import("../document-patch/read-document-at.js");
+    const { isNoReleaseMiss } =
+      await import("../document-patch/document-at.js");
+    try {
+      await currentReleaseOf(doc);
+    } catch (err) {
+      if (!isNoReleaseMiss(err)) throw err;
+      throw refuse(
+        pdfText("pdf.refusal.document_not_released", {
+          document: doc.title?.trim() || pdfText("pdf.untitled_document"),
+        }),
+        "permission",
+        PDF_REFUSAL_CODES.documentNotReadable
+      );
+    }
+  }
   return doc;
 }
 

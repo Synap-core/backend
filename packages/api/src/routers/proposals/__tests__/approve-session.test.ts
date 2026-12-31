@@ -28,7 +28,11 @@ const h = vi.hoisted(() => ({
   apply: vi.fn(
     async (_args: {
       proposal: { id: string };
-    }): Promise<{ success: boolean; queued?: true }> => ({ success: true })
+    }): Promise<{
+      success: boolean;
+      queued?: true;
+      effect?: { applied: "none"; reason: string };
+    }> => ({ success: true })
   ),
 }));
 
@@ -336,5 +340,35 @@ describe("approveSession — the session page approves what it showed", () => {
       code: "BAD_REQUEST",
     });
     expect(applied()).toEqual([]);
+  });
+});
+
+describe("a request that ended as no longer needed", () => {
+  const why = "It has moved on, so nothing was started.";
+  const ended = {
+    success: false,
+    effect: { applied: "none" as const, reason: why },
+  };
+
+  it("is no failure of Approve all: it says nothing was applied, and why", async () => {
+    h.apply.mockResolvedValueOnce(ended);
+    const res = await caller.batchApprove({ proposalIds: [PLAYBOOK] });
+    expect(results(res)).toEqual([
+      {
+        proposalId: PLAYBOOK,
+        success: true,
+        effect: { applied: "none", reason: why },
+        refusals: [why],
+      },
+    ]);
+  });
+
+  it("an approval that failed with no reason is still a failure", async () => {
+    h.apply.mockResolvedValueOnce({ success: false });
+    const res = await caller.batchApprove({ proposalIds: [PLAYBOOK] });
+    expect(results(res)[0]).toMatchObject({
+      success: false,
+      errorCode: "INTERNAL_SERVER_ERROR",
+    });
   });
 });

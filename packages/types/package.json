@@ -379,6 +379,10 @@
       "types": "./dist/website-tools/index.d.ts",
       "import": "./dist/website-tools/index.js"
     },
+    "./verb-offer": {
+      "types": "./dist/verb-offer/index.d.ts",
+      "import": "./dist/verb-offer/index.js"
+    },
     "./computers": {
       "types": "./dist/computers/index.d.ts",
       "import": "./dist/computers/index.js"

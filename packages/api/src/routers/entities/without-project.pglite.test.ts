@@ -49,6 +49,7 @@ import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
 import { router } from "../../trpc.js";
 import { readProcs } from "./read.js";
+import { pgliteTableDdl } from "../../__tests__/pglite-ddl.js";
 
 const testRouter = router({
   list: readProcs.list,
@@ -77,25 +78,6 @@ const E_DELETED = randomUUID(); // WS thing, soft-deleted, in no project
 const E_B = randomUUID(); // B's pod-personal thing, in no project
 const E_THEIRS = randomUUID(); // A's WS thing, filed only into B's Q
 
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const pk = c.primary
-      ? ` primary key${type === "uuid" ? " default gen_random_uuid()" : ""}`
-      : "";
-    const def =
-      c.name === "created_at" || c.name === "updated_at"
-        ? " default now()"
-        : "";
-    return `"${c.name}" ${type}${pk}${def}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
-
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 const callerFor = (userId: string, header: string | null = null) =>
@@ -117,7 +99,7 @@ beforeAll(async () => {
       !!v && typeof v === "object" && Symbol.for("drizzle:IsDrizzleTable") in v
   );
   const byName = new Map(tables.map((t) => [getTableConfig(t).name, t]));
-  for (const t of byName.values()) await h.client!.exec(ddlFor(t));
+  for (const t of byName.values()) await h.client!.exec(pgliteTableDdl(t));
 
   for (const u of [A, B]) {
     await q(`insert into users (id, email) values ($1, $2)`, [

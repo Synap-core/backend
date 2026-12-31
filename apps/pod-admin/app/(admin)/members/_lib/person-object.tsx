@@ -13,7 +13,7 @@
 import { Avatar } from "@heroui/react";
 import { LockKeyhole } from "lucide-react";
 import { useEffect } from "react";
-import { navHref } from "../../../../lib/console-nav";
+import { personAccessHref } from "../../../../lib/console-nav";
 import { redirectToLoginIfUnauthorized } from "../../../../lib/auth-redirect";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
@@ -99,7 +99,7 @@ export function PersonObject({
           {email && email !== name ? <span>{email}</span> : null}
           {roleWord ? (
             <DoorChip
-              href={navHref("permRoles")}
+              href={personAccessHref(id)}
               Icon={LockKeyhole}
               label={roleWord}
               ariaLabel={t("person.role.change.aria", { role: roleWord })}

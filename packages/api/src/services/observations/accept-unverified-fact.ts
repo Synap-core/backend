@@ -45,6 +45,7 @@ import {
   ProposalStatus,
   proposals,
   transitionProposal,
+  type SQL,
 } from "@synap/database";
 import { DAY_MS } from "@synap-core/types/time";
 import { createLogger } from "@synap-core/core";
@@ -70,10 +71,10 @@ export const ACCEPT_FACT_KEY = "unverifiedFact";
 export const ACCEPT_TARGET_KEY = "unverifiedTarget";
 
 /** The pod's own author marker on a proposal it files for a person. */
-const ACCEPT_FACT_AUTHOR = "system:unverified-fact" as const;
+export const ACCEPT_FACT_AUTHOR = "system:unverified-fact" as const;
 
 /** How far back a proposal of the same fact is looked for. */
-const DEDUPE_WINDOW_DAYS = 90;
+export const DEDUPE_WINDOW_DAYS = 90;
 
 /**
  * Does the pod act on a fact of this trust? An allow-list (`keyed`, `system`,
@@ -296,44 +297,72 @@ export function acceptableFactOf(stored: unknown): AcceptableFact | null {
   };
 }
 
+/** Why the pod ends a request of this type by itself. */
+type AcceptEnd =
+  | { reason: "record_landed" | "request_changed" }
+  | { reason: "superseded"; supersededBy: string };
+
 /**
- * A verified copy of a fact settled it: the pending accept proposals of that
- * fact (this person's, this key) end, as the record they asked for now exists
- * (`record_landed`). `exceptProposalId`: the one being approved right now.
+ * THE ONE WAY the pod ends pending accept requests by itself (`withdrawn`,
+ * naming no person): what a request staged is reclaimed with it, and its bell
+ * rows leave. On its own statement, never in a caller's transaction: the bytes
+ * go only once the end is committed. Returns the ids it ended.
+ */
+export async function withdrawAcceptRequests(input: {
+  userId: string;
+  /** Which of this person's pending accept requests. */
+  where: SQL | undefined;
+  ended: AcceptEnd;
+}): Promise<string[]> {
+  const ended = await transitionProposal(db, {
+    to: ProposalStatus.WITHDRAWN,
+    from: [ProposalStatus.PENDING],
+    ended: input.ended,
+    set: { ...endedByNoPersonSet(), updatedAt: new Date() },
+    where: and(
+      eq(proposals.targetType, ACCEPT_FACT_TARGET_TYPE),
+      eq(proposals.subjectUserId, input.userId),
+      input.where
+    ),
+  }).returning({ id: proposals.id, data: proposals.data });
+  for (const row of ended) {
+    await discardProposalSourceBlob({
+      database: db,
+      userId: input.userId,
+      proposalData: row.data,
+    });
+  }
+  const ids = ended.map((r) => r.id);
+  markProposalNotificationsActioned(ids);
+  return ids;
+}
+
+/**
+ * A fact is settled: the pending requests about it alone (this person's, this
+ * key or what it is about) end, by default because the record they asked for
+ * now exists. `exceptProposalId`: the one being approved right now.
  * Returns the ids it ended. Never throws: it must not cost the fact.
  */
 export async function retireAcceptFactProposals(input: {
   userId: string;
   factKey: string;
   exceptProposalId?: string;
+  /** Default `record_landed`; `request_changed`: it is not asked any more. */
+  why?: "record_landed" | "request_changed";
 }): Promise<string[]> {
   try {
-    const ended = await transitionProposal(db, {
-      to: ProposalStatus.WITHDRAWN,
-      from: [ProposalStatus.PENDING],
-      ended: { reason: "record_landed" },
-      set: { ...endedByNoPersonSet(), updatedAt: new Date() },
+    return await withdrawAcceptRequests({
+      userId: input.userId,
+      ended: { reason: input.why ?? "record_landed" },
       where: and(
-        eq(proposals.targetType, ACCEPT_FACT_TARGET_TYPE),
-        eq(proposals.subjectUserId, input.userId),
-        drizzleSql`${proposals.data}->>${ACCEPT_FACT_KEY} = ${input.factKey}`,
+        // Or the same thing with another time, which an unverified claim may
+        // have made up: the verified copy answers it too.
+        drizzleSql`(${proposals.data}->>${ACCEPT_FACT_KEY} = ${input.factKey} or ${proposals.data}->>${ACCEPT_TARGET_KEY} = ${acceptFactTarget(input.factKey)}::text)`,
         input.exceptProposalId
           ? ne(proposals.id, input.exceptProposalId)
           : undefined
       ),
-    }).returning({ id: proposals.id, data: proposals.data });
-    // A terminal state reclaims a staged blob (none here: a no-op), as every
-    // writer of one does.
-    for (const row of ended) {
-      await discardProposalSourceBlob({
-        database: db,
-        userId: input.userId,
-        proposalData: row.data,
-      });
-    }
-    const ids = ended.map((r) => r.id);
-    markProposalNotificationsActioned(ids);
-    return ids;
+    });
   } catch (err) {
     logger.warn(
       { err, factKey: input.factKey },

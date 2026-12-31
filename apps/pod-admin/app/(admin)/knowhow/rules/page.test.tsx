@@ -140,12 +140,12 @@ describe.each([
     expect(at[0]).toBeGreaterThan(-1);
     expect(at[1]).toBeGreaterThan(at[0]!);
     expect(at[2]).toBeGreaterThan(at[1]!);
-    // Everywhere and Brand have a bar; "Only me" has no lens of its own.
-    expect(html.split('role="meter"').length - 1).toBe(2);
+    // Only Brand is almost full: Everywhere (40%) says nothing.
+    expect(html.split('role="meter"').length - 1).toBe(1);
     expect(html).toContain(`aria-label="${room}"`);
-    expect(html).toContain('aria-valuenow="40"');
+    expect(html).not.toContain('aria-valuenow="40"');
     expect(html).toContain('aria-valuenow="92"');
-    // Only the nearly full one is coloured and says so.
+    // It is coloured and says so.
     expect(html.split(full).length - 1).toBe(1);
     expect(html.split("bg-status-stale").length - 1).toBe(1);
     expect(html).not.toContain(look);
@@ -161,7 +161,7 @@ describe("Rules: the strip's actions, the search, what was not read", () => {
     const html = draw("en", troubled);
     const strip = html.slice(
       html.indexOf("Needs a look"),
-      html.indexOf(`role="meter"`)
+      html.indexOf("data-row-id=")
     );
     expect(strip).toContain("Offer the discount.");
     expect(strip).toContain("Its skill is off");
@@ -172,6 +172,17 @@ describe("Rules: the strip's actions, the search, what was not read", () => {
     // A member renews and turns on nothing: every action opens the rule.
     expect(strip).not.toContain("Renew");
     expect(strip).toContain('href="/open/skill/e"');
+  });
+
+  it("lists a skill the turns leave out, with a door to it", () => {
+    const skill = rule("k9", "A long skill.", {
+      kind: "skill",
+      skipped: "too-long",
+    });
+    const html = draw("en", [...healthy, skill]);
+    expect(html).toContain("Needs a look");
+    expect(html).toContain("A long skill.");
+    expect(html).toContain('href="/open/skill/k9"');
   });
 
   it("searches a rule's description", () => {

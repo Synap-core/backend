@@ -36,6 +36,7 @@ import {
   VIEW_FILTER_OPERATORS,
   VIEW_FILTER_CORE_FIELDS,
   VIEW_FILTER_RELATION_FIELD,
+  isRelativeDayValue,
   isViewFilterStatusField,
   type EntityFilter,
   type FilterOperator as ViewFilterOperator,
@@ -79,6 +80,13 @@ export interface StatusFilterSubject {
    * kind rows, whose status is the entity column. Absent = role rows only.
    */
   kindScope?: SQL;
+  /**
+   * A role's FIELDS live on its facet too: a `properties.<slug>` clause reads
+   * `entity_facets.properties` inside the same facet EXISTS (a role list with
+   * no kind row). The calling door has checked the slug against the role's
+   * declared fields (unknown and secret ones refused) before setting it.
+   */
+  fieldsOnFacet?: boolean;
 }
 
 /**
@@ -138,6 +146,14 @@ export class ViewFilterCompiler {
     // caller invokes compileFilter directly without a pre-built map.
     const { field, operator, value } = filter;
 
+    // A day relative to today is the READER's day: the calling door resolves
+    // it in their zone (`resolveRelativeDays`). Never compiled as words.
+    if (isRelativeDayValue(value)) {
+      throw new Error(
+        `Filter value "${value}" is a day relative to today and was not resolved to the reader's day`
+      );
+    }
+
     // Check if this is a property field (starts with "properties.")
     const isPropertyField = field.startsWith("properties.");
 
@@ -160,6 +176,26 @@ export class ViewFilterCompiler {
       throw new Error(
         `Filter field "${field}" is not a property field (expected "properties.<slug>")`
       );
+    }
+
+    // A role's field: its facet's properties, under the facet EXISTS the
+    // status reads (never the entity's own bag, nor the entity index).
+    if (statusSubject?.fieldsOnFacet && statusSubject.roleProfileIds.length) {
+      const onFacet = this.compileJSONBPropertyFilter(
+        propertySlug,
+        operator,
+        value,
+        entityFacets.properties
+      );
+      return {
+        sql: facetRoleExists(
+          this.db,
+          [...statusSubject.roleProfileIds],
+          statusSubject.facetScope,
+          onFacet.sql
+        ),
+        usesIndex: false,
+      };
     }
 
     // Resolve propertyDefIds + indexed flag (pre-resolved if provided,
@@ -708,9 +744,12 @@ export class ViewFilterCompiler {
   private compileJSONBPropertyFilter(
     propertyKey: string,
     operator: string,
-    value: unknown
+    value: unknown,
+    /** The bag read: the entity's own, or a role facet's (`fieldsOnFacet`). */
+    propertiesCol:
+      | typeof entities.properties
+      | typeof entityFacets.properties = entities.properties
   ): CompiledFilter {
-    const propertiesCol = entities.properties;
     const text = sql`(${propertiesCol}->>${propertyKey})`;
     // Stored text cast to a timestamp behind a CASE guard: a value that is not
     // a date becomes NULL (no match) instead of aborting the query.
@@ -995,7 +1034,7 @@ function negateIncludingMissing(positive: SQL): SQL {
  * as jsonb, never as `->>` text, so a stored string "[]" stays a value.
  */
 function jsonbEmpty(
-  propertiesCol: typeof entities.properties,
+  propertiesCol: typeof entities.properties | typeof entityFacets.properties,
   propertyKey: string
 ): SQL {
   return sql`COALESCE(${propertiesCol}->${propertyKey}, 'null'::jsonb) IN ('null'::jsonb, '""'::jsonb, '[]'::jsonb)`;

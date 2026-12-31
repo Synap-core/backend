@@ -207,17 +207,24 @@ class CpRefusedError extends Error {
   }
 }
 
-async function sendToCp(cpUrl: string, path: string, body: unknown) {
+/** Send one signed notice; what the CP answered (null: nothing to read). */
+async function sendToCp(
+  cpUrl: string,
+  path: string,
+  body: unknown,
+  signal?: AbortSignal
+): Promise<unknown> {
   const auth = await podCpAuthHeaders({
     purpose: "invites",
     legacy: "internal-key",
     controlPlaneUrl: cpUrl,
   });
-  if (!auth) return;
+  if (!auth) return null;
   const res = await fetch(`${cpUrl}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...auth.headers },
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   });
   if (!res.ok) {
     throw new CpRefusedError(
@@ -225,6 +232,8 @@ async function sendToCp(cpUrl: string, path: string, body: unknown) {
       res.status
     );
   }
+  // empty-ok: the CP took the notice (2xx); an unreadable answer only says nothing more
+  return res.json().catch(() => null);
 }
 
 /** The `{error}` / `{reason}` a CP answer carries, else its status text. */
@@ -437,6 +446,36 @@ export async function emailInvite(input: {
   return sendCpInviteEmail(cpUrl, body);
 }
 
+/**
+ * Does the address this invite is for already have a Synap Cloud account?
+ * Asked of the Control Plane from the pod's SERVER with the invite it holds
+ * (`/internal/invites/account-status`: only the calling pod's own pending
+ * invite is answered, one uniform 404 otherwise). The invite page uses it to
+ * send a newcomer to sign-up (`prompt=create`) and a returning person to
+ * sign-in. At most `ACCOUNT_STATUS_TIMEOUT_MS`; any failure, refusal or odd
+ * answer is `null` (no prompt: the person lands on sign-in). Nothing here
+ * logs the token, the email or the answer.
+ */
+export const ACCOUNT_STATUS_TIMEOUT_MS = 2000;
+export async function askCpInviteAccountStatus(
+  inviteToken: string
+): Promise<boolean | null> {
+  const cpUrl = config.server.controlPlaneUrl;
+  if (!cpUrl) return null;
+  try {
+    const answer = (await sendToCp(
+      cpUrl,
+      "/internal/invites/account-status",
+      { ...podSubdomainClaim(), inviteToken },
+      AbortSignal.timeout(ACCOUNT_STATUS_TIMEOUT_MS)
+    )) as { hasAccount?: unknown } | null;
+    return typeof answer?.hasAccount === "boolean" ? answer.hasAccount : null;
+    // empty-ok: null is "unknown", and the person lands on sign-in, where sign-up is one press away
+  } catch {
+    return null;
+  }
+}
+
 export async function notifyCpInviteSync(input: {
   type: "workspace" | "pod";
   inviteToken: string;
@@ -486,14 +525,26 @@ export async function notifyCpInviteLifecycle(input: {
   reason?: string;
   ownership?: CpOwnershipChange;
   /**
+   * An accepted plain pod invite: the person's access on this pod (always a
+   * plain member). The CP records it itself only when it is certain who they
+   * are and that they signed in through Synap Cloud; never otherwise.
+   */
+  access?: PodUserAccess;
+  /**
+   * Wait (a few seconds at most) for the CP's answer and return whether it
+   * linked the person to Synap Cloud. A failure or a silence is `false` and
+   * never throws: the join does not depend on it.
+   */
+  awaitCloudLink?: boolean;
+  /**
    * A failed first try is queued and tried again with backoff (the pod's
    * ownership notice: a lost one leaves the CP with the old owner). Awaits
    * the first try. Omitted: one try, not awaited (the other lifecycle notices).
    */
   retryIfFailed?: boolean;
-}) {
+}): Promise<{ cloudLinked: boolean }> {
   const cpUrl = config.server.controlPlaneUrl;
-  if (!cpUrl) return;
+  if (!cpUrl) return { cloudLinked: false };
   const body = {
     ...podSubdomainClaim(),
     inviteToken: input.inviteToken,
@@ -502,9 +553,15 @@ export async function notifyCpInviteLifecycle(input: {
     actorUserId: input.actorUserId,
     reason: input.reason,
     ...(input.ownership ? { ownership: input.ownership } : {}),
+    ...(input.access ? { access: input.access } : {}),
   };
-  const send = sendToCp(cpUrl, "/internal/invites/lifecycle", body).catch(
-    async (err) => {
+  let cloudLinked = false;
+  const send = sendToCp(cpUrl, "/internal/invites/lifecycle", body)
+    .then((answer) => {
+      cloudLinked =
+        (answer as { cloudLinked?: unknown } | null)?.cloudLinked === true;
+    })
+    .catch(async (err) => {
       logger.warn({ err }, "Failed to sync invite lifecycle to control plane");
       if (!input.retryIfFailed) return;
       // A permanent refusal (404, 409...) would fail again: no retry.
@@ -522,7 +579,16 @@ export async function notifyCpInviteLifecycle(input: {
           "The control plane notice could not be queued for a retry; it was not delivered"
         );
       }
-    }
-  );
+    });
   if (input.retryIfFailed) await send;
+  else if (input.awaitCloudLink) {
+    await Promise.race([
+      send,
+      new Promise<void>((resolve) => setTimeout(resolve, CP_LINK_WAIT_MS)),
+    ]);
+  }
+  return { cloudLinked };
 }
+
+/** How long an accept waits for the CP to say it linked the person. */
+const CP_LINK_WAIT_MS = 4_000;

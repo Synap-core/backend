@@ -185,6 +185,24 @@ export function stuckAfterDaysOf(
 }
 
 /**
+ * THE quiet rules of a lifecycle: each option that declares `quietAfterDays`
+ * → its days, under the same terminal floor as {@link stuckAfterDaysOf}.
+ */
+export function quietAfterDaysOf(
+  options: ReadonlyArray<
+    Pick<LifecycleOption, "key" | "category" | "quietAfterDays">
+  >
+): Map<string, number> {
+  return new Map(
+    options.flatMap((o) =>
+      o.quietAfterDays !== undefined && !isTerminalLifecycleCategory(o.category)
+        ? [[o.key, o.quietAfterDays] as const]
+        : []
+    )
+  );
+}
+
+/**
  * THE date rules of a lifecycle (W6): each option that declares `dateBinding`
  * → the date property it is bound to. The same shape and the same terminal
  * floor as {@link stuckAfterDaysOf}. Read by the status watcher.

@@ -195,8 +195,10 @@ export interface CellFrameHostOptions {
    * A host sets it only for a cell that declares `act`, which only a
    * renderer bundle from Synap may (`parseDeclaredWrites`). Absent: every
    * such op is denied (`CELL_FRAME_NO_ACTS`), and nothing reaches the pod.
+   * A LIST allows those ops alone: a host whose frame needs one (the command
+   * bar's `send_line`) must not hand it the others (`act` approves requests).
    */
-  acts?: boolean;
+  acts?: boolean | readonly CellBridgeWriteOp[];
   /**
    * The frame runs a cell that is not approved yet (`review-mode.ts`): no
    * write, no link, and sample reads unless the person opted in to their own
@@ -458,7 +460,10 @@ export function createCellFrameHost(options: CellFrameHostOptions) {
         }
         const op = msg.operation as CellBridgeWriteOp;
         // A person-gesture op only from a frame its host lets act.
-        if (CELL_BRIDGE_PERSON_WRITE_OPS.has(op) && options.acts !== true) {
+        const mayAct =
+          options.acts === true ||
+          (Array.isArray(options.acts) && options.acts.includes(op));
+        if (CELL_BRIDGE_PERSON_WRITE_OPS.has(op) && !mayAct) {
           deny(CELL_FRAME_NO_ACTS);
           return;
         }

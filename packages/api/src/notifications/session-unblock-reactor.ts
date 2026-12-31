@@ -375,6 +375,20 @@ export async function unblockAfterClose(
       if (already) continue;
       freed++;
 
+      // Named only when the person waiting may see it.
+      const [visible] = await db
+        .select({ id: focusSessions.id })
+        .from(focusSessions)
+        .where(
+          and(
+            eq(focusSessions.id, closedId),
+            scopedDb(
+              AccessContext.operator({ userId: dependent.userId })
+            ).predicate(focusSessions)
+          )
+        )
+        .limit(1);
+
       await NotificationService.create({
         type: SESSION_UNBLOCKED_NOTIFICATION_TYPE,
         userId: dependent.userId,
@@ -388,7 +402,8 @@ export async function unblockAfterClose(
           sessionId: dependent.id,
           sessionTitle: dependent.title,
           blockerSessionId: closedId,
-          blockerTitle: closed?.title ?? "A blocking session",
+          blockerTitle:
+            visible && closed.title ? closed.title : "A blocking session",
         },
         rethrowFailure: true,
       });

@@ -59,7 +59,7 @@ export function MatrixGrid({ matrix, rows, onToggle, onWhy }: MatrixGridProps) {
       columns={columns}
       columnGroups={groups.map((g) => ({
         key: g.key,
-        label: g.label ?? "Platform",
+        label: g.label ?? t("grid.platform"),
         span: g.columns.length,
       }))}
       columnHeader={(column) => (
