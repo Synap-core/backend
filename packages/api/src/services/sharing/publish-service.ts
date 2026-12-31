@@ -142,7 +142,7 @@ export interface PublishPlan {
  * Load the record a publish names. A document resolves to its owning entity;
  * an HTML page (no owning entity) is its own record.
  */
-export async function loadRecord(
+async function loadRecord(
   database: Db,
   req: PublishRequest
 ): Promise<{
