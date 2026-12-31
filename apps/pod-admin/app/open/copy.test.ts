@@ -11,10 +11,11 @@ describe("/open's catalogs", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
   });
 
-  it("names the document's modes Read · Source", () => {
+  it("names the document's ways to look at it, and the way back", () => {
     const t = createT("en", { en, fr });
     expect(t("document.mode.read")).toBe("Read");
-    expect(t("document.mode.source")).toBe("Source");
+    expect(t("document.mode.source")).toBe("View source");
+    expect(t("reader.look.back")).toBe("Back to reading");
     expect(t("document.mark.live")).toBe("Live");
   });
 });

@@ -25,29 +25,18 @@
  * `usedBy` is never drawn as "no agent".
  */
 
-import {
-  Button,
-  Dropdown,
-  DropdownItem,
-  DropdownMenu,
-  DropdownSection,
-  DropdownTrigger,
-} from "@heroui/react";
-import { Check, Lock, Plus } from "lucide-react";
+import { Button } from "@heroui/react";
+import { Lock, Plus } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { agentHref } from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
-import { trpc } from "../../../../lib/trpc";
-import {
-  changeHold,
-  useAgentPersonalityWrites,
-  type Hold,
-} from "../../../_lib/knowhow/agent-personality-writes";
+import type { Hold } from "../../../_lib/knowhow/agent-personality-writes";
 import { KNOWHOW_CATALOGS } from "../../../_lib/knowhow/copy";
 import { HoldMark } from "../../../_lib/knowhow/hold-mark";
 import {
-  livePersonalities,
+  capped,
   personalityHref,
   personalityParts,
   type KnowhowSkillSource,
@@ -55,13 +44,11 @@ import {
 import { PersonalityIcon } from "../../../_lib/knowhow/knowhow-parts";
 import { DoorChip } from "../../../_lib/object/door-chip";
 import { AgentMark } from "../../../_lib/object/provenance-chips";
-import { useAgentPeople } from "../../../_lib/object/views/agent-object";
 import { objectViewsT } from "../../../_lib/object/views/copy";
 import {
   WriteRefusal,
   writeRefusalDetail,
 } from "../../../_lib/receipt/write-refusal";
-import { agentListName, agentWakeSource } from "../../agents/_lib/agent-roster";
 import { en as agentsEn, fr as agentsFr } from "../../agents/_lib/copy";
 import { PageHeader, PageShell } from "../../components/page-header";
 import {
@@ -74,18 +61,16 @@ import { useAllSkills } from "../../tools/_lib/use-all-skills";
 import { PersonalityForm } from "../_lib/personality-form";
 import {
   holdOf,
-  labelled,
-  readerFirst,
   whoWears,
   type KnownAgent,
   type Wearer,
 } from "../_lib/personality-wearers";
+import { AddAgentMenu, useWearing, WEARS, type Wears } from "../_lib/wearing";
 
 const AGENTS_CATALOGS = { en: agentsEn, fr: agentsFr };
 
-/** The two ways to wear a personality, in the order a row says them. */
-const WEARS = ["default", "also"] as const;
-type Wears = (typeof WEARS)[number];
+/** A row's wearers shown before "+N", which opens the personality. */
+const WEARERS_SHOWN = 5;
 
 export default function PersonalitiesPage() {
   const t = useT(KNOWHOW_CATALOGS);
@@ -93,70 +78,22 @@ export default function PersonalitiesPage() {
   const tv = objectViewsT();
   const router = useRouter();
 
-  const personalities = trpc.personalities.list.useQuery(undefined, {
-    staleTime: 30_000,
-    retry: false,
-  });
-  const rows = useMemo(
-    () => livePersonalities(personalities.data?.personalities ?? []),
-    [personalities.data]
-  );
+  const {
+    personalities,
+    rows,
+    usage,
+    list,
+    agents,
+    own,
+    writes,
+    defaultOf,
+    change: changeWearing,
+  } = useWearing();
   const skills = useAllSkills({ includeExpired: true });
   const known = skills.skills as readonly KnowhowSkillSource[] | null;
-  const usage = trpc.useQueries((q) =>
-    rows.map((p) =>
-      q.personalities.usedBy(
-        { slug: p.slug },
-        { staleTime: 30_000, retry: false }
-      )
-    )
-  );
-  const list = trpc.agentUsers.list.useQuery(
-    { includeComputers: false },
-    { staleTime: 30_000 }
-  );
-  const roster = trpc.agentUsers.roster.useQuery(undefined, {
-    staleTime: 30_000,
-  });
-  const { viewerId, ownerName } = useAgentPeople();
-
-  const agents = ((): Map<string, KnownAgent> => {
-    const wakes = agentWakeSource(roster);
-    return new Map(
-      (list.data ?? []).map((row): [string, KnownAgent] => {
-        const mine = !!viewerId && row.createdByUserId === viewerId;
-        const program =
-          wakes.status === "read"
-            ? (wakes.byAgent.get(row.id)?.template?.label ?? null)
-            : null;
-        return [
-          row.id,
-          {
-            id: row.id,
-            name: agentListName(row, viewerId, ownerName, {
-              synapAi: ta("synapAi.name"),
-              synapAiOf: (owner) => ta("synapAi.of", { owner }),
-            }),
-            synapAi: !!row.isPersonalAgent,
-            mine,
-            // What tells namesakes apart, as the Agents page says it.
-            detail:
-              row.hostComputer?.name ??
-              program ??
-              (mine ? null : ownerName(row.createdByUserId)),
-          },
-        ];
-      })
-    );
-  })();
-  /** The reader's own agents: the only ones "Add" offers. */
-  const own = labelled([...agents.values()].filter((a) => a.mine)).sort(
-    readerFirst
-  );
   const usageFailed = usage.filter((u) => u.isError);
 
   const [creating, setCreating] = useState(false);
-  const writes = useAgentPersonalityWrites();
   const words: Record<Wears, string> = {
     default: t("personality.default"),
     also: tv("agent.pers.canAlso"),
@@ -243,13 +180,7 @@ export default function PersonalitiesPage() {
             {rows.map((p, i) => {
               const holders = usage[i]?.data?.agents;
               const change = (agentUserId: string, to: Hold) => {
-                if (!holders || writes.pending) return;
-                void changeHold(writes, {
-                  agentUserId,
-                  slug: p.slug,
-                  from: holdOf(holders, agentUserId),
-                  to,
-                });
+                if (holders) changeWearing(p, holders, agentUserId, to);
               };
               const worn = whoWears(
                 holders,
@@ -269,6 +200,8 @@ export default function PersonalitiesPage() {
                     holders && worn ? (
                       <WhoWears
                         name={p.name}
+                        slug={p.slug}
+                        defaultOf={defaultOf}
                         worn={worn}
                         own={own}
                         holdOfOwn={(id) => holdOf(holders, id)}
@@ -295,6 +228,8 @@ export default function PersonalitiesPage() {
  */
 function WhoWears({
   name,
+  slug,
+  defaultOf,
   worn,
   own,
   holdOfOwn,
@@ -303,6 +238,8 @@ function WhoWears({
   onChange,
 }: {
   name: string;
+  slug: string;
+  defaultOf: ReturnType<typeof useWearing>["defaultOf"];
   worn: { defaults: Wearer[]; also: Wearer[] };
   own: ReadonlyArray<KnownAgent & { label: string }>;
   holdOfOwn: (agentUserId: string) => Hold;
@@ -311,10 +248,14 @@ function WhoWears({
   onChange: (agentUserId: string, to: Hold) => void;
 }) {
   const t = useT(KNOWHOW_CATALOGS);
-  const tv = objectViewsT();
-  const groups = { default: worn.defaults, also: worn.also };
-  const nobody = worn.defaults.length === 0 && worn.also.length === 0;
-  const addLabel = t("personality.addAgent", { name });
+  // The row's cap, defaults first; the rest is read on its page.
+  const all = capped([...worn.defaults, ...worn.also], WEARERS_SHOWN);
+  const groups = {
+    default: all.shown.filter((w) => w.hold === "default"),
+    also: all.shown.filter((w) => w.hold === "also"),
+  };
+  const nobody = all.total === 0;
+  const hidden = all.total - all.shown.length;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       {WEARS.map((hold) =>
@@ -348,48 +289,25 @@ function WhoWears({
           {t("personality.noAgent")}
         </span>
       )}
-      {own.length > 0 && (
-        <Dropdown placement="bottom-start">
-          <DropdownTrigger>
-            <Button
-              size="sm"
-              radius="md"
-              variant="light"
-              aria-label={addLabel}
-              isDisabled={pending}
-              startContent={<Plus className="h-3.5 w-3.5" aria-hidden />}
-            >
-              {tv("agent.pers.add")}
-            </Button>
-          </DropdownTrigger>
-          <DropdownMenu
-            aria-label={addLabel}
-            onAction={(key) => {
-              const [to, id] = String(key).split("|");
-              if (id && (to === "default" || to === "also")) onChange(id, to);
-            }}
-          >
-            {WEARS.map((hold) => (
-              <DropdownSection key={hold} title={words[hold]}>
-                {own.map((a) => (
-                  <DropdownItem
-                    key={`${hold}|${a.id}`}
-                    textValue={a.label}
-                    startContent={<AgentMark name={a.name} ai={a.synapAi} />}
-                    endContent={
-                      holdOfOwn(a.id) === hold ? (
-                        <Check className="h-4 w-4" aria-hidden />
-                      ) : null
-                    }
-                  >
-                    {a.label}
-                  </DropdownItem>
-                ))}
-              </DropdownSection>
-            ))}
-          </DropdownMenu>
-        </Dropdown>
+      {hidden > 0 && (
+        <Link
+          href={personalityHref(slug)}
+          aria-label={t("personality.moreAgents", { n: hidden })}
+          onClick={(event) => event.stopPropagation()}
+          className="inline-flex min-h-9 items-center rounded-md px-1.5 type-meta text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          +{hidden}
+        </Link>
       )}
+      <AddAgentMenu
+        name={name}
+        slug={slug}
+        own={own}
+        holdOfOwn={holdOfOwn}
+        defaultOf={defaultOf}
+        pending={pending}
+        onChange={onChange}
+      />
     </div>
   );
 }

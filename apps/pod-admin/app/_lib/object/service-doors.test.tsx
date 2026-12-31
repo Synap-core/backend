@@ -73,6 +73,22 @@ describe("a record's service doors", () => {
     ).toHaveLength(1);
   });
 
+  it("names the host of a service the pod does not know", () => {
+    const html = renderToStaticMarkup(
+      <ServiceDoors
+        links={[
+          {
+            provider: "acme",
+            externalId: "7",
+            url: "https://app.acme.example/things/7",
+            host: "app.acme.example",
+          },
+        ]}
+      />
+    );
+    expect(html).toContain("· app.acme.example");
+  });
+
   it("has a complete French catalog", () => {
     expect(catalogProblems({ en, fr })).toEqual([]);
   });

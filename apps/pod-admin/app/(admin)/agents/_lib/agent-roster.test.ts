@@ -10,7 +10,6 @@ import {
   agentsByCreator,
   groupAgentsByRunsOn,
   yourAiMark,
-  agentWakeLine,
   agentWakeSource,
   agentWakeView,
   buildAgentRoster,
@@ -18,7 +17,6 @@ import {
   keyCountsLine,
   originLine,
   reachErrorSentence,
-  standingLine,
   viaSynapAccount,
   type AgentRosterRowLike,
   type AgentWakeRowLike,
@@ -159,26 +157,6 @@ describe("buildAgentRoster — join and order", () => {
 });
 
 describe("lines", () => {
-  it("standingLine needs at least one decision", () => {
-    expect(standingLine(null)).toBeNull();
-    expect(
-      standingLine({
-        agentUserId: "a",
-        approveRate: 0,
-        refuseRate: 0,
-        scoredTotal: 0,
-      })
-    ).toBeNull();
-    expect(
-      standingLine({
-        agentUserId: "a",
-        approveRate: 0.7931,
-        refuseRate: 0.2,
-        scoredTotal: 1318,
-      })
-    ).toBe("79% approved of 1318 reviewed");
-  });
-
   it("keyCountsLine shows only what exists", () => {
     expect(keyCountsLine(row({ activeKeys: 2, revokedKeys: 1 }))).toBe(
       "2 live · 1 revoked"
@@ -330,7 +308,6 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       fixHref: null,
     });
     expect(v.kind === "known" && v.fix).toMatch(/Move it onto the computer/);
-    expect(agentWakeLine(v)).toBe("Claude Code · Can’t start: No computer");
   });
 
   // MUST 6 (audit, 10 Dec 2026): the Agents page handed a Windows computer
@@ -385,7 +362,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       row({}),
       read([{ agentUserId: "a1", template: null, wake: cant("no_template") }])
     );
-    expect(agentWakeLine(v)).toBe("Can’t start: No agent template");
+    expect(v).toMatchObject({ template: null, why: "No agent template" });
     expect(v.kind === "known" && v.fix).toMatch(/Marketplace/);
     expect(v).toMatchObject({
       fixHref: "/marketplace",
@@ -411,7 +388,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
       fix: null,
       setup: null,
     });
-    expect(agentWakeLine(v)).toBe("Claude Code · Ready");
+    expect(v).toMatchObject({ template: "Claude Code", state: "Ready" });
   });
 
   it("a pod's own agent with no template reads its state only, never 'No agent template'", () => {
@@ -425,7 +402,7 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
         },
       ])
     );
-    expect(agentWakeLine(v)).toBe("Ready");
+    expect(v).toMatchObject({ template: null, state: "Ready", why: null });
   });
 
   it("a failed read is unavailable, never can't wake; loading or unlisted is unknown", () => {
@@ -444,7 +421,6 @@ describe("agentWakeView — the pod's wake read, in words, with the fix's door",
     expect(agentWakeView(row({ id: "other" }), read([]))).toEqual({
       kind: "unknown",
     });
-    expect(agentWakeLine({ kind: "unavailable" })).toBeNull();
   });
 });
 

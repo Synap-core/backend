@@ -191,13 +191,13 @@ export function PendingOwnerChange({
 }) {
   const t = useT(CATALOGS);
   const utils = trpc.useUtils();
-  const failed = (err: {
-    message: string;
-    data?: { code?: string | null } | null;
-  }) => {
+  const failed = (
+    title: string,
+    err: { message: string; data?: { code?: string | null } | null }
+  ) => {
     if (redirectToLoginIfUnauthorized(err)) return;
     addToast({
-      title: t("owner.failed"),
+      title,
       description: personError(err),
       color: "danger",
     });
@@ -212,14 +212,14 @@ export function PendingOwnerChange({
       }
       void utils.workspaces.ownerChange.invalidate();
     },
-    onError: failed,
+    onError: (err) => failed(t("invites.linkFailed"), err),
   });
   const revoke = trpc.workspaces.revokeInvite.useMutation({
     onSuccess: () => {
       addToast({ title: t("owner.pending.revoked"), color: "default" });
       void utils.workspaces.ownerChange.invalidate();
     },
-    onError: failed,
+    onError: (err) => failed(t("owner.pending.revokeFailed"), err),
   });
 
   return (

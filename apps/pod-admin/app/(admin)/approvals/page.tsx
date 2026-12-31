@@ -418,7 +418,8 @@ function ApprovalsInner() {
         <ApprovalsGrid agentId={filters.agent} base={BASE} />
       ) : view === "grid" ? (
         <ListCard
-          title={t("view.grid")}
+          // The active view names it: the card draws no "By tool".
+          title=""
           count={null}
           loading={rules.isLoading || gridWaits}
           isError={rules.isError || gridFailed}

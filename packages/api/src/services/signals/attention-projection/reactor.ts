@@ -1,16 +1,13 @@
 /**
- * Every fact that changes a needs-you row queues one projection job, keyed on
- * the fact, so a redelivery (or the older emit beside the owed delivery) is
- * one job. Off unless the pod setting `needsYouProjection` is `true`
+ * Every fact that changes a needs-you row queues a projection of each session
+ * and person it may move. Events close together share one
+ * (`sendNeedsYouProjection`): 300 approvals are not 300 reads. Off unless the pod setting `needsYouProjection` is `true`
  * (`pod_settings.settings`, read at each fact, so it flips without a restart):
  * nothing reads the table yet (C3 backfills and compares, C4 cuts over).
  */
 import { createLogger } from "@synap-core/core";
 import { registerReactor, type Reactor } from "@synap/events";
-import {
-  NEEDS_YOU_PROJECTION_QUEUE,
-  type NeedsYouProjectionJob,
-} from "@synap/jobs/workers/needs-you-projection.js";
+import { sendNeedsYouProjection } from "@synap/jobs/workers/needs-you-projection.js";
 import { readPodSettingsKey } from "../../media-copy/backfill-media-copy.js";
 import { isProjectedFactType } from "./fact-types.js";
 
@@ -32,9 +29,6 @@ async function projectionOn(): Promise<boolean> {
   }
 }
 
-/** One job per fact per window (as the other fact-keyed sends). */
-const FACT_DEDUP_SECONDS = 3600;
-
 const factTypeOf = (p: { subjectType: string; action: string }) =>
   `${p.subjectType}.${p.action}.completed`;
 
@@ -44,21 +38,20 @@ export const needsYouProjectionReactor: Reactor = {
   async handler(payload, { boss }) {
     if (!(await projectionOn())) return;
     const factId = payload.eventId ?? null;
-    await boss.send(
-      NEEDS_YOU_PROJECTION_QUEUE,
-      {
+    try {
+      // Lazy: the reads behind it load only once a pod turns this on.
+      const { targetsMovedBy } = await import("./project-subject.js");
+      const targets = await targetsMovedBy({
         factType: factTypeOf(payload),
         subjectId: payload.subjectId,
-        factId,
         userId: payload.userId,
-      } satisfies NeedsYouProjectionJob,
-      factId
-        ? {
-            singletonKey: `needs-you-projection:${factId}`,
-            singletonSeconds: FACT_DEDUP_SECONDS,
-          }
-        : {}
-    );
+      });
+      for (const target of targets)
+        await sendNeedsYouProjection(boss, { ...target, factId });
+    } catch (err) {
+      // The 5-minute tick finds what this event moved, and reports it missed.
+      logger.warn({ err, factId }, "needs-you projection not queued");
+    }
   },
 };
 

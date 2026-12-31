@@ -24,12 +24,23 @@
  * SESSION-KIND-LENS-EXEMPT: returns a count or a narrow {id, title, goal, updatedAt} projection for a needs-you signal row, never a session row; the population is projectPathConditions (kind + triage lens applied in SQL).
  */
 
-import { db, focusSessions, and, desc, eq, inArray } from "@synap/database";
+import {
+  db,
+  focusSessions,
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  type SQL,
+} from "@synap/database";
 import { needsYouReason } from "@synap-core/types/units";
 import { attachNextMove } from "../focus-sessions/session-path-sections.js";
 import { OPEN_SESSION_STATUSES } from "../focus-sessions/session-statuses.js";
 import { sessionListConditions } from "../focus-sessions/session-list-conditions.js";
 import type { SessionSubject } from "../focus-sessions/session-subject-where.js";
+import { pagesById, WHOLE_LIST_MAX } from "../../utils/pages-by-id.js";
 
 /** How many open sessions one project's review scan reads before it is a floor. */
 export const REVIEW_SCAN_LIMIT = 100;
@@ -90,6 +101,11 @@ export async function listSessionsAwaitingReview(q: {
   sessionId?: string;
   /** Only sessions ON these things (`sessionSubjectWhere`) — an intent surface. */
   subject?: SessionSubject;
+  /**
+   * Every open session, in pages of {@link REVIEW_SCAN_LIMIT}: the stored
+   * needs-you list. Absent = the newest page of them.
+   */
+  whole?: boolean;
   database?: typeof db;
 }): Promise<{ sessions: ReviewSessionRow[]; truncated: boolean }> {
   const database = q.database ?? db;
@@ -104,37 +120,59 @@ export async function listSessionsAwaitingReview(q: {
     ...(q.subject ? { subject: q.subject } : {}),
   });
   if (q.sessionId) conditions.push(eq(focusSessions.id, q.sessionId));
-  const rows = await database
-    .select()
-    .from(focusSessions)
-    .where(
-      and(
-        ...conditions,
-        inArray(focusSessions.status, [...OPEN_SESSION_STATUSES])
+  const read = (after: string | null, order: SQL[], size: number) =>
+    database
+      .select()
+      .from(focusSessions)
+      .where(
+        and(
+          ...conditions,
+          inArray(focusSessions.status, [...OPEN_SESSION_STATUSES]),
+          after ? gt(focusSessions.id, after) : undefined
+        )
       )
-    )
-    .orderBy(desc(focusSessions.startedAt), desc(focusSessions.id))
-    .limit(REVIEW_SCAN_LIMIT + 1);
+      .orderBy(...order)
+      .limit(size);
+  const awaiting = async (page: Awaited<ReturnType<typeof read>>) => {
+    const withFacts = await attachNextMove(page, {
+      userId: q.userId,
+      database,
+      logContext: {
+        ...(q.projectId ? { projectId: q.projectId } : {}),
+        door: "sessionsAwaitingReview",
+      },
+    });
+    return withFacts
+      .filter((r) => needsYouReason(r.unitFacts) === "review")
+      .map((r) => ({
+        id: r.id,
+        title: r.title ?? null,
+        goal: r.goal ?? null,
+        updatedAt: new Date(r.updatedAt),
+        workspaceId: r.workspaceId ?? null,
+        projectId: r.projectId ?? null,
+        trackId: r.trackId ?? null,
+      }));
+  };
+  if (q.whole) {
+    const all: ReviewSessionRow[] = [];
+    let scanned = 0;
+    // One page of session rows in memory at a time.
+    for await (const page of pagesById(
+      (after, size) => read(after, [asc(focusSessions.id)], size),
+      REVIEW_SCAN_LIMIT
+    )) {
+      scanned += page.length;
+      all.push(...(await awaiting(page)));
+    }
+    return { sessions: all, truncated: scanned >= WHOLE_LIST_MAX };
+  }
+  const rows = await read(
+    null,
+    [desc(focusSessions.startedAt), desc(focusSessions.id)],
+    REVIEW_SCAN_LIMIT + 1
+  );
   const truncated = rows.length > REVIEW_SCAN_LIMIT;
-  const page = rows.slice(0, REVIEW_SCAN_LIMIT);
-  const withFacts = await attachNextMove(page, {
-    userId: q.userId,
-    database,
-    logContext: {
-      ...(q.projectId ? { projectId: q.projectId } : {}),
-      door: "sessionsAwaitingReview",
-    },
-  });
-  const sessions = withFacts
-    .filter((r) => needsYouReason(r.unitFacts) === "review")
-    .map((r) => ({
-      id: r.id,
-      title: r.title ?? null,
-      goal: r.goal ?? null,
-      updatedAt: new Date(r.updatedAt),
-      workspaceId: r.workspaceId ?? null,
-      projectId: r.projectId ?? null,
-      trackId: r.trackId ?? null,
-    }));
+  const sessions = await awaiting(rows.slice(0, REVIEW_SCAN_LIMIT));
   return { sessions, truncated };
 }

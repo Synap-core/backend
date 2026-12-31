@@ -106,6 +106,7 @@ vi.mock("../../_lib/object/document-delete/document-more-menu", () => ({
 }));
 vi.mock("../../../lib/trpc", async () => ({
   trpc: {
+    users: { me: { useQuery: () => ({ data: { locale: "en" } }) } },
     shares: (
       await import("../../_lib/object/share/__tests__/shares-trpc-double")
     ).sharesTrpcDouble(),
