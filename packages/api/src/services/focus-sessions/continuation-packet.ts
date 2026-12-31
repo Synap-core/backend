@@ -3872,7 +3872,7 @@ export async function projectContinuationPacket(
     readIf(
       wantsExternalAgent,
       () =>
-        readSessionExternalAgent(row.id, database)
+        readSessionExternalAgent(row.id, database, ctx.userId)
           .then((agent): ContinuationPacket["externalAgent"] => ({
             status: "ok",
             agent,

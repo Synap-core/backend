@@ -125,7 +125,7 @@ describe("wiring: one counter, called by both the enforcer and the scorecard", (
     expect(src).toMatch(
       /import\s*\{[^}]*countPendingAgentProposals[^}]*\}\s*from\s*["'][^"']*permission-check\.js["']/
     );
-    expect(src).toContain("countPendingAgentProposals(agentId)");
+    expect(src).toContain("countPendingAgentProposals(agentId, userId)");
     // A second copy of the predicate is how the reported posture drifted from
     // what the membrane enforces in the first place.
     expect(

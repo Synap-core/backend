@@ -485,7 +485,7 @@ export async function agentScorecard(params: {
     // `countPendingAgentProposals`); a reported posture computed by a second
     // copy of the predicate can drift from what the membrane actually
     // enforces, and did.
-    countPendingAgentProposals(agentId),
+    countPendingAgentProposals(agentId, userId),
     agentProposalCap(agentId),
   ]);
 

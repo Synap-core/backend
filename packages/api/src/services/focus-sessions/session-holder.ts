@@ -956,7 +956,7 @@ export async function readSessionHolders(
   };
   try {
     const [externalAgents, runners, liveness, waitingOn] = await Promise.all([
-      readSessionExternalAgentsFor(ids, database),
+      readSessionExternalAgentsFor(ids, database, ctx.userId),
       loadSessionRunnersFor(ids, { database, limit: 100, now }),
       toRead.length > 0
         ? loadSessionLiveness(
