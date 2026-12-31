@@ -106,7 +106,7 @@ import { formatElapsed } from "@synap-core/types/value-format";
 import { WORK_CLOCK } from "@synap-core/types/work-clock";
 import { NotificationService } from "../../notifications/NotificationService.js";
 import { AccessContext, scopedDb } from "../../access/index.js";
-import { canRead, userPrincipal } from "../../access/door.js";
+import { runForPerson } from "../../access/person-grant.js";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { sessionReadableWhere } from "../../access/session-visibility.js";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
@@ -1156,34 +1156,37 @@ async function recipientsOf(
         .filter((k) => k.startsWith(`${t}:`))
         .map((k) => k.slice(t.length + 1));
     const [es, ts, ss] = [of("entity"), of("track"), of("focus_session")];
-    const [eRows, tRows, sRows] = await Promise.all([
-      es.length
-        ? db
-            .select({ id: entities.id })
-            .from(entities)
-            .where(
-              and(inArray(entities.id, es), entityReadVisibleWhere(person))
-            )
-        : [],
-      ts.length
-        ? scopedDb(
-            AccessContext.operator({ userId: person })
-          ).findMany<ProjectTrack>(projectTracks, {
-            where: inArray(projectTracks.id, ts),
-          })
-        : [],
-      ss.length
-        ? db
-            .select({ id: focusSessions.id })
-            .from(focusSessions)
-            .where(
-              and(
-                inArray(focusSessions.id, ss),
-                sessionReadableWhere({ userId: person, roster: true })
+    // Under their own team roles (0597): the notice names the thing.
+    const [eRows, tRows, sRows] = await runForPerson(person, null, () =>
+      Promise.all([
+        es.length
+          ? db
+              .select({ id: entities.id })
+              .from(entities)
+              .where(
+                and(inArray(entities.id, es), entityReadVisibleWhere(person))
               )
-            )
-        : [],
-    ]);
+          : [],
+        ts.length
+          ? scopedDb(
+              AccessContext.operator({ userId: person })
+            ).findMany<ProjectTrack>(projectTracks, {
+              where: inArray(projectTracks.id, ts),
+            })
+          : [],
+        ss.length
+          ? db
+              .select({ id: focusSessions.id })
+              .from(focusSessions)
+              .where(
+                and(
+                  inArray(focusSessions.id, ss),
+                  sessionReadableWhere({ userId: person, roster: true })
+                )
+              )
+          : [],
+      ])
+    );
     for (const r of eRows) readable.add(`entity:${r.id}`);
     for (const r of tRows) readable.add(`track:${r.id}`);
     for (const r of sRows) readable.add(`focus_session:${r.id}`);
@@ -1542,16 +1545,6 @@ async function raise(
   });
   // A dev signal's first raise is the agent's (the feed above): no person.
   if (!ownerId || c.agentOnly) return true;
-  // The notice names the record: not for somebody whose team role (0597) does
-  // not read it. The signal stays raised for whoever does.
-  if (
-    c.subjectType === "entity" &&
-    !(await canRead(userPrincipal(ownerId), {
-      table: entities,
-      id: c.subjectId,
-    }))
-  )
-    return true;
   const { type, sourceType } = SIGNAL_NOTIFICATION[c.subjectType];
   // `create` logs its own failures and does not throw: a lost notification is
   // logged there, and not retried (the episode is raised).
