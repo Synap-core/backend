@@ -27,6 +27,12 @@ import { focusSessions } from "../schema/focus-sessions.js";
 import { links } from "../schema/links.js";
 import { automationRuns, automationStepRuns } from "../schema/automations.js";
 import { events } from "../schema/events.js";
+import { users } from "../schema/users.js";
+import {
+  podMembers,
+  workspaceMembers,
+  workspaces,
+} from "../schema/workspaces.js";
 import { FocusSessionStatus } from "../schema/focus-sessions.js";
 import { listOpenWorkerTargetSessions } from "./worker-target-result.js";
 import {
@@ -76,6 +82,12 @@ beforeEach(async () => {
     automationRuns,
     automationStepRuns,
     events,
+    // The count leaves out another person's own requests: the personal rule
+    // reads who people are and who is a pod admin.
+    users,
+    workspaces,
+    workspaceMembers,
+    podMembers,
   ])
     await client.exec(ddlFor(t as unknown as PgTable));
   holder.db = drizzle(client);
