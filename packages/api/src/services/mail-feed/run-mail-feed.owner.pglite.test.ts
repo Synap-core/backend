@@ -61,6 +61,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   const db = await h.init();
   return { ...actual, db, getDb: async () => db };
 });
+// The message fact door registers when @synap/events loads, as in a pod.
+vi.mock("@synap/events", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const { captureOwedFacts } = await import("../../__tests__/owed-facts.js");
+  return {
+    ...actual,
+    ...captureOwedFacts(actual, async () => undefined),
+    getBoss: () => ({ send: async () => "job-1" }),
+    dispatchOwed: async () => 0,
+  };
+});
 vi.mock("../tools/resolve-tool.js", () => ({
   resolveTool: async () => ({
     id: h.toolId,
@@ -97,6 +108,7 @@ vi.mock("./triage.js", () => ({
     })),
 }));
 
+import "@synap/events";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { runMailFeed } from "./run-mail-feed.js";
 
