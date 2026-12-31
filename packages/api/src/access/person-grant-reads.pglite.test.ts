@@ -442,9 +442,10 @@ describe("a team role narrows what its holder reads", () => {
         `control saw no deal: ${text(control)}`
       ).toBe(true);
       const worker = await answer(() => read(FW));
-      expect(carriesDeal(worker), `${door} carried the value: ${text(worker)}`).toBe(
-        false
-      );
+      expect(
+        carriesDeal(worker),
+        `${door} carried the value: ${text(worker)}`
+      ).toBe(false);
     });
   }
 

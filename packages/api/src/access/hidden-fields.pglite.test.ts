@@ -268,9 +268,10 @@ describe("a team role's hidden fields, at every exit", () => {
       const control = await read(ED);
       expect(carriesValue(control), `control: ${text(control)}`).toBe(true);
       const worker = await read(FW);
-      expect(carriesValue(worker), `${exit} carried the value: ${text(worker)}`).toBe(
-        false
-      );
+      expect(
+        carriesValue(worker),
+        `${exit} carried the value: ${text(worker)}`
+      ).toBe(false);
       // Masked, not blinded: the record and its visible field are there.
       expect(text(worker)).toContain(SITE);
     });
