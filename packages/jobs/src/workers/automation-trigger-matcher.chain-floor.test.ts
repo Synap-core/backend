@@ -365,6 +365,7 @@ describe("R2 P5: caused runs per rule per object", () => {
     activeAutomationsResult = [
       {
         id: "auto-2",
+        createdBy: "user-1",
         triggerConfig: { eventPattern: "entity.update.completed" },
         workspaceId: "ws-1",
       },
@@ -434,6 +435,7 @@ describe("R2: a write in an automation run's own session continues the run's cha
     activeAutomationsResult = [
       {
         id: "auto-2",
+        createdBy: "user-1",
         triggerConfig: { eventPattern: "entity.update.completed" },
         workspaceId: "ws-1",
       },

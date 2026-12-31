@@ -194,8 +194,15 @@ function event(over: Record<string, unknown> = {}) {
   } as Parameters<typeof handleAutomationTriggerMatch>[0]["data"];
 }
 
+/** The event's own person's automation: their record needs no read. */
 function auto(id: string, triggerConfig: Record<string, unknown>) {
-  return { id, workspaceId: "ws-1", triggerConfig, metadata: {} };
+  return {
+    id,
+    workspaceId: "ws-1",
+    createdBy: "user-1",
+    triggerConfig,
+    metadata: {},
+  };
 }
 
 function fired(): string[] {

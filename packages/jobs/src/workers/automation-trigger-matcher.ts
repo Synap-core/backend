@@ -46,6 +46,7 @@ import { matchMessageShape, type MessageEnvelope } from "@synap/database";
 import {
   canUserSeeChannel,
   channelsEverybodyReads,
+  readableObjectIds,
 } from "@synap/database/channel-visibility";
 import { tellLeftOut } from "../utils/left-out-conversations.js";
 import { MESSAGE_ALIAS_PATTERNS } from "@synap-core/types";
@@ -1436,6 +1437,55 @@ export async function dropNotReadingTheConversation<
 }
 
 /**
+ * The automations an event about a RECORD may start: those whose person may
+ * read that record, by the entity read floor every reader of the pod applies
+ * (`readableObjectIds`, the `entities` rule the API registers). A record kept
+ * for its person, in no space, can be announced in the space it was written
+ * from, or reach every space of its person (a role attach, a pod-wide
+ * subject); another member's automation there must not start on it.
+ *
+ * The record is `deriveEventScopeEntityId`'s: the entity the event is about,
+ * deletes included. No such entity: nothing to judge, all kept. The person
+ * whose event it is needs no read, as for a conversation
+ * (`dropNotReadingTheConversation`). An automation nobody owns, or a record
+ * that is no longer there, starts nothing of anybody else's. A failed read
+ * throws: the job is retried, never fired on a guess.
+ */
+export async function dropNotReadingTheRecord<
+  T extends { id: string; createdBy: string },
+>(
+  candidates: T[],
+  eventActorIds: readonly string[],
+  recordId: string | undefined
+): Promise<T[]> {
+  if (!recordId || !isUuid(recordId)) return candidates;
+  const actors = new Set(eventActorIds);
+  const foreign = candidates.filter((a) => !actors.has(a.createdBy));
+  if (foreign.length === 0) return candidates;
+
+  const persons = await personsOfOwners(
+    db,
+    foreign.map((a) => a.createdBy)
+  );
+  const reads = new Map<string, boolean>();
+  for (const person of new Set(persons.values())) {
+    if (!person) continue;
+    const readable = await readableObjectIds(db, "entity", person, [recordId]);
+    reads.set(person, readable.has(recordId));
+  }
+  return candidates.filter((a) => {
+    if (actors.has(a.createdBy)) return true;
+    const person = persons.get(a.createdBy);
+    if (person && reads.get(person)) return true;
+    logger.info(
+      { automationId: a.id },
+      "Skipping automation — the person it runs for does not read this record"
+    );
+    return false;
+  });
+}
+
+/**
  * Of the automations whose person reads the conversation, those a message may
  * start in the space they would run in: everybody there reads it too
  * (`channelsEverybodyReads`), or its person is alone there. The person of one
@@ -1940,6 +1990,19 @@ export async function handleAutomationTriggerMatch(job: {
       eventActorIds,
       workspaceId ?? null
     );
+  }
+
+  // ── A record's event: only automations whose person reads it ──────────
+  // Every space and audience rule above judges WHERE an automation may run;
+  // this judges WHAT the event is about. Webhook deliveries name no record.
+  if (allAutomations.length > 0) {
+    const keptEvent = await dropNotReadingTheRecord(
+      [...allAutomations],
+      eventActorIds,
+      deriveEventScopeEntityId({ eventType, subjectId, data })
+    );
+    allAutomations.length = 0;
+    allAutomations.push(...keptEvent);
   }
 
   if (allAutomations.length === 0 && webhookAutomations.length === 0) return;

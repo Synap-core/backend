@@ -4,6 +4,9 @@
  * The matcher now reads the record, only when a candidate needs it and only
  * for an automation whose person may read it.
  *
+ * And any event about a record starts another person's automation only when
+ * that person may read the record (the entity read floor).
+ *
  * Proved through the REAL `handleAutomationTriggerMatch` against PGlite.
  * Stubbed: the pg-boss transport. Not covered: the executor; the dry-run half
  * is `dry-run.automation.pglite.test.ts`.
@@ -41,6 +44,8 @@ vi.mock("@synap/events", async (importOriginal) => ({
 }));
 
 import { handleAutomationTriggerMatch } from "@synap/jobs/workers/automation-trigger-matcher.js";
+// Registers the entity read floor the matcher asks, as the API process does.
+import "../../utils/object-room-floors.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 
 const q = <T>(sql: string, params?: unknown[]) =>
@@ -245,5 +250,67 @@ describe("a creation filtered on a field its fact does not carry", () => {
         "alter table entities rename column p to properties"
       );
     }
+  });
+});
+
+describe("an event about a record kept for its person", () => {
+  const ATTACH = "entity_facet.attach.completed";
+
+  async function record(workspaceId: string | null): Promise<string> {
+    const id = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties)
+       values ($1, $2, $3, 'task', 't', '{}'::jsonb)`,
+      [id, PERSON, workspaceId]
+    );
+    return id;
+  }
+
+  const announce = (
+    eventType: string,
+    entityId: string,
+    workspaceId: string | null
+  ) =>
+    handleAutomationTriggerMatch({
+      data: {
+        eventType,
+        subjectId: eventType === CREATE ? entityId : randomUUID(),
+        userId: PERSON,
+        workspaceId,
+        data: { entityId, profileSlug: "task", title: "t" },
+      } as never,
+    });
+
+  it("announced in a space, starts no other member's automation there", async () => {
+    const mine = await automation({ filters: {} });
+    const theirs = await automation({ createdBy: OTHER, filters: {} });
+    const everyone = await automation({
+      createdBy: OTHER,
+      workspaceId: null,
+      filters: {},
+      config: { audience: "everyone" },
+    });
+    await announce(CREATE, await record(null), WS);
+    expect([fired(mine), fired(theirs), fired(everyone)]).toEqual([1, 0, 0]);
+    // CONTROL: a record of the space starts all three.
+    await announce(CREATE, await record(WS), WS);
+    expect([fired(mine), fired(theirs), fired(everyone)]).toEqual([2, 1, 1]);
+  });
+
+  it("reaching every space (a role attach), starts no other member's automation", async () => {
+    const mine = await automation({
+      filters: {},
+      config: { eventPattern: ATTACH },
+    });
+    const theirs = await automation({
+      createdBy: OTHER,
+      filters: {},
+      config: { eventPattern: ATTACH },
+    });
+    await announce(ATTACH, await record(null), null);
+    expect([fired(mine), fired(theirs)]).toEqual([1, 0]);
+    // CONTROL: a record of the space, the same event, starts both.
+    await announce(ATTACH, await record(WS), null);
+    expect([fired(mine), fired(theirs)]).toEqual([2, 1]);
   });
 });
