@@ -455,7 +455,6 @@ export function registerLinksRoutes(app: HubHono): void {
           userId,
           agentUserId: actorId !== userId ? actorId : undefined,
           requestWorkspaceId: workspaceId ?? null,
-          sessionId,
           ...(typeof body.reasoning === "string"
             ? { reasoning: body.reasoning }
             : {}),
@@ -549,7 +548,6 @@ export function registerLinksRoutes(app: HubHono): void {
       const perm = await checkPermissionOrPropose({
         userId,
         agentUserId: actorId !== userId ? actorId : undefined,
-        ...(sessionId ? { sessionId } : {}),
         workspaceId: isBlockedBy ? blockedByWorkspaceId : workspaceId,
         subjectType: "link",
         action: "create",
