@@ -32,6 +32,7 @@ import {
   messagingAccounts,
   ChannelType,
   resolveIdentity,
+  matchVerdicts,
   registerIdentitySignals,
   providerExternalId,
   PROVIDER_ID_PROPERTY_KEYS,
@@ -136,6 +137,12 @@ export async function recordProviderId(args: {
     columns: { id: true },
   });
   if (!owned) return;
+  // Only on a record the person may change (`matchVerdicts`: own); a held one
+  // is the match, and nothing is written on it.
+  const verdict = (await matchVerdicts(db, args.userId, [args.entityId])).get(
+    args.entityId
+  );
+  if (verdict !== "own") return;
   await registerIdentitySignals(
     db,
     args.entityId,

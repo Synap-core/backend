@@ -17,6 +17,8 @@ const PACKAGES = fileURLToPath(new URL("../../..", import.meta.url));
 const POD_WIDE: Record<string, string> = {
   "api/src/services/capabilities/send-recipient-consent.ts":
     "refuses the send; names nothing unless readable; writes nothing",
+  "api/src/services/connectors/sender-conversation.ts":
+    "only finds the asker's own existing conversation by the key an earlier delivery used; the record is never returned, bound or named",
 };
 
 function sources(dir: string, out: string[] = []): string[] {
