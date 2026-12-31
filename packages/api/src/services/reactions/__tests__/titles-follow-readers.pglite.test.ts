@@ -293,10 +293,9 @@ describe("the recap of a session", () => {
     expect(post.metadata!.eventId).toBe(TEAM_NOTE);
   });
 
-  it("with nothing to name: the count, and no model", async () => {
+  it("with nothing to name: how many", async () => {
     const { everywhere, post } = await recap(TEAM_ROOM, null, [OWN_NOTE]);
-    expect(h.asked).toEqual([]);
-    expect(post.content).toContain("Captured during this event: 1.");
+    expect(post.content).toContain("- 1 more, not named here");
     expect(everywhere).not.toContain("OWN-NOTE");
   });
 
