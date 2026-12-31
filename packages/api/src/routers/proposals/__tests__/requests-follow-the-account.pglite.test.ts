@@ -83,6 +83,7 @@ const BUILTIN_VERB = randomUUID();
 const ACCOUNTS_VERB = randomUUID();
 const WEB_READ_VERB = randomUUID();
 const UNKNOWN_BUILTIN = randomUUID();
+const LENS_READ_VERB = randomUUID();
 
 beforeAll(async () => {
   await client.exec(pgliteAllTablesDdl());
@@ -136,7 +137,7 @@ beforeAll(async () => {
       [randomUUID(), owner, account]
     );
   await q(
-    `insert into skills (id, user_id, name, kind) values ($1,$3,'crm.update','code'), ($2,$3,'entity.create','builtin'), ($4,$3,'messaging.accounts','builtin'), ($5,$3,'web.read','builtin'), ($6,$3,'not.a.known.verb','builtin')`,
+    `insert into skills (id, user_id, name, kind) values ($1,$3,'crm.update','code'), ($2,$3,'entity.create','builtin'), ($4,$3,'messaging.accounts','builtin'), ($5,$3,'web.read','builtin'), ($6,$3,'not.a.known.verb','builtin'), ($7,$3,'entity.query','builtin')`,
     [
       CODE_VERB,
       BUILTIN_VERB,
@@ -144,6 +145,7 @@ beforeAll(async () => {
       ACCOUNTS_VERB,
       WEB_READ_VERB,
       UNKNOWN_BUILTIN,
+      LENS_READ_VERB,
     ]
   );
   await q(
@@ -244,6 +246,9 @@ describe("the filing door reads whose account a run uses", () => {
     expect(accountOf(named)).toBe(ANA);
     expect(accountOf(own)).toBeNull();
     expect(accountOf(unknown)).toBe(ANA);
+    // A read in her lens hands back what she can see.
+    const lensRead = await fileRun(LENS_READ_VERB, { skillId: LENS_READ_VERB });
+    expect(accountOf(lensRead)).toBe(ANA);
   });
 
   it("reads a messaging provider's call by the account it names: its holder's, else the asker's, never nobody's", async () => {
