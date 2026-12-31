@@ -203,7 +203,10 @@ import {
   recordDeleteAnswer,
   ROLE_NEVER_DELETES,
 } from "./record-delete-answer.js";
-import { teamRoleWriteDenial } from "./team-role-write-check.js";
+import {
+  teamRoleWriteDenial,
+  type RoleWriteTold,
+} from "./team-role-write-check.js";
 import { roleActOf } from "./record-doors.js";
 import {
   decideAgentPolicy,
@@ -2093,10 +2096,15 @@ async function evaluatePermission(
       // What the person's team role lets them write (`team-role-write-check.ts`).
       // After the delete answer, so "never" keeps its own words. A member
       // only: anybody else is refused below whatever their role says.
+      const told: RoleWriteTold = {};
       const roleDenied = checked.role
-        ? await teamRoleWriteDenial(userId, grantInput)
+        ? await teamRoleWriteDenial(userId, grantInput, undefined, told)
         : null;
       if (roleDenied) return { denied: true, reason: roleDenied };
+
+      // Their role on the record's project may ask first where the space's goes
+      // ahead: the stricter answer holds.
+      const asksOnProject = !removes && checked.allowed && !!told.asksFirst;
 
       // A deletion: the answer at the record's nearest place, for the seat's
       // member role to reach (an owner may let a role delete without asking).
@@ -2117,7 +2125,9 @@ async function evaluatePermission(
               defaultRoleAnswer(checked.role ?? "viewer", "record.delete") !==
                 "goes_ahead"
             ? { ...checked, allowed: false }
-            : checked;
+            : asksOnProject
+              ? { ...checked, allowed: false }
+              : checked;
 
       // A member whose role is not enough, replaying exactly what somebody who
       // may decide it approved: that yes is the consent, so it is not asked

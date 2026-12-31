@@ -179,6 +179,12 @@ export function roleRefusal(roleName: string, key: string): string {
   return teamRoleRefusalSentence({ role: roleName, key });
 }
 
+/** What the check found besides a refusal, for a door that can ask. */
+export interface RoleWriteTold {
+  /** A role they hold on a project of the record asks first for this change. */
+  asksFirst?: boolean;
+}
+
 /**
  * null when the person's team role allows this write wherever it lands (or
  * no role of theirs decides it); the refusal's words otherwise. `write` is
@@ -187,7 +193,8 @@ export function roleRefusal(roleName: string, key: string): string {
 export async function teamRoleWriteDenial(
   personId: string,
   write: GrantWriteInput,
-  asked?: PersonRoleProbe
+  asked?: PersonRoleProbe,
+  told?: RoleWriteTold
 ): Promise<string | null> {
   // Reads are the read rules' (step 3).
   if (write.action === "read") return null;
@@ -209,7 +216,8 @@ export async function teamRoleWriteDenial(
           action: "update",
           data: { id },
         },
-        probe
+        probe,
+        told
       );
       if (denied) return denied;
     }
@@ -233,29 +241,31 @@ export async function teamRoleWriteDenial(
     ),
   });
   if (refused) return roleRefusal(refused.role, refused.key);
-  if (await projectRoleNeverChanges(personId, judged, requestsAsked))
-    return ROLE_NEVER_DOES;
+  const onProject = await projectChangeAnswer(personId, judged, requestsAsked);
+  if (onProject === "never") return ROLE_NEVER_DOES;
+  if (onProject === "asks_first" && told) told.asksFirst = true;
   return (await readsWhatItChanges(personId, judged, probe))
     ? null
     : UNREAD_ROW;
 }
 
 /**
- * A role given on a PROJECT may answer "never" for changing things there
- * (`record.change`). The gate asks the act at the space; this asks it at each
- * project the write lands in or its record is filed in. Deleting has its own
- * answer (`recordDeleteAnswer`). Every seat on a project is asked, a plain
- * Viewer's too: a viewer changes nothing there.
+ * What the roles a person holds on the PROJECTS a write touches answer for
+ * changing things there (`record.change`): the strictest, or null when none of
+ * them limits it. The gate asks the act at the space; a role on a project only
+ * limits further, so the stricter of the two answers holds. Deleting has its
+ * own answer (`recordDeleteAnswer`). Every seat on a project is asked, a plain
+ * Viewer's too.
  */
-async function projectRoleNeverChanges(
+async function projectChangeAnswer(
   personId: string,
   write: GrantWriteInput,
   asked: readonly GrantRequest[] | null
-): Promise<boolean> {
+): Promise<"never" | "asks_first" | null> {
   if (
     ACT_OF_PERMISSION[requiredPermissionFor(write.action)] !== "record.change"
   )
-    return false;
+    return null;
   const seated = new Set(
     (
       await db
@@ -264,11 +274,11 @@ async function projectRoleNeverChanges(
         .where(inArray(projectMembers.userId, membershipHolderIds(personId)))
     ).map((r) => r.projectId)
   );
-  if (seated.size === 0) return false;
+  if (seated.size === 0) return null;
+  const data = write.data ?? {};
   const requests =
     asked ??
     (await grantRequestsForWrite(write, undefined, { forPerson: true }));
-  const data = write.data ?? {};
   // A role follows the record wearing it, a document the record it belongs to.
   const about =
     write.subjectType === "facet" && typeof data.entityId === "string"
@@ -282,15 +292,18 @@ async function projectRoleNeverChanges(
     ...requests.flatMap((r) => r.projectIds ?? []),
     ...(about ? await projectsOfObject(about) : []),
   ]);
+  let strictest: "asks_first" | null = null;
   for (const projectId of projectIds) {
     if (!seated.has(projectId)) continue;
     const said = await roleAnswerOf(db, "record.change", personId, {
       workspaceId: requests[0]?.workspaceId ?? null,
       projectId,
     });
-    if (said?.seat === "project" && said.answer === "never") return true;
+    if (said?.seat !== "project") continue;
+    if (said.answer === "never") return "never";
+    if (said.answer === "asks_first") strictest = "asks_first";
   }
-  return false;
+  return strictest;
 }
 
 /** What somebody who does not read the row they would change is told. */

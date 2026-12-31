@@ -49,6 +49,13 @@ import {
 import { readExecutorsSource } from "./read-executors-source.js";
 import { stripComments } from "../../../../../../scripts/strip-comments.mjs";
 
+// What the approver's own role lets their yes do reads the pod: it has its own
+// test (`approved-act-happens.pglite.test.ts`). Here a yes is enough.
+vi.mock("../../../services/proposals/approved-act.js", () => ({
+  runApprovedAct: (_proposal: unknown, _userId: string, run: () => unknown) =>
+    run(),
+}));
+
 // vitest cwd is the api package root (mirrors execute-executors.test.ts).
 const API_SRC = join(process.cwd(), "src");
 function readSrc(relFromApiSrc: string): string {
