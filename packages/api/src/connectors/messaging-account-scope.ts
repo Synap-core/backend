@@ -34,7 +34,7 @@ export const NOT_YOUR_ACCOUNT_MESSAGE =
  * `unipile.com`, whatever its case or trailing dot.
  */
 export function isUnipileHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/\.+$/, "");
+  const h = hostname.toLowerCase().replace(/(?<!\.)\.+$/, "");
   return h === "unipile.com" || h.endsWith(".unipile.com");
 }
 
@@ -167,7 +167,7 @@ function isAccountKey(key: string): boolean {
     key
       .toLowerCase()
       .replace(/[^a-z0-9]/g, "")
-      .replace(/\d+$/, "")
+      .replace(/(?<!\d)\d+$/, "")
   );
 }
 

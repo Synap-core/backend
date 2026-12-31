@@ -3711,11 +3711,6 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
 
   let channelId = input.channelId ?? null;
   let accountId = input.accountId ?? null;
-  // An account the caller names is one of the caller's own, whichever way
-  // the message is addressed: refused before anything is filed or sent.
-  if (accountId && !(await callerOwnsMessagingAccount(ctx.userId, accountId))) {
-    return { success: false, error: NOT_YOUR_ACCOUNT_MESSAGE };
-  }
   if (input.to) {
     // Only a person or a company the caller may read (the key's grant
     // included): one answer for absent, unreadable and any other kind, so an
@@ -3773,6 +3768,7 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
         workspaceId: channels.workspaceId,
         channelType: channels.channelType,
         contextObjectType: channels.contextObjectType,
+        contextObjectId: channels.contextObjectId,
         externalSource: channels.externalSource,
         metadata: channels.metadata,
       })
@@ -3809,6 +3805,29 @@ const messagingSendHandler: BuiltinVerbHandler = async (params, ctx) => {
         message:
           "messaging.send sends on an EXTERNAL channel (a conversation with someone outside the pod).",
       });
+    }
+    // A named account is one of the caller's own. The key's grant is judged
+    // FIRST (the same verdict the send door gives): a key that may not send
+    // here learns nothing about which accounts exist or are held.
+    if (input.accountId) {
+      const { messagingSendGrantVerdict } =
+        await import("../../connectors/channel-send.js");
+      const verdict = await messagingSendGrantVerdict({
+        channel: {
+          workspaceId: channel.workspaceId,
+          contextObjectType: channel.contextObjectType,
+          contextObjectId: channel.contextObjectId,
+        },
+        userId: ctx.userId,
+        agentUserId,
+        actingWorkspaceId: ctx.workspaceId,
+      });
+      if (verdict && !verdict.proposeOnly) {
+        return { success: false, error: verdict.denial };
+      }
+      if (!(await callerOwnsMessagingAccount(ctx.userId, input.accountId))) {
+        return { success: false, error: NOT_YOUR_ACCOUNT_MESSAGE };
+      }
     }
     // The account: the channel's own, unless the caller names one; with
     // neither, the person's only account on the tool. Two accounts and none
