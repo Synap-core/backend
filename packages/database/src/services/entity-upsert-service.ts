@@ -621,7 +621,10 @@ export function extractSignalsFromProperties(
   /** The record's kind: a page kind's `url` is its identity (`URL_IDENTITY_KINDS`). */
   kind?: string
 ): IdentitySignal[] {
-  const signals = extractIdentitySignals(properties, kind ? { kind } : undefined);
+  const signals = extractIdentitySignals(
+    properties,
+    kind ? { kind } : undefined
+  );
 
   // Telegram-specific: phone stored as telegramPhone property
   if (

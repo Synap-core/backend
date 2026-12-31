@@ -49,6 +49,7 @@ import {
   workspaceMembers,
   workspaces,
 } from "@synap/database/schema";
+import { isUuid } from "@synap-core/types/property-render";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
 import { chosenSpaceOf } from "./declared-record-kinds.js";
 import { publiclyProjectedAmong } from "../public-projection-reach.js";
@@ -268,8 +269,6 @@ async function liveAmong(executor: Reader, ids: readonly string[]) {
   return new Set(rows.map((r) => r.id));
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * Is this connection personal for a kind: its registry row is not pod-wide
  * and its owner chose no space for the kind. A connection with no registry
@@ -278,7 +277,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 async function isPersonal(connectionId: string, intake: unknown) {
   if (chosenSpaceOf(intake) !== null) return false;
-  const [row] = UUID.test(connectionId)
+  const [row] = isUuid(connectionId)
     ? await db
         .select({ podWide: secrets.isPodWide })
         .from(secrets)
@@ -331,7 +330,7 @@ export async function connectionMatchRule(
     | null
     | undefined
 ): Promise<ConnectionMatchRule | null> {
-  if (!stamp?.connectionId || !UUID.test(stamp.connectionId)) return null;
+  if (!stamp?.connectionId || !isUuid(stamp.connectionId)) return null;
   const [conn] = await db
     .select({ userId: secrets.userId })
     .from(secrets)
