@@ -8063,6 +8063,39 @@ declare const views: import("drizzle-orm/pg-core").PgTableWithColumns<{
 	name: "views";
 	schema: undefined;
 }>;
+/**
+ * Pod Console addresses — the ONE table of console pages a client (the
+ * desktop app, Relay, the app kits) may link to, and the pure builder that
+ * turns a target into a URL.
+ *
+ * Why it lives here: `@synap-core/types` is the only package every client and
+ * pod-admin all import, so a console path is spelled once. pod-admin's own IA
+ * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
+ * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
+ * is a real console route, that `focus` / `type` are read by the page they are
+ * sent to, and that a page marked `member` never answers a member with
+ * `/forbidden`.
+ *
+ * The console's origin is never guessed: read it from the pod's public
+ * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
+ * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
+ *
+ * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
+ */
+/** Who may follow a link: `member` pages open for any signed-in pod user. */
+export type ConsoleAudience = "admin" | "member";
+declare const POD_ADMIN_ROLES: readonly [
+	"owner",
+	"admin"
+];
+/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
+export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
+declare const CONSOLE_VIEW_AS: readonly [
+	"owner",
+	"admin",
+	"member"
+];
+export type ConsoleViewAs = (typeof CONSOLE_VIEW_AS)[number];
 declare const REVIEW_PACKAGES: readonly [
 	"questions",
 	"access",
@@ -8158,9 +8191,9 @@ export interface UIPreferences {
 	 */
 	review?: ReviewPreferences;
 	/**
-	 * The person's own console choice (founder, 15 Dec 2026, managed pods
-	 * U1/U2): `showOperations` on shows the pod owner the admin console. Read
-	 * by `showsOperations` / `consoleViewFor` (`@synap-core/types/console`).
+	 * The level the person views the console as (decision 7020a986, 29 Dec
+	 * 2026): their own or one below. Read by `readViewAs` / `consoleViewFor`
+	 * (`@synap-core/types/console`).
 	 */
 	console?: ConsoleViewPreferences;
 	/**
@@ -8178,8 +8211,10 @@ export interface UIPreferences {
 	 */
 	cloudLinkRecordedAt?: string;
 }
-/** `uiPreferences.console`: the person's own "Show pod operations" choice. */
+/** `uiPreferences.console`: the person's own "View as" choice. */
 export interface ConsoleViewPreferences {
+	viewAs?: ConsoleViewAs;
+	/** The older owner switch; only an explicit `false` still means something. */
 	showOperations?: boolean;
 }
 export interface GraphPreferences {
@@ -8529,8 +8564,8 @@ export type WorkerActivatorMode = (typeof WORKER_ACTIVATOR_MODES)[number];
 /** A declared status: one value, or (schedule only) a list. */
 export type WorkerStatusSpec = string | string[];
 /**
- * "Unless the thing carries `property`": present = a value that is not null,
- * not an empty string and not an empty list. One shape on purpose: the
+ * "Unless the thing carries `property`": it is filled (`is_empty` does not
+ * hold: not absent, null, "" or []). One shape on purpose: the
  * activator's other rules are read off its trigger, and this one is read off
  * the thing itself when the worker fires (the trigger's payload does not carry
  * the thing's properties).
@@ -8541,9 +8576,8 @@ export interface WorkerUnless {
 }
 /**
  * "Only a thing whose `property` is one of `in`": read off the thing when the
- * worker fires, like {@link WorkerUnless}. Values compare trimmed and without
- * case ("Short Video" = "short video"); a list property is kept when any of its
- * items is listed. A thing with no value for it is left out.
+ * worker fires, like {@link WorkerUnless}: the filter operator `in`, so a value
+ * matches as written. A thing with no value for it is left out.
  */
 export interface WorkerOnly {
 	property: string;
@@ -8838,7 +8872,10 @@ export interface QueryNodeDef extends AutomationNodeBase {
 	data: {
 		/** Optional per-node error handling */
 		errorHandling?: NodeErrorHandling;
-		filter: string;
+		/** The older words for the same thing (`{"field": value | {"$gte": …}}`). */
+		filter?: string;
+		/** Which records: the filters lists and views take, all must hold. */
+		filters?: ViewFilter[];
 		label: string;
 		limit: number;
 		/**
@@ -9335,6 +9372,11 @@ export interface PlaybookRunWorkerSpec {
 	 * when the activator declares none.
 	 */
 	only?: WorkerOnly;
+	/**
+	 * The activator's `record`: the runner keeps only a subject that matches
+	 * these shared filters. Omitted when the activator declares none.
+	 */
+	record?: RecordClause;
 }
 export type AutomationNode = TriggerNodeDef | CommandNodeDef | ConditionNodeDef | DelayNodeDef | OutputNodeDef | LoopNodeDef | TransformNodeDef | FetchNodeDef | QueryNodeDef | EntityReadNodeDef | RelatedEntitiesNodeDef | ComputeNodeDef | SelectNodeDef | ClaimNodeDef | GuardNodeDef | MessagesQueryNodeDef | RunsQueryNodeDef | ProposalsQueryNodeDef | SwitchNodeDef | SkillNodeDef | CapabilityNodeDef | SubAutomationNodeDef | PlaybookRunNodeDef;
 export interface AutomationEdge {
@@ -10047,6 +10089,7 @@ export interface AttachedLooks {
 declare const RENDERER_SINGLE_CONTENT_TYPES: readonly [
 	"document",
 	"slides",
+	"page",
 	"entity-card",
 	"entity-detail",
 	"playbook",
@@ -10232,7 +10275,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit"
 	];
 	readonly "files.image": readonly [
-		"id"
+		"id",
+		"large"
 	];
 	readonly "find.things": readonly [
 		"query",
@@ -10298,6 +10342,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"op",
 		"params"
 	];
+	readonly "pageLayout.get": readonly [
+		"documentId"
+	];
 	readonly "palette.route": readonly [
 		"query",
 		"anchorKind",
@@ -10357,6 +10404,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "relations.members": readonly [
 		"id",
+		"type",
 		"limit",
 		"offset"
 	];
@@ -10553,6 +10601,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly run_playbook: {
 		readonly params: "object";
 		readonly playbookId: "uuid!";
+	};
+	readonly save_page: {
+		readonly baseRevision: "posint!";
+		readonly documentId: "uuid!";
+		readonly page: "structure!";
 	};
 	readonly save_slides: {
 		readonly baseRevision: "posint!";
@@ -14877,6 +14930,8 @@ export interface RendererBundleDefaultsRow {
 	document?: string;
 	/** The cell slides are edited in (frame contract 66). */
 	slides?: string;
+	/** The cell a made page is edited in (frame contract 73). */
+	page?: string;
 }
 declare const GOVERNANCE_CEILING_AXES: [
 	"daily_write_count",
@@ -19635,33 +19690,6 @@ export type RecordSessionSpawnResult = {
 	linked: false;
 	reason: "parent_not_found" | "self_parent";
 };
-/**
- * Pod Console addresses — the ONE table of console pages a client (the
- * desktop app, Relay, the app kits) may link to, and the pure builder that
- * turns a target into a URL.
- *
- * Why it lives here: `@synap-core/types` is the only package every client and
- * pod-admin all import, so a console path is spelled once. pod-admin's own IA
- * (`apps/pod-admin/lib/console-nav.ts`) stays import-free; the tripwire
- * `apps/pod-admin/__tripwires__/console-nav.test.ts` proves every path below
- * is a real console route, that `focus` / `type` are read by the page they are
- * sent to, and that a page marked `member` never answers a member with
- * `/forbidden`.
- *
- * The console's origin is never guessed: read it from the pod's public
- * {@link CONSOLE_DOORS_PATH} (`RecoveryDoors.podAdminUrl`) through
- * {@link publishedConsoleOrigin}. No origin → no console link (hide the verb).
- *
- * Pure + dependency-free — safe in browser, React Native, Node and Next.js.
- */
-/** Who may follow a link: `member` pages open for any signed-in pod user. */
-export type ConsoleAudience = "admin" | "member";
-declare const POD_ADMIN_ROLES: readonly [
-	"owner",
-	"admin"
-];
-/** A pod-admin role (`POD_ADMIN_ROLES`); null for everyone else. */
-export type PodAdminRoleName = (typeof POD_ADMIN_ROLES)[number];
 declare const FLOOR_CLASS_PATTERNS: readonly [
 	"@agent-defines-kinds",
 	"@agent-builds-structure"
@@ -21296,6 +21324,12 @@ export interface PlaybookActivator {
 		property: string;
 	};
 	/**
+	 * per_thing `created` / `enters_status` / `schedule`: keep only a thing that
+	 * matches these shared filters (lists, views, goal checks and automation
+	 * triggers read the same). Replaces `unless` / `only` for new starts.
+	 */
+	record?: RecordClause;
+	/**
 	 * Answers to the playbook's declared params that this start fixes (and
 	 * `subjectId`: one fixed thing to work on). Passed to every run it starts.
 	 * Mirror of `WorkerActivator.params` (`@synap-core/types/workers`).
@@ -22271,6 +22305,7 @@ declare const OperationalEventTypes: {
 			inSpace: import("zod").ZodBoolean;
 			what: import("zod").ZodEnum<{
 				read: "read";
+				records: "records";
 				start: "start";
 				unnamed: "unnamed";
 			}>;
@@ -39524,10 +39559,12 @@ export interface SavedPageTemplate {
 export interface ConsoleView {
 	/** `owner` / `admin` of the pod-admin space, or null. */
 	podRole: PodAdminRoleName | null;
-	/** The person's own choice (meaningful for an owner only). */
-	showOperations: boolean;
+	/** The level they view the console as: their own or one below. */
+	viewAs: ConsoleViewAs;
 	/** The console they are shown. */
 	view: ConsoleAudience;
+	/** `view === "admin"`, for a pod admin image older than `viewAs`. */
+	showOperations: boolean;
 }
 export type PublishResult = {
 	proposalId: string;
@@ -40467,6 +40504,68 @@ export type ProposePropertyDefRetireResult = {
 	reasons: string[];
 	status: "refused";
 };
+declare const FIELDS: {
+	readonly activeKeys: "served";
+	readonly agentMetadata: "narrowed";
+	readonly agentRole: "served";
+	readonly agentType: "served";
+	readonly agentUserId: "served";
+	readonly allowedWork: "served";
+	readonly approveUrl: "withheld";
+	readonly assignments: "emptied";
+	readonly avatarUrl: "served";
+	readonly binding: "withheld";
+	readonly builtIn: "served";
+	readonly canTakeYourWork: "served";
+	readonly computer: "withheld";
+	readonly createdByUserId: "served";
+	readonly createdVia: "served";
+	readonly direction: "served";
+	readonly duty: "served";
+	readonly email: "withheld";
+	readonly handOff: "served";
+	readonly handOffReason: "served";
+	readonly host: "withheld";
+	readonly hostComputer: "withheld";
+	readonly hostLabel: "withheld";
+	readonly hostSeat: "withheld";
+	readonly hostUserId: "withheld";
+	readonly id: "served";
+	readonly isPersonalAgent: "served";
+	readonly joinedAt: "served";
+	readonly lastSeenAt: "served";
+	readonly lastSeenOn: "withheld";
+	readonly live: "served";
+	readonly name: "served";
+	readonly nobodyRuns: "served";
+	readonly open: "withheld";
+	readonly operatedByViewer: "served";
+	readonly orchestrator: "served";
+	readonly origin: "served";
+	readonly paused: "served";
+	readonly pausedAt: "served";
+	readonly pendingKeys: "served";
+	readonly pendingProposalId: "withheld";
+	readonly pushDailyLimit: "withheld";
+	readonly reach: "served";
+	readonly revokedKeys: "served";
+	readonly role: "served";
+	readonly roles: "served";
+	readonly servedAt: "served";
+	readonly template: "served";
+	readonly userType: "served";
+	readonly viewerCanDisconnect: "served";
+	readonly wake: "served";
+	readonly whyNot: "served";
+};
+export type Field = keyof typeof FIELDS;
+export type Nullable = {
+	[K in Field]: (typeof FIELDS)[K] extends "narrowed" | "withheld" ? K : never;
+}[Field];
+/** An agent row as served: what may be withheld may be null. */
+export type ServedAgentRow<T> = {
+	[K in keyof T]: K extends Nullable ? T[K] | null : T[K];
+};
 declare const AgentBindingConfigSchema: z.ZodObject<{
 	protocol: z.ZodString;
 	provider: z.ZodString;
@@ -41401,6 +41500,11 @@ export interface RendererPackStatus {
 export interface RendererStatus {
 	/** The DEFAULT pack (the chosen default, else the only pack); null with none. */
 	bundle: {
+		/**
+		 * `public`: the pod holds only the pack's public part (no Synap plan), so
+		 * a cell it lacks needs a plan, not an update. `full`: the whole bundle.
+		 */
+		part: "full" | "public";
 		reactVersion: string;
 		setSha256: string;
 		slug: string;
@@ -46310,6 +46414,21 @@ export interface GoalMoveState {
 	/** Workers a move left paused; `null` = one they cannot open. */
 	pausedWorkers: Array<string | null>;
 }
+export type SessionHoldResult = {
+	holds: ObjectRef & {
+		channelId: string;
+	};
+	status: "held";
+} | {
+	status: "released";
+} | {
+	proposalId: string;
+	reviewUrl?: string;
+	status: "proposed";
+} | {
+	error: string;
+	status: "refused";
+};
 export type ChangeTrackParticipantsResult = {
 	participants: TrackParticipant[];
 	status: "updated";
@@ -48147,7 +48266,8 @@ export type MarketInstallOutcome = {
 /**
  * Where the install lands:
  *   creates  — it builds (or converges onto) its own space (template).
- *   required — it is added INTO a space the installer names (automation, view).
+ *   required — it is added INTO a space the installer names (automation, view,
+ *              a capability that brings a process).
  *   optional — pod-wide unless a space is named (capability, skill, cell).
  */
 export type MarketWorkspaceNeed = "creates" | "optional" | "required";
@@ -48318,6 +48438,11 @@ export interface MarketplacePreflight extends MarketInstallSummary {
 	connect: MarketConnect | null;
 	/** What only a pod admin can set up before the recommended way connects. */
 	setup: MarketSetupNeed[];
+	/**
+	 * The caller may not install it where it would land: installing files a
+	 * request an admin approves (`runMarketInstall`).
+	 */
+	needsAdmin: boolean;
 }
 export type StandaloneKind = "agent" | "automation" | "skill" | "view";
 export interface DetachResult {
@@ -49089,10 +49214,11 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		list: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				includeComputers?: boolean | undefined;
+				mine?: boolean | undefined;
 				workspaceId?: string | string[] | null | undefined;
 			};
 			meta: object;
-			output: {
+			output: ServedAgentRow<{
 				activeKeys: number;
 				agentMetadata: AgentMetadata | null;
 				agentRole: string | null;
@@ -49131,7 +49257,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				role: string | null;
 				servedAt: string | null;
 				viewerCanDisconnect: boolean;
-			}[];
+			}>[];
 		}>;
 		move: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -49180,7 +49306,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 		roster: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
+			input: {
+				mine?: boolean | undefined;
+			} | undefined;
 			meta: object;
 			output: HandoffRoster;
 		}>;
@@ -59506,6 +59634,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: MakePageResult;
 		}>;
+		pageLayout: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				page: unknown;
+				revision: number;
+				state: "ready";
+			} | {
+				revision: number;
+				state: "page_changed";
+			} | {
+				revision: number;
+				state: "too_large";
+			} | {
+				state: "not_a_page";
+			};
+		}>;
 		pageSource: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -59564,6 +59711,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				message: string;
 				status: string;
+			};
+		}>;
+		savePageLayout: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				baseRevision: number;
+				documentId: string;
+				page: unknown;
+			};
+			meta: object;
+			output: {
+				revision: number;
 			};
 		}>;
 		saveSlides: import("@trpc/server").TRPCMutationProcedure<{
@@ -60045,6 +60203,18 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: {
 				total: number;
+			};
+		}>;
+		countByKind: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				workspaceId?: string | null | undefined;
+			};
+			meta: object;
+			output: {
+				kinds: {
+					count: number;
+					profileSlug: string;
+				}[];
 			};
 		}>;
 		countByProfile: import("@trpc/server").TRPCQueryProcedure<{
@@ -72355,6 +72525,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				facts: {
 					agentsConnected: number | null;
 					projectsCount: number | null;
+					spacesCount: number;
 					toolsInstalled: number | null;
 					waysIn: number | null;
 				};
@@ -73123,6 +73294,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					outcome?: "done" | "not_done" | undefined;
 					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
+					record?: unknown;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
 					status?: string | string[] | undefined;
@@ -73864,6 +74036,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						outcome?: "done" | "not_done" | undefined;
 						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
+						record?: unknown;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
 						status?: string | string[] | undefined;
@@ -74686,6 +74859,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					outcome?: "done" | "not_done" | undefined;
 					params?: Record<string, string> | undefined;
 					playbook?: string | undefined;
+					record?: unknown;
 					size?: "per_moment" | "per_thing" | undefined;
 					startsPaused?: true | undefined;
 					status?: string | string[] | undefined;
@@ -75424,6 +75598,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						outcome?: "done" | "not_done" | undefined;
 						params?: Record<string, string> | undefined;
 						playbook?: string | undefined;
+						record?: unknown;
 						size?: "per_moment" | "per_thing" | undefined;
 						startsPaused?: true | undefined;
 						status?: string | string[] | undefined;
@@ -76069,9 +76244,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				success: boolean;
 			};
 		}>;
-		setShowOperations: import("@trpc/server").TRPCMutationProcedure<{
+		setViewAs: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
-				showOperations: boolean;
+				viewAs: "admin" | "member" | "owner";
 			};
 			meta: object;
 			output: ConsoleView;
@@ -76141,6 +76316,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					compactMode?: boolean | undefined;
 					console?: {
 						showOperations?: boolean | undefined;
+						viewAs?: "admin" | "member" | "owner" | undefined;
 					} | undefined;
 					declinedSetupOffers?: string[] | undefined;
 					defaultView?: "grid" | "list" | "timeline" | undefined;
@@ -80478,6 +80654,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				entityId: string;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
@@ -80539,6 +80716,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			input: void;
 			meta: object;
 			output: RendererPackChoices;
+		}>;
+		coverage: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				covered: boolean | null;
+				reasonCode: string | null;
+			};
 		}>;
 		hostModuleManifest: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -85328,6 +85513,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					status: string;
 					title: string;
 				} | null | undefined;
+				led?: boolean | undefined;
 				loop: GoalLoopSettings;
 				methodVersion: string;
 				movedAt?: string | null;
@@ -85512,6 +85698,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				status: "unchanged" | "updated";
 				track: TrackView;
 			};
+		}>;
+		setLead: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				id: string;
+				lead: boolean;
+				sessionId: string;
+			};
+			meta: object;
+			output: SessionHoldResult;
 		}>;
 		setParams: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -87895,6 +88090,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							outcome?: "done" | "not_done" | undefined;
 							params?: Record<string, string> | undefined;
 							playbook?: string | undefined;
+							record?: unknown;
 							size?: "per_moment" | "per_thing" | undefined;
 							startsPaused?: true | undefined;
 							status?: string | string[] | undefined;
@@ -88632,6 +88828,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 								outcome?: "done" | "not_done" | undefined;
 								params?: Record<string, string> | undefined;
 								playbook?: string | undefined;
+								record?: unknown;
 								size?: "per_moment" | "per_thing" | undefined;
 								startsPaused?: true | undefined;
 								status?: string | string[] | undefined;

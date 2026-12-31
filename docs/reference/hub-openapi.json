@@ -3293,7 +3293,15 @@
           },
           "setup": { "$ref": "#/components/schemas/ProposalSetup" },
           "fate": { "$ref": "#/components/schemas/ProposalFate" },
-          "waits": { "$ref": "#/components/schemas/ProposalWaits" }
+          "waits": { "$ref": "#/components/schemas/ProposalWaits" },
+          "viewerCanReview": {
+            "type": "boolean",
+            "description": "May the person reading decide this proposal? Absent on an agent's key."
+          },
+          "viewerCanReviewReason": {
+            "type": "string",
+            "description": "Why, or why not: e.g. `owner`, `admin`, `session-only`, `not-authorized: requires <role>`."
+          }
         },
         "required": [
           "id",
@@ -3525,7 +3533,15 @@
           },
           "setup": { "$ref": "#/components/schemas/ProposalSetup" },
           "fate": { "$ref": "#/components/schemas/ProposalFate" },
-          "waits": { "$ref": "#/components/schemas/ProposalWaits" }
+          "waits": { "$ref": "#/components/schemas/ProposalWaits" },
+          "viewerCanReview": {
+            "type": "boolean",
+            "description": "May the person reading decide this proposal? Absent on an agent's key."
+          },
+          "viewerCanReviewReason": {
+            "type": "string",
+            "description": "Why, or why not: e.g. `owner`, `admin`, `session-only`, `not-authorized: requires <role>`."
+          }
         },
         "required": [
           "id",
@@ -18231,6 +18247,17 @@
           {
             "schema": {
               "type": "string",
+              "enum": ["me"],
+              "description": "`me`: only the proposals the person reading may decide themselves (the same answer as each row's `viewerCanReview`). `total` counts the same rows, and the reply's `decidable` says whether it is exact. Not applied for an agent's key."
+            },
+            "required": false,
+            "description": "`me`: only the proposals the person reading may decide themselves (the same answer as each row's `viewerCanReview`). `total` counts the same rows, and the reply's `decidable` says whether it is exact. Not applied for an agent's key.",
+            "name": "decidable",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Only the intent actions sent to this person or company (entity id): the sends an app or an agent asked for through `POST /capabilities/execute` with `input.to`, e.g. those waiting for approval on a lead. A filter on the same floor and key grant."
             },
             "required": false,
@@ -18292,18 +18319,43 @@
                       "type": "number",
                       "description": "Effective offset after clamping."
                     },
+                    "total": {
+                      "type": "number",
+                      "description": "How many proposals match, not the size of the page. With `decidable=me`, how many the caller may decide."
+                    },
+                    "decidable": {
+                      "type": "object",
+                      "properties": {
+                        "applied": {
+                          "type": "boolean",
+                          "description": "False for an agent's key: the list is then unfiltered."
+                        },
+                        "totalIsExact": {
+                          "type": "boolean",
+                          "description": "False when more proposals match than are judged in one read (the newest 1000): `total` is then a floor (at least), and older ones are not in any page."
+                        }
+                      },
+                      "required": ["applied", "totalIsExact"],
+                      "description": "Present when `decidable=me` was asked."
+                    },
                     "hasMore": {
                       "type": "boolean",
                       "description": "True when at least one row exists past this page — the signal that distinguishes a full page from the end of the queue."
                     }
                   },
-                  "required": ["proposals", "limit", "offset", "hasMore"]
+                  "required": [
+                    "proposals",
+                    "limit",
+                    "offset",
+                    "total",
+                    "hasMore"
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "Malformed sessionId/workspaceId/recipient/proposalIds, or unknown status / view",
+            "description": "Malformed sessionId/workspaceId/recipient/proposalIds, or unknown status / view / decidable",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
@@ -26010,6 +26062,7 @@
                                         "minimum": 1,
                                         "maximum": 200
                                       },
+                                      "record": {},
                                       "unless": {
                                         "type": "object",
                                         "properties": {
@@ -26161,6 +26214,7 @@
                                     "minimum": 1,
                                     "maximum": 200
                                   },
+                                  "record": {},
                                   "unless": {
                                     "type": "object",
                                     "properties": {
@@ -32282,6 +32336,7 @@
                                         "minimum": 1,
                                         "maximum": 200
                                       },
+                                      "record": {},
                                       "unless": {
                                         "type": "object",
                                         "properties": {
@@ -32433,6 +32488,7 @@
                                     "minimum": 1,
                                     "maximum": 200
                                   },
+                                  "record": {},
                                   "unless": {
                                     "type": "object",
                                     "properties": {
@@ -40427,6 +40483,7 @@
                               "minimum": 1,
                               "maximum": 200
                             },
+                            "record": {},
                             "unless": {
                               "type": "object",
                               "properties": {

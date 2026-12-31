@@ -1,5 +1,5 @@
 /**
- * Display › Renderers › Packs: the pod's renderer packs and who draws what
+ * Settings › Renderers › Packs: the pod's renderer packs and who draws what
  * (decision d69849d3), as ONE pure view over `renderers.status` (its `packs`
  * and `choices`). The card draws it; the one write is `renderers.setChoices`
  * (a patch) and the one removal `renderers.removePack`, both a person's act.
@@ -16,8 +16,8 @@
  *
  * The Packs card shows only with two packs or more: with one pack there is
  * nothing to manage and Synap's card above already names the pack. Who
- * draws what is the page's own tab (`RENDERERS_TAB_PARAM` = `WHO_DRAWS_TAB`,
- * deep-linkable): with one pack it invites to add a second.
+ * draws what is the page's last section (deep-linkable, below): with one pack
+ * it invites to add a second.
  */
 
 import {
@@ -34,13 +34,8 @@ import {
 } from "../../../../_lib/object/content/local-pack/local-pack-model";
 import { SYNAP_RENDERERS_SLUG } from "./renderers-model";
 
-/**
- * Display › Renderers' tabs live in the address (`UrlTabs`), so a link lands
- * on one: `?tab=who-draws`. The first tab (the renderers themselves) is the
- * address with no `tab`.
- */
+/** `?tab=who-draws` on Settings › Renderers: arrive on "What draws each type". */
 export const RENDERERS_TAB_PARAM = "tab";
-export const RENDERERS_TAB = "renderers";
 export const WHO_DRAWS_TAB = "who-draws";
 
 /** One installed pack, as the Packs list draws it. */

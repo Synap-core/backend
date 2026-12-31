@@ -8,7 +8,7 @@
  * the proposal filer, the entity/relation writers, the event bus, and the
  * connection rule (`resolveConnectionSyncDecision`).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,6 +117,9 @@ vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
 // readers from the database; its own suite is the real-path pglite test.
 vi.mock("./private-landing.js", () => ({
   keepConnectionRecordsPrivate: vi.fn(async () => false),
+  // Matching on records the owner alone reads: its own suite is the real-path test.
+  privateMatchingFor: vi.fn(async () => null),
+  readerOfOwner: vi.fn(async (c: { owner: string }) => c.owner),
 }));
 vi.mock("./sync-state-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sync-state-store.js")>();
@@ -336,6 +339,7 @@ vi.mock("@synap/database", async (importOriginal) => {
 });
 
 import type { CompositeProposalOperation } from "@synap-core/types/proposals";
+import { privateMatchingFor } from "./private-landing.js";
 import {
   runConnectionSync,
   enqueueConnectionSync,
@@ -805,6 +809,41 @@ describe("steady run after an approved first import", () => {
   });
 });
 
+describe("a personal connection's adopted record", () => {
+  it("is asked again before the link is written on it: a record others read gets none", async () => {
+    h.state.event = { phase: "synced", cursor: "2026-09-10T00:00:00.000Z" };
+    h.decision.mockResolvedValue({ verdict: "auto", source: "rule" });
+    h.entityRows = [
+      {
+        id: "existing-ev1",
+        title: "Renamed meeting",
+        properties: { googleEventId: "ev1", startDate: "2026-01-01T08:00:00Z" },
+      },
+    ];
+    vi.mocked(privateMatchingFor).mockResolvedValue({
+      prime: async () => {},
+      // The batch read earlier said it is the owner's alone ...
+      classify: async (id: string | null) => (id ? "own" : "none"),
+      // ... the read right at the write says others read it now.
+      guardFor: () => async () => "held",
+      heldRecord: async () => null,
+      notOwn: async () => new Set<string>(),
+      remember: () => {},
+      flush: async () => {},
+    } as never);
+    try {
+      await runConnectionSync({ provider: "google" });
+    } finally {
+      vi.mocked(privateMatchingFor).mockImplementation(async () => null);
+    }
+    expect(h.register).not.toHaveBeenCalledWith(
+      "existing-ev1",
+      "google",
+      "ev1"
+    );
+  });
+});
+
 describe("getConnectionSyncStatus", () => {
   it("names the profiles each kind writes and the ones that open in the source app", async () => {
     h.toolRows = [
@@ -1002,6 +1041,7 @@ describe("first run of a connection → ONE grouped import proposal", () => {
     const input = h.submit.mock.calls[0]![0];
     expect(input.connectionSync).toEqual({
       connectionId: "conn-1",
+      toolId: "tool-1",
       provider: "google",
       kinds: ["event", "email.thread", "contact"],
       keepSyncing: true,
@@ -1224,6 +1264,52 @@ describe("steady run under an auto rule", () => {
         type: "attended_by",
         userId: "u1",
       }),
+      "u1"
+    );
+  });
+
+  /** A personal connection's matching, answering what each case says. */
+  const personalWith = (over: Record<string, unknown> = {}) =>
+    ({
+      prime: async () => {},
+      classify: async (id: string | null) => (id ? "own" : "none"),
+      guardFor: () => async () => "own",
+      heldRecord: async () => null,
+      notOwn: async () => new Set<string>(),
+      remember: () => {},
+      flush: async () => {},
+      ...over,
+    }) as never;
+  afterEach(() => {
+    vi.mocked(privateMatchingFor).mockImplementation(async () => null);
+  });
+
+  it("a personal connection adds no edge to a record others read by the time the edges are written", async () => {
+    vi.mocked(privateMatchingFor).mockResolvedValue(
+      personalWith({
+        notOwn: async () => new Set(["id:email:jelle@acme-corp.io"]),
+      })
+    );
+    await runConnectionSync({ provider: "google" });
+    const touched = h.relCreate.mock.calls.map(
+      (c) => c[0] as { sourceEntityId: string; targetEntityId: string }
+    );
+    // The edges to the held record are not written; the others still are.
+    expect(touched.length).toBeGreaterThan(0);
+    expect(
+      touched.filter(
+        (e) =>
+          e.sourceEntityId === "id:email:jelle@acme-corp.io" ||
+          e.targetEntityId === "id:email:jelle@acme-corp.io"
+      )
+    ).toEqual([]);
+  });
+
+  it("the same run, with every end still the owner's alone, adds its edges", async () => {
+    vi.mocked(privateMatchingFor).mockResolvedValue(personalWith());
+    await runConnectionSync({ provider: "google" });
+    expect(h.relCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "attended_by" }),
       "u1"
     );
   });
@@ -2177,6 +2263,7 @@ describe("steady run with no auto rule", () => {
     const filed = h.submit.mock.calls[0]![0];
     expect(filed.connectionSync).toEqual({
       connectionId: "conn-1",
+      toolId: "tool-1",
       provider: "google",
       kinds: ["event"],
       keepSyncing: false,

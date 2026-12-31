@@ -11,10 +11,10 @@
  * shapes the pages read are declared here.
  */
 
-import {
-  START_STEP_IDS,
-  type StartStepId,
-  type StartValues,
+import type {
+  StartStepId,
+  StartStepState,
+  StartValues,
 } from "@synap-core/types/onboarding/start";
 import { navHref } from "../../../lib/console-nav";
 import type { PodCallResult } from "../../../lib/pod-trpc";
@@ -55,6 +55,8 @@ export interface StartState {
     progress?: { values?: { start?: StartValues } };
   } | null;
   next: StartStepId | null;
+  /** Every step and whether it is done (the pod derives it); [] for a member. */
+  steps?: readonly StartStepState[];
   /**
    * What the pod counted (a fact it derives); null = it could not count. The
    * whole object is null for a member, who is not onboarded.
@@ -63,6 +65,8 @@ export interface StartState {
     agentsConnected: number | null;
     toolsInstalled: number | null;
     projectsCount: number | null;
+    /** Spaces someone made or installed on this pod. */
+    spacesCount?: number | null;
     waysIn: number | null;
   } | null;
   cloud: CloudState | null;
@@ -86,11 +90,11 @@ export function stepCountsOf(state: StartState): {
 
 /**
  * Each step's page, in the order the trail shows them: the work question
- * (`/start`), the tools, the first projects, the apps now approved, the
- * person's AI, then secure access (`/start/access`), then done (plan 07f25702, one flow).
+ * (`/start`), the tools, the first projects, the person's AI, then secure
+ * access (`/start/access`), then done (plan 07f25702, one flow).
  * `start:done` is never a page: an open journey whose next step is `done`
- * goes Home. The defaults page (`/start/defaults`) stays reachable but is no
- * longer a step on the trail. Add a step to `STEPS_WITH_PAGE` only together
+ * goes Home. The apps and defaults pages (`/start/apps`, `/start/defaults`)
+ * stay reachable but are no longer steps on the trail. Add a step to `STEPS_WITH_PAGE` only together
  * with its page: the guard in `start-shell.test.tsx` derives the existing
  * pages from `app/`.
  */
@@ -98,28 +102,14 @@ export const STEPS_WITH_PAGE: readonly StartStepId[] = [
   "start:intent",
   "start:tools",
   "start:projects",
-  "start:apps",
   "start:ai",
   "start:access",
 ];
 
-/** The page the defaults step lives on: reachable, off the trail. */
-const DEFAULTS_HREF = "/start/defaults";
-
 export function startStepHref(step: StepId): string {
   if (step === "start:intent") return "/start";
   if (step === "start:done") return navHref("home");
-  if (step === "start:defaults") return DEFAULTS_HREF;
-  if (STEPS_WITH_PAGE.includes(step)) {
-    return `/start/${step.slice("start:".length)}`;
-  }
-  return navHref("home", { start: step.slice("start:".length) });
-}
-
-/** Home's band reads `?start=<step>`: the step id, or null for anything else. */
-export function startBandStep(param: string | null): StartStepId | null {
-  if (!param) return null;
-  return START_STEP_IDS.find((id) => id === `start:${param}`) ?? null;
+  return `/start/${step.slice("start:".length)}`;
 }
 
 /** "Step N of M" — the trail every `/start` page shows. */
@@ -128,7 +118,7 @@ export function startStepNumber(step: StepId): {
   of: number;
 } {
   // `done` is not a step the person takes: the trail counts the pages. The
-  // defaults page is off the trail: it reads as the last step.
+  // apps and defaults pages are off the trail: they read as the last step.
   const of = STEPS_WITH_PAGE.length;
   const pages: readonly StepId[] = STEPS_WITH_PAGE;
   const at = pages.indexOf(step);
@@ -136,31 +126,34 @@ export function startStepNumber(step: StepId): {
 }
 
 /**
- * Where Home sends the person after a FAILED `startState` read: Home, with
- * the failure shown (never onboarding forced on a guess, never a calm Home
- * that hides the failure).
+ * Home while setup is under way: its "Get set up" card holds the steps. The
+ * param only says the card is coming, so Home keeps its place while the pod
+ * is asked; what the card shows is always the pod's answer.
  */
-export const START_UNAVAILABLE_HREF = navHref("home", { start: "unavailable" });
+export const HOME_SETUP_HREF = navHref("home", { start: "setup" });
 
 const HOME = navHref("home");
 
 /**
  * The root gate (`/`). A non-admin is never sent to onboarding (members are
  * not onboarded in v1): the read is not even consulted. An admin goes to
- * `/start` only when the pod says it is due.
+ * `/start` only for the first question; the steps after it are on Home
+ * (founder, 29 Dec 2026).
  */
 export function rootDestination(input: {
   role: ConsoleRole | null;
   read: PodCallResult<StartState> | null;
 }): string {
   if (input.role !== "admin" || !input.read) return HOME;
-  if (!input.read.ok) return START_UNAVAILABLE_HREF;
-  return input.read.data.due ? "/start" : HOME;
+  if (!input.read.ok) return navHref("home");
+  if (!input.read.data.due) return HOME;
+  return input.read.data.next === "start:intent" ? "/start" : HOME_SETUP_HREF;
 }
 
 /**
- * `/start` itself: reopen the step the person is at (reload, Home's
- * "Continue setup"), unless they came BACK to the first step to change it.
+ * `/start` itself: the first question, while it is open or when the person
+ * came BACK to change it. Past it, Home, whose card holds the other steps: a
+ * step page that records and reopens `/start` lands there too.
  */
 export function startPageDestination(input: {
   read: PodCallResult<StartState>;
@@ -168,13 +161,13 @@ export function startPageDestination(input: {
   backToIntent: boolean;
 }): { kind: "redirect"; href: string } | { kind: "render"; state: StartState } {
   const { read } = input;
-  if (!read.ok) return { kind: "redirect", href: START_UNAVAILABLE_HREF };
+  if (!read.ok) return { kind: "redirect", href: navHref("home") };
   const { next } = read.data;
   if (next === null || next === "start:done") {
     return { kind: "redirect", href: HOME };
   }
   if (next !== "start:intent" && !input.backToIntent) {
-    return { kind: "redirect", href: startStepHref(next) };
+    return { kind: "redirect", href: HOME_SETUP_HREF };
   }
   return { kind: "render", state: read.data };
 }
@@ -187,7 +180,7 @@ export function startPageDestination(input: {
 export function stepPageDestination(
   read: PodCallResult<StartState>
 ): { kind: "redirect"; href: string } | { kind: "render"; state: StartState } {
-  if (!read.ok) return { kind: "redirect", href: START_UNAVAILABLE_HREF };
+  if (!read.ok) return { kind: "redirect", href: navHref("home") };
   if (read.data.next === null || read.data.next === "start:done") {
     return { kind: "redirect", href: HOME };
   }
@@ -198,47 +191,38 @@ export function stepPageDestination(
   return { kind: "render", state: read.data };
 }
 
-// ── The "Continue setup" line ───────────────────────────────────────────────
+// ── The step still due ──────────────────────────────────────────────────────
 
 /**
- * Where the line is never drawn: the journey's own pages (they ARE the
- * setup) and sign-in. The console shell is not mounted on them today; the
- * model still refuses them, so a shell mounted wider never nags a person
- * about the step they are on.
+ * Where no step is reported: the journey's own pages (they ARE the setup)
+ * and sign-in.
  */
-const NO_SETUP_LINE_PATHS = ["/start", "/login"] as const;
+const NO_DUE_STEP_PATHS = ["/start", "/login"] as const;
 
-/** The console's "Continue setup" line: the step it names and where it leads. */
-export interface ContinueSetupLine {
+/** The setup step still due. */
+export interface DueSetupStep {
   step: StartStepId;
-  /** "Step n of of", the same count the `/start` trail shows. */
-  n: number;
-  of: number;
-  href: string;
 }
 
 /**
- * The line every console page shows while onboarding is due for this
- * person (founder, 19 Dec 2026: "we don't forget the user when they move
- * away from it"). Only `/` sent a person back to `/start`; a deep link, Home
- * included, said nothing. It reads the same `onboarding.startState` the root
- * gate reads, and the same rule: a pod admin, and the pod says `due`.
+ * The step a person still has due, from the same `onboarding.startState`
+ * the root gate reads, by the same rule: a pod admin, and the pod says
+ * `due`. The top bar's ⚠ and the security nudge wait on it.
  *
  * `read` is null while the pod has not answered in this page life, and when
- * the read FAILED: the line is a nudge, never the door, and a failed read is
- * never drawn as "setup is done" nor guessed as "setup is due" (Home's band
- * says the failure where the root gate lands). A journey whose next step is
- * `done` (or none) has nothing left the person can do: no line.
+ * the read FAILED: a failed read is never taken as "setup is done" nor
+ * guessed as "setup is due". A journey whose next step is `done` (or none)
+ * has nothing left the person can do: null.
  */
-export function continueSetupLine(input: {
+export function dueSetupStep(input: {
   role: ConsoleRole | null;
   pathname: string;
   read: Pick<StartState, "due" | "next"> | null;
-}): ContinueSetupLine | null {
+}): DueSetupStep | null {
   const { role, pathname, read } = input;
   if (role !== "admin" || !read || !read.due) return null;
   if (
-    NO_SETUP_LINE_PATHS.some(
+    NO_DUE_STEP_PATHS.some(
       (p) => pathname === p || pathname.startsWith(`${p}/`)
     )
   ) {
@@ -246,7 +230,7 @@ export function continueSetupLine(input: {
   }
   const step = read.next;
   if (step === null || !STEPS_WITH_PAGE.includes(step)) return null;
-  return { step, ...startStepNumber(step), href: startStepHref(step) };
+  return { step };
 }
 
 // ── S1 ──────────────────────────────────────────────────────────────────────

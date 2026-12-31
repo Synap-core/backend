@@ -5,9 +5,7 @@
  * Marketplace page (the modal, as everywhere the product proposes one).
  * Nothing to add draws nothing; a list that could not be read says so.
  */
-import { useRouter } from "next/navigation";
 import { Puzzle } from "lucide-react";
-import { OFFICIAL_SOURCE_ID } from "@synap-core/types/marketplace-source";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import { readableDescription } from "../../../../lib/marketplace";
 import {
@@ -15,8 +13,7 @@ import {
   ResourceRowError,
 } from "../../../(admin)/components/resource-row";
 import { SectionCard } from "../../../(admin)/components/section-card";
-import { catalogDetailHref } from "../../../(admin)/marketplace/_lib/catalog-model";
-import { useMarketplaceModal } from "../../../(admin)/marketplace/_lib/marketplace-modal";
+import { useGoToMarketplace } from "../../../(admin)/marketplace/_lib/marketplace-link";
 import { DEFAULT_HOME_CATALOGS } from "./copy";
 import type { DefaultHomeRead } from "./model";
 import { useCapped } from "./type-tiles";
@@ -33,8 +30,7 @@ export function Discover({
   retrying: boolean;
 }) {
   const t = useT(DEFAULT_HOME_CATALOGS);
-  const router = useRouter();
-  const market = useMarketplaceModal();
+  const goToMarketplace = useGoToMarketplace();
   const { rows, more } = useCapped(
     available.status === "ok" ? available.items : []
   );
@@ -59,15 +55,7 @@ export function Discover({
               primary={name}
               secondary={readableDescription(description) ?? undefined}
               onSelect={() =>
-                market
-                  ? market.open({ entry: { kind: "template", slug } })
-                  : router.push(
-                      catalogDetailHref({
-                        kind: "template",
-                        slug,
-                        source: OFFICIAL_SOURCE_ID,
-                      })
-                    )
+                goToMarketplace({ entry: { kind: "template", slug } })
               }
             />
           ))}

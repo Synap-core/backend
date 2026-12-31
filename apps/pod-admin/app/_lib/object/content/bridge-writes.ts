@@ -86,6 +86,8 @@
  *                     (`FrameWriteDoors.documentId`), answered `{ revision }`;
  *                     a deck changed since is denied with
  *                     `data.result: "conflict"`.
+ *   save_page       → documents.savePageLayout (frame contract 73), as
+ *                     `save_slides`, for a page's sections, columns and blocks.
  *
  * Every call carries the host's stamp, never the frame's: `viewContext`
  * (the frame's type and view, from which the pod re-resolves its trust),
@@ -998,6 +1000,9 @@ export interface FrameWriteDoors {
 /** What a frame reads when it saves slides of another document than its own. */
 export const NOT_THIS_DECK = "These are not the slides this page opened.";
 
+/** The same, for a page. */
+export const NOT_THIS_PAGE = "This is not the page this editor opened.";
+
 /** What a frame reads when it attaches a file on a page that is in no space. */
 export const ATTACH_NEEDS_SPACE =
   "A file is attached in a space: open the room from its space.";
@@ -1061,18 +1066,20 @@ async function attachForFrame(
 }
 
 /**
- * A deck → its document's one save door. A deck changed since it was read is
- * an answer the editor acts on, not a failure: `data.result: "conflict"`.
+ * What a person edited by hand → its document's one save door, and only for
+ * the document this frame was opened on. A document changed since it was read
+ * is an answer the editor acts on, not a failure: `data.result: "conflict"`.
  */
-async function saveSlidesForFrame(
-  client: BridgeClient,
-  payload: Extract<CellFrameWriteRequest, { op: "save_slides" }>["payload"],
-  doors: FrameWriteDoors
+async function saveEditedForFrame(
+  documentId: string,
+  doors: FrameWriteDoors,
+  notThisOne: string,
+  save: () => Promise<{ revision: number }>
 ): Promise<CellBridgeMutateResult> {
-  if (!doors.documentId || payload.documentId !== doors.documentId)
-    return { status: "denied", error: NOT_THIS_DECK, code: "FORBIDDEN" };
+  if (!doors.documentId || documentId !== doors.documentId)
+    return { status: "denied", error: notThisOne, code: "FORBIDDEN" };
   try {
-    const { revision } = await client.documents.saveSlides.mutate(payload);
+    const { revision } = await save();
     return { status: "approved", data: { revision } };
   } catch (err) {
     const e = err as WriteError;
@@ -1311,7 +1318,19 @@ export async function writeForFrame(
       case "act":
         return await actForFrame(client, request.payload, doors, request.lens);
       case "save_slides":
-        return await saveSlidesForFrame(client, request.payload, doors);
+        return await saveEditedForFrame(
+          request.payload.documentId,
+          doors,
+          NOT_THIS_DECK,
+          () => client.documents.saveSlides.mutate(request.payload)
+        );
+      case "save_page":
+        return await saveEditedForFrame(
+          request.payload.documentId,
+          doors,
+          NOT_THIS_PAGE,
+          () => client.documents.savePageLayout.mutate(request.payload)
+        );
       case "attach_file":
         return await attachForFrame(request.payload, request.lens, doors);
       default: {
