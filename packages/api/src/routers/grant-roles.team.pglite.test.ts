@@ -111,11 +111,18 @@ beforeAll(async () => {
       ('${ALICE}', 'owner'), ('${ADA}', 'admin'), ('${BOB}', 'member');
   `);
   // Leo administers the space under a narrower role: jobs, deleting included,
-  // and deleting documents (what sits it on Admin: deleting a record alone
-  // sits on Editor, which asks first for it).
+  // and reading and deleting documents (deleting them is what sits it on
+  // Admin: deleting a record alone sits on Editor, which asks first for it).
   const lead = await roles(ALICE).create({
     name: "Lead",
-    grant: { permissions: [...JOBS, "entity.job.delete", "document.delete"] },
+    grant: {
+      permissions: [
+        ...JOBS,
+        "entity.job.delete",
+        "document.read",
+        "document.delete",
+      ],
+    },
     forPeople: true,
   });
   LEAD = lead.id;
@@ -232,7 +239,8 @@ describe("team roles — giving one", () => {
   it("a space manager gives a role within their own: the seat points to it", async () => {
     const crew = await roles(ALICE).create({
       name: "Crew B",
-      grant: { permissions: JOBS },
+      // Documents named: what a role does not name follows its base.
+      grant: { permissions: [...JOBS, "document.read"] },
       forPeople: true,
     });
     await expect(
@@ -247,6 +255,33 @@ describe("team roles — giving one", () => {
       [SPACE, ED]
     );
     expect(rows).toEqual([{ role: "editor", team_role_id: crew.id }]);
+  });
+
+  it("a role that leaves a resource to its base is as wide as that base there", async () => {
+    // Editor writes documents; Leo's role reads and deletes them only.
+    const open = await roles(ALICE).create({
+      name: "Crew, documents left out",
+      grant: { permissions: JOBS },
+      forPeople: true,
+    });
+    const give = (actor: string) =>
+      roles(actor).give({
+        roleId: open.id,
+        userId: ED,
+        at: { kind: "space", workspaceId: SPACE },
+      });
+    await expect(give(LEO)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: expect.stringContaining("document.create"),
+      cause: { reasonCode: "ROLE_WIDER_THAN_GIVER" },
+    });
+    const { rows } = await q<{ team_role_id: string }>(
+      `select team_role_id from workspace_members where workspace_id = $1 and user_id = $2`,
+      [SPACE, ED]
+    );
+    expect(rows[0]!.team_role_id).not.toBe(open.id);
+    // CONTROL: the space's owner gives the same role.
+    await expect(give(ALICE)).resolves.toMatchObject({ given: true });
   });
 
   it("nobody gives a role wider than their own there", async () => {

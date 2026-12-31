@@ -9,6 +9,8 @@
  *  - An edit that makes a role wider asks the same at every place it is held:
  *    `update`, `setActs`, `setHiddenFields`, a template's update.
  *  - A field the giver's role hides stays hidden by what they make or give.
+ *  - A resource a role does not name follows its base, so it is compared as
+ *    that base; a project seat waiting for a yes is measured again then.
  *  - An invite gives what its inviter may give when it is accepted.
  *
  * Each refusal reads the row back (nothing written) and has a control beside
@@ -73,10 +75,14 @@ vi.mock("./synap-ai-ceiling.js", async (importOriginal) => ({
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { proposals, type db as database } from "@synap/database";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { grantRolesRouter } from "../routers/grant-roles.js";
 import { relationsRouter } from "../routers/relations.js";
 import { workspacesRouter } from "../routers/workspaces.js";
+import { dispatchProposalApproval } from "../routers/proposals/execution-registry.js";
+import { registerApproveExecutors } from "../routers/proposals/approve-executors.js";
+import { auditLog } from "../utils/audit-log.js";
 import { resolveExternalUserMapping } from "./external-user-mapping.js";
 import { applyTemplateTeamRoles } from "./template-team-roles.js";
 
@@ -94,6 +100,8 @@ const PRIVATE = randomUUID();
 const SITE = randomUUID(); // a project of JOBS_SPACE
 
 const JOBS = ["entity.job.read", "entity.job.create", "entity.job.update"];
+/** Jobs, with documents named: read only, never left to the role's base. */
+const CREW = [...JOBS, "document.read"];
 const PRICE = "job.price";
 const PHONE = "job.phone";
 
@@ -193,6 +201,7 @@ const ELSEWHERE = {
 let LEAD = "";
 
 beforeAll(async () => {
+  registerApproveExecutors();
   await h.client!.exec(pgliteAllTablesDdl());
   for (const file of [
     "0505_grant_roles_pod_wide.sql",
@@ -231,8 +240,8 @@ beforeAll(async () => {
   await seat(POD_ADMIN, OLGA, "owner");
   await seat(POD_ADMIN, ADA, "admin");
   await seat(POD_ADMIN, LIM, "admin");
-  // Lead: jobs only, never the price; deleting documents sits it on Admin.
-  LEAD = await role([...JOBS, "entity.job.delete", "document.delete"], {
+  // Lead: jobs, never the price; deleting documents sits it on Admin.
+  LEAD = await role([...CREW, "entity.job.delete", "document.delete"], {
     hides: [PRICE],
   });
   await seat(JOBS_SPACE, OLGA, "owner");
@@ -338,7 +347,7 @@ describe("a member role given by itself is measured as its default row", () => {
   });
 
   it("CONTROL: a manager on a narrower role still gives a role within their own", async () => {
-    const crew = await role(JOBS, { hides: [PRICE] });
+    const crew = await role(CREW, { hides: [PRICE] });
     const member = await person();
     await seat(JOBS_SPACE, member, "viewer");
     await expect(
@@ -348,6 +357,102 @@ describe("a member role given by itself is measured as its default row", () => {
         at: { kind: "space", workspaceId: JOBS_SPACE },
       })
     ).resolves.toMatchObject({ given: true });
+  });
+
+  it("a role that leaves a resource to its base is not given, nor made", async () => {
+    // Hides the price as Lead does; documents, not named, follow Editor.
+    const open = await role(JOBS, { hides: [PRICE] });
+    const member = await person();
+    await seat(JOBS_SPACE, member, "viewer");
+    const give = (actor: string) =>
+      roles(actor).give({
+        roleId: open,
+        userId: member,
+        at: { kind: "space", workspaceId: JOBS_SPACE },
+      });
+    const DOCUMENTS = {
+      ...WIDER,
+      message: expect.stringContaining("document.create"),
+    };
+    await expect(give(LEO)).rejects.toMatchObject(DOCUMENTS);
+    expect((await seatOf(JOBS_SPACE, member))?.team_role_id).toBeNull();
+    await expect(
+      roles(LIM).create({
+        name: "Documents left out",
+        grant: { permissions: JOBS },
+        forPeople: true,
+      })
+    ).rejects.toMatchObject(DOCUMENTS);
+    // CONTROL: an admin on the plain role gives it.
+    await give(ADA);
+    expect((await seatOf(JOBS_SPACE, member))?.team_role_id).toBe(open);
+  });
+
+  it("a request for a project seat is measured again when it is approved", async () => {
+    const asked = async (
+      asker: string,
+      to: string
+    ): Promise<typeof proposals.$inferSelect> => {
+      const [row] = await (h.db as typeof database)
+        .insert(proposals)
+        .values({
+          workspaceId: JOBS_SPACE,
+          targetType: "projectMember",
+          targetId: randomUUID(),
+          proposalType: "create",
+          subjectUserId: asker,
+          createdBy: asker,
+          status: "pending",
+          data: {
+            targetType: "projectMember",
+            changeType: "create",
+            data: { projectId: SITE, userId: to, role: "editor" },
+          },
+        } as never)
+        .returning();
+      return row!;
+    };
+    const approve = (proposal: typeof proposals.$inferSelect, userId: string) =>
+      dispatchProposalApproval(
+        {
+          proposal,
+          payload: proposal.data,
+          userId,
+          input: { proposalId: proposal.id },
+          ctx: { db: h.db, authenticated: true, userId },
+          deps: {
+            db: h.db,
+            isRequestShapedProposalData: () => true,
+            emitProposalReviewed: () => undefined,
+            reportProposalOutcome: () => undefined,
+            stampProjectMembership: async () => undefined,
+            resolveMessagingAccountForPlatform: async () => null,
+          },
+        } as never,
+        async () => undefined
+      );
+    /** The line the seat is written from (`projectMember.create.validated`). */
+    const handedOver = () =>
+      vi
+        .mocked(auditLog)
+        .mock.calls.filter(
+          ([line]) =>
+            line.subjectType === "projectMember" && line.phase === "validated"
+        ).length;
+    vi.mocked(auditLog).mockClear();
+    // Asked for by somebody whose role is narrower now: the owner's yes too.
+    await expect(
+      approve(await asked(LEO, await person()), OLGA)
+    ).rejects.toMatchObject(WIDER);
+    // Asked for by somebody who holds enough: not on a narrower one's yes.
+    await expect(
+      approve(await asked(ADA, await person()), LEO)
+    ).rejects.toMatchObject(WIDER);
+    expect(handedOver()).toBe(0);
+    // CONTROL: both hold enough, and the seat is handed over to be written.
+    vi.mocked(auditLog).mockResolvedValueOnce({ id: randomUUID() } as never);
+    await approve(await asked(ADA, await person()), OLGA);
+    expect(handedOver()).toBe(1);
   });
 
   it("a project seat: the same, an owner's seat of the project included", async () => {
@@ -499,7 +604,7 @@ describe("a field the giver's role hides", () => {
       roles(LIM).setHiddenFields({ id: LEAD, cannotSee: [] })
     ).rejects.toMatchObject(WIDER);
     expect((await stored(LEAD)).cannot_see).toEqual([PRICE]);
-    const other = await role(JOBS, { hides: [PRICE] });
+    const other = await role(CREW, { hides: [PRICE] });
     await expect(
       roles(LIM).setHiddenFields({ id: other, cannotSee: [PHONE] })
     ).rejects.toMatchObject(WIDER);
@@ -512,8 +617,8 @@ describe("a field the giver's role hides", () => {
   });
 
   it("is hidden by a role they give, else it is not given", async () => {
-    const shows = await role(JOBS);
-    const hides = await role(JOBS, { hides: [PRICE] });
+    const shows = await role(CREW);
+    const hides = await role(CREW, { hides: [PRICE] });
     const member = await person();
     await seat(JOBS_SPACE, member, "viewer");
     const give = (roleId: string) =>
@@ -522,7 +627,10 @@ describe("a field the giver's role hides", () => {
         userId: member,
         at: { kind: "space", workspaceId: JOBS_SPACE },
       });
-    await expect(give(shows)).rejects.toMatchObject(WIDER);
+    await expect(give(shows)).rejects.toMatchObject({
+      ...WIDER,
+      message: expect.stringContaining(PRICE),
+    });
     expect((await seatOf(JOBS_SPACE, member))?.team_role_id).toBeNull();
     await give(hides);
     expect((await seatOf(JOBS_SPACE, member))?.team_role_id).toBe(hides);
@@ -531,7 +639,7 @@ describe("a field the giver's role hides", () => {
   it("is hidden by a role they make", async () => {
     const made = await roles(LIM).create({
       name: "Made by a narrower admin",
-      grant: { permissions: JOBS },
+      grant: { permissions: CREW },
       forPeople: true,
     });
     expect((await stored(made.id)).cannot_see).toEqual([PRICE]);

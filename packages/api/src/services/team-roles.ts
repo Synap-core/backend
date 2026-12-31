@@ -14,7 +14,8 @@
  *    pod: a pod admin. Pod admins themselves are made in the pod-admin space,
  *    by the pod's owner: no team role is given there.
  *  - NOBODY makes or gives a role wider than their own at that place: every
- *    permission within theirs (`permissionWithin`), every answer no looser
+ *    permission within theirs, on what a role does EFFECTIVELY (a resource it
+ *    does not name follows its base: `effectiveOn`), every answer no looser
  *    than theirs (`answerWithin`), every field hidden from them hidden by it
  *    too, its base not above their seat (`podAdminRoleOutranks`). A member
  *    role given by itself (Admin, Editor, Viewer) is measured as its default
@@ -53,6 +54,10 @@ import {
 import {
   ANSWERED_ROLE_ACTS,
   answerWithin,
+  GRANT_ACTIONS,
+  GRANT_GATE_ACTIONS,
+  GRANT_SUBJECT_CATALOG,
+  GRANT_SUBJECTS_NOT_OFFERED,
   MEMBER_ROLES,
   memberRolePermissions,
   permissionWithin,
@@ -196,6 +201,55 @@ export async function hiddenFromGiver(
   return !own || own.owner ? [] : hiddenByRole(own.role.id);
 }
 
+type Permitting = Pick<RoleWidth, "permissions" | "base">;
+
+/** The resources a role may answer for: the catalog's, and any a role or its base names. */
+function resourcesOf(...roles: Permitting[]): string[] {
+  return [
+    ...new Set([
+      ...GRANT_SUBJECT_CATALOG.map((s) => s.subject),
+      ...Object.keys(GRANT_SUBJECTS_NOT_OFFERED),
+      ...roles
+        .flatMap((r) => [...r.permissions, ...memberRolePermissions(r.base)])
+        .map((p) => p.split(".")[0]!),
+    ]),
+  ].filter((s) => s !== "*");
+}
+
+/** Every act on a resource but reading it. */
+const writesOn = (resource: string): string[] =>
+  [...GRANT_ACTIONS.filter((a) => a !== "read"), ...GRANT_GATE_ACTIONS].map(
+    (a) => `${resource}.${a}`
+  );
+
+/**
+ * What a role EFFECTIVELY permits on a resource, as the checks answer it: what
+ * it says, when it names the resource; else, for a WRITE, what its base allows
+ * (`teamRoleWriteRefusal`). A read never follows the base: a role reads only
+ * what it names (`personGrantOf`).
+ */
+function effectiveOn(role: Permitting, resource: string): string[] {
+  if (role.permissions.includes("*")) return ["*"];
+  if (namesSubject(role.permissions, resource))
+    return role.permissions.filter((p) => p.split(".")[0] === resource);
+  const base = memberRolePermissions(role.base);
+  return base.includes("*")
+    ? writesOn(resource)
+    : base.filter((p) => p.split(".")[0] === resource && !p.endsWith(".read"));
+}
+
+/** What `role` permits, effectively, that `within` does not. */
+function permitsBeyond(role: Permitting, within: Permitting): string[] {
+  if (within.permissions.includes("*")) return [];
+  if (role.permissions.includes("*")) return ["*"];
+  return resourcesOf(role, within).flatMap((resource) => {
+    const outer = effectiveOn(within, resource);
+    return effectiveOn(role, resource).filter(
+      (p) => !permissionWithin(p, outer)
+    );
+  });
+}
+
 /** Why a role is wider than what the person holds, or null when it is not. */
 async function widerThan(
   own: Own | null,
@@ -203,11 +257,21 @@ async function widerThan(
 ): Promise<string | null> {
   if (!own) return "you hold no role here.";
   if (own.owner) return null;
-  const wider = role.permissions.filter(
-    (p) => !permissionWithin(p, own.permissions)
-  );
-  if (wider.length > 0)
-    return `your role does not allow ${wider.slice(0, 3).join(", ")}.`;
+  const wider = permitsBeyond(role, {
+    permissions: own.permissions,
+    base: own.role.base,
+  });
+  if (wider.length > 0) {
+    // Not named by the role: it comes from its base, so say how to narrow it.
+    const fromBase = wider.some(
+      (p) => p !== "*" && !namesSubject(role.permissions, p.split(".")[0]!)
+    );
+    return `your role does not allow ${wider.slice(0, 3).join(", ")}.${
+      fromBase
+        ? " What a role does not name follows its base: name it in the role to limit it."
+        : ""
+    }`;
+  }
   for (const act of ANSWERED_ROLE_ACTS)
     if (!answerWithin(roleAnswer(role, act), roleAnswer(own.role, act)))
       return `it answers "${act}" more loosely than your role does.`;
@@ -267,6 +331,37 @@ export async function assertMayGiveSeatRole(
 }
 
 /**
+ * May the person give this seat on the project: they administer it
+ * (`assertAnchorAdmin`), and hold at least the role given. THE check of a
+ * project seat, when it is asked for and again when the request is approved.
+ * A guest sees only what is shared with the project: the share doors' rule,
+ * not a role's.
+ */
+export async function assertMayGiveProjectSeat(
+  actorId: string,
+  projectId: string,
+  seatRole: string
+): Promise<void> {
+  const [project] = await db
+    .select({ workspaceId: projects.workspaceId, userId: projects.userId })
+    .from(projects)
+    .where(eq(projects.id, projectId))
+    .limit(1);
+  if (!project)
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "This project no longer exists.",
+    });
+  await assertAnchorAdmin(db, actorId, project);
+  if (seatRole === "guest") return;
+  await assertMayGiveSeatRole(
+    actorId,
+    { kind: "project", projectId, workspaceId: project.workspaceId },
+    seatRole
+  );
+}
+
+/**
  * May `giverId` still give this at the place, for a door that acts later or
  * for somebody else (an invite accepted, an account seated on a key owner's
  * behalf)? `null`: they hold no role there any more.
@@ -285,8 +380,7 @@ export async function stillWithin(
 
 /** Does `after` let its holders do or see anything `before` did not? */
 function widens(before: RoleWidth, after: RoleWidth): boolean {
-  if (after.permissions.some((p) => !permissionWithin(p, before.permissions)))
-    return true;
+  if (permitsBeyond(after, before).length > 0) return true;
   if (
     ANSWERED_ROLE_ACTS.some(
       (act) => !answerWithin(roleAnswer(after, act), roleAnswer(before, act))
@@ -296,20 +390,7 @@ function widens(before: RoleWidth, after: RoleWidth): boolean {
   const hides = new Set(after.cannotSee);
   if (before.cannotSee.some((f) => !hides.has(f))) return true;
   // Highest first: a lower index is a higher base.
-  if (MEMBER_ROLES.indexOf(after.base) < MEMBER_ROLES.indexOf(before.base))
-    return true;
-  // A resource a role no longer names follows its base (`teamRoleWriteRefusal`).
-  const byBase = memberRolePermissions(after.base);
-  return before.permissions.some((p) => {
-    const subject = p.split(".")[0]!;
-    if (subject === "*" || namesSubject(after.permissions, subject))
-      return false;
-    return byBase.some(
-      (b) =>
-        (b === "*" || b.split(".")[0] === subject) &&
-        !permissionWithin(b === "*" ? `${subject}.*` : b, before.permissions)
-    );
-  });
+  return MEMBER_ROLES.indexOf(after.base) < MEMBER_ROLES.indexOf(before.base);
 }
 
 /** Every place a role is held, a default row's included. */

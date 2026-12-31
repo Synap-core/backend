@@ -82,7 +82,7 @@ vi.mock("../utils/audit-log.js", () => ({ auditLog: vi.fn() }));
 // against real rows. This suite has no seats to read.
 vi.mock("../services/team-roles.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  assertMayGiveSeatRole: vi.fn(async () => undefined),
+  assertMayGiveProjectSeat: vi.fn(async () => undefined),
 }));
 // protectedProcedure's mutation middleware consults the split-brain guard,
 // which reads sync_generation from the live DB — stub it (same as
