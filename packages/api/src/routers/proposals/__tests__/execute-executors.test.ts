@@ -312,23 +312,15 @@ describe("(d) idempotency follows the prevailing already-APPROVED guard", () => 
     expect(block).toContain("alreadyApproved: true");
   });
 
-  it("cell/define keeps the guard in the one apply it delegates to, before the door", () => {
+  it("cell/define delegates to the one apply that holds the guard", () => {
     // backend#629: cell/define and the legacy widget/register share ONE apply
-    // (`applyCellDefineProposal`), so the guard lives there, not inline.
+    // (`applyCellDefineProposal`). That its guard comes before the door is run,
+    // not read: `executors/cell.typekey.test.ts`, "approving twice".
     const reg = EXECUTORS.indexOf('key: "cell/define"');
     expect(reg).toBeGreaterThan(-1);
     expect(EXECUTORS.slice(reg, reg + 600)).toContain(
       "applyCellDefineProposal("
     );
-    const fnStart = EXECUTORS.indexOf(
-      "export async function applyCellDefineProposal("
-    );
-    expect(fnStart).toBeGreaterThan(-1);
-    const fn = EXECUTORS.slice(fnStart, EXECUTORS.indexOf("\n}\n", fnStart));
-    const guardIdx = fn.indexOf("alreadyApproved: true");
-    expect(fn).toContain("ProposalStatus.APPROVED");
-    expect(guardIdx).toBeGreaterThan(-1);
-    expect(guardIdx).toBeLessThan(fn.indexOf("defineCell({"));
   });
 
   /** Executable mirror: second approve is a no-op run-wise. */
