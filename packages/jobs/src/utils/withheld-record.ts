@@ -1,9 +1,9 @@
 /**
  * THE RECORD A RUN IS NOT HANDED. A message starts the automations of who
  * reads its conversation (decision eff3f76e), whoever may read the record it is
- * filed on. When the automation's person may not read that record, the trigger
- * matcher hands the run the message alone: what the conversation shows, no
- * record (`messageInputWithoutRecord`), and marks the input.
+ * filed on. When not everybody who reads the run may read that record, the
+ * trigger matcher hands the run the message alone: what the conversation shows,
+ * no record (`messageInputWithoutRecord`), and marks the input.
  *
  * On a marked input a step that names the record FAILS and says why
  * (`refuseWithheldRecord`): an empty id would be written, or read as a filter.
