@@ -465,6 +465,7 @@ describe("new code written outside a person's browser session", () => {
     expect((await stored()).external_hosts).toEqual([API]);
 
     for (const silent of [reviewed, installed]) {
+      await h.client!.exec("delete from widget_definitions");
       await saveWithYes(reads(API));
       await write(silent);
       expect((await stored()).external_hosts).toBeNull();
@@ -473,6 +474,7 @@ describe("new code written outside a person's browser session", () => {
       { ...reviewed, sitesAllowedBy: "person" as const },
       { ...installed, sitesAllowedBy: "package" as const },
     ]) {
+      await h.client!.exec("delete from widget_definitions");
       await saveWithYes(reads(API));
       await write({ ...said, externalHosts: [OTHER] });
       expect((await stored()).external_hosts).toEqual([OTHER]);
