@@ -199,7 +199,7 @@ afterEach(() => {
 function answer(posture: string | null = null, mode = "optimistic") {
   h.answers.set("agentUsers.governance", { postures: { pod: posture } });
   h.answers.set("workspaces.list", [{ id: "w1", name: "Brand" }]);
-  h.answers.set("governanceRules.podMode", { mode });
+  h.answers.set("governanceRules.podMode", { mode, canManage: true });
   holds(null);
   h.answers.set("grantRoles.list", [
     {
@@ -375,10 +375,22 @@ describe("a connected AI", () => {
     // Keys are refused, never asked; deleting for good is not an ask yet.
     expect(asks.textContent).not.toMatch(/keys|Deleting for good/i);
     const door = asks.querySelector("a")!;
-    expect(door.getAttribute("href")).toBe("/settings/review");
+    expect(door.getAttribute("href")).toBe("/settings/pod");
     // A door that says so, in a new tab: the draft stays.
     expect(door.getAttribute("target")).toBe("_blank");
     expect(door.textContent).toContain("Change in Settings");
+  });
+
+  it("whoever may not change the pod's mode reads it, with no door they would be refused at", () => {
+    answer(null, "careful");
+    h.answers.set("governanceRules.podMode", {
+      mode: "careful",
+      canManage: false,
+    });
+    mount(chooser([{ permissions: NORMAL }]));
+    const asks = document.querySelector('[data-testid="chooser-asks"]')!;
+    expect(asks.querySelector("a")).toBeNull();
+    expect(asks.textContent).toContain("Your pod’s mode: Careful");
   });
 
   it("a failed read of how its writes land is the failure with Try again, never a guessed preset", () => {

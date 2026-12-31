@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   navItem,
   navSection,
-  sectionFor,
+  sectionPagesFor,
   type NavId,
   type NavItem,
 } from "../../../lib/console-nav";
@@ -87,7 +87,7 @@ function pagesOf(
   id: Hub,
   role: "admin" | "member" = "admin"
 ): readonly NavItem[] {
-  return sectionFor(navSection(id), role)?.pages ?? [];
+  return sectionPagesFor(navSection(id), role);
 }
 
 /** A dashboard over any pages: the model is the section's, not its ids'. */

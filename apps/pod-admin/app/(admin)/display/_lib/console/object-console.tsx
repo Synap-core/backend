@@ -355,7 +355,7 @@ export function ObjectConsole<K extends string>({
 /**
  * The item page's way back. Phone only (founder, 22 Dec 2026): ONE Back link
  * naming the section it was opened from, with its filters; desktop draws no
- * trail, the sidebar's Display section already lists the sections.
+ * trail, the sidebar already lists the sections.
  */
 export function ConsoleTrail({ back }: { back: ConsoleBack }) {
   return <Breadcrumbs crumbs={[{ label: back.label, href: back.href }]} />;

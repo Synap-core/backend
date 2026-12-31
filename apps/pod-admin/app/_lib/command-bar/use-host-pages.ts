@@ -2,8 +2,8 @@
 
 /**
  * Pod admin's pages for the bar's cell (`hostPages`, frame contract 41), for
- * the viewer the bar is mounted for: the console role and gate the sidebar
- * reads (`useConsoleRole`, `useConsoleGate`), the nav's own words
+ * the viewer the bar is mounted for: the console the sidebar reads
+ * (`useConsoleRole`, `useViewAs`), the nav's own words
  * (`useNavWords`: the vocabulary door for a kind-backed page, the shell
  * catalog for the rest), the scope sidebar's words for a scope's Home and
  * Settings, and the vocabulary's noun for the scope.
@@ -18,15 +18,15 @@ import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { useNavWords } from "../../(admin)/components/side-nav";
 import {
-  useConsoleGate,
   useConsoleRole,
+  useViewAs,
 } from "../../(admin)/components/side-nav-role";
 import { SCOPE_NAV_CATALOGS } from "../../(admin)/components/scope-nav/copy";
 import { hostPages, hostPagesScope } from "./host-pages";
 
 export function useHostPages(page: CommandBarContext): CommandBarPage[] {
   const role = useConsoleRole();
-  const opens = useConsoleGate();
+  const { viewAs } = useViewAs();
   const locale = useConsoleLocale();
   const nav = useNavWords();
   const t = useT(SCOPE_NAV_CATALOGS);
@@ -39,6 +39,9 @@ export function useHostPages(page: CommandBarContext): CommandBarPage[] {
     () => ({
       section: nav.section,
       page: nav.page,
+      settings: nav.settings,
+      settingsGroup: nav.settingsGroup,
+      settingsPage: nav.settingsPage,
       scopeRow: (row: "home" | "settings") =>
         t(row === "home" ? "scope.row.home" : "scope.row.settings"),
       scope: (kind: "workspace" | "project") => resolveObjectNoun(kind, locale),
@@ -49,10 +52,10 @@ export function useHostPages(page: CommandBarContext): CommandBarPage[] {
     () =>
       hostPages({
         role,
-        opens,
+        viewAs,
         scope: scopeKind && scopeId ? { kind: scopeKind, id: scopeId } : null,
         words,
       }),
-    [role, opens, scopeKind, scopeId, words]
+    [role, viewAs, scopeKind, scopeId, words]
   );
 }

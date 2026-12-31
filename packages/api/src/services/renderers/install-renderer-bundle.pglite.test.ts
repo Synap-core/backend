@@ -668,6 +668,8 @@ describe("the version and racing installs", () => {
   });
 
   it("records the part it runs (0524): public for a public part, null for a full bundle, and the read says which", async () => {
+    const statusPart = async () =>
+      (await readRendererStatus({ workspaceId: null })).bundle?.part;
     expect(await installedRendererBundlePart("synap-renderers")).toBeNull();
     await installRendererBundle(
       { ...bundle(), part: "public", partOf: "synap-renderers" },
@@ -681,6 +683,7 @@ describe("the version and racing installs", () => {
       ).rows;
     expect(await part()).toEqual([{ part: "public" }]);
     expect(await installedRendererBundlePart("synap-renderers")).toBe("public");
+    expect(await statusPart()).toBe("public");
     // The pod gained a plan: the full bundle replaces it, and says so.
     await installRendererBundle(bundle(), {
       userId: "user-1",
@@ -689,6 +692,7 @@ describe("the version and racing installs", () => {
     });
     expect(await part()).toEqual([{ part: null }]);
     expect(await installedRendererBundlePart("synap-renderers")).toBe("full");
+    expect(await statusPart()).toBe("full");
   });
 
   it("another install of the slug committing meanwhile: a retry-safe CONFLICT, nothing written", async () => {
@@ -899,6 +903,7 @@ describe("the reads", () => {
         version: "1.0.0",
         setSha256: def.setSha256,
         reactVersion: "19.2.3",
+        part: "full",
       },
       defaults: def.defaults,
       packs: [

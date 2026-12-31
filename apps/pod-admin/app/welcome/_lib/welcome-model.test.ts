@@ -4,8 +4,8 @@ import {
   accountsFact,
   aiFactOf,
   appsFact,
-  finishSetupLineDue,
   memberSetupSteps,
+  PERSONAL_STEP_IDS,
   WELCOME_STEP_IDS,
   type MemberSetupFacts,
   type Read,
@@ -343,28 +343,36 @@ describe("memberSetupSteps", () => {
   });
 });
 
-describe("finishSetupLineDue", () => {
-  const open = facts({ access: read({ passkeys: 0 }) });
-  it("is due while a step is open", () => {
-    expect(finishSetupLineDue(memberSetupSteps(open))).toBe(true);
+describe("which steps, and which one leads", () => {
+  const open = facts({
+    ai: read({ connected: 0 }),
+    access: read({ passkeys: 0 }),
+    apps: read({ offered: 2, connected: 0 }),
   });
-  it("is not due when every open step is skipped", () => {
-    expect(
-      finishSetupLineDue(
-        memberSetupSteps({ ...open, skipped: new Set(["access"]) })
-      )
-    ).toBe(false);
+
+  it("an admin's setup is the personal steps only, whatever the others read", () => {
+    const s = memberSetupSteps(
+      { ...open, accounts: { state: "loading" } },
+      { ids: PERSONAL_STEP_IDS }
+    );
+    expect(s.steps.map((x) => x.id)).toEqual(["ai", "access"]);
+    expect(s.current).toBe("ai");
   });
-  it("is not due while a step is checking or failed, even with another open", () => {
-    expect(
-      finishSetupLineDue(
-        memberSetupSteps({ ...open, accounts: { state: "loading" } })
-      )
-    ).toBe(false);
-    expect(
-      finishSetupLineDue(
-        memberSetupSteps({ ...open, apps: { state: "failed" } })
-      )
-    ).toBe(false);
+
+  it("the asked step leads and is live, before the ones listed above it", () => {
+    const s = memberSetupSteps(open, { first: "access" });
+    expect(s.current).toBe("access");
+    expect(s.steps.filter((x) => x.live).map((x) => x.id)).toEqual([
+      "apps",
+      "access",
+    ]);
+  });
+
+  it("an asked step already done leads nothing: the first still to do does", () => {
+    const s = memberSetupSteps(
+      { ...open, access: read({ passkeys: 1 }) },
+      { first: "access" }
+    );
+    expect(s.current).toBe("apps");
   });
 });

@@ -23,6 +23,7 @@
  */
 
 import { isUuid } from "../property-render/structured-value.js";
+import { isCellKey } from "../renderables/cell-key.js";
 
 export const FRAME_NAVIGATE_TYPE = "synap:navigate" as const;
 
@@ -214,6 +215,9 @@ export const FRAME_OPEN_KINDS = [
   // agent's name opens its page (keyed by the agent's user id).
   "run",
   "agent",
+  // One cell's own page, by its KEY (`isCellKey`), not an id: a cell has no
+  // uuid a page could know (frame contract 74).
+  "cell",
 ] as const;
 export type FrameOpenKind = (typeof FRAME_OPEN_KINDS)[number];
 
@@ -245,7 +249,7 @@ export interface FrameOpenMessage {
 
 /**
  * An open message, validated, or null: a kind of `FRAME_OPEN_KINDS` and a
- * uuid, or a kind of `FRAME_OPEN_SLUG_KINDS` and a slug, nothing else.
+ * uuid (a `cell`: its key), or a kind of `FRAME_OPEN_SLUG_KINDS` and a slug, nothing else.
  * Whatever else the frame put on the surface (a `url`, any placement but
  * `side`, a space) is dropped, never forwarded.
  */
@@ -272,18 +276,18 @@ export function parseFrameOpen(data: unknown): FrameOpenMessage | null {
       },
     };
   }
-  if (
-    !(FRAME_OPEN_KINDS as readonly string[]).includes(objectKind) ||
-    !isUuid(objectId)
-  ) {
+  if (!(FRAME_OPEN_KINDS as readonly string[]).includes(objectKind)) {
     return null;
   }
+  const isCell = objectKind === "cell";
+  if (typeof objectId !== "string") return null;
+  if (!(isCell ? isCellKey(objectId) : isUuid(objectId))) return null;
   return {
     type: FRAME_SURFACE_OPEN_TYPE,
     surface: {
       kind: "object",
       objectKind: objectKind as FrameOpenKind,
-      objectId: objectId.toLowerCase(),
+      objectId: isCell ? objectId : objectId.toLowerCase(),
       ...(surface.placement === "side" ? { placement: "side" as const } : {}),
     },
   };
@@ -349,7 +353,7 @@ export function parseFrameConnectSource(
  * Plain ES2015 in a string, like the SDK. It never contains a closing script
  * tag (a test pins that).
  */
-export const CELL_FRAME_LINK_DOOR = `(function () {
+const linkDoorScript = (readsTarget: boolean) => `(function () {
   "use strict";
   if (window.__synapLinkDoor) return;
   window.__synapLinkDoor = true;
@@ -374,8 +378,12 @@ export const CELL_FRAME_LINK_DOOR = `(function () {
     var newTab =
       event.type === "auxclick" ||
       event.button === 1 ||
-      !!(event.ctrlKey || event.metaKey || event.shiftKey) ||
-      anchor.getAttribute("target") === "_blank";
+      !!(event.ctrlKey || event.metaKey || event.shiftKey)${
+        readsTarget
+          ? ` ||
+      anchor.getAttribute("target") === "_blank"`
+          : ""
+      };
     try {
       parentWindow.postMessage(
         { type: "${FRAME_NAVIGATE_TYPE}", href: href, newTab: newTab },
@@ -386,3 +394,14 @@ export const CELL_FRAME_LINK_DOOR = `(function () {
   document.addEventListener("click", onLink, true);
   document.addEventListener("auxclick", onLink, true);
 })();`;
+
+/** The door a stored page gets. */
+export const CELL_FRAME_LINK_DOOR = linkDoorScript(true);
+
+/**
+ * The door a module cell gets. `target="_blank"` does not count as asking for
+ * a new tab: the document editor writes it on every link it draws. The
+ * renderer bundle's own door says the same, and stays quiet behind this one
+ * (this one hears the click first and cancels it).
+ */
+export const CELL_MODULE_FRAME_LINK_DOOR = linkDoorScript(false);

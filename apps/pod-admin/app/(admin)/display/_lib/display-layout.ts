@@ -1,5 +1,5 @@
 /**
- * How the Display page draws its lists: a gallery (the default) or a list,
+ * How the place frame draws its lists: a gallery (the default) or a list,
  * ONE choice for every tab (decision 284356a7), kept per PERSON in their
  * preferences (`uiPreferences.viewModes.display`, `preferences.getViewModes`
  * / `updateViewMode`), so it follows them to another computer. The pod
@@ -9,7 +9,7 @@
  */
 import type { ListLayout } from "../../components/view-switch";
 
-/** The `updateViewMode` context of the Display page. */
+/** The `updateViewMode` context of the place frame. */
 export const DISPLAY_VIEW_CONTEXT = "display" as const;
 
 /** What the page draws before the person chose. */

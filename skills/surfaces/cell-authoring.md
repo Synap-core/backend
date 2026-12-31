@@ -168,7 +168,7 @@ All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, p
 
 <!-- generated:frame-read-ops:start (scripts/docs/gen-reference.ts, from CELL_BRIDGE_READ_OPS and CELL_BRIDGE_CONTRACT_VERSION; do not edit, run `pnpm docs:reference`) -->
 
-Frame contract 73. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
+Frame contract 74. Every op a frame may declare in `reads` and ask with `window.synap.query(op, params)`, with the params it may carry. The host drops any other param and stamps the space and project itself.
 
 - `entities.list`: `profileSlug`, `facetSlug`, `includeDescendants`, `limit`, `offset`
 - `entities.count`: `profileSlug`, `facetSlug`, `includeDescendants`, `createdAfter`, `statuses`, `statusCategories`
@@ -351,9 +351,9 @@ Every cell reads what a session is, where it stands and how much it waits on. It
 | `playbook.scorecard` | `playbookId` (required)    | `{ runs: { total, closed, evaluated, reopened, instantiated, attached }, escalations, overrides, criteria: [{ key, statement, required, sessions, passed, failed, unmeasured, passRate, overrides }] }`: how this viewer's runs of it went. `passRate: null` = nothing measured, not 0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `project.pillars`    | `id` (a project, required) | `{ mainGoal, pillars, rootHealth }`: where the project stands, space by space. A part that could not be read is `{ status: "unavailable" }`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
-#### Open an object from an HTML page
+#### Open an object
 
-A page knows no address: no pod URL reaches the frame. To open a session, an entity, a document, a saved view, a playbook, a goal (`track`) or a proposal, ask the host by kind and id; it opens the object where it opens everywhere (the console's page, the app's route). Nothing comes back. Call it from a click: without one the host may ignore it.
+One call, in a module cell and in an HTML page alike: `window.synap.open(kind, id)`. A cell knows no address: no pod URL reaches the frame. To open a session, an entity, a document, a saved view, a playbook, a goal (`track`) or a proposal, ask the host by kind and id; it opens the object where it opens everywhere (the console's page, the app's route). Nothing comes back. Call it from a click: without one the host may ignore it. `window.synap.opens` lists the kinds; a kind's own page opens by its slug, `open("kind", "deal")`, and another cell by its key, `open("cell", "generated:weekly-pulse")`. In a component: `onClick: () => window.synap.open("entity", id)`.
 
 ```html
 <button id="open">Open the session</button>
@@ -403,9 +403,7 @@ await SynapWidget.mutate("create_relation", {
 #### Shell actions
 
 ```js
-SynapWidget.toast("Saved!", "success"); // 'success' | 'error' | 'info'
 SynapWidget.resize(document.body.scrollHeight); // resize the iframe to content height
-SynapWidget.updateContext({ viewId: "uuid" }); // update ambient context
 
 // Subscribe to live entity changes
 SynapWidget.subscribe("entity:changed", ({ entityId }) => {

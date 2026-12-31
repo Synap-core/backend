@@ -124,7 +124,7 @@ describe("the forecast is the bundle's cell", () => {
 
   it("no bundle: the plan note and the Health door, no Try again", () => {
     const out = forecast(status([], null));
-    expect(out).toContain("The disk forecast comes with a Synap plan");
+    expect(out).toContain("comes with a plan.");
     expect(out).toContain("All readings on Pod health");
     expect(out).toContain('href="/health"');
     expect(out).not.toContain("Try again");
@@ -136,7 +136,7 @@ describe("the forecast is the bundle's cell", () => {
       status([{ key: "cell:synap-renderers:board", runtime: "frame" }])
     );
     expect(out).toContain("renderers are older than the disk forecast");
-    expect(out).not.toContain("comes with a Synap plan");
+    expect(out).not.toContain("comes with a plan.");
     expect(out).toContain('href="/health"');
     expect(out).not.toContain("Try again");
     expect(out).not.toContain("<iframe");
@@ -149,7 +149,7 @@ describe("the forecast is the bundle's cell", () => {
       data: undefined,
     });
     expect(out).toContain("Try again");
-    expect(out).not.toContain("comes with a Synap plan");
+    expect(out).not.toContain("comes with a plan.");
   });
 });
 

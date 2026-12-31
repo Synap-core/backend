@@ -46,6 +46,7 @@ import {
   type RendererPackChoices,
 } from "@synap-core/types/renderables";
 import { grantReadPredicate } from "../../access/grant-read.js";
+import { RENDERER_BUNDLE_PUBLIC_PART } from "./renderer-bundle-part.js";
 import {
   readRendererPackChoices,
   readRendererPacks,
@@ -80,6 +81,11 @@ export interface RendererStatus {
     version: string;
     setSha256: string;
     reactVersion: string;
+    /**
+     * `public`: the pod holds only the pack's public part (no Synap plan), so
+     * a cell it lacks needs a plan, not an update. `full`: the whole bundle.
+     */
+    part: "full" | "public";
   } | null;
   /** The default pack's, by its cell KEY; the cell is `cell:<bundle.slug>:<key>`. `{}` with no pack. */
   defaults: RendererBundleDefaultsRow;
@@ -167,6 +173,7 @@ export async function readRendererStatus(
           version: bundle.version,
           setSha256: bundle.setSha256,
           reactVersion: bundle.reactVersion,
+          part: bundle.part === RENDERER_BUNDLE_PUBLIC_PART ? "public" : "full",
         }
       : null,
     defaults: bundle?.defaults ?? {},

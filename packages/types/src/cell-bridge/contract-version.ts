@@ -642,5 +642,14 @@
  *      declares `save_page` needs 73: an older pod refuses the op and the
  *      default, so it holds the bundle. And `files.image` takes `large`: a
  *      picture up to 10 MB, for a frame that makes it smaller itself.
+ *
+ *  74  one way to open an object: `window.synap.open(kind, id)` in a module
+ *      cell too, as an HTML page has it. The older `navigate` and `openPanel`
+ *      are read as `open` inside the frame (`frame-open-calls.ts`), so a cell
+ *      written with them opens on every host that answers
+ *      `synap:surface:open`. A host that shows no toast answers
+ *      `synap:unanswered`, which the frame says in its console. A cell that
+ *      calls `window.synap.open` from a module needs 74. And a `cell` opens
+ *      by its key (`isCellKey`), beside the kinds that open by id.
  */
-export const CELL_BRIDGE_CONTRACT_VERSION = 73;
+export const CELL_BRIDGE_CONTRACT_VERSION = 74;

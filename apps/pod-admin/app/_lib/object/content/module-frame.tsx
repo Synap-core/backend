@@ -71,7 +71,7 @@ import {
   type RefObject,
 } from "react";
 import { Button } from "@heroui/react";
-import { Maximize2, MousePointerClick } from "lucide-react";
+import { Maximize2 } from "lucide-react";
 import { useTheme } from "next-themes";
 import type { Locale } from "@synap-core/types/i18n";
 import { QueryClientContext } from "@tanstack/react-query";
@@ -81,7 +81,6 @@ import { personThemeFrameCss } from "../../../../lib/theme-frame";
 import { useThemeFrameCss } from "../../../../lib/use-theme-frame-css";
 import { useFrameNarrow } from "./use-frame-narrow";
 import { ResourceRowError } from "../../../(admin)/components/resource-row";
-import { PreviewState } from "../../../(admin)/display/_lib/console/preview-state";
 import { iconChangedBy } from "../../identity-mark/icon-act";
 import { showReceipt } from "../../receipt/decision-receipt-toast";
 import { typedDetail, type Receipt } from "../../receipt/decision-receipt";
@@ -109,6 +108,7 @@ import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { useFrameModuleDoor } from "./frame-module-door";
 import { FrameUnsavedGuard } from "./frame-unsaved";
 import { NotRun, useFullSize } from "./html-frame";
+import { FrameNeedsInput } from "./frame-needs-input";
 import {
   FillGrowsContext,
   FillRegionContext,
@@ -802,12 +802,7 @@ export function ModuleFrameEnd({
   if (end === "needs-input") {
     return (
       <div className="flex flex-col gap-3">
-        <PreviewState
-          kind="empty"
-          Icon={MousePointerClick}
-          title={t("renderer.needsInput")}
-          door={door}
-        />
+        <FrameNeedsInput door={door} />
         {failedContent}
       </div>
     );
@@ -1350,6 +1345,8 @@ export function ModuleFrame({
               // The person's theme, before the brand (`frameTokensWithBrand`).
               themeCss: personThemeFrameCss(),
               hotkeys,
+              // A clicked link comes to `useFrameLinkDoor`, below.
+              links: true,
               // A cell in review reaches no host, whatever it is granted.
               ...(reviewKey ? { review: true } : {}),
             }),

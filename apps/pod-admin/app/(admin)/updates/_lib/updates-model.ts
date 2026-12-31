@@ -15,7 +15,7 @@ import { en, fr } from "./copy";
 
 /**
  * The Pod updates cards other pages link to by `#id` (`page.tsx` sets them):
- * Building blocks › Renderers sends a person to Auto-update and to Update now.
+ * Settings › Renderers sends a person to Auto-update and to Update now.
  */
 export const AUTO_UPDATE_ANCHOR = "auto-update";
 export const UPDATE_NOW_ANCHOR = "update-now";

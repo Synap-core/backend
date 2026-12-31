@@ -29,7 +29,6 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, type ReactNode } from "react";
 import { navHref } from "../../../lib/console-nav";
-import { navWord } from "../components/copy";
 import { trpc } from "../../../lib/trpc";
 import { redirectToLoginIfUnauthorized } from "../../../lib/auth-redirect";
 import { formatRelative } from "../../../lib/format";
@@ -73,6 +72,7 @@ import { ViaChip } from "./_lib/via-chip";
 import { PodAppsCard } from "./_lib/pod-apps-card";
 import { applicationsT } from "./_lib/copy";
 import { MadeOnPodSection } from "./_lib/made-on-pod-section";
+import { useSettingsTitle } from "../components/use-settings-title";
 
 const DESCRIPTION =
   "Everything that connects to your pod, and what it can reach.";
@@ -91,6 +91,7 @@ export default function ApplicationsPage() {
 }
 
 function ApplicationsInner() {
+  const settingsTitle = useSettingsTitle("connectedApps");
   const t = applicationsT();
   const params = useSearchParams();
   const via: ViaFilter = parseVia(params.get("via")) ?? "all";
@@ -143,7 +144,7 @@ function ApplicationsInner() {
   return (
     <PageShell>
       <PageHeader
-        title={navWord("apps")}
+        title={settingsTitle}
         description={DESCRIPTION}
         actions={
           // Connecting is the member's own act (their key, their app), so it

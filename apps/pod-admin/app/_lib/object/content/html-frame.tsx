@@ -28,8 +28,10 @@ import {
   createCellBridgeHost,
   frameNetworkCodeRefusal,
   frameUsesTokens,
+  parseCellFrameMessage,
   resetFrameChannel,
   type CellBridgeEventLike,
+  type CellFrameErrorReason,
   type CellBridgeTarget,
   type CellFrameReview,
   type SurfaceContext,
@@ -72,6 +74,7 @@ import {
   type KeptPageReads,
   type KeptPageState,
 } from "./kept-page-reads";
+import { FrameNeedsInput } from "./frame-needs-input";
 import { useFrameLinkDoor } from "./frame-link-door";
 import { useFrameHotkeyDoor, useFrameHotkeys } from "./frame-hotkey-door";
 import { withWidgetCompat } from "./widget-compat";
@@ -326,6 +329,14 @@ export function HtmlFrame({
   const loads = useRef(0);
   const [run, setRun] = useState(0);
   const [left, setLeft] = useState(false);
+  // The page said it cannot go on (`SynapWidget.error`), and why. It holds for
+  // the document that said it: a new run, or a new srcdoc (a record to draw
+  // arrived), clears it.
+  const [ended, setEnded] = useState<{
+    run: number;
+    srcDoc: string;
+    reason?: CellFrameErrorReason;
+  } | null>(null);
   // The console's query cache keeps a page's answers between visits
   // (`kept-page-reads.ts`). Running a page does not depend on it: under a
   // host with no cache (a render outside the console's providers) the page
@@ -568,6 +579,19 @@ export function HtmlFrame({
     return () => window.removeEventListener("message", onMessage);
   }, [fits, fitKey, fitSize?.max, left, refusal, run]);
 
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const frame = frameRef.current?.contentWindow;
+      if (!frame || event.source !== frame || event.origin !== "null") return;
+      const message = parseCellFrameMessage(event.data);
+      if (message?.type === "synap:error")
+        setEnded({ run, srcDoc, reason: message.reason });
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [run, srcDoc]);
+  const stopped = ended?.run === run && ended.srcDoc === srcDoc ? ended : null;
+
   if (refusal) {
     const t = frameT();
     return (
@@ -595,10 +619,24 @@ export function HtmlFrame({
       />
     );
   }
-  if (left) {
+  // The two reasons that are no failure, drawn as a module cell's are
+  // (`ModuleFrameEnd`).
+  if (!left && stopped?.reason === "needs-subject")
+    return <FrameNeedsInput door={refusedAction} />;
+  if (!left && stopped?.reason === "not-drawn") {
+    const t = frameT();
+    return (
+      <NotRun
+        mark={t("renderer.refused.mark")}
+        line={t("renderer.declined.line")}
+        action={refusedAction}
+      />
+    );
+  }
+  if (left || stopped) {
     return (
       <ResourceRowError
-        message={frameT()("left.line")}
+        message={frameT()(left ? "left.line" : "renderer.failed.step.stopped")}
         onRetry={() => {
           loads.current = 0;
           setRun((n) => n + 1);

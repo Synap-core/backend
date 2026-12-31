@@ -1,5 +1,5 @@
 /**
- * The Display page's "Needs attention" strip: what a tab found that a person
+ * The place frame's "Needs attention" strip: what a tab found that a person
  * should fix first, above the tabs, drawn ONLY when something needs it
  * (ui-composition: OMIT when nothing does). A source that could not be read
  * says so as its own item ("Couldn't check …"): a failed read is never

@@ -125,13 +125,13 @@ describe("a stored HTML page on its document page", () => {
     );
     const frame = iframes(out)[0]!;
     const srcdoc = unescape(attr(frame, "srcdoc")!);
-    expect(srcdoc).toContain("synap:navigate");
-    expect(srcdoc.indexOf("window.synap = Object.freeze")).toBeLessThan(
-      srcdoc.indexOf("synap:navigate")
+    // The door itself: the SDK before it names the same message.
+    const door = srcdoc.indexOf("window.__synapLinkDoor = true");
+    expect(door).toBeGreaterThan(
+      srcdoc.indexOf("window.synap = Object.freeze")
     );
-    expect(srcdoc.indexOf("synap:navigate")).toBeLessThan(
-      srcdoc.indexOf("entities.list',{profileSlug")
-    );
+    expect(srcdoc.slice(door)).toContain("synap:navigate");
+    expect(door).toBeLessThan(srcdoc.indexOf("entities.list',{profileSlug"));
     // Handing a link up is NOT a looser sandbox: the page still cannot open
     // windows or navigate the console.
     expect(attr(frame, "sandbox")).toBe("allow-scripts");
