@@ -27,7 +27,9 @@
  *   - every record it creates is looked up first, and one that may already be
  *     there leaves the choice to the pod's page ({@link hasATwin}).
  * The records created and their links are recorded by the approval, and the
- * pod's undo removes exactly those.
+ * pod's undo removes exactly those. The session it came from lists what it
+ * made, and an import run of the pod's own reaches its last step
+ * (`run-commit.ts`), as after any approval.
  *
  * A file or folder import (its review has steps to tick) keeps the pod's page
  * by `proposalPageOnlyReason`, asked by the verdict.
