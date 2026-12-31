@@ -726,7 +726,7 @@ jobs:
       # and the wait sits after the install. Same image (ghcr mirror, pinned by
       # digest), env and port as the Release gate's service.
       # The pull is tried 3 times. The container's name is this job's own, so a
-      # shared self-hosted host never loses another job's database; the last
+      # shared self-hosted host never loses another job's database; a later
       # step removes it (a `services:` container was removed by the runner).
       - name: Start the test database (in the background)
         env:
@@ -838,6 +838,10 @@ jobs:
           SYNAP_APP_REPO: Synap-core/app-bases
           CROSS_REPO_TOKEN: ${{ steps.setup.outputs.token }}
 
+      - name: Remove the test database
+        if: always()
+        run: docker rm -f -v "${TEST_PG:-}" >/dev/null 2>&1 || true
+
       - name: Upload this shard's reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -857,10 +861,6 @@ jobs:
         run: node scripts/test-ratchet-infra.mjs certain-red --report=coverage/test-ratchet --selection="$RUNNER_TEMP/selection/selection.json" --shard="$SHARD"
         env:
           SHARD: ${{ matrix.shard }}
-
-      - name: Remove the test database
-        if: always()
-        run: docker rm -f -v "${TEST_PG:-}" >/dev/null 2>&1 || true
 
   # INFRA-SUSPECT SHARDS (lane R, 29 Nov 2026; main run 46167404618 stayed red
   # 6.5 h on one sick runner). This job reads each shard's artifact (its
@@ -929,7 +929,7 @@ jobs:
       # and the wait sits after the install. Same image (ghcr mirror, pinned by
       # digest), env and port as the Release gate's service.
       # The pull is tried 3 times. The container's name is this job's own, so a
-      # shared self-hosted host never loses another job's database; the last
+      # shared self-hosted host never loses another job's database; a later
       # step removes it (a `services:` container was removed by the runner).
       - name: Start the test database (in the background)
         env:
@@ -996,6 +996,10 @@ jobs:
           TEST_RATCHET_CONCURRENCY: "2"
           TEST_RATCHET_SELECT: ${{ needs.changes.result == 'success' && needs.changes.outputs.select == 'true' && format('{0}/selection/selection.json', runner.temp) || '' }}
 
+      - name: Remove the test database
+        if: always()
+        run: docker rm -f -v "${TEST_PG:-}" >/dev/null 2>&1 || true
+
       - name: Upload this shard's re-run reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1003,10 +1007,6 @@ jobs:
           name: ratchet-rerun-shard-${{ matrix.shard }}
           path: coverage/test-ratchet/
           retention-days: 7
-
-      - name: Remove the test database
-        if: always()
-        run: docker rm -f -v "${TEST_PG:-}" >/dev/null 2>&1 || true
 
   # NEVER SKIPPED (2026-10-29, three CI tiers): a run whose tier runs no suite
   # (docs only, a same-tree queue entry) passes through the "Not affected"
