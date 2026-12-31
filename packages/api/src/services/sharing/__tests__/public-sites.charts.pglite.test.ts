@@ -459,6 +459,9 @@ describe("live charts", () => {
       expect(r.status).toBe(200);
       expect(r.json.data).toEqual([]);
       expect(r.json.unavailable.code).toBe("publisher_cannot_read");
+      // A visitor is told the data is not available, never why: nothing of the
+      // publisher's role is said.
+      expect(r.json.unavailable.message).toBe("This data is not available.");
       expect(h.reads).toBe(reads);
     } finally {
       expect((await publishedBy(A)).json.unavailable).toBeUndefined();

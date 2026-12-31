@@ -93,6 +93,7 @@ const STRANGER = "sam-no-seat";
 const SEATED = "sol-seated"; // a space editor, seated Viewer on two projects
 const OLD_SEAT = "olga-old-seat"; // a space viewer whose seat points to no role
 const LISTENER = "lou-listens"; // a space editor who never comments on one project
+const PROJECT_MEMBER = "mia-project-member"; // a space editor, seated Member on a project
 const AGENT = "scout-for-vera";
 const WS = randomUUID();
 const SESSION = randomUUID();
@@ -269,6 +270,16 @@ beforeAll(async () => {
     `insert into project_members (id, project_id, user_id, role, team_role_id) values ($1,$2,$3,'editor',$4)`,
     [randomUUID(), PROJECT, LISTENER, listens[0]!.id]
   );
+  // A space editor chosen Member on a project: that role is written on the seat.
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,'editor')`,
+    [randomUUID(), WS, PROJECT_MEMBER]
+  );
+  await q(
+    `insert into project_members (id, project_id, user_id, role, team_role_id)
+     values ($1,$2,$3,'viewer',(select id from grant_roles where system_key = 'member'))`,
+    [randomUUID(), PROJECT, PROJECT_MEMBER]
+  );
   await q(
     `insert into focus_sessions (id, user_id, workspace_id, goal) values ($1,$2,$3,'Plan the jobs')`,
     [SESSION, VIEWER, WS]
@@ -409,6 +420,22 @@ describe("a role on a project that never comments", () => {
       });
     expect(await messageCount()).toBe(before);
     expect(await codeOf(comment(LISTENER))).toBe("OK");
+  });
+});
+
+describe("a Member chosen on a project takes part there", () => {
+  it("comments on the project's document and record, and posts, as the space's role would let them; a Viewer chosen there is refused", async () => {
+    expect(await codeOf(comment(PROJECT_MEMBER, PROJECT_DOC))).toBe("OK");
+    expect(
+      await codeOf(
+        assertRoleMayInteract(PROJECT_MEMBER, "message.post", {
+          workspaceId: WS,
+          projectId: PROJECT,
+        })
+      )
+    ).toBe("OK");
+    // The control: the same space editor, chosen Viewer on the other project.
+    expect(await codeOf(comment(SEATED, POINTED_DOC))).toBe("FORBIDDEN");
   });
 });
 

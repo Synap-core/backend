@@ -54,6 +54,9 @@ const OWNER_SEAT_AGENT = "agent-of-the-owner-seat";
 const VIEWER_AGENT = "agent-of-custom-viewer";
 const SPACE_ONLY = "space-editor-not-in-project";
 const POD_ONLY = "pod-admin-not-in-project";
+const ADMIN_EDITS_SPACE = "project-admin-and-space-editor";
+const ADMIN_VIEWS_SPACE = "project-admin-and-space-viewer";
+const IN_SPACE = randomUUID(); // a project of the space WS
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -93,6 +96,25 @@ beforeAll(async () => {
       `insert into project_members (id, project_id, user_id, role, team_role_id) values ($1,$2,$3,$4,$5)`,
       [randomUUID(), PROJECT, user, role, teamRoleId]
     );
+  // A project in a space: a project admin from before who also holds a seat
+  // there keeps the board when that seat may change things, not when it views.
+  await q(
+    `insert into projects (id, user_id, workspace_id) values ($1,$2,$3)`,
+    [IN_SPACE, MAKER, WS]
+  );
+  for (const [user, spaceRole, spaceTeamRole] of [
+    [ADMIN_EDITS_SPACE, "editor", null],
+    [ADMIN_VIEWS_SPACE, "viewer", VIEWER_ROLE],
+  ] as const) {
+    await q(
+      `insert into project_members (id, project_id, user_id, role, team_role_id) values ($1,$2,$3,'admin',null)`,
+      [randomUUID(), IN_SPACE, user]
+    );
+    await q(
+      `insert into workspace_members (id, workspace_id, user_id, role, team_role_id) values ($1,$2,$3,$4,$5)`,
+      [randomUUID(), WS, user, spaceRole, spaceTeamRole]
+    );
+  }
   for (const [id, boss] of [
     [MAKER_AGENT, MAKER],
     [OWNER_SEAT_AGENT, OWNER_SEAT],
@@ -110,6 +132,16 @@ beforeAll(async () => {
     `insert into pod_members (id, user_id, pod_role) values ($1,$2,'admin')`,
     [randomUUID(), POD_ONLY]
   );
+});
+
+describe("a project admin from before, with a seat in the project's space", () => {
+  it.each([
+    [ADMIN_EDITS_SPACE, true, true], // the space's seat may change things: the board stays theirs
+    [ADMIN_VIEWS_SPACE, false, false], // the space's seat only views: it can only limit further
+  ] as const)("%s: writes %s, manages %s", async (who, writes, manages) => {
+    expect(await holdsProjectRole(who, IN_SPACE, "write")).toBe(writes);
+    expect(await holdsProjectRole(who, IN_SPACE, "manage")).toBe(manages);
+  });
 });
 
 describe("a project seat writes and manages by its role's base", () => {

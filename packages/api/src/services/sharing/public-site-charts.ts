@@ -105,8 +105,7 @@ const PUBLISHER_LEFT: PublicChartUnavailable = {
 
 const PUBLISHER_CANNOT_READ: PublicChartUnavailable = {
   code: "publisher_cannot_read",
-  message:
-    "This chart is no longer updated: the person who published it can no longer see what it counts.",
+  message: "This data is not available.",
 };
 
 export interface PublicChartView extends PublicChartSummary {
