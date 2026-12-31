@@ -434,6 +434,10 @@ export async function teamRoleOf(
   return seat ? roleOfSeat(database, seat) : null;
 }
 
+/** Can the role limit its holder: made for people, or an edited default row? */
+export const mayNarrow = (role: TeamRoleView): boolean =>
+  role.systemKey === null || isEditedDefault(role);
+
 /** What a person's team role answers for an act at a place. */
 export interface TeamRoleAnswer {
   answer: RoleAnswer;
@@ -462,14 +466,23 @@ export async function roleAnswerOf(
       role: await systemTeamRole(database, "owner"),
       seat: place.workspaceId ? "space" : "pod",
     };
-  const seats = await nearestSeats(database, personId, place);
+  const roles = [];
+  for (const seat of await nearestSeats(database, personId, place))
+    roles.push(await roleOfSeat(database, seat));
+  // A default seat on a project loosens nothing for somebody a role limits in
+  // the space, or at the pod: that role answers too.
+  if (roles.some((r) => r.seat === "project" && !mayNarrow(r.role))) {
+    const beneath = await teamRoleOf(database, personId, {
+      workspaceId: place.workspaceId,
+    });
+    if (beneath && mayNarrow(beneath.role)) roles.push(beneath);
+  }
   let held: TeamRoleAnswer | null = null;
-  for (const seat of seats) {
-    const { role } = await roleOfSeat(database, seat);
+  for (const { role, seat } of roles) {
     const answer = roleAnswer(role, act);
-    // Several project seats: the strictest answers.
+    // Several: the strictest answers.
     if (!held || !answerWithin(held.answer, answer))
-      held = { answer, role, seat: seat.kind };
+      held = { answer, role, seat };
   }
   return held;
 }
@@ -879,7 +892,11 @@ export async function teamRoleWriteRefusal(
       : [space];
     for (const place of places) {
       if (await holdsOwnerSeat(database, args.personId, place)) continue;
-      const held = await teamRoleOf(database, args.personId, place);
+      let held = await teamRoleOf(database, args.personId, place);
+      // A seat on a project that sets no limit here lifts none: the role in the
+      // space, or at the pod, is asked.
+      if (held?.seat === "project" && !limitsOn(held.role, req.subject))
+        held = await teamRoleOf(database, args.personId, space);
       if (!held || held.role.id === null) continue;
       // A default row narrows only once edited: unedited, it answers as the
       // seat's member role always has.
@@ -908,6 +925,20 @@ export async function teamRoleWriteRefusal(
     }
   }
   return null;
+}
+
+/**
+ * Does this role set a limit on the subject: one made for people, or a default
+ * row as an owner edited it, that names it and not everything? Only such a role
+ * on a project answers in front of the role in the space (`limitsReadsOf`, api
+ * `access/grant-read.ts`, is the same question of a read scope).
+ */
+function limitsOn(role: TeamRoleView, subject: string): boolean {
+  return (
+    mayNarrow(role) &&
+    !role.permissions.includes("*") &&
+    namesSubject(role.permissions, subject)
+  );
 }
 
 /** The rows a person changes only when they read them. */

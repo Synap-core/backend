@@ -832,9 +832,9 @@ function personScopeReadClause(
  *    their places;
  *  - a role that does not name it reads everything IN ITS PLACE, as a default
  *    role does, and says nothing about their other places;
- *  - a row filed in a project where they hold a seat is that role's to answer;
- *    filed in several, each of them must allow it, and the role in its space
- *    answers for a project where they hold none;
+ *  - a row filed in a project where their role limits the subject is that role's
+ *    to answer; filed in several, each of them must allow it, and the role in its
+ *    space answers for any other project: a default seat on one lifts no limit;
  *  - any other row: the role in its space (a role the record wears in another
  *    space changes nothing), its home space when it sits in none, else the one
  *    at the pod;
@@ -867,10 +867,16 @@ function personKeyReadClause(
     s && !namesSubject(permissions, s.subject)
       ? undefined
       : grantReadClause(table, { permissions }, userId);
+  /** A seat on a project that sets no limit here: it lifts none either. */
+  const limitsReadsOf = (scope: GrantScope) =>
+    names(scope) && !scope.permissions.includes("*");
   const filed = s?.filed;
   if (!filed) {
     // Everything in the scope's place, or what its role reads there.
-    const clauses = scopes.map((scope) =>
+    const places = scopes.filter(
+      (x) => !x.projectIds?.length || limitsReadsOf(x)
+    );
+    const clauses = places.map((scope) =>
       grantReadClause(
         table,
         names(scope) ? scope : { ...scope, permissions: ["*"] },
@@ -913,7 +919,9 @@ function personKeyReadClause(
     and(unseated, reads(person.podPermissions)),
   ];
   const place = or(...byPlace);
-  const seats = scopes.filter((x) => !!x.projectIds?.length);
+  const seats = scopes.filter(
+    (x) => !!x.projectIds?.length && limitsReadsOf(x)
+  );
   const seated = [...new Set(seats.flatMap((x) => [...x.projectIds!]))];
   // A guest seat reaches nothing here: where it answers, no other seat of
   // theirs does, so nothing else limits the row either.

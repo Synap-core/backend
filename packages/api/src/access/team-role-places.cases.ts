@@ -3,9 +3,10 @@
  * places: ONE table, read by the test of what they read and by the test of what
  * they change (`team-role-places.pglite.test.ts`), so the two never disagree.
  *
- * The nearest place answers: each project the record is filed in where they
- * hold a seat (all of them must allow it), the role in its space for a project
- * where they hold none, else the role in its space, else the one at the pod. A
+ * The nearest place answers: each project the record is filed in where their role
+ * limits records (all of them must allow it), the role in its space for any
+ * other project (a default seat on one lifts no limit), else the role in its
+ * space, else the one at the pod. A
  * role that does not name records sets no limit on them, in its own place.
  */
 
@@ -50,7 +51,13 @@ export const PLACE_ROLES = {
  * guest, or the pod admin's seat copied into a space (`copied`).
  */
 export type PlaceRole =
-  keyof typeof PLACE_ROLES | "default" | "admin" | "owner" | "guest" | "copied";
+  | keyof typeof PLACE_ROLES
+  | "default"
+  | "admin"
+  | "viewer"
+  | "owner"
+  | "guest"
+  | "copied";
 
 /** P, Q and R sit in space A (P runs through B too); N in no space. */
 type Project = "P" | "Q" | "R" | "N";
@@ -74,11 +81,6 @@ export interface PlaceCase {
   /** The default Viewer row, as an owner edited it (what a guest holds). */
   viewer?: readonly string[];
   allowed: boolean;
-  /**
-   * Whether they may change it, where that is not `allowed`: a view of a project
-   * is read from its project or its space, and changed by its space's role.
-   */
-  mayChange?: boolean;
   /**
    * The answer if a role on a project could only limit FURTHER than the role in
    * the space, never answer in front of it. Set only where that differs.
@@ -149,12 +151,13 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ["filed in both: each must allow it", deal("A", "P", "Q"), false],
     ["filed in both: a task passes both", task("A", "P", "Q"), true],
   ]),
-  ...ifProjectOnlyLimits(
-    false,
-    when({ A: "tasks", P: "documents" }, [
-      ["filed in P: P's role answers before the space's", deal("A", "P"), true],
-    ])
-  ),
+  ...when({ A: "tasks", P: "documents" }, [
+    [
+      "filed in P, whose role names no record: A still answers",
+      deal("A", "P"),
+      false,
+    ],
+  ]),
   ...when({ A: "tasks", P: "documents" }, [
     [
       "filed in P and in R, no seat in R: the space answers for R",
@@ -163,12 +166,9 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ],
     ["filed in R alone: the space answers", deal("A", "R"), false],
   ]),
-  ...ifProjectOnlyLimits(
-    false,
-    when({ A: "tasks", P: "default" }, [
-      ["a default seat on P answers before the space's", deal("A", "P"), true],
-    ])
-  ),
+  ...when({ A: "tasks", P: "default" }, [
+    ["a default seat on P lifts nothing", deal("A", "P"), false],
+  ]),
   ...when({ A: "tasks", P: "default" }, [
     ["and lifts nothing for a deal filed nowhere", deal("A"), false],
   ]),
@@ -294,8 +294,40 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ["nor is a view of P", page("view", "A", "P"), true],
   ]),
   ...when({ A: "noPages", P: "default" }, [
-    ["a view of P, limited in A: read through P", page("view", "A", "P"), true],
-  ]).map((c) => ({ ...c, mayChange: false })),
+    [
+      "a view of P, limited in A: nothing lifts it",
+      page("view", "A", "P"),
+      false,
+    ],
+  ]),
+  ...when({ A: "tasks", P: "viewer" }, [
+    ["a Viewer's seat on P lifts nothing: a deal", deal("A", "P"), false],
+    ["a Viewer's seat on P: a task", task("A", "P"), true],
+  ]),
+  ...when({ A: "tasks", P: "owner" }, [
+    ["nor does an owner's seat on P", deal("A", "P"), false],
+  ]),
+  ...when({ pod: "tasks", P: "default" }, [
+    ["limited at the pod: a deal of P in A", deal("A", "P"), false],
+    ["limited at the pod: a deal of P in no space", deal(null, "P"), false],
+    ["limited at the pod: a task of P", task("A", "P"), true],
+  ]),
+  ...when({ A: "default", P: "owner" }, [
+    ["no limit anywhere, an owner's seat on P", deal("A", "P"), true],
+  ]),
+  ...ifProjectOnlyLimits(
+    false,
+    when({ A: "tasks", P: "deals" }, [
+      [
+        "a role given on P that names deals answers there",
+        deal("A", "P"),
+        true,
+      ],
+    ])
+  ),
+  ...when({ A: "tasks", P: "deals" }, [
+    ["and says nothing of a deal filed nowhere", deal("A"), false],
+  ]),
   ...when({ A: "owner", P: "tasks" }, [
     [
       "nor what is homed in a space they own",

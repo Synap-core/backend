@@ -46,6 +46,7 @@ import {
   type TeamRolePlace,
   type TeamRoleSeat,
   type TeamRoleView,
+  mayNarrow,
   renewPersonGrants,
 } from "@synap/database";
 import {
@@ -147,7 +148,15 @@ async function ownAt(
       "owner"
   )
     return OWNER;
-  const held = await teamRoleOf(conn, actorId, place);
+  let held = await teamRoleOf(conn, actorId, place);
+  // A default seat on the project gives no more than the role that limits them
+  // in its space, or at the pod.
+  if (held?.seat === "project" && !mayNarrow(held.role)) {
+    const beneath = await teamRoleOf(conn, actorId, {
+      workspaceId: place.workspaceId,
+    });
+    if (beneath && mayNarrow(beneath.role)) held = beneath;
+  }
   if (at.kind === "pod" && podRole === "admin" && held?.seatRole !== "admin") {
     const admin = await systemTeamRole(conn, "admin");
     return {

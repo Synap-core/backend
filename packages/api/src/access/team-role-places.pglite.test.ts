@@ -40,6 +40,7 @@ import {
   grantOfScope,
   inArray,
   personGrantOf,
+  roleAnswerOf,
   runWithGrant,
 } from "@synap/database";
 import {
@@ -96,7 +97,8 @@ const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
 /** The seat's role column and pointer for a role of the table. */
 function seatOf(role: PlaceRole, atPod = false): [string, string | null] {
-  if (role === "owner" || role === "guest") return [role, null];
+  if (role === "owner" || role === "guest" || role === "viewer")
+    return [role, null];
   if (role === "copied" || role === "admin") return ["admin", null];
   if (role === "default") return [atPod ? "member" : "editor", null];
   const r = made.get(role)!;
@@ -352,24 +354,15 @@ describe("the same table answers for reading and for changing", () => {
     expect(await reads(c, person, id)).toBe(c.allowed);
   });
 
-  it("no case lets a person change what they do not read", () => {
-    const wrong = PLACE_CASES.filter(
-      (c) => (c.mayChange ?? c.allowed) && !c.allowed
-    );
-    expect(wrong.map((c) => c.name)).toEqual([]);
-  });
-
   it.each(CASES)("changes: %s", async (_title, c) => {
     const { person, ...row } = await world(c);
     // As the code answers it, not as the case says it.
     if (await changes(c, person, row))
       expect(await reads(c, person, row.id)).toBe(true);
-    expect(await changes(c, person, row)).toBe(c.mayChange ?? c.allowed);
+    expect(await changes(c, person, row)).toBe(c.allowed);
     // Whatever space the door names, the stored row's place answers.
     for (const named of Object.values(SPACES))
-      expect(await changes(c, person, row, named)).toBe(
-        c.mayChange ?? c.allowed
-      );
+      expect(await changes(c, person, row, named)).toBe(c.allowed);
   });
 });
 
@@ -799,6 +792,30 @@ describe("an agent with a key acts for the person: both must allow it", () => {
         expect(denied === null).toBe(allowed);
       })
     );
+  });
+});
+
+describe("what goes ahead without asking, on a project they own", () => {
+  const answer = async (seats: PlaceCase["seats"]) => {
+    const { person } = await world({
+      name: "acts",
+      seats,
+      record: { kind: "task", space: "A", filed: ["P"] },
+      allowed: true,
+    });
+    return (
+      await roleAnswerOf(db, "record.delete", person, {
+        workspaceId: SPACES.A,
+        projectIds: [PROJECTS.P],
+      })
+    )?.answer;
+  };
+
+  it("is theirs to do with no limiting role, and asks first with one", async () => {
+    expect(await answer({ A: "default", P: "owner" })).toBe("goes_ahead");
+    expect(await answer({ P: "owner" })).toBe("goes_ahead");
+    expect(await answer({ A: "tasks", P: "owner" })).toBe("asks_first");
+    expect(await answer({ pod: "tasks", P: "owner" })).toBe("asks_first");
   });
 });
 
