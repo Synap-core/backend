@@ -50,6 +50,12 @@ export interface MarketSource {
    * stops in between owes them; nothing else gives one back.
    */
   grantsOwed?: true;
+  /**
+   * Playbooks: the identity of the page this template last gave it
+   * (`playbooks/playbook-page.ts`). It stays when a person takes the page off,
+   * which is what says they did.
+   */
+  page?: string;
   /** The package version the row last converged to (install, or a reconcile
    *  pass whose managed fields all matched it), or null when unknown. */
   packageVersion: string | null;
@@ -168,6 +174,7 @@ export function readMarketSource(
     ...(typeof s.key === "string" ? { key: s.key } : {}),
     ...(s.created === true ? { created: true as const } : {}),
     ...(s.grantsOwed === true ? { grantsOwed: true as const } : {}),
+    ...(typeof s.page === "string" ? { page: s.page } : {}),
     packageVersion:
       typeof s.packageVersion === "string" ? s.packageVersion : null,
     ...(typeof s.comparatorVersion === "number"

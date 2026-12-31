@@ -87,7 +87,9 @@ export function codeHostRefusalKey(code: string | null): CodeHostRefusalKey {
  *   - the CP said `error`: never (the refusal is shown, the widget stays);
  *   - the CP said `connected`: at once, before the read answers (the next
  *     step proves it);
- *   - an account that reads connected, when this was a plain connect;
+ *   - an account that reads connected, when this was a plain connect, or,
+ *     for a person who came from an app, one connected at the broker whose
+ *     install waits on an admin (`pendingInstall`);
  *   - an ADD or a RECONNECT starts connected, so mount proves nothing: it
  *     moves on only for a NEW connection the wait saw (the hook's own
  *     `onChange`), or, for GitHub whose sign-in leaves the page, when the
@@ -99,9 +101,23 @@ export function connectAdvance(input: {
   fresh: boolean;
   result: CodeHostResult | null;
   pressed: boolean;
+  /** The account is connected at the broker, its install waits on an admin. */
+  pendingInstall?: boolean;
+  /** An app asked to be sent back once the person is connected. */
+  appReturn?: boolean;
+  /** This is the code-host (GitHub) flow: the only one a press mark proves. */
+  codeHost?: boolean;
 }): boolean {
   if (input.result?.kind === "error") return false;
   if (input.result?.kind === "connected") return true;
+  // An app is waiting for the person: the sign-in is done, and what still
+  // waits (an admin's yes) is no reason to keep them here. The same proof as
+  // a connected read: not by mount alone for an add or a reconnect.
+  if (input.appReturn && input.pendingInstall) {
+    // A press mark is GitHub's own (its sign-in leaves the page); a broker
+    // account never reads it, so a stale mark advances nothing there.
+    return !input.fresh || (input.pressed && input.codeHost === true);
+  }
   if (!input.connected) return false;
   return !input.fresh || input.pressed;
 }

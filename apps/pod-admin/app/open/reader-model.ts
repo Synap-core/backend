@@ -19,8 +19,8 @@
  *             page, which reads FULL SIZE by default (founder, 4 Dec 2026:
  *             the Full size state is the page, never a button in its body),
  *             and any object drawn by a cell that IS its page (frame
- *             contract 37, `presentation: page`: a channel's room, an entity
- *             drawn by its own renderer), which reads with NO bar: the host
+ *             contract 37, `presentation: page`: a channel's room, a cell
+ *             chosen for an object), which reads with NO bar: the host
  *             keeps only its window controls over the cell (`PageReader`)
  *   document  80% of the window from 1024px, at most 72rem, running text at
  *             the prose measure (page grammar §2): a document the console's
@@ -43,8 +43,8 @@ export interface ReaderSubject {
   /**
    * The object brings its own page: a document drawn by the renderers'
    * document page (Synap's editor), a stored HTML page run full size, or a
-   * cell that declares `presentation: page` (a channel's room, an entity's
-   * own renderer).
+   * cell that declares `presentation: page` (a channel's room, a cell chosen
+   * for an object).
    */
   page?: boolean;
 }

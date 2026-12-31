@@ -1571,8 +1571,32 @@ export function ConnectStep({
     answerFor: link.ask,
     add: flow.add,
     replaces: link.replaces,
+    // A person who came from an app signs in in a frame on this page (when
+    // the pod trusts the broker's host), so the sign-in ends here and `next`
+    // sends them back; the wait and its proofs are the same as for a tab.
+    frame: Boolean(link.appReturn),
   });
+  // Back to the app without connecting (a sign-in that failed or was closed):
+  // the pod names the address, only one the app registered.
+  const [backFailed, setBackFailed] = useState(false);
+  const backToApp = link.appReturn
+    ? {
+        failed: backFailed,
+        go: () => {
+          setBackFailed(false);
+          void utils.connectors.appReturn
+            .fetch({ app: link.appReturn!.app, return: link.appReturn!.url })
+            .then(
+              ({ href }) =>
+                href ? window.location.assign(href) : setBackFailed(true),
+              () => setBackFailed(true)
+            );
+        },
+      }
+    : undefined;
   const connected = connect?.view.kind === "connected";
+  // Connected at the broker, its install waiting on an admin's yes.
+  const pendingInstall = connect?.view.kind === "pending_install";
   // Adding or replacing an account: already connected is where it starts.
   const fresh = Boolean(flow.add || link.replaces);
   // What the Control Plane said on the way back (GitHub's sign-in is a
@@ -1581,7 +1605,15 @@ export function ConnectStep({
   // is gone). Read once: the mark is cleared when the step moves on.
   const result = readCodeHostResult(search);
   const [pressed] = useState(() => codeHostPressed());
-  const advance = connectAdvance({ connected, fresh, result, pressed });
+  const advance = connectAdvance({
+    connected,
+    fresh,
+    result,
+    pressed,
+    pendingInstall,
+    appReturn: Boolean(link.appReturn),
+    codeHost: isCodeHostProvider(service),
+  });
   useEffect(() => {
     if (advance) next();
     // `next` only reads the router and the link.
@@ -1661,6 +1693,7 @@ export function ConnectStep({
           withHeading={false}
           actionSize="md"
           viewerIsPodAdmin={isAdmin}
+          backToApp={backToApp}
         />
       )}
       <BackButton flow={flow} />

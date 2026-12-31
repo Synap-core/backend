@@ -51,6 +51,24 @@ export function proposalWhy({
   };
 }
 
+/** What the pod writes in a capture's summary itself: never the asker's words. */
+const POD_WROTE =
+  /^(Proposed (graph|plan): |It also names a record you cannot open)/;
+
+/**
+ * What the one who filed a capture says of it: its stored summary, which is
+ * never the title. Read from the stored envelope: `request.summary` is the
+ * pod's own title by the time the page has it. Null when they said nothing
+ * more than `reasoning` already does.
+ */
+export function captureNote(data: unknown, reasoning?: string): string | null {
+  const said = data as { summary?: unknown; _summary?: unknown } | null;
+  const text = [said?._summary, said?.summary]
+    .find((v): v is string => typeof v === "string" && v.trim() !== "")
+    ?.trim();
+  return !text || text === reasoning || POD_WROTE.test(text) ? null : text;
+}
+
 /**
  * The computer that made this write ask, when the pod says its COMPUTER's
  * pass decided (`askedBy`, the host step: the agent's own setting would have

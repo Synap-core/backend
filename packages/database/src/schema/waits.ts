@@ -36,7 +36,7 @@ export const waits = pgTable(
     /** The owner: the person the Wait acts for (read floor, fact floor). */
     userId: text("user_id").notNull(),
     workspaceId: uuid("workspace_id"),
-    /** `WaitSubjectType`: what waits (a transition subject, or an automation). */
+    /** `WaitSubjectType`: what waits (a transition subject, an automation, an observation). */
     subjectType: text("subject_type").$type<WaitSubjectType>().notNull(),
     subjectId: text("subject_id").notNull(),
     /** A part of the subject (a question's key, a stage); null = the subject itself. */

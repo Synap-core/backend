@@ -14,6 +14,7 @@
  * default: the traits first (`method: "profile"`), then the credential; a flow
  * that already shows the passkey data (one-step config) skips the first.
  */
+import { cleanLoginHint } from "@synap-core/types/sign-in";
 import type { SignInWay } from "@synap-core/types/vocabulary";
 import type { CloudNotice } from "../../../lib/cloud-sign-in";
 import {
@@ -180,11 +181,28 @@ function methodDisabled(result: SubmitFlowResult): boolean {
 }
 
 export async function joinWithSynapCloud(
-  input: { token: string; returnTo: string },
+  input: {
+    token: string;
+    returnTo: string;
+    /**
+     * The invited email, as the invite page shows it: passed to Synap Cloud as
+     * the OIDC `login_hint` (Kratos v1.3.1 `upstream_parameters`) so its
+     * sign-in opens with the address filled. A hint only: the gate still
+     * checks the verified email at the end.
+     */
+    email?: string;
+    /**
+     * `create`: the Control Plane says this address has no Synap Cloud
+     * account, so its sign-in opens on sign-up. Only a hint (Kratos v1.3.1
+     * passes `prompt` upstream); anything else, or none, lands on sign-in.
+     */
+    prompt?: "create";
+  },
   deps: JoinDeps
 ): Promise<JoinOutcome> {
   const started = await startFlow(input.returnTo, deps);
   if ("kind" in started) return started;
+  const hint = cleanLoginHint(input.email);
   // Kratos lists a provider button only when it can run the provider: a flow
   // without one means a submit would 404, so do not send the person there.
   if (!flowOffersCloud(started)) return { kind: "cloud-off" };
@@ -192,6 +210,14 @@ export async function joinWithSynapCloud(
     method: "oidc",
     provider: "cp",
     csrf_token: csrf(started),
+    ...(hint
+      ? {
+          upstream_parameters: {
+            login_hint: hint,
+            ...(input.prompt === "create" ? { prompt: "create" } : {}),
+          },
+        }
+      : {}),
     transient_payload: { invite_token: input.token },
   });
   if (sent.kind === "redirect") return { kind: "redirect", to: sent.to };

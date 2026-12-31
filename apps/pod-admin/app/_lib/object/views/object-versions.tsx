@@ -1,0 +1,381 @@
+"use client";
+
+/**
+ * Every object has two versions (founder, 30 Dec 2026), decided here once for
+ * the whole pod:
+ *
+ *   its page     when one was chosen for it (`versions-model.ts`): the cell or
+ *                page gets the whole view. The host draws no header, facts,
+ *                padding or card around it.
+ *   the normal   the object's usual page (`children`), unchanged, at
+ *   version      `?version=normal`. It never draws the chosen page a second
+ *                time: its body is the default one (`NormalVersionContext`).
+ *
+ * One small floating button, the host's, goes from one to the other. It is a
+ * link, so Back, a reload and a shared address all work. It comes first in the
+ * document (Tab reaches it before the page's own controls) and sits at the
+ * bottom right, clear of the controls a page cell leaves room for at its top
+ * (`hostInset`) and of the desktop app's window buttons. What stops the object
+ * from working is a mark on it, never a bar over the page.
+ *
+ * Nothing flashes: the frame's loading state shows until the choice is known.
+ * A page that cannot be drawn gives way to the normal version, with one line.
+ *
+ * Only a frame that is the object's full page (`ObjectFrame.full`) has two
+ * versions. Beside a page an object draws its normal version, but a chosen
+ * cell made to be a page (`presentation: page`) still takes the whole panel
+ * (`ObjectFrame.page`); a frame with neither draws `children`, always.
+ *
+ * No other file decides this (`__tripwires__/object-versions-one-rule.test.ts`).
+ */
+
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { AppWindow, SlidersHorizontal } from "lucide-react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import type { RendererSubject } from "@synap-core/types/renderer-resolution";
+import { useT } from "../../../../lib/i18n/locale-provider";
+import { editedHref } from "../../../../lib/use-replace-params";
+import { readerBodyClass } from "../../../open/reader-model";
+import { HomePage, HomeView } from "../../scope-home/scope-home";
+import {
+  FillBottomGapContext,
+  FillRegionContext,
+} from "../content/fill-height";
+import { WithCellPresentation, isPageCell } from "../content/page-cell-read";
+import { CellByKey, subjectIdentity } from "../content/rendered-object";
+import { NormalVersionContext, pickKeyOf } from "../content/renderer-pick";
+import type { FrameAnchor } from "../content/use-frame-context";
+import { framePackOf, useObjectRenderer } from "../content/use-object-renderer";
+import { documentTitleOf } from "../object-header";
+import type { ObjectFrame } from "./object-frame";
+import type { PageCellPlace } from "./page-window";
+import { en, fr } from "./versions-copy";
+import {
+  NORMAL_VERSION,
+  VERSION_PARAM,
+  opensNormal,
+  versionHref,
+} from "./versions-address";
+import { chosenPageOf } from "./versions-model";
+
+const CATALOGS = { en, fr };
+
+/** The host takes nothing of the page's top row: its button is at the foot. */
+const WHOLE_VIEW: PageCellPlace = {
+  placement: "page",
+  hostInset: { start: 0, end: 0 },
+};
+
+interface ObjectVersionsProps {
+  frame: ObjectFrame;
+  /** The object, as its window controls name it. */
+  kind: string;
+  id: string;
+  title: string;
+  /** What the one resolution reads the choice for. */
+  subject: RendererSubject;
+  workspaceId: string | null;
+  /** The frame's words while the choice is read. */
+  loading: string;
+  /** What stops the object from working (a missing connection, a pause). */
+  mark?: string | null;
+  /** `RenderedObject`'s: the object a cell is anchored to (a run). */
+  anchor?: FrameAnchor | null;
+  /** `RenderedObject`'s: the live room a cell may join (a board's document). */
+  roomDocumentId?: string | null;
+  /** The normal version. */
+  children: ReactNode;
+}
+
+export function ObjectVersions(props: ObjectVersionsProps) {
+  if (!props.frame.full && !props.frame.page) return <>{props.children}</>;
+  return <Versions key={pickKeyOf(props.subject)} {...props} />;
+}
+
+function onHashChange(run: () => void) {
+  window.addEventListener("hashchange", run);
+  return () => window.removeEventListener("hashchange", run);
+}
+
+function Versions({
+  frame,
+  kind,
+  id,
+  title,
+  subject,
+  workspaceId,
+  loading,
+  mark = null,
+  anchor,
+  roomDocumentId,
+  children,
+}: ObjectVersionsProps) {
+  const t = useT(CATALOGS);
+  const pathname = usePathname() ?? "";
+  const params = useSearchParams();
+  const hash = useSyncExternalStore(
+    onHashChange,
+    () => window.location.hash,
+    () => ""
+  );
+  const read = useObjectRenderer(subject, { workspaceId });
+  const chosen = chosenPageOf(read);
+  const [failed, setFailed] = useState(false);
+  // Waited for once. The normal version makes the same read: on a failed one,
+  // its mounting asks again, and waiting again would take it away for ever.
+  const [known, setKnown] = useState(false);
+  useEffect(() => {
+    if (chosen.state !== "loading") setKnown(true);
+  }, [chosen.state]);
+
+  const { full } = frame;
+  // Beside a page, the address is that page's.
+  const normal = !!full && opensNormal(params?.keys() ?? [], hash);
+  const drawable = chosen.state === "cell" || chosen.state === "surface";
+  // An address that pointed into the normal version becomes the normal
+  // version's own: closing the tab it named must not change the version.
+  const query = params?.toString() ?? "";
+  const names = normal && drawable && !params?.has(VERSION_PARAM);
+  useEffect(() => {
+    if (!names) return;
+    const href = editedHref(pathname, query, (next) =>
+      next.set(VERSION_PARAM, NORMAL_VERSION)
+    );
+    window.history.replaceState(null, "", href + window.location.hash);
+  }, [names, pathname, query]);
+  if (!full && !failed && chosen.state !== "cell") return <>{children}</>;
+  if (chosen.state === "loading" && !normal && !known)
+    return frame.loading(loading);
+
+  if (normal || failed || !drawable) {
+    // What it says about a page it could not show, and how to try again.
+    const said =
+      normal || chosen.state === "none" || chosen.state === "loading"
+        ? null
+        : chosen.state === "hidden"
+          ? { line: t("page.hidden"), retry: null }
+          : chosen.state === "unread"
+            ? {
+                line: t("page.unread"),
+                retry: (read.state !== "loading" && read.retry) || null,
+              }
+            : { line: t("page.failed"), retry: () => setFailed(false) };
+    return (
+      <NormalVersionContext.Provider
+        // Nothing chosen: the body reads as it always did.
+        value={
+          chosen.state === "none" || chosen.state === "loading"
+            ? null
+            : pickKeyOf(subject)
+        }
+      >
+        <div className="flex min-h-full flex-col">
+          {normal && drawable && (
+            <VersionLink
+              href={versionHref(pathname, params, "page")}
+              label={t("switch.toPage")}
+              Icon={AppWindow}
+            />
+          )}
+          {said && (
+            <p
+              role="status"
+              className="px-4 pt-3 text-center type-meta text-foreground/65"
+            >
+              {said.line}
+              {said.retry && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    onClick={said.retry}
+                    className="font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    {t("page.retry")}
+                  </button>
+                </>
+              )}
+            </p>
+          )}
+          <div className="min-w-0 flex-1">{children}</div>
+        </div>
+      </NormalVersionContext.Provider>
+    );
+  }
+
+  const button = full && (
+    <VersionLink
+      href={versionHref(pathname, params, "normal")}
+      label={mark ? t("switch.toNormalMark", { mark }) : t("switch.toNormal")}
+      Icon={SlidersHorizontal}
+      marked={mark !== null}
+    />
+  );
+  const giveUp = <WhenShown run={() => setFailed(true)} />;
+
+  if (chosen.state === "surface") {
+    const { surface } = chosen;
+    return (
+      <WholeView full={full} title={title} button={button}>
+        <FillBottomGapContext.Provider value={0}>
+          {surface.type === "view" ? (
+            <HomeView
+              viewId={surface.id}
+              title={chosen.title}
+              scope={{ workspaceId }}
+              failed={giveUp}
+            />
+          ) : (
+            // A page fills the view; a text document keeps its reading frame.
+            <div
+              className={
+                chosen.body === "html" ? undefined : readerBodyClass("document")
+              }
+            >
+              <HomePage
+                documentId={surface.id}
+                title={chosen.title}
+                failed={giveUp}
+              />
+            </div>
+          )}
+        </FillBottomGapContext.Provider>
+      </WholeView>
+    );
+  }
+
+  const { cellKey } = chosen;
+  const bundleSlug =
+    read.state === "resolved" ? framePackOf(read.status, cellKey) : undefined;
+  const cell = (place: PageCellPlace) => (
+    <CellByKey
+      key={cellKey}
+      cellKey={cellKey}
+      identity={subjectIdentity(subject, anchor)}
+      workspaceId={workspaceId}
+      title={title}
+      fill
+      page={place}
+      roomDocumentId={roomDocumentId}
+      fallback={giveUp}
+      // Beside a page that was refused, too.
+      basicDoor={giveUp}
+      {...(bundleSlug ? { bundleSlug } : {})}
+    />
+  );
+  return (
+    <WithCellPresentation cellKey={cellKey}>
+      {(presentation) =>
+        presentation.state === "loading" ? (
+          full ? (
+            frame.loading(loading)
+          ) : (
+            children
+          )
+        ) : frame.page && isPageCell(presentation) ? (
+          // A cell made to be a page keeps its window controls (Home, Share),
+          // as a conversation does.
+          full ? (
+            <div className="relative flex flex-col">
+              {button}
+              {frame.page({ kind, id, title, cell })}
+            </div>
+          ) : (
+            frame.page({ kind, id, title, cell })
+          )
+        ) : !full ? (
+          children
+        ) : (
+          <WholeView full={full} title={title} button={button}>
+            <FillRegionContext.Provider value>
+              {cell(WHOLE_VIEW)}
+            </FillRegionContext.Provider>
+          </WholeView>
+        )
+      }
+    </WithCellPresentation>
+  );
+}
+
+/** The whole view, edge to edge: the page and the host's one button. */
+function WholeView({
+  full,
+  title,
+  button,
+  children,
+}: {
+  full: ObjectFrame["full"];
+  title: string;
+  button: ReactNode;
+  children: ReactNode;
+}) {
+  const tabTitle = documentTitleOf(title);
+  useEffect(() => {
+    if (tabTitle) document.title = tabTitle;
+  }, [tabTitle]);
+  return (
+    <section
+      aria-label={title}
+      data-object-page=""
+      className={`relative flex flex-col ${full === "window" ? "h-dvh" : "h-full min-h-[420px]"}`}
+    >
+      <h1 className="sr-only">{title}</h1>
+      {button}
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The floating button, the same in both versions. It holds to the foot of what
+ * is in sight: the normal version scrolls, and a banner over the console (a
+ * device asking to be let in) pushes a whole view below the fold. Its parent is
+ * a column.
+ */
+function VersionLink({
+  href,
+  label,
+  Icon,
+  marked = false,
+}: {
+  href: string;
+  label: string;
+  Icon: typeof AppWindow;
+  marked?: boolean;
+}) {
+  return (
+    // First for the keyboard, drawn last.
+    <div className="pointer-events-none sticky bottom-0 z-20 order-last h-0">
+      <Link
+        href={href}
+        aria-label={label}
+        title={label}
+        data-version-switch=""
+        className="pointer-events-auto absolute bottom-3 right-3 z-20 flex h-9 w-9 items-center justify-center rounded-full bg-background/85 text-foreground/75 shadow-sm ring-1 ring-foreground/15 backdrop-blur-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      >
+        <Icon aria-hidden className="h-4 w-4" />
+        {marked && (
+          <span
+            aria-hidden
+            data-version-mark=""
+            className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-status-stale ring-2 ring-background"
+          />
+        )}
+      </Link>
+    </div>
+  );
+}
+
+/** Stands where the page would be: shown, the page could not be. */
+function WhenShown({ run }: { run: () => void }): ReactNode {
+  useEffect(() => run());
+  return null;
+}

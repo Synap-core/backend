@@ -227,6 +227,32 @@ describe("MembersSection", () => {
     expect(html.match(/data-member-facts/g)).toHaveLength(1);
   });
 
+  it("a length of time never shrinks beside a long text; the text is what gives way", () => {
+    const fieldDefs = {
+      entity: [
+        { id: "a", slug: "artist", valueType: "string", displayOrder: 0 },
+        {
+          id: "d",
+          slug: "durationSeconds",
+          valueType: "number",
+          displayOrder: 1,
+          uiHints: { label: "Duration" },
+        },
+      ],
+    };
+    const long = {
+      ...member(1, 0),
+      fields: [
+        { slug: "artist", value: "A very long artist name, ".repeat(8) },
+        { slug: "durationSeconds", value: 215.4 },
+      ],
+    };
+    pages = { 0: answer([long], 1, undefined, { fieldDefs }) };
+    const html = draw();
+    expect(html).toMatch(/class="shrink-0 whitespace-nowrap"[^>]*>3m 35s</);
+    expect(html).toMatch(/class="min-w-0 truncate"[^>]*>A very long artist/);
+  });
+
   it("with every member shown, offers nothing more", () => {
     pages = { 0: answer([member(1, 0)], 1) };
     expect(draw()).not.toContain("Show more");

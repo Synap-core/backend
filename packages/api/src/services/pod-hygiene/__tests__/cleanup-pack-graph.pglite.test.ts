@@ -28,6 +28,7 @@
 
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { randomUUID } from "node:crypto";
+import { pgliteTableDdl } from "../../../__tests__/pglite-ddl.js";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -263,7 +264,7 @@ vi.mock("../../../routers/relations.js", () => ({
   },
 }));
 
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import type { PgTable } from "drizzle-orm/pg-core";
 import {
   proposals,
   profiles,
@@ -305,20 +306,6 @@ const NOW = new Date("2026-09-14T00:00:00Z");
 const OLD = "2026-07-01T00:00:00Z";
 const LATER = "2026-09-13T00:00:00Z";
 const analysis = { verdict: "evidence" as const, claim: "Looks the same" };
-
-const BASIC =
-  /^(text|uuid|jsonb|json|boolean|integer|bigint|real|numeric|timestamp|date|varchar|double precision|smallint)/;
-
-function ddlFor(table: PgTable): string {
-  const cfg = getTableConfig(table);
-  const cols = cfg.columns.map((c) => {
-    const t = c.getSQLType();
-    const base = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
-    const type = t.endsWith("[]") && !base.endsWith("[]") ? `${base}[]` : base;
-    return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
-  });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
-}
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -532,7 +519,7 @@ beforeAll(async () => {
     playbookRuns,
     apiKeys,
   ]) {
-    await h.client!.exec(ddlFor(t as PgTable));
+    await h.client!.exec(pgliteTableDdl(t as PgTable));
   }
   registerPodHygieneExecutors();
 });

@@ -776,8 +776,8 @@ describe("the button", () => {
   });
 });
 
-describe("its pages first, when the document has some", () => {
-  const rows = () => [...panel().querySelectorAll("[data-its-pages] li")];
+describe("your pages first, when you made some", () => {
+  const rows = () => [...panel().querySelectorAll("[data-your-pages] li")];
 
   it("none: straight to choosing, with no Share of a page that does not exist", async () => {
     await open();
@@ -786,9 +786,10 @@ describe("its pages first, when the document has some", () => {
     expect(named("Share…", panel())).toBeUndefined();
   });
 
-  it("open each, update your own, or make another: 10 controls, ONE filled", async () => {
+  it("yours to update, or make another; none is opened from here: 6 controls, ONE filled", async () => {
     h.pages.list = [
       held({ public: "live" }),
+      // Somebody else's: a save of yours would not renew it.
       held({ pageId: "p2", recipe: defaultRecipe("slides"), mine: false }),
       held({ pageId: "p3", pdf: true, public: "unknown" }),
       held({
@@ -798,34 +799,28 @@ describe("its pages first, when the document has some", () => {
     ];
     await open();
     expect(filled()).toEqual(["Make another"]);
-    expect(
-      rows().map((r) => [
-        r.querySelector("a")!.getAttribute("href"),
-        r.textContent,
-      ])
-    ).toEqual([
-      [
-        "/open/document/" + PAGE,
-        "Page · Report26 Dec 2026, 10:00 · Anyone with the linkUpdate",
-      ],
-      // Somebody else's: a save of yours would not renew it.
-      [
-        "/open/document/p2",
-        "Slides · Pitch26 Dec 2026, 10:00 · Made by someone else",
-      ],
-      [
-        "/open/document/p3",
-        "Page · Report26 Dec 2026, 10:00 · Laid out as a PDF · Not checked: whether it is publicUpdate",
-      ],
+    expect(rows().map((r) => r.textContent)).toEqual([
+      "Page · Report26 Dec 2026, 10:00 · Anyone with the linkUpdate",
+      "Page · Report26 Dec 2026, 10:00 · Laid out as a PDF · Not checked: whether it is publicUpdate",
+      "Page · Memo26 Dec 2026, 10:00Update",
     ]);
-    // Three rows (one is not yours), Show all, as it is, another, Close.
-    expect(count()).toBe(9);
-    await click(named("Show all 4"));
-    expect(rows()).toHaveLength(4);
+    // The document switch opens them (`document-switch.tsx`), never two ways.
+    expect(panel().querySelector("a")).toBeNull();
+    // Three to update, as it is, another, Close.
+    expect(count()).toBe(6);
     expect(h.sent).toEqual([]);
   });
 
-  it("three of your own and more: 10 controls", async () => {
+  it("only somebody else's: straight to choosing", async () => {
+    h.pages.list = [held({ mine: false })];
+    await open();
+    expect(panel().textContent).toContain("Step 1 of 2");
+    await click(named("Close", panel()));
+    await click(named("Page"));
+    expect(panel().textContent).toContain("Step 1 of 2");
+  });
+
+  it("three of your own and more: 7 controls, and Show all", async () => {
     h.pages.list = ["report", "update", "blank", "onepager"].map(
       (template, i) =>
         held({
@@ -834,8 +829,10 @@ describe("its pages first, when the document has some", () => {
         })
     );
     await open();
-    expect(count()).toBe(10);
+    expect(count()).toBe(7);
     expect(filled()).toEqual(["Make another"]);
+    await click(named("Show all 4"));
+    expect(rows()).toHaveLength(4);
   });
 
   it("Update opens that page's own settings, and Save says it updates", async () => {
@@ -1313,7 +1310,7 @@ describe("Save", () => {
     h.pages.list = [held({ pageId: "a" }), held({ pageId: "b" })];
     await open();
     const update = (row: number) =>
-      click(panel().querySelectorAll("[data-its-pages] li button")[row]);
+      click(panel().querySelectorAll("[data-your-pages] li button")[row]);
     await update(0);
     await click(named("Update the page"));
     await click(named("Back"));
@@ -2305,13 +2302,10 @@ describe("the note on a made page", () => {
     expect(host.textContent).toBe("");
   });
 
-  it("names the source with a door and no Regenerate while it is current", () => {
+  it("says nothing while the page is current: the bar's switch leads to its document", () => {
     h.source = made();
     mount(<SourceChangedNote pageId={PAGE} />);
-    expect(
-      host.querySelector(`a[href="/open/document/${DOC}"]`)?.textContent
-    ).toBe("Launch plan");
-    expect(host.textContent).not.toContain("Regenerate");
+    expect(host.innerHTML).toBe("");
   });
 
   it("offers Regenerate only when the source moved, with the recipe it was made with", async () => {
