@@ -55,7 +55,6 @@ import {
 import {
   PROPOSAL_BATCH_MAX,
   readPlaceDoubles,
-  type FilingCount,
 } from "@synap-core/types/proposals";
 import {
   accessRequestPageOf,
@@ -102,7 +101,6 @@ import {
   PENDING_READ_MAX,
   runSweep,
 } from "../../../_lib/object/views/proposed-sweep";
-import { FilingCountLines } from "../../../_lib/object/views/filing-count";
 import { SweepConfirmPanel } from "../../../_lib/object/views/sweep-confirm";
 import {
   requestLine,
@@ -453,6 +451,16 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
     refresh();
   }
 
+  /**
+   * A row's Approve, or the ticked ones': at once, unless it files records in
+   * a project or that could not be checked. Then the confirm says so first.
+   */
+  function press(over: readonly ReviewRow[]) {
+    const { filing } = confirmOf(over);
+    if (filing.n > 0 || filing.unread > 0) ask(ALL, null, over);
+    else void approve(confirmOf(over), null);
+  }
+
   async function rejectRows(picked: ReviewRow[], reason: string) {
     const proposalIds = picked.flatMap((r) => r.batchIds ?? []);
     const rejectedIds: string[] = [];
@@ -536,7 +544,7 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
       selected={selected.has(row.key)}
       onToggle={() => toggle(row.key)}
       onOpen={() => openRow(row)}
-      onApprove={() => void approve(confirmOf([row]), null)}
+      onApprove={() => press([row])}
       approving={busy}
       onAllow={() => void allowRow(row)}
       allowing={
@@ -818,11 +826,10 @@ function ReviewQueuePage({ viewer }: { viewer: ReviewViewer }) {
             {picked.length > 0 && (
               <PickedBar
                 count={picked.length}
-                filing={confirmOf(picked).filing}
                 busy={busy}
                 onClear={() => setSelected(new Set())}
                 onReject={() => setRejectOpen(true)}
-                onApprove={() => void approve(confirmOf(picked), null)}
+                onApprove={() => press(picked)}
               />
             )}
             {projectsRead.isError && by === "project" && (
@@ -1079,15 +1086,12 @@ function AllClear({ narrowed }: { narrowed: "session" | "filtered" | null }) {
 /** The ticked requests of an open job: approve or reject them together. */
 function PickedBar({
   count,
-  filing,
   busy,
   onClear,
   onReject,
   onApprove,
 }: {
   count: number;
-  /** What approving them files in projects. */
-  filing: FilingCount;
   busy: boolean;
   onClear: () => void;
   onReject: () => void;
@@ -1119,7 +1123,6 @@ function PickedBar({
       <Button size="sm" variant="flat" isDisabled={busy} onPress={onApprove}>
         {t("picked.approve", { n: count })}
       </Button>
-      <FilingCountLines filing={filing} />
     </div>
   );
 }

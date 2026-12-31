@@ -359,6 +359,32 @@ describe("a request says where approving it files its records", () => {
     expect(plain.items.some((item) => "filing" in item)).toBe(false);
   });
 
+  it("a request the reader cannot see counts for nothing, and is not told apart", async () => {
+    const theirs = await single("Not theirs to read", { projectId: APOLLO });
+    await q(
+      `update proposals set created_by = $2, agent_user_id = null, subject_user_id = $2 where id = $1`,
+      [theirs, OTHER]
+    );
+    const seen = await single("Theirs to read", { projectId: APOLLO });
+    const { items } = await caller().list({
+      proposalIds: [seen, theirs, randomUUID()],
+      status: "pending",
+      limit: 10,
+      filing: true,
+    });
+    expect(items.map((item) => item.id)).toEqual([seen]);
+    expect(countFilings(items.map(readRequestFiling)).n).toBe(1);
+  });
+
+  it("one read takes at most a hundred ids", async () => {
+    await expect(
+      caller().list({
+        proposalIds: Array.from({ length: 101 }, () => randomUUID()),
+        filing: true,
+      })
+    ).rejects.toThrow();
+  });
+
   it("requests known by id are counted from the same answers", async () => {
     const ids = [
       await single("Known one", { sessionId: IN_APOLLO }),

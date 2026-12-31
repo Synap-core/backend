@@ -392,6 +392,85 @@ describe("Approve all, 300 waiting", () => {
   });
 });
 
+describe("Approve on a row, and on the ticked ones", () => {
+  const into = {
+    filing: {
+      status: "read",
+      into: [{ id: "p1", name: "Spring catalogue" }],
+      notThere: false,
+    },
+  };
+  const unread = { filing: { status: "unknown" } };
+  const queue = (answers: object[]) => {
+    serve(
+      answers.map((answer, n) => ({
+        ...request(n, { sessionId: sessionId(1), sessionGoal: "Suppliers" }),
+        ...answer,
+      }))
+    );
+    draw();
+  };
+  const openJob = (n: number) => press(button(`Read the ${n}`));
+  const approveRow = (n: number) =>
+    press(
+      $$("[data-job-requests] button").filter(
+        (b) => b.textContent === "Approve"
+      )[n] as HTMLElement
+    );
+  const tickAll = async () => {
+    for (const box of $$('[data-job-requests] input[type="checkbox"]'))
+      await press(box as HTMLElement);
+  };
+
+  it("a row that files in no project is approved at once", async () => {
+    queue([{}, {}]);
+    await openJob(2);
+    await approveRow(0);
+    expect($("[data-sweep-confirm]")).toBeNull();
+    expect(sentIds()).toHaveLength(1);
+  });
+
+  it("a row that files in a project asks first, with the line, and sends once confirmed", async () => {
+    queue([into, into]);
+    await openJob(2);
+    await approveRow(0);
+    expect(h.sent).toHaveLength(0);
+    expect($("[data-filing-count]")!.textContent).toBe(
+      "1 will be filed in a project: its members will be able to read it."
+    );
+    await press($("[data-sweep-go]") as HTMLElement);
+    expect(sentIds()).toHaveLength(1);
+  });
+
+  it("a row whose answer could not be read asks first too", async () => {
+    queue([unread, unread]);
+    await openJob(2);
+    await approveRow(0);
+    expect(h.sent).toHaveLength(0);
+    expect($("[data-sweep-confirm]")!.textContent).toContain(
+      "Couldn’t check whether 1 of them"
+    );
+  });
+
+  it("the ticked ones: at once when none is filed, else the count first", async () => {
+    queue([{}, {}]);
+    await openJob(2);
+    await tickAll();
+    await press(button("Approve 2", $('[role="toolbar"]')!));
+    expect($("[data-sweep-confirm]")).toBeNull();
+    expect(sentIds()).toHaveLength(2);
+  });
+
+  it("the ticked ones, one of them filed: the count first", async () => {
+    queue([into, {}]);
+    await openJob(2);
+    await tickAll();
+    await press(button("Approve 2", $('[role="toolbar"]')!));
+    expect(h.sent).toHaveLength(0);
+    expect($("[data-filing-count]")!.textContent).toContain("1 will be filed");
+  });
+});
+
 describe("the page's states", () => {
   it("asks the pod for every waiting request, and none of a draft session", () => {
     serve([]);
