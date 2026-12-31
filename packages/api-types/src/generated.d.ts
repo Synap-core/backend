@@ -10404,6 +10404,7 @@ declare const CELL_BRIDGE_READ_OPS: {
 	];
 	readonly "relations.members": readonly [
 		"id",
+		"type",
 		"limit",
 		"offset"
 	];
@@ -80653,6 +80654,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				entityId: string;
 				limit?: number | undefined;
 				offset?: number | undefined;
+				type?: string | undefined;
 				workspaceId?: string | null | undefined;
 			};
 			meta: object;
