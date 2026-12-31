@@ -991,6 +991,7 @@ async function takeMessageWakeWindow(
  * empty roster), at most once per window (`takeMessageWakeWindow`). An agent
  * on a computer (`pull`) is not woken here: it reads the message as the
  * `owner_message` change. Never throws: the message stands whatever happens.
+ * `held`: an agent could be woken, but this window's wake is already taken.
  */
 async function wakeOnFreeMessage(p: {
   channelId: string;
@@ -998,7 +999,7 @@ async function wakeOnFreeMessage(p: {
   content: string;
   ownerId: string;
   sessionId: string;
-}): Promise<boolean> {
+}): Promise<"woke" | "held" | "no"> {
   try {
     const [row] = await db
       .select({
@@ -1009,19 +1010,19 @@ async function wakeOnFreeMessage(p: {
       .from(focusSessions)
       .where(eq(focusSessions.id, p.sessionId))
       .limit(1);
-    if (row?.status !== "active") return false;
+    if (row?.status !== "active") return "no";
     const target =
       (await resolveWakeTarget({ agentIds: row.agentIds ?? [] })) ??
       sendableWakeTarget(await liveRunWakeTarget(p.sessionId, row.metadata));
-    if (!target) return false;
-    if (!(await takeMessageWakeWindow(p.sessionId, new Date()))) return false;
-    return await wake({ ...p, target, freeMessage: true });
+    if (!target) return "no";
+    if (!(await takeMessageWakeWindow(p.sessionId, new Date()))) return "held";
+    return (await wake({ ...p, target, freeMessage: true })) ? "woke" : "no";
   } catch (err) {
     logger.warn(
       { err, sessionId: p.sessionId, messageId: p.messageId },
       "owner room message: waking the session's agent failed — the message stands"
     );
-    return false;
+    return "no";
   }
 }
 
@@ -1159,6 +1160,8 @@ export type OwnerRoomReplyResult =
       status: "no_open_question";
       /** A free message that woke the session's agent (`wakeOnFreeMessage`); absent otherwise. */
       woke?: true;
+      /** An agent could be woken, but was woken moments ago: it is not woken again yet. */
+      held?: true;
     }
   | {
       status: "answered";
@@ -1310,6 +1313,13 @@ export async function recordOwnerRoomReply(p: {
   /** The human who sent it. */
   userId: string;
   wake: boolean;
+  /**
+   * WHICH question these words may answer. Absent: the newest open one, as
+   * ever (every existing caller). `null`: none; the words are sent BESIDE an
+   * open question and neither answer, close nor change it. An id: only that
+   * question, and when it is no longer the open one the words answer nothing.
+   */
+  answering?: string | null;
 }): Promise<OwnerRoomReplyResult> {
   try {
     // An object's room (a goal's, a record's) is no session's room: there the
@@ -1319,10 +1329,19 @@ export async function recordOwnerRoomReply(p: {
       (await holderSessionOf(p.channelId));
     // A bare yes or no answers the newest open CONFIRM card (founder, 28 Dec
     // 2026), even when a newer question in words is open beside it.
-    const question =
-      (typedYesNo(p.content) !== null
-        ? await findOpenConfirmQuestion(p.channelId, roomSession?.id ?? null)
-        : null) ?? (await findOpenQuestion(p.channelId));
+    let question =
+      p.answering === null
+        ? null
+        : ((typedYesNo(p.content) !== null
+            ? await findOpenConfirmQuestion(
+                p.channelId,
+                roomSession?.id ?? null
+              )
+            : null) ?? (await findOpenQuestion(p.channelId)));
+    if (typeof p.answering === "string" && question?.id !== p.answering) {
+      const newest = await findOpenQuestion(p.channelId);
+      question = newest?.id === p.answering ? newest : null;
+    }
     // A question asked outside its session's room is answered on THAT session,
     // by a key that may answer its asks.
     let session: { id: string; userId: string } | null = roomSession;
@@ -1354,7 +1373,7 @@ export async function recordOwnerRoomReply(p: {
     // session 4e027878): it answers nothing, and wakes the session's agent,
     // once per window (`wakeOnFreeMessage`), for both send doors.
     if (!question) {
-      const woke = p.wake
+      const free = p.wake
         ? await wakeOnFreeMessage({
             channelId: p.channelId,
             messageId: p.messageId,
@@ -1362,10 +1381,12 @@ export async function recordOwnerRoomReply(p: {
             ownerId: p.userId,
             sessionId: session.id,
           })
-        : false;
-      return woke
-        ? { status: "no_open_question", woke: true }
-        : { status: "no_open_question" };
+        : "no";
+      return {
+        status: "no_open_question",
+        ...(free === "woke" ? { woke: true as const } : {}),
+        ...(free === "held" ? { held: true as const } : {}),
+      };
     }
 
     if (question.confirmationId) {
@@ -2735,6 +2756,39 @@ export async function slotKeepsPersonsStep(p: {
     readRelayPodFacts(p.sessionId, p.slot),
   ]);
   return withdrawKeepsPersonsStep({ slot: p.slot, question, facts });
+}
+
+/**
+ * What kind of step an open room question is, for a door that may carry the
+ * person's WORDS but never a step only they may take: an approval card, a
+ * commitment / grade / hand-over ({@link slotKeepsPersonsStep}), or a plain
+ * question. A failed read THROWS: "plain" is never the answer to "could not
+ * tell".
+ */
+export async function openQuestionStep(p: {
+  channelId: string;
+  question: OpenQuestion;
+  /** The session the room belongs to (or holds it), when there is one. */
+  roomSessionId: string | null;
+}): Promise<"approval_card" | "commitment" | "question"> {
+  if (p.question.confirmationId) return "approval_card";
+  const sessionId = p.question.askSessionId ?? p.roomSessionId;
+  if (!sessionId || !p.question.slotLabel) return "question";
+  const row = await db.query.focusSessions.findFirst({
+    where: eq(focusSessions.id, sessionId),
+    columns: { expectedOutputs: true },
+  });
+  const outputs: ExpectedOutput[] = Array.isArray(row?.expectedOutputs)
+    ? (row.expectedOutputs as ExpectedOutput[])
+    : [];
+  const chosen = selectSlotToAnswer(outputs, p.question.slotLabel);
+  if ("refused" in chosen) return "question";
+  const keeps = await slotKeepsPersonsStep({
+    sessionId,
+    channelId: p.channelId,
+    slot: outputs[chosen.index]!,
+  });
+  return keeps ? "commitment" : "question";
 }
 
 /** The stakes a relay to this slot / question is held to. Pure. */

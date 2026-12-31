@@ -2,7 +2,8 @@
  * A trigger's `record` clause: "when this happens AND the record matches".
  *
  * Real, on PGlite: the entity list (`entities.list`), the live matcher
- * (`handleAutomationTriggerMatch`), the automation dry run, the capture
+ * (`handleAutomationTriggerMatch`), the playbook-start step up to its runner, the
+ * find step, the automation dry run, the capture
  * suggestions' matcher, the automations router's create and update doors, the
  * one filter compiler. Stubbed: the pg-boss transport, the router's guard and
  * audit middlewares, the compiled-start lookup.
@@ -84,11 +85,17 @@ import {
 } from "@synap-core/types/views";
 import { registerRecordClauseCompiler } from "@synap/jobs/utils/record-clause.js";
 import { handleAutomationTriggerMatch } from "@synap/jobs/workers/automation-trigger-matcher.js";
+import { registerPlaybookRunner } from "@synap/jobs/workers/capability-dispatch.js";
+import { executePlaybookRun } from "@synap/jobs/workers/steps/playbook-run.js";
+import { executeQueryStep } from "@synap/jobs/workers/steps/query.js";
 import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
 import { automationsRouter } from "../../routers/automations.js";
 import { entitiesRouter } from "../../routers/entities.js";
+import { assertPlaybookDefinitionWritable } from "../../routers/playbooks.js";
+import { playbookActivatorSchema } from "../../schemas/playbook-process.js";
 import { recordClauseWhere } from "../../utils/record-clause-where.js";
 import { matchProposeRulesForEntity } from "../routing/match-rules-for-entity.js";
+import { subjectFilterVerdicts } from "../playbooks/subject-filter.js";
 import { runAutomationDryRun } from "./dry-run.js";
 
 const [WS, PERSON, OTHER] = [randomUUID(), randomUUID(), randomUUID()] as const;
@@ -310,7 +317,49 @@ const BY_OPERATOR: Record<FilterOperator, Filter[]> = {
   is_not_empty: [{ field: "properties.tags", operator: "is_not_empty" }],
 };
 
-describe("the same clause picks the same records in the list and in the trigger", () => {
+const NO_RUN = {
+  trigger: { payload: {}, subject: null },
+  steps: {},
+  automation: { id: "", state: {} },
+};
+/** What a find step returns, for the person, in the space. */
+const found = async (
+  data: Partial<Parameters<typeof executeQueryStep>[0]>
+): Promise<string[]> => {
+  const out = await executeQueryStep(
+    { profileSlug: "deal", limit: 100, ...data },
+    NO_RUN as never,
+    WS,
+    PERSON
+  );
+  return (out.entities as { id: string }[]).map((e) => e.id).sort();
+};
+
+/** A playbook start on this record: what the step answered, and whether it ran. */
+async function start(subjectId: string, worker: Record<string, unknown>) {
+  const ran: unknown[] = [];
+  registerPlaybookRunner((async (input: { subjectId?: string }) => {
+    ran.push(input.subjectId);
+    return { run: null, session: null, skipped: "test" };
+  }) as never);
+  const out = await executePlaybookRun(
+    {
+      playbookId: randomUUID(),
+      worker: {
+        key: "enters_status:x",
+        size: "per_thing",
+        profileSlug: "deal",
+        ...worker,
+      },
+    } as never,
+    { ...NO_RUN, trigger: { payload: {}, subject: subjectId } } as never,
+    WS,
+    PERSON
+  );
+  return { out, ran: ran.length === 1 };
+}
+
+describe("the same filter picks the same records: a list, a trigger, a playbook start, a find step", () => {
   it.each(
     VIEW_FILTER_OPERATORS.flatMap((op) =>
       BY_OPERATOR[op].map((f) => [`${op} on ${f.field}`, f] as const)
@@ -342,6 +391,13 @@ describe("the same clause picks the same records in the list and in the trigger"
     }
     const inList = await listed("deal", [filter]);
     expect(started.sort()).toEqual(inList);
+    const byStart: string[] = [];
+    for (const id of all) {
+      if ((await start(id, { record: { filters: [filter] } })).ran)
+        byStart.push(id);
+    }
+    expect(byStart.sort()).toEqual(inList);
+    expect(await found({ filters: [filter] })).toEqual(inList);
     // Neither side is trivially empty or trivially everything.
     expect(inList.length).toBeGreaterThan(0);
     expect(inList.length).toBeLessThan(4);
@@ -369,6 +425,126 @@ describe("the same clause picks the same records in the list and in the trigger"
     await changed(yes);
     expect(fired(auto)).toBe(1);
     expect(await listed("client", [filter])).toEqual([yes]);
+  });
+});
+
+describe("the older words keep their meaning, through the same compiler", () => {
+  const seed = async () => ({
+    won: await record({ stage: "won", due: "2026-05-02", amount: 5 }),
+    lost: await record({
+      stage: "lost",
+      due: "2026-05-02T10:00:00Z",
+      amount: 50,
+    }),
+    blank: await record({ stage: "", tags: [] }),
+    none: await record({ extra: "x" }),
+  });
+  type Name = keyof Awaited<ReturnType<typeof seed>>;
+  const ALL: Name[] = ["won", "lost", "blank", "none"];
+
+  it.each<[string, unknown, Name[]]>([
+    ["a value", { stage: "won" }, ["won"]],
+    ["JSON text", '{"properties.stage": "won"}', ["won"]],
+    // It never held for a record without the field; "" is a value.
+    ["$ne", { stage: { $ne: "won" } }, ["lost", "blank"]],
+    ["$ne on a day", { due: { $ne: "2026-05-02" } }, ["lost"]],
+    ["a day, as text", { due: "2026-05-02" }, ["won"]],
+    ["a range", { amount: { $gte: 5, $lt: 50 } }, ["won"]],
+    ["$in: it filters now", { stage: { $in: ["won", "x"] } }, ["won"]],
+    ["a field no kind declares", { extra: "x" }, ["none"]],
+    // A reference that came back empty: blank text, never the whole kind.
+    ["an empty text", '{"stage": "{{loop.item.id}}"}', ["blank"]],
+    ["an empty text no record holds", { extra: "" }, []],
+    ["$in of nothing", { stage: { $in: [] } }, []],
+    ["$in of an empty text", { stage: { $in: [""] } }, ["blank"]],
+    ["an empty date: no limit", { updatedAt: { $gte: "" } }, ALL],
+    ["a date", { updatedAt: { $gte: "2999-01-01" } }, []],
+    ["another date", { createdAt: { $lt: "2999-01-01" } }, ALL],
+  ])("%s", async (_name, filter, names) => {
+    const ids = await seed();
+    expect(await found({ filter: filter as never })).toEqual(
+      names.map((n) => ids[n]).sort()
+    );
+  });
+
+  it("an operator, a date, a secret or a range it cannot read fails the step", async () => {
+    await seed();
+    for (const [filter, why] of [
+      [{ stage: { $like: "w" } }, /not an operator/],
+      [{ updatedAt: { $gte: "last week" } }, /is not a date/],
+      [{ pin: "1" }, /secret/],
+      [{ stage: null }, /compared with nothing/],
+      [{ amount: { $gte: "many" } }, /requires a number/],
+    ] as const) {
+      await expect(found({ filter: filter as never })).rejects.toThrow(why);
+    }
+  });
+
+  it("a start's only and unless, each with its own reason", async () => {
+    const ids = await seed();
+    const only = { only: { property: "stage", in: ["won"] } };
+    expect((await start(ids.won, only)).ran).toBe(true);
+    expect(await start(ids.lost, only)).toEqual({
+      ran: false,
+      out: { status: "skipped", reason: "only_values", property: "stage" },
+    });
+    expect((await start(ids.none, only)).ran).toBe(false);
+    const ranFor = async (values: string[]) => {
+      const ran: string[] = [];
+      for (const [name, id] of Object.entries(ids)) {
+        const one = await start(id, {
+          only: { property: "stage", in: values },
+        });
+        if (one.ran) ran.push(name);
+      }
+      return ran;
+    };
+    expect(await ranFor([])).toEqual([]);
+    expect(await ranFor([""])).toEqual(["blank"]);
+    const unless = { unless: { property: "stage", present: true } };
+    expect(await start(ids.won, unless)).toEqual({
+      ran: false,
+      out: { status: "skipped", reason: "unless_property", property: "stage" },
+    });
+    // Filled means a value: "" is blank, as before.
+    expect((await start(ids.blank, unless)).ran).toBe(true);
+    expect((await start(ids.none, unless)).ran).toBe(true);
+  });
+
+  it("a start's record says why it left a thing out, and fails when it cannot be read", async () => {
+    const ids = await seed();
+    expect(await start(ids.won, { record: { filters: [big] } })).toEqual({
+      ran: false,
+      out: { status: "skipped", reason: "record_not_matched" },
+    });
+    const gone = { ...big, field: "properties.gone" };
+    await expect(
+      start(ids.won, { record: { filters: [gone] } })
+    ).rejects.toThrow(/cannot be read.*Unknown property "gone"/);
+  });
+
+  it("a playbook's own filter offers it on the records its runs would take", async () => {
+    const ids = await seed();
+    const on = (id: string, filter?: unknown) => ({
+      id,
+      subjectProfile: { profileSlug: "deal", filter },
+    });
+    const verdicts = await subjectFilterVerdicts({
+      recordId: ids.won,
+      userId: PERSON,
+      playbooks: [
+        on("won", '{"stage":"won"}'),
+        on("lost", { stage: "lost" }),
+        on("odd", "stage = won"),
+        on("all"),
+      ],
+    });
+    expect(Object.fromEntries(verdicts)).toEqual({
+      won: "pass",
+      lost: "fail",
+      odd: "unreadable",
+      all: "pass",
+    });
   });
 });
 
@@ -676,5 +852,73 @@ describe("the save doors", () => {
     const next = { eventPattern: "proposal.approved.completed" };
     await door().update({ id, triggerConfig: next } as never);
     expect(await stored(id)).toEqual(next);
+  });
+
+  const saveFlow = (data: Record<string, unknown>) =>
+    door().create({
+      workspaceId: WS,
+      name: `F ${randomUUID()}`,
+      triggerType: "manual",
+      triggerConfig: {},
+      flowDefinition: {
+        nodes: [
+          ...FLOW.nodes,
+          {
+            id: "find",
+            type: "query",
+            position: { x: 0, y: 1 },
+            data: { label: "Find", profileSlug: "deal", limit: 5, ...data },
+          },
+        ],
+        edges: [{ id: "e", source: "t", target: "find" }],
+      },
+      status: "draft",
+    } as never);
+
+  it("a find step: refuses filters it could not read, saying why", async () => {
+    for (const [data, why] of [
+      [{ filters: [{ ...big, field: "properties.pin" }] }, /is a secret/],
+      [
+        { filters: [{ ...big, field: "properties.x" }] },
+        /Unknown property "x"/,
+      ],
+      [{ filters: [{ ...big, operator: "like" }] }, /filters\.0\.operator/],
+      [{ filter: { stage: { $like: "w" } } }, /not an operator/],
+      [{ filter: { stage: null } }, /compared with nothing/],
+      [{ filter: '{"updatedAt": {"$gte": "last week"}}' }, /is not a date/],
+    ] as const) {
+      await expect(saveFlow(data)).rejects.toThrow(why);
+    }
+    // What only a run knows is left to it.
+    await saveFlow({
+      filter: '{"amount": {"$lte": {{steps.t.output.n}}}, "stage": "{{a.b}}"}',
+    });
+    await saveFlow({ filters: [{ ...big, value: "{{steps.t.output.n}}" }] });
+  });
+
+  it("a playbook start: its record is checked on its kind", async () => {
+    const save = (record: unknown) =>
+      assertPlaybookDefinitionWritable(
+        h.db as never,
+        {
+          subjectProfile: {
+            profileSlug: "deal",
+            activators: [{ on: "created", mode: "run", record }],
+          },
+        },
+        undefined,
+        { userId: PERSON }
+      );
+    await expect(save({ filters: [big] })).resolves.toBeUndefined();
+    await expect(
+      save({ filters: [{ ...big, field: "properties.pin" }] })
+    ).rejects.toThrow(/activators\.record: .*is a secret/);
+    expect(
+      playbookActivatorSchema.safeParse({
+        on: "created",
+        mode: "run",
+        record: { filters: [{ ...big, operator: "like" }] },
+      }).success
+    ).toBe(false);
   });
 });

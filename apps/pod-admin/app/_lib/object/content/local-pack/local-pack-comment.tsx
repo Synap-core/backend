@@ -21,7 +21,7 @@
  * (the popover's content unmounts when closed, so nothing polls then).
  */
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import {
   Button,
   Popover,
@@ -76,15 +76,28 @@ export const COMMENT_POLL_MS = 10_000;
 
 export function LocalPackComment({ target }: { target: CommentTarget }) {
   const t = useT(CATALOGS);
+  const [open, setOpen] = useState(false);
+  // A picture's full-size viewer is drawn from inside this popover and takes
+  // the focus: closing the popover then would take the viewer with it.
+  const viewing = useRef(false);
+  const onViewerChange = useCallback((next: boolean) => {
+    viewing.current = next;
+  }, []);
   return (
-    <Popover placement="top-end">
+    <Popover
+      placement="top-end"
+      isOpen={open}
+      onOpenChange={(next) => {
+        if (next || !viewing.current) setOpen(next);
+      }}
+    >
       <PopoverTrigger>
         <Button size="sm" variant="light" data-local-pack-comment="">
           {t("localPack.comment")}
         </Button>
       </PopoverTrigger>
       <PopoverContent aria-label={t("localPack.comment")} className="w-80 p-0">
-        <CommentPanel target={target} />
+        <CommentPanel target={target} onViewerChange={onViewerChange} />
       </PopoverContent>
     </Popover>
   );
@@ -96,7 +109,13 @@ function newRequestId(): string {
 
 type SendOutcome = { kind: "sent" } | { kind: "failed"; words: string } | null;
 
-function CommentPanel({ target }: { target: CommentTarget }) {
+function CommentPanel({
+  target,
+  onViewerChange,
+}: {
+  target: CommentTarget;
+  onViewerChange: (open: boolean) => void;
+}) {
   const t = useT(CATALOGS);
   const say = useT(COMMAND_BAR_CATALOGS) as (
     key: string,
@@ -260,6 +279,7 @@ function CommentPanel({ target }: { target: CommentTarget }) {
       </div>
       <CommentList
         view={view}
+        onViewerChange={onViewerChange}
         t={t}
         locale={locale}
         now={Date.now()}
@@ -286,8 +306,11 @@ export function CommentList({
   roomHref,
   onRetry,
   retrying,
+  onViewerChange,
 }: {
   view: CommentListView;
+  /** A thread's picture opens full size, or its viewer is gone. */
+  onViewerChange?: (open: boolean) => void;
   t: T;
   locale: Locale;
   now: number;
@@ -332,6 +355,7 @@ export function CommentList({
                     media={{ via: "stored", entityId: thread.picture }}
                     alt={t("localPack.comment.picture")}
                     size="thumb"
+                    onViewerChange={onViewerChange}
                   />
                 ) : null}
                 {thread.replies.length > 0 ? (

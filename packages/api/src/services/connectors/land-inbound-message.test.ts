@@ -5,25 +5,27 @@
  * dedup) AND Discord parity: the migrated /discord/ingest path must reach
  * `recordInboundMessage` with byte-identical args to the pre-migration direct call.
  *
- * `recordInboundMessage` and `resolveIdentity` are mocked so we can assert the
- * exact args the lander forwards without a DB.
+ * `recordInboundMessage` and `senderConversation` (the sender's conversation
+ * door, its own rows in `sender-conversation.pglite.test.ts`) are mocked so we
+ * can assert the exact args the lander forwards without a DB.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { databaseMock } from "@synap/database/testing";
 
 const recordInboundMessage = vi.fn();
-const resolveIdentity = vi.fn();
+const senderConversation = vi.fn();
 
 vi.mock("./inbound-recorder.js", () => ({
   recordInboundMessage: (...args: unknown[]) => recordInboundMessage(...args),
 }));
 
+vi.mock("./sender-conversation.js", () => ({
+  senderConversation: (...args: unknown[]) => senderConversation(...args),
+}));
+
 vi.mock("@synap/database", (importOriginal) =>
-  databaseMock(importOriginal, {
-    db: {},
-    resolveIdentity: (...args: unknown[]) => resolveIdentity(...args),
-  })
+  databaseMock(importOriginal, { db: {} })
 );
 
 vi.mock("@synap-core/core", async (importOriginal) => ({
@@ -47,17 +49,15 @@ const RECORD_RESULT = {
 
 beforeEach(() => {
   recordInboundMessage.mockReset();
-  resolveIdentity.mockReset();
+  senderConversation.mockReset();
   recordInboundMessage.mockResolvedValue({ ...RECORD_RESULT });
 });
 
 describe("landInboundMessage — email identity path (frozen contract)", () => {
-  it("resolves a strong email match → entity id becomes the channel key; folds subject", async () => {
-    resolveIdentity.mockResolvedValue({
-      match: "strong",
-      entity: { id: "entity-42" },
-      candidates: [],
-      crossKindCandidates: [],
+  it("the sender's conversation key and record reach the recorder; folds subject", async () => {
+    senderConversation.mockResolvedValue({
+      externalId: "entity-42",
+      contextEntityId: "entity-42",
     });
 
     const res = await landInboundMessage({
@@ -71,15 +71,13 @@ describe("landInboundMessage — email identity path (frozen contract)", () => {
       workspaceId: null,
     });
 
-    // resolveIdentity called with the SAME shape the Mailgun route uses.
-    expect(resolveIdentity).toHaveBeenCalledTimes(1);
-    expect(resolveIdentity).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        userId: "user-1",
-        signals: [{ type: "email", value: "Alice@Example.com" }],
-      })
-    );
+    // The SAME door the Mailgun route uses, for this account and provider.
+    expect(senderConversation).toHaveBeenCalledTimes(1);
+    expect(senderConversation).toHaveBeenCalledWith({
+      provider: "proton",
+      userId: "user-1",
+      email: "Alice@Example.com",
+    });
 
     const args = recordInboundMessage.mock.calls[0][0];
     expect(args.externalId).toBe("entity-42");
@@ -93,11 +91,10 @@ describe("landInboundMessage — email identity path (frozen contract)", () => {
     expect(res).toEqual({ ...RECORD_RESULT, deduped: false });
   });
 
-  it("unresolved email → falls back to the email itself as the channel key", async () => {
-    resolveIdentity.mockResolvedValue({
-      match: null,
-      candidates: [],
-      crossKindCandidates: [],
+  it("unresolved email → the email itself is the channel key, bound to nobody", async () => {
+    senderConversation.mockResolvedValue({
+      externalId: "nobody@example.com",
+      contextEntityId: null,
     });
 
     await landInboundMessage({
@@ -110,6 +107,7 @@ describe("landInboundMessage — email identity path (frozen contract)", () => {
 
     const args = recordInboundMessage.mock.calls[0][0];
     expect(args.externalId).toBe("nobody@example.com");
+    expect(args.contextEntityId).toBeUndefined();
     // No subject → text unchanged.
     expect(args.text).toBe("body");
   });
@@ -126,7 +124,7 @@ describe("landInboundMessage — explicit externalId path", () => {
       userId: "user-1",
     });
 
-    expect(resolveIdentity).not.toHaveBeenCalled();
+    expect(senderConversation).not.toHaveBeenCalled();
     expect(recordInboundMessage.mock.calls[0][0].externalId).toBe(
       "explicit-key"
     );
@@ -209,7 +207,7 @@ describe("landInboundMessage — Discord parity (byte-identical record args)", (
     });
 
     // No email/subject on the discord path → no identity resolution, no fold.
-    expect(resolveIdentity).not.toHaveBeenCalled();
+    expect(senderConversation).not.toHaveBeenCalled();
     // Deep-equal: the recorder receives EXACTLY the prior literal (no sentAt key,
     // since discord passed none).
     expect(recordInboundMessage).toHaveBeenCalledTimes(1);

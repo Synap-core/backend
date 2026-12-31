@@ -270,8 +270,8 @@ describe("entity_create — optional long-form body", () => {
   });
 
   it("(e) dedupeBy duplicate — skips BEFORE the gate, so no document is created", async () => {
-    // dedupe lookup finds an existing entity
-    mocks.selectRows = [[{ id: "existing-1" }]];
+    // Is the field a secret (no), then: does one exist (yes).
+    mocks.selectRows = [[], [{ id: "existing-1" }]];
 
     const result = await runEntityCreate({
       profileSlug: "report",

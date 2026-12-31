@@ -46,6 +46,7 @@ import {
   type CellBridgeEventLike,
   type CellBridgeMutateResult,
   type CellBridgeTarget,
+  type CellBridgeWriteOp,
   type CellFrameHostInset,
   type CellFrameHostModules,
   type CellFrameViewNarrow,
@@ -211,6 +212,14 @@ export function moduleFrameHostIdentity(
   };
 }
 
+/** A save of what a person edits by hand: its editor says what became of it. */
+const savesByHand = (
+  request: CellFrameWriteRequest
+): request is Extract<
+  CellFrameWriteRequest,
+  { op: "save_slides" | "save_page" }
+> => request.op === "save_slides" || request.op === "save_page";
+
 /**
  * The message handler of one running module frame, wired to pod admin's
  * doors. Pure of React: the component below runs it, tests drive it with a
@@ -243,7 +252,7 @@ export function createModuleFrameHost(options: {
   documentId?: string;
   /**
    * The document the frame DRAWS (`ModuleFrameIdentity.documentId`), as the
-   * page says it: the only one it may save (`save_slides`). Not the room's
+   * page says it: the only one it may save (`save_slides`, `save_page`). Not the room's
    * above, and never the frame's word. Absent: every such save is refused.
    */
   drawnDocumentId?: string;
@@ -265,8 +274,9 @@ export function createModuleFrameHost(options: {
    * The frame may send a block's action (`act`, frame contract 23): only
    * for a cell whose INSTALLED row declares it (`cellMayAct`), which
    * only a renderer bundle from Synap may. Absent: every `act` is denied.
+   * A LIST allows those person-gesture ops alone (the bar's `send_line`).
    */
-  acts?: boolean;
+  acts?: boolean | readonly CellBridgeWriteOp[];
   /**
    * The command bar slot's host (frame contract 39): the frame's
    * `lens: "pod"` on a search reaches the door as `podWide`. Absent: the ask
@@ -344,7 +354,7 @@ export function createModuleFrameHost(options: {
   return createCellFrameHost({
     frameWindow: options.frameWindow,
     mechanism: options.mechanism ?? "module",
-    ...(options.acts === true ? { acts: true } : {}),
+    ...(options.acts ? { acts: options.acts } : {}),
     ...(options.podLens === true ? { podLens: true } : {}),
     lens,
     // Named in the leaf's read-budget warning (observe only).
@@ -1455,7 +1465,7 @@ export function ModuleFrame({
         // a retry, a stale card redrawn): no second word from the host.
         // So do slides: their editor says what was saved, and what was not.
         const receipt =
-          request.op === "act" || request.op === "save_slides"
+          request.op === "act" || savesByHand(request)
             ? null
             : writeReceipt(result);
         if (receipt) showReceipt(receipt);
@@ -1476,8 +1486,8 @@ export function ModuleFrame({
           void utils.projects.get.invalidate({ id: icon.id });
           void utils.projects.list.invalidate();
         }
-        // Slides saved: the page written from them is read again.
-        if (request.op === "save_slides" && result.status === "approved") {
+        // Saved by hand: the page written from it is read again.
+        if (savesByHand(request) && result.status === "approved") {
           void utils.documents.get.invalidate({
             documentId: request.payload.documentId,
           });
@@ -1490,7 +1500,7 @@ export function ModuleFrame({
       },
       onWriteError: (err, request) => {
         // The editor keeps trying, and says so itself.
-        if (request.op === "save_slides") return;
+        if (savesByHand(request)) return;
         showReceipt(writeErrorReceipt(err));
       },
     });

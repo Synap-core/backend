@@ -15,6 +15,8 @@
  *     page made to be slow to read is not;
  *   - an edit of the page's words is refused before anybody is asked to
  *     approve it.
+ * And A PAGE edited by hand (`documents.pageLayout`, `savePageLayout`) through
+ * the same save: read, written, refused and restored by the same rules.
  *
  * Stubbed as in `documents.make-page.pglite.test.ts`, and the realtime notice
  * of the restore job.
@@ -92,11 +94,25 @@ vi.mock("../utils/split-brain-service.js", async (importOriginal) => ({
 }));
 
 import {
+  deckFromMade,
   moveObjects,
   moveSlide,
+  setLines,
   type Deck,
 } from "@synap-core/markdown-core/slides";
-import { defaultRecipe } from "@synap-core/markdown-core/made-page";
+import {
+  addBlock,
+  blocksOf,
+  moveBlock,
+  pageFromMade,
+  setWords,
+  updateBlocks,
+  type PageLayout,
+} from "@synap-core/markdown-core/page-layout";
+import {
+  defaultRecipe,
+  type PageRecipe,
+} from "@synap-core/markdown-core/made-page";
 import { handleDocumentRestore } from "@synap/jobs/workers/snapshot-worker.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 import { STRUCTURE_WRITES_BODY } from "@synap/database";
@@ -144,7 +160,20 @@ const row = async (id: string) =>
   )[0]!;
 const html = async (id: string) => h.blobs.get((await row(id)).storage_key)!;
 
-async function makeSlides() {
+const makeSlides = async () => {
+  const { sourceId, pageId } = await makeFrom(SLIDES);
+  const read = await caller().slides({ documentId: pageId });
+  if (read.state !== "ready") throw new Error(read.state);
+  return {
+    sourceId,
+    pageId,
+    deck: read.deck as Deck,
+    revision: read.revision,
+  };
+};
+
+/** A document, and what is made from it. */
+async function makeFrom(what: Record<string, unknown>) {
   const id = randomUUID();
   const key = `${USER}/document/${id}.md`;
   h.blobs.set(key, PLAN);
@@ -153,15 +182,11 @@ async function makeSlides() {
      values ($1,'Plan','markdown','text/markdown',$2,$3,$4,1,1,0,'{}'::jsonb,now(),now())`,
     [id, WS, USER, key]
   );
-  const { pageId } = await caller().makePage({ documentId: id, ...SLIDES });
-  const read = await caller().slides({ documentId: pageId });
-  if (read.state !== "ready") throw new Error(read.state);
-  return {
-    sourceId: id,
-    pageId,
-    deck: read.deck as Deck,
-    revision: read.revision,
-  };
+  const { pageId } = await caller().makePage({
+    documentId: id,
+    ...what,
+  } as never);
+  return { sourceId: id, pageId };
 }
 
 async function member(role: string) {
@@ -494,5 +519,536 @@ describe("an edit of the words of slides edited by hand", () => {
       await q(`select id from proposals where target_id = $1`, [pageId])
     ).toEqual([]);
     expect(await html(pageId)).toBe(page);
+  });
+});
+
+describe("documents.pageLayout and documents.savePageLayout", () => {
+  const PAGE = { type: "page", template: "report" } as const;
+  async function makePage() {
+    const { sourceId, pageId } = await makeFrom(PAGE);
+    const read = await caller().pageLayout({ documentId: pageId });
+    if (read.state !== "ready") throw new Error(read.state);
+    return {
+      sourceId,
+      pageId,
+      page: read.page as PageLayout,
+      revision: read.revision,
+    };
+  }
+  /** The block whose words hold these. */
+  const saying = (page: PageLayout, words: string) =>
+    blocksOf(page).find((b) => JSON.stringify(b).includes(words))!.id;
+  /** "Hire two" beside "The terrace is ready". */
+  const twoColumns = (page: PageLayout) =>
+    moveBlock(page, saying(page, "Hire two"), {
+      at: "block",
+      id: saying(page, "The terrace"),
+      side: "right",
+    });
+
+  it("reads a made page as sections, and writes nothing", async () => {
+    const { pageId, page } = await makePage();
+    expect(page.sections).toHaveLength(4);
+    expect(await row(pageId)).toMatchObject({
+      content_revision: 1,
+      structure: null,
+    });
+  });
+
+  it("saves the page and its structure together, and gives the same page back", async () => {
+    const { pageId, page, revision } = await makePage();
+    const next = twoColumns(page);
+    expect(next).not.toBe(page);
+    const save = (what: PageLayout) =>
+      caller().savePageLayout({
+        documentId: pageId,
+        baseRevision: revision,
+        page: what,
+      });
+    expect(await save(next)).toEqual({ revision: 2 });
+    const after = await row(pageId);
+    expect(after).toMatchObject({ content_revision: 2, structure: next });
+    const body = await html(pageId);
+    expect(body).toMatch(/class="row at-top many"/);
+    expect(body.indexOf("Hire two")).toBeLessThan(body.indexOf(">Next<"));
+    expect(await caller().pageLayout({ documentId: pageId })).toEqual({
+      state: "ready",
+      page: next,
+      revision: 2,
+    });
+    // Another window still at the first revision writes nothing.
+    await expect(save(page)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await html(pageId)).toBe(body);
+  });
+
+  it("HTML is words, and what is no page is refused", async () => {
+    const { pageId, page, revision } = await makePage();
+    const id = saying(page, "Hire two");
+    const save = (what: unknown, baseRevision = revision) =>
+      caller().savePageLayout({ documentId: pageId, baseRevision, page: what });
+    await save(
+      setWords(page, id, {
+        field: "lines",
+        lines: [
+          {
+            kind: "p",
+            runs: [{ text: "<script>x</script>", href: "javascript:alert(1)" }],
+          },
+        ],
+      })
+    );
+    const body = await html(pageId);
+    expect(body).toContain("&lt;script&gt;");
+    expect(body).not.toMatch(/<script|javascript:/);
+    for (const bad of [
+      { ...page, html: body },
+      { kind: "slides" },
+      "<p>",
+      null,
+    ])
+      await expect(save(bad, revision + 1)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+    expect(await html(pageId)).toBe(body);
+  });
+
+  it("restoring a version brings back the page and what was placed on it", async () => {
+    const { pageId, page, revision } = await makePage();
+    await q(
+      `update document_versions set created_at = now() - interval '1 day' where document_id = $1`,
+      [pageId]
+    );
+    const mine = twoColumns(page);
+    await caller().savePageLayout({
+      documentId: pageId,
+      baseRevision: revision,
+      page: mine,
+    });
+    const versions = await q<{ id: string; structure: unknown }>(
+      `select id, structure from document_versions where document_id = $1 order by version`,
+      [pageId]
+    );
+    expect(versions.map((v) => v.structure)).toEqual([null, mine]);
+    const restore = (versionId: string) =>
+      handleDocumentRestore({
+        id: randomUUID(),
+        name: "document-restore",
+        data: { documentId: pageId, versionId, userId: USER },
+      } as never);
+    await restore(versions[0]!.id);
+    expect(await caller().pageLayout({ documentId: pageId })).toMatchObject({
+      state: "ready",
+      page,
+    });
+    await restore(versions[1]!.id);
+    expect((await row(pageId)).structure).toEqual(mine);
+
+    // A version whose structure is another kind's: the page is back to read,
+    // the editor says so, and nothing is written over it.
+    const wrong = { ...mine, kind: "slides" };
+    await q(
+      `update document_versions set structure = $2::jsonb where id = $1`,
+      [versions[1]!.id, JSON.stringify(wrong)]
+    );
+    await restore(versions[0]!.id);
+    await restore(versions[1]!.id);
+    const now = await caller().pageLayout({ documentId: pageId });
+    expect(now).toMatchObject({ state: "page_changed" });
+    await expect(
+      caller().savePageLayout({
+        documentId: pageId,
+        baseRevision: (now as { revision: number }).revision,
+        page: mine,
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect((await row(pageId)).structure).toEqual(wrong);
+  });
+
+  it("neither editor opens, nor writes over, what the other one made", async () => {
+    const made = await makePage();
+    const slides = await makeSlides();
+    expect(await caller().slides({ documentId: made.pageId })).toEqual({
+      state: "not_slides",
+    });
+    expect(await caller().pageLayout({ documentId: slides.pageId })).toEqual({
+      state: "not_a_page",
+    });
+    expect(await caller().pageLayout({ documentId: made.sourceId })).toEqual({
+      state: "not_a_page",
+    });
+    await expect(
+      caller().savePageLayout({
+        documentId: slides.pageId,
+        baseRevision: slides.revision,
+        page: made.page,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await row(slides.pageId)).structure).toBeNull();
+  });
+
+  it("a page changed another way only reads, and is not written over", async () => {
+    const { pageId, page } = await makePage();
+    const { storage_key } = await row(pageId);
+    h.blobs.set(
+      storage_key,
+      h.blobs.get(storage_key)!.replace("</main>", "<img src=x></main>")
+    );
+    await q(`update documents set content_revision = 2 where id = $1`, [
+      pageId,
+    ]);
+    expect(await caller().pageLayout({ documentId: pageId })).toEqual({
+      state: "page_changed",
+      revision: 2,
+    });
+    await expect(
+      caller().savePageLayout({ documentId: pageId, baseRevision: 2, page })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("what another kind of editor left there opens as a page, never a failure asked again and again", async () => {
+    const made = await makePage();
+    const slides = await makeSlides();
+    const put = (id: string, structure: unknown) =>
+      q(`update documents set structure = $2::jsonb where id = $1`, [
+        id,
+        JSON.stringify(structure),
+      ]);
+    for (const wrong of [
+      slides.deck,
+      // Only its kind tells: everything else is this very page.
+      { ...made.page, kind: "slides" },
+      { kind: "page", version: 9 },
+      {},
+    ]) {
+      await put(made.pageId, wrong);
+      expect(await caller().pageLayout({ documentId: made.pageId })).toEqual({
+        state: "page_changed",
+        revision: 1,
+      });
+      await expect(
+        caller().savePageLayout({
+          documentId: made.pageId,
+          baseRevision: 1,
+          page: made.page,
+        })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect((await row(made.pageId)).structure).toEqual(wrong);
+    }
+    await put(slides.pageId, made.page);
+    expect(await caller().slides({ documentId: slides.pageId })).toEqual({
+      state: "page_changed",
+      revision: 1,
+    });
+  });
+
+  it("keeps a picture without where it was taken, and refuses what is no picture", async () => {
+    const { pageId, page, revision } = await makePage();
+    const chunk = (name: string, body: string) => {
+      const size = Buffer.alloc(4);
+      size.writeUInt32BE(body.length);
+      return Buffer.concat([size, Buffer.from(name + body), Buffer.alloc(4)]);
+    };
+    const png = (...chunks: Buffer[]) =>
+      `data:image/png;base64,${Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        ...chunks,
+      ]).toString("base64")}`;
+    const drawn = [chunk("IDAT", "drawn"), chunk("IEND", "")];
+    const save = (src: string, baseRevision: number) => {
+      const added = addBlock(
+        page,
+        { kind: "picture" },
+        { at: "section", id: page.sections[0]!.id, end: "end" }
+      )!;
+      return caller().savePageLayout({
+        documentId: pageId,
+        baseRevision,
+        page: updateBlocks(added.page, [added.id], (b) =>
+          b.kind === "picture" ? { ...b, src } : b
+        ),
+      });
+    };
+    await save(
+      png(chunk("IHDR", "size"), chunk("eXIf", "GPS 48.8 2.2"), ...drawn),
+      revision
+    );
+    const clean = png(chunk("IHDR", "size"), ...drawn);
+    expect(JSON.stringify((await row(pageId)).structure)).toContain(clean);
+    const body = await html(pageId);
+    expect(body).toContain(clean);
+    const fake = `data:image/png;base64,${Buffer.from("<svg onload=x>").toString("base64")}`;
+    await expect(save(fake, revision + 1)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(await html(pageId)).toBe(body);
+  });
+
+  it("refuses an agent and who may only read, at both doors", async () => {
+    const { pageId, page, revision } = await makePage();
+    const viewer = await member("viewer");
+    for (const extra of [
+      { userId: viewer },
+      { agentUserId: randomUUID() },
+      { keyType: "is_internal" },
+    ]) {
+      const as = caller(extra);
+      await expect(as.pageLayout({ documentId: pageId })).rejects.toMatchObject(
+        { code: "FORBIDDEN" }
+      );
+      await expect(
+        as.savePageLayout({
+          documentId: pageId,
+          baseRevision: revision,
+          page: twoColumns(page),
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect((await row(pageId)).structure).toBeNull();
+  });
+});
+
+describe("what a page was made from", () => {
+  type Said = {
+    id: string;
+    source?: unknown;
+    lines?: { runs: { text: string }[] }[];
+  };
+  const wordsOf = (b: Said) =>
+    b.lines!.flatMap((l) => l.runs.map((r) => r.text));
+  const typed = (id: string) => [
+    { kind: "p" as const, runs: [{ text: `Mine, ${id}` }] },
+  ];
+  type PageVersion = {
+    id: string;
+    version: number;
+    storage_key: string;
+    checksum: string;
+  };
+  const versionsOf = (id: string) =>
+    q<PageVersion>(
+      `select id, version, storage_key, checksum from document_versions where document_id = $1 order by version`,
+      [id]
+    );
+  const madeFromOf = async (pageId: string) =>
+    (
+      await q<{
+        made: {
+          recipe: PageRecipe;
+          bases: { page: number; document: string; recipe: PageRecipe }[];
+        };
+      }>(`select metadata->'madeFrom' as made from documents where id = $1`, [
+        pageId,
+      ])
+    )[0]!.made;
+  /**
+   * How the page as it stands was made: the document's text, and the recipe. A restored page is an
+   * older version again, so the first version with this very body says when it
+   * was made.
+   */
+  const baseOf = async (sourceId: string, pageId: string) => {
+    const pages = await versionsOf(pageId);
+    const now = pages.at(-1)!;
+    const first = pages.find((v) => v.checksum === now.checksum)!;
+    const { bases } = await madeFromOf(pageId);
+    const base = bases.filter((b) => b.page <= first.version).at(-1)!;
+    const kept = (await versionsOf(sourceId)).find(
+      (v) => v.id === base.document
+    )!;
+    return { text: h.blobs.get(kept.storage_key)!, recipe: base.recipe };
+  };
+  const moveOn = async (sourceId: string, body: string) => {
+    h.blobs.set(`${USER}/document/${sourceId}.md`, body);
+    await q(
+      `update documents set content_revision = content_revision + 1 where id = $1`,
+      [sourceId]
+    );
+  };
+  /** Every text typed in, by its id, against the page as it was made. */
+  const traces = async (
+    sourceId: string,
+    pageId: string,
+    now: Said[],
+    made: Said[]
+  ) => {
+    const { text: base } = await baseOf(sourceId, pageId);
+    expect(base).toBe(PLAN);
+    expect(now.length).toBeGreaterThan(3);
+    for (const text of now) {
+      expect(wordsOf(text)).toEqual([`Mine, ${text.id}`]);
+      const first = made.find((b) => b.id === text.id)!;
+      expect(first.source).toBeDefined();
+      for (const words of wordsOf(first)) expect(base).toContain(words);
+    }
+  };
+  const input = async (pageId: string) => ({
+    html: h.blobs.get((await versionsOf(pageId))[0]!.storage_key)!,
+    recipe: (await madeFromOf(pageId)).recipe,
+    title: "Plan",
+    lang: "en" as const,
+  });
+
+  it("every text of a page typed in, the document rewritten: each still finds its words", async () => {
+    const { sourceId, pageId } = await makeFrom({
+      type: "page",
+      template: "report",
+    });
+    const read = await caller().pageLayout({ documentId: pageId });
+    if (read.state !== "ready") throw new Error(read.state);
+    const texts = blocksOf(read.page as PageLayout).filter(
+      (b) => "source" in b && b.source && "lines" in b
+    );
+    const page = texts.reduce(
+      (p, b) => setWords(p, b.id, { field: "lines", lines: typed(b.id) }),
+      read.page as PageLayout
+    );
+    await caller().savePageLayout({
+      documentId: pageId,
+      baseRevision: read.revision,
+      page,
+    });
+    await moveOn(sourceId, "# Plan\n\nAnother text.\n");
+    const saved = await caller().pageLayout({ documentId: pageId });
+    if (saved.state !== "ready") throw new Error(saved.state);
+    const ids = new Set(texts.map((b) => b.id));
+    await traces(
+      sourceId,
+      pageId,
+      blocksOf(saved.page as PageLayout).filter((b) => ids.has(b.id)) as Said[],
+      blocksOf(pageFromMade(await input(pageId))!) as Said[]
+    );
+  });
+
+  it("and of slides", async () => {
+    const { sourceId, pageId, deck, revision } = await makeSlides();
+    // An object's id is its slide's own: the two together name it.
+    const objects = (d: Deck) =>
+      d.slides.flatMap((s) =>
+        s.objects.map((o) => ({ ...o, id: `${s.id} ${o.id}` }))
+      );
+    let next = deck;
+    for (const s of deck.slides)
+      for (const o of s.objects)
+        if (o.kind === "text" && o.source)
+          next = setLines(next, s.id, o.id, typed(`${s.id} ${o.id}`));
+    await caller().saveSlides({
+      documentId: pageId,
+      baseRevision: revision,
+      deck: next,
+    });
+    await moveOn(sourceId, "# Plan\n\nAnother text.\n");
+    const saved = await caller().slides({ documentId: pageId });
+    if (saved.state !== "ready") throw new Error(saved.state);
+    const made = objects(deckFromMade(await input(pageId))!) as Said[];
+    const ids = new Set(made.filter((o) => o.source).map((o) => o.id));
+    await traces(
+      sourceId,
+      pageId,
+      objects(saved.deck as Deck).filter(
+        (o) => ids.has(o.id) && o.kind === "text"
+      ) as Said[],
+      made
+    );
+  });
+
+  const ONE = { type: "page", template: "report" } as const;
+  /** The page as it was first made, back again as its newest version. */
+  const restoreFirst = async (pageId: string) =>
+    handleDocumentRestore({
+      id: randomUUID(),
+      name: "document-restore",
+      data: {
+        documentId: pageId,
+        versionId: (await versionsOf(pageId))[0]!.id,
+        userId: USER,
+      },
+    } as never);
+  it("made again, then the older one restored: it finds its own text and look", async () => {
+    const { sourceId, pageId } = await makeFrom(ONE);
+    const newer = "# Plan\n\n## Later\n\nAnother text.\n";
+    await moveOn(sourceId, newer);
+    // Another look, too: the older page can only be read back with its own.
+    await caller().makePage({
+      documentId: sourceId,
+      ...ONE,
+      settings: { theme: "ink" },
+    });
+    expect(await baseOf(sourceId, pageId)).toMatchObject({
+      text: newer,
+      recipe: { settings: { theme: "ink" } },
+    });
+    await restoreFirst(pageId);
+    expect(await html(pageId)).toContain("The terrace is ready.");
+    const base = await baseOf(sourceId, pageId);
+    expect(base).toMatchObject({
+      text: PLAN,
+      recipe: { settings: { theme: "paper" } },
+    });
+    const made = {
+      html: await html(pageId),
+      title: "Plan",
+      lang: "en" as const,
+    };
+    expect(pageFromMade({ ...made, recipe: base.recipe })).not.toBeNull();
+    const latest = (await madeFromOf(pageId)).recipe;
+    expect(pageFromMade({ ...made, recipe: latest })).toBeNull();
+  });
+
+  it("restored after another look, a page opens in the editor with its own", async () => {
+    const { sourceId, pageId } = await makeFrom(ONE);
+    const again = (settings: Record<string, string>) =>
+      caller().makePage({ documentId: sourceId, ...ONE, settings });
+    await again({ theme: "ink" });
+    await again({ theme: "ink", width: "wide" });
+    await restoreFirst(pageId);
+    const read = await caller().pageLayout({ documentId: pageId });
+    if (read.state !== "ready") throw new Error(read.state);
+    expect((read.page as PageLayout).theme).toBe("paper");
+    expect(JSON.stringify(read.page)).toContain("The terrace is ready.");
+    // Saved, it stays in that look.
+    await caller().savePageLayout({
+      documentId: pageId,
+      baseRevision: read.revision,
+      page: read.page,
+    });
+    const saved = await caller().pageLayout({ documentId: pageId });
+    expect(saved).toMatchObject({ state: "ready", page: { theme: "paper" } });
+  });
+
+  it("and slides", async () => {
+    const { sourceId, pageId, deck } = await makeSlides();
+    const { recipe } = await madeFromOf(pageId);
+    await caller().makePage({
+      documentId: sourceId,
+      type: "slides",
+      template: recipe.template,
+      settings: { theme: "ink" },
+    });
+    const dark = await caller().slides({ documentId: pageId });
+    expect(dark).toMatchObject({ state: "ready", deck: { theme: "ink" } });
+    await restoreFirst(pageId);
+    const read = await caller().slides({ documentId: pageId });
+    expect(read).toMatchObject({
+      state: "ready",
+      deck: { theme: deck.theme },
+    });
+    expect(deck.theme).toBe("paper");
+  });
+
+  it("a style no recipe of the page gives is still left alone", async () => {
+    const { sourceId, pageId } = await makeFrom(ONE);
+    await caller().makePage({
+      documentId: sourceId,
+      ...ONE,
+      settings: { theme: "ink" },
+    });
+    const { storage_key } = (await versionsOf(pageId))[0]!;
+    h.blobs.set(
+      storage_key,
+      h.blobs.get(storage_key)!.replace("<style>", "<style>p{color:red}")
+    );
+    await restoreFirst(pageId);
+    expect(await caller().pageLayout({ documentId: pageId })).toMatchObject({
+      state: "page_changed",
+    });
   });
 });

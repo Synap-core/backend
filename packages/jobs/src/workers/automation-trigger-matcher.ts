@@ -565,12 +565,19 @@ function coversByPattern(eventType: string, pattern: string): boolean {
 /**
  * Check if event data matches trigger filters.
  *
+ * FACTS OF THE EVENT ONLY: what just happened ("the priority just changed"),
+ * which no record can answer afterwards. What the RECORD is belongs to the
+ * trigger's `record` clause, read by the shared filters
+ * ({@link loadRecordClauseMatches}); a new condition on a record goes there,
+ * never here. (A creation's fact carries no field values, so a stored `filters`
+ * key it lacks is still read off the record: {@link loadCreationJudgingData}.)
+ *
  * A filter value is EITHER a plain literal (compared with `===`, exactly as
  * this function has always behaved) OR an operator object
  * (`{ $in: [...] }`, `{ $eq: … }`, `{ $gt: … }`, …). Both forms are evaluated by
  * `evaluateTriggerFilterValue`, whose operator vocabulary is the SAME constant
- * the create door validates against (`@synap-core/types/automations/filter-operators`)
- * and the same names `query-dsl.ts` compiles to SQL — so an automation the door
+ * the create door validates against (`@synap-core/types/automations/filter-operators`),
+ * so an automation the door
  * accepts is always one this matcher can evaluate.
  *
  * HISTORY: until 2026-08-16 this was a bare `actual !== expected`, while every

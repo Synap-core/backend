@@ -4,8 +4,8 @@
  * run read?" and "what is the one fallback row?": what the run reads
  * (`runReadWhere`), in a space what everybody there reads.
  *
- * The filter and order are the automation query DSL. Copying that grammar
- * here is how a pin fallback and a query node would start to disagree.
+ * The filter and order are the find step's, read by its own readers. Copying
+ * them here is how a pin fallback and a find step would start to disagree.
  */
 import {
   getDb,
@@ -22,23 +22,13 @@ import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js
 import { runReadWhere } from "@synap/jobs/workers/entity-query-scope.js";
 import {
   numericPropertyExpr,
-  parseQueryFilterConditions,
   parseQueryOrderBy,
-  queryConditionSql,
 } from "@synap/jobs/workers/query-dsl.js";
-import type { StepContext } from "@synap/jobs/workers/automation-executor-types.js";
+import {
+  readStoredFilter,
+  storedFiltersWhere,
+} from "@synap/jobs/utils/stored-filter-words.js";
 import type { PinnedFallback } from "@synap/playbooks";
-
-/**
- * Object filters do not read templates, and a stored string filter has no run
- * to template against. The empty context exists so the shared parser can be
- * called without an automation run.
- */
-const BARE_CONTEXT: StepContext = {
-  trigger: { payload: {}, subject: null },
-  steps: {},
-  automation: { id: "", state: {} },
-};
 
 /** Visible rows for a write check. Kind is NOT filtered — the caller names a mismatch. */
 export async function loadVisibleEntitiesById(args: {
@@ -63,14 +53,13 @@ export async function loadVisibleEntitiesById(args: {
 }
 
 /**
- * A stored query-DSL filter (`subjectProfile.filter`) as conditions on the
- * thing. An unreadable one throws `QueryFilterParseError`: it never widens a
- * set.
+ * A playbook's stored filter (`subjectProfile.filter`, a pin's fallback) as
+ * conditions on the thing, in the find step's older words. An unreadable one
+ * throws `QueryFilterParseError`: it never widens a set.
  */
-export function storedFilterSql(filter: unknown) {
-  return filter
-    ? parseQueryFilterConditions(filter, BARE_CONTEXT).map(queryConditionSql)
-    : [];
+export async function storedFilterSql(filter: unknown, kind?: string) {
+  const stored = readStoredFilter(filter);
+  return stored.length > 0 ? [await storedFiltersWhere({ stored, kind })] : [];
 }
 
 /** Visible ids of the playbook's kind. An empty slug keeps every visible type. */
@@ -122,7 +111,10 @@ export async function findFallbackSubject(args: {
 }): Promise<string | null> {
   // Parsed before any read: an unreadable filter refuses the pick
   // (`QueryFilterParseError`), it never widens it.
-  const filterSql = storedFilterSql(args.fallback.filter);
+  const filterSql = await storedFilterSql(
+    args.fallback.filter,
+    args.profileSlug
+  );
   const db = await getDb();
   const conditions = [
     // The kind-aware door: a role's wearers carry their primary kind in `type`.

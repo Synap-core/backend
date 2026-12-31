@@ -55,6 +55,7 @@ import {
   humanizeToken,
   isKnownToolName,
   nounInSentence,
+  resolveDoNotContactRefusal,
   resolveGovernanceRungLabel,
   resolveObjectNoun,
   resolveToolLabel,
@@ -158,10 +159,13 @@ import {
   describeParameterRepair,
   type ParameterRepair,
 } from "./validate-verb-parameters.js";
-import type {
-  ConnectionSelector,
-  FailureErrorClass,
+import {
+  reviewedKeysFor,
+  type ConnectionSelector,
+  type FailureErrorClass,
 } from "../../connectors/external-dispatch.js";
+import type { Asker } from "../../connectors/askers-account.js";
+import type { ReviewedKeys } from "../../connectors/reviewed-keys.js";
 import {
   createPendingProposal,
   resolveActingChannelId,
@@ -432,7 +436,19 @@ export type CapabilityRefusalReason =
   | "capped"
   /** A person said "Never" for this agent and this capability (0381) → only
    * they can take it back (revoke the rule). */
-  | "denied_by_rule";
+  | "denied_by_rule"
+  /** The person the run reaches is marked do not contact → nothing sent. */
+  | "do_not_contact";
+
+/**
+ * The do-not-contact refusal as the asker's record keeps it: the class only,
+ * never the address, the person or their reason (a record the asker may not
+ * read must leave no trace in their own history), so repeated tries count.
+ */
+const DO_NOT_CONTACT_RECORDED = resolveDoNotContactRefusal({
+  name: null,
+  reason: null,
+});
 
 /**
  * Make a capability REFUSAL observable to the HUMAN — the missing half of the
@@ -902,7 +918,17 @@ export async function executeCapability(input: {
       recipientId: input.intentRequest?.recipient?.id ?? null,
     }
   );
-  if (doNotContact) return doNotContact;
+  if (doNotContact) {
+    await recordRefusedCapabilityRun({
+      userId,
+      workspaceId,
+      skillId: skillRow.id,
+      verbId: verbId ?? null,
+      refusalReason: "do_not_contact",
+      reason: DO_NOT_CONTACT_RECORDED,
+    });
+    return doNotContact;
+  }
 
   // THE COMPUTE CONTRACT (plan a640c5bb B3): a compute start without its time
   // to live and spend maximum, or whose release verb could not end it, is
@@ -1222,6 +1248,22 @@ export async function executeCapability(input: {
           // Carry the 1-of-N connection selector so an APPROVED run resolves the
           // same connection the original call intended (see runResolvedSkill).
           connectionSelector: input.connectionSelector ?? null,
+          // The key each of its tools is reviewed with: the approved run uses
+          // that one or is refused (`reviewed-keys.ts`). A builtin verb calls
+          // its services itself, so it has none.
+          ...(skillRow.kind === "builtin"
+            ? {}
+            : {
+                reviewedKeys: await reviewedKeysFor(
+                  await requiredToolIdsOf(skillRow.id),
+                  {
+                    userId,
+                    agentUserId: input.agentUserId ?? null,
+                    connectionSelector: input.connectionSelector ?? null,
+                    verb: skillRow.name,
+                  }
+                ),
+              }),
           // C1: correlate an approved run + any retry to one logical invocation.
           ...(input.idempotencyKey
             ? { idempotencyKey: input.idempotencyKey }
@@ -2406,6 +2448,16 @@ async function runResolvedSkillInner(
     workspaceId: string | null;
     connectionSelector?: ConnectionSelector | null;
     /**
+     * The keys an approved request was reviewed with (`reviewed-keys.ts`),
+     * set by the approval executors only.
+     */
+    reviewedKeys?: ReviewedKeys | null;
+    /**
+     * Who the approved request was made as (`askers-account.ts`), set by the
+     * approval executors only.
+     */
+    askedAs?: Asker | null;
+    /**
      * The acting agent, when the caller is an agent (null/absent = operator).
      * Threaded to builtin handlers so agent-aware verbs (market.install's
      * always-propose rule) can't be laundered into operator runs by an
@@ -2487,7 +2539,17 @@ async function runResolvedSkillInner(
       agentUserId: ctx.agentUserId ?? ctx.provenance?.agentUserId ?? null,
     }
   );
-  if (doNotContact) return doNotContact;
+  if (doNotContact) {
+    await recordRefusedCapabilityRun({
+      userId: ctx.userId,
+      workspaceId: ctx.workspaceId,
+      skillId: skill.id,
+      verbId: skill.name,
+      refusalReason: "do_not_contact",
+      reason: DO_NOT_CONTACT_RECORDED,
+    });
+    return doNotContact;
+  }
 
   // POD FILES (plan e7c3c98e): every tier receives the declared file
   // parameters resolved — each file read again as the run's identity, a fresh
@@ -2584,6 +2646,8 @@ async function runResolvedSkillInner(
         connectionSelector: ctx.connectionSelector ?? null,
         sessionId: ctx.sessionId ?? null,
         verb: skill.name,
+        ...(ctx.reviewedKeys ? { reviewedKeys: ctx.reviewedKeys } : {}),
+        ...(ctx.askedAs !== undefined ? { askedAs: ctx.askedAs } : {}),
       }
     );
     // executeProviderVerb flattens a provider FAILURE back to its `{success:false,
@@ -2660,6 +2724,8 @@ async function runResolvedSkillInner(
     // a refusal, never the capability's default. `runSkill` refuses it where
     // no sandbox bridge runs (a box script, the IS rollback).
     connectionSelector: ctx.connectionSelector ?? null,
+    ...(ctx.reviewedKeys ? { reviewedKeys: ctx.reviewedKeys } : {}),
+    ...(ctx.askedAs !== undefined ? { askedAs: ctx.askedAs } : {}),
     // This run's `:bytes` files: their handles resolve in its bridges only.
     ...(filesResolved.podFiles ? { podFiles: filesResolved.podFiles } : {}),
   });

@@ -26,9 +26,15 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
 import { FOCUS_SESSION_CLOSED_EVENT_TYPE } from "../../focus-sessions/close-event.js";
+import { writePodSettingsKey } from "../../media-copy/backfill-media-copy.js";
+import {
+  NEEDS_YOU_PROJECTION_SETTING,
+  needsYouProjectionReactor,
+} from "./reactor.js";
 import { projectFact } from "./project-subject.js";
 import { signalIdOfStored } from "./diff.js";
-import { projectPerson, signalIdOfPersonKey } from "./person-projector.js";
+import { signalIdOfPersonKey } from "./kinds.js";
+import { projectPerson } from "./person-projector.js";
 
 const ME = "user-me";
 
@@ -115,6 +121,41 @@ describe("needs-you projector: a person's kinds", { timeout: 60_000 }, () => {
     const [settled, ...rest] = await rowsOf("proposal-cluster");
     expect(rest).toEqual([]);
     expect(settled!.settled_at).not.toBeNull();
+  });
+
+  it("an event queues one job per session and per person it moves", async () => {
+    await writePodSettingsKey(NEEDS_YOU_PROJECTION_SETTING, true);
+    const [id, session] = [randomUUID(), randomUUID()];
+    await q(
+      `insert into proposals (id, target_type, target_id, proposal_type, data, status, created_by, session_id)
+       values ($1, 'entity', $2, 'create', '{"title":"Beta"}'::jsonb, 'pending', $3, $4)`,
+      [id, randomUUID(), ME, session]
+    );
+    const send = vi.fn(async () => null);
+    await needsYouProjectionReactor.handler(
+      {
+        subjectType: "proposal",
+        action: "created",
+        subjectId: id,
+        eventId: "event",
+        userId: ME,
+      } as never,
+      { boss: { send } } as never
+    );
+    const slot = { singletonSeconds: 10, singletonNextSlot: true };
+    expect(send.mock.calls).toEqual([
+      [
+        "needs-you-projection",
+        { sessionId: session, factId: "event" },
+        { singletonKey: `needs-you-projection:session:${session}`, ...slot },
+      ],
+      [
+        "needs-you-projection",
+        { userId: ME, family: "proposal", factId: "event" },
+        { singletonKey: `needs-you-projection:proposal:${ME}`, ...slot },
+      ],
+    ]);
+    await q(`delete from proposals where id = $1`, [id]);
   });
 
   it("access: a key request is filed, deciding it settles it", async () => {

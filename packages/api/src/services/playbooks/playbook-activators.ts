@@ -466,6 +466,7 @@ export function activatorRuleDecl(input: {
     // Omitted when undeclared, so every rule compiled before it is unchanged.
     ...(a.unless ? { unless: a.unless } : {}),
     ...(a.only ? { only: a.only } : {}),
+    ...(a.record ? { record: a.record } : {}),
   };
   const common = {
     playbookId,

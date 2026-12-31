@@ -113,6 +113,11 @@ vi.mock("../../utils/audit-log.js", async (importOriginal) => ({
   auditLog: h.log,
 }));
 
+// Where a personal connection's records land privately reads the space's
+// readers from the database; its own suite is the real-path pglite test.
+vi.mock("./private-landing.js", () => ({
+  keepConnectionRecordsPrivate: vi.fn(async () => false),
+}));
 vi.mock("./sync-state-store.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./sync-state-store.js")>();
   // Each kind's run state of `conn-1`, as the store's records hold it.
