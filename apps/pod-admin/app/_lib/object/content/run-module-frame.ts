@@ -1,5 +1,6 @@
 /**
- * Test support: mount a cell with the frame's OWN boot script, in jsdom.
+ * Test support: mount a cell with the frame's OWN boot script, in jsdom. It
+ * draws no frame: the script runs in the test's document.
  *
  * jsdom runs no ES module, so the boot script is taken from the document pod
  * admin really builds (`buildCellModuleFrameSrcdoc`) and only its `import()`
@@ -12,6 +13,7 @@ import * as React from "react";
 import * as ReactDomClient from "react-dom/client";
 import {
   buildCellModuleFrameSrcdoc,
+  frameInlineScripts,
   type CellFrameStatus,
 } from "@synap-core/types/cell-bridge";
 
@@ -42,7 +44,7 @@ function loadModule(source: string, bridge: Bridge): unknown {
 
 /** Boot `source` in a frame and hand back everything it told the host. */
 export async function runModuleFrame(source: string, bridge: Bridge = {}) {
-  const srcdoc = buildCellModuleFrameSrcdoc({
+  const page = buildCellModuleFrameSrcdoc({
     code: source,
     language: "react",
     theme: "light",
@@ -54,7 +56,9 @@ export async function runModuleFrame(source: string, bridge: Bridge = {}) {
       tokensCss: "",
     } as never,
   });
-  const boot = /<script type="module">([\s\S]*?)<\/script>/.exec(srcdoc)?.[1];
+  const boot = frameInlineScripts(page).find((s) =>
+    s.attrs.includes('type="module"')
+  )?.body;
   if (!boot) throw new Error("The frame document has no boot script.");
 
   const statuses: CellFrameStatus[] = [];

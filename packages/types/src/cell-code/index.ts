@@ -544,7 +544,7 @@ export function checkCellCode(source: string): CellCodeCheck {
       program = acorn.parse(source, {
         ecmaVersion: "latest",
         sourceType: "module",
-      }) as Node;
+      }) as unknown as Node;
     } catch (err) {
       if (!(err instanceof SyntaxError)) throw err;
       // Nested deeper than the parser follows: not read, so never refused.
@@ -650,7 +650,7 @@ export function checkPageCode(html: string): CellCodeCheck {
       const program = acorn.parse(body, {
         ecmaVersion: "latest",
         sourceType: IS_MODULE.test(attrs) ? "module" : "script",
-      }) as Node;
+      }) as unknown as Node;
       readHostCalls(program, true, (i) => lineOf(html, bodyAt + i), found);
     } catch (err) {
       if (err instanceof SyntaxError || err instanceof RangeError) continue;

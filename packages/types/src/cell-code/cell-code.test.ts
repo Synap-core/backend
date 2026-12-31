@@ -193,7 +193,7 @@ label: for (const x of [1]) { if (x) break label; }
 export default function A({ size = 1, ...more }) {
   const [n] = useState(() => new Store().n);
   if (n === undefined || globalThis.closed || arguments.length > 9) return null;
-  SynapWidget.toast("x"); synap.opens; crypto.randomUUID(); requestAnimationFrame(() => {});
+  SynapWidget.context(); synap.opens; crypto.randomUUID(); requestAnimationFrame(() => {});
   return React.createElement(kit.SpatialButton, { ...more, ...rest, n, size, b, k: { Card: 1 }.Card });
 }`
       )
