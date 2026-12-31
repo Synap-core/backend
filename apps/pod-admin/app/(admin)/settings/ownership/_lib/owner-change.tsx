@@ -31,7 +31,11 @@ import { ResourceRow } from "../../../components/resource-row";
 import { en, fr } from "./copy";
 import type { InviteMailIssue } from "../../../../_lib/object/share/page-people-model";
 import { inviteExpiry } from "../../../members/_lib/helpers";
-import { InviteLink, inviteUrl, NewInviteLink } from "../../../members/_lib/invite-link";
+import {
+  InviteLink,
+  inviteUrl,
+  NewInviteLink,
+} from "../../../members/_lib/invite-link";
 import { personError } from "../../../../_lib/person-error";
 
 const CATALOGS = { en, fr };

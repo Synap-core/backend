@@ -81,7 +81,7 @@ vi.mock("@heroui/react", async (importOriginal) => {
 import { addToast } from "@heroui/react";
 import { ReaderLocaleScope } from "../../../../lib/i18n/locale-provider";
 import { AddPeopleModal } from "./add-people-modal";
-import { PendingOwnerChange } from "./owner-change";
+import { PendingOwnerChange } from "../../settings/ownership/_lib/owner-change";
 import { PendingInvitesSection } from "./pending-invites-section";
 
 (
