@@ -293,7 +293,8 @@ describe("readAgentMatrix at the founder pod's size", () => {
     // inputs (28 Dec 2026): a cheaper key must not change one cell. A
     // deliberate change to the ladder's answers re-pins it (the cell-by-cell
     // case below says which cells moved).
-    expect(answerHash).toBe("0afec80cbe6e70d6");
+    // 31 Dec 2026: "send outside" gains one act, a cell's websites.
+    expect(answerHash).toBe("b66381f9bd769ada");
   }, 900_000);
 
   it("a sample of every agent shape is the one resolver's direct dry run, cell by cell", async () => {

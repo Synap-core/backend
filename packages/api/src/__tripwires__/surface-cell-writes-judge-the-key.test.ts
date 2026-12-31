@@ -64,6 +64,8 @@ const CELL_NO_KEY: Record<string, string> = {
   "routers/proposals/executors/cell.ts":
     "an APPROVAL: the approver acts, no key (the filing door checked the key)",
   "utils/rule-loop-callers.ts": "the pod's own rule loop: no key",
+  "services/cells/cell-sites-request.ts":
+    "a person's yes to a cell's websites: its two callers refuse every key (assertPodAdminPerson)",
 };
 
 /** file → [write calls, key checks]. */

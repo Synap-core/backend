@@ -373,7 +373,10 @@ describe("TRIPWIRE: every terminal proposal state discards the staged blob", () 
     .filter(([, v]) => !BLOB_MUST_SURVIVE.has(v as string))
     .map(([k]) => k);
 
-  const DISCARD_DOOR = /\bdiscard(?:Proposal)?SourceBlob\s*\(/;
+  // `settleSupersededProposals` is the shared rest of a withdrawal: it discards
+  // too (pinned below).
+  const DISCARD_DOOR =
+    /\b(?:discard(?:Proposal)?SourceBlob|settleSupersededProposals)\s*\(/;
 
   /**
    * Names of functions declared IN a file that themselves reach the discard
@@ -398,6 +401,18 @@ describe("TRIPWIRE: every terminal proposal state discards the staged blob", () 
     expect(TERMINAL_KEYS).toEqual(
       expect.arrayContaining(["REJECTED", "WITHDRAWN", "EXPIRED"])
     );
+  });
+
+  it("the shared rest of a withdrawal discards the blob itself", () => {
+    expect(
+      stripComments(
+        readFileSync(
+          join(API_SRC, "services/proposals/settle-superseded.ts"),
+          "utf8"
+        ),
+        "ts"
+      )
+    ).toMatch(/\bdiscardProposalSourceBlob\s*\(\s*\{/);
   });
 
   it("every writer of a terminal status discards in the same function", () => {
