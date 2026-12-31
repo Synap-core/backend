@@ -337,12 +337,17 @@ describe("scope travels in the address", () => {
 });
 
 describe("the ramp meets the dataviz ordinal floors", () => {
-  // The two themes' opaque page ground, ink and primary (synap-tokens.css).
-  // The charts test re-derives these from the CSS itself; here they pin the
+  // The two modes' opaque page ground, ink and primary (synap-tokens.css),
+  // where primary is ink, then a hue primary as a theme override. The charts
+  // test re-derives the default from the CSS itself; here they pin the
   // recipe's arithmetic.
+  const light = { ground: "#f3f0e9", ink: "#1d1c19", primary: "#1d1c19" };
+  const dark = { ground: "#1b1a17", ink: "#f3f0e9", primary: "#f3f0e9" };
   const THEMES = {
-    light: { ground: "#f0e8d6", ink: "#1f1b17", primary: "#a86e2e" },
-    dark: { ground: "#2b2620", ink: "#f4ecdc", primary: "#c28a4a" },
+    light,
+    dark,
+    "light, hue primary": { ...light, primary: "#a86e2e" },
+    "dark, hue primary": { ...dark, primary: "#c28a4a" },
   };
 
   for (const [mode, colors] of Object.entries(THEMES)) {
