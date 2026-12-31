@@ -796,7 +796,15 @@ describe("an editor lowered to read while connected", () => {
       initSyncListeners: (s: any, d: Y.Doc) => void;
       startSynchronization: (s: any, d: Y.Doc) => void;
     };
-    const doc = new Y.Doc();
+    // y-socket.io's Document carries an awareness; an empty one suffices.
+    const doc = Object.assign(new Y.Doc(), {
+      awareness: {
+        clientID: 1,
+        getStates: () => new Map(),
+        states: new Map(),
+        meta: new Map(),
+      },
+    });
     const socket = fakeSocket("edit");
     server.initSyncListeners(socket, doc);
     server.startSynchronization(socket, doc);
