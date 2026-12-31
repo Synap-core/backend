@@ -65,6 +65,7 @@ import {
   sessionTurnInFlightSql,
   listHolds,
   uuidFromTextSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   buildObjectActionTitle,
@@ -420,7 +421,8 @@ async function readPendingProposals(
     .where(
       and(
         inArray(proposals.sessionId, ids),
-        eq(proposals.status, ProposalStatus.PENDING)
+        eq(proposals.status, ProposalStatus.PENDING),
+        personalRequestVisibleWhere(userId)
       )
     )
     .as("ranked");

@@ -41,6 +41,7 @@ import {
   or,
   proposals,
   isNotNull,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { buildObjectActionTitle } from "@synap-core/types/vocabulary";
 import {
@@ -237,6 +238,7 @@ export async function readOutputProposals(
     .where(
       and(
         eq(proposals.sessionId, sessionId),
+        personalRequestVisibleWhere(userId),
         or(isNotNull(expectedKey), isNotNull(expectedLabel))
       )
     )

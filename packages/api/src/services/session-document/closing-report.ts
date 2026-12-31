@@ -41,6 +41,9 @@ import {
   focusSessions,
   proposals,
   ProposalStatus,
+  personalRequestVisibleWhere,
+  personalRequestSql,
+  not,
 } from "@synap/database";
 import {
   buildObjectActionTitle,
@@ -374,7 +377,11 @@ async function loadDecisions(
 ): Promise<ClosingReportInput["decisions"]> {
   const where = and(
     eq(proposals.sessionId, sessionId),
-    inArray(proposals.status, DECIDED_STATUSES)
+    inArray(proposals.status, DECIDED_STATUSES),
+    // A report the whole space reads names nobody's personal request.
+    "userId" in readers
+      ? personalRequestVisibleWhere(readers.userId)
+      : not(personalRequestSql())
   );
   const [totalRow] = await db
     .select({ n: drizzleSql<number>`count(*)::int` })

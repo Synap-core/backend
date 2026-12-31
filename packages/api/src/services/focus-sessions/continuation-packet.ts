@@ -74,6 +74,7 @@ import {
   listHolds,
   sessionStageRuns,
   uuidFromTextSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   declinedReasonOf,
@@ -1555,7 +1556,8 @@ async function readPendingProposals(
 ): Promise<PacketSection<PacketProposalItem>> {
   const where = and(
     eq(proposals.sessionId, sessionId),
-    eq(proposals.status, ProposalStatus.PENDING)
+    eq(proposals.status, ProposalStatus.PENDING),
+    personalRequestVisibleWhere(userId)
   );
   const [[totalRow], rows] = await Promise.all([
     database.select({ n: count() }).from(proposals).where(where),
@@ -2633,6 +2635,7 @@ async function readAppliedProposals(
   ];
   const where = and(
     eq(proposals.sessionId, sessionId),
+    personalRequestVisibleWhere(userId),
     inArray(proposals.status, APPLIED_PROPOSAL_STATUSES),
     ...(named.length ? [notInArray(proposals.id, named)] : []),
     drizzleSql`not (

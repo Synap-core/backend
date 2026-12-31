@@ -165,6 +165,7 @@ import {
   or,
   drizzleSql,
   readSessionStageHistory,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { readEvents, type EventsSource } from "@synap/database/read-events";
 import type { SQLWrapper } from "drizzle-orm";
@@ -966,6 +967,7 @@ export async function listSessionChanges(p: {
       .where(
         and(
           eq(proposals.sessionId, session.id),
+          personalRequestVisibleWhere(p.userId),
           inArray(proposals.status, [...DECIDED_PROPOSAL_STATUSES]),
           ...(floor ? [drizzleSql`${decidedAt} > ${floor}`] : [])
         )

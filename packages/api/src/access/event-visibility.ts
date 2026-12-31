@@ -57,8 +57,9 @@ import {
   projects,
   users,
   workspaces,
+  proposals,
 } from "@synap/database/schema";
-import { uuidFromTextSql } from "@synap/database";
+import { personalRequestVisibleWhere, uuidFromTextSql } from "@synap/database";
 import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
@@ -133,7 +134,8 @@ export function eventVisibleWhere(
     workspaceFloor,
     eventSessionFloor(reader, narrowing),
     eventProjectLinkFloor(userId),
-    eventConversationFloor(userId)
+    eventConversationFloor(userId),
+    eventPersonalRequestFloor(userId)
   )!;
   if (lens === undefined || (Array.isArray(lens) && lens.length === 0)) {
     return floor;
@@ -171,6 +173,38 @@ function eventProjectLinkFloor(userId: string): SQL {
         hiddenEnd(sql`${events.data}->>'fromId'`),
         hiddenEnd(sql`${events.data}->>'toId'`)
       )!
+    )
+  )!;
+}
+
+/**
+ * The PERSONAL REQUEST floor: a line about a request (`*.requested`, or one
+ * that names its proposal type) that is one person's alone is that person's
+ * alone to read (`personalRequestVisibleWhere`), whoever filed it. Lines
+ * written before they held no content keep it to that person too. Every other
+ * event passes on its own columns, with no probe.
+ */
+function eventPersonalRequestFloor(userId: string): SQL {
+  return or(
+    isNull(events.correlationId),
+    and(
+      sql`${events.type} NOT LIKE '%.requested'`,
+      sql`NOT jsonb_exists(coalesce(${events.data}, '{}'::jsonb), 'proposalType')`
+    ),
+    not(
+      exists(
+        qb
+          .select({ one: sql`1` })
+          .from(proposals)
+          .where(
+            and(
+              eq(proposals.correlationId, events.correlationId),
+              eq(proposals.targetType, events.subjectType),
+              eq(proposals.targetId, events.subjectId),
+              not(personalRequestVisibleWhere(userId))
+            )
+          )
+      )
     )
   )!;
 }

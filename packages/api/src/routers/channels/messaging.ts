@@ -31,6 +31,7 @@ import {
   inArray,
   isNull,
   drizzleSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   channels,
@@ -209,7 +210,12 @@ export const messagingProcedures = {
                 data: proposals.data,
               })
               .from(proposals)
-              .where(inArray(proposals.sourceMessageId, userMessageIds))
+              .where(
+                and(
+                  inArray(proposals.sourceMessageId, userMessageIds),
+                  personalRequestVisibleWhere(ctx.userId)
+                )
+              )
               .then((found) =>
                 leaveUnreadableRequestsUnnamed(found, { userId: ctx.userId })
               )

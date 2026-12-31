@@ -7,6 +7,7 @@ import {
 } from "@synap/database";
 import { ProposalStatus } from "@synap/database/schema";
 import { auditLog, type AuditLogOpts } from "./audit-log.js";
+import { requestEventData } from "../lib/event-helpers.js";
 import { createPendingProposal } from "./permission-check.js";
 import { queueReceiptReactions } from "@synap/jobs/workers/reactions.js";
 
@@ -65,11 +66,11 @@ async function buildRequestedEventAndData(
     workspaceId: input.workspaceId ?? undefined,
     correlationId,
     source: input.source ?? "api",
-    data: {
+    data: requestEventData(input, {
       ...input.data,
       proposalType: input.proposalType,
       summary: input.summary,
-    },
+    }),
   });
 
   const data = {
@@ -263,13 +264,13 @@ export async function createAutoApprovedProposal(
     workspaceId: input.workspaceId ?? undefined,
     correlationId,
     source: input.source ?? "api",
-    data: {
+    data: requestEventData(input, {
       ...input.data,
       proposalType: input.proposalType,
       summary: input.summary,
       proposalId: proposal?.id,
       autoApproved: true,
-    },
+    }),
   });
 
   return { proposal, requestedEvent, completedEvent, correlationId };

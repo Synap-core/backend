@@ -26,6 +26,7 @@ import {
   inArray,
   isNull,
   drizzleSql,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import {
   channels,
@@ -140,7 +141,8 @@ export const branchesProcedures = {
           and(
             eq(proposals.workspaceId, input.workspaceId),
             eq(proposals.status, ProposalStatus.PENDING),
-            inArray(proposals.threadId, channelIds)
+            inArray(proposals.threadId, channelIds),
+            personalRequestVisibleWhere(ctx.userId)
           )
         )
         .groupBy(proposals.threadId);

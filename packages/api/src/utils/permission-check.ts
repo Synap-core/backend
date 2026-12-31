@@ -171,7 +171,7 @@ import { isDoNotContactSetWrite } from "../services/channels/do-not-contact-fiel
 import { stampWritingRunner } from "../services/focus-sessions/session-runners.js";
 import { assertRunNotFenced } from "../services/focus-sessions/run-fence.js";
 import { normalizeExpectedLabel } from "../services/focus-sessions/expected-label.js";
-import { logRequested } from "../lib/event-helpers.js";
+import { logRequested, requestEventData } from "../lib/event-helpers.js";
 import { AGENT_WRITE_EVENT_KIND } from "../lib/run-event-kinds.js";
 import { openLink, openPath } from "./deep-links.js";
 // TYPE-ONLY: the value import is deferred inside the cap refusal (that module
@@ -5439,7 +5439,15 @@ async function createProposal(args: {
         reqEventId = await logRequested(
           userId,
           requestedEventTypeFor(singularType, action),
-          { targetId, ...(targetName ? { targetName } : {}), summary },
+          requestEventData(
+            {
+              targetType: singularType,
+              proposalType: action,
+              userId,
+              data: storedData,
+            },
+            { targetId, ...(targetName ? { targetName } : {}), summary }
+          ),
           {
             subjectId: targetId,
             subjectType: singularType,

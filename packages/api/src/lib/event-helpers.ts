@@ -3,6 +3,11 @@
  * guard. A fact is owed in its write's transaction (`oweEvent`), never here.
  */
 
+import {
+  ACTS_WITH_ACCOUNT_OF_KEY,
+  personalRequestOwner,
+} from "@synap/database";
+import { ProposalStatus } from "@synap/database/schema";
 import { recordLogOnly } from "@synap/events";
 import { EVENT_SOURCES, type SynapEventSource } from "@synap-core/core";
 
@@ -64,4 +69,41 @@ export async function logRequested(
     metadata: about.metadata,
   });
   return id;
+}
+
+/**
+ * What a request's event line holds. The line is read by the space's members,
+ * so a request that is one person's alone (`personalRequestOwner`) is written
+ * as its type and whom it is for: its content is on the request, which only
+ * that person reads.
+ */
+export function requestEventData(
+  request: {
+    targetType: string;
+    proposalType: string;
+    /** The person the request is filed for. */
+    userId: string;
+    data: unknown;
+  },
+  content: Record<string, unknown>
+): Record<string, unknown> {
+  // The stamp is the filing door's alone: a caller's value is not read.
+  const data =
+    request.data && typeof request.data === "object"
+      ? Object.fromEntries(
+          Object.entries(request.data).filter(
+            ([key]) => key !== ACTS_WITH_ACCOUNT_OF_KEY
+          )
+        )
+      : request.data;
+  const owner = personalRequestOwner({
+    targetType: request.targetType,
+    proposalType: request.proposalType,
+    subjectUserId: request.userId,
+    status: ProposalStatus.PENDING,
+    data,
+  });
+  return owner === undefined
+    ? content
+    : { proposalType: request.proposalType, forUserId: owner };
 }
