@@ -332,7 +332,7 @@ describe("a failed draw names its step and its cause (finding 43a76bdd)", () => 
       reads.cell = { error: busy };
       const out = draw();
       expect(out).toContain(
-        "Impossible de charger le code de ce moteur d’affichage."
+        "Impossible de charger le code de ce moteur de rendu."
       );
       expect(out).toContain(">Détails<");
       expect(out).not.toContain("Couldn’t load this renderer’s code.");

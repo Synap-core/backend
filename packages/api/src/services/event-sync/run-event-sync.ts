@@ -13,13 +13,17 @@
  * connection sync imports them first, so they mirror through source A like any
  * other event.
  *
+ * WHICH events: an event is published where its readers are (`publishableWhere`).
+ * WHAT of it: title, time and place; its description and link only when it was
+ * made in the space (`madeInSpaceWhere`).
+ *
  * Each event's location is the Google Meet link (when present) else the physical
  * address; the full address / details ride in the Discord event `description`.
  *
  * Idempotency is migration-free (mirrors the mail-feed watermark): a `synced`
  * dedup map (`sourceKey → discordEventId`) lives in the Discord tool metadata.
- * Keys are rebuilt from the current window each run, so past / out-of-window
- * events prune themselves and the map never grows unbounded.
+ * Keys of past / out-of-window events are pruned each run, so the map never
+ * grows unbounded.
  *
  * Lives in `@synap/api` because the jobs `event-sync-cron` worker invokes it
  * in-process via the `registerEventSyncRunner` IoC slot (jobs can't import
@@ -30,9 +34,16 @@ import {
   db,
   tools,
   entities,
+  entityExternalLinks,
+  workspaces,
   eq,
   and,
+  or,
+  inArray,
+  isNull,
   drizzleSql,
+  homeSpaceInSpacesWhere,
+  podVisibleSettingWhere,
   enqueueChannelEgress,
   insertChannelMessage,
   MessageAuthorType,
@@ -40,8 +51,10 @@ import {
   outsideChannelRef,
   ownExternalChannel,
 } from "@synap/database";
+import { notExists, type SQL } from "drizzle-orm";
 import { recordChannelOrigin } from "../channels/channel-origin.js";
 import { createLogger } from "@synap-core/core";
+import { isUuid } from "@synap-core/types/property-render";
 import { resolveTool } from "../tools/resolve-tool.js";
 import { isDiscordEventSyncEnabled } from "./discord-metadata.js";
 
@@ -227,32 +240,139 @@ async function persistSynced(
 
 // ── Source fetchers ─────────────────────────────────────────────────────────────
 
+/** `event` records starting between now and the end of the window. */
+function inWindowWhere(windowDays: number): SQL {
+  const now = new Date();
+  const windowEnd = new Date(now.getTime() + windowDays * 24 * HOUR_MS);
+  return and(
+    eq(entities.type, "event"),
+    drizzleSql`${entities.properties}->>'startDate' IS NOT NULL`,
+    drizzleSql`(${entities.properties}->>'startDate')::timestamptz >= ${now.toISOString()}`,
+    drizzleSql`(${entities.properties}->>'startDate')::timestamptz <= ${windowEnd.toISOString()}`
+  )!;
+}
+
+/**
+ * The events a Discord tool publishes: those its server's people read in Synap.
+ *
+ *   tool in a space  the space's events: stamped with it, or filed for it
+ *                    (`home_workspace_id`: `event` is a pod-level kind, so this
+ *                    is how one written from a space lands). Everybody in the
+ *                    space reads both, by the entity read floor
+ *                    (`userVisibleWhere`, `homeSpaceSharedWhere`).
+ *   tool in no space the events stamped with a space open to the whole pod. One
+ *                    filed for a space is read by that space's people only.
+ *
+ * An event kept in no space is its owner's alone and is never published.
+ */
+function publishableWhere(toolWorkspaceId: string | null): SQL {
+  const placed = toolWorkspaceId
+    ? or(
+        eq(entities.workspaceId, toolWorkspaceId),
+        homeSpaceInSpacesWhere(entities.workspaceId, entities.homeWorkspaceId, [
+          toolWorkspaceId,
+        ])
+      )
+    : inArray(
+        entities.workspaceId,
+        db
+          .select({ id: workspaces.id })
+          .from(workspaces)
+          .where(podVisibleSettingWhere())
+      );
+  return and(isNull(entities.deletedAt), placed)!;
+}
+
+/**
+ * The record was made in the space by a person, as far as the record can say:
+ * nothing on it names another source (`properties.source`, an external link),
+ * an agent, a system write or an approved request. `created_by_kind` alone
+ * cannot tell: "human" is also its default.
+ */
+function madeInSpaceWhere(): SQL {
+  return and(
+    eq(entities.createdByKind, "human"),
+    isNull(entities.agentUserId),
+    isNull(entities.sourceProposalId),
+    drizzleSql`COALESCE(${entities.properties}->>'source', '') = ''`,
+    notExists(
+      db
+        .select({ id: entityExternalLinks.id })
+        .from(entityExternalLinks)
+        .where(eq(entityExternalLinks.entityId, entities.id))
+    )
+  )!;
+}
+
+/** Title, time and place only; a place that holds a link is not a place. */
+function withoutDetails(evt: UpcomingEvent): UpcomingEvent {
+  return {
+    ...evt,
+    url: undefined,
+    description: undefined,
+    location: /https?:\/\//i.test(evt.location ?? "")
+      ? undefined
+      : evt.location,
+  };
+}
+
 /** Sources A/B — `event` entities (+ Stellar deadlines) inside the window. */
 async function fetchEntityEvents(
+  toolWorkspaceId: string | null,
   windowDays: number,
   sources: string[]
 ): Promise<UpcomingEvent[]> {
-  const now = new Date();
-  const windowEnd = new Date(now.getTime() + windowDays * 24 * HOUR_MS);
-
-  const rows = await db.query.entities.findMany({
-    where: and(
-      eq(entities.type, "event"),
-      drizzleSql`${entities.properties}->>'startDate' IS NOT NULL`,
-      drizzleSql`(${entities.properties}->>'startDate')::timestamptz >= ${now.toISOString()}`,
-      drizzleSql`(${entities.properties}->>'startDate')::timestamptz <= ${windowEnd.toISOString()}`
-    ),
-    columns: { id: true, title: true, properties: true },
-  });
+  const publishable = and(
+    inWindowWhere(windowDays),
+    publishableWhere(toolWorkspaceId)
+  );
+  const rows = await db
+    .select({
+      id: entities.id,
+      title: entities.title,
+      properties: entities.properties,
+    })
+    .from(entities)
+    .where(publishable);
+  const madeInSpace = new Set(
+    (
+      await db
+        .select({ id: entities.id })
+        .from(entities)
+        .where(and(publishable, madeInSpaceWhere()))
+    ).map((r) => r.id)
+  );
 
   const out: UpcomingEvent[] = [];
   for (const row of rows) {
     const props = (row.properties ?? {}) as Record<string, unknown>;
     if (!keepEntityRow(props.source === "stellar", sources)) continue;
     const evt = normalizeEntity(row as EntityRow);
-    if (evt) out.push(evt);
+    if (evt) out.push(madeInSpace.has(row.id) ? evt : withoutDetails(evt));
   }
   return out;
+}
+
+/**
+ * The entries of the `synced` map whose event is upcoming, whether or not this
+ * run publishes it: the map is the one record of what is on Discord, so an
+ * entry leaves it only when its event is past or out of the window.
+ */
+async function stillUpcoming(
+  synced: Record<string, string>,
+  windowDays: number
+): Promise<Record<string, string>> {
+  const idOf = (key: string) => key.slice(key.indexOf(":") + 1);
+  const ids = Object.keys(synced).map(idOf).filter(isUuid);
+  if (ids.length === 0) return {};
+  const rows = await db
+    .select({ id: entities.id })
+    .from(entities)
+    .where(and(inWindowWhere(windowDays), inArray(entities.id, ids)));
+  const upcoming = new Set(rows.map((r) => r.id));
+  return Object.fromEntries(
+    Object.entries(synced).filter(([key]) => upcoming.has(idOf(key)))
+  );
 }
 
 // ── Main ────────────────────────────────────────────────────────────────────────
@@ -292,18 +412,17 @@ export async function runEventSync(
   // Collect + normalize upcoming events. Google events are already Synap `event`
   // entities by now (run-gcal-import ran first this tick), so source A covers them.
   const events: UpcomingEvent[] = [];
-  events.push(...(await fetchEntityEvents(windowDays, sources)));
+  events.push(...(await fetchEntityEvents(workspaceId, windowDays, sources)));
 
   const now = Date.now();
-  const nextSynced: Record<string, string> = {};
+  const nextSynced = await stillUpcoming(existingSynced, windowDays);
   let created = 0;
   let skippedExisting = 0;
 
   for (const evt of events) {
     const key = sourceKey(evt.sourceType, evt.sourceId);
 
-    // Already mirrored — carry the key forward (prunes past/out-of-window keys,
-    // which simply aren't in this run's window set).
+    // Already mirrored — its key is carried forward (`stillUpcoming`).
     const existingId = existingSynced[key];
     if (existingId) {
       nextSynced[key] = existingId;

@@ -1,5 +1,5 @@
 /**
- * WHERE Display's items live, PURE: the ONE rule every Display page, read and
+ * WHERE Display's items live, PURE: the ONE rule every place, read and
  * count goes through (founder, 15 Dec 2026: Display opened inside a space or
  * a project filters to it, as Data and Engine do, decision 573c6a88).
  *

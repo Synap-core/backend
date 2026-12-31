@@ -135,6 +135,7 @@ vi.mock("../cells/install-cell-from-definition.js", async (importOriginal) => {
 });
 
 import { sql } from "drizzle-orm";
+import { runWithActingAgent } from "@synap/database";
 import {
   apiKeys,
   podMembers,
@@ -667,6 +668,8 @@ describe("the version and racing installs", () => {
   });
 
   it("records the part it runs (0524): public for a public part, null for a full bundle, and the read says which", async () => {
+    const statusPart = async () =>
+      (await readRendererStatus({ workspaceId: null })).bundle?.part;
     expect(await installedRendererBundlePart("synap-renderers")).toBeNull();
     await installRendererBundle(
       { ...bundle(), part: "public", partOf: "synap-renderers" },
@@ -680,6 +683,7 @@ describe("the version and racing installs", () => {
       ).rows;
     expect(await part()).toEqual([{ part: "public" }]);
     expect(await installedRendererBundlePart("synap-renderers")).toBe("public");
+    expect(await statusPart()).toBe("public");
     // The pod gained a plan: the full bundle replaces it, and says so.
     await installRendererBundle(bundle(), {
       userId: "user-1",
@@ -688,6 +692,7 @@ describe("the version and racing installs", () => {
     });
     expect(await part()).toEqual([{ part: null }]);
     expect(await installedRendererBundlePart("synap-renderers")).toBe("full");
+    expect(await statusPart()).toBe("full");
   });
 
   it("another install of the slug committing meanwhile: a retry-safe CONFLICT, nothing written", async () => {
@@ -898,6 +903,7 @@ describe("the reads", () => {
         version: "1.0.0",
         setSha256: def.setSha256,
         reactVersion: "19.2.3",
+        part: "full",
       },
       defaults: def.defaults,
       packs: [
@@ -2082,6 +2088,24 @@ describe("installRendererBundle as a lab preview (UI loop D1)", () => {
       source: "lab-preview",
       version: "lab-preview-abc123",
     });
+    vi.unstubAllEnvs();
+  });
+
+  it("on a lab an agent may preview; an install that is not a preview still refuses it", async () => {
+    vi.stubEnv("SYNAP_LAB_POD", "1");
+    const refused = await runWithActingAgent("agent-1", () =>
+      installRendererBundle(bundle(), {
+        userId: "user-1",
+        source: "synap",
+        version: "1.0.0",
+      })
+    ).catch((e) => e);
+    expect((refused as { code?: string }).code).toBe("FORBIDDEN");
+    expect(await count(`select count(*)::int as n from renderer_bundles`)).toBe(
+      0
+    );
+    const out = await runWithActingAgent("agent-1", () => preview(bundle()));
+    expect(out.version).toBe("lab-preview-abc123");
     vi.unstubAllEnvs();
   });
 

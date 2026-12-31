@@ -12,11 +12,13 @@
  * imported from @synap/database) so this package stays free of the database —
  * they must stay in lock-step with the `.$type<>()` unions in the schema files.
  *
- * ONE dependency, TYPES only: the ask a slot carries is the zod-inferred `Ask`
- * of `@synap-core/types/ask`, the pure leaf every surface reads.
+ * ONE dependency, TYPES only here: the ask a slot carries is the zod-inferred
+ * `Ask` of `@synap-core/types/ask`, the pure leaf every surface reads, and a
+ * start's `record` is the shared filter clause.
  *
  * Design doc: team/platform/playbooks-capability-substrate.mdx
  */
+import type { RecordClause } from "@synap-core/types/automations";
 import type {
   Ask,
   AskMergedInto,
@@ -206,7 +208,7 @@ import {
 
 /**
  * Fallback used only when a pinned list has nobody eligible. The filter and
- * order are the automation query DSL (`query-dsl.ts`). Live ids never live
+ * order are the find step's older words (`stored-filter-words.ts`). Live ids never live
  * here — reconcile owns this object and would wipe them.
  */
 export type PinnedFallback = {
@@ -1025,6 +1027,12 @@ export interface PlaybookActivator {
    * (`@synap-core/types/workers`).
    */
   only?: { property: string; in: string[] };
+  /**
+   * per_thing `created` / `enters_status` / `schedule`: keep only a thing that
+   * matches these shared filters (lists, views, goal checks and automation
+   * triggers read the same). Replaces `unless` / `only` for new starts.
+   */
+  record?: RecordClause;
   /**
    * Answers to the playbook's declared params that this start fixes (and
    * `subjectId`: one fixed thing to work on). Passed to every run it starts.

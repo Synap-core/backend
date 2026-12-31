@@ -89,6 +89,7 @@ import {
   lookupCatalogEntry,
   resolveCatalogDefinition,
   resolveInstalledFlag,
+  resolveMarketInstallReach,
   runMarketInstall,
   type MarketInstallOutcome,
 } from "../services/capabilities/marketplace-install.js";
@@ -123,6 +124,10 @@ import {
   type PlanMember,
 } from "../services/capabilities/pack-install-plan.js";
 import { assertPackageTierAccess } from "../utils/tier-check.js";
+import {
+  effectiveInstallScope,
+  mayInstallAt,
+} from "../services/capabilities/install-scope.js";
 
 const logger = createLogger({ module: "marketplace-router" });
 
@@ -383,6 +388,11 @@ export interface MarketplacePreflight extends MarketInstallSummary {
   connect: MarketConnect | null;
   /** What only a pod admin can set up before the recommended way connects. */
   setup: MarketSetupNeed[];
+  /**
+   * The caller may not install it where it would land: installing files a
+   * request an admin approves (`runMarketInstall`).
+   */
+  needsAdmin: boolean;
 }
 
 /** Fetch, verify and describe a source's index for a person to confirm. */
@@ -1190,8 +1200,26 @@ export const marketplaceRouter = router({
         }
       }
 
+      // The same verdict `runMarketInstall` reaches for a person, read before
+      // the button rather than after it.
+      const needsAdmin =
+        decision.allow === "install" &&
+        !(await mayInstallAt(
+          ctx.userId,
+          effectiveInstallScope(
+            await resolveMarketInstallReach({
+              kind: input.kind,
+              slug: input.slug,
+              source: view.source.id,
+              definition: definition as Record<string, unknown>,
+            }),
+            input.workspaceId
+          )
+        ));
+
       return {
         ...summary,
+        needsAdmin,
         kind: input.kind,
         slug: input.slug,
         source: view.source.id,
