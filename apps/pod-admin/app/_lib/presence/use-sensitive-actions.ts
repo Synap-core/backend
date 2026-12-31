@@ -122,6 +122,17 @@ export function useChangeAccess(
   );
 }
 
+/** `grantRoles.update`: what a role grants, for everybody who holds it. */
+export function useUpdateRole(
+  defaults?: ActionHandlers<typeof trpc.grantRoles.update.useMutation>
+) {
+  return useSensitiveAction(
+    "grantRoles.update",
+    trpc.grantRoles.update.useMutation(),
+    defaults
+  );
+}
+
 /** `grantRoles.reapply`: an edited role written to the agents that hold it. */
 export function useReapplyRole(
   defaults?: ActionHandlers<typeof trpc.grantRoles.reapply.useMutation>

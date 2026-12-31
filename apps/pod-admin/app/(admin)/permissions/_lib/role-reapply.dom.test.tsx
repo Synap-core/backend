@@ -47,6 +47,19 @@ vi.mock("../../../../lib/trpc", () => {
   return { trpc: leaf("") };
 });
 vi.mock("../../../_lib/presence/use-sensitive-actions", () => ({
+  useUpdateRole: (defaults?: {
+    onSuccess?: (result: unknown, input: unknown) => void;
+  }) => ({
+    isPending: false,
+    // The real door: a call's own handlers replace the page's.
+    mutate: (
+      input: unknown,
+      handlers?: { onSuccess?: (result: unknown, input: unknown) => void }
+    ) => {
+      h.sent.push({ path: "grantRoles.update", input });
+      (handlers?.onSuccess ?? defaults?.onSuccess)?.(undefined, input);
+    },
+  }),
   useReapplyRole: () => ({
     isPending: false,
     mutateAsync: async (input: unknown) => {

@@ -86,7 +86,10 @@ import {
   PageSkeleton,
 } from "../../../components/page-header";
 import { ResourceRowError } from "../../../components/resource-row";
-import { useReapplyRole } from "../../../../_lib/presence/use-sensitive-actions";
+import {
+  useReapplyRole,
+  useUpdateRole,
+} from "../../../../_lib/presence/use-sensitive-actions";
 import { PERMISSIONS_CATALOGS } from "../../_lib/copy";
 import { TeamRolePage } from "../../_lib/team-role-page";
 import { roleWidens } from "../../_lib/role-widens";
@@ -280,12 +283,13 @@ function RoleBody({
       void utils.access.invalidate();
     }
   };
-  const update = trpc.grantRoles.update.useMutation({
-    onSuccess: () => {
-      setSaved(true);
-      void utils.grantRoles.list.invalidate();
-      void utils.grantRoles.holders.invalidate();
-    },
+  const afterSaved = () => {
+    setSaved(true);
+    void utils.grantRoles.list.invalidate();
+    void utils.grantRoles.holders.invalidate();
+  };
+  const update = useUpdateRole({
+    onSuccess: afterSaved,
     onError: (e) => {
       if (redirectToLoginIfUnauthorized(e)) return;
       addToast({
@@ -322,7 +326,15 @@ function RoleBody({
         ...input,
         ...(role.uses ? { uses: [...role.uses] } : {}),
       },
-      follow ? { onSuccess: () => void giveToAgents(previous) } : undefined
+      // A call's own handlers replace the page's: keep what saving does too.
+      follow
+        ? {
+            onSuccess: () => {
+              afterSaved();
+              void giveToAgents(previous);
+            },
+          }
+        : undefined
     );
   };
 

@@ -106,6 +106,7 @@ import { SectionTitle } from "../../components/section-title";
 import { HiddenFieldsSection } from "./hidden-fields-section";
 import { PERMISSIONS_CATALOGS } from "./copy";
 import { teamRoleWidens } from "./role-widens";
+import { useUpdateRole } from "../../../_lib/presence/use-sensitive-actions";
 import type { useRolesData } from "./use-roles";
 
 /** Kinds drawn before "Show all N kinds" (lists are capped). */
@@ -231,7 +232,7 @@ export function TeamRolePage({
     void utils.grantRoles.list.invalidate();
     setSavedOnce(true);
   };
-  const update = trpc.grantRoles.update.useMutation({
+  const update = useUpdateRole({
     onSuccess: stored,
     onError: (e, vars) => failed(e, vars?.grant?.permissions),
   });

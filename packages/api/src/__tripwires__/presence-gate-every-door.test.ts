@@ -395,8 +395,6 @@ describe("TRIPWIRE: every approve door passes the proof-of-presence gate", () =>
     "apps.adminUntrustApp": "only takes power away (ends a trust at once)",
     "grantRoles.give":
       "gives a team role on a seat the person already holds, never wider than the giver's own there: the act of workspaces.updateMemberRole, everyday by founder decision (team roles, 29 Dec 2026)",
-    "grantRoles.update":
-      "changes what a role grants: the pod's owner and admins only, through assertManager; it asks fresh sign-in as a credential door, and the people holding the role are the ones the role's own page already lists; asking for a proof as well needs the pod-admin page wired first",
     "grantRoles.answer":
       "an owner's answer for people already seated with no role chosen, Member or Viewer only: the same act as grantRoles.give",
     "machines.rename": "a label",

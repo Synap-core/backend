@@ -128,6 +128,19 @@ vi.mock("../../../lib/trpc", async () => {
     });
   return { trpc: leaf("") };
 });
+// The role's own edit goes through the presence door; the test drives it as
+// the plain mutation it wraps (the proof dialog has its own tests).
+vi.mock("../presence/use-sensitive-actions", async () => {
+  const { trpc } = await import("../../../lib/trpc");
+  return {
+    useUpdateRole: (defaults?: unknown) =>
+      (
+        trpc as unknown as {
+          grantRoles: { update: { useMutation: (o?: unknown) => unknown } };
+        }
+      ).grantRoles.update.useMutation(defaults),
+  };
+});
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children: unknown; href: string }) => (
     <a href={href}>{children as never}</a>
