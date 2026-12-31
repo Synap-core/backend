@@ -714,7 +714,10 @@ describe("a role's page: a change that gives more waits for Save", () => {
   };
   const box = (label: string) =>
     document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-  function mountField(permissions: string[]) {
+  function mountField(
+    permissions: string[],
+    acts: Record<string, string> = {}
+  ) {
     answerRoles();
     const list = h.answers.get("grantRoles.list") as Array<
       Record<string, unknown>
@@ -722,7 +725,7 @@ describe("a role's page: a change that gives more waits for Save", () => {
     h.answers.set(
       "grantRoles.list",
       list.map((r) =>
-        r.id === ID.field ? { ...r, grant: { permissions } } : r
+        r.id === ID.field ? { ...r, grant: { permissions }, acts } : r
       )
     );
     h.params = { id: ID.field };
@@ -906,6 +909,35 @@ describe("a role's page: a change that gives more waits for Save", () => {
       "grantRoles.update",
     ]);
     expect(document.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("two answer changes in a row before the list reloads keep both", async () => {
+    mountField(["entity.task.read"], {
+      "message.post": "goes_ahead",
+      "comment.create": "goes_ahead",
+    });
+    await openActs();
+    await choose("Posting a message, for Field worker", "never");
+    await choose("Commenting, for Field worker", "never");
+    expect(h.sent.map((s) => s.path)).toEqual([
+      "grantRoles.setActs",
+      "grantRoles.setActs",
+    ]);
+    // The second answer builds on the first, never on the older copy.
+    expect(h.sent[1]!.input).toMatchObject({
+      acts: { "message.post": "never", "comment.create": "never" },
+    });
+  });
+
+  it("an answer made freer again is judged against what was last sent", async () => {
+    mountField(["entity.task.read"], { "message.post": "goes_ahead" });
+    await openActs();
+    await choose("Posting a message, for Field worker", "never");
+    expect(h.sent).toHaveLength(1);
+    // Back to goes ahead: more than what was last sent, so it waits for Save.
+    await choose("Posting a message, for Field worker", "goes_ahead");
+    expect(h.sent).toHaveLength(1);
+    expect(document.querySelector('[role="alert"]')).toBeTruthy();
   });
 
   it("an act made freer waits for Save, then sends its answer", async () => {

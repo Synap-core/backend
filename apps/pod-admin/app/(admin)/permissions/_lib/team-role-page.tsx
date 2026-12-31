@@ -194,7 +194,8 @@ export function TeamRolePage({
     e: Parameters<typeof redirectToLoginIfUnauthorized>[0] & {
       message?: string;
     },
-    sent?: readonly string[]
+    sent?: readonly string[],
+    sentAnswers?: TeamRoleActs
   ) => {
     if (redirectToLoginIfUnauthorized(e)) return;
     setFailedSave(true);
@@ -208,6 +209,7 @@ export function TeamRolePage({
     // What was sent did not land: the list's own permissions stand, unless a
     // newer save has gone out since (it carries the newer list).
     if (!sent || sent === latestSent.current) setSentPermissions(null);
+    if (!sentAnswers || sentAnswers === latestActs.current) setSentActs(null);
   };
   // A change that gives MORE waits here until an explicit Save; any other
   // applies at once and says "Saved" in place.
@@ -218,6 +220,10 @@ export function TeamRolePage({
   const [savedOnce, setSavedOnce] = useState(false);
   const [failedSave, setFailedSave] = useState(false);
   const latestSent = useRef<readonly string[] | null>(null);
+  // The answers last sent, held the same way: a second change before the
+  // list reloads builds on them, and a widening is judged against them.
+  const [sentActs, setSentActs] = useState<TeamRoleActs | null>(null);
+  const latestActs = useRef<TeamRoleActs | null>(null);
   // The permissions last sent, held until the list shows them: a second edit
   // in between builds on them, never on the list's older copy.
   const [sentPermissions, setSentPermissions] = useState<string[] | null>(null);
@@ -231,7 +237,7 @@ export function TeamRolePage({
   });
   const setActs = trpc.grantRoles.setActs.useMutation({
     onSuccess: stored,
-    onError: failed,
+    onError: (e, vars) => failed(e, undefined, vars?.acts),
   });
   const archive = trpc.grantRoles.archive.useMutation({
     onSuccess: () => {
@@ -251,7 +257,15 @@ export function TeamRolePage({
   useEffect(() => setSentPermissions(null), [listed]);
   const permissions = sentPermissions ?? listed;
   const shownPermissions = pending?.permissions ?? permissions;
-  const shownActs = pending?.acts ?? (role.acts as TeamRoleActs);
+  // A new role row is the pod's own answer: it replaces what was held.
+  useEffect(() => setSentActs(null), [role.acts]);
+  const actsNow = sentActs ?? (role.acts as TeamRoleActs);
+  const shownActs = pending?.acts ?? actsNow;
+  const sendActs = (acts: TeamRoleActs) => {
+    setSentActs(acts);
+    latestActs.current = acts;
+    setActs.mutate({ id: role.id, acts });
+  };
   // "Saved" shows only while neither of the two writes has failed.
   const saved = savedOnce && !failedSave;
   // What the grid draws. A role that names no record limits none: every kind is
@@ -278,12 +292,12 @@ export function TeamRolePage({
     setFailedSave(false);
     const nextPermissions = next.permissions ?? permissions;
     const widens = teamRoleWidens(
-      { permissions, base, acts: role.acts as TeamRoleActs, systemKey },
+      { permissions, base, acts: actsNow, systemKey },
       {
         permissions: nextPermissions,
         // A default role keeps its base; any other sits where its permissions do.
         base: systemKey ? base : teamRoleBase(nextPermissions),
-        acts: next.acts ?? (role.acts as TeamRoleActs),
+        acts: next.acts ?? actsNow,
         systemKey,
       }
     );
@@ -292,14 +306,14 @@ export function TeamRolePage({
       return;
     }
     if (next.permissions) save({ permissions: next.permissions });
-    if (next.acts) setActs.mutate({ id: role.id, acts: next.acts });
+    if (next.acts) sendActs(next.acts);
   };
   const applyPending = () => {
     const held = pending;
     setPending(null);
     if (!held) return;
     if (held.permissions) save({ permissions: held.permissions });
-    if (held.acts) setActs.mutate({ id: role.id, acts: held.acts });
+    if (held.acts) sendActs(held.acts);
   };
   const save = (next: {
     name?: string;
