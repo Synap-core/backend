@@ -225,6 +225,7 @@ const DOORS: Array<
             profileSlug: "lead",
             title,
             properties: { phone },
+            facets: [{ profileSlug: "client", properties: {} }],
           },
         ],
         relations: [],
