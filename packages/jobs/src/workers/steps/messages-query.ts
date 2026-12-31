@@ -25,8 +25,11 @@ import {
 import {
   channelVisibilityWhere,
   channelsEverybodyReads,
+  everybodyReadsClause,
   readableObjectIds,
 } from "@synap/database/channel-visibility";
+import { runReaders, runReadWhere } from "../entity-query-scope.js";
+import type { AutomationReadScope } from "@synap-core/types/automations";
 import { leftOut } from "../../utils/left-out-conversations.js";
 import { ChannelType } from "@synap/database/schema";
 import { resolveTemplate } from "../template-resolve.js";
@@ -64,14 +67,16 @@ function projectMessage(m: MessagesQueryRow) {
  * entities → documents: candidate documents are the subject entity's OWN body
  * document (`entities.documentId`) PLUS the body documents of entities linked to
  * it (`links` where either endpoint is `(entity, subjectEntityId)`). Records and
- * documents take both floors of this node: the run's space AND the owner's own
- * read rule. Bodies use `EntityBodyService.getPreview` (DB-only version
+ * documents take the floors of this node: the run's space, the owner's own
+ * read rule, and what everybody who reads the run reads (`runReaders`, as a
+ * `query` step). Bodies use `EntityBodyService.getPreview` (DB-only version
  * content, no MinIO fetch).
  */
 async function gatherLinkedDocuments(
   subjectEntityId: string,
   workspaceId: string | null,
-  ownerId: string
+  ownerId: string,
+  readScope?: AutomationReadScope
 ): Promise<
   Array<{
     documentId: string;
@@ -126,8 +131,7 @@ async function gatherLinkedDocuments(
       inArray(entities.id, [...readableEntities]),
       inRunSpace(entities.workspaceId, workspaceId),
       isNull(entities.deletedAt),
-      // The run reads as its owner: their team roles (0597).
-      grantReadClauseFor(entities.id, ownerId)
+      await runReadWhere({ workspaceId, ownerId, readScope })
     ),
     columns: { id: true, title: true, documentId: true },
   });
@@ -149,12 +153,18 @@ async function gatherLinkedDocuments(
   ];
   if (documentIds.length === 0) return [];
 
-  // Content gate: the run's space again, on the document itself.
+  // Content gate: the run's space again, on the document itself, and
+  // everybody who reads the run reads it.
+  const people = await runReaders({ workspaceId, ownerId, readScope });
   const docRows = await db.query.documents.findMany({
     where: and(
       inArray(documents.id, documentIds),
       inRunSpace(documents.workspaceId, workspaceId),
       isNull(documents.deletedAt),
+      people
+        ? everybodyReadsClause("document", documents.id, people)
+        : undefined,
+      // The owner's own team roles (0597), as every run read.
       grantReadClauseFor(documents.id, ownerId)
     ),
     columns: { id: true, title: true },
@@ -228,7 +238,9 @@ export async function executeMessagesQueryStep(
   },
   context: StepContext,
   workspaceId: string | null,
-  ownerId: string
+  ownerId: string,
+  /** The automation's `triggerConfig.readScope` (`runReadWhere`). */
+  readScope?: AutomationReadScope
 ): Promise<Record<string, unknown>> {
   const limit = Math.min(Math.max(Number(data.limit ?? 40), 1), 200);
   const person = (await personOfOwner(db, ownerId)) ?? ownerId;
@@ -264,7 +276,12 @@ export async function executeMessagesQueryStep(
   // Additive linked-document gather (either mode; requires a resolved subject).
   const documentsOut =
     data.includeDocuments && subjectEntityId
-      ? await gatherLinkedDocuments(subjectEntityId, workspaceId, ownerId)
+      ? await gatherLinkedDocuments(
+          subjectEntityId,
+          workspaceId,
+          ownerId,
+          readScope
+        )
       : undefined;
   const withDocs = (out: Record<string, unknown>): Record<string, unknown> =>
     documentsOut ? { ...out, documents: documentsOut } : out;

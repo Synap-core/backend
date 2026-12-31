@@ -40,14 +40,14 @@
  * resolves the way it would live, and a later edit of that record is said as
  * an edit of "the record step X would create" instead of a lookup that fails.
  */
-import { grantReadClauseFor } from "@synap/database/grant-read-hook";
 import {
-  entityInRunSpace,
   inRunSpace,
   noSpaceLinkRefusal,
   noSpaceRecordReach,
   runWriteSpace,
 } from "../utils/run-space.js";
+import { runReadWhere } from "./entity-query-scope.js";
+import type { AutomationReadScope } from "@synap-core/types/automations";
 import {
   db,
   and,
@@ -202,6 +202,8 @@ export interface PreviewEnv {
   runContext: RunChainContext;
   producerAgentUserId: string | null | undefined;
   report: DryRunReport;
+  /** What the run reads (`runReadWhere`): a preview never shows more. */
+  readScope?: AutomationReadScope;
 }
 
 const PREVIEW_VALUE_MAX = 4000;
@@ -700,6 +702,8 @@ async function previewOutputStep(
         workspaceId: env.workspaceId,
         ownerId: env.ownerId,
         saveWorkspaceId: env.runContext.saveWorkspaceId,
+        readScope: env.readScope,
+        automationId: env.runContext.automationId,
       });
       if (duplicate) {
         return {
@@ -804,10 +808,12 @@ async function previewOutputStep(
             .where(
               and(
                 eq(entities.id, entityId),
-                entityInRunSpace(env.workspaceId, env.ownerId),
-                isNull(entities.deletedAt),
-                // As the live run: under the team roles in force (0597).
-                grantReadClauseFor(entities.id, env.ownerId)
+                await runReadWhere({
+                  workspaceId: env.workspaceId,
+                  ownerId: env.ownerId,
+                  readScope: env.readScope,
+                }),
+                isNull(entities.deletedAt)
               )
             )
             .limit(1);
