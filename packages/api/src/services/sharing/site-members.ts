@@ -25,7 +25,16 @@
  * the write gate.
  */
 
-import { db, and, eq, inArray, isNull, isNotNull, or } from "@synap/database";
+import {
+  db,
+  and,
+  eq,
+  inArray,
+  isNull,
+  isNotNull,
+  or,
+  liveRelationWhere,
+} from "@synap/database";
 import { entities, relations, resourceShares } from "@synap/database/schema";
 import { count, exists, gt, sql, type SQL } from "drizzle-orm";
 import { BELONGS_TO_PROJECT } from "../../utils/project-scope.js";
@@ -100,7 +109,8 @@ export function liveMemberWhere(
           and(
             eq(relations.type, BELONGS_TO_PROJECT),
             eq(relations.sourceEntityId, resourceShares.resourceId),
-            eq(relations.targetEntityId, site.projectId)
+            eq(relations.targetEntityId, site.projectId),
+            liveRelationWhere()
           )
         )
     )

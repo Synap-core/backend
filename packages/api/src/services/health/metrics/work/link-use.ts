@@ -77,7 +77,8 @@ export async function readLinkUse(ctx: MetricContext): Promise<MetricValue> {
     db.execute(drizzleSql`
       select count(*)::int as "relations"
       from ${relations}
-      where ${relations.createdAt} >= ${since}::timestamptz and ${relations.createdAt} < ${until}::timestamptz`),
+      where ${relations.createdAt} >= ${since}::timestamptz and ${relations.createdAt} < ${until}::timestamptz
+        and state = 'active' and replaced_by_link_id is null`),
   ]);
   const l = rowsOf<Omit<LinkUseCounts, "relations">>(linkRows)[0];
   const r = rowsOf<{ relations: number }>(relationRows)[0];

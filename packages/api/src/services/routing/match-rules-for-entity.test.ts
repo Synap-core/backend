@@ -43,6 +43,8 @@ const row = (
   description: null,
   triggerConfig,
   flowDefinition: flow(mode ?? undefined),
+  createdBy: "owner",
+  workspaceId: null,
 });
 
 const pick = (rows: RuleCandidateRow[], profileSlug: string, entityId = E1) =>

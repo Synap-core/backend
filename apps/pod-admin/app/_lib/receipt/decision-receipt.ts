@@ -69,6 +69,8 @@ export type DecisionOutcome =
       none?: true;
     }
   | { state: "no_effect"; verb: DecisionVerb; already: boolean }
+  /** The request ended without being applied: nothing was needed any more. */
+  | { state: "not_needed"; verb: "approve"; detail?: string }
   | { state: "failed"; verb: DecisionVerb; detail?: string };
 
 export interface InvitationAnswer {
@@ -93,7 +95,7 @@ export function unmailedIn(
 export interface ApproveAnswer {
   success?: boolean;
   alreadyApproved?: boolean;
-  effect?: { applied: string } | null;
+  effect?: { applied: string; reason?: string } | null;
   /** Parts the pod declined to apply, each a sentence for the reviewer. */
   refusals?: readonly string[];
   /** A share that made a new invitation: did its email go. */
@@ -127,7 +129,18 @@ export function readApproveAnswer(answer: ApproveAnswer): DecisionOutcome {
       ...(fix ? { fix } : {}),
     };
   }
-  if (answer.success !== true) return { state: "failed", verb: "approve" };
+  if (answer.success !== true) {
+    // Nothing was done on purpose, and the pod says why (the record moved on).
+    if (answer.effect?.applied === "none") {
+      const detail = readableError(answer.effect.reason);
+      return {
+        state: "not_needed",
+        verb: "approve",
+        ...(detail ? { detail } : {}),
+      };
+    }
+    return { state: "failed", verb: "approve" };
+  }
   if (answer.alreadyApproved) {
     return { state: "no_effect", verb: "approve", already: true };
   }
@@ -270,6 +283,13 @@ export function decisionReceipt(
         tone: "default",
         undo: false,
       };
+    case "not_needed":
+      return {
+        title: t("approve.notNeeded"),
+        ...(outcome.detail ? { description: outcome.detail } : {}),
+        tone: "default",
+        undo: false,
+      };
     case "failed":
       return {
         title:
@@ -362,20 +382,26 @@ export function undoFailureReceipt(err: DecisionError): Receipt {
  * rows that did not are listed on the page with the pod's reason; so are the
  * ones Approve all left out because each needs the person's input
  * (`needsInput`, decision d3bf0b7b). One line: N applied, M refused, K need
- * your input.
+ * your input. A request that was no longer needed is said apart.
  */
 export function batchApproveReceipt(outcome: {
   approved: number;
   failed: number;
+  /** Ended with nothing applied: no longer needed. Neither other count. */
+  notNeeded?: number;
   needsInput?: number;
   unmailed?: number;
 }): Receipt {
   const t = receiptT();
   const { approved, failed } = outcome;
+  const notNeeded = outcome.notNeeded ?? 0;
   const needsInput = outcome.needsInput ?? 0;
   const unmailed = outcome.unmailed ?? 0;
   const hints = [
     ...(failed > 0 ? [t("batchApprove.failedHint", { n: failed })] : []),
+    ...(notNeeded > 0
+      ? [t("batchApprove.notNeededHint", { n: notNeeded })]
+      : []),
     ...(needsInput > 0
       ? [t("batchApprove.needsInputHint", { n: needsInput })]
       : []),
@@ -383,10 +409,11 @@ export function batchApproveReceipt(outcome: {
   ];
   const description = hints.length > 0 ? hints.join(" ") : undefined;
   if (approved === 0) {
+    const nothingFailed = failed === 0 && notNeeded > 0;
     return {
-      title: t("batchApprove.none"),
+      title: nothingFailed ? t("approve.notNeeded") : t("batchApprove.none"),
       ...(description ? { description } : {}),
-      tone: "danger",
+      tone: nothingFailed ? "default" : "danger",
       undo: false,
     };
   }

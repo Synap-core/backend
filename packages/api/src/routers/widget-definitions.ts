@@ -30,6 +30,7 @@ import {
   defineCell,
   readStoredCellContent,
 } from "../services/cells/define-cell.js";
+import { refuseAgentCell } from "../services/cells/refuse-agent-cell.js";
 import {
   CellSitesError,
   resolveCellSites,
@@ -509,6 +510,8 @@ export const widgetDefinitionsRouter = router({
       // space only (founder, 7 Dec 2026, `cell-live-rule.ts`). Anyone else
       // reads who can and the draft route.
       requireAdminRole(ctx.workspaceRole, cellLiveRuleMessage("space"));
+      // This door never asks the permission check: a person's only.
+      refuseAgentCell(input.name);
       // A key bound to one space writes cells in that space only (review H3).
       const workspaceId = resolveConfinedWorkspace(
         ctx.keyType,

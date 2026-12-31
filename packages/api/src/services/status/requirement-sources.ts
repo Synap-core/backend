@@ -38,6 +38,7 @@ import {
   isNull,
   listableEntityWhere,
   ProfileResolutionService,
+  liveRelationWhere,
 } from "@synap/database";
 import { entityFacets, profiles, relations } from "@synap/database/schema";
 import {
@@ -285,6 +286,7 @@ async function countLinks(
       .where(
         and(
           eq(relations.sourceKind, "entity"),
+          liveRelationWhere(),
           eq(relations.targetKind, "entity"),
           inArray(thingCol, [...new Set(mine.map((a) => a.entityId))]),
           inArray(relations.type, [...new Set(mine.map((a) => a.relation))]),
