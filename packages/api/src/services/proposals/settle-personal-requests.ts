@@ -38,7 +38,7 @@ import {
   awaitsInSpaceReadingCandidate,
   awaitsInSpaceReadingSql,
   or,
-  personalRequestNamedOwnerSql,
+  personalRequestOwnerSql,
   personalRequestSql,
   proposals,
   UNDECIDED_PROPOSAL_STATUSES,
@@ -214,10 +214,7 @@ export async function settlePersonalRequests(): Promise<SettlePersonalResult> {
       person: users.createdByUserId,
     })
     .from(proposals)
-    .innerJoin(
-      users,
-      drizzleSql`${users.id} = ${personalRequestNamedOwnerSql()}`
-    )
+    .innerJoin(users, drizzleSql`${users.id} = ${personalRequestOwnerSql()}`)
     .where(
       and(
         inArray(proposals.status, [...UNDECIDED_PROPOSAL_STATUSES]),

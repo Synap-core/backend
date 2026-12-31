@@ -374,23 +374,10 @@ export function unreadRequestSql(): SQL {
 }
 
 /** SQL twin of {@link personalRequestOwner}, for a row {@link personalRequestSql} holds: who the row names. */
-export function personalRequestNamedOwnerSql(): SQL<string | null> {
+export function personalRequestOwnerSql(): SQL<string | null> {
   return sql<
     string | null
   >`CASE WHEN ${stampedSql()} THEN ${proposals.data} ->> ${KEY} ELSE coalesce(${proposals.subjectUserId}, ${proposals.createdBy}) END`;
-}
-
-/**
- * The person a personal request is theirs, for a row {@link personalRequestSql}
- * holds: who the row names, an agent read as its person at once (an agent
- * nobody owns stays itself, with no person to decide it).
- */
-export function personalRequestOwnerSql(): SQL<string | null> {
-  const named = personalRequestNamedOwnerSql();
-  return sql<string | null>`coalesce((
-    SELECT u.created_by_user_id FROM users u
-    WHERE u.id = ${named} AND u.user_type = 'agent'
-  ), ${named})`;
 }
 
 /**
@@ -400,7 +387,7 @@ export function personalRequestOwnerSql(): SQL<string | null> {
  * not invited back. Read only for a row {@link personalRequestSql} holds.
  */
 export function personalRequestHasNoPersonSql(): SQL {
-  const named = personalRequestNamedOwnerSql();
+  const named = personalRequestOwnerSql();
   // Who the row names, an agent read as its person (one users read).
   return sql`(
     ${named} IS NULL
@@ -445,7 +432,7 @@ export function personalRequestReadableWhere(userId: string): SQL {
   // The viewer and their agents, read once as a set.
   return sql`(
     NOT ${personalRequestSql()}
-    OR coalesce(${personalRequestNamedOwnerSql()} IN (
+    OR coalesce(${personalRequestOwnerSql()} IN (
       SELECT ${userId}::text
       UNION ALL
       SELECT u.id FROM users u
