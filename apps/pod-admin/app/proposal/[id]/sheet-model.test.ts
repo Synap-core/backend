@@ -410,15 +410,13 @@ describe("performHandoff", () => {
     );
   });
 
-  it("leaving undecided: `closed` goes only where a decision may go", () => {
+  it("leaving undecided: `closed` is posted to the opener, never redirected", () => {
+    const leave = leaveHandoff({ id: ID, target: trusted, returnTo: URIS[0]! });
+    expect(leave.redirect).toBeNull();
+    expect(leave.post?.message.status).toBe("closed");
     const { w } = win(false);
-    const leave = (returnTo: string) =>
-      leaveHandoff({ id: ID, target: trusted, returnTo });
-    expect(performHandoff(leave(URIS[0]!), w)).toBe("redirected");
-    expect(w.location.assign).toHaveBeenCalledWith(
-      `${URIS[0]}?synap_proposal=${ID}&status=closed`
-    );
-    expect(leave("https://elsewhere.example/cb").redirect).toBeNull();
+    expect(performHandoff(leave, w)).toBe("none");
+    expect(w.location.assign).not.toHaveBeenCalled();
     expect(
       leaveHandoff({ id: ID, target: { trusted: false }, returnTo: URIS[0]! })
     ).toEqual({ post: null, redirect: null });

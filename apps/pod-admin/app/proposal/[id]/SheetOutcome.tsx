@@ -80,6 +80,7 @@ export function SheetOutcome({
     // Works while the trust read is out or failed too: nothing is posted
     // then, and the app sees its window close.
     const leave = () => {
+      // Never a redirect (`leaveHandoff`): posted, which closes, or not.
       const did = performHandoff(
         leaveHandoff({
           id: proposalId,
@@ -89,7 +90,6 @@ export function SheetOutcome({
         }),
         window
       );
-      if (did === "redirected") return;
       if (did === "none") window.close();
       setTimeout(() => {
         if (!window.closed) setStuckOpen(true);

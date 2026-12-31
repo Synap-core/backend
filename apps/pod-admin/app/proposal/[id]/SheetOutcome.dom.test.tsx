@@ -60,7 +60,8 @@ function mount(
   decided: boolean,
   status = "approved",
   decidedBy?: string,
-  cannotDecide = false
+  cannotDecide = false,
+  returnTo: string | null = null
 ) {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -75,7 +76,7 @@ function mount(
         cannotDecide={cannotDecide}
         sheet={{
           clientId: "https://app.example.com/c.json",
-          returnTo: null,
+          returnTo,
           expectedRevision: null,
           state: null,
         }}
@@ -125,6 +126,28 @@ describe("SheetOutcome", () => {
       "https://app.example.com"
     );
     expect(close).toHaveBeenCalledOnce();
+    act(() => vi.advanceTimersByTime(400));
+    expect(host.textContent).toContain("You can close this window.");
+  });
+
+  it("with no opener, the way back only closes, then says to close the window", () => {
+    read.data = { trusted: true, redirectUris: ["https://app.example.com/cb"] };
+    Object.defineProperty(window, "opener", {
+      value: null,
+      configurable: true,
+    });
+    const host = mount(
+      false,
+      "pending",
+      undefined,
+      true,
+      "https://app.example.com/cb"
+    );
+    const before = window.location.href;
+    act(() => host.querySelector("button")!.click());
+    expect(post).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
+    expect(window.location.href).toBe(before);
     act(() => vi.advanceTimersByTime(400));
     expect(host.textContent).toContain("You can close this window.");
   });

@@ -90,12 +90,12 @@ export const en = {
     "{verb, select, reject {Nothing is applied. The request closes as rejected, your reason goes in the conversation, the AI picks another route.} other {Nothing is shared. The request closes as refused, your reason goes in the conversation, the AI picks another route.}}",
   "refuse.proposalConsequence":
     "If you reject it, nothing is applied and {who} sees your reason.",
-  // Ask for a change: a rejection that says what should differ.
   // An approval the pod has not answered yet (`slow-answer.tsx`).
   "slow.working": "Synap is still working on it. No need to press again.",
   "slow.checking":
     "No answer yet. This page keeps checking, and shows it once it’s done.",
   "slow.reload": "Reload the page",
+  // Ask for a change: a rejection that says what should differ.
   "change.ask": "Ask for a change…",
   "change.label": "What should be different? The AI reads this.",
   "change.consequence":
