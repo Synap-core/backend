@@ -70,6 +70,7 @@ import {
   classifyLifecycleMove,
   workUnitActorOf,
   firstStageKey,
+  type TrackGoalPatch,
   type WorkUnitActor,
   type EchoReceipt,
 } from "@synap/database";
@@ -235,6 +236,7 @@ import {
   hydrateUsedWorkspaces,
   linkProjectToWorkspace,
 } from "../../utils/project-workspace.js";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import {
   listMissingStageDomains,
   resolveStageDomainWorkspace,
@@ -1367,6 +1369,18 @@ export async function startTrack(
     goalInput,
     actor.agentUserId ? null : mayStartId
   );
+  // What runs by itself runs as the goal's person: a reopening leaves it as it
+  // was in the closed goal, or it is theirs to approve.
+  if (
+    replaces &&
+    mayStartId !== replaces.person &&
+    changesWhatRunsAlone(replaces.track, trackId, goalPatch)
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Only its person can approve new automatic checks.",
+    });
+  }
   // Where it sits — refused here, to the author, before anything is filed.
   const placement = parseGoalPlacementInput(
     pickGoalPlacementInput(input as unknown as Record<string, unknown>)
@@ -1933,7 +1947,7 @@ async function assertReplaceableTrack(
   trackId: string,
   projectId: string,
   actor: TrackActor
-): Promise<{ track: ProjectTrack; replacedBy: string[] }> {
+): Promise<{ track: ProjectTrack; person: string; replacedBy: string[] }> {
   const old = await getTrack(trackId, actor);
   if (!old || old.projectId !== projectId) {
     throw new TRPCError({
@@ -1977,7 +1991,7 @@ async function assertReplaceableTrack(
       message: "Its person has left. Start a new goal.",
     });
   }
-  return { track: old, replacedBy: await replacingTrackIds(old.id) };
+  return { track: old, person, replacedBy: await replacingTrackIds(old.id) };
 }
 
 /**
@@ -2129,6 +2143,40 @@ export async function startOperationFrom(input: {
     spawnedFromTrackId: old.id,
     actor: input.actor,
   });
+}
+
+/**
+ * Does a reopened goal, as it will be WRITTEN, run anything by itself that the
+ * closed one did not: a check no person answers, or its loop? The closed goal
+ * is put through the same reading and the same patch as the new one, so equal
+ * means equal; one that cannot be read whole counts as changed.
+ */
+function changesWhatRunsAlone(
+  closed: ProjectTrack,
+  newId: string,
+  written: TrackGoalPatch | null
+): boolean {
+  const alone = (criteria: unknown) =>
+    stableStringify(
+      readCriteria(criteria).filter((c) => c.check.kind !== "human")
+    );
+  const loop = readGoalLoop(written?.loop);
+  const before = readGoalLoop(closed.loop);
+  if (loop.on && !(before.on && before.perWeek === loop.perWeek)) return true;
+  const criteria = readCriteria(closed.criteria);
+  if (criteria.length !== (closed.criteria?.length ?? 0)) return true;
+  try {
+    const same = resolveTrackGoalPatch(
+      null,
+      parseTrackGoalInput({
+        criteria: recountForGoal(criteria, closed.id, newId),
+      }),
+      null
+    );
+    return alone(same?.criteria) !== alone(written?.criteria);
+  } catch {
+    return true;
+  }
 }
 
 /** A track's stored goal content as start input (no acceptance, no confirmation). */
