@@ -82,7 +82,7 @@ describe("bare /open/:id owns no type list", () => {
 
 describe("bare /open/:id and a personal request", () => {
   // Nobody is signed in on this route: a personal request must go on untyped,
-  // as an id that names nothing does. A source scan (no DB seam, see above).
+  // as an id that names nothing does. A source scan (no database stand-in, see above).
   it("the proposal probe leaves personal requests out", () => {
     const from = HANDLER_BODY.indexOf(".from(proposals)");
     expect(from).toBeGreaterThan(-1);
