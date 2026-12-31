@@ -192,26 +192,27 @@ export function registerIdentityRoutes(app: HubHono): void {
         ...extractIdentitySignals(body.properties, { kind: body.kindSlug }),
       ];
 
-      const resolution = await resolveIdentity(db, {
-        userId,
-        kindSlug: body.kindSlug,
-        name: body.title,
-        signals,
-        userScope: accessScopeWhere({
-          workspaceIdColumn: entities.workspaceId,
-          entityIdColumn: entities.id,
-          ownerColumn: entities.userId,
+      const resolve = (bySignals: IdentitySignal[]) =>
+        resolveIdentity(db, {
           userId,
-          facetLens: true,
-        }),
-        limit: 10,
-      });
+          kindSlug: body.kindSlug,
+          name: body.title,
+          signals: bySignals,
+          userScope: accessScopeWhere({
+            workspaceIdColumn: entities.workspaceId,
+            entityIdColumn: entities.id,
+            ownerColumn: entities.userId,
+            userId,
+            facetLens: true,
+          }),
+          limit: 10,
+        });
 
       // Cross-user content scoping lives in the shared response builder (the
       // one door for both this route and the MCP synap_resolve_identity tool).
       // Pass `signals` so it also surfaces pending in-flight duplicates.
       return c.json(
-        await buildIdentityResolveResponse(resolution, userId, signals)
+        await buildIdentityResolveResponse(resolve, userId, signals)
       );
     } catch (err) {
       if (err instanceof UnknownIdentitySignalKeyError) {
