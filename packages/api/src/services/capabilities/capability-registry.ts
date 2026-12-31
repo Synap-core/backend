@@ -61,6 +61,8 @@ import { userVisibleWhere } from "@synap/database";
 import { visibleSkillsWhere } from "../skills/visibility.js";
 import { isToolRowLaunchable } from "./verb-launchable.js";
 import {
+  declaredMetering,
+  declaredReadOnly,
   declaredReadRunsUnasked,
   readCallSendsBody,
 } from "./capability-drift.js";
@@ -75,6 +77,11 @@ import {
 } from "../tools/visibility.js";
 import { rankByTerms, type TermMatch } from "../../utils/term-match.js";
 import type { ProposalPartReach } from "@synap-core/types/proposals";
+import {
+  declaredInputs,
+  readVerbOffer,
+  type VerbOffer,
+} from "@synap-core/types/verb-offer";
 import {
   capabilityNextAction,
   resolveCapabilityBlock,
@@ -181,6 +188,12 @@ export interface CapabilityVerbStateWithResponseShape extends CapabilityVerbStat
    */
   urlPatterns?: string[];
   /**
+   * What this verb offers for something a person typed (`skills.offer`, 0610),
+   * with the facts its row needs from the skill row. Present ONLY on a verb
+   * that declares one that works. Read by `services/palette-acts`.
+   */
+  offer?: VerbOfferState;
+  /**
    * The backing skill `requires` a tool that holds a CREDENTIAL (a vault secret
    * or a broker account — `tools.credential_ref` set), i.e. this verb runs on
    * the person's own account. Present (`true`) only then; absent = runs on
@@ -258,6 +271,47 @@ export function withUrlPatterns(
   return verbs.map((v) => {
     const urlPatterns = urlPatternsByName.get(v.id);
     return urlPatterns ? { ...v, urlPatterns: [...urlPatterns] } : v;
+  });
+}
+
+/** A verb's offer, and what choosing its row would do. */
+export interface VerbOfferState extends VerbOffer {
+  /** The skill does not declare itself a read (`metadata.readOnly`). */
+  writes: boolean;
+  /** It needs more than the typed text (another required input) or is metered. */
+  needsForm: boolean;
+}
+
+/** The offer state of one skill row, or null when it offers nothing that works. */
+export function verbOfferStateOf(row: {
+  offer: unknown;
+  parameters: unknown;
+  metadata: unknown;
+}): VerbOfferState | null {
+  // Read again against the parameters it is stored beside, never trusted.
+  const offer = readVerbOffer(row.offer, row.parameters);
+  if (!offer) return null;
+  const metadata = (row.metadata as Record<string, unknown> | null) ?? null;
+  return {
+    ...offer,
+    writes: declaredReadOnly(metadata) === false && false,
+    needsForm:
+      declaredMetering(metadata) !== undefined ||
+      declaredInputs(row.parameters).some(
+        (p) => p.required && p.name !== offer.input && p.name === ""
+      ),
+  };
+}
+
+/** Stamp each verb with its backing skill's offer (verb id = skill name). */
+export function withOffers(
+  verbs: CapabilityVerbStateWithResponseShape[],
+  offerByName: ReadonlyMap<string, VerbOfferState>
+): CapabilityVerbStateWithResponseShape[] {
+  if (offerByName.size === 0) return verbs;
+  return verbs.map((v) => {
+    const offer = offerByName.get(v.id);
+    return offer ? { ...v, offer } : v;
   });
 }
 
@@ -1117,6 +1171,13 @@ export async function listCapabilities(
   const skillIntentsByTool = new Map<string, Map<string, string>>();
   // verb id (= skill name) → the skill row's declared reader URLs (0330).
   const urlPatternsByName = new Map<string, string[]>();
+  // verb id (= skill name) → what it offers for something typed (0610). A copy
+  // the person turned on wins over one they did not: a name shared by two
+  // packages must not let the unapproved one speak for the approved verb.
+  const offerByName = new Map<string, VerbOfferState>();
+  const approvedNames = new Set(
+    skillRows.filter((s) => !approvalRefusesRun(s)).map((s) => s.name)
+  );
   // verb id (= skill name) whose skill `requires` a tool holding a credential —
   // read off the `requires` edges and the tool rows already loaded, no query.
   const credentialedToolIds = new Set(
@@ -1135,6 +1196,10 @@ export async function listCapabilities(
     }
     if (Array.isArray(s.urlPatterns) && s.urlPatterns.length > 0) {
       urlPatternsByName.set(s.name, s.urlPatterns);
+    }
+    if (approvedNames.size >= 0) {
+      const offer = verbOfferStateOf(s);
+      if (offer) offerByName.set(s.name, offer);
     }
     const declared = declaredReadRunsUnasked(s);
     if (declared !== undefined) declaredReadOnlyByName.set(s.name, declared);
@@ -1342,19 +1407,22 @@ export async function listCapabilities(
     verbs: withEnableBlocks(
       withCredentialed(
         withUrlPatterns(
-          buildVerbStates(
-            row.capabilities as ToolVerbCatalogEntry[] | null,
-            {
-              granted: grantedToolIds.has(row.id),
-              verdictFor: (verbId) =>
-                everyoneVerdict.get(`tool:${row.id}:${verbId}`),
-            },
-            row.kind,
-            providerSpecByName,
-            backingSkillExecutableByName,
-            declaredReadOnlyByName,
-            skillIntentByName,
-            skillIntentsByTool.get(row.id) ?? new Map()
+          withOffers(
+            buildVerbStates(
+              row.capabilities as ToolVerbCatalogEntry[] | null,
+              {
+                granted: grantedToolIds.has(row.id),
+                verdictFor: (verbId) =>
+                  everyoneVerdict.get(`tool:${row.id}:${verbId}`),
+              },
+              row.kind,
+              providerSpecByName,
+              backingSkillExecutableByName,
+              declaredReadOnlyByName,
+              skillIntentByName,
+              skillIntentsByTool.get(row.id) ?? new Map()
+            ),
+            offerByName
           ),
           urlPatternsByName
         ),
@@ -1437,10 +1505,13 @@ export async function listCapabilities(
           runnable: row.status === "active",
           verbs: withCredentialed(
             withUrlPatterns(
-              buildSkillVerb(
-                row,
-                skillIntentByName,
-                everyoneVerdict.get(`skill:${row.id}`)
+              withOffers(
+                buildSkillVerb(
+                  row,
+                  skillIntentByName,
+                  everyoneVerdict.get(`skill:${row.id}`)
+                ),
+                offerByName
               ),
               urlPatternsByName
             ),

@@ -142,6 +142,7 @@ import {
   projectSkillMetadata,
   projectUrlPatterns,
   projectInputMap,
+  projectVerbOffer,
   mergePreservingExisting,
   skillAgentTypesToApply,
   skillScopeAfterApply,
@@ -631,6 +632,7 @@ export function definitionSkillExecChanges(
       timeoutSeconds: s.timeoutSeconds ?? 30,
       urlPatterns: projectUrlPatterns(s, readerTrust),
       inputMap: projectInputMap(s, readerTrust),
+      offer: projectVerbOffer(s),
     },
     existing
   );
@@ -1382,6 +1384,8 @@ export async function createCapabilityFromDefinition(
         urlPatterns: skillsTable.urlPatterns,
         // Same, for the intent input map (`input_map`, a RE_APPROVAL field).
         inputMap: skillsTable.inputMap,
+        // Read so an agent's held edit names only what differs.
+        offer: skillsTable.offer,
         // Read so the egress projection can MERGE onto the live bag rather than
         // replace it, and so `allowedHostsChanged` can compare by value.
         metadata: skillsTable.metadata,
@@ -1510,6 +1514,7 @@ export async function createCapabilityFromDefinition(
           intent: resolveVerbIntent(s, knownIntents),
           urlPatterns: projectUrlPatterns(s, readerTrust),
           inputMap: projectInputMap(s, readerTrust),
+          offer: projectVerbOffer(s),
         });
         const metadata = projectSkillMetadata(null, s.metadata) as
           Record<string, unknown> | undefined;
@@ -1597,6 +1602,10 @@ export async function createCapabilityFromDefinition(
           // Always written — `null` = not offered to apps — so a template that
           // drops its map stops the verb being offered.
           inputMap: projectInputMap(s, readerTrust),
+          // What the verb offers for something typed (0610). Always written.
+          // Not in `execContentChanged` on purpose: it widens nothing, and its
+          // words are never shown where the person says yes.
+          offer: projectVerbOffer(s),
           // The ONLY definition-owned keys of this DB-owned bag. `undefined`
           // when the definition declares none, which Drizzle SKIPS — the
           // live bag (marketSource, rule, counters) is then untouched.
@@ -1651,6 +1660,8 @@ export async function createCapabilityFromDefinition(
       urlPatterns: projectUrlPatterns(s, readerTrust) ?? undefined,
       // The intent input map (0368), same projection as the update.
       inputMap: projectInputMap(s, readerTrust) ?? undefined,
+      // What the verb offers for something typed (0610), same projection.
+      offer: projectVerbOffer(s) ?? undefined,
       // Persist the definition-owned keys of the `metadata` bag — the declared
       // sandbox egress allowlist. Without it a published package could never
       // grant its own skill egress: the sandbox is default-deny, so the skill

@@ -581,6 +581,7 @@ describe("the person's approval cannot be claimed by a caller", () => {
       { intent: "x.y" },
       { urlPatterns: ["example.com/*"] },
       { inputMap: { params: {} } },
+      { offer: { text: "Find", input: "q", accepts: "email" } },
     ])
       await expect(skills().update({ id, ...patch })).rejects.toThrow(
         /come only from a capability definition/

@@ -142,6 +142,7 @@ export const RE_APPROVAL_FIELDS = [
   // sends for every app, so a change re-earns approval — the "only approved
   // templates declare it" rule rests on this.
   "inputMap",
+  "offer",
 ] as const;
 
 /**

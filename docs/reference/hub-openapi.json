@@ -21994,6 +21994,10 @@
                               "type": "object",
                               "additionalProperties": {}
                             },
+                            "offer": {
+                              "type": "object",
+                              "additionalProperties": {}
+                            },
                             "executionMode": {
                               "type": "string",
                               "enum": ["sync", "async", "box"]

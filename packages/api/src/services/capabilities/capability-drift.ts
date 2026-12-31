@@ -46,6 +46,7 @@ import {
   isBroadUrlPattern,
   isValidUrlPattern,
 } from "@synap-core/types/url-read";
+import { readVerbOffer, type VerbOffer } from "@synap-core/types/verb-offer";
 import {
   SKILL_METADATA_PROPOSE_ONLY,
   declaredProposeOnly,
@@ -90,6 +91,11 @@ export function canonicalJson(value: unknown): string {
  * teaching the comparator a new field invalidates every stamp it ever wrote and
  * every pod re-diffs exactly once. Absent (legacy) = pre-versioned = re-diff.
  *
+ * v21 = v20 + the skill-row `offer` COLUMN (migration 0610): what a verb offers
+ *      for something typed (`projectVerbOffer`). A v20 stamp certified a
+ *      container under a comparator that never read it, so an `offer` its
+ *      template already declares would reach no pod already stamped; retiring
+ *      v20 stamps makes each container re-diff once.
  * v20 = v19 + the tool row's `description` and its ways to connect (each
  *      method's `credentialRef` and label, on the way rows) via
  *      `capabilityToolDeclarationDrift`. Before it, a template that only moved
@@ -278,6 +284,9 @@ export interface InstalledSkillRow {
   /** The live row's `skills.input_map` column (0368) — see the entry in
    *  `PROJECTED_SKILL_FIELDS`. */
   inputMap?: unknown;
+  /** The live row's `skills.offer` column (0610) — see the entry in
+   *  `PROJECTED_SKILL_FIELDS`. */
+  offer?: unknown;
   /** The live row's `skills.metadata` bag. Only its `allowedHosts` and `readOnly`
    *  keys are definition-owned; every other key is DB state (see
    *  the `SKILL_METADATA_*` constants). */
@@ -320,6 +329,11 @@ export interface DefinitionSkillRow {
    * onto `skills.input_map` by {@link projectInputMap}.
    */
   inputMap?: unknown;
+  /**
+   * What the verb offers for something typed, projected onto `skills.offer`
+   * by {@link projectVerbOffer}.
+   */
+  offer?: unknown;
 }
 
 /**
@@ -374,6 +388,22 @@ export function projectInputMap(
   if (!opts.officialSource) return null;
   if (typeof skill.intent !== "string" || !skill.intent) return null;
   return readInputMap(skill.inputMap);
+}
+
+/**
+ * THE applier's `skills.offer` projection (0610, design 0d156604) — and the
+ * comparator's `expected`, so the two cannot disagree. Any package may offer
+ * (unlike a broad `urls` or an `inputMap`): an offer only suggests a verb the
+ * person already turned on, and nothing typed reaches a tool before they
+ * choose its row. One that cannot work is `null`, never a refused install
+ * (`readVerbOffer`); so is one on an `instruction` skill, which runs nothing.
+ * Always a value: a template that drops its offer clears the column.
+ */
+export function projectVerbOffer(
+  skill: Pick<DefinitionSkillRow, "offer" | "parameters" | "kind">
+): VerbOffer | null {
+  if (skill.kind === "instruction") return null;
+  return readVerbOffer(skill.offer, skill.parameters);
 }
 
 /** The routing intent a reader verb declares (catalog `intent`, migration 0329). */
@@ -955,6 +985,15 @@ export const PROJECTED_SKILL_FIELDS: Record<
   inputMap: {
     expected: (d) => projectInputMap(d, { officialSource: true }),
     actual: (i) => i.inputMap ?? null,
+  },
+  /**
+   * What the verb offers for something typed (0610). Always written (`null` =
+   * nothing), so it never skips: a template that drops its offer converges the
+   * column to null.
+   */
+  offer: {
+    expected: (d) => projectVerbOffer(d),
+    actual: (i) => i.offer ?? null,
   },
   // NARROWED ON PURPOSE. The applier's `.set({ metadata })` writes exactly the
   // definition-owned keys of this bag (`projectSkillMetadata` above); every
