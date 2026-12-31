@@ -428,6 +428,7 @@ async function executeToolCall(
           digested,
           await writeReviewSet({
             agentUserId,
+            userId,
             filed: ledger.proposals,
             filings: ledger.filings,
           })
