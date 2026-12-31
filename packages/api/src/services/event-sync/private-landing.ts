@@ -36,6 +36,7 @@ import {
   ne,
   notAnAppAgent,
   or,
+  personOfOwner,
   podVisibleSettingWhere,
   users,
 } from "@synap/database";
@@ -199,6 +200,22 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const matchKey = (source: string, externalId: string) =>
   `${source}:${externalId}`;
 
+const readerByCtx = new WeakMap<object, Promise<string>>();
+
+/**
+ * Whose read floor a connection's reads use: the person behind its owner (an
+ * agent-owned connection reads as the person who made the agent), else the
+ * owner itself. A failed read throws.
+ */
+export function readerOfOwner(ctx: Pick<SyncKindContext, "owner">) {
+  let held = readerByCtx.get(ctx);
+  if (!held) {
+    held = personOfOwner(db, ctx.owner).then((p) => p ?? ctx.owner);
+    readerByCtx.set(ctx, held);
+  }
+  return held;
+}
+
 const matchingByCtx = new WeakMap<object, Promise<PrivateMatching | null>>();
 
 /** Null when the connection is not personal or its owner chose a space. */
@@ -233,7 +250,7 @@ async function buildPrivateMatching(
         .limit(1)
     : [];
   if (row?.podWide === true) return null;
-  const owner = ctx.owner;
+  const owner = await readerOfOwner(ctx);
   const stored = (): PrivateMatchesState =>
     (ctx.connectionSync?.state.privateMatches as
       PrivateMatchesState | undefined) ?? {};
@@ -246,6 +263,7 @@ async function buildPrivateMatching(
       .where(
         and(
           ne(users.id, owner),
+          ne(users.id, ctx.owner),
           drizzleSql`NOT (COALESCE(${users.userType}, '') = 'agent' AND ${users.createdByUserId} IS NOT DISTINCT FROM ${owner})`
         )
       )

@@ -48,9 +48,11 @@
  * a `failed` progress event, and a reconnect nudge for an auth failure.
  */
 
+import "../../utils/object-room-floors.js";
 import {
   keepConnectionRecordsPrivate,
   privateMatchingFor,
+  readerOfOwner,
 } from "./private-landing.js";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -878,7 +880,9 @@ export async function buildSyncGraphOperations(
     );
     let adopted = known ? null : await findExistingAcross(handlers, e, ctx);
     let existingId =
-      known ?? adopted ?? (await strongIdentityMatch(e, ctx.owner));
+      known ??
+      adopted ??
+      (await strongIdentityMatch(e, await readerOfOwner(ctx)));
     if (personal) {
       // Only a record the owner reads is a match; one others read is left
       // untouched and remembered for the owner alone (`private-landing.ts`).
@@ -1661,7 +1665,9 @@ export async function upsertSyncGraph(
     let strongId: string | null = null;
     if (personal) {
       strongId =
-        knownId || adopted ? null : await strongIdentityMatch(e, ctx.owner);
+        knownId || adopted
+          ? null
+          : await strongIdentityMatch(e, await readerOfOwner(ctx));
       const found = knownId ?? adopted ?? strongId;
       const verdict = await personal.classify(found, e.identity);
       if (verdict === "held" && found) {
@@ -1701,7 +1707,9 @@ export async function upsertSyncGraph(
     let removed = false;
     if (
       !knownId &&
-      !(personal ? strongId : await strongIdentityMatch(e, ctx.owner))
+      !(personal
+        ? strongId
+        : await strongIdentityMatch(e, await readerOfOwner(ctx)))
     ) {
       gone ??= await removedRefs(graph.entities, ctx);
       removed = gone.has(e.ref);
