@@ -698,7 +698,7 @@ export async function getLinksFor(
       and(
         workspaceLensWhere(links.workspaceId, userId, workspaceId),
         // An edge to a record the reader cannot read is not on this list.
-        linkEndsReadable(userId, id),
+        linkEndsReadable(userId),
         or(
           and(eq(links.fromType, type), eq(links.fromId, id)),
           and(eq(links.toType, type), eq(links.toId, id))

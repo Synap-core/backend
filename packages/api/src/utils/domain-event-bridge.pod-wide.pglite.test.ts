@@ -316,6 +316,11 @@ describe("a pod-wide entity's push reaches each of its readers", () => {
     expect(sentTo()).toEqual([ME]);
   });
 
+  it("a link naming a record with no row never reaches the space room", async () => {
+    await emitDomainEventToRealtime(relation(randomUUID()));
+    expect(sentTo()).toEqual([ME]);
+  });
+
   it("CONTROL: a link between records in a space goes to the space room", async () => {
     await emitDomainEventToRealtime(relation(E_IN_SPACE));
     expect(sentTo()).toEqual([W_SHARED]);

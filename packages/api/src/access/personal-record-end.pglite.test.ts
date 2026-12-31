@@ -10,6 +10,7 @@
 
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { OpenAPIHono } from "@hono/zod-openapi";
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -62,6 +63,9 @@ const { relationsRouter } = await import("../routers/relations.js");
 const { graphRouter } = await import("../routers/graph.js");
 const { getLinksFor } = await import("../services/links/links-service.js");
 const { eventVisibleWhere } = await import("./event-visibility.js");
+const { playbooksRouter } = await import("../routers/playbooks.js");
+const { registerLinksRoutes } =
+  await import("../routers/hub-protocol/rest/links.js");
 
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 
@@ -204,4 +208,39 @@ describe("a teammate reading the shared record", () => {
     expect(await named(MATE)).toEqual([HAT, HAT]);
     expect(await named(ME)).toEqual([...both, ...both].sort());
   });
+});
+
+describe("asking for the links of a record", () => {
+  /** `GET /links`, as `userId`'s key. */
+  const rest = async (userId: string, id: string) => {
+    const app = new OpenAPIHono<{
+      Variables: { userId: string; scopes: string[] };
+    }>();
+    app.use("*", async (c, next) => {
+      c.set("userId", userId);
+      c.set("scopes", ["hub-protocol.read"]);
+      await next();
+    });
+    registerLinksRoutes(app as never);
+    const res = await app.request(`/links?type=entity&id=${id}`);
+    expect(res.status).toBe(200);
+    return ((await res.json()) as { links: unknown[] }).links;
+  };
+  const trpc = (userId: string, id: string) =>
+    playbooksRouter.createCaller(ctx(userId)).links.getFor({
+      type: "entity",
+      id,
+    });
+
+  it.each([
+    ["GET /links", rest],
+    ["playbooks.links.getFor", trpc],
+  ] as const)(
+    "%s answers an unreadable record as it answers an unknown id",
+    async (_door, links) => {
+      expect(await links(MATE, randomUUID())).toEqual([]);
+      expect(await links(MATE, MINE)).toEqual([]);
+      expect(await links(ME, MINE)).toHaveLength(1);
+    }
+  );
 });

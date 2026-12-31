@@ -51,14 +51,14 @@ export function noUnreadableRecord(userId: string, recordId: unknown): SQL {
 }
 
 /**
- * The same for both ends of a `links` row read for `focusId`, whose own end
- * the caller has already decided about.
+ * The same for both ends of a `links` row, the one asked about included: the
+ * links of a record the reader cannot read are answered as those of an unknown
+ * id. A caller that needs them says so by reading the table itself.
  */
-export function linkEndsReadable(userId: string, focusId: string): SQL {
+export function linkEndsReadable(userId: string): SQL {
   const end = (type: AnyPgColumn, id: AnyPgColumn) =>
     or(
       ne(type, "entity"),
-      eq(id, focusId),
       noUnreadableRecord(userId, uuidFromTextSql(sql`${id}`))
     )!;
   return and(end(links.fromType, links.fromId), end(links.toType, links.toId))!;
@@ -73,9 +73,13 @@ export async function anyRecordOutsideSpace(
   workspaceId: string
 ): Promise<boolean> {
   if (recordIds.length === 0) return false;
+  const ids = [...new Set(recordIds)];
   const rows = await db
     .select({ workspaceId: entities.workspaceId })
     .from(entities)
-    .where(inArray(entities.id, [...recordIds]));
-  return rows.some((r) => r.workspaceId !== workspaceId);
+    .where(inArray(entities.id, ids));
+  // An id with no row is not known to be in the space.
+  return (
+    rows.length < ids.length || rows.some((r) => r.workspaceId !== workspaceId)
+  );
 }
