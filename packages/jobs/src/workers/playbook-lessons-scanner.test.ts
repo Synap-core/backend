@@ -377,7 +377,7 @@ describe("what worked: the tools and skills of the successful runs", () => {
       expectedVersion: PLAYBOOK.version,
       metadata: { whatWorked: worked },
     });
-    expect(data.evidence.whatWorked).toEqual({ before: null, after: worked });
+    expect(data.evidence.whatWorked).toEqual(worked);
     expect(data.sourceSessionIds).toEqual(["s1", "s2", "s3"]);
   });
 

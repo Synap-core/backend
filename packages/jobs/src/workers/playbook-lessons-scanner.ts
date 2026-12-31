@@ -47,7 +47,9 @@
  * `session --used-->` edges) that at least `MIN_FINDING_OCCURRENCES` of them
  * used become `metadata.whatWorked`, replaced whole on every revision. It is
  * counted, not written by the IS. It rides in the same proposal; a person
- * approves it like the lessons.
+ * approves it like the lessons. A tool or skill is named when everybody the
+ * playbook reaches may open it, and is "a tool" or "a skill" otherwise
+ * (`namedForPlaybookReaders`).
  *
  * ── IS FAILURE IS A SKIP, NEVER A DEGRADED PROPOSAL ─────────────────────────
  * If any stage's revision call fails, the whole playbook is skipped and logged.
@@ -70,7 +72,10 @@ import {
   proposals,
   insertPendingProposal,
   ProposalStatus,
+  usableInSpace,
+  withSpaceGrants,
 } from "@synap/database";
+import { skills, tools } from "@synap/database/schema";
 import { createLogger } from "@synap-core/core";
 import {
   MAX_WHAT_WORKED_PARTS,
@@ -340,6 +345,76 @@ export function distilWhatWorked(
 }
 
 /**
+ * `used`, each part named only when everybody the playbook reaches may open
+ * it: the pod's rule for a shared object (`usableInSpace`), asked for the
+ * playbook's home and every space it is shared with, and for no space when the
+ * playbook is pod-wide. The names stay on the playbook, so the rule is about
+ * its spaces, not about who is in them today. A person's own skill is never
+ * named. The parts of one run that go unnamed count as one per kind. THROWS on
+ * a failed read.
+ */
+export async function namedForPlaybookReaders(
+  database: typeof db,
+  used: ReadonlyMap<string, readonly RunUsedPart[]>,
+  playbook: Pick<LessonsScanPlaybook, "id" | "workspaceId">
+): Promise<Map<string, RunUsedPart[]>> {
+  const parts = [...used.values()].flat();
+  const idsOf = (kind: RunUsedPart["kind"]) => [
+    ...new Set(parts.filter((p) => p.kind === kind).map((p) => p.id)),
+  ];
+  const toolIds = idsOf("tool");
+  const skillIds = idsOf("skill");
+  const [home] = await withSpaceGrants(database, "playbook", [
+    { id: playbook.id },
+  ]);
+  const spaces =
+    playbook.workspaceId === null
+      ? [null]
+      : [playbook.workspaceId, ...home!.sharedWith];
+  const open = new Set<string>();
+  if (toolIds.length > 0) {
+    for (const t of await database
+      .select({ id: tools.id, workspaceId: tools.workspaceId })
+      .from(tools)
+      .where(inArray(tools.id, toolIds))) {
+      if (spaces.every((s) => usableInSpace({ ...t, sharedWith: null }, s)))
+        open.add(`tool:${t.id}`);
+    }
+  }
+  if (skillIds.length > 0) {
+    const rows = await database
+      .select({
+        id: skills.id,
+        scope: skills.scope,
+        workspaceId: skills.workspaceId,
+      })
+      .from(skills)
+      .where(inArray(skills.id, skillIds));
+    for (const s of await withSpaceGrants(database, "skill", rows)) {
+      // The scope says who reads a skill; only a space's skill has a home.
+      const everybody =
+        s.scope === "pod" ||
+        (s.scope === "workspace" &&
+          s.workspaceId !== null &&
+          spaces.every((space) => usableInSpace(s, space)));
+      if (everybody) open.add(`skill:${s.id}`);
+    }
+  }
+  const out = new Map<string, RunUsedPart[]>();
+  for (const [sessionId, list] of used) {
+    const named = new Map<string, RunUsedPart>();
+    for (const p of list) {
+      const shown = open.has(`${p.kind}:${p.id}`)
+        ? p
+        : { kind: p.kind, id: "", name: `a ${p.kind}` };
+      named.set(`${shown.kind}:${shown.id}`, shown);
+    }
+    out.set(sessionId, [...named.values()]);
+  }
+  return out;
+}
+
+/**
  * Whether two "what worked" lists name the same tools and skills. The run
  * counts move on every pass, so comparing them would re-file the same
  * proposal every week.
@@ -462,7 +537,7 @@ export interface PlaybookLessonsProposalData {
       findings: StageLessonFinding[];
     };
     /** What the successful runs used, when it changed. */
-    whatWorked?: { before: WhatWorked | null; after: WhatWorked };
+    whatWorked?: WhatWorked;
   };
 }
 
@@ -483,8 +558,11 @@ export interface PlaybookLessonsScanDeps {
     sessions: ScorecardSessionRow[];
     evaluations: ScorecardEvaluationRow[];
   }>;
-  /** What each run recorded using (`loadRunsUsedParts`). */
-  loadUsedParts(sessionIds: string[]): Promise<Map<string, RunUsedPart[]>>;
+  /** What each run recorded using, named for the playbook's readers. */
+  loadUsedParts(
+    sessionIds: string[],
+    playbook: LessonsScanPlaybook
+  ): Promise<Map<string, RunUsedPart[]>>;
   /** True ⇒ an open revision already exists for this playbook; skip it. */
   hasOpenRevision(playbookId: string): Promise<boolean>;
   /** Throws when the IS cannot answer — the caller skips the playbook. */
@@ -553,7 +631,10 @@ export async function runPlaybookLessonsScan(
       const whatWorkedBefore = readWhatWorked(playbook.metadata);
       const whatWorked =
         successIds.length >= MIN_EVALUATED_SESSIONS
-          ? distilWhatWorked(successIds, await deps.loadUsedParts(successIds))
+          ? distilWhatWorked(
+              successIds,
+              await deps.loadUsedParts(successIds, playbook)
+            )
           : null;
       const workedChanged =
         whatWorked !== null && !sameParts(whatWorked, whatWorkedBefore);
@@ -671,9 +752,7 @@ export async function runPlaybookLessonsScan(
                 },
               }
             : {}),
-          ...(workedChanged && whatWorked
-            ? { whatWorked: { before: whatWorkedBefore, after: whatWorked } }
-            : {}),
+          ...(workedChanged && whatWorked ? { whatWorked } : {}),
         },
       };
       filed.push(await deps.fileProposal(playbook, data));
@@ -781,7 +860,12 @@ export const playbookLessonsDbDeps: PlaybookLessonsScanDeps = {
       closedAfter,
     }),
 
-  loadUsedParts: (sessionIds) => loadRunsUsedParts(db, sessionIds),
+  loadUsedParts: async (sessionIds, playbook) =>
+    namedForPlaybookReaders(
+      db,
+      await loadRunsUsedParts(db, sessionIds),
+      playbook
+    ),
 
   /**
    * ANY pending `playbook/update` for this playbook counts, not only one this
