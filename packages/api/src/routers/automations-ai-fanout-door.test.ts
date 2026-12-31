@@ -124,9 +124,15 @@ describe("automations.create — AI fan-out needs a filter", () => {
   });
 
   it("accepts the same flow with a filter", async () => {
-    expect(await create(fanoutFlow({ filter: "stage = 'lead'" }))).toEqual({
+    expect(await create(fanoutFlow({ filter: '{"stage": "lead"}' }))).toEqual({
       inserted: true,
     });
+  });
+
+  it("refuses a filter no run could read, saying which step", async () => {
+    const outcome = await create(fanoutFlow({ filter: "stage = 'lead'" }));
+    expect(outcome).toMatchObject({ code: "BAD_REQUEST" });
+    expect((outcome as { message: string }).message).toContain('Find step "q"');
   });
 
   it('accepts the same flow with an explicit scope: "all"', async () => {
@@ -136,7 +142,7 @@ describe("automations.create — AI fan-out needs a filter", () => {
   });
 
   it("refuses a malformed maxAiDispatchesPerDay", async () => {
-    const outcome = await create(fanoutFlow({ filter: "x = 1" }), {
+    const outcome = await create(fanoutFlow({ filter: '{"x": 1}' }), {
       expression: "0 9 * * *",
       maxAiDispatchesPerDay: 0,
     });

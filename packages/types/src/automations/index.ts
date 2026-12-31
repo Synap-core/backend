@@ -344,6 +344,7 @@ export type { RuleWhenWords, RuleThenWords } from "./stored-rule-words.js";
 // ── "...and the record matches" (a trigger's `record` clause) ──────────────
 export {
   RECORD_EVENT_FAMILIES,
+  readRecordClause,
   readTriggerRecordClause,
   keepRecordClause,
   recordClauseWords,

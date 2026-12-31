@@ -124,6 +124,7 @@ import {
   type NeedsYouPaging,
 } from "../services/signals/needs-you-page.js";
 import { requireUserId } from "../utils/user-scoped.js";
+import { WHOLE_LIST_MAX } from "../utils/pages-by-id.js";
 import { proposalsRouter, assertProposalWorkspaceRead } from "./proposals.js";
 import { notifCenterRouter } from "./notif-center.js";
 import { eventsRouter } from "./events.js";
@@ -138,6 +139,7 @@ import {
   sessionSource,
   ageBucketOf,
   SIGNAL_KINDS,
+  signalFromCluster,
   type NotificationContainer,
   type NotificationSignalInput,
   type OwedSlotSignalInput,
@@ -573,6 +575,10 @@ async function computeAttention(
         consumer.leave();
       }
     };
+  // The stored list's read has no page: each list below in full.
+  const whole = ctx.wholeList === true;
+  const owedLimit = whole ? Number.MAX_SAFE_INTEGER : OWED_SCAN_LIMIT;
+  const notificationLimit = whole ? WHOLE_LIST_MAX : NOTIFICATION_SCAN_LIMIT;
   const follows = followsScope(input);
   const notifsFollow = notificationsFollow(input);
   const container = containerLensOf(input);
@@ -585,7 +591,7 @@ async function computeAttention(
       workspaceId: floorLens(input.workspaceId),
       ...(input.projectId ? { projectId: input.projectId } : {}),
     }),
-    limit: OWED_SCAN_LIMIT,
+    limit: owedLimit,
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.trackId ? { trackId: input.trackId } : {}),
     ...(things ? { subject: things.subject } : {}),
@@ -720,6 +726,7 @@ async function computeAttention(
             trackId: input.trackId,
             sessionId: input.sessionId,
             ...(things ? { subject: things.subject } : {}),
+            whole,
           })
         : { sessions: [], truncated: false }
     ),
@@ -911,13 +918,13 @@ async function computeAttention(
     statusNotifications: health ? health.value : allNotifications,
     notifications,
     containers: containers.value,
-    notificationsTruncated: allNotifications.length >= NOTIFICATION_SCAN_LIMIT,
+    notificationsTruncated: allNotifications.length >= notificationLimit,
     owed: owed.value.slots,
-    owedTruncated: owed.value.slots.length >= OWED_SCAN_LIMIT,
+    owedTruncated: owed.value.slots.length >= owedLimit,
     // THE owed number, counted in SQL (null when the half was not read).
     owedCounts: owed.value.counts,
     draftAsks,
-    draftAsksTruncated: draftAsks.slots.length >= OWED_SCAN_LIMIT,
+    draftAsksTruncated: draftAsks.slots.length >= owedLimit,
     review: review.value,
     permission: permission.value,
     captures: captures.value,
@@ -1982,6 +1989,69 @@ async function readNeedsYouClassified(
     // dependent's `Handler<"signals.needsYou">` still compiles unchanged.
     ...(withheld.length > 0 ? { withheld } : {}),
     ...(context ? { context } : {}),
+  };
+}
+
+/**
+ * One person's needs-you read for the STORED list (`attention-projection`):
+ * the same halves, union and count as `needsYou`, in one computation and with
+ * no page (`ctx.wholeList`): request 101 is in it, as request 1 is. `only` = the halves to read (absent = every one). `capped` = the
+ * kinds a scan ceiling cut short: a row missing from them may still wait. A
+ * failed half THROWS: an empty one would settle what still waits.
+ */
+export async function readNeedsYouForStore(
+  ctx: SignalsCtx,
+  only?: readonly AttentionHalf[]
+): Promise<{
+  signals: Signal[];
+  capped: Signal["kind"][];
+  /** signal id → the one space it lives in (a session's row: its session's). */
+  spaces: Map<string, string | null>;
+  badge: number;
+}> {
+  const withheld = only
+    ? (Object.keys(NARROWED_KEY_HALVES) as AttentionHalf[]).filter(
+        (half) => !only.includes(half)
+      )
+    : [];
+  const a = await computeAttention(
+    { ...ctx, wholeList: true },
+    {},
+    CLUSTER_PAGE_LIMIT,
+    new Set(withheld)
+  );
+  throwIfFailed([...a.failures.blocking, ...a.failures.proposed]);
+  const cut: Array<[Signal["kind"], boolean]> = [
+    [
+      "proposal-cluster",
+      a.groups.scanTruncated || a.groups.distinct > a.groups.groups.length,
+    ],
+    ["notification", a.notificationsTruncated],
+    ["owed-slot", a.owedTruncated],
+    ["session-review", a.review.truncated],
+    ["session-permission", a.permission.truncated],
+    ["capture", a.captures.truncated],
+    ["access-request", a.accessRequestsTruncated],
+    ["space-invite", a.spaceInvitesTruncated],
+  ];
+  return {
+    signals: blockingSignals(a),
+    capped: cut.flatMap(([kind, isCut]) => (isCut ? [kind] : [])),
+    spaces: new Map<string, string | null>([
+      ...a.groups.groups.map((g): [string, string | null] => [
+        signalFromCluster(g).id,
+        g.workspaceIds.length === 1 ? g.workspaceIds[0]! : null,
+      ]),
+      ...a.notifications.map((n): [string, string | null] => [
+        `notification:${n.id}`,
+        n.workspaceId,
+      ]),
+      ...a.spaceInvites.map((i): [string, string | null] => [
+        `invite:${i.id}`,
+        i.workspaceId,
+      ]),
+    ]),
+    badge: countOf(a).needsYou,
   };
 }
 

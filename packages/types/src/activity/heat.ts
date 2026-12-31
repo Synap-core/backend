@@ -448,9 +448,14 @@ export function activityScopeFilter(scope: ActivityScope): {
  * colour depend on what sits under it):
  *
  *   0  = `ink` at `empty` over the ground (a visible empty day, not a hole)
- *   1–3 = `primary` at `steps[i]` over level 0
- *   4  = `ink` at `peak` over `primary` (darker than the brand fill in light,
- *        brighter in dark — the ramp needs that room to keep its steps apart)
+ *   1–3 = `primary` at `steps[i]` over level 0, all SHORT of `primary`
+ *   4  = `ink` at `peak` over `primary`
+ *
+ * `primary` may be ink itself (the default theme), where level 4 is exactly
+ * `primary`: the ramp must END there, so level 3 stays below it and the four
+ * data levels remain distinct. A hue `primary` (a theme override) has less
+ * room, so `peak` carries its level 4 past the fill, toward the ink (darker
+ * in light, brighter in dark).
  *
  * The web writes it as `color-mix(in oklab, …)` in `activity-heatmap.css`
  * (a test pins the CSS to these numbers); relay resolves it with
@@ -459,7 +464,7 @@ export function activityScopeFilter(scope: ActivityScope): {
  */
 export const ACTIVITY_RAMP = {
   empty: 0.1,
-  steps: [0.52, 0.76, 1] as const,
+  steps: [0.48, 0.69, 0.9] as const,
   peak: 0.28,
 } as const;
 
