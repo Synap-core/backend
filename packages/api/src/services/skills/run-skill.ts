@@ -21,7 +21,13 @@
  *
  * Callers keep their own gates. This door decides nothing; it only runs.
  */
-import { db, eq, getApprovedRequest } from "@synap/database";
+import {
+  ACCOUNT_OF_ANOTHER_MESSAGE,
+  db,
+  eq,
+  getApprovedRequest,
+  refusesAccountOf,
+} from "@synap/database";
 import { skills } from "@synap/database/schema";
 import { enqueueBoxRun } from "../box-runs/box-runs.js";
 import {
@@ -81,6 +87,15 @@ export async function runSkill(
     if (selected) return selectorRefused("a box script");
     if (args.dryRun) {
       return { success: false, error: BOX_NO_PREVIEW, executionTimeMs: 0 };
+    }
+    // Their computer is theirs too: another person's request does not run on it.
+    if (refusesAccountOf(args.userId)) {
+      return {
+        success: false,
+        error: ACCOUNT_OF_ANOTHER_MESSAGE,
+        errorClass: "permission",
+        executionTimeMs: 0,
+      };
     }
     const queued = await enqueueBoxRun({
       skillId: args.skillId,
