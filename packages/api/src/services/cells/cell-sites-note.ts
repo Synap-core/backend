@@ -3,8 +3,8 @@
  * We check a site's name, not where it leads: any site allowed can receive what
  * the cell reads on the pod, and what every frame is told.
  *
- * OUR WORDS ONLY. A built-in kind is named by the label the code gives it. Any
- * other kind's name was written by somebody, an agent included, so it is shown
+ * OUR WORDS ONLY. A kind the platform ships is named by the label the code gives
+ * it, never by the stored one (`kindWords`). Any other kind's name was written by somebody, an agent included, so it is shown
  * as a name, in quotes, and only when it is a short plain one: it can never
  * read as our sentence.
  */
@@ -16,6 +16,7 @@ import {
   isNull,
   or,
   profiles,
+  ProfileScope,
   SYSTEM_PROFILE_SLUGS,
 } from "@synap/database";
 import {
@@ -34,7 +35,6 @@ import type { DbOrTx } from "./place-cell-on-view.js";
 const ALWAYS_KNOWN =
   "which space and page it is on, what you search for there and what you type in it";
 
-const ANOTHER_KIND = "records of another kind";
 /** Letters, digits and spaces, 40 at most: no quote, line break or direction mark. */
 const PLAIN_NAME = /^[\p{L}\p{N}]+(?: [\p{L}\p{N}]+)*$/u;
 const NAME_MAX = 40;
@@ -51,34 +51,43 @@ const readsRecords = (read: CellBridgeDeclaredRead) =>
   /^(entities|lifecycle)\./.test(read.op);
 
 /** What one read brings, in the words a person uses. */
-function thingRead(
-  read: CellBridgeDeclaredRead,
-  names: ReadonlyMap<string, string>
-): string {
+function thingRead(read: CellBridgeDeclaredRead, kinds: KindWords): string {
   if (readsRecords(read)) {
     const kind = kindOf(read);
     if (kind === null) return "your records";
-    if (SYSTEM_PROFILE_SLUGS.has(kind)) {
-      return `your ${resolveObjectNoun(kind, "en").toLowerCase()} records`;
-    }
-    const name = names.get(kind);
-    return name ? `records of a kind called “${name}”` : ANOTHER_KIND;
+    return kinds.get(kind) ?? "records of another kind";
   }
   if (/^documents?\./.test(read.op)) return "your documents";
   if (/^views\./.test(read.op)) return "your views";
   return "other things on your pod";
 }
 
-/** The names of the pod's own kinds among `slugs` that may be shown as names. */
-async function plainNames(
+/** How a kind a read names is said. Slug not in the map: another kind. */
+type KindWords = ReadonlyMap<string, string>;
+
+/**
+ * The words for the kinds among `slugs`.
+ *
+ * SHIPPED, so named by our own label, only when every row a cell in this space
+ * could mean by that slug is the one the platform seeded: `origin` is stamped by
+ * the writer and no caller sets it. A space's own kind that reuses the slug makes
+ * it somebody's kind, and a renamed built-in still reads as we call it.
+ */
+async function kindWords(
   slugs: readonly string[],
   workspaceId: string | null,
   reader?: Pick<DbOrTx, "select">
-): Promise<Map<string, string>> {
+): Promise<KindWords> {
   if (slugs.length === 0) return new Map();
   const db = reader ?? (await getDb());
   const rows = await db
-    .select({ slug: profiles.slug, label: profiles.displayName })
+    .select({
+      slug: profiles.slug,
+      label: profiles.displayName,
+      origin: profiles.origin,
+      scope: profiles.scope,
+      workspaceId: profiles.workspaceId,
+    })
     .from(profiles)
     .where(
       and(
@@ -92,10 +101,35 @@ async function plainNames(
           : isNull(profiles.workspaceId)
       )
     );
-  const plain = rows.filter(
-    ({ label }) => label.length <= NAME_MAX && PLAIN_NAME.test(label)
-  );
-  return new Map(plain.slice(0, NAMES_MAX).map((r) => [r.slug, r.label]));
+  const words = new Map<string, string>();
+  let named = 0;
+  for (const slug of slugs) {
+    const own = rows.filter((r) => r.slug === slug);
+    const made = own.filter(
+      (r) =>
+        !SYSTEM_PROFILE_SLUGS.has(slug) ||
+        r.origin !== "core" ||
+        r.scope !== ProfileScope.SYSTEM ||
+        r.workspaceId !== null
+    );
+    if (own.length > 0 && made.length === 0) {
+      words.set(
+        slug,
+        `your ${resolveObjectNoun(slug, "en").toLowerCase()} records`
+      );
+      continue;
+    }
+    const label = made[0]?.label ?? "";
+    if (
+      named < NAMES_MAX &&
+      label.length <= NAME_MAX &&
+      PLAIN_NAME.test(label)
+    ) {
+      named++;
+      words.set(slug, `records of a kind called “${label}”`);
+    }
+  }
+  return words;
 }
 
 export async function cellSitesNote(
@@ -111,9 +145,9 @@ export async function cellSitesNote(
     reads
       .filter(readsRecords)
       .map(kindOf)
-      .filter((k): k is string => k !== null && !SYSTEM_PROFILE_SLUGS.has(k))
+      .filter((k): k is string => k !== null)
   );
-  const names = await plainNames([...slugs], workspaceId, reader);
-  const things = [...new Set(reads.map((read) => thingRead(read, names)))];
+  const kinds = await kindWords([...slugs], workspaceId, reader);
+  const things = [...new Set(reads.map((read) => thingRead(read, kinds)))];
   return `These websites can receive what the cell reads on your pod: ${things.join(", ")}. The cell also knows ${ALWAYS_KNOWN}.`;
 }

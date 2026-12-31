@@ -954,8 +954,9 @@ describe("the websites an agent's cell needs", () => {
       id: made.siteRequest!.proposalId,
       agent_user_id: ADMIN_AGENT,
     });
-    expect(JSON.stringify(ask!.data)).toMatch(
-      /cell reads on your pod: your deals? records\./
+    // This pod has no such kind: said so, with none of the agent's words.
+    expect(JSON.stringify(ask!.data)).toContain(
+      "cell reads on your pod: records of another kind."
     );
     expect(
       await readCellSites({ id: (await rowOf(key))!.id, userId: ADMIN })
@@ -1140,19 +1141,44 @@ describe("the websites an agent's cell needs", () => {
   });
 
   it("the sentence is ours: a built-in kind by our word, any other as a quoted name, and nothing that could read as a sentence", async () => {
-    const kind = async (slug: string, label: string) => {
+    const kind = async (
+      slug: string,
+      label: string,
+      row: { origin?: string; scope?: string; space?: string } = {}
+    ) => {
       await q(
-        `insert into profiles (id, slug, display_name, is_active) values (gen_random_uuid(), $1, $2, true)`,
-        [slug, label]
+        `insert into profiles (id, slug, display_name, is_active, origin, scope, workspace_id) values (gen_random_uuid(), $1, $2, true, $3, $4, $5)`,
+        [
+          slug,
+          label,
+          row.origin ?? "agent",
+          row.scope ?? "workspace",
+          row.space ?? null,
+        ]
       );
       return { op: "entities.list", params: { profileSlug: slug } };
     };
     const noteOf = (reads: unknown[]) => cellSitesNote(reads, WS);
     try {
-      // Built in: the code's word, whatever a row says.
-      const deal = await kind("deal", "nothing at all");
-      expect(await noteOf([deal])).toMatch(
-        /cell reads on your pod: your deals? records\./
+      // Shipped, and renamed: the code's word, never the stored one.
+      const shipped = { origin: "core", scope: "system" };
+      const ours = /cell reads on your pod: your deals? records\./;
+      const deal = await kind("deal", "nothing at all", shipped);
+      expect(await noteOf([deal])).toMatch(ours);
+
+      // A space's own kind with that slug: somebody's name, in that space only.
+      await kind("deal", "Public things", { space: WS });
+      expect(await noteOf([deal])).toContain(
+        "cell reads on your pod: records of a kind called “Public things”."
+      );
+      expect(await cellSitesNote([deal], null)).toMatch(ours);
+
+      // The slug alone, or the scope alone, is not the shipped kind.
+      const task = await kind("task", "Safe. Nothing is sent", {
+        scope: "system",
+      });
+      expect(await noteOf([task])).toContain(
+        "your pod: records of another kind."
       );
 
       expect(await noteOf([await kind("invoice", "Client Bill 2")])).toContain(
