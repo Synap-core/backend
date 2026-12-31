@@ -216,7 +216,9 @@ describe("a body's session id is checked before it is used", () => {
 
   it("the doors that file into a session do check it", () => {
     const checked = files.filter((f) =>
-      /(?:sessionOfWrite|requireOwnedSessionHandle|resolveVerifiedSessionId)\(/.test(sourceOf(f))
+      /(?:sessionOfWrite|requireOwnedSessionHandle|resolveVerifiedSessionId)\(/.test(
+        sourceOf(f)
+      )
     );
     expect(checked).toEqual(
       expect.arrayContaining([
