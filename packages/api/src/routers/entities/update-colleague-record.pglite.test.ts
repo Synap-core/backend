@@ -922,6 +922,11 @@ describe("a record kept in no space, filed in a shared project", () => {
     "a pod admin's agent asks for a %s, and somebody may approve it",
     async (door) => {
       const id = await filed();
+      if (door === "look") {
+        console.log("DEBUGSEATS", JSON.stringify((await q(`select 'ws' k, workspace_id::text w, role, team_role_id::text t from workspace_members where user_id = $1 union all select 'pod', null, pod_role, team_role_id::text from pod_members where user_id = $1`, [ADMIN])).rows));
+        const { roleAnswerOf } = await import("../../../../database/src/utils/team-roles.js");
+        console.log("DEBUGANSWER", JSON.stringify(await (roleAnswerOf as never as Function)(await h.init(), "record.change", ADMIN, { workspaceId: POD })));
+      }
       const out = await agentAt(door, id, [ADMIN, ADMIN_AGENT, POD]);
       expect(out.status).toBe("proposed");
       expect(did[door]((await whole(id)) as never)).toBe(false);
