@@ -364,6 +364,10 @@ export function registerMemoryRoutes(app: HubHono): void {
         description: "Bad request",
         content: { "application/json": { schema: ErrorSchema } },
       },
+      409: {
+        description: "The session asks first: nothing was deleted",
+        content: { "application/json": { schema: ErrorSchema } },
+      },
       403: {
         description: "Forbidden",
         content: { "application/json": { schema: ErrorSchema } },
@@ -382,6 +386,8 @@ export function registerMemoryRoutes(app: HubHono): void {
         403
       );
     }
+    const held = await sessionHoldsMemoryWrite(c);
+    if (held) return c.json(held.body, held.status) as never;
     const { id } = c.req.valid("param");
     // Scope the delete to the caller's OWN facts — without the userId guard any
     // agent with hub-protocol.write could delete ANY fact by id (cross-user).

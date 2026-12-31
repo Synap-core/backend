@@ -25,8 +25,8 @@ const AS_SENT: Record<string, [count: number, why: string]> = {
     "`assertMayRecordOutput` first: the people of the work may record there too; the gate is handed the session it judged",
   ],
   "capture.ts": [
-    2,
-    "the import's reading step: `resolveImportSession` checks it, and reports one it left out",
+    1,
+    "the import analyze's reading step: `resolveImportSession` checks it",
   ],
   "events.ts": [1, "a label in the log of the caller's own agent run"],
   "memory.ts": [3, "a grouping label in the text of the caller's own notes"],
@@ -326,9 +326,57 @@ function gatesWithoutSession(source: string): string[] {
     };
     collect(fn);
     if (!calls.some((n) => JUDGES.has(calleeOf(n)))) return;
+    // The names the judged value is kept under (`const s = await judge(...)`),
+    // and whether the judge is one that returns none (the body's own text
+    // is then the value it judged).
+    const judged = new Set<string>();
+    const declare = (n: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        n.initializer &&
+        /\b(?:requireOwnedSessionHandle|sessionOfWrite|resolveVerifiedSessionId)\b/.test(
+          n.initializer.getText(file)
+        )
+      ) {
+        judged.add(n.name.text);
+      }
+      ts.forEachChild(n, declare);
+    };
+    declare(fn);
+    const bodyJudged = calls.some(
+      (n) => calleeOf(n) === "assertMayRecordOutput"
+    );
+    // The `sessionId` the call hands at ITS top level (never one inside `data`):
+    // the value text of each, or the name of a shorthand.
+    const handed = (arg: ts.Node | undefined): string[] => {
+      const out: string[] = [];
+      const walk = (n: ts.Node): void => {
+        if (ts.isPropertyAssignment(n) && n.name.getText(file) === "data")
+          return;
+        if (
+          ts.isPropertyAssignment(n) &&
+          n.name.getText(file) === "sessionId"
+        ) {
+          out.push(n.initializer.getText(file));
+        }
+        if (
+          ts.isShorthandPropertyAssignment(n) &&
+          n.name.text === "sessionId"
+        ) {
+          out.push("sessionId");
+        }
+        ts.forEachChild(n, walk);
+      };
+      if (arg) walk(arg);
+      return out;
+    };
+    const isJudgedValue = (text: string): boolean =>
+      [...judged].some((name) => new RegExp(`\\b${name}\\b`).test(text)) ||
+      (bodyJudged && /^body\.sessionId\b/.test(text));
     for (const n of calls) {
       if (!GATE_CALLS.has(calleeOf(n))) continue;
-      if (n.arguments[0]?.getText(file).includes("sessionId")) continue;
+      if (handed(n.arguments[0]).some(isJudgedValue)) continue;
       const { line } = file.getLineAndCharacterOfPosition(n.getStart(file));
       out.push(`${line + 1}: ${calleeOf(n)}`);
     }
@@ -372,6 +420,16 @@ describe("a door that judges a session hands it to EVERY governed write", () => 
     [
       "one of two gates without it",
       `const s = await sessionOfWrite(c, b.sessionId); await governedDependencyLink({ sessionId: s }); await checkPermissionOrPropose({ userId });`,
+      1,
+    ],
+    [
+      "the session only inside the data",
+      `const s = await requireOwnedSessionHandle(u, null, b.sessionId); await checkPermissionOrPropose({ userId, data: { sessionId: s } });`,
+      1,
+    ],
+    [
+      "the body's own text where the judge returned a value",
+      `const s = await requireOwnedSessionHandle(u, null, b.sessionId); await checkPermissionOrPropose({ userId, sessionId: b.sessionId });`,
       1,
     ],
   ])("sees %s", (_how, code, n) => {

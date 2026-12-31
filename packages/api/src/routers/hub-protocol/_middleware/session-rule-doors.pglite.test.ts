@@ -580,6 +580,19 @@ describe("a remembered fact in a session that asks first", () => {
     }, 60_000);
   }
 
+  // Deleting a remembered fact is a write too.
+  const FACT = randomUUID();
+  it("DELETE /memory/{id}: refused (409 SESSION_ASKS_FIRST) in the forced session", async () => {
+    const answer = await send("DELETE", `/memory/${FACT}?userId=${ME.userId}`, undefined, FORCED);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(409);
+    expect(answer.body.code).toBe("SESSION_ASKS_FIRST");
+  }, 60_000);
+
+  it("control: DELETE /memory/{id} in an open session goes through", async () => {
+    const answer = await send("DELETE", `/memory/${FACT}?userId=${ME.userId}`, undefined, OPEN);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  }, 60_000);
+
   it("control: in an open session the rule does not refuse it", async () => {
     const answer = await send(
       "POST",
@@ -730,9 +743,8 @@ describe("a task posted into a branch, to be answered later", () => {
   }, 60_000);
 });
 
-// The MCP door names a session in `sessionId`. It used to DROP one the caller
-// could not name and run the write with no session at all (so out of that
-// session's rule); it is refused now, as the Hub header is.
+// The MCP door names a session in `sessionId`. One the caller cannot name is
+// refused, as the Hub header is, so no write runs outside that session's rule.
 describe("an MCP call that names a session", () => {
   const resolveAs = async (
     who: { userId: string; agentUserId: string },

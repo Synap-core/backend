@@ -457,6 +457,21 @@ export function registerCaptureRoutes(app: HubHono): void {
     if ("error" in corpusActor)
       return c.json({ error: corpusActor.error }, 400);
 
+    // A session named in the body must be the caller's own: refused before
+    // anything is written. No id stays a top-level run; the header is never
+    // read here.
+    let corpusSessionId: string | undefined;
+    try {
+      corpusSessionId =
+        (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
+        undefined;
+    } catch (err) {
+      return c.json(
+        { error: err instanceof Error ? err.message : "Session refused" },
+        httpStatusForTrpcError(err)
+      ) as never;
+    }
+
     try {
       // Refused now (403), not in the worker where no caller hears it.
       // The run's session lands in a space of a fenced key's grant, never none.
@@ -491,7 +506,7 @@ export function registerCaptureRoutes(app: HubHono): void {
           // that session's project (finding c56ef9c7). No explicit session:
           // a top-level run (founder, plan e4d69d6b decision 2). The body
           // handle is still verified (owner floor) in `resolveImportSession`.
-          sessionId: body.sessionId ?? null,
+          sessionId: corpusSessionId ?? null,
         }
       );
       // The worker's ImportCorpusPayload, with the queue's send options:
