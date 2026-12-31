@@ -487,7 +487,7 @@ export const toolsRouter = router({
     }),
 
   /**
-   * Set a tool's dynamic auth binding (static · per_user · per_agent ·
+   * Set a tool's auth binding (static · fixed · per_user · per_agent ·
    * per_entity). Owner-gated, mirroring setApproved: workspace tool → owner;
    * pod-wide → pod-admin. Changing the binding RESETS approval — the trust
    * decision covers WHOSE credential the tool runs with, not just what it does:

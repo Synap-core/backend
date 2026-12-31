@@ -132,7 +132,7 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
     expect(
       Object.keys(PROJECTED_SKILL_FIELDS).length,
       "the projected-field set changed. " + WHY_IT_MATTERS
-    ).toBe(14);
+    ).toBe(15);
     expect(
       DRIFT_COMPARATOR_VERSION,
       "DRIFT_COMPARATOR_VERSION must be bumped (and this pin updated) whenever " +
@@ -141,7 +141,8 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
       // 18: the computer blocks loginItem, postInstall, settings.
       // 19: metadata.media (the outside media a verb declares it hands back).
       // 20: tool description, and each method's credentialRef and label.
-    ).toBe(20);
+      // 21: the skill-row `offer` column.
+    ).toBe(21);
   });
 
   /** A value pair per field: what the template declares vs what the live row has. */
@@ -226,6 +227,15 @@ describe("drift comparator ↔ applier projection parity (skills row)", () => {
     inputMap: {
       def: { inputMap: { params: { text: "$.text" } } },
       live: { inputMap: null },
+    },
+    // What the verb offers for something typed (0610): always written. Its
+    // input must be a text parameter of the verb, so both sides declare one.
+    offer: {
+      def: {
+        parameters: { to: "string" },
+        offer: { text: "Write to them", input: "to", accepts: "email" },
+      },
+      live: { parameters: { to: "string" }, offer: null },
     },
   };
 

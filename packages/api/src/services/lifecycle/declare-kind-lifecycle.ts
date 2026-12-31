@@ -98,7 +98,7 @@ export interface DeclareKindLifecycleInput {
   profileId: string;
   /** The status field's slug. Default {@link DEFAULT_LIFECYCLE_PROPERTY}. */
   property?: string;
-  /** The complete option list, each `{ key, category, label?, tone?, humanOnly?, stuckAfterDays? }`. */
+  /** The complete option list, each `{ key, category, label?, tone?, humanOnly?, stuckAfterDays?, quietAfterDays? }`. */
   options: unknown[];
   /** The option a new thing starts in when its creator names none. */
   initialStatus?: string | null;
@@ -418,7 +418,7 @@ export async function inspectKindLifecycleDeclaration(
 /** One option as the reviewer reads it: `fixing = Fixing (active)`. */
 export function describeLifecycleOption(o: LifecycleOption): string {
   const label = o.label ?? humanizeToken(o.key);
-  return `${o.key} = ${label} (${o.category}${o.humanOnly ? ", only a person moves it here" : ""})`;
+  return `${o.key} = ${label} (${o.category}${o.humanOnly ? ", only a person moves it here" : ""}${o.quietAfterDays ? `, quiet after ${o.quietAfterDays} days with no contact` : ""})`;
 }
 
 /** PURE: the rows the review card renders. Names the kind, the options and their categories. */

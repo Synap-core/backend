@@ -113,6 +113,8 @@ import type { Context } from "../../types/context.js";
 
 const CTX = { userId: "person-1" } as unknown as Context;
 const WS = "11111111-1111-4111-8111-111111111111";
+/** Synap's own renderer: the lean read whole (`frame-said.ts` trims the rest). */
+const OWN = { synapOwn: true };
 
 beforeEach(() => {
   h.leanReads = [];
@@ -150,7 +152,9 @@ describe("sessions.get carries the process its run follows (frame contract 43)",
       CTX,
       "sessions.get",
       { id: "run-1" },
-      WS
+      WS,
+      null,
+      OWN
     )) as Record<string, unknown> & {
       process: {
         status: string;
@@ -195,7 +199,9 @@ describe("sessions.get carries the process its run follows (frame contract 43)",
       CTX,
       "sessions.get",
       { id: "run-3" },
-      WS
+      WS,
+      null,
+      OWN
     )) as {
       process: {
         status: string;
@@ -219,7 +225,9 @@ describe("sessions.get carries the process its run follows (frame contract 43)",
       CTX,
       "sessions.get",
       { id: "loose-1" },
-      WS
+      WS,
+      null,
+      OWN
     )) as { process: unknown };
     expect(h.processCalls).toEqual([
       { sessionId: "loose-1", playbookId: null },
@@ -237,7 +245,9 @@ describe("sessions.get carries the process its run follows (frame contract 43)",
       CTX,
       "sessions.get",
       { id: "run-2" },
-      WS
+      WS,
+      null,
+      OWN
     )) as Record<string, unknown> & { process: { status: string } };
     expect(answer.continuation).toEqual(LEAN("run-2").continuation);
     expect(answer.process.status).toBe("unavailable");

@@ -29,6 +29,7 @@ import {
   trackSessionTicketSocket,
   trackTicketSocket,
 } from "./ticket-sockets.js";
+import type { SweptYjsSocket, YjsAdmission } from "./yjs-sweep.js";
 import { claimRoomTicket } from "@synap/database/realtime-room-tickets";
 import { storage } from "@synap/storage";
 import { getViewCategory } from "@synap-core/types/views";
@@ -935,6 +936,9 @@ interface YSocketIOSyncHooks {
  * unchanged. Throws at boot if the hooks are gone (a library upgrade), so the
  * server never runs with read-only silently disabled.
  *
+ * An editor's access is read LIVE on both paths: the sweep of open sockets
+ * (`yjs-sweep.ts`) lowers it to `read` while the socket stays connected.
+ *
  * An EDITOR is read-only too once the room's `schemaVersion` stamp is above
  * the `editorSchema` it declared (`editorOutdated`): from connection when the
  * stamp is already there, else from its first update after the stamp rises.
@@ -967,6 +971,12 @@ export function installReadOnlySync(yServer: unknown): void {
         if (event === "sync-update") {
           return socket.on(event, (...args: unknown[]) => {
             if (whiteboardLoadFailed(doc)) return;
+            if (socketAccess(socket) !== "edit") {
+              console.warn(
+                `[Yjs] Dropped an update from a read-only socket in ${String((doc as Y.Doc & { name?: string }).name)}`
+              );
+              return;
+            }
             if (!editorOutdated(socket, doc)) {
               listener(...args);
               // A whiteboard room has no client-writable failure mark.
@@ -1001,7 +1011,6 @@ export function installReadOnlySync(yServer: unknown): void {
   };
 
   hooks.startSynchronization = (socket, doc) => {
-    const editor = socketAccess(socket) === "edit";
     const facade = Object.create(socket) as Socket;
     facade.emit = ((event: string, ...args: unknown[]) => {
       if (event === "sync-step-1") {
@@ -1010,7 +1019,7 @@ export function installReadOnlySync(yServer: unknown): void {
         const apply = args[1];
         return socket.emit(event, args[0], (...reply: unknown[]) => {
           if (
-            !editor ||
+            socketAccess(socket) !== "edit" ||
             editorOutdated(socket, doc) ||
             whiteboardLoadFailed(doc)
           )
@@ -1030,6 +1039,8 @@ export interface YjsServerInstance {
   documents: Map<string, Y.Doc>;
   /** Flush all pending debounced saves immediately — call before process exit. */
   flushAll: () => Promise<void>;
+  /** The connected `/yjs` sockets, every room (`yjs-sweep.ts`). */
+  openSockets: () => Iterable<SweptYjsSocket>;
   /**
    * The place door's write (`POST /yjs/:roomId/apply`): records into the
    * open room (then saved at once), else into the stored file, under the
@@ -1215,6 +1226,14 @@ export function setupYjsServer(config: YjsServerConfig): YjsServerInstance {
     );
   }
 
+  // The connected sockets of every room: the dynamic namespace copies this
+  // listener into each child namespace, as it does the library's own.
+  const openSockets = new Set<Socket>();
+  yjsNamespace.on("connection", (socket) => {
+    openSockets.add(socket);
+    socket.once("disconnect", () => openSockets.delete(socket));
+  });
+
   // Gate 2: the room gate. Runs after the library's `authenticate` middleware
   // (socket.io applies namespace middlewares in registration order, and
   // ParentNamespace.createChild copies them into every child namespace).
@@ -1223,6 +1242,7 @@ export function setupYjsServer(config: YjsServerConfig): YjsServerInstance {
     const userId = verifiedHandshakes.get(socket.handshake);
     const data = socket.data as {
       yjsAccess?: RoomAccess;
+      yjsAdmission?: YjsAdmission;
       editorSchema?: number;
     };
     data.editorSchema = declaredEditorSchema(socket.handshake.auth);
@@ -1247,6 +1267,7 @@ export function setupYjsServer(config: YjsServerConfig): YjsServerInstance {
           // unreachable; fail closed if it ever is not).
           if (access !== "none" && (apiKeyId || session)) {
             data.yjsAccess = access;
+            data.yjsAdmission = { userId, session: false };
             if (apiKeyId) trackTicketSocket(socket, apiKeyId);
             else if (session)
               trackSessionTicketSocket(socket, {
@@ -1276,6 +1297,7 @@ export function setupYjsServer(config: YjsServerConfig): YjsServerInstance {
         if (access !== "none") {
           data.yjsAccess = access;
           const deviceId = verifiedDevices.get(socket.handshake);
+          data.yjsAdmission = { userId, session: !deviceId };
           if (deviceId) trackDeviceSocket(socket, deviceId);
           return next();
         }
@@ -1478,6 +1500,7 @@ export function setupYjsServer(config: YjsServerConfig): YjsServerInstance {
   const server = yServer as unknown as YjsServerInstance;
   server.noteDocumentReplaced = noteDocumentReplaced;
   server.flushAll = flushAll;
+  server.openSockets = () => openSockets as Set<unknown> as Set<SweptYjsSocket>;
   server.applyWhiteboardRecords = applyWhiteboardRecords;
   return server;
 }

@@ -43,7 +43,7 @@ import {
   KnowhowEmpty,
   PersonalityIcon,
   ReachGapLine,
-  RoomBar,
+  roomMark,
   SKIP_WORD,
   SkillLine,
   useWhereLabel,
@@ -131,7 +131,7 @@ export default function KnowhowHomePage() {
             {home?.needsLook && (
               <Button
                 as={Link}
-                href={navHref(home.needsLook.page)}
+                href={navHref("rules")}
                 size="sm"
                 radius="md"
                 variant="flat"
@@ -182,8 +182,26 @@ export default function KnowhowHomePage() {
                     group.count > 0 && (
                       <div key={delivery}>
                         <p className="flex items-center gap-1.5 type-meta text-foreground/65">
-                          <DeliveryMeter delivery={delivery} withWord />
-                          <span>· {group.count}</span>
+                          {delivery === "off" ? (
+                            <Link
+                              href={navHref("skills", {
+                                focus: home?.skills.offFirstId,
+                              })}
+                              className="inline-flex min-h-9 items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                            >
+                              <DeliveryMeter delivery={delivery} withWord />
+                              <span>· {group.count}</span>
+                              <ChevronRight
+                                className="h-3.5 w-3.5"
+                                aria-hidden
+                              />
+                            </Link>
+                          ) : (
+                            <>
+                              <DeliveryMeter delivery={delivery} withWord />
+                              <span>· {group.count}</span>
+                            </>
+                          )}
                         </p>
                         <div className="-mx-2 divide-y divide-foreground/[0.05]">
                           {group.shown.map(skillLine)}
@@ -235,11 +253,7 @@ export default function KnowhowHomePage() {
                     onSelect={() =>
                       router.push(navHref("rules", { where: g.where }))
                     }
-                    actions={
-                      g.room === undefined ? undefined : (
-                        <RoomBar used={g.room} />
-                      )
-                    }
+                    actions={roomMark(g.room)}
                     wrap
                   />
                 ))}
@@ -335,6 +349,25 @@ function PersonalitiesStrip() {
   );
   const failed = usage.filter((u) => u.isError);
 
+  if (list.isLoading)
+    return (
+      <section
+        aria-label={t("section.personalities")}
+        aria-busy="true"
+        className="flex flex-wrap items-center gap-2"
+      >
+        <h2 className="mr-1 type-caption font-medium text-foreground">
+          {t("section.personalities")}
+        </h2>
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            aria-hidden
+            className="h-9 w-28 rounded-full bg-foreground/[0.07] shimmer-pulse"
+          />
+        ))}
+      </section>
+    );
   if (list.isError)
     return (
       <ResourceRowError

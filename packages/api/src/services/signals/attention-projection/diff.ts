@@ -86,3 +86,18 @@ export function diffAttentionRows(
   diff.settle = [...held.keys()].filter((key) => !seen.has(key));
   return diff;
 }
+
+/**
+ * The same, for a read that may have stopped at a ceiling: a row of a `capped`
+ * kind that the read did not reach is not known to be over, so it stays open.
+ */
+export function diffReadRows(
+  open: ReadonlyArray<ComputedAttentionRow>,
+  computed: ReadonlyArray<ComputedAttentionRow>,
+  capped: ReadonlySet<string>
+): AttentionRowsDiff {
+  const kindOf = new Map(open.map((r) => [r.attentionKey, r.kind]));
+  const diff = diffAttentionRows(open, computed);
+  diff.settle = diff.settle.filter((key) => !capped.has(kindOf.get(key)!));
+  return diff;
+}

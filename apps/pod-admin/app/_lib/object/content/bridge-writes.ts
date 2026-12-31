@@ -27,6 +27,11 @@
  *   keep_link       → library.add (frame contract 69: ONE link, in the
  *                     page's space and project; an untrusted cell is
  *                     refused before anything is stored)
+ *   send_line       → sendLine.send (frame contract 72: a typed line into a
+ *                     goal's, record's, document's or session's conversation,
+ *                     in the person's name; a person-gesture op, and the
+ *                     view's trust is stamped too: an untrusted view is
+ *                     refused before anything is stored)
  *   act             → the ONE door its action names (`BLOCK_ACTIONS`,
  *                     `@synap-core/types/actions`): `answer-ask` →
  *                     focusSessions.answerOutput, as the person, only while
@@ -118,6 +123,12 @@
  *                     version waits for the person's yes
  *   keep_link       → `approved` `{ itemId, deduplicated }` (a link already
  *                     kept is a success too)
+ *   send_line       → `approved` `{ conversationId, messageId, delivery }`
+ *                     (the line is stored in every delivery); a refusal the
+ *                     pod typed (FORBIDDEN, BAD_REQUEST, NOT_FOUND, or a
+ *                     CONFLICT read as BAD_REQUEST) is `denied` with its
+ *                     sentence, that `code` and `data.reason`; any other
+ *                     failure is thrown on with no code
  *
  * A run that waits for the person (a proposal, an agent's held draft, a
  * one-shot's draft filed for review) is `proposed`; a run that did not start
@@ -133,9 +144,11 @@ import {
   cellBridgeErrorCode,
   commandArgumentValues,
   createRuleFrameScope,
+  SEND_LINE_TARGET_KINDS,
   SESSION_START_PROPOSED,
   type CellBridgeMutateResult,
   type CellFrameWriteRequest,
+  type SendLineTargetKind,
 } from "@synap-core/types/cell-bridge";
 import { proposalRevisionOf } from "@synap-core/types/proposals/card";
 import { approveProposalFromFrame } from "../../presence/frame-approval";
@@ -506,6 +519,67 @@ function deniedOrThrow(err: unknown): CellBridgeMutateResult {
 function keepRefusal(err: unknown): CellBridgeMutateResult {
   const denied = deniedOrThrow(err);
   return { ...denied, code: "FORBIDDEN" };
+}
+
+/** What the frame reads when it names a kind of conversation the pod has none of. */
+export const SEND_LINE_UNKNOWN_KIND =
+  "This line cannot be sent there: it is not a goal, a record, a document or a session.";
+
+/**
+ * `sendLine.send`'s answer, as the frame reads it: the conversation and the
+ * message the line became, and what became of it. An answer without both ids
+ * did not say the line was stored.
+ */
+export function readSendLineAnswer(answer: unknown): CellBridgeMutateResult {
+  const a = (answer ?? {}) as {
+    conversationId?: unknown;
+    messageId?: unknown;
+    delivery?: unknown;
+  };
+  if (typeof a.conversationId !== "string" || typeof a.messageId !== "string")
+    return { status: "denied", error: UNREAD_WRITE_ANSWER };
+  return {
+    status: "approved",
+    data: {
+      conversationId: a.conversationId,
+      messageId: a.messageId,
+      delivery: a.delivery,
+    },
+  };
+}
+
+/** The codes `sendLine.send` refuses with BEFORE it stores anything. */
+const SEND_LINE_REFUSAL_CODES = new Set([
+  "FORBIDDEN",
+  "BAD_REQUEST",
+  "NOT_FOUND",
+]);
+
+/**
+ * A refusal `sendLine.send` TYPED, with its code and the pod's reason. The
+ * pod checks everything before it stores the words, so each of these proves
+ * nothing was stored: FORBIDDEN, BAD_REQUEST and NOT_FOUND carry their own
+ * code, and a CONFLICT (the question is no longer the open one) is not in the
+ * bridge's code set, so it is read as BAD_REQUEST with its reason kept (as is
+ * PRECONDITION_FAILED, a session with no room).
+ * Anything else (a lost connection, a 500, a code this does not know) is
+ * thrown on and reaches the frame with NO code: it is not known whether the
+ * line was stored.
+ */
+function sendLineRefusal(err: unknown): CellBridgeMutateResult {
+  const e = err as WriteError;
+  const raw = e?.data?.code;
+  // No room to speak in (PRECONDITION_FAILED) is decided before the store too.
+  const code =
+    raw === "CONFLICT" || raw === "PRECONDITION_FAILED" ? "BAD_REQUEST" : raw;
+  if (typeof code !== "string" || !SEND_LINE_REFUSAL_CODES.has(code)) throw err;
+  const reason = e?.data?.reasonCode;
+  return {
+    status: "denied",
+    error: readableError(e.message) ?? REFUSED_WRITE_ANSWER,
+    code: code as "FORBIDDEN" | "BAD_REQUEST" | "NOT_FOUND",
+    ...(typeof reason === "string" ? { data: { reason } } : {}),
+  };
 }
 
 /** The header lens for a call the pod reads its space from. */
@@ -1200,6 +1274,38 @@ export async function writeForFrame(
           );
         } catch (err) {
           return keepRefusal(err);
+        }
+      }
+      case "send_line": {
+        const p = request.payload;
+        // A kind the pod has no conversation for: refused here, nothing sent.
+        if (
+          !(SEND_LINE_TARGET_KINDS as readonly string[]).includes(p.targetKind)
+        )
+          return {
+            status: "denied",
+            error: SEND_LINE_UNKNOWN_KIND,
+            code: "BAD_REQUEST",
+          };
+        try {
+          return readSendLineAnswer(
+            await client.sendLine.send.mutate(
+              {
+                target: {
+                  kind: p.targetKind as SendLineTargetKind,
+                  id: p.targetId,
+                },
+                text: p.text,
+                clientRequestId: p.clientRequestId,
+                // Absent is "send it beside any open question".
+                answering: p.answering ?? null,
+                viewContext,
+              },
+              lensContext(request)
+            )
+          );
+        } catch (err) {
+          return sendLineRefusal(err);
         }
       }
       case "act":

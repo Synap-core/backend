@@ -1062,6 +1062,12 @@ export const vocabularyFr: Catalog<VocabularyEn> = {
   "vocabulary.processHealth.latest_failed.label": "Dernière exécution en échec",
   "vocabulary.processHealth.latest_failed.reason":
     "Aucun résultat réussi plus récent ne résout le dernier échec.",
+  "vocabulary.signal.quiet.headline":
+    "Aucun échange enregistré avec {name} depuis {n, plural, one {# jour} many {# de jours} other {# jours}}",
+  "vocabulary.signal.quiet.last":
+    "La dernière réunion, conversation ou message enregistré date du {date}. Reprenez contact, ou faites avancer le statut.",
+  "vocabulary.signal.quiet.never":
+    "Aucune réunion, conversation ni message enregistré, en comptant depuis le {date}. Reprenez contact, ou faites avancer le statut.",
   "vocabulary.processHealth.draft.label": "Brouillon",
   "vocabulary.processHealth.draft.reason":
     "La définition doit encore être complétée ou activée.",

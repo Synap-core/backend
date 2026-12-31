@@ -9,15 +9,16 @@
  *
  *   readPlaybookPages    the pages an export writes;
  *   playbookPageProblems a page naming a cell the package does not ship;
- *   applyPlaybookPages   what an install or an update attaches, once the
- *                        cells are in.
+ *   applyPlaybookPages   what an install or an update attaches or takes
+ *                        back, once the cells are in.
  *
  * Who wins is the rule a space's Home follows (`givenLookAct`,
  * template-home.ts): the page the template gave is replaced by its new one; no
  * page and none ever given is set; a page a person chose, or a template's page
- * they took off, stays as they left it. What was given is kept on the
- * playbook's source link (`marketSource.page`), so it moves with the playbook
- * when another template takes it over.
+ * they took off, stays as they left it. A version that no longer declares the
+ * page takes back only the one it gave (`droppedLookAct`). What was given is
+ * kept on the playbook's source link (`marketSource.page`), so it moves with
+ * the playbook when another template takes it over.
  *
  * NOT CARRIED: a page that is a view or a document, and the settings of the
  * attached cell. A package names a cell, nothing more.
@@ -39,6 +40,7 @@ import { replaceDetailCellLook } from "../surfaces/attach.js";
 import {
   cellInstalled,
   detailLookIdentity,
+  droppedLookAct,
   givenLookAct,
 } from "../template-apply/template-home.js";
 import { isPackagesPlaybook } from "./template-playbook-names.js";
@@ -121,34 +123,52 @@ export function playbookPageProblems(definition: {
   );
 }
 
-/** What an update does with a playbook's page. Writes nothing. */
+/**
+ * What an update does with a playbook's page. Writes nothing. `none`: the
+ * version declares no page and none was ever given.
+ */
 export async function planPlaybookPage(input: {
   playbook: { id: string; metadata: unknown };
-  page: string;
-}): Promise<"same" | "set" | "replace" | "offer"> {
+  page: string | undefined;
+}): Promise<
+  "same" | "set" | "replace" | "offer" | "take-back" | "forget" | "none"
+> {
   const { id, metadata } = input.playbook;
+  const gave =
+    readMarketSource(metadata as Record<string, unknown> | null)?.page ?? null;
+  if (!input.page && gave === null) return "none";
   const now = await detailLookIdentity({ kind: "playbook", id });
+  if (!input.page) return droppedLookAct(now, gave!);
   if (now === pageIdentity(input.page)) return "same";
-  const gave = readMarketSource(metadata as Record<string, unknown> | null);
-  return givenLookAct(now, gave?.page ?? null);
+  return givenLookAct(now, gave);
 }
 
 const pageIdentity = (page: string) => `cell:${page}`;
 
+const DONE = {
+  same: "same",
+  set: "set",
+  replace: "replaced",
+  "take-back": "taken-back",
+  forget: "kept",
+} as const;
+
 export interface PlaybookPageReport {
   name: string;
   /**
-   * `set` · `replaced` · `same`; `kept`: the person's choice stands; `left`:
-   * not attached, `message` says why.
+   * `set` · `replaced` · `same`; `taken-back`: the version dropped the page it
+   * gave; `kept`: the person's choice stands; `left`: nothing was changed,
+   * `message` says why.
    */
-  status: "set" | "replaced" | "same" | "kept" | "left" | "error";
+  status:
+    "set" | "replaced" | "same" | "taken-back" | "kept" | "left" | "error";
   message?: string;
 }
 
 /**
- * Attach the declared pages, after the package's cells are in. Safe to run
- * again: a page already there is only noted. One that fails costs that page
- * alone.
+ * Attach the declared pages, after the package's cells are in, and take back
+ * the ones this version dropped. Safe to run again: a page already there is
+ * only noted. One that fails costs that page alone.
  */
 export async function applyPlaybookPages(input: {
   /** The package's playbooks, each with the row it is installed as. */
@@ -162,7 +182,7 @@ export async function applyPlaybookPages(input: {
   const { packageSlug, workspaceId, userId } = input;
   const out: PlaybookPageReport[] = [];
   for (const { name, page, id } of input.playbooks) {
-    if (!page || !id) continue;
+    if (!id) continue;
     try {
       const [row] = await db
         .select({ id: playbooks.id, metadata: playbooks.metadata })
@@ -172,6 +192,7 @@ export async function applyPlaybookPages(input: {
       // A playbook of theirs that only has the name is not the template's.
       if (!row || !isPackagesPlaybook(row, packageSlug)) continue;
       const act = await planPlaybookPage({ playbook: row, page });
+      if (act === "none") continue;
       if (act === "offer") {
         out.push({ name, status: "kept" });
         continue;
@@ -181,11 +202,11 @@ export async function applyPlaybookPages(input: {
           out.push({
             name,
             status: "left",
-            message: "its page comes with an update a person accepts",
+            message: "its page changes with an update a person accepts",
           });
           continue;
         }
-        if (!(await cellInstalled(workspaceId, page))) {
+        if (page && !(await cellInstalled(workspaceId, page))) {
           out.push({
             name,
             status: "left",
@@ -193,24 +214,24 @@ export async function applyPlaybookPages(input: {
           });
           continue;
         }
-        await replaceDetailCellLook({
-          anchor: { kind: "playbook", id: row.id },
-          cellKey: page,
-          workspaceId,
-          ownerUserId: userId,
-        });
+        // Forgotten: the page there is the person's own.
+        if (act !== "forget")
+          await replaceDetailCellLook({
+            anchor: { kind: "playbook", id: row.id },
+            cellKey: page ?? null,
+            workspaceId,
+            ownerUserId: userId,
+          });
       }
       await db
         .update(playbooks)
         .set({
-          metadata: drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,page}', to_jsonb(${pageIdentity(page)}::text), true)`,
+          metadata: page
+            ? drizzleSql`jsonb_set(${playbooks.metadata}, '{marketSource,page}', to_jsonb(${pageIdentity(page)}::text), true)`
+            : drizzleSql`${playbooks.metadata} #- '{marketSource,page}'`,
         })
         .where(eq(playbooks.id, row.id));
-      out.push({
-        name,
-        status:
-          act === "same" ? "same" : act === "replace" ? "replaced" : "set",
-      });
+      out.push({ name, status: DONE[act] });
     } catch (e) {
       out.push({ name, status: "error", message: (e as Error).message });
     }

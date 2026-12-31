@@ -126,7 +126,8 @@ async function proposalAnswer(
     if (err instanceof PersonalityWriteRefused)
       return c.json(
         { error: err.message },
-        err.code === "NOT_FOUND" ? 404 : 403
+        { NOT_FOUND: 404, CONFLICT: 409, FORBIDDEN: 403 }[err.code] as
+          403 | 404 | 409
       );
     if (err instanceof ZodError)
       return c.json({ error: "Invalid request body" }, 400);
@@ -192,6 +193,7 @@ export function registerPersonalitiesRoutes(app: HubHono): void {
       200: { description: "Proposed", schema: ProposedSchema },
       400: { description: "Invalid body", schema: ErrorSchema },
       403: { description: "Refused", schema: ErrorSchema },
+      409: { description: "Slug already taken", schema: ErrorSchema },
     },
   });
   registerOpenApi(app, {
@@ -209,6 +211,7 @@ export function registerPersonalitiesRoutes(app: HubHono): void {
       200: { description: "Proposed", schema: ProposedSchema },
       400: { description: "Invalid body", schema: ErrorSchema },
       403: { description: "Refused", schema: ErrorSchema },
+      409: { description: "The edit changes nothing", schema: ErrorSchema },
       404: { description: "No live personality", schema: ErrorSchema },
     },
   });

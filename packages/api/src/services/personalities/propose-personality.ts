@@ -31,6 +31,7 @@
  */
 
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
+import { stableStringify } from "../../utils/stable-stringify.js";
 import { editBaseOf } from "../proposals/edit-base.js";
 import {
   PersonalitySlugSchema,
@@ -131,7 +132,7 @@ export async function proposePersonalityCreate(
       existing.archivedAt
         ? `An archived personality already holds "${parsed.slug}". A person restores it; pick another slug to make a new one.`
         : `A personality "${parsed.slug}" already exists. Propose an edit of it (update) instead.`,
-      "FORBIDDEN"
+      "CONFLICT"
     );
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
@@ -178,12 +179,13 @@ export async function proposePersonalityUpdate(
     scope: row.scope,
   });
   const changes = PERSONALITY_WRITE_FIELDS.filter(
-    (f) => JSON.stringify(merged[f] ?? null) !== JSON.stringify(now[f])
+    // Key order never counts: jsonb returns `{id,kind}`, the parse `{kind,id}`.
+    (f) => stableStringify(merged[f] ?? null) !== stableStringify(now[f])
   );
   if (changes.length === 0)
     throw new PersonalityWriteRefused(
       `This edit changes nothing in "${row.slug}".`,
-      "FORBIDDEN"
+      "CONFLICT"
     );
   const perm = await checkPermissionOrPropose({
     userId: input.userId,
