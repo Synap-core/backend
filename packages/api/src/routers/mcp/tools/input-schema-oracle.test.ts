@@ -190,11 +190,7 @@ const ASK_ABOUT =
   "synap_ask_person gained `about` (a question about a passage is filed like a question in a comment: one ask plus a thread there), after the manifest was frozen";
 const RECORD_MATCHES =
   "an event automation can also ask what the record is: `triggerConfig.record`, in the view filter grammar, described beside `filters` (30 Dec 2026)";
-const OWN_ROOM =
-  "a session's room is its own: `channelId` says an object's conversation is not borrowed, after the manifest was frozen";
-
 const ACCEPTED: Record<string, string> = {
-  "synap_start_session.properties.channelId.description": OWN_ROOM,
   "synap_create_automation.properties.triggerConfig.description":
     RECORD_MATCHES,
   "synap_ask_person.properties.about": ASK_ABOUT,

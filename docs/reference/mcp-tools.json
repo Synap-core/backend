@@ -3725,7 +3725,7 @@
           "name": "channelId",
           "type": "string",
           "required": false,
-          "description": "Optional channel UUID to BORROW as its room. Omit it and the session mints its own (`channelId`): ask the person there. The conversation of a record, document or goal is never borrowed: the session then gets its own room (`roomNote`)."
+          "description": "Optional channel UUID to BORROW as its room. Omit it and the session mints its own (`channelId`): ask the person there."
         },
         {
           "name": "agentIds",
@@ -3935,7 +3935,7 @@
             "type": "string"
           },
           "channelId": {
-            "description": "Optional channel UUID to BORROW as its room. Omit it and the session mints its own (`channelId`): ask the person there. The conversation of a record, document or goal is never borrowed: the session then gets its own room (`roomNote`).",
+            "description": "Optional channel UUID to BORROW as its room. Omit it and the session mints its own (`channelId`): ask the person there.",
             "type": "string"
           },
           "agentIds": {
