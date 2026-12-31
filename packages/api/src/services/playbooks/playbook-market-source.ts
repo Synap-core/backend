@@ -120,6 +120,8 @@ export const PLAYBOOK_MANAGED_FIELDS = [
  *  - `formerNames` — what that rename is matched by; never a row field.
  *  - `movedFrom` — the template it came from: the installed one is taken over
  *                 (`template-apply/template-items.ts`); never a row field.
+ *  - `page`     — an attached cell, never a row field: set after the cells are
+ *                 in, by the rule a space's Home follows (`playbook-page.ts`).
  *  - `status`   — owner lifecycle (activate / pause / archive); a template
  *                 default must never re-activate a playbook the owner paused.
  *  - `metadata` — the owner's bag, and it CARRIES `marketSource` itself. Its
@@ -144,6 +146,7 @@ export const PLAYBOOK_UNMANAGED_FIELDS = [
   "key",
   "formerNames",
   "movedFrom",
+  "page",
   "status",
   "metadata",
   "grants",

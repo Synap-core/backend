@@ -72,6 +72,7 @@ import {
 import { AUTOMATION_STATUSES } from "@synap-core/types/units";
 import {
   AUTOMATION_READ_SCOPE_KEY,
+  keepRecordClause,
   AUTOMATION_SAVE_SPACE_KEY,
   MAX_AI_DISPATCHES_PER_DAY_KEY,
   MAX_RUNS_PER_DAY_KEY,
@@ -612,7 +613,12 @@ export async function updateRuleGoverned(
     // replaces, also when a scope change re-creates it (decision 4dd3094e).
     const triggerConfig = await withCronTimezone(db, {
       triggerType: compiled.trigger.triggerType,
-      triggerConfig: withRunPolicy(compiled.trigger.triggerConfig, replaced),
+      // The sentence has no words for a `record` clause: it stays as stored.
+      triggerConfig: keepRecordClause(
+        compiled.trigger.triggerType,
+        withRunPolicy(compiled.trigger.triggerConfig, replaced),
+        replaced
+      ),
       replaces: replaced,
     });
     // Any owned automation we are NOT reusing is retired — including one left
