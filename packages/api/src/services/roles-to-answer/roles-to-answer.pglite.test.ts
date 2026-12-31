@@ -1,0 +1,253 @@
+/**
+ * The people who joined before roles existed, and an owner's answer for them.
+ * On PGlite: every table, the REAL migrations, the real reader and writer.
+ * Mocked: the connection and the audit line.
+ */
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: <T>(sql: string, params?: unknown[]) => Promise<{ rows: T[] }>;
+    },
+    db: null as unknown,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        // PGlite is ONE connection: run a transaction body on the same handle.
+        (db as unknown as { transaction: unknown }).transaction = async (
+          fn: (tx: unknown) => Promise<unknown>
+        ) => fn(db);
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+vi.mock("../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const db = await h.init();
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    eventRepository: { append: async () => undefined },
+  };
+});
+vi.mock("../../utils/audit-log.js", () => ({
+  auditLog: vi.fn(async () => null),
+}));
+
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { pgliteAllTablesDdl } from "../../__tests__/pglite-ddl.js";
+import { answerRoles, peopleToAnswer } from "./roles-to-answer.js";
+
+const MIGRATIONS = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../../database/migrations"
+);
+const q = async <T>(sql: string, params?: unknown[]) =>
+  (await h.client!.query<T>(sql, params)).rows;
+const OWNER = randomUUID();
+const ADMIN = randomUUID();
+const SPACE_OWNER = randomUUID();
+const ANA = randomUUID();
+const BEN = randomUUID();
+const POD_ADMIN_SPACE = randomUUID();
+const SPACE = randomUUID();
+const OTHER = randomUUID();
+const PROJECT = randomUUID();
+
+const seat = (space: string, userId: string, role: string) =>
+  q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+    [randomUUID(), space, userId, role]
+  );
+
+/** The pod before the update, then the update. */
+async function podAsItWas() {
+  await h.client!.exec(pgliteAllTablesDdl());
+  for (const [id, name, locale] of [
+    [OWNER, "Olive", "en"],
+    [ADMIN, "Adam", "en"],
+    [SPACE_OWNER, "Sam", "fr"],
+    [ANA, "Ana", "en"],
+    [BEN, "Ben", "en"],
+  ])
+    await q(
+      `insert into users (id, email, name, user_type, locale) values ($1,$2,$3,'human',$4)`,
+      [id, `${name}@x.test`, name, locale]
+    );
+  for (const [id, name, owner, slug] of [
+    [POD_ADMIN_SPACE, "Pod Admin", OWNER, "pod-admin"],
+    [SPACE, "Research", SPACE_OWNER, null],
+    [OTHER, "Sales", OWNER, null],
+  ])
+    await q(
+      `insert into workspaces (id, name, owner_id, system_slug, settings) values ($1,$2,$3,$4,'{}'::jsonb)`,
+      [id, name, owner, slug]
+    );
+  await seat(POD_ADMIN_SPACE, OWNER, "owner");
+  await seat(POD_ADMIN_SPACE, ADMIN, "admin");
+  await seat(SPACE, SPACE_OWNER, "owner");
+  await seat(SPACE, ADMIN, "admin");
+  await seat(OTHER, OWNER, "owner");
+  await q(
+    `insert into projects (id, user_id, workspace_id, name) values ($1,$2,$3,'Launch')`,
+    [PROJECT, SPACE_OWNER, SPACE]
+  );
+  for (const file of [
+    "0505_grant_roles_pod_wide.sql",
+    "0597_team_roles.sql",
+    "0607_default_role_edits.sql",
+  ])
+    await h.client!.exec(readFileSync(resolve(MIGRATIONS, file), "utf8"));
+}
+
+/** Ana reads Research and its project, Ben reads Sales: nobody chose that. */
+async function nobodyChose() {
+  await q(`delete from invites`);
+  await q(`delete from project_members`);
+  await q(`delete from workspace_members where user_id in ($1, $2)`, [
+    ANA,
+    BEN,
+  ]);
+  await seat(SPACE, ANA, "viewer");
+  await seat(OTHER, BEN, "viewer");
+  await q(
+    `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,'viewer')`,
+    [randomUUID(), PROJECT, ANA]
+  );
+}
+
+const named = async (who: string) =>
+  (await peopleToAnswer(who)).map((p) => p.name ?? p.email);
+/** What each seat of a person points to, by the row's key. */
+const held = async (who: string) =>
+  (
+    await q<{ key: string | null }>(
+      `select r.system_key as key from
+         (select team_role_id from workspace_members where user_id = $1
+          union all select team_role_id from project_members where user_id = $1) s
+       left join grant_roles r on r.id = s.team_role_id`,
+      [who]
+    )
+  ).map((r) => r.key);
+
+beforeAll(podAsItWas, 120_000);
+beforeEach(nobodyChose);
+
+describe("who is asked, and about whom", () => {
+  it("the pod's owner reads everybody, each person once with every place", async () => {
+    expect(await peopleToAnswer(OWNER)).toEqual([
+      {
+        key: ANA,
+        name: "Ana",
+        email: "Ana@x.test",
+        places: ["Research", "Launch"],
+        invited: false,
+      },
+      {
+        key: BEN,
+        name: "Ben",
+        email: "Ben@x.test",
+        places: ["Sales"],
+        invited: false,
+      },
+    ]);
+  });
+
+  it("a space's owner reads their space's people only", async () => {
+    expect(await named(SPACE_OWNER)).toEqual(["Ana"]);
+  });
+
+  it("an admin of the pod and of the space, and the person themself, read nobody", async () => {
+    expect(await named(ADMIN)).toEqual([]);
+    expect(await named(ANA)).toEqual([]);
+  });
+
+  it("an open invite is one entry; one that ended is none", async () => {
+    for (const [email, days] of [
+      ["new@x.test", 1],
+      ["late@x.test", -1],
+    ] as const)
+      await q(
+        `insert into invites (id, type, email, role, token, invited_by, expires_at)
+         values ($1,'pod',$2,'viewer',$3,$4, now() + $5::int * interval '1 day')`,
+        [randomUUID(), email, randomUUID(), OWNER, days]
+      );
+    expect(await named(OWNER)).toEqual(["Ana", "Ben", "new@x.test"]);
+    await answerRoles({ personId: OWNER, role: "member" });
+    expect(
+      await q(
+        `select i.email, r.system_key as key from invites i
+         left join grant_roles r on r.id = i.team_role_id order by i.email`
+      )
+    ).toEqual([
+      { email: "late@x.test", key: null },
+      { email: "new@x.test", key: "member" },
+    ]);
+  });
+});
+
+describe("the answer", () => {
+  it("for one person: all they hold follows, nobody else moves", async () => {
+    expect(
+      await answerRoles({ personId: OWNER, role: "viewer", keys: [ANA] })
+    ).toEqual({ answered: 1 });
+    expect(await held(ANA)).toEqual(["viewer", "viewer"]);
+    expect(await held(BEN)).toEqual([null]);
+    expect(await named(OWNER)).toEqual(["Ben"]);
+  });
+
+  it("for all: everybody the owner reads, and then nobody is left", async () => {
+    expect(await answerRoles({ personId: OWNER, role: "member" })).toEqual({
+      answered: 2,
+    });
+    expect(await held(ANA)).toEqual(["member", "member"]);
+    expect(await held(BEN)).toEqual(["member"]);
+    expect(await peopleToAnswer(OWNER)).toEqual([]);
+  });
+
+  it("a space's owner answers for their space, never for another", async () => {
+    expect(
+      await answerRoles({ personId: SPACE_OWNER, role: "member", keys: [BEN] })
+    ).toEqual({ answered: 0 });
+    expect(
+      await answerRoles({ personId: SPACE_OWNER, role: "member" })
+    ).toEqual({ answered: 1 });
+    expect(await held(ANA)).toEqual(["member", "member"]);
+    expect(await held(BEN)).toEqual([null]);
+  });
+
+  it("an admin's answer changes nothing", async () => {
+    expect(await answerRoles({ personId: ADMIN, role: "member" })).toEqual({
+      answered: 0,
+    });
+    expect(await held(ANA)).toEqual([null, null]);
+  });
+});

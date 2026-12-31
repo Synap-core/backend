@@ -270,6 +270,8 @@ export function packageUpdateOpenPath(
   if (first === "updates" && slug === undefined) {
     return "/marketplace?tab=updates";
   }
+  // The People page, for a message about people.
+  if (first === "people" && slug === undefined) return "/members";
   if (first === "update" && slug !== undefined && isSafeOpenId(slug)) {
     return typeof space === "string" && isUuid(space)
       ? `/workspaces/${space}/updates/${encodeURIComponent(slug)}`

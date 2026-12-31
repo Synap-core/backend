@@ -219,6 +219,31 @@ describe("an invite gives the team role the inviter picked (default Member)", ()
     expect(await messageCount()).toBe(before + 1);
   });
 
+  it("with no role chosen, an invite to a space or to the pod gives Member", async () => {
+    const made = [];
+    for (const input of [
+      { type: "pod" as const },
+      { type: "workspace" as const, workspaceId: WS },
+    ]) {
+      const { token } = await as(OWNER).createInvite({
+        ...input,
+        email: `${randomUUID()}@x.test`,
+      });
+      expect(token).toBeTruthy();
+      const [invite] = (
+        await q<{ role: string; team_role_id: string | null }>(
+          `select role, team_role_id from invites order by created_at desc, id limit 1`
+        )
+      ).rows;
+      made.push(invite);
+      await q(`delete from invites where team_role_id = $1`, [
+        await rowId("member"),
+      ]);
+    }
+    const member = { role: "viewer", team_role_id: await rowId("member") };
+    expect(made).toEqual([member, member]);
+  });
+
   it("CONTROL: an invited viewer (Viewer picked) holds a plain viewer's seat and is refused the post", async () => {
     const channel = await inviteAndJoin(VIC, await rowId("viewer"));
     expect(await seatOf(VIC)).toEqual([

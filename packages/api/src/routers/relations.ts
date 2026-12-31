@@ -762,8 +762,10 @@ export const relationsRouter = router({
         userId: z.string().uuid(),
         // `guest` (Sites W2): sees only what is explicitly shared with the
         // project (`visible_to`), never edits, and reads no pod-level data.
-        // The default stays `viewer` until the share doors (S3) decide it.
-        role: z.enum(["owner", "editor", "viewer", "guest"]).default("viewer"),
+        // Nobody chose: Member, who takes part; Viewer only when it is chosen.
+        role: z
+          .enum(["owner", "editor", "member", "viewer", "guest"])
+          .default("member"),
       })
     )
     .mutation(async ({ input, ctx }) => {

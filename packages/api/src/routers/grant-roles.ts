@@ -35,6 +35,12 @@
  *    project seat), `projectSeats` (a person's).
  */
 
+import { syncRolesToAnswerNotices } from "../services/roles-to-answer/roles-to-answer-notice.js";
+import {
+  answerRoles,
+  peopleToAnswer,
+  ROLE_ANSWER_KEYS,
+} from "../services/roles-to-answer/roles-to-answer.js";
 import { holdsNoSeat } from "../access/pod-access.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -588,6 +594,28 @@ export const grantRolesRouter = router({
         userId: (await isPodAdmin(ctx.userId)) ? null : ctx.userId,
       })
     ),
+
+  /**
+   * The people who joined before roles existed and wait for THIS owner's answer
+   * (`services/roles-to-answer`): the pod's owner reads everybody, a space's
+   * owner their space's people, anybody else nobody.
+   */
+  toAnswer: protectedProcedure.query(({ ctx }) => peopleToAnswer(ctx.userId)),
+
+  /** That answer, for some of them (`keys`) or for all: take part, or only read. */
+  answer: credentialProcedure
+    .input(
+      z.object({
+        role: z.enum(ROLE_ANSWER_KEYS),
+        keys: z.array(z.string().min(1).max(320)).min(1).max(500).optional(),
+      })
+    )
+    .mutation(async ({ ctx, input }) => {
+      assertPersonActs(ctx);
+      const done = await answerRoles({ personId: ctx.userId, ...input });
+      await syncRolesToAnswerNotices();
+      return done;
+    }),
 
   /**
    * What one person's seat at the pod, or on one project, holds (a space

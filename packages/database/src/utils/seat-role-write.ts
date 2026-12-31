@@ -32,6 +32,10 @@ import { podMembers, workspaceMembers } from "../schema/workspaces.js";
 
 type SeatPointer = string | null | SQL;
 
+/** The id of a default row, read where the seat is written. */
+const rowOf = (key: string): SQL =>
+  sql`(SELECT ${grantRoles.id} FROM ${grantRoles} WHERE ${grantRoles.systemKey} = ${key})`;
+
 /** The default row a role given on a seat points to; null for the three above. */
 function chosenRow(kind: "space" | "project", role: string): SQL | null {
   const chosen =
@@ -39,7 +43,7 @@ function chosenRow(kind: "space" | "project", role: string): SQL | null {
       ? role === "editor" || role === "viewer"
       : role === "owner" || role === "editor" || role === "viewer";
   if (!chosen) return null;
-  return sql`(SELECT ${grantRoles.id} FROM ${grantRoles} WHERE ${grantRoles.systemKey} = ${role})`;
+  return rowOf(role);
 }
 
 /** A NEW seat in a space: its role, and the row that says it was chosen. */
@@ -49,11 +53,18 @@ export function newSpaceSeat<R extends string>(
   return { role, teamRoleId: chosenRow("space", role) };
 }
 
-/** A NEW seat on a project (see {@link newSpaceSeat}). */
+/**
+ * A NEW seat on a project (see {@link newSpaceSeat}). `member` is what somebody
+ * added with no role chosen gets: a viewer's seat that holds the Member row.
+ */
 export function newProjectSeat<R extends string>(
   role: R
-): { role: R; teamRoleId: SQL | null } {
-  return { role, teamRoleId: chosenRow("project", role) };
+): { role: Exclude<R, "member"> | "viewer"; teamRoleId: SQL | null } {
+  if (role === "member") return { role: "viewer", teamRoleId: rowOf("member") };
+  return {
+    role: role as Exclude<R, "member">,
+    teamRoleId: chosenRow("project", role),
+  };
 }
 
 function pointer(

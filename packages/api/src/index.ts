@@ -131,6 +131,7 @@ export {
   type CapabilityUpdateHold,
 } from "./services/capabilities/reconcile-capabilities-to-templates.js";
 // What waits for a space's owner: told once per version, closed when settled.
+export { syncRolesToAnswerNotices } from "./services/roles-to-answer/roles-to-answer-notice.js";
 export { syncSpaceUpdateNotices } from "./services/package-updates/space-update-notices.js";
 // The renderer bundle's update pass, after each official catalog sync.
 export {

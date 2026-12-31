@@ -496,7 +496,7 @@ export function registerCatchAllExecutor(): void {
           const seatRole =
             typeof eventPayload.role === "string"
               ? eventPayload.role
-              : "viewer";
+              : "member";
           for (const giver of new Set([asker, userId]))
             await assertMayGiveProjectSeat(giver, projectId, seatRole);
         }

@@ -964,6 +964,7 @@ export const NOTIFICATION_DOOR_RULES: Readonly<
   "pod.update_rollback_failed": UPDATES,
   "pod.service_heal_exhausted": { door: "pod-admin:health" },
   "space.update_waiting": "link",
+  "roles.to_answer": "link",
   "ai.unavailable": { opens: "credits" },
   "workspace.invite": {
     status: "An invite is its own `space-invite` row, read from the table.",
