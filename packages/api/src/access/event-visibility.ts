@@ -63,7 +63,7 @@ import { personalRequestVisibleWhere, uuidFromTextSql } from "@synap/database";
 import { OWN_READER_EVENT_TYPES } from "@synap/database/read-events";
 import { MACHINE_AGENT_TYPE } from "@synap-core/types/agents";
 import { channelVisibilityWhere } from "../utils/channel-visibility.js";
-import { AI_DECISION } from "../lib/ai-events.js";
+import { AI_CORRECTION, AI_DECISION } from "../lib/ai-events.js";
 import { CAPABILITY_RUN_EVENT_KIND } from "../services/runs/capability-run-where.js";
 import { userVisibleWhere } from "../utils/user-visible-where.js";
 import { requireUserId } from "../utils/user-scoped.js";
@@ -182,7 +182,10 @@ function eventProjectLinkFloor(userId: string): SQL {
  * one naming a proposal type or a proposal: the request filed, its validated
  * payload, what its approval sent) is read by the request's person alone when
  * the request is one person's (`personalRequestVisibleWhere`), whenever the
- * line was written. Every other event passes on its own columns, with no probe.
+ * line was written. A reviewer's correction (`ai_correction`) holds their
+ * words and names the request only as `data.correlationId` (the request's
+ * correlation id, or its own id). Every other event passes on its own columns,
+ * with no probe.
  */
 function eventPersonalRequestFloor(userId: string): SQL {
   const another = not(personalRequestVisibleWhere(userId));
@@ -198,8 +201,10 @@ function eventPersonalRequestFloor(userId: string): SQL {
       proposals.id,
       uuidFromTextSql(sql`${events.data}->>${sql.raw(`'${key}'`)}`)
     );
+  const correction = uuidFromTextSql(sql`${events.data}->>'correlationId'`);
   return or(
     and(
+      sql`${events.subjectType} IS DISTINCT FROM ${AI_CORRECTION}`,
       sql`${events.type} NOT LIKE '%.requested'`,
       sql`NOT jsonb_exists_any(coalesce(${events.data}, '{}'::jsonb), ARRAY['proposalType', 'sourceProposalId', 'proposalId'])`
     ),
@@ -207,6 +212,14 @@ function eventPersonalRequestFloor(userId: string): SQL {
       or(
         hidden(named("sourceProposalId")),
         hidden(named("proposalId")),
+        hidden(
+          sql`${events.subjectType} = ${AI_CORRECTION}`,
+          eq(proposals.correlationId, correction)
+        ),
+        hidden(
+          sql`${events.subjectType} = ${AI_CORRECTION}`,
+          eq(proposals.id, correction)
+        ),
         hidden(
           eq(proposals.correlationId, events.correlationId),
           eq(proposals.targetType, events.subjectType),

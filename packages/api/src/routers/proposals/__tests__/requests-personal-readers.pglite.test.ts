@@ -135,6 +135,18 @@ async function request(
         SPACE,
       ]
     );
+  // A reviewer's correction: their words, the request named by correlation only.
+  await q(
+    `insert into events (id, type, subject_id, subject_type, data, user_id, workspace_id, source, timestamp)
+     values ($1,'ai_correction.reject.completed',$2,'ai_correction',$3::jsonb,$4,$5,'api',now())`,
+    [
+      randomUUID(),
+      randomUUID(),
+      JSON.stringify({ correlationId, reason: data.summary, of: id }),
+      personal ? ANA : BEN,
+      SPACE,
+    ]
+  );
   return id;
 }
 
@@ -317,8 +329,8 @@ describe("a personal request in the event log", () => {
           .from(events)
           .where(eventVisibleWhere({ userId, roster: false }))
       ).length;
-    // Four ordinary requests and four personal ones, three lines each.
-    expect([await count(BEN), await count(ANA)]).toEqual([12, 24]);
+    // Four ordinary requests and four personal ones, four lines each.
+    expect([await count(BEN), await count(ANA)]).toEqual([16, 32]);
   });
 
   it("looks a request up only for the lines that carry one", async () => {
@@ -343,7 +355,7 @@ describe("a personal request in the event log", () => {
     const probes = [
       ...plan.matchAll(/on proposals[^\n]*\(actual [^)]*loops=(\d+)\)/g),
     ].map((m) => Number(m[1]));
-    expect(probes.every((loops) => loops <= 24)).toBe(true);
+    expect(probes.every((loops) => loops <= 32)).toBe(true);
     await q(`delete from events where type = 'entity.update.completed'`);
   });
 
