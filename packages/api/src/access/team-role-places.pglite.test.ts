@@ -466,7 +466,9 @@ describe("a stored row is judged where it sits, whatever space the door names", 
     }
   );
 
-  it.each(SUBJECTS_AND_ACTIONS)(
+  // A key limited to spaces never changes an automation, wherever it sits
+  // (`FENCED_KEY_NEVER_FILES`): no space to compare.
+  it.each(SUBJECTS_AND_ACTIONS.filter(([subject]) => subject !== "automation"))(
     "%s %s: by a key of space B",
     async (subject, action) => {
       const key = grantOfScope({
