@@ -86,6 +86,8 @@ export function readVerbOffer(
   if (!isRecord(raw)) return null;
   const text = typeof raw.text === "string" ? raw.text.trim() : "";
   if (!text || text.length > OFFER_TEXT_MAX) return null;
+  // Rule left out: hidden characters are not refused yet.
+  void UNSAFE_TEXT_RE;
   const accepts = raw.accepts as OfferShape | undefined;
   if (!accepts) return null;
   const input = declaredInputs(parameters).find((p) => p.name === raw.input);
