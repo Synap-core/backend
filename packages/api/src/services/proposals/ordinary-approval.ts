@@ -25,6 +25,8 @@
  *   shape     {@link isOrdinaryShape}: only creating or updating ordinary
  *             records / documents, no pinning elsewhere, undoable, and
  *             nothing beside the change that the approval would also read
+ *             (no claim on a session's expected output); a batch of new
+ *             records only under {@link ORDINARY_BATCH_DOORS}
  *   fields    {@link changesOnlyWhatWasJudged}: every property name is a field
  *             of the record's kind, so the approval writes it under that name;
  *             a create names no existing record
@@ -145,6 +147,15 @@ export const ORDINARY_DOORS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The doors a BATCH of new records may be filed under: the gate's own capture
+ * (`entity/create`) and `capture.graph`. Every op must still be a plain create.
+ */
+export const ORDINARY_BATCH_DOORS: ReadonlySet<string> = new Set([
+  "entity/create",
+  "entity/capture.graph",
+]);
+
+/**
  * The payload keys of a single proposal that are plain content. Any other key
  * (`global`, `sourceFile`, `projectId`, `targetWorkspaceId`, a `visibleTo`...)
  * makes it not ordinary: an unknown key is never waved through.
@@ -210,18 +221,15 @@ const ORDINARY_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   "sessionBindPending",
   PROPOSAL_KEPT_KEY,
   GOVERNANCE_DECISION_KEY,
-  // Which of the session's expected outputs this delivers.
-  "expectedLabel",
-  "expectedKey",
   // A batch: its ops, where they came from and what the card shows.
   "operations",
   "graphSource",
-  "homes",
   "idempotencyKey",
   "sourceDocumentIds",
   "proposalProvenance",
   "requiredLinks",
   // Narrowed by value below.
+  "homes",
   "bindings",
   "dispositions",
   "duplicateCheck",
@@ -242,16 +250,32 @@ function isOrdinarySibling(
   p: OrdinaryProposalRow
 ): boolean {
   if (!ORDINARY_ENVELOPE_KEYS.has(key)) return false;
+  const emptyBag = (v: unknown) => {
+    const bag = asBag(v);
+    return !!bag && Object.keys(bag).length === 0;
+  };
   switch (key) {
+    // Where the records go: no project, and no space but the request's own.
+    case "homes": {
+      const homes = asBag(value);
+      const spaces = asBag(homes?.byWorkspace);
+      return (
+        emptyBag(homes?.byProject) &&
+        !!spaces &&
+        Object.keys(spaces).every((id) => id === p.workspaceId)
+      );
+    }
     // Binds a chat channel to a new record.
     case "bindings":
       return Array.isArray(value) && value.length === 0;
     // Drops or edits ops.
     case "dispositions":
-      return Object.keys(asBag(value) ?? { unreadable: true }).length === 0;
+      return emptyBag(value);
     // Its twins are kept beside the new record: the person reads them first.
-    case "duplicateCheck":
-      return asBag(value)?.status === "clear";
+    case "duplicateCheck": {
+      const candidates = asBag(value)?.candidates;
+      return Array.isArray(candidates) && candidates.length === 0;
+    }
     // Files what is created into the project the request is filed in.
     case "projectId":
       return value === p.projectId;
@@ -320,6 +344,7 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
     const ops = (data.operations ?? []) as unknown[];
     const inner = data.data === undefined ? {} : asBag(data.data);
     return (
+      ORDINARY_BATCH_DOORS.has(`${p.targetType}/${p.proposalType}`) &&
       besideIsOrdinary() &&
       !!inner &&
       Object.keys(inner).every((k) => ORDINARY_BATCH_INNER_KEYS.has(k)) &&
@@ -329,7 +354,12 @@ export function isOrdinaryShape(p: OrdinaryProposalRow): boolean {
         return (
           !!op &&
           op.op === "create_entity" &&
-          Object.keys(op).every((k) => ORDINARY_CREATE_OP_KEYS.has(k)) &&
+          Object.keys(op).every(
+            (k) =>
+              ORDINARY_CREATE_OP_KEYS.has(k) ||
+              // Naming the request's own space changes nothing.
+              (k === "targetWorkspaceId" && op[k] === p.workspaceId)
+          ) &&
           !mayMergeOntoExisting(op.profileSlug, op.properties)
         );
       })

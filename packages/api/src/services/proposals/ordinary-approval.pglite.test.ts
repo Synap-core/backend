@@ -661,9 +661,14 @@ describe("what is judged is what the approval reads: beside the change", () => {
     sessionSource: "derived",
     projectPlacement: "explicit",
     sourceDocumentIds: [randomUUID()],
-    duplicateCheck: { status: "clear", candidates: [] },
-    expectedKey: "notes",
+    duplicateCheck: { status: "clear", subject: "Ada", candidates: [] },
   };
+  const homes = (byWorkspace: Record<string, number>, byProject = {}) => ({
+    podWide: 0,
+    multiHome: false,
+    byProject,
+    byWorkspace,
+  });
 
   it("a batch and a single change as the filing doors write them stay ordinary", async () => {
     const gate = batch(
@@ -679,7 +684,7 @@ describe("what is judged is what the approval reads: beside the change", () => {
         source: "agent",
         graphSource: "capture",
         bindings: [],
-        homes: {},
+        homes: homes({ [W]: 1 }),
         idempotencyKey: "k",
         correlationId: "c",
         summary: "Ada",
@@ -696,13 +701,52 @@ describe("what is judged is what the approval reads: beside the change", () => {
     ["a choice per item", { dispositions: { a: { status: "accept" } } }],
     ["an earlier attempt's record", { materialized: { entityIds: [] } }],
     ["an identity answer", { proposedIdentityResolutionByRef: { a: {} } }],
-    ["a possible duplicate", { duplicateCheck: { status: "possible" } }],
+    [
+      "a duplicate to look at",
+      { duplicateCheck: { status: "possible", candidates: [{ id: "x" }] } },
+    ],
+    ["a home in another space", { homes: homes({ [W2]: 1 }) }],
+    ["a home in a project", { homes: homes({ [W]: 1 }, { p: 1 }) }],
+    ["a session's deliverable, by name", { expectedLabel: "The quote" }],
+    ["a session's deliverable, by key", { expectedKey: "quote" }],
     ["a connection's sync", { connectionSync: { connectionId: "c" } }],
     ["another project", { projectId: randomUUID() }],
     ["a key nobody listed", { somethingNew: true }],
   ])("%s beside it opens the sheet", async (_what, beside) => {
     for (const data of [batch({}, beside), { ...create({}), ...beside }]) {
       expect(await verdictOfRow(await file({ data }))).toEqual(NOT_ORDINARY);
+    }
+  });
+
+  it("an op may name the request's own space, no other", async () => {
+    const into = (targetWorkspaceId: string) => ({
+      operations: [
+        { op: "create_entity", profileSlug: "note", targetWorkspaceId },
+      ],
+    });
+    expect((await verdictOfRow(await file({ data: into(W) }))).ok).toBe(true);
+    expect(await verdictOfRow(await file({ data: into(W2) }))).toEqual(
+      NOT_ORDINARY
+    );
+  });
+
+  it("a batch is ordinary under the named doors only", async () => {
+    const plain = { data: batch() };
+    expect(
+      (
+        await verdictOfRow(
+          await file({ ...plain, proposalType: "capture.graph" })
+        )
+      ).ok
+    ).toBe(true);
+    for (const [targetType, proposalType] of [
+      ["entity", "import.graph"],
+      ["entity", "update"],
+      ["playbook", "create"],
+      ["nothing_yet", "create"],
+    ]) {
+      const id = await file({ ...plain, targetType, proposalType });
+      expect(await verdictOfRow(id)).toEqual(NOT_ORDINARY);
     }
   });
 
