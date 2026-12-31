@@ -26,7 +26,8 @@
  * starts an intelligence-service turn.
  *
  * Floors (founder decision V2): WRITING a comment needs READ access to the
- * object (the Google model: a viewer may comment). RESOLVING needs the root's
+ * object and a role that may comment (a role that only views does not).
+ * RESOLVING needs the root's
  * author or a person who may EDIT the object — and it is a human act: an
  * agent is refused at `setCommentResolved` (agents propose, humans resolve).
  * A SCOPED KEY (a person's app token, an agent's key) has the same floors,

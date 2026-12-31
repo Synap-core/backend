@@ -21,9 +21,8 @@
  * (`place-answers`), which this replaces.
  *
  * INTERACTION acts (post, comment, start a session, answer): the Viewer base
- * never interacts, the Member row (on the Viewer base) goes ahead. Behaviour
- * change of 29 Dec 2026: a space viewer could post and comment with read
- * access only.
+ * never interacts, the Member row (on the Viewer base) goes ahead. A viewer
+ * only views; a member interacts.
  *
  * Pure: safe in the pod, the browser, relay and the CLI.
  */

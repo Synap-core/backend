@@ -34,9 +34,8 @@
 -- Acts of the system rows: Editor asks first for deleting; Member goes ahead
 -- for the four interaction acts (message.post, comment.create, session.start,
 -- ask.answer; `systemRoleActs`), which its base Viewer never does (founder,
--- 29 Dec 2026: viewer can only view, member can interact). That is a
--- behaviour change for a space viewer, who could post and comment on read
--- access alone. No seat points anywhere yet. Fresh installs also get the columns from
+-- 29 Dec 2026: viewer can only view, member can interact). No seat points
+-- anywhere yet. Fresh installs also get the columns from
 -- 0000_baseline_schema.sql. Re-runnable: IF NOT EXISTS, ON CONFLICT.
 
 ALTER TABLE "grant_roles" ADD COLUMN IF NOT EXISTS "for_people" boolean NOT NULL DEFAULT false;
