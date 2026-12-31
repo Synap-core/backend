@@ -506,6 +506,13 @@ describe("unipile", () => {
   });
 
   describe("account.created (a hosted sign-in finished)", () => {
+    beforeAll(async () => {
+      // The upsert's conflict target; the schema-derived tables carry no
+      // unique index, so the one the door relies on is added here.
+      await q(
+        `create unique index if not exists messaging_accounts_identity on messaging_accounts (user_id, provider, external_id)`
+      );
+    });
     const other = "someone-else";
     const created = (userId: string, external: string) =>
       JSON.stringify({
