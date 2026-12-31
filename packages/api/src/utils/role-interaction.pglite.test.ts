@@ -69,7 +69,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
-import { db, roleAnswerOf } from "@synap/database";
+import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
 import { router } from "../trpc.js";
 import { crudProcedures } from "../routers/channels/crud.js";
 import { postComment } from "../services/comments/comments.js";
@@ -408,7 +408,22 @@ describe("a role on a project that never comments", () => {
   });
 });
 
-describe("a chosen Viewer only views; a seat that points to no role follows the one answer for it", () => {
+/** Runs `check` under each answer the switch for unchosen viewers can give. */
+async function underEachAnswer(
+  check: (onlyViews: boolean) => Promise<void>
+): Promise<void> {
+  const now = UNCHOSEN_VIEWERS.until;
+  try {
+    for (const until of ["as_before", "views"] as const) {
+      UNCHOSEN_VIEWERS.until = until;
+      await check(until === "views");
+    }
+  } finally {
+    UNCHOSEN_VIEWERS.until = now;
+  }
+}
+
+describe("a chosen Viewer only views; a viewer seat nobody chose the role of follows the switch", () => {
   it("a space editor whose Viewer role was chosen on a project neither comments nor posts there; elsewhere they do", async () => {
     const before = await messageCount();
     await expect(comment(SEATED, POINTED_DOC)).rejects.toMatchObject({
@@ -425,15 +440,24 @@ describe("a chosen Viewer only views; a seat that points to no role follows the 
     expect(await codeOf(comment(SEATED))).toBe("OK");
   });
 
-  it("an old seat, on a project or in the space, comments exactly when that answer lets it", async () => {
-    for (const [who, doc, place] of [
-      [SEATED, PROJECT_DOC, { workspaceId: WS, projectId: PROJECT }],
-      [OLD_SEAT, SHARED_DOC, { workspaceId: WS }],
-    ] as const) {
-      const said = await roleAnswerOf(db, "comment.create", who, place);
-      expect(await codeOf(comment(who, doc)), who).toBe(
-        !said || said.answer === "goes_ahead" ? "OK" : "FORBIDDEN"
-      );
-    }
-  });
+  it("an unchosen viewer seat, on a project or in the space, comments and posts as the switch says", () =>
+    underEachAnswer(async (onlyViews) => {
+      const expected = onlyViews ? "FORBIDDEN" : "OK";
+      for (const [who, doc, projectId] of [
+        [SEATED, PROJECT_DOC, PROJECT],
+        [OLD_SEAT, SHARED_DOC, null],
+      ] as const) {
+        expect(await codeOf(comment(who, doc)), who).toBe(expected);
+        expect(
+          await codeOf(
+            assertRoleMayInteract(who, "message.post", {
+              workspaceId: WS,
+              projectId,
+            })
+          ),
+          who
+        ).toBe(expected);
+      }
+      expect(await codeOf(comment(SEATED, POINTED_DOC))).toBe("FORBIDDEN");
+    }));
 });

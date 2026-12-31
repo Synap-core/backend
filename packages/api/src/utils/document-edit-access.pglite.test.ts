@@ -61,7 +61,7 @@ import {
   loadReadableDocument,
   resolveDocumentRoomAccess,
 } from "./document-edit-access.js";
-import { db, roleAnswerOf } from "@synap/database";
+import { UNCHOSEN_VIEWERS } from "@synap-core/types/grants";
 import { holdsProjectRole } from "./project-board.js";
 
 const OWNER = "owner-1";
@@ -415,6 +415,21 @@ describe("resolveDocumentRoomAccess = the Yjs room floor", () => {
   });
 });
 
+/** Runs `check` under each answer the switch for unchosen viewers can give. */
+async function underEachAnswer(
+  check: (onlyViews: boolean) => Promise<void>
+): Promise<void> {
+  const now = UNCHOSEN_VIEWERS.until;
+  try {
+    for (const until of ["as_before", "views"] as const) {
+      UNCHOSEN_VIEWERS.until = until;
+      await check(until === "views");
+    }
+  } finally {
+    UNCHOSEN_VIEWERS.until = now;
+  }
+}
+
 describe("a project gives no more than the seat held in its space", () => {
   const SPACE = randomUUID();
   const SITE = randomUUID();
@@ -436,7 +451,7 @@ describe("a project gives no more than the seat held in its space", () => {
   const ADMINS = "no-space-seat-project-admin";
   const VIEWS_AND_ADMINS = "space-viewer-project-admin";
 
-  // A viewer seat that points to no role: what it may do is `roleAnswerOf`'s.
+  // A viewer seat nobody chose the role of: the switch says what it may do.
   const OLD_SEAT = "unpointed-viewer-project-editor";
 
   // The default rows a seat points to once its role is chosen.
@@ -564,17 +579,20 @@ describe("a project gives no more than the seat held in its space", () => {
     );
   });
 
-  it("a viewer seat that points to no role: documents and board follow the one answer for it", async () => {
-    const onlyViews = async (workspaceId: string) =>
-      (await roleAnswerOf(db, "record.change", OLD_SEAT, { workspaceId }))
-        ?.answer === "never";
-    expect(await codeOf(loadEditableDocument(OLD_SEAT, DESK_DOC))).toBe(
-      (await onlyViews(DESK)) ? "FORBIDDEN" : "OK"
-    );
-    expect(await resolveDocumentRoomAccess(OLD_SEAT, BOARD_DOC)).toBe(
-      (await onlyViews(SPACE)) ? "read" : "edit"
-    );
-  });
+  it("a viewer seat nobody chose the role of: documents and board follow the switch", () =>
+    underEachAnswer(async (onlyViews) => {
+      for (const doc of [DESK_DOC, LOOSE_DOC])
+        expect(await codeOf(loadEditableDocument(OLD_SEAT, doc))).toBe(
+          onlyViews ? "FORBIDDEN" : "OK"
+        );
+      expect(await resolveDocumentRoomAccess(OLD_SEAT, BOARD_DOC)).toBe(
+        onlyViews ? "read" : "edit"
+      );
+      // A chosen Viewer only views, whatever it says.
+      expect(await resolveDocumentRoomAccess(VIEWS_AND_EDITS, BOARD_DOC)).toBe(
+        "read"
+      );
+    }));
 
   it("the project's board: its owner keeps it whatever their seat in the space, an admin unless they only view there", async () => {
     for (const [who, room, manages] of [
