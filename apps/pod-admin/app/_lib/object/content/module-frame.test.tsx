@@ -16,10 +16,12 @@ import {
   CELL_BRIDGE_WRITE_NEEDS_TYPE,
   CELL_BRIDGE_WRITE_REFUSED,
   CELL_FRAME_MOUNT_TIMEOUT_MS,
+  CELL_FRAME_NO_ACTS,
   CELL_FRAME_PROPOSED_WRITE_REFUSED,
   CELL_FRAME_READY_TIMEOUT_MS,
   CELL_MODULE_FRAME_SANDBOX,
   buildCellModuleFrameCsp,
+  type CellBridgeWriteOp,
   type CellFrameHostModules,
   type CellFrameProposed,
   type CellFrameStatus,
@@ -204,6 +206,8 @@ function harness(
     pageInit?: CellFramePageInit;
     /** The host's search and stage filter (frame contract 55). */
     narrow?: CellFrameViewNarrow;
+    /** The person-gesture ops the frame may send. */
+    acts?: boolean | readonly CellBridgeWriteOp[];
   } = {}
 ) {
   const posted: Posted[] = [];
@@ -224,6 +228,7 @@ function harness(
       get: { query: door("entities.get") },
     },
     relations: { create: { mutate: door("relations.create") } },
+    sendLine: { send: { mutate: door("sendLine.send") } },
     // THE frame read door: every read of the frame, as its surface.
     surfaces: {
       frameRead: {
@@ -253,6 +258,7 @@ function harness(
     theme: () => "dark",
     ...(opts.locale ? { locale: () => opts.locale! } : {}),
     mechanism: opts.mechanism,
+    ...(opts.acts ? { acts: opts.acts } : {}),
     ...(opts.proposed ? { proposed: opts.proposed } : {}),
     ...(opts.readOnly ? { readOnly: true } : {}),
     ...(opts.readSurface ? { readSurface: opts.readSurface } : {}),
@@ -676,6 +682,50 @@ describe("createModuleFrameHost — writes", () => {
       type: "synap:mutate:result",
       status: "denied",
       error: CELL_BRIDGE_WRITE_REFUSED,
+    });
+  });
+
+  it("a frame allowed ONE person-gesture op sends it, and no other; one allowed none sends none", async () => {
+    const line = {
+      type: "synap:mutate",
+      id: "l1",
+      operation: "send_line",
+      payload: {
+        targetKind: "track",
+        targetId: ENTITY,
+        text: "Use the new prices",
+        clientRequestId: VIEW,
+      },
+    };
+    const act = {
+      type: "synap:mutate",
+      id: "a1",
+      operation: "act",
+      payload: { action: "answer-ask", subjectId: ENTITY },
+    };
+    const bar = harness({
+      acts: ["send_line"],
+      answer: {
+        conversationId: ENTITY,
+        messageId: VIEW,
+        delivery: "delivered",
+      },
+    });
+    await bar.send(line);
+    expect(bar.calls.map(([name]) => name)).toEqual(["sendLine.send"]);
+    expect(bar.posted.at(-1)!.message).toMatchObject({ status: "approved" });
+    await bar.send(act);
+    expect(bar.calls).toHaveLength(1);
+    expect(bar.posted.at(-1)!.message).toMatchObject({
+      status: "denied",
+      error: CELL_FRAME_NO_ACTS,
+    });
+    const none = harness({});
+    await none.send(line);
+    expect(none.calls).toEqual([]);
+    expect(none.posted.at(-1)!.message).toMatchObject({
+      status: "denied",
+      error: CELL_FRAME_NO_ACTS,
     });
   });
 
