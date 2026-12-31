@@ -18,7 +18,7 @@ import { callPodQuery } from "../../../lib/pod-trpc";
 import { podHostOf } from "../_lib/pod-host";
 import { StartIsland } from "../_lib/start-island";
 import { stepPageDestination, type StartState } from "../_lib/start-model";
-import { PodModeCard } from "../../(admin)/settings/review/_lib/pod-mode";
+import { PodModeCard } from "../../(admin)/settings/pod/_lib/pod-mode";
 import { DefaultsStepForm } from "./DefaultsStepForm";
 
 export const dynamic = "force-dynamic";

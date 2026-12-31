@@ -5,6 +5,7 @@
 import { BaseIndexer } from "./base-indexer.js";
 import type { SearchDocument } from "../types/index.js";
 import { toSearchWorkspaceScope } from "../utils/workspace-scope.js";
+import { ownHosts } from "../utils/own-address.js";
 import { buildEntityEmbeddingText } from "@synap/ai-embeddings";
 
 interface Entity {
@@ -136,5 +137,8 @@ function collectSearchAliases(
   push(properties.email);
   push(properties["discord-handle"]);
   push(properties.aliases);
+  // Its own website: `content` keeps the url as ONE glued word to the engine
+  // ("httpsmysitecom"), which a typed domain never prefixes.
+  push(ownHosts(properties));
   return [...new Set(out)];
 }

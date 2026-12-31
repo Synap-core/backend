@@ -13,9 +13,11 @@
  *
  * Width is CSS (no layout flash on first paint), the collapse choice included
  * (`lib/nav-collapsed.ts`); JS only decides whether the rail's tooltips are
- * live. Sections and who sees them come from `navFor` (decision 8ec6b558):
- * an admin sees every section, a member the ones their role opens. The role
- * shapes the offer, never the data.
+ * live. Sections and who sees them come from `navFor` (decision 8ec6b558),
+ * for the console the viewer is shown. The role shapes the offer, never the
+ * data. What is set up once is behind one row at the foot, Settings
+ * (decision 7020a986), whose pages have a menu of their own
+ * (`scope-nav/settings-side-nav.tsx`), so this nav is never drawn on one.
  *
  * A section's list is open when the page you are on is in it, and when you
  * opened it with its arrow (remembered per browser, `NAV_OPEN_KEY`).
@@ -23,6 +25,11 @@
 
 import {
   Avatar,
+  DropdownTrigger,
+  DropdownMenu,
+  DropdownItem,
+  Dropdown,
+  Button,
   Drawer,
   DrawerBody,
   DrawerContent,
@@ -34,32 +41,36 @@ import {
 import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import {
   ChevronRight,
-  Eye,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRight,
   PanelRightDashed,
   Search,
+  SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type MouseEvent } from "react";
 
 import {
   activeNavId,
   activeSectionId,
   navFor,
+  settingsHref,
   type NavGroupView,
   type NavId,
   type NavItem,
   type NavSection,
   type NavSectionView,
+  type SettingsGroup,
+  type SettingsPage,
 } from "../../../lib/console-nav";
 import { useConsoleLocale, useT } from "../../../lib/i18n/locale-provider";
 import { useBeside } from "../../_lib/beside/beside-host";
+import { opensBesideOnClick } from "../../_lib/beside/beside-model";
 import { CATALOGS as BESIDE_CATALOGS } from "../../_lib/beside/copy";
-import { useMemberPreview } from "./member-preview";
+import { useMarketplaceModal } from "../marketplace/_lib/marketplace-modal";
 import { NAV_ICONS } from "./nav-icons";
 import { en, fr } from "./copy";
 import {
@@ -72,17 +83,13 @@ import {
   type NavBadge,
   type NavBadges,
 } from "./side-nav-badges";
-import {
-  useConsoleGate,
-  useConsoleRole,
-  useOwnerOperations,
-} from "./side-nav-role";
+import { useConsoleRole, useViewAs } from "./side-nav-role";
 import { LG_UP, useMediaQuery } from "../../../lib/use-media-query";
 
 const BADGE_PILL: Record<BadgeTone, string> = {
   down: "bg-status-down/15 text-status-down",
   stale: "bg-status-stale/15 text-status-stale",
-  review: "bg-primary/15 text-primary",
+  review: "bg-primary/15 text-primary-900",
 };
 
 const BADGE_DOT: Record<BadgeTone, string> = {
@@ -98,9 +105,10 @@ type ShellKey = keyof typeof en;
 export const NAV_OPEN_KEY = "pod-console.nav-open";
 
 /**
- * The words of the nav: a group, a section, a page of a section's list.
- * Exported for the scope's sidebar (`scope-nav/scope-side-nav.tsx`), which
- * draws Views, Pages, Building blocks, Data and Engine with the same words.
+ * The words of the nav: a group, a section, a page of a section's list, and
+ * Settings' own groups and pages. Exported for the scope's sidebar
+ * (`scope-nav/scope-side-nav.tsx`), which draws Interfaces, Data and Engine
+ * with the same words, and for every other place that names a page of the nav.
  */
 export function useNavWords() {
   const t = useT(CATALOGS);
@@ -115,6 +123,11 @@ export function useNavWords() {
       item.kind
         ? resolveObjectNounPlural(item.kind, locale)
         : t(`nav.page.${item.id}` as ShellKey),
+    settings: t("nav.settings"),
+    settingsGroup: (group: SettingsGroup) =>
+      t(`settings.group.${group.id}` as ShellKey),
+    settingsPage: (page: SettingsPage) =>
+      t(`settings.page.${page.id}` as ShellKey),
     toggle: (open: boolean, section: string) =>
       t(open ? "nav.section.hide" : "nav.section.show", { section }),
   };
@@ -128,11 +141,10 @@ function useNavState(): {
   badges: NavBadges;
 } {
   const role = useConsoleRole();
-  const opens = useConsoleGate();
   const pathname = usePathname() ?? "";
   return {
-    groups: navFor(role, opens),
-    activeSection: activeSectionId(pathname),
+    groups: navFor(role),
+    activeSection: activeSectionId(pathname, role),
     activePage: activeNavId(pathname),
     badges: useConsoleBadges(),
   };
@@ -144,6 +156,27 @@ function sectionBadge(
   badges: NavBadges
 ): NavBadge | undefined {
   return view.section.landing ? badges[view.section.landing] : undefined;
+}
+
+/**
+ * The Marketplace's row opens the Marketplace window over the page (decision
+ * 7020a986). It stays a link to the Marketplace page: a ctrl, middle or any
+ * modified click follows it, and so does every click where there is no window.
+ */
+function useOpensWindow(view: NavSectionView): {
+  "aria-haspopup"?: "dialog";
+  onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
+} {
+  const marketplace = useMarketplaceModal();
+  if (view.section.id !== "marketplace" || !marketplace) return {};
+  return {
+    "aria-haspopup": "dialog",
+    onClick: (e) => {
+      if (!opensBesideOnClick(e)) return;
+      e.preventDefault();
+      marketplace.open();
+    },
+  };
 }
 
 /** What the arrows chose: a section opened (true) or closed (false) by hand. */
@@ -255,7 +288,6 @@ export function SideNav() {
   const { groups, activeSection, activePage, badges } = useNavState();
   const words = useNavWords();
   const t = useT(CATALOGS);
-  const preview = useMemberPreview();
   // The beside panel's switch: the one place it always comes back on
   // (`app/_lib/beside`), for every viewer.
   const beside = useBeside();
@@ -313,6 +345,32 @@ export function SideNav() {
       ))}
 
       <div className="mt-auto flex flex-col gap-px pt-3">
+        <Tooltip
+          content={words.settings}
+          placement="right"
+          delay={300}
+          closeDelay={0}
+          isDisabled={!rail}
+        >
+          <Link
+            href={settingsHref("profile")}
+            className={[
+              "flex h-8 items-center gap-2.5 rounded-lg type-caption tracking-tight transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+              SECTION_FIT.responsive.align,
+              "font-medium text-foreground/65 hover:bg-content2/50 hover:text-foreground",
+            ].join(" ")}
+          >
+            <SlidersHorizontal
+              className="h-4 w-4 shrink-0"
+              strokeWidth={2}
+              aria-hidden
+            />
+            <span className={SECTION_FIT.responsive.label}>
+              {words.settings}
+            </span>
+          </Link>
+        </Tooltip>
         {beside && (
           <NavToggle
             // The shape says the state too, not the fill alone: a drawn
@@ -322,16 +380,6 @@ export function SideNav() {
             hint={tb("nav.switch.hint")}
             on={beside.on}
             onToggle={() => beside.setOn(!beside.on)}
-            rail={rail}
-          />
-        )}
-        {preview.available && (
-          <NavToggle
-            Icon={Eye}
-            label={t("nav.memberPreview")}
-            hint={t("nav.memberPreview.hint")}
-            on={preview.on}
-            onToggle={() => preview.set(!preview.on)}
             rail={rail}
           />
         )}
@@ -363,8 +411,7 @@ export function SideNav() {
 }
 
 /**
- * One of the switches at the foot of the nav: "Open beside the page" and,
- * for an admin, "Preview member menu" (`member-preview.tsx`). A toggle
+ * The switch at the foot of the nav: "Open beside the page". A toggle
  * button (`aria-pressed`), the rail's icon in the 56px widths, its label and
  * state beside it when wide.
  */
@@ -438,6 +485,9 @@ const SECTION_FIT = {
     wideOnly: "hidden lg:inline-flex lg:nav-collapsed:hidden",
     railOnly: "lg:hidden lg:nav-collapsed:block",
     list: "hidden lg:flex lg:nav-collapsed:hidden",
+    // A section with pages: its link when wide, its menu in the rail.
+    rowWithList: "hidden lg:flex lg:nav-collapsed:hidden",
+    menu: "flex lg:hidden lg:nav-collapsed:flex",
   },
   wide: {
     align: "justify-start px-2.5",
@@ -445,14 +495,17 @@ const SECTION_FIT = {
     wideOnly: "inline-flex",
     railOnly: "hidden",
     list: "flex",
+    rowWithList: "flex",
+    menu: "hidden",
   },
 } as const;
 
 /**
  * A section: its row (the link to its page, its badge) and, when it lists
  * pages, the arrow that opens the list beneath it. The rail shows the row's
- * icon only; the list is for the wide sidebar. Exported for the scope's
- * sidebar, which draws Views, Pages, Building blocks, Data and Engine with it (`fit="wide"`).
+ * icon only; there a section with pages opens a small menu of them
+ * (`RailMenu`), so no page is without a door. Exported for the scope's
+ * sidebar, which draws Data, Interfaces and Engine with it (`fit="wide"`).
  */
 export function SidebarSection({
   view,
@@ -480,12 +533,21 @@ export function SidebarSection({
   fit?: keyof typeof SECTION_FIT;
 }) {
   const Icon = NAV_ICONS[view.section.icon];
+  const opensWindow = useOpensWindow(view);
   const current = rowIsCurrent(view, activeSection, activePage);
   const inside = activeSection === view.section.id && !current;
   const hasList = view.pages.length > 0;
   const listId = `nav-list-${view.section.id}`;
   // Wide-only pieces: hidden in the rail (md–lg, or collapsed at lg).
-  const { align, label: labelFit, wideOnly, railOnly, list } = SECTION_FIT[fit];
+  const {
+    align,
+    label: labelFit,
+    wideOnly,
+    railOnly,
+    list,
+    rowWithList,
+    menu,
+  } = SECTION_FIT[fit];
 
   return (
     <>
@@ -499,9 +561,11 @@ export function SidebarSection({
         >
           <Link
             href={view.href}
+            {...opensWindow}
             aria-current={current ? "page" : undefined}
             className={[
-              "relative flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 type-caption tracking-tight transition-colors",
+              "relative h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 type-caption tracking-tight transition-colors",
+              hasList ? rowWithList : "flex",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
               align,
               current
@@ -524,6 +588,17 @@ export function SidebarSection({
             )}
           </Link>
         </Tooltip>
+        {hasList && (
+          <RailMenu
+            view={view}
+            label={label}
+            pageLabel={pageLabel}
+            activePage={activePage}
+            current={activeSection === view.section.id}
+            badge={badge}
+            className={menu}
+          />
+        )}
         {hasList && (
           <button
             type="button"
@@ -577,6 +652,83 @@ export function SidebarSection({
   );
 }
 
+/**
+ * The rail's door to a section with pages: its icon opens them as a menu,
+ * the section's own page first.
+ */
+function RailMenu({
+  view,
+  label,
+  pageLabel,
+  activePage,
+  current,
+  badge,
+  className,
+}: {
+  view: NavSectionView;
+  label: string;
+  pageLabel: (item: NavItem) => string;
+  activePage: NavId | null;
+  /** You are on the section, or on one of its pages. */
+  current: boolean;
+  badge: NavBadge | undefined;
+  className: string;
+}) {
+  const Icon = NAV_ICONS[view.section.icon];
+  const name = badge ? `${label} · ${badge.text}` : label;
+  const pages = view.pages.map((page) => ({
+    href: page.href,
+    words: pageLabel(page),
+    current: activePage === page.id,
+  }));
+  const own = pages.find((p) => p.href === view.href) ?? {
+    href: view.href,
+    words: label,
+    current: current && !pages.some((p) => p.current),
+  };
+  const items = [own, ...pages.filter((p) => p.href !== view.href)];
+  return (
+    <Dropdown placement="right-start">
+      <DropdownTrigger>
+        <Button
+          variant="light"
+          radius="md"
+          aria-label={name}
+          title={name}
+          className={[
+            "relative h-8 w-full min-w-0 justify-center px-0",
+            current
+              ? "bg-foreground/[0.07] text-foreground"
+              : "text-foreground/65",
+            className,
+          ].join(" ")}
+        >
+          <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+          {badge && (
+            <span
+              aria-hidden
+              className={`absolute right-1.5 top-1 h-1.5 w-1.5 rounded-full ${BADGE_DOT[badge.tone]}`}
+            />
+          )}
+        </Button>
+      </DropdownTrigger>
+      <DropdownMenu aria-label={label}>
+        {items.map((item) => (
+          <DropdownItem
+            key={item.href}
+            as={Link}
+            href={item.href}
+            aria-current={item.current ? "page" : undefined}
+            className={item.current ? "font-semibold" : undefined}
+          >
+            {item.words}
+          </DropdownItem>
+        ))}
+      </DropdownMenu>
+    </Dropdown>
+  );
+}
+
 function BadgePill({
   badge,
   className = "",
@@ -599,6 +751,33 @@ function BadgePill({
 
 // ─── Phone drawer ───────────────────────────────────────────────────
 
+/** The drawer's way into search: the top bar hides its own below `md`. */
+export function DrawerSearch({
+  onClose,
+  onOpenSearch,
+}: {
+  onClose: () => void;
+  onOpenSearch: () => void;
+}) {
+  const t = useT(CATALOGS);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onClose();
+        onOpenSearch();
+      }}
+      className="mb-2 flex h-11 w-full items-center gap-3 rounded-lg bg-content2/40 px-3 text-left type-caption text-foreground/65 ring-1 ring-inset ring-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      <Search className="h-4 w-4 shrink-0" aria-hidden />
+      <span className="flex-1">{t("search.short")}</span>
+      <Kbd keys={["command"]} className="hidden shrink-0 sm:inline-flex">
+        K
+      </Kbd>
+    </button>
+  );
+}
+
 interface NavDrawerProps {
   isOpen: boolean;
   onClose: () => void;
@@ -617,11 +796,10 @@ export function NavDrawer({
   operatorName,
 }: NavDrawerProps) {
   const role = useConsoleRole();
-  const operations = useOwnerOperations();
+  const { podRole } = useViewAs();
   const { groups, activeSection, activePage, badges } = useNavState();
   const words = useNavWords();
   const t = useT(CATALOGS);
-  const preview = useMemberPreview();
   const [listOpen, toggle] = useOpenSections(activeSection);
 
   const who = operatorName ?? operatorEmail ?? t("user.signedIn");
@@ -652,20 +830,7 @@ export function NavDrawer({
           )}
         </DrawerHeader>
         <DrawerBody className="gap-0 px-2 py-1">
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenSearch();
-            }}
-            className="mb-2 flex h-11 w-full items-center gap-3 rounded-lg bg-content2/40 px-3 text-left type-caption text-foreground/65 ring-1 ring-inset ring-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            <Search className="h-4 w-4 shrink-0" aria-hidden />
-            <span className="flex-1">{t("search.short")}</span>
-            <Kbd keys={["command"]} className="hidden shrink-0 sm:inline-flex">
-              K
-            </Kbd>
-          </button>
+          <DrawerSearch onClose={onClose} onOpenSearch={onOpenSearch} />
           <nav aria-label={t("nav.label")}>
             {groups.map((group) => (
               <div key={group.id}>
@@ -698,15 +863,22 @@ export function NavDrawer({
               </div>
             ))}
           </nav>
-          {preview.available && (
-            <DrawerToggle
-              Icon={Eye}
-              label={t("nav.memberPreview")}
-              hint={t("nav.memberPreview.hint")}
-              on={preview.on}
-              onToggle={() => preview.set(!preview.on)}
+          <Link
+            href={settingsHref("profile")}
+            onClick={onClose}
+            className={[
+              "mt-2 flex h-11 shrink-0 items-center gap-3 rounded-lg px-3 type-row-title transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+              "font-medium text-foreground/75 hover:bg-content2/50 hover:text-foreground",
+            ].join(" ")}
+          >
+            <SlidersHorizontal
+              className="h-[18px] w-[18px] shrink-0"
+              strokeWidth={2}
+              aria-hidden
             />
-          )}
+            {words.settings}
+          </Link>
         </DrawerBody>
         <DrawerFooter className="border-t border-foreground/[0.05] px-4 py-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -723,57 +895,13 @@ export function NavDrawer({
                 {who}
               </span>
               <span className="type-meta text-foreground/65">
-                {operations
-                  ? t("role.owner")
-                  : role === "admin"
-                    ? t("role.admin")
-                    : t("role.member")}
+                {t(`role.${podRole ?? role}`)}
               </span>
             </div>
           </div>
         </DrawerFooter>
       </DrawerContent>
     </Drawer>
-  );
-}
-
-/** `NavToggle` in the phone drawer: a 44px row, its hint under its label. */
-function DrawerToggle({
-  Icon,
-  label,
-  hint,
-  on,
-  onToggle,
-}: {
-  Icon: LucideIcon;
-  label: string;
-  hint: string;
-  on: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onToggle}
-      aria-pressed={on}
-      className={[
-        "mt-2 flex h-11 items-center gap-3 rounded-lg px-3 text-left type-row-title transition-colors",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-        on
-          ? "bg-foreground/[0.07] font-semibold text-foreground"
-          : "font-medium text-foreground/75 hover:bg-content2/50 hover:text-foreground",
-      ].join(" ")}
-    >
-      <Icon
-        className="h-[18px] w-[18px] shrink-0"
-        strokeWidth={2}
-        aria-hidden
-      />
-      <span className="flex flex-1 flex-col">
-        {label}
-        <span className="type-meta font-normal text-foreground/65">{hint}</span>
-      </span>
-    </button>
   );
 }
 
@@ -805,6 +933,7 @@ export function DrawerSection({
   onNavigate: () => void;
 }) {
   const Icon = NAV_ICONS[view.section.icon];
+  const opensWindow = useOpensWindow(view);
   const current = rowIsCurrent(view, activeSection, activePage);
   const hasList = view.pages.length > 0;
   const listId = `nav-drawer-list-${view.section.id}`;
@@ -813,10 +942,14 @@ export function DrawerSection({
       <div className="flex items-center gap-px">
         <Link
           href={view.href}
+          aria-haspopup={opensWindow["aria-haspopup"]}
           // Navigating closes the drawer: a drawer left over the page the
           // reader asked for would hide it (also when they tap the page they
           // are on).
-          onClick={onNavigate}
+          onClick={(e) => {
+            onNavigate();
+            opensWindow.onClick?.(e);
+          }}
           aria-current={current ? "page" : undefined}
           className={[
             "flex h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-3 type-row-title transition-colors",

@@ -18,7 +18,7 @@ export const en = {
 
 export const fr: Catalog<typeof en> = {
   title: "Gardez votre accès",
-  lead: "Approuver un déploiement, une clé ou l’accès d’une IA vous demande de confirmer que c’est vous. Avec deux moyens, en perdre un ne vous bloque jamais. Ajoutez une clé d’accès et des codes de secours, ou une app d’authentification.",
+  lead: "Approuver un déploiement, une clé ou l’accès d’une IA vous demande de confirmer que c’est vous. Avec deux moyens, en perdre un ne vous bloque jamais. Ajoutez une clé d’accès et des codes de secours, ou une application d’authentification.",
   continue: "Continuer",
   skip: "Plus tard",
   done: "Terminé",

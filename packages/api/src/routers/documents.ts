@@ -201,7 +201,7 @@ const UpdateDocumentSchema = z.object({
 
 const CreateDocumentSchema = z.object({
   /**
-   * Absent (the command bar's "new document", frame contract 74): the create
+   * Absent (the command bar's "new document", frame contract 75): the create
    * door names it, as it does for an upload (`namedDocumentBody`: "Untitled").
    */
   title: z.string().min(1).optional(),
@@ -239,7 +239,7 @@ const CreateDocumentSchema = z.object({
    */
   reads: z.unknown().optional(),
   /**
-   * The FRAMED VIEW asking (frame contract 74: the command bar makes a
+   * The FRAMED VIEW asking (frame contract 75: the command bar makes a
    * document, `create_document`), as pod admin's frame host stamps it: an
    * IDENTITY, never a trust claim. Its trust is resolved from the pod's own
    * rows (`resolveViewTrust`); an untrusted view writes nothing.
@@ -252,7 +252,7 @@ const CreateDocumentSchema = z.object({
     .optional(),
 });
 
-/** Why an untrusted framed view's `create_document` is refused (frame contract 74). */
+/** Why an untrusted framed view's `create_document` is refused (frame contract 75). */
 export const UNTRUSTED_VIEW_CREATE_DOCUMENT =
   "This view is not trusted to make a document for you: make it from Documents.";
 

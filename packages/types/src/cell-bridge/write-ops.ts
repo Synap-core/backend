@@ -111,7 +111,7 @@ export const CELL_BRIDGE_WRITE_OPS = {
   // Neither is a person-gesture op: both are governed by the view's trust.
   capture_text: { text: "text!" },
   keep_link: { url: "text!" },
-  // THE BAR MAKES SOMETHING NEW (frame contract 74: ⌘K "new"). Each goes to
+  // THE BAR MAKES SOMETHING NEW (frame contract 75: ⌘K "new"). Each goes to
   // the ONE door a person's own session calls, stamped with the frame's
   // identity (trust resolved by the pod, never the frame's claim; an
   // untrusted view writes nothing), in the page's space:
@@ -346,7 +346,7 @@ export type CellBridgeWritePayload<Op extends CellBridgeWriteOp> =
  * `keep_link` answers `approved` with a `KeepLinkAnswerData`. Frame contract
  * 70: `send_line` answers `approved` with a `SendLineAnswerData`, or `denied`
  * with the pod's sentence, a `code` and `data.reason` (the pod's reasonCode).
- * Frame contract 74: `create_document` answers `approved` with a
+ * Frame contract 75: `create_document` answers `approved` with a
  * `CreateDocumentAnswerData`, `create_view` with a `CreateViewAnswerData`, or
  * `denied` with the pod's sentence (an untrusted view, a type or kind that
  * cannot be made); a view that waits for review is `proposed`.

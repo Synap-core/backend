@@ -1,5 +1,5 @@
 /**
- * Display › Attached surfaces — PURE: `surfaces.listAttached` rows in, list
+ * Attached surfaces — PURE: `surfaces.listAttached` rows in, list
  * rows out.
  *
  * Each row is ONE object opened on its own surface: "Acme Corp → Q4 investor

@@ -44,6 +44,10 @@ const h = vi.hoisted(() => ({
   place: undefined as unknown,
   /** The page's address query. */
   search: "",
+  pushed: [] as string[],
+  picking: false,
+  /** What the chosen page draws. */
+  inside: null as unknown,
 }));
 
 vi.mock("../../../../lib/trpc", () => {
@@ -81,7 +85,10 @@ vi.mock("../../../../lib/trpc", () => {
   return { trpc: door("") };
 });
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({
+    push: (href: string) => void h.pushed.push(href),
+    replace: vi.fn(),
+  }),
   usePathname: () => "/processes/x",
   useSearchParams: () => new URLSearchParams(h.search),
 }));
@@ -115,7 +122,7 @@ vi.mock("../content/rendered-object", async (importOriginal) => {
       return h.pageFails ? (
         <>{p.fallback}</>
       ) : (
-        <div data-own-cell={p.cellKey} />
+        <div data-own-cell={p.cellKey}>{h.inside as ReactNode}</div>
       );
     },
   };
@@ -124,10 +131,13 @@ vi.mock("../../scope-home/scope-home", () => ({
   HomeView: (p: { viewId: string }) => <div data-own-view={p.viewId} />,
   HomePage: (p: { documentId: string; failed?: ReactNode }) =>
     h.pageFails ? <>{p.failed}</> : <div data-own-document={p.documentId} />,
+  useHomeControl: () => ({ open: () => void (h.picking = true) }),
+  HomePicker: () => null,
 }));
 
 import { setAmbientCatalogLocale } from "@synap-core/types/i18n";
 import { ObjectPage } from "../object-page";
+import { CreateItsPage } from "./create-its-page";
 import type { ObjectFrame } from "./object-frame";
 import { ProcessObject } from "./process-object";
 
@@ -236,13 +246,15 @@ async function settle() {
   }
 }
 /** Opens the playbook afresh, as a new visit does. */
-async function open(frame: ObjectFrame = FRAME) {
+const open = (frame: ObjectFrame = FRAME) =>
+  show(<ProcessObject id={PLAYBOOK} frame={frame} viewerIsPodAdmin={false} />);
+async function show(page: ReactNode) {
   act(() => root?.unmount());
   root = createRoot(host);
   act(() =>
     root.render(
       <QueryClientProvider client={new QueryClient()}>
-        <ProcessObject id={PLAYBOOK} frame={frame} viewerIsPodAdmin={false} />
+        {page}
       </QueryClientProvider>
     )
   );
@@ -265,6 +277,9 @@ beforeEach(() => {
   h.identity = undefined;
   h.place = undefined;
   h.search = "";
+  h.pushed = [];
+  h.picking = false;
+  h.inside = null;
   h.answers = {
     "playbooks.process": playbookRead(),
     "workspaces.list": [{ id: SPACE, name: "Builder" }],
@@ -364,6 +379,25 @@ describe("a playbook a page was chosen for", () => {
     h.answers[LOOKS] = looks(null, "entity-detail-task");
     await open();
     expect(words()).not.toContain("page chosen");
+  });
+
+  it("a link of the page to this same playbook goes to the normal version, any other as it is", async () => {
+    const went = vi.fn((e: Event) => e.preventDefault());
+    host.addEventListener("click", went);
+    h.inside = (
+      <>
+        <a href={`/open/playbook/${PLAYBOOK}`}>itself</a>
+        <a href={`/open/playbook/${SPACE}`}>another</a>
+      </>
+    );
+    await open();
+    const [itself, another] = page()!.querySelectorAll("a");
+    act(() => itself!.click());
+    expect(h.pushed).toEqual(["/processes/x?version=normal"]);
+    expect(went).not.toHaveBeenCalled();
+    act(() => another!.click());
+    expect(h.pushed).toHaveLength(1);
+    expect(went).toHaveBeenCalledTimes(1);
   });
 
   it("a cell made in its space and attached to it opens, though no list names it", async () => {
@@ -527,5 +561,166 @@ describe("a chosen page that cannot be shown", () => {
     expect(words().match(/couldn’t be read/g)).toHaveLength(1);
     // Once for the page, once for its body: not a loop.
     expect(h.asked[LOOKS]).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("the page of a playbook opened for an object", () => {
+  const DEAL = "66666666-6666-4666-8666-666666666666";
+  beforeEach(() => {
+    h.answers["entities.get"] = { entity: { title: "Acme renewal" } };
+  });
+
+  it("is told which one, by name, once it can say it", async () => {
+    h.search = `subject=entity:${DEAL}`;
+    h.held.add("entities.get");
+    await open();
+    expect(page()).toBeNull();
+    h.held.clear();
+    await open();
+    expect(h.identity).toEqual({
+      anchor: { kind: "playbook", id: PLAYBOOK },
+      filters: { subject: { kind: "entity", id: DEAL, title: "Acme renewal" } },
+    });
+    // The normal version is one press away, and keeps it for the way back.
+    expect(link()?.getAttribute("href")).toContain("subject=entity");
+  });
+
+  it("is told of an object this reader cannot read without a name, and of nothing malformed", async () => {
+    h.search = `subject=entity:${DEAL}`;
+    h.failing.add("entities.get");
+    await open();
+    expect(h.identity).toMatchObject({
+      filters: { subject: { kind: "entity", id: DEAL } },
+    });
+    h.search = "subject=entity:not-an-id";
+    await open();
+    expect(h.identity).toEqual({ anchor: { kind: "playbook", id: PLAYBOOK } });
+  });
+});
+
+describe("a playbook no page was chosen for", () => {
+  const MAKER = "77777777-7777-4777-8777-777777777777";
+  const invite = () =>
+    host.querySelector<HTMLButtonElement>("[data-create-page]");
+  beforeEach(() => {
+    h.answers[LOOKS] = looks(null);
+    h.answers["workspaces.list"] = [
+      { id: SPACE, name: "Builder", role: "editor" },
+    ];
+    h.answers["playbooks.listAllPage"] = { playbooks: [{ id: MAKER }] };
+  });
+
+  it("invites to make one, for this playbook, through the pod's own playbook", async () => {
+    await open();
+    expect(link()).toBeNull();
+    expect(invite()?.getAttribute("aria-label")).toBe("Create its page");
+    // First for the keyboard, before anything the page draws.
+    expect(host.querySelector("button, a[href]")).toBe(invite());
+    act(() => invite()!.click());
+    await settle();
+    const rows = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ];
+    // No picker of pages serves a playbook: one row, never one that does nothing.
+    expect(rows.map((r) => r.textContent)).toEqual(["Make a page"]);
+    act(() => rows[0]!.click());
+    await settle();
+    expect(h.pushed).toEqual([
+      `/open/playbook/${MAKER}?subject=playbook%3A${PLAYBOOK}`,
+    ]);
+  });
+
+  it("does not, for a reader who could not give it one, on a pod that cannot make one, or beside a page", async () => {
+    h.answers["workspaces.list"] = [
+      { id: SPACE, name: "Builder", role: "viewer" },
+    ];
+    await open();
+    expect(words()).toContain("Who may run it");
+    expect(invite()).toBeNull();
+    expect(h.asked["playbooks.listAllPage"]).toBeUndefined();
+
+    h.answers["workspaces.list"] = [
+      { id: SPACE, name: "Builder", role: "editor" },
+    ];
+    h.answers["playbooks.listAllPage"] = { playbooks: [] };
+    await open();
+    expect(h.asked["playbooks.listAllPage"]).toBe(1);
+    expect(invite()).toBeNull();
+
+    h.answers["playbooks.listAllPage"] = { playbooks: [{ id: MAKER }] };
+    await open({ ...FRAME, full: undefined });
+    expect(invite()).toBeNull();
+  });
+
+  it("offers the pages there are where a picker serves them, and nothing where nothing can be", async () => {
+    const at = (kind: string) =>
+      show(
+        <CreateItsPage kind={kind} id={PAGE} title="Acme" workspaceId={SPACE} />
+      );
+    const rows = async () => {
+      act(() => invite()!.click());
+      await settle();
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    };
+    await at("project");
+    expect((await rows()).map((r) => r.textContent)).toEqual([
+      "Make a page",
+      "Use an existing one",
+    ]);
+    // A pod that cannot make one still has the pages it has.
+    h.answers["playbooks.listAllPage"] = { playbooks: [] };
+    await at("track");
+    const [existing, ...more] = await rows();
+    expect(existing?.textContent).toBe("Use an existing one");
+    expect(more).toEqual([]);
+    act(() => existing!.click());
+    expect(h.picking).toBe(true);
+    // Nothing can be attached to these, and they pick no look themselves.
+    h.answers["playbooks.listAllPage"] = { playbooks: [{ id: MAKER }] };
+    for (const kind of ["automation", "run", "capability", "document"]) {
+      await at(kind);
+      expect(invite(), kind).toBeNull();
+    }
+  });
+
+  it("opens a view's own way to pick its look, for who may write there", async () => {
+    const at = () =>
+      show(
+        <CreateItsPage
+          kind="view"
+          id={PAGE}
+          title="Acme"
+          workspaceId={SPACE}
+          pickLook={(button) => <div data-own-picker>{button}</div>}
+        />
+      );
+    await at();
+    expect(host.querySelector("[data-own-picker]")?.contains(invite())).toBe(
+      true
+    );
+    expect(invite()?.getAttribute("aria-label")).toBe("Create its page");
+    // Its own picker, not the pod's playbook: that is not even asked for.
+    expect(h.asked["playbooks.listAllPage"]).toBeUndefined();
+    h.answers["workspaces.list"] = [
+      { id: SPACE, name: "Builder", role: "viewer" },
+    ];
+    await at();
+    expect(invite()).toBeNull();
+  });
+
+  it("does not while its page is known, unread or hidden", async () => {
+    for (const look of [
+      OWN_CELL,
+      { surface: null, body: "hidden", hidden: true },
+    ]) {
+      h.answers[LOOKS] = looks(look);
+      h.search = "version=normal";
+      await open();
+      expect(words()).toContain("Who may run it");
+      expect(invite()).toBeNull();
+    }
+    h.failing.add(LOOKS);
+    await open();
+    expect(invite()).toBeNull();
   });
 });

@@ -112,7 +112,7 @@ export const fr: Catalog<typeof en> = {
   "key.remove.done": "Clé retirée.",
   "key.remove.gone": "Cette clé était déjà retirée.",
   "key.remove.forbidden":
-    "Seule la personne qui a ajouté cette clé, ou un admin du pod, peut la retirer. Demandez-lui de la retirer.",
+    "Seule la personne qui a ajouté cette clé, ou un administrateur du pod, peut la retirer. Demandez-lui de la retirer.",
   "key.remove.failed": "Impossible de retirer la clé",
   "notFound.title": "Cette source n’est pas ici",
   "notFound.body":
@@ -121,7 +121,7 @@ export const fr: Catalog<typeof en> = {
   "rail.url": "Adresse où envoyer",
   "rail.howTo":
     "Envoyez du JSON (content type application/json). Signez le corps brut en HMAC-SHA256 avec le secret, sous la forme sha256=<hex> dans X-Hub-Signature-256 (GitHub le fait) ou X-Synap-Signature. Le nom de l’événement passe dans X-GitHub-Event ou X-Synap-Event.",
-  "rail.adminOnly": "Seul un admin du pod peut modifier cette source.",
+  "rail.adminOnly": "Seul un administrateur du pod peut modifier cette source.",
   "fact.space": "Espace",
   "fact.lastArrival": "Dernière arrivée",
   "fact.noArrival": "Rien n’est encore arrivé",
@@ -150,7 +150,7 @@ export const fr: Catalog<typeof en> = {
   "deliveries.failed": "Impossible de lire ce que cette source a reçu.",
   "deliveries.nextFailed": "Impossible de lire les événements plus anciens.",
   "deliveries.adminOnly":
-    "Seul un admin du pod peut lire ce que cette source a reçu.",
+    "Seul un administrateur du pod peut lire ce que cette source a reçu.",
   "deliveries.empty":
     "Rien n’est encore arrivé. Envoyez un premier événement à l’adresse de cette source : elle et la façon de signer la requête sont dans le panneau latéral.",
   "deliveries.pausedNote":
