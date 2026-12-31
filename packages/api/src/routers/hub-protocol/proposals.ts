@@ -9,7 +9,8 @@
 import { z } from "zod";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
-import { db, proposals, eq, and, desc, count } from "@synap/database";
+import { db, proposals, eq, and, desc, count, inArray } from "@synap/database";
+import type { SQL } from "drizzle-orm";
 import { ProposalStatus } from "@synap/database/schema";
 import {
   proposalIdsFilterSchema,
@@ -17,6 +18,8 @@ import {
   proposalRecipientWhere,
   proposalUserFloor,
 } from "../proposals/scope-conditions.js";
+import { resolveViewerReviewVerdicts } from "../proposals/review-authority.js";
+import { rosterReadFor } from "../../access/session-visibility.js";
 import { redactUnreadableSessionTargets } from "../../services/proposals/session-content-redaction.js";
 import { mergeProposalRevision } from "../../services/proposals/proposals-service.js";
 import {
@@ -53,6 +56,65 @@ export const PROPOSAL_STATUS_BY_FILTER = {
   ProposalStatus
 >;
 
+/**
+ * The newest matching rows a `decidable: "me"` list judges. Who may decide a
+ * request is the review ladder's answer (the space's policy, the session and
+ * the records it names, what an approval would do), not a column, so it cannot
+ * be a SQL COUNT. Past this many rows the reply says its total is a floor.
+ */
+export const DECIDABLE_SCAN_LIMIT = 1000;
+/** Rows read and judged at once: `data` can be large. */
+const DECIDABLE_SCAN_CHUNK = 200;
+
+type ReviewVerdicts = Awaited<ReturnType<typeof resolveViewerReviewVerdicts>>;
+
+/**
+ * Of the rows `where` admits, newest first, the ids the viewer may decide, with
+ * their verdicts. The ids are read once, so the total and every page come from
+ * one order.
+ */
+async function decidableIds(
+  where: SQL | undefined,
+  viewer: { userId: string; roster: boolean }
+): Promise<{ ids: string[]; verdicts: ReviewVerdicts; exact: boolean }> {
+  const found = await db
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(where)
+    .orderBy(desc(proposals.createdAt), desc(proposals.id))
+    .limit(DECIDABLE_SCAN_LIMIT + 1);
+  const exact = found.length <= DECIDABLE_SCAN_LIMIT;
+  const scanned = found.slice(0, DECIDABLE_SCAN_LIMIT).map((r) => r.id);
+  const verdicts: ReviewVerdicts = new Map();
+  for (let i = 0; i < scanned.length; i += DECIDABLE_SCAN_CHUNK) {
+    const rows = await db
+      .select({
+        id: proposals.id,
+        workspaceId: proposals.workspaceId,
+        data: proposals.data,
+        agentUserId: proposals.agentUserId,
+        targetType: proposals.targetType,
+        targetId: proposals.targetId,
+        sessionId: proposals.sessionId,
+        proposalType: proposals.proposalType,
+        projectId: proposals.projectId,
+      })
+      .from(proposals)
+      .where(inArray(proposals.id, scanned.slice(i, i + DECIDABLE_SCAN_CHUNK)));
+    for (const [id, verdict] of await resolveViewerReviewVerdicts({
+      ...viewer,
+      rows,
+    })) {
+      verdicts.set(id, verdict);
+    }
+  }
+  return {
+    ids: scanned.filter((id) => verdicts.get(id)?.viewerCanReview),
+    verdicts,
+    exact,
+  };
+}
+
 export const proposalsRouter = router({
   /**
    * List proposals for a user/workspace
@@ -79,6 +141,12 @@ export const proposalsRouter = router({
         // Only the intent actions sent to this person or company (an app's
         // or an agent's send waiting for approval, on that lead's page).
         recipient: z.string().uuid().optional(),
+        // A PERSON reads (their own app sign-in, their CLI): each row says
+        // whether they may decide it. The REST door sets it; an agent's key
+        // never does (an agent approves nothing), and its list is unchanged.
+        forPerson: z.boolean().default(false),
+        // Only what that person may decide. `total` counts the same rows.
+        decidable: z.literal("me").optional(),
         // Bounded, and paired with `offset` + a `total` in the result. Before
         // this, `limit` had no ceiling, there was no `offset` at all, and the
         // response carried no count — so every caller rendered `items.length`
@@ -134,17 +202,40 @@ export const proposalsRouter = router({
       // COUNT the matching set, not the returned page. `total` is what a caller
       // needs to say "12 of 322"; without it the only honest thing a UI can
       // render is "at least N", and none of them did.
+      const viewer =
+        input.forPerson && !ctx.agentUserId
+          ? { userId: ctx.userId as string, roster: rosterReadFor(ctx) }
+          : null;
+      const mine =
+        viewer && input.decidable ? await decidableIds(where, viewer) : null;
+      const pageIds = mine?.ids.slice(input.offset, input.offset + input.limit);
       const [pageItems, counted] = await Promise.all([
-        db.query.proposals.findMany({
-          where,
-          orderBy: desc(proposals.createdAt),
-          limit: input.limit,
-          offset: input.offset,
-        }),
-        db.select({ total: count() }).from(proposals).where(where),
+        pageIds?.length === 0
+          ? []
+          : db.query.proposals.findMany({
+              // Still under `where`: a row decided since the scan leaves the page.
+              where: pageIds
+                ? and(where, inArray(proposals.id, pageIds))
+                : where,
+              orderBy: pageIds
+                ? [desc(proposals.createdAt), desc(proposals.id)]
+                : desc(proposals.createdAt),
+              limit: input.limit,
+              offset: pageIds ? 0 : input.offset,
+            }),
+        mine
+          ? [{ total: mine.ids.length }]
+          : db.select({ total: count() }).from(proposals).where(where),
       ]);
 
       const total = Number(counted[0]?.total ?? 0);
+      // WHO MAY DECIDE: the verdict `proposals.list` and `proposals.get` stamp,
+      // on the rows as stored (the redaction below hides what it reads).
+      const verdicts =
+        mine?.verdicts ??
+        (viewer
+          ? await resolveViewerReviewVerdicts({ ...viewer, rows: pageItems })
+          : null);
       // An agent door: session content a proposal copied at write time is
       // withheld unless the caller OWNS the target session (decision D1).
       const items = await redactUnreadableSessionTargets(pageItems, {
@@ -196,13 +287,26 @@ export const proposalsRouter = router({
             waits: waits.get(String(row.id))?.waits ?? null,
             lastSetAsideUntil: later.get(String(row.id)) ?? null,
           }),
+          ...(verdicts?.get(row.id) ?? {}),
         })),
         total,
+        // What became of the `decidable` filter: not applied for an agent's
+        // key, and past the scan `total` is a floor ("at least").
+        ...(input.decidable
+          ? {
+              decidable: {
+                applied: mine !== null,
+                totalIsExact: mine?.exact ?? true,
+              },
+            }
+          : {}),
         limit: input.limit,
         offset: input.offset,
         // Derived here rather than left to each caller to recompute from three
         // fields — the recomputation is exactly where an off-by-one lands.
-        hasMore: input.offset + items.length < total,
+        // A filtered page is counted by what it was given to read: a row
+        // decided since the scan must not leave `hasMore` true for ever.
+        hasMore: input.offset + (pageIds?.length ?? items.length) < total,
       };
     }),
 
