@@ -325,6 +325,7 @@ import {
   GITHUB_API_BASE_URL,
 } from "./code-host-credential.js";
 import { isUuid } from "@synap-core/types/property-render";
+import { askersAccountRefusal } from "./askers-account.js";
 import {
   reviewedKeyChangedMessage,
   reviewedKeyOf,
@@ -2311,6 +2312,12 @@ export interface TriggerProviderActionInput {
    */
   reviewedKeys?: ReviewedKeys | null;
   /**
+   * Who the approved request was made as (`askers-account.ts`), set only by an
+   * approval's replay; null when the request does not say. Another person's
+   * personal connection never acts in its place.
+   */
+  askedAs?: string | null;
+  /**
    * BYPASS CONTRACT (Wave 3a/3b): set ONLY by the `capability/run` proposal
    * executor (and the auto `run` decision re-entry), and by
    * `services/webhooks/connect-inbound-source.ts`: its approval executor
@@ -3856,6 +3863,32 @@ export async function triggerProviderAction(
       error: `Tool "${provider}" has no credentialRef and cannot be executed.`,
     };
   }
+  // ── An approved request keeps its asker's account ─────────────────────────
+  // Before the pick, so the approver is told who can approve it and not that
+  // they have no connection of their own. With the way unknown (a request
+  // filed before it was recorded), one personal way is enough to refuse.
+  const reviewedWay = ways
+    ? (ways.pinnedByRow ??
+      input.authMethod ??
+      input.reviewedKeys?.[ways.anchor.id]?.way ??
+      null)
+    : null;
+  const askersAccount = await askersAccountRefusal({
+    askedAs: input.askedAs,
+    runsAs: input.userId,
+    rows: ways
+      ? ways.rows.filter((w) => !reviewedWay || wayKey(w) === reviewedWay)
+      : [tool],
+  });
+  if (askersAccount) {
+    return {
+      success: false,
+      status: 409,
+      errorCode: "bad_request",
+      errorClass: "permission",
+      error: askersAccount,
+    };
+  }
   if (ways) {
     if (
       ways.pinnedByRow &&
@@ -3879,11 +3912,7 @@ export async function triggerProviderAction(
     const picked = await pickWayToConnect({
       anchor: ways.anchor,
       ways: ways.rows,
-      pinned:
-        ways.pinnedByRow ??
-        input.authMethod ??
-        input.reviewedKeys?.[ways.anchor.id]?.way ??
-        null,
+      pinned: reviewedWay,
       verb,
       input,
     });

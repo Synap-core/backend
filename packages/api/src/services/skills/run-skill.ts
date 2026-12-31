@@ -23,6 +23,7 @@
  */
 import { db, eq } from "@synap/database";
 import { skills } from "@synap/database/schema";
+import { askersAccountMessage } from "../../connectors/askers-account.js";
 import { enqueueBoxRun } from "../box-runs/box-runs.js";
 import {
   dryRunSkillViaIS,
@@ -108,6 +109,14 @@ export async function runSkill(
   if (skillRuntime() === "pod") return runSkillInSandbox(runArgs);
   if (args.podFiles) return bytesRefused("the Intelligence Service runtime");
   if (selected) return selectorRefused("the Intelligence Service runtime");
+  // Nor can it hold a call to the asker's account (`askers-account.ts`).
+  if (args.askedAs !== undefined && args.askedAs !== args.userId) {
+    return {
+      success: false,
+      error: await askersAccountMessage(args.askedAs),
+      executionTimeMs: Date.now() - startTime,
+    };
+  }
   // Rollback path. The IS forwards no agent identity, session or verb act:
   // that is the gap R2 closes, kept only for SKILL_RUNTIME=is.
   if (args.dryRun) {

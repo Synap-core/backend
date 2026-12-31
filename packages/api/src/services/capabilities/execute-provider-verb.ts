@@ -51,6 +51,8 @@ interface CallCtx {
   verb?: string | null;
   /** The keys an approved request was reviewed with (`reviewed-keys.ts`). */
   reviewedKeys?: ReviewedKeys | null;
+  /** Who an approved request was made as (`askers-account.ts`). */
+  askedAs?: string | null;
 }
 
 // ── dot-path getter ───────────────────────────────────────────────────────────
@@ -417,6 +419,7 @@ async function executeSingleCall(
     sessionId: ctx.sessionId ?? null,
     verb: ctx.verb ?? null,
     ...(ctx.reviewedKeys ? { reviewedKeys: ctx.reviewedKeys } : {}),
+    ...(ctx.askedAs !== undefined ? { askedAs: ctx.askedAs } : {}),
     alreadyApproved: isReadMethod,
   });
 
@@ -601,6 +604,8 @@ export async function executeProviderVerb(
     verb?: string | null;
     /** The keys an approved request was reviewed with (`reviewed-keys.ts`). */
     reviewedKeys?: ReviewedKeys | null;
+    /** Who an approved request was made as (`askers-account.ts`). */
+    askedAs?: string | null;
   }
 ): Promise<unknown> {
   const ctx: CallCtx = {
@@ -611,6 +616,7 @@ export async function executeProviderVerb(
     sessionId: opts.sessionId ?? null,
     verb: opts.verb ?? null,
     reviewedKeys: opts.reviewedKeys ?? null,
+    askedAs: opts.askedAs,
   };
 
   const outcome = await executeSingleCall(spec, parameters ?? {}, ctx);
