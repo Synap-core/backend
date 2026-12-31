@@ -36,11 +36,13 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@synap/database";
 import { channels, documents, focusSessions } from "@synap/database/schema";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
+import { channelsEverybodyReads } from "@synap/database/channel-visibility";
 import {
   channelVisibilityWhere,
   listChannelAudienceUserIds,
 } from "../utils/channel-visibility.js";
 import { queryChannelMessages } from "../utils/query-channel-messages.js";
+import { assertChannelMembershipAccess } from "../routers/channels/helpers.js";
 import { SESSION_DOCUMENT_LABEL } from "../services/session-document/label.js";
 import {
   sessionDocumentReadableWhere,
@@ -53,6 +55,7 @@ const HOST = randomUUID(); // a member who owns the rooms
 const PERSON = randomUUID(); // joins, leaves and joins again
 const AGENT = randomUUID(); // an agent nobody owns
 const WS = randomUUID();
+const ELSEWHERE = randomUUID(); // a space whose people are HOST and PERSON
 
 const q = <T = Record<string, unknown>>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
@@ -219,6 +222,15 @@ beforeAll(async () => {
     [WS, OWNER]
   );
   await join(HOST);
+  await q(
+    `insert into workspaces (id, name, owner_id, settings) values ($1, 'Elsewhere', $2, '{}'::jsonb)`,
+    [ELSEWHERE, HOST]
+  );
+  await q(
+    `insert into workspace_members (id, workspace_id, user_id, role)
+     values (gen_random_uuid(), $1, $2, 'editor')`,
+    [ELSEWHERE, PERSON]
+  );
 }, 120_000);
 
 beforeEach(async () => {
@@ -270,6 +282,20 @@ describe("a seat in a space's room holds while its person belongs to the space",
     expect(await reads(id, PERSON)).toBe(false);
   });
 
+  it("what everybody in another space reads counts a seat the same way", async () => {
+    const id = await room({ type: "thread", seats: [PERSON] });
+    const everybodyReads = async () =>
+      (
+        await channelsEverybodyReads(db, [id], {
+          workspaceId: ELSEWHERE,
+          knownReader: HOST,
+        })
+      ).has(id);
+    expect(await everybodyReads()).toBe(true);
+    await leave(PERSON);
+    expect(await everybodyReads()).toBe(false);
+  });
+
   it("the space's owner holds a seat with no membership row", async () => {
     const id = await room({ type: "thread", seats: [OWNER] });
     expect(await reads(id, OWNER)).toBe(true);
@@ -284,9 +310,27 @@ describe("a shared room of a space is the space's", () => {
       expect(await reads(id, PERSON)).toBe(true);
       await leave(PERSON);
       expect(await reads(id, PERSON)).toBe(false);
+      // The space's people read it, with a seat or not.
       expect(await reads(id, HOST)).toBe(true);
+      expect(await reads(id, OWNER)).toBe(true);
     }
   );
+
+  it("its creator manages it while they belong to the space", async () => {
+    const id = await room({ type: "group", owner: PERSON, seats: [HOST] });
+    const manages = (userId: string) =>
+      assertChannelMembershipAccess(id, userId).then(
+        () => true,
+        (err: { code?: string }) => {
+          if (err.code !== "FORBIDDEN") throw err;
+          return false;
+        }
+      );
+    expect(await manages(PERSON)).toBe(true);
+    await leave(PERSON);
+    expect(await manages(PERSON)).toBe(false);
+    expect(await manages(HOST)).toBe(true);
+  });
 });
 
 describe("what needs no space keeps its readers", () => {

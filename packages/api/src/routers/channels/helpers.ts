@@ -13,7 +13,10 @@ import { z } from "zod";
 
 import { type AccessContext, scopedDb } from "../../access/index.js";
 
-import { channelVisibilityWhere } from "../../utils/channel-visibility.js";
+import {
+  canUserSeeChannel,
+  channelVisibilityWhere,
+} from "../../utils/channel-visibility.js";
 import { ownerPrivateVisibleWhere } from "../../utils/user-visible-where.js";
 import { ChannelMessageMetadataInputSchema } from "../../utils/message-anchor.js";
 
@@ -849,7 +852,13 @@ export async function assertChannelMembershipAccess(
     throw new TRPCError({ code: "NOT_FOUND", message: "Channel not found" });
   }
 
-  if (channel.userId === userId) return channel;
+  // The owner, while they read it (a shared room of a space is the space's).
+  if (
+    channel.userId === userId &&
+    (await canUserSeeChannel(db, channelId, userId))
+  ) {
+    return channel;
+  }
 
   // Channel member?
   const member = await db.query.channelMembers.findFirst({

@@ -39,8 +39,17 @@ vi.mock("@synap/database", async (importOriginal) => {
   return { ...actual, db: await h.init() };
 });
 
+// A sweep first asks that the credential still holds; here it always does.
+vi.mock("../session-auth.js", () => ({
+  verifyHandshakeUser: async (auth: { userId: string }) => ({
+    ok: true,
+    userId: auth.userId,
+  }),
+}));
+
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@synap/database/schema";
+import { sweepPresenceSocket } from "../presence-sweep.js";
 import { canPrincipalJoinRoom } from "../room-authz.js";
 
 const asUser = (userId: string) => ({ kind: "user" as const, userId });
@@ -179,6 +188,33 @@ describe("a person joining 'channel:…' = the channel read predicate", () => {
     expect(
       await canPrincipalJoinRoom(`channel:${room}`, asUser(WS_MEMBER))
     ).toBe(false);
+  });
+
+  it("session room: a joined member stays while they are in the workspace, and leaves at the next sweep after", async () => {
+    const ws = await world();
+    const id = await channel({
+      ws,
+      type: "group",
+      session: true,
+      roster: [OWNER, ROSTER_MEMBER],
+    });
+    const joined = `channel:${id}`;
+    const socket = {
+      id: "socket",
+      handshake: { auth: { userId: ROSTER_MEMBER } },
+      data: { principal: asUser(ROSTER_MEMBER) },
+      rooms: new Set(["socket", `user:${ROSTER_MEMBER}`, joined]),
+      leave: (room: string) => socket.rooms.delete(room),
+      disconnect: vi.fn(),
+    };
+    expect((await sweepPresenceSocket(socket)).left).toEqual([]);
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [ws, ROSTER_MEMBER]
+    );
+    expect((await sweepPresenceSocket(socket)).left).toEqual([joined]);
+    expect(socket.rooms.has(joined)).toBe(false);
+    expect(socket.disconnect).not.toHaveBeenCalled();
   });
 
   it("private thread: only its owner", async () => {
