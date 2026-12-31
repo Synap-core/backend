@@ -92,7 +92,7 @@ export const en = {
     "If you reject it, nothing is applied and {who} sees your reason.",
   // Ask for a change: a rejection that says what should differ.
   // An approval the pod has not answered yet (`slow-answer.tsx`).
-  "slow.working": "Your pod is still working on it. No need to press again.",
+  "slow.working": "Synap is still working on it. No need to press again.",
   "slow.checking":
     "No answer yet. This page keeps checking, and shows it once it’s done.",
   "slow.reload": "Reload the page",
@@ -283,7 +283,7 @@ export const fr: Catalog<typeof en> = {
     "{verb, select, reject {Rien n’est appliqué. La demande est close comme rejetée, votre raison va dans la conversation, l’IA prend une autre voie.} other {Rien n’est partagé. La demande est close comme refusée, votre raison va dans la conversation, l’IA prend une autre voie.}}",
   "refuse.proposalConsequence":
     "Si vous la rejetez, rien n’est appliqué et {who} voit votre raison.",
-  "slow.working": "Votre pod y travaille encore. Inutile d’appuyer de nouveau.",
+  "slow.working": "Synap y travaille encore. Inutile d’appuyer de nouveau.",
   "slow.checking":
     "Pas encore de réponse. Cette page vérifie régulièrement et l’affichera dès que c’est fait.",
   "slow.reload": "Recharger la page",
