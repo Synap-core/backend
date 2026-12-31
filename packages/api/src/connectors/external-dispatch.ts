@@ -4582,7 +4582,8 @@ async function hasOwnBrokerAccount(
         eq(links.fromType, "tool"),
         eq(links.fromId, row.methodOf ?? row.id),
         eq(links.linkType, "member_of"),
-        eq(links.toType, "capability")
+        eq(links.toType, "capability"),
+        liveLinkWhere()
       )
     )
     .limit(1);
