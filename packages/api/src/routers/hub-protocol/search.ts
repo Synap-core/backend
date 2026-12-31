@@ -7,15 +7,8 @@
 import { z } from "zod";
 import { router } from "../../trpc.js";
 import { scopedProcedure } from "../../middleware/api-key-auth.js";
-import {
-  and,
-  entities,
-  eq,
-  inArray,
-  isNull,
-  or,
-  readPodEmbeddingModel,
-} from "@synap/database";
+import { readPodEmbeddingModel } from "@synap/database";
+import { entityLensWhere } from "../../access/entity-read-floor.js";
 import { intelligenceHubClient } from "../../clients/intelligence-hub.js";
 import { config } from "@synap-core/core";
 import { SEARCH_COLLECTIONS, indexCollection } from "./search-collections.js";
@@ -260,15 +253,13 @@ export const searchRouter = router({
         userId: ctx.userId as string,
         embedding,
         limit: input.limit,
-        where: and(
-          input.types ? inArray(entities.type, input.types) : undefined,
-          input.workspaceId
-            ? or(
-                eq(entities.workspaceId, input.workspaceId),
-                isNull(entities.workspaceId)
-              )
-            : undefined
-        ),
+        kinds: input.types,
+        // The space's records, and those in no space.
+        where: input.workspaceId
+          ? entityLensWhere(ctx.userId as string, input.workspaceId, {
+              includePodWide: true,
+            })
+          : undefined,
       });
 
       return {

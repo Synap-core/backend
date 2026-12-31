@@ -1,8 +1,9 @@
 /**
  * THE search by meaning over a person's own records: the records nearest to an
  * embedding that the person may read NOW (`entityReadVisibleWhere`, the entity
- * read floor), never a deleted one. The rule and every other filter are asked
- * in the query, so the limit counts only what is answered.
+ * read floor) and every list shows (`listableEntityWhere`), never a deleted
+ * one. The rules and every other filter are asked in the query, so the limit
+ * counts only what is answered.
  *
  * Read through the vector index first. An index scan hands over a fixed number
  * of nearest rows (`hnsw.ef_search`) and the filters apply to those, so a page
@@ -18,17 +19,30 @@ import {
   entityVectors,
   eq,
   isNull,
+  listableEntityWhere,
+  or,
+  profileSlugScopeCondition,
 } from "@synap/database";
 import type { SQL } from "drizzle-orm";
 import { entityReadVisibleWhere } from "../../access/entity-read-floor.js";
+import { resolveFacetVisibilityScope } from "../../utils/workspace-membership.js";
 
 export async function nearestReadableRecords(args: {
   userId: string;
   embedding: number[];
   limit: number;
-  /** A narrower ask: the space, the kinds. */
+  /** Only records of these kinds, or wearing these roles. */
+  kinds?: readonly string[];
+  /** A narrower ask: the space. */
   where?: SQL;
 }) {
+  if (args.kinds?.length === 0) return [];
+  const facets = await resolveFacetVisibilityScope(args.userId, undefined);
+  const ofKinds = await Promise.all(
+    (args.kinds ?? []).map((kind) =>
+      profileSlugScopeCondition(db, kind, facets)
+    )
+  );
   const vec = `[${args.embedding.join(",")}]`;
   const distance = drizzleSql<number>`${entityVectors.embedding} <=> ${vec}::vector`;
   const read = (order: SQL) =>
@@ -49,6 +63,8 @@ export async function nearestReadableRecords(args: {
           eq(entityVectors.userId, args.userId),
           isNull(entities.deletedAt),
           entityReadVisibleWhere(args.userId),
+          listableEntityWhere(),
+          or(...ofKinds),
           args.where
         )
       )

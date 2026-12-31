@@ -14,7 +14,7 @@ import { scopedProcedure } from "../../middleware/api-key-auth.js";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createLogger } from "@synap-core/core";
-import { db, entities, eq } from "@synap/database";
+import { db } from "@synap/database";
 import { entitiesRouter as regularEntitiesRouter } from "../entities.js";
 import { createHubProtocolCallerContext } from "../hub-protocol/utils.js";
 import { nearestReadableRecords } from "../../services/retrieval/nearest-readable-records.js";
@@ -180,7 +180,7 @@ export const n8nActionsRouter = router({
           userId,
           embedding,
           limit,
-          where: type === "all" ? undefined : eq(entities.type, type),
+          kinds: type === "all" ? undefined : [type],
         });
 
         // Step 3: Transform results

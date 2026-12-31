@@ -153,8 +153,8 @@ describe("n8n Actions Router", () => {
       await caller.searchEntities({ query: "test" });
 
       const [typed, all] = vi.mocked(nearestReadableRecords).mock.calls;
-      expect(typed![0].where).toBeDefined();
-      expect(all![0].where).toBeUndefined();
+      expect(typed![0].kinds).toEqual(["note"]);
+      expect(all![0].kinds).toBeUndefined();
     });
   });
 

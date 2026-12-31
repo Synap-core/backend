@@ -109,6 +109,7 @@ async function record(
     `insert into entity_vectors (entity_id, user_id, embedding, entity_type, title) values ($1, $2, $3, $4, $5)`,
     [id, PERSON, `[1,${far}]`, type, title]
   );
+  return id;
 }
 
 /** Each door, by what it answers: the titles, nearest first. */
@@ -187,6 +188,20 @@ describe.each(DOORS)("%s", (_name, titles) => {
     ]);
   });
 
+  it("leaves out what every list leaves out: a demo project's records", async () => {
+    const [demo, project] = [await record("demo", IN, 0), randomUUID()];
+    await record("real", IN, 0.1);
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status, sample, settings, metadata) values ($1, $2, $3, 'Demo', 'active', true, '{}'::jsonb, '{}'::jsonb)`,
+      [project, PERSON, IN]
+    );
+    await q(
+      `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type) values ($1, $2, $3, $4, $5, 'belongs_to_project')`,
+      [randomUUID(), PERSON, IN, demo, project]
+    );
+    expect(await titles(10)).toEqual(["real"]);
+  });
+
   it("a full page, when the nearest rows are ones they may not read", async () => {
     for (let i = 0; i < 6; i++) await record(`left ${i}`, LEFT, i / 100);
     for (let i = 0; i < 4; i++) await record(`in ${i}`, IN, 0.2 + i / 100);
@@ -201,6 +216,12 @@ describe.each(DOORS)("%s", (_name, titles) => {
     expect(await titles(3)).toEqual(["in 0", "in 1", "in 2"]);
     expect(h.searches).toEqual(["index"]);
   });
+});
+
+it("with a space asked for, the Hub search keeps the person's records in no space", async () => {
+  await record("in no space", null, 0);
+  await record("in", IN, 0.1);
+  expect(await DOORS[0]![1](5, IN)).toEqual(["in no space", "in"]);
 });
 
 it("the space asked for narrows; a space they left answers nothing of it", async () => {
