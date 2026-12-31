@@ -353,7 +353,7 @@ export function parseFrameConnectSource(
  * Plain ES2015 in a string, like the SDK. It never contains a closing script
  * tag (a test pins that).
  */
-export const CELL_FRAME_LINK_DOOR = `(function () {
+const linkDoorScript = (readsTarget: boolean) => `(function () {
   "use strict";
   if (window.__synapLinkDoor) return;
   window.__synapLinkDoor = true;
@@ -378,8 +378,12 @@ export const CELL_FRAME_LINK_DOOR = `(function () {
     var newTab =
       event.type === "auxclick" ||
       event.button === 1 ||
-      !!(event.ctrlKey || event.metaKey || event.shiftKey) ||
-      anchor.getAttribute("target") === "_blank";
+      !!(event.ctrlKey || event.metaKey || event.shiftKey)${
+        readsTarget
+          ? ` ||
+      anchor.getAttribute("target") === "_blank"`
+          : ""
+      };
     try {
       parentWindow.postMessage(
         { type: "${FRAME_NAVIGATE_TYPE}", href: href, newTab: newTab },
@@ -390,3 +394,14 @@ export const CELL_FRAME_LINK_DOOR = `(function () {
   document.addEventListener("click", onLink, true);
   document.addEventListener("auxclick", onLink, true);
 })();`;
+
+/** The door a stored page gets. */
+export const CELL_FRAME_LINK_DOOR = linkDoorScript(true);
+
+/**
+ * The door a module cell gets. `target="_blank"` does not count as asking for
+ * a new tab: the document editor writes it on every link it draws. The
+ * renderer bundle's own door says the same, and stays quiet behind this one
+ * (this one hears the click first and cancels it).
+ */
+export const CELL_MODULE_FRAME_LINK_DOOR = linkDoorScript(false);

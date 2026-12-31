@@ -26,6 +26,7 @@ function runInFrame(
   const source = /<script>([\s\S]*)<\/script>/.exec(block)![1]!;
   const win: Record<string, unknown> = {
     synap: { query: vi.fn(async () => answer), mutate: vi.fn() },
+    parent: { postMessage: vi.fn() },
   };
   new Function("window", source)(win);
   return win as {
@@ -35,6 +36,7 @@ function runInFrame(
       navigate: (t: unknown) => void;
     };
     synap: { query: ReturnType<typeof vi.fn> };
+    parent: { postMessage: ReturnType<typeof vi.fn> };
   };
 }
 
@@ -45,6 +47,24 @@ describe("the widget host a stored card calls", () => {
     expect(() =>
       win.SynapWidget.navigate({ type: "entity", id: "x" })
     ).not.toThrow();
+  });
+
+  it("asks the host for a web address, and for nothing else", () => {
+    const win = runInFrame(false);
+    const target = { type: "url", url: "https://example.com/a" };
+    win.SynapWidget.navigate(target);
+    win.SynapWidget.navigate({ type: "entity", id: "x" });
+    expect(win.parent.postMessage.mock.calls).toEqual([
+      [
+        {
+          type: "synap:navigate",
+          href: "https://example.com/a",
+          newTab: true,
+          target,
+        },
+        "*",
+      ],
+    ]);
   });
 
   it("calls the card's init, once, with the context the card reads", async () => {
