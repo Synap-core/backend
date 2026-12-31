@@ -478,8 +478,11 @@ describe("a default row's permissions", () => {
     h.params = { id: ID.editor };
     h.answers.set("profiles.list", kinds);
     mount(<RolePage />);
-    // Editor's own grant is `entity.*.read`: Create is a cell it can switch on.
+    // Editor's own grant is `entity.*.read`: Create is a cell it can switch
+    // on. It gives more, so it waits for Save and nothing is sent before.
     await act(async () => box("Task: Create")!.click());
+    expect(h.sent).toEqual([]);
+    await act(async () => button("Save")!.click());
     expect(h.sent.map((s) => s.path)).toEqual(["grantRoles.update"]);
     expect(h.sent[0]!.input).toMatchObject({
       id: ID.editor,
@@ -639,6 +642,98 @@ describe("a custom role's page: kinds, acts, delete", () => {
     mountField(["entity.task.read"]);
     expect(button("Delete role")).toBeNull();
     expect(document.querySelector('button[aria-label="More"]')).toBeTruthy();
+  });
+});
+
+describe("a role's page: a change that gives more waits for Save", () => {
+  const kinds = {
+    profiles: [{ slug: "task", displayName: "Task", profileKind: "kind" }],
+  };
+  const box = (label: string) =>
+    document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+  function mountField(permissions: string[]) {
+    answerRoles();
+    const list = h.answers.get("grantRoles.list") as Array<
+      Record<string, unknown>
+    >;
+    h.answers.set(
+      "grantRoles.list",
+      list.map((r) =>
+        r.id === ID.field ? { ...r, grant: { permissions } } : r
+      )
+    );
+    h.params = { id: ID.field };
+    h.answers.set("profiles.list", kinds);
+    h.answers.set("grantRoles.teamRoleHolders", []);
+    mount(<RolePage />);
+  }
+  const openActs = () =>
+    act(() =>
+      [...document.querySelectorAll("button")]
+        .find((b) =>
+          b.textContent?.startsWith("What it may do without asking")
+        )!
+        .click()
+    );
+  const choose = (label: string, value: string) =>
+    act(() => {
+      const el = document.querySelector<HTMLSelectElement>(
+        `select[aria-label="${label}"]`
+      )!;
+      const set = Object.getOwnPropertyDescriptor(
+        HTMLSelectElement.prototype,
+        "value"
+      )!.set!;
+      set.call(el, value);
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+  it("a wider permission is held under a warning with Save and Cancel; Cancel drops it", async () => {
+    mountField(["entity.task.read"]);
+    await act(async () => box("Task: Change")!.click());
+    expect(h.sent).toEqual([]);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Nothing changes until you save"
+    );
+    expect(button("Save")).toBeTruthy();
+    await act(async () => button("Cancel")!.click());
+    expect(h.sent).toEqual([]);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(box("Task: Change")!.checked).toBe(false);
+  });
+
+  it("Save then sends the wider list, once", async () => {
+    mountField(["entity.task.read"]);
+    await act(async () => box("Task: Change")!.click());
+    await act(async () => button("Save")!.click());
+    expect(h.sent.map((s) => s.path)).toEqual(["grantRoles.update"]);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("a narrower permission applies at once and says Saved in place", async () => {
+    mountField(["entity.task.read", "entity.task.update"]);
+    await act(async () => box("Task: Change")!.click());
+    expect(h.sent.map((s) => s.path)).toEqual(["grantRoles.update"]);
+    expect(document.querySelector('[role="status"]')?.textContent).toBe(
+      "Saved"
+    );
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("an act made freer waits for Save, then sends its answer", async () => {
+    // A Viewer-based role answers "never" to posting a message by default;
+    // "goes ahead" gives more.
+    mountField(["entity.task.read"]);
+    await openActs();
+    await choose("Posting a message, for Field worker", "goes_ahead");
+    expect(h.sent).toEqual([]);
+    expect(document.querySelector('[role="alert"]')).toBeTruthy();
+    await act(async () => button("Save")!.click());
+    expect(h.sent.map((s) => s.path)).toEqual(["grantRoles.setActs"]);
+    expect(h.sent[0]!.input).toMatchObject({
+      id: ID.field,
+      acts: { "message.post": "goes_ahead" },
+    });
   });
 });
 

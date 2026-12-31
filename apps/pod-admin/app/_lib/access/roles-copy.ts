@@ -160,6 +160,11 @@ export const en = {
     "People who hold it keep their seat. A role people hold cannot be deleted: give them another role first.",
   "team.deleted": "Role deleted.",
   "team.saveFailed": "Couldn’t save the role.",
+  "team.saved": "Saved",
+  "team.widen.warning":
+    "This gives {name} more than it did. Nothing changes until you save.",
+  "team.widen.save": "Save",
+  "team.widen.cancel": "Cancel",
 
   // The role picker on a person.
   "pick.aria": "Role in {place}",
@@ -317,6 +322,11 @@ export const fr: Catalog<typeof en> = {
     "Les personnes qui l’ont gardent leur place. Un rôle qu’une personne a ne peut pas être supprimé : donnez-leur d’abord un autre rôle.",
   "team.deleted": "Rôle supprimé.",
   "team.saveFailed": "Impossible d’enregistrer le rôle.",
+  "team.saved": "Enregistré",
+  "team.widen.warning":
+    "Cela donne à {name} plus qu’avant. Rien ne change tant que vous n’enregistrez pas.",
+  "team.widen.save": "Enregistrer",
+  "team.widen.cancel": "Annuler",
 
   "pick.aria": "Rôle dans {place}",
   "invite.role.label": "Rôle",

@@ -97,6 +97,7 @@ import {
 import { SectionTitle } from "../../components/section-title";
 import { HiddenFieldsSection } from "./hidden-fields-section";
 import { PERMISSIONS_CATALOGS } from "./copy";
+import { actsWiden, roleWidens } from "./role-widens";
 import type { useRolesData } from "./use-roles";
 
 /** Kinds drawn before "Show all N kinds" (lists are capped). */
@@ -188,12 +189,23 @@ export function TeamRolePage({
     setName(role.name);
     setDescription(role.description ?? "");
   };
+  // A change that gives MORE waits here until an explicit Save; any other
+  // applies at once and says "Saved" in place.
+  const [pending, setPending] = useState<{
+    permissions?: string[];
+    acts?: TeamRoleActs;
+  } | null>(null);
+  const [saved, setSaved] = useState(false);
+  const stored = () => {
+    void utils.grantRoles.list.invalidate();
+    setSaved(true);
+  };
   const update = trpc.grantRoles.update.useMutation({
-    onSuccess: () => void utils.grantRoles.list.invalidate(),
+    onSuccess: stored,
     onError: failed,
   });
   const setActs = trpc.grantRoles.setActs.useMutation({
-    onSuccess: () => void utils.grantRoles.list.invalidate(),
+    onSuccess: stored,
     onError: failed,
   });
   const archive = trpc.grantRoles.archive.useMutation({
@@ -210,6 +222,29 @@ export function TeamRolePage({
   const [deleting, setDeleting] = useState(false);
 
   const permissions = entry.grant.permissions;
+  const shownPermissions = pending?.permissions ?? permissions;
+  const shownActs = pending?.acts ?? (role.acts as TeamRoleActs);
+  const edit = (next: { permissions?: string[]; acts?: TeamRoleActs }) => {
+    setSaved(false);
+    const widens =
+      (next.permissions ? roleWidens(permissions, next.permissions) : false) ||
+      (next.acts
+        ? actsWiden(base, role.acts as TeamRoleActs, next.acts)
+        : false);
+    if (widens || pending) {
+      setPending({ ...pending, ...next });
+      return;
+    }
+    if (next.permissions) save({ permissions: next.permissions });
+    if (next.acts) setActs.mutate({ id: role.id, acts: next.acts });
+  };
+  const applyPending = () => {
+    const held = pending;
+    setPending(null);
+    if (!held) return;
+    if (held.permissions) save({ permissions: held.permissions });
+    if (held.acts) setActs.mutate({ id: role.id, acts: held.acts });
+  };
   const save = (next: {
     name?: string;
     description?: string;
@@ -325,6 +360,38 @@ export function TeamRolePage({
         />
       )}
 
+      {pending ? (
+        <div
+          role="alert"
+          className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-warning/10 px-4 py-3 ring-1 ring-inset ring-warning/30"
+        >
+          <span className="min-w-0 flex-1 type-caption text-foreground">
+            {tr("team.widen.warning", { name: shownName })}
+          </span>
+          <Button
+            size="sm"
+            radius="md"
+            variant="light"
+            onPress={() => setPending(null)}
+          >
+            {tr("team.widen.cancel")}
+          </Button>
+          <Button
+            size="sm"
+            radius="md"
+            color="primary"
+            isLoading={update.isPending || setActs.isPending}
+            onPress={applyPending}
+          >
+            {tr("team.widen.save")}
+          </Button>
+        </div>
+      ) : saved ? (
+        <p role="status" className="mb-6 type-meta text-foreground/65">
+          {tr("team.saved")}
+        </p>
+      ) : null}
+
       <section
         aria-label={tr("team.kinds.title")}
         className="mb-8 flex flex-col gap-3"
@@ -349,7 +416,7 @@ export function TeamRolePage({
         ) : (
           <KindsGrid
             kinds={kinds}
-            permissions={permissions}
+            permissions={shownPermissions}
             baseline={
               systemKey !== null && isTeamRoleSystemKey(systemKey)
                 ? systemRolePermissions(systemKey)
@@ -358,9 +425,9 @@ export function TeamRolePage({
             editable={mayEditKinds}
             isSaving={update.isPending}
             onChange={(slug, action, on) =>
-              save({
+              edit({
                 permissions: setKindCell(
-                  permissions,
+                  shownPermissions,
                   kinds.map((k) => k.slug),
                   slug,
                   action,
@@ -387,15 +454,12 @@ export function TeamRolePage({
       ) : null}
 
       <ActsSection
-        role={{ base, acts: role.acts as TeamRoleActs, systemKey }}
+        role={{ base, acts: shownActs, systemKey }}
         roleName={shownName}
         editable={canManage}
         isSaving={setActs.isPending}
         onChange={(act, answer) =>
-          setActs.mutate({
-            id: role.id,
-            acts: { ...(role.acts as TeamRoleActs), [act]: answer },
-          })
+          edit({ acts: { ...shownActs, [act]: answer } })
         }
       />
 
