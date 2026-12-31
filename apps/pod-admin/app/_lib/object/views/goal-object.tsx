@@ -587,7 +587,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
     layout.primary?.kind === "ask" ||
     layout.primary?.kind === "declare" ||
     // Asked in the goal's own room: Needs you counts the sessions' rooms only.
-    (!closed && Boolean(line.data?.question));
+    false;
 
   return (
     <>
@@ -771,7 +771,7 @@ export function GoalObject({ id, frame }: { id: string; frame: ObjectFrame }) {
                 lead={goal.lead}
                 led={goal.led}
                 closed={closed}
-                quietSend={layout.primary !== null}
+                quietSend={false}
                 viewerId={viewerId}
                 inNeedsYou={ready?.work.asks.map((a) => a.sessionId) ?? []}
                 sessions={
