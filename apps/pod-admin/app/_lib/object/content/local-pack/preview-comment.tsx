@@ -21,9 +21,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@heroui/react";
-import { useT } from "../../../../../lib/i18n/locale-provider";
+import { resolveObjectNoun } from "@synap-core/types/vocabulary";
+import {
+  useConsoleLocale,
+  useT,
+} from "../../../../../lib/i18n/locale-provider";
 import { en, fr } from "./copy";
 import { CommentPanel } from "./local-pack-comment";
+import { screenShownOf } from "./local-pack-comment-model";
 import { bannerState } from "./local-pack-model";
 import { useLocalPack } from "./local-pack-provider";
 import {
@@ -152,6 +157,7 @@ const noop = () => undefined;
 
 export function ArrivingComment() {
   const t = useT(CATALOGS);
+  const locale = useConsoleLocale();
   const pathname = usePathname();
   const [link, setLink] = useState<ArrivingCommentLink | null>(null);
   useEffect(() => {
@@ -159,6 +165,10 @@ export function ArrivingComment() {
     if (found) setLink(found);
   }, [pathname]);
   if (!link) return null;
+  const { kind } = screenShownOf(link.screen.pathname);
+  // An object lives on the lab, so only its kind can be named here.
+  const seen =
+    kind === "page" ? link.screen.pathname : resolveObjectNoun(kind, locale);
   const close = () => {
     setLink(null);
     // Read once: a reload of the session page does not ask again.
@@ -171,8 +181,8 @@ export function ArrivingComment() {
       <ModalContent>
         <ModalHeader className="flex flex-col gap-1 pr-12 type-row-title font-semibold">
           <span>{t("localPack.preview.title")}</span>
-          <span className="break-all type-meta font-normal text-foreground/70">
-            {link.target.build.tag} · {link.screen.pathname}
+          <span className="truncate type-meta font-normal text-foreground/70">
+            {link.target.build.tag} · {seen}
           </span>
         </ModalHeader>
         <ModalBody className="px-3 pb-4">
