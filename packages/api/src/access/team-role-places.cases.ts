@@ -86,6 +86,10 @@ export const PLACE_CASES: readonly PlaceCase[] = [
     ],
     ["filed in R alone: the space answers", deal("A", "R"), false],
   ]),
+  ...when({ A: "tasks", P: "default" }, [
+    ["a default seat on P answers before the space's", deal("A", "P"), true],
+    ["and for what is filed in P alone", deal("A"), false],
+  ]),
   ...when({ A: "owner", P: "tasks" }, [
     ["what sits in a space they own is not limited", deal("A", "P"), true],
   ]),
