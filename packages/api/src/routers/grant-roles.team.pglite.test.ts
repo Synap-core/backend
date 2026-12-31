@@ -16,7 +16,7 @@
  *    not cover), an editor gives none, an agent key gives none, and no role
  *    is given in the pod-admin space.
  */
-import { describe, it, expect, beforeAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   client: null as null | {
@@ -386,6 +386,15 @@ describe("team roles — a pod admin copied into a space", () => {
       role: { systemKey: "admin" },
     });
     expect(await readsIn(SPACE)).toEqual(["*"]);
+  });
+
+  // The seat was made for this one test: the reads after it are of a pod admin
+  // who is NOT in the space (a name is shown only to who may open the place).
+  afterAll(async () => {
+    await q(
+      `delete from workspace_members where workspace_id = $1 and user_id = $2`,
+      [SPACE, ADA]
+    );
   });
 });
 

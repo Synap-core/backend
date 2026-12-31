@@ -1337,7 +1337,7 @@ describe("focusSessions.get returns the continuation packet", () => {
     expect(JSON.stringify(c.project)).not.toMatch(/Secret plan/);
   });
 
-  it("a failed project read marks project unavailable while the other sections stay ok", async () => {
+  it("a failed project read marks project, and what names things by who reads them, unavailable; the other sections stay ok", async () => {
     const session = await seed({ owed: true });
     await q(`update focus_sessions set project_id = $1 where id = $2`, [
       randomUUID(),
@@ -1350,7 +1350,11 @@ describe("focusSessions.get returns the continuation packet", () => {
         status: "unavailable",
         reason: "This session's project could not be read.",
       });
-      expect(c.outputs.status).toBe("ok");
+      // What the outputs NAME is what every reader of them may open
+      // (`readByAll`): when the project read fails nobody can say who reads, so
+      // they are unavailable (never empty, never shown). A section that does not
+      // depend on who reads stays as it was.
+      expect(c.outputs.status).toBe("unavailable");
       expect(c.userMustDecide.pendingProposals.status).toBe("ok");
     } finally {
       await h.client!.exec(ddlFor(projects as unknown as PgTable));
