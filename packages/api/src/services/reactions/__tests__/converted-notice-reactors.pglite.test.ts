@@ -221,6 +221,10 @@ beforeAll(async () => {
       ($1, 'o@s4.test', 'Owner', 'human'), ($2, 'a@s4.test', 'Agent', 'agent')`,
     [OWNER, AGENT]
   );
+  await q(
+    `insert into pod_members (id, user_id, pod_role) values ($1, $2, 'owner')`,
+    [randomUUID(), OWNER]
+  );
 }, 180_000);
 
 async function session(

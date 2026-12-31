@@ -58,6 +58,8 @@ const READER = randomUUID();
 const OUTSIDE = randomUUID();
 const GUEST = randomUUID();
 const WS = randomUUID();
+/** Another space READER and OUTSIDE share: each takes part in the pod. */
+const ELSEWHERE = randomUUID();
 const PROJECT = randomUUID();
 
 const q = async <T = Record<string, unknown>>(
@@ -65,13 +67,16 @@ const q = async <T = Record<string, unknown>>(
   params?: unknown[]
 ): Promise<T[]> => (await h.client!.query<T>(sql, params)).rows;
 
-const join = (person: string) =>
+const join = (person: string, space = WS) =>
   q(
     `insert into workspace_members (id, workspace_id, user_id, role) values (gen_random_uuid(), $1, $2, 'editor')`,
-    [WS, person]
+    [space, person]
   );
 const leave = (person: string) =>
-  q(`delete from workspace_members where user_id = $1`, [person]);
+  q(`delete from workspace_members where user_id = $1 and workspace_id = $2`, [
+    person,
+    WS,
+  ]);
 
 type Row = { id: string; user_id: string; title: string; body: string };
 const rowsOf = (type: string) =>
@@ -152,6 +157,7 @@ beforeEach(async () => {
   await q(`delete from workspace_members`);
   await join(HOST);
   await join(READER);
+  for (const person of [READER, OUTSIDE]) await join(person, ELSEWHERE);
 });
 
 describe("a notification is sent to who may open what it is about", () => {

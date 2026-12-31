@@ -141,8 +141,10 @@ describe("every notification names its subject", () => {
       named(`create({ type: "chat.mention", sourceType: "system", sourceId })`)
     ).toEqual([true]);
     expect(
-      named(`create({ type: "pod.update_failed", sourceType: "system" })`)
+      named(`create({ type: "pod.update_failed", sourceType: "system", data })`)
     ).toEqual([true]);
-    expect(named(`create({ type, sourceType: "system" })`)).toEqual([false]);
+    expect(named(`create({ type, sourceType: "system", data })`)).toEqual([
+      false,
+    ]);
   });
 });
