@@ -79,6 +79,7 @@ import { isUuid } from "@synap-core/types/property-render";
 import { resolveObjectNoun } from "@synap-core/types/vocabulary";
 import { flowTriggerConfigOf } from "./automations/space-relevance.js";
 import { assertWorkspaceWrite } from "../utils/workspace-write-access.js";
+import { assertTeamRoleMayWrite } from "../utils/team-role-write-check.js";
 import { checkPermissionOrPropose } from "../utils/permission-check.js";
 import { grantWriteDenial } from "../utils/grant-write-check.js";
 import { readPlaybookProcess } from "../schemas/playbook-process.js";
@@ -634,6 +635,13 @@ async function planMove(
 ): Promise<MovePlan> {
   const { objectType, workspaceId } = input;
   await assertMayPlace(input.userId, objectType, object, workspaceId);
+  // Their team role allows changing it where it sits and where it goes.
+  await assertTeamRoleMayWrite(input.userId, {
+    subjectType: objectType,
+    action: "update",
+    movesTo: workspaceId,
+    data: { id: object.id },
+  });
   // Where an automation runs decides where it writes and which webhook
   // source feeds it, and it runs as its owner: only the owner moves it
   // (`owner-rule.ts`).

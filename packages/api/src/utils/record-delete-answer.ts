@@ -22,8 +22,8 @@
 import {
   and,
   db,
+  answeringSpaceOfRecord,
   eq,
-  homeSpaceOfRecord,
   inArray,
   isNull,
   projectIdsOfRecord,
@@ -43,10 +43,11 @@ export async function recordDeleteAnswer(
   personId: string,
   record: { workspaceId: string | null; entityId?: string | null }
 ): Promise<TeamRoleAnswer | null> {
-  const home = record.entityId
-    ? await homeSpaceOfRecord(db, record.entityId)
-    : null;
-  const workspaceId = home ?? record.workspaceId;
+  // Where the stored record sits, whatever space the door names.
+  const sits = record.entityId
+    ? await answeringSpaceOfRecord(db, record.entityId)
+    : undefined;
+  const workspaceId = sits === undefined ? record.workspaceId : sits;
   // A record in no space and homed nowhere has no role in a space to ask.
   if (!workspaceId) return null;
   const projectIds = record.entityId

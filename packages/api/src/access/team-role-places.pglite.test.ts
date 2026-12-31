@@ -93,7 +93,7 @@ const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 /** The seat's role column and pointer for a role of the table. */
 function seatOf(role: PlaceRole, atPod = false): [string, string | null] {
   if (role === "owner" || role === "guest") return [role, null];
-  if (role === "copied") return ["admin", null];
+  if (role === "copied" || role === "admin") return ["admin", null];
   if (role === "default") return [atPod ? "member" : "editor", null];
   const r = made.get(role)!;
   return [atPod && r.base !== "admin" ? "member" : r.base!, r.id];
@@ -247,7 +247,7 @@ async function changes(
       ? {
           subjectType: SUBJECTS[c.record.kind],
           action: "update",
-          workspaceId: row.space,
+          workspaceId: named ?? row.space,
           data: { id: row.id },
         }
       : {
@@ -346,9 +346,174 @@ describe("the same table answers for reading and for changing", () => {
   it.each(CASES)("changes: %s", async (_title, c) => {
     const { person, ...row } = await world(c);
     expect(await changes(c, person, row)).toBe(c.mayChange ?? c.allowed);
-    if (c.record.home)
-      for (const named of Object.values(SPACES))
-        expect(await changes(c, person, row, named)).toBe(c.allowed);
+    // Whatever space the door names, the stored row's place answers.
+    for (const named of Object.values(SPACES))
+      expect(await changes(c, person, row, named)).toBe(
+        c.mayChange ?? c.allowed
+      );
+  });
+});
+
+describe("a stored row is judged where it sits, whatever space the door names", () => {
+  /** Everything named, nothing changed: whoever holds it changes nothing there. */
+  const SUBJECTS_AND_ACTIONS = [
+    ["entity", "update"],
+    ["entity", "delete"],
+    ["facet", "update"],
+    ["facet", "detach"],
+    ["document", "update"],
+    ["document", "delete"],
+    ["view", "update"],
+    ["view", "delete"],
+    ["focus_session", "update"],
+    ["automation", "update"],
+    ["playbook", "update"],
+    ["project", "update"],
+  ] as const;
+
+  async function rowIn(subject: string, space: string): Promise<string> {
+    const id = randomUUID();
+    const insert: Record<string, [string, unknown[]]> = {
+      entity: [
+        `insert into entities (id, user_id, title, type, workspace_id, properties, system_data) values ($1, $2, 'R', 'deal', $3, '{}'::jsonb, '{}'::jsonb)`,
+        [id, AUTHOR, space],
+      ],
+      document: [
+        `insert into documents (id, user_id, title, type, workspace_id, current_version, content_revision) values ($1, $2, 'D', 'markdown', $3, 1, 1)`,
+        [id, AUTHOR, space],
+      ],
+      view: [
+        `insert into views (id, user_id, name, type, category, workspace_id) values ($1, $2, 'V', 'table', 'structured', $3)`,
+        [id, AUTHOR, space],
+      ],
+      focus_session: [
+        `insert into focus_sessions (id, user_id, title, goal, workspace_id, status) values ($1, $2, 'S', 'G', $3, 'active')`,
+        [id, AUTHOR, space],
+      ],
+      automation: [
+        `insert into automations (id, created_by, name, trigger_type, workspace_id) values ($1, $2, 'A', 'manual', $3)`,
+        [id, AUTHOR, space],
+      ],
+      playbook: [
+        `insert into playbooks (id, created_by, name, goal_template, workspace_id) values ($1, $2, $4, 'Do it', $3)`,
+        [id, AUTHOR, space, `Playbook ${id}`],
+      ],
+      project: [
+        `insert into projects (id, user_id, name, workspace_id) values ($1, $2, $4, $3)`,
+        [id, AUTHOR, space, `Project ${id}`],
+      ],
+    };
+    if (subject === "facet") {
+      const record = await rowIn("entity", space);
+      await q(
+        `insert into entity_facets (id, entity_id, profile_id, user_id, workspace_id, properties, metadata) values ($1, $2, $3, $4, $5, '{}'::jsonb, '{}'::jsonb)`,
+        [id, record, WORN, AUTHOR, space]
+      );
+      return id;
+    }
+    await q(...insert[subject]!);
+    return id;
+  }
+  const write = (
+    subject: string,
+    action: string,
+    id: string,
+    named: string
+  ) => ({
+    subjectType: subject,
+    action,
+    workspaceId: named,
+    data: subject === "facet" ? { facetId: id } : { id },
+  });
+
+  it.each(SUBJECTS_AND_ACTIONS)(
+    "%s %s: by the person's role",
+    async (subject, action) => {
+      const { person } = await world({
+        name: "named",
+        seats: { A: "nothing", B: "admin" },
+        record: { kind: "task", space: "A", filed: [] },
+        allowed: false,
+      });
+      const inA = await rowIn(subject, SPACES.A);
+      const inB = await rowIn(subject, SPACES.B);
+      expect(
+        await teamRoleWriteDenial(person, write(subject, action, inA, SPACES.B))
+      ).not.toBeNull();
+      // CONTROL: a row of B, whatever is named.
+      expect(
+        await teamRoleWriteDenial(person, write(subject, action, inB, SPACES.A))
+      ).toBeNull();
+    }
+  );
+
+  it.each(SUBJECTS_AND_ACTIONS)(
+    "%s %s: by a key of space B",
+    async (subject, action) => {
+      const key = grantOfScope({
+        permissions: ["*"],
+        workspaceIds: [SPACES.B],
+      });
+      const inA = await rowIn(subject, SPACES.A);
+      const inB = await rowIn(subject, SPACES.B);
+      expect(
+        await grantWriteDenial(write(subject, action, inA, SPACES.B), key)
+      ).not.toBeNull();
+      // CONTROL: a row of B, whatever is named.
+      expect(
+        await grantWriteDenial(write(subject, action, inB, SPACES.A), key)
+      ).toBeNull();
+    }
+  );
+
+  it("a move is judged where the row sits and where it goes", async () => {
+    const id = await rowIn("entity", SPACES.A);
+    const move = (movesTo: string | null) => ({
+      subjectType: "entity",
+      action: "update",
+      movesTo,
+      data: { id },
+    });
+    const key = (...spaces: string[]) =>
+      grantOfScope({ permissions: ["*"], workspaceIds: spaces });
+    expect(
+      await grantWriteDenial(move(SPACES.B), key(SPACES.A))
+    ).not.toBeNull();
+    expect(
+      await grantWriteDenial(move(SPACES.B), key(SPACES.B))
+    ).not.toBeNull();
+    expect(
+      await grantWriteDenial(move(SPACES.B), key(SPACES.A, SPACES.B))
+    ).toBeNull();
+    expect(await grantWriteDenial(move(null), key(SPACES.A))).not.toBeNull();
+
+    const seated = async (seats: PlaceCase["seats"]) =>
+      (
+        await world({
+          name: "move",
+          seats,
+          record: { kind: "task", space: "A", filed: [] },
+          allowed: true,
+        })
+      ).person;
+    expect(
+      await teamRoleWriteDenial(
+        await seated({ A: "default", B: "nothing" }),
+        move(SPACES.B)
+      )
+    ).not.toBeNull();
+    expect(
+      await teamRoleWriteDenial(
+        await seated({ A: "nothing", B: "default" }),
+        move(SPACES.B)
+      )
+    ).not.toBeNull();
+    expect(
+      await teamRoleWriteDenial(
+        await seated({ A: "default", B: "default" }),
+        move(SPACES.B)
+      )
+    ).toBeNull();
   });
 });
 

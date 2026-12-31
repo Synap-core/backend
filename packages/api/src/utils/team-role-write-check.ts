@@ -180,7 +180,7 @@ export async function teamRoleWriteDenial(
   const refused = await teamRoleWriteRefusal(db, {
     personId,
     requests: () =>
-      grantRequestsForWrite(judged, undefined, { homeAnswers: true }),
+      grantRequestsForWrite(judged, undefined, { forPerson: true }),
     actions: grantRequestKeys(judged.subjectType, judged.action).map(
       (k) => k.action
     ),

@@ -47,7 +47,13 @@ import {
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { grantRoles } from "../schema/grant-roles.js";
+import { automations } from "../schema/automations.js";
+import { documents } from "../schema/documents.js";
 import { entities } from "../schema/entities.js";
+import { entityFacets } from "../schema/entity-facets.js";
+import { focusSessions } from "../schema/focus-sessions.js";
+import { playbooks } from "../schema/playbooks.js";
+import { views } from "../schema/views.js";
 import { profiles } from "../schema/profiles.js";
 import { projectMembers } from "../schema/project-members.js";
 import {
@@ -488,21 +494,58 @@ export async function projectIdsOfRecord(
   return rows.flatMap((r) => (r.projectId ? [r.projectId] : []));
 }
 
+/** The rows a write changes by id, by grant subject, and the space they sit in. */
+const placedRows = () =>
+  ({
+    document: { id: documents.id, space: documents.workspaceId },
+    view: { id: views.id, space: views.workspaceId },
+    session: { id: focusSessions.id, space: focusSessions.workspaceId },
+    automation: { id: automations.id, space: automations.workspaceId },
+    playbook: { id: playbooks.id, space: playbooks.workspaceId },
+    project: { id: projects.id, space: projects.workspaceId },
+    facet: { id: entityFacets.id, space: entityFacets.workspaceId },
+  }) as const;
+
 /**
- * The space a record in NO space is homed in (`home_workspace_id`): the role a
- * person holds there answers for it. Null for one in a space (its own answers),
- * one homed nowhere, or no record. Read from the row, never from a door.
+ * The space a stored row sits in, read from the row itself whatever a door
+ * names: null in no space, undefined when there is no such row (or its subject
+ * is not one read here). A record is read with its kind and its home
+ * (`recordRoleRequest`, api `storedEntity`).
  */
-export async function homeSpaceOfRecord(
+export async function storedSpaceOf(
+  database: Database,
+  subject: string,
+  id: string
+): Promise<string | null | undefined> {
+  const rows = placedRows();
+  if (!Object.hasOwn(rows, subject)) return undefined;
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+    return undefined;
+  const row = rows[subject as keyof typeof rows];
+  const [found]: Array<{ space: string | null }> = await database
+    .select({ space: row.space })
+    .from(row.id.table)
+    .where(eq(row.id, id))
+    .limit(1);
+  return found ? (found.space ?? null) : undefined;
+}
+
+/**
+ * The space whose role answers for a stored record: its own, or its home when
+ * it sits in none. Null for one in no space and homed nowhere (the pod's role
+ * answers), undefined when there is no such record.
+ */
+export async function answeringSpaceOfRecord(
   database: Database,
   entityId: string
-): Promise<string | null> {
-  const [row]: Array<{ home: string | null }> = await database
-    .select({ home: entities.homeWorkspaceId })
-    .from(entities)
-    .where(and(eq(entities.id, entityId), isNull(entities.workspaceId)))
-    .limit(1);
-  return row?.home ?? null;
+): Promise<string | null | undefined> {
+  const [row]: Array<{ space: string | null; home: string | null }> =
+    await database
+      .select({ space: entities.workspaceId, home: entities.homeWorkspaceId })
+      .from(entities)
+      .where(eq(entities.id, entityId))
+      .limit(1);
+  return row ? (row.space ?? row.home) : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -924,8 +967,8 @@ export async function recordRoleRequest(
   return {
     ...request,
     qualifier: row.slug ?? row.type ?? request.qualifier,
-    workspaceId:
-      row.workspaceId === null && row.home ? row.home : request.workspaceId,
+    // Where it sits, whatever space the door names.
+    workspaceId: row.workspaceId ?? row.home,
     projectIds: projectIds.length ? projectIds : null,
   };
 }

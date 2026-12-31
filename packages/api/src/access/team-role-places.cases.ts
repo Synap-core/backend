@@ -21,6 +21,17 @@ export const PLACE_ROLES = {
   noSessions: ["session.create"],
   /** Names documents and views, and neither reads nor changes one. */
   noPages: ["document.create", "view.create"],
+  /** Names every kind of row, and changes none. */
+  nothing: [
+    "entity.*.read",
+    "facet.read",
+    "document.read",
+    "view.read",
+    "session.read",
+    "automation.read",
+    "playbook.read",
+    "project.read",
+  ],
   /** Tasks only, on Admin's base. */
   leads: ["entity.task.read", "entity.task.update", "document.delete"],
 } as const;
@@ -30,7 +41,7 @@ export const PLACE_ROLES = {
  * guest, or the pod admin's seat copied into a space (`copied`).
  */
 export type PlaceRole =
-  keyof typeof PLACE_ROLES | "default" | "owner" | "guest" | "copied";
+  keyof typeof PLACE_ROLES | "default" | "admin" | "owner" | "guest" | "copied";
 
 /** P, Q and R sit in space A (P runs through B too); N in no space. */
 type Project = "P" | "Q" | "R" | "N";

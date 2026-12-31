@@ -28,12 +28,13 @@
  *               only a grant on every intent permits it.
  *               For `event`: data.family, the observation namespace the
  *               door read off its type (`event.ci.create`).
- *   workspace = the gate's workspaceId on a create, and whenever the gate
- *               names a space. On any other write with no space named, WHERE
- *               THE ROW LIVES NOW (`writeSpaceOf`): the stored entity, view
- *               or document's space, null only when it sits in no space; a
- *               row it cannot read stays unknown (undefined), which every
- *               pinned scope refuses. Since the POD PLACE (decision
+ *   workspace = the gate's workspaceId on a create. On any other write,
+ *               WHERE THE ROW SITS (`writeSpaceOf`), read from the stored
+ *               row whatever space the door names, and where a move takes it
+ *               (`movesTo`) besides. For a row in no space a key keeps the
+ *               space its door names; a row it cannot read stays unknown
+ *               (undefined) when none is named, which every pinned scope
+ *               refuses. Since the POD PLACE (decision
  *               097415a5) a null space is a place a scope may hold
  *               (`[NO_SPACE_ID]`), so "unknown" is never folded into "none".
  *   entity    = data.id / data.entityId
@@ -70,9 +71,9 @@ import {
   getRequestGrant,
   type KeyGrant,
   runWithoutBoundingKey,
+  storedSpaceOf,
 } from "@synap/database";
 import {
-  documents,
   entities,
   focusSessions,
   profiles,
@@ -81,7 +82,6 @@ import {
   projectTracks,
   liveRelationWhere,
   relations,
-  views,
 } from "@synap/database/schema";
 import { grantRequestKey, grantRequestKeys } from "@synap/governance-policy";
 import {
@@ -101,6 +101,7 @@ import {
   type RefusalRequest,
 } from "../services/access-requests/refusal-envelope.js";
 import { isFencedGrant } from "../access/grant-door-fence.js";
+import { sessionCountedSpaceIds } from "../access/session-counted-spaces.js";
 
 export interface GrantWriteInput {
   subjectType: string;
@@ -136,6 +137,11 @@ export interface GrantWriteInput {
    * it from the row: a lens, a header or a provenance tag is never a place.
    */
   storedProjectIds?: readonly string[] | null;
+  /**
+   * Where this write MOVES the row: another space, or null for no space. Judged
+   * besides where it sits now: both must allow.
+   */
+  movesTo?: string | null;
   /**
    * The door files THIS write as a proposal when the grant refuses it (an
    * agent on a `proposeBeyondGrant` door: a delete for good, a template
@@ -313,50 +319,28 @@ async function storedEntity(
 }
 
 /**
- * A stored view's or document's space (null = in no space); undefined = no
- * row (or an id that is none).
- */
-async function storedRowSpace(
-  subject: "view" | "document",
-  id: string
-): Promise<string | null | undefined> {
-  if (!isUuid(id)) return undefined;
-  const [row] =
-    subject === "view"
-      ? await db
-          .select({ workspaceId: views.workspaceId })
-          .from(views)
-          .where(eq(views.id, id))
-          .limit(1)
-      : await db
-          .select({ workspaceId: documents.workspaceId })
-          .from(documents)
-          .where(eq(documents.id, id))
-          .limit(1);
-  return row ? (row.workspaceId ?? null) : undefined;
-}
-
-/**
- * The space a write's request is checked in (the module doc's `workspace`).
- * A create lands where the gate says (null = in no space, as today). Any
- * other write: the space the gate NAMES (a door that checks where a row goes,
- * `assertKeyMayWrite` with the destination, names it), else where the row
- * lives now (`stored`: undefined when no row was read). A gate that says null
- * is believed only for a row that sits in no space: for a row in a space,
- * null is either "the door forgot" or "it leaves for no space" (a move out),
- * and neither may reach the pod place on that row's behalf (unknown, refused
- * by every pinned scope, as a null was before the pod place).
+ * The space a write's request is checked in. A create lands where the gate says
+ * (null = in no space). Any other write is judged where the row SITS (`stored`),
+ * whatever space the door names; where a move takes it is a second request
+ * (`GrantWriteInput.movesTo`).
+ *
+ * A row in NO space: a person's role is asked at the pod. A key keeps the space
+ * its door names for one (a role that reaches it there, a session of a project),
+ * and a door that names none means the pod place. No row read (`stored`
+ * undefined): the space the gate names, else unknown, which every pinned scope
+ * refuses.
  */
 export function writeSpaceOf(
   action: string,
   gate: string | null | undefined,
-  stored: string | null | undefined
+  stored: string | null | undefined,
+  forPerson = false
 ): string | null | undefined {
   if (action === "create") return gate ?? null;
-  if (typeof gate === "string" && gate.length > 0) return gate;
-  if (stored === undefined) return undefined;
-  if (stored === null) return null;
-  return gate === undefined ? stored : undefined;
+  if (stored) return stored;
+  if (stored === null && forPerson) return null;
+  if (gate) return gate;
+  return stored;
 }
 
 /** A stored goal's project; undefined = no row. */
@@ -381,6 +365,26 @@ async function projectExists(projectId: string): Promise<boolean> {
     .where(eq(projects.id, projectId))
     .limit(1);
   return !!row;
+}
+
+/**
+ * Does this stored session count in `spaceId` through its project
+ * (`session-counted-spaces.ts`), beyond the space it sits in?
+ */
+async function sessionCountsIn(
+  sessionId: string,
+  spaceId: string
+): Promise<boolean> {
+  const [row] = await db
+    .select({
+      workspaceId: focusSessions.workspaceId,
+      projectId: focusSessions.projectId,
+      metadata: focusSessions.metadata,
+    })
+    .from(focusSessions)
+    .where(eq(focusSessions.id, sessionId))
+    .limit(1);
+  return !!row && (await sessionCountedSpaceIds(row)).includes(spaceId);
 }
 
 /** A stored session's project (null = none); undefined = no row. */
@@ -427,11 +431,10 @@ export async function grantRequestsForWrite(
   grant?: KeyGrant,
   opts: {
     /**
-     * Asked of a PERSON's role: a record in no space is its home space's to
-     * answer, read from the stored row whatever space the door names. A key's
-     * grant is not asked so (a home gives a key reading only).
+     * Asked of a PERSON's role, not of a key: a record in no space is its home
+     * space's to answer, else the pod's (a home gives a key reading only).
      */
-    homeAnswers?: boolean;
+    forPerson?: boolean;
   } = {}
 ): Promise<GrantRequest[]> {
   const readsProjects =
@@ -448,7 +451,7 @@ export async function grantRequestsForWrite(
   // Where the row lives (its space), read for a write that is no create
   // (`writeSpaceOf`); undefined = not read or no row.
   let storedSpace: string | null | undefined;
-  let homeSpace: string | null = null;
+  let roleRowSpace: string | null | undefined;
   if (subject === "entity") {
     const row = entityId
       ? await storedEntity(entityId, readsProjects)
@@ -460,17 +463,15 @@ export async function grantRequestsForWrite(
     if (row && readsProjects)
       storedProjectIds = row.projectIds.length ? row.projectIds : null;
     storedSpace = row?.workspaceId;
-    if (opts.homeAnswers && row && row.workspaceId === null)
-      homeSpace = row.homeWorkspaceId;
-  } else if (
-    (subject === "view" || subject === "document") &&
-    entityId &&
-    action !== "create" &&
-    // Read only when the door names no space: a named space is the one
-    // checked (`writeSpaceOf`), so the row's own is not needed.
-    !(typeof input.workspaceId === "string" && input.workspaceId.length > 0)
-  ) {
-    storedSpace = await storedRowSpace(subject, entityId);
+    if (opts.forPerson) storedSpace = row?.workspaceId ?? row?.homeWorkspaceId;
+    // A move of a ROLE's status changes the role's own row, not the record's.
+    const roleRow =
+      input.action === "transition" ? str(data.facetId) : undefined;
+    if (roleRow) {
+      roleRowSpace = await storedSpaceOf(db, "facet", roleRow);
+      if (!opts.forPerson && roleRowSpace !== undefined)
+        storedSpace = roleRowSpace;
+    }
   } else if (subject === "session" && entityId && readsProjects) {
     const project = await storedSessionProject(entityId);
     if (project !== undefined) storedProjectIds = project ? [project] : null;
@@ -492,6 +493,23 @@ export async function grantRequestsForWrite(
     // The activity FAMILY the DOOR read off the observation's type
     // (`ci.workflow.completed` → `ci`); none → only an every-family grant.
     qualifier = str(data.family);
+  }
+  if (subject !== "entity" && action !== "create") {
+    // A role's row is named by `facetId`; `entityId` is the record wearing it.
+    const rowId = subject === "facet" ? str(data.facetId) : str(data.id);
+    if (rowId) storedSpace = await storedSpaceOf(db, subject, rowId);
+    // A session filed in a project also counts in the project's spaces for a
+    // key: the door names the one it found, kept only when it is one of them.
+    if (
+      subject === "session" &&
+      rowId &&
+      !opts.forPerson &&
+      storedSpace &&
+      input.workspaceId &&
+      input.workspaceId !== storedSpace &&
+      (await sessionCountsIn(rowId, input.workspaceId))
+    )
+      storedSpace = input.workspaceId;
   }
   // Where the row lives now (the module doc's order). The gate's projectId
   // and `data.projectId` say where a NEW row lands; on any other write they
@@ -515,15 +533,29 @@ export async function grantRequestsForWrite(
     subject,
     qualifier: qualifier ?? null,
     action,
-    workspaceId:
-      homeSpace ?? writeSpaceOf(action, input.workspaceId, storedSpace),
+    workspaceId: writeSpaceOf(
+      action,
+      input.workspaceId,
+      storedSpace,
+      opts.forPerson
+    ),
     entityId: entityId ?? null,
     projectIds,
   };
   // Many records in one request: each of their kinds must be permitted.
   const kinds = subject === "entity" ? packKinds(input.action, data) : null;
   if (kinds) return kinds.map((kind) => ({ ...req, qualifier: kind }));
-  return convertsTo ? [req, { ...req, qualifier: convertsTo }] : [req];
+  const requests = convertsTo
+    ? [req, { ...req, qualifier: convertsTo }]
+    : [req];
+  // The record AND the role's own row, each where it sits.
+  if (opts.forPerson && roleRowSpace)
+    requests.push({ ...req, workspaceId: roleRowSpace, projectIds: null });
+  // Where a move takes the row must allow it too.
+  const { movesTo } = input;
+  if (movesTo !== undefined)
+    requests.push(...requests.map((r) => ({ ...r, workspaceId: movesTo })));
+  return requests;
 }
 
 /** The server-derived request a grant is checked against (the stored kind's). */
