@@ -47,6 +47,11 @@ vi.mock("@synap/database", async (importOriginal) => {
       channels: actual.channels as never,
       playbookRuns: actual.playbookRuns as never,
       entities: actual.entities as never,
+      // A run that goes elsewhere lists the person's agents, which asks
+      // whether they are a pod admin (`podRoleOf`).
+      workspaces: actual.workspaces as never,
+      workspaceMembers: actual.workspaceMembers as never,
+      podMembers: actual.podMembers as never,
     },
   });
   const mocked = { ...actual, getDb: async () => db };

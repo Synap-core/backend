@@ -23,7 +23,6 @@ export const en = {
     "It draws every entity you can read and how they link, coloured by kind.",
   // A pod with no Synap plan has no bundle carrying the maps (as the space
   // map, founder 2 Dec 2026): what the map is, in a plain tone, no error.
-  "plan.title": "The map comes with a Synap plan",
   unavailable: "The map can’t be shown here.",
 } as const;
 
@@ -40,7 +39,6 @@ export const fr: Catalog<typeof en> = {
   "entity-graph.frame": "Graphe de toutes les entités",
   "entity-graph.plan.body":
     "Il montre chaque entité que vous pouvez lire et leurs liens, en couleur par type.",
-  "plan.title": "La carte est incluse dans un abonnement Synap",
   unavailable: "La carte ne peut pas être affichée ici.",
 };
 

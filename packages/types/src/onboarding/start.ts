@@ -19,7 +19,9 @@ export const START_STEP_IDS = [
   // person went past it (Continue or Skip). (Admin onboarding, one flow,
   // founder plan 22 Dec 2026, document 07f25702.)
   "start:tools",
-  // The person's first project: done once they own one, or went past it.
+  // A place to work: done once the person owns a project or the pod holds a
+  // space someone made or installed (a ready-made space may bring no
+  // project), or they went past it.
   "start:projects",
   // The apps that now apply: done only when the person went past it (no pod
   // fact says "seen the apps").
@@ -101,6 +103,11 @@ export interface StartFacts {
    */
   projectsCount: number | null;
   /**
+   * Spaces someone made or installed on the pod (never a system space, nor
+   * the plain General one it is born with), or null when the read failed.
+   */
+  spacesCount: number | null;
+  /**
    * AIs connected for the person (a live key an agent or a computer holds
    * for them), or null when the read failed (same rule as `toolsInstalled`).
    */
@@ -120,7 +127,9 @@ const DONE_RULES: Record<StartStepId, (f: StartFacts) => boolean> = {
   "start:tools": (f) =>
     !!f.values?.tools || (f.toolsInstalled !== null && f.toolsInstalled > 0),
   "start:projects": (f) =>
-    !!f.values?.projects || (f.projectsCount !== null && f.projectsCount > 0),
+    !!f.values?.projects ||
+    (f.projectsCount !== null && f.projectsCount > 0) ||
+    (f.spacesCount !== null && f.spacesCount > 0),
   "start:apps": (f) => !!f.values?.apps,
   "start:ai": (f) =>
     !!f.values?.ai || (f.agentsConnected !== null && f.agentsConnected > 0),

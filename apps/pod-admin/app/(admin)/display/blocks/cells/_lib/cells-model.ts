@@ -1,5 +1,5 @@
 /**
- * Display › Cells, the pure half: every cell this pod can draw and where
+ * Building blocks › Cells, the pure half: every cell this pod can draw and where
  * each is used.
  *
  * Reads (each its own door, a failed one said as such):
