@@ -197,14 +197,10 @@ export function isWriteThatBindsSession(
  * nothing may begin); a dead or foreign one only where the write binds it.
  */
 export function refusesHeaderSession(
-  code: SessionHandleVerdictCode,
+  _code: SessionHandleVerdictCode,
   method: string | undefined,
   path: string | undefined
 ): boolean {
-  if (code === "SESSION_UNREAD") {
-    const m = (method ?? "").toUpperCase();
-    return !(m === "GET" || m === "HEAD" || m === "OPTIONS");
-  }
   return isWriteThatBindsSession(method, path);
 }
 
