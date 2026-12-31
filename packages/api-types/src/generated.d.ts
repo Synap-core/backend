@@ -8134,6 +8134,13 @@ export interface UIPreferences {
 	 * them out.
 	 */
 	declinedSetupOffers?: string[];
+	/**
+	 * When the Control Plane told this pod it recorded the person's Synap Cloud
+	 * access itself, at their invite's acceptance (ISO instant). Written by the
+	 * accept door; the invite's Done screen hides "Link Synap Cloud" when set.
+	 * Absent = unknown: the step is offered.
+	 */
+	cloudLinkRecordedAt?: string;
 }
 /** `uiPreferences.console`: the person's own "Show pod operations" choice. */
 export interface ConsoleViewPreferences {
@@ -8348,6 +8355,127 @@ export type SkillInputMap = {
 	accounts?: SkillInputMapAccounts;
 	params: Record<string, SkillInputMapValue>;
 };
+declare const KIND_RELEVANCES: readonly [
+	"own",
+	"used",
+	"other"
+];
+export type KindRelevance = (typeof KIND_RELEVANCES)[number];
+/**
+ * Filter definition for entity queries
+ */
+export interface EntityFilter {
+	field: string;
+	operator: FilterOperator;
+	/**
+	 * The link a `relation` filter asks about (`VIEW_FILTER_RELATION_FIELD`):
+	 * its type, `out` (the thing is the source) or `in`, and what the other end
+	 * must be (a kind's slug, one of some statuses).
+	 */
+	relation?: {
+		direction: "in" | "out";
+		kind?: string;
+		statuses?: string[];
+		type: string;
+	};
+	value?: unknown;
+}
+/**
+ * Sort rule for entity queries
+ */
+export interface SortRule {
+	field: string;
+	direction: "asc" | "desc";
+}
+/**
+ * Query definition for structured views
+ * Defines which entities to show and how to filter them
+ *
+ * NOTE: profileIds/profileSlugs are now stored in views.scopeProfileIds
+ * This query structure only contains filters, sorts, search, pagination, and groupBy
+ */
+export interface EntityQuery {
+	/** @deprecated - Profile IDs now stored in views.scopeProfileIds */
+	profileIds?: string[];
+	/** @deprecated - Profile slugs now stored in views.scopeProfileIds (resolved to IDs) */
+	profileSlugs?: string[];
+	/** @deprecated - Use profileSlugs instead, which is also deprecated */
+	entityTypes?: string[];
+	/** Specific entity IDs (for fixed sets) */
+	entityIds?: string[];
+	/** Filter conditions */
+	filters?: EntityFilter[];
+	/** Sort rules (multiple sorts supported) */
+	sorts?: SortRule[];
+	/** Full-text search query */
+	search?: string;
+	/** Maximum number of entities to return */
+	limit?: number;
+	/** Offset for pagination */
+	offset?: number;
+	/** Group by field (for kanban, timeline) */
+	groupBy?: string;
+}
+declare const VIEW_FILTER_OPERATORS: readonly [
+	"equals",
+	"not_equals",
+	"contains",
+	"not_contains",
+	"starts_with",
+	"in",
+	"not_in",
+	"greater_than",
+	"greater_than_or_equal",
+	"less_than",
+	"less_than_or_equal",
+	"is_empty",
+	"is_not_empty"
+];
+/** A view filter operator. Derived from {@link VIEW_FILTER_OPERATORS}. */
+export type FilterOperator = (typeof VIEW_FILTER_OPERATORS)[number];
+declare const ViewFilterSchema: z.ZodPreprocess<z.ZodObject<{
+	field: z.ZodString;
+	operator: z.ZodEnum<{
+		contains: "contains";
+		equals: "equals";
+		greater_than: "greater_than";
+		greater_than_or_equal: "greater_than_or_equal";
+		in: "in";
+		is_empty: "is_empty";
+		is_not_empty: "is_not_empty";
+		less_than: "less_than";
+		less_than_or_equal: "less_than_or_equal";
+		not_contains: "not_contains";
+		not_equals: "not_equals";
+		not_in: "not_in";
+		starts_with: "starts_with";
+	}>;
+	relation: z.ZodOptional<z.ZodObject<{
+		direction: z.ZodEnum<{
+			in: "in";
+			out: "out";
+		}>;
+		kind: z.ZodOptional<z.ZodString>;
+		statuses: z.ZodOptional<z.ZodArray<z.ZodString>>;
+		type: z.ZodString;
+	}, z.core.$strict>>;
+	value: z.ZodOptional<z.ZodUnknown>;
+}, z.core.$strip>, unknown>;
+export type ViewFilter = z.infer<typeof ViewFilterSchema>;
+/** A stored filter that could not be repaired into the grammar, and why. */
+export interface DroppedViewFilter {
+	filter: unknown;
+	reason: string;
+}
+export interface RecordClause {
+	/**
+	 * The kind (or role) the record must be. Required by a `properties.<slug>`
+	 * filter: fields are declared per kind.
+	 */
+	profileSlug?: string;
+	/** All must hold. */
+	filters: ViewFilter[];
+}
 declare const WORKER_SIZES: readonly [
 	"per_thing",
 	"per_moment"
@@ -8441,6 +8569,13 @@ export interface AutomationTriggerConfig {
 	 * REJECTED at the door — both compare by identity and can never match.
 	 */
 	filters?: Record<string, unknown>;
+	/**
+	 * "...and the RECORD matches": view filters read against the record the
+	 * event is about, when the event is checked, under the owner's visibility.
+	 * `filters` above says what just happened; this says what the record is.
+	 * Grammar and reader: `readTriggerRecordClause` (./record-clause.ts).
+	 */
+	record?: RecordClause;
 	/**
 	 * Whose events a POD-WIDE automation answers to: `me` (default — its person's
 	 * own events, its person's agents' included) or `everyone` (any pod member's,
@@ -14915,89 +15050,6 @@ export type InboundArrival = {
  * the caller sent). Absent when the refusal is not a validation one.
  */
 export type FieldErrors = Record<string, string[]>;
-declare const KIND_RELEVANCES: readonly [
-	"own",
-	"used",
-	"other"
-];
-export type KindRelevance = (typeof KIND_RELEVANCES)[number];
-declare const VIEW_FILTER_OPERATORS: readonly [
-	"equals",
-	"not_equals",
-	"contains",
-	"not_contains",
-	"starts_with",
-	"in",
-	"not_in",
-	"greater_than",
-	"greater_than_or_equal",
-	"less_than",
-	"less_than_or_equal",
-	"is_empty",
-	"is_not_empty"
-];
-/** A view filter operator. Derived from {@link VIEW_FILTER_OPERATORS}. */
-export type FilterOperator = (typeof VIEW_FILTER_OPERATORS)[number];
-/** A stored filter that could not be repaired into the grammar, and why. */
-export interface DroppedViewFilter {
-	filter: unknown;
-	reason: string;
-}
-/**
- * Filter definition for entity queries
- */
-export interface EntityFilter {
-	field: string;
-	operator: FilterOperator;
-	/**
-	 * The link a `relation` filter asks about (`VIEW_FILTER_RELATION_FIELD`):
-	 * its type, `out` (the thing is the source) or `in`, and what the other end
-	 * must be (a kind's slug, one of some statuses).
-	 */
-	relation?: {
-		direction: "in" | "out";
-		kind?: string;
-		statuses?: string[];
-		type: string;
-	};
-	value?: unknown;
-}
-/**
- * Sort rule for entity queries
- */
-export interface SortRule {
-	field: string;
-	direction: "asc" | "desc";
-}
-/**
- * Query definition for structured views
- * Defines which entities to show and how to filter them
- *
- * NOTE: profileIds/profileSlugs are now stored in views.scopeProfileIds
- * This query structure only contains filters, sorts, search, pagination, and groupBy
- */
-export interface EntityQuery {
-	/** @deprecated - Profile IDs now stored in views.scopeProfileIds */
-	profileIds?: string[];
-	/** @deprecated - Profile slugs now stored in views.scopeProfileIds (resolved to IDs) */
-	profileSlugs?: string[];
-	/** @deprecated - Use profileSlugs instead, which is also deprecated */
-	entityTypes?: string[];
-	/** Specific entity IDs (for fixed sets) */
-	entityIds?: string[];
-	/** Filter conditions */
-	filters?: EntityFilter[];
-	/** Sort rules (multiple sorts supported) */
-	sorts?: SortRule[];
-	/** Full-text search query */
-	search?: string;
-	/** Maximum number of entities to return */
-	limit?: number;
-	/** Offset for pagination */
-	offset?: number;
-	/** Group by field (for kanban, timeline) */
-	groupBy?: string;
-}
 declare const EVENT_ACTIONS: readonly [
 	"create",
 	"update",
@@ -39057,6 +39109,12 @@ export type InviteAccepted = {
 } | {
 	/** An ownership invite: the person now owns the pod. */
 	becameOwner?: true;
+	/**
+	 * The Control Plane recorded the person's access itself (they signed in
+	 * through Synap Cloud), so "Link Synap Cloud" is already done. Absent
+	 * when it did not: the person keeps that step.
+	 */
+	cloudLinked?: true;
 	/** The spaces open to the pod, which the person is now in. */
 	spaces?: Array<{
 		id: string;
@@ -39250,6 +39308,10 @@ export interface PublicCopyStatus {
 	 * (its owner, signed in)? False for every other availability.
 	 */
 	canAllowInSpace: boolean;
+	/** `allowed`: may this person turn public copies off again in that space? */
+	canTurnOffInSpace: boolean;
+	/** `policy_denies` for anybody else: the owner's name, who can allow them. */
+	askWho: string | null;
 	/**
 	 * Do this space's public pages answer at all? A live copy in a space whose
 	 * public pages are off reads as "unavailable" to everyone. Null when
@@ -39341,6 +39403,20 @@ export interface PageShareListing {
 	people: PageSharePerson[];
 	truncated: boolean;
 }
+/** One declared read, as the person about to send the page is told of it. */
+export interface PublishedReadPlan {
+	op: string;
+	/** The kind of record it lists, when it names one. */
+	kind: string | null;
+	/** That kind as the page's space calls it. */
+	kindName: string | null;
+	/** The role it keeps to, when it names one. */
+	role: string | null;
+	/** The most it lists, when it says. */
+	limit: string | null;
+	/** A copy made now would hold its answer; false = left out of every copy. */
+	goesOut: boolean;
+}
 /** A column every record has, named by the reader's language. */
 export type CoreColumn = "created" | "title" | "updated";
 /** What a copy would hold, shown before it goes. */
@@ -39426,6 +39502,32 @@ export interface LooseViewCopy {
 	/** Who sent it, by name; null when the account has none. */
 	sentBy: string | null;
 	sharedAt: Date | null;
+}
+export interface PageSendingVersion {
+	id: string;
+	/** Its place in the page's history. */
+	number: number;
+	createdAt: Date;
+	/** It holds the page exactly as it is now. */
+	isCurrent: boolean;
+}
+export interface PageSending {
+	/** What it is a part of, so it is not sent on its own; null = a page to send. */
+	partOf: "look" | null;
+	/** Null: the page never said what it reads, so a copy of it holds no data. */
+	reads: PublishedReadPlan[] | null;
+	/** Null, like the rest, for whoever does not send the page. */
+	versions: {
+		/** What a person is sent. Null: the page has no version yet. */
+		newest: PageSendingVersion | null;
+		/** What the public is sent instead, when the page has a release. */
+		released: (PageSendingVersion & {
+			releaseNumber: number;
+		}) | null;
+		/** The page's text as it is now, counted by its writes. */
+		revision: number;
+	} | null;
+	pageFingerprint: string | null;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -69694,6 +69796,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				description: string | null;
 				harness: string;
+				installPackage: string | null;
 				mark: string | null;
 				name: string;
 				slug: string;
@@ -81122,6 +81225,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: SharedPage;
 		}>;
+		pageSending: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageSending;
+		}>;
 		policyChangeEffect: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -81143,6 +81253,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reasoning?: string | undefined;
 				resourceId: string;
 				resourceType: "document" | "entity" | "project" | "view";
+				shown?: {
+					pageFingerprint: string;
+					versionId: string;
+				} | undefined;
 			};
 			meta: object;
 			output: PublishResult;
@@ -81353,6 +81467,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 				email: string;
 				expiresAt?: unknown;
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				versionId: string;
 			};
@@ -81450,6 +81565,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updatePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				shareId: string;
 				versionId: string;

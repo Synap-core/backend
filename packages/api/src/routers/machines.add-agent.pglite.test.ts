@@ -308,7 +308,13 @@ describe("machines.addAgent — the click", () => {
   });
 
   it("offers the installed agent templates by name", async () => {
-    const card = { description: null, tags: [], worker: true, mark: null };
+    const card = {
+      description: null,
+      tags: [],
+      worker: true,
+      mark: null,
+      installPackage: null,
+    };
     expect(await caller(HUMAN).agentTemplates()).toEqual([
       {
         slug: "claude-code",

@@ -1550,6 +1550,9 @@ export async function replaceSlot(input: {
  * (`entities.setEntityRenderer` → `entities.system_data.renderer`; the
  * per-object targets of `synap_promote_cell_to_renderer`). Callers have
  * floored the object and passed their own gate: this does no authorization.
+ * A Home (`setScopeHome`) and a playbook's page given by a template
+ * (`playbooks/playbook-page.ts`) are this same write; a Home takes the
+ * `wholeSlot`, whatever kind of look it held.
  * A cell lives in a space: with no `workspaceId` nothing is attached and the
  * answer says so (`attached: false`).
  */
@@ -1561,6 +1564,10 @@ export async function replaceDetailCellLook(input: {
   ownerUserId: string;
   agentUserId?: string | null;
   proposalId?: string | null;
+  /** Replace every look of the slot (a view, a document), not only a cell. */
+  wholeSlot?: true;
+  /** The caller's own write on the same transaction (`replaceSlot`). */
+  alsoInTx?: (tx: DbOrTx) => Promise<void>;
 }): Promise<{ attached: boolean; surface?: SurfaceRef; removed: number }> {
   const { cellKey, workspaceId } = input;
   const surface: SurfaceRef | null =
@@ -1569,7 +1576,7 @@ export async function replaceDetailCellLook(input: {
     anchor: input.anchor,
     slot: "detail",
     surface,
-    toType: "cell_instance",
+    ...(input.wholeSlot ? {} : { toType: "cell_instance" as const }),
     makeSurface: async (tx) => {
       await tx.insert(cellInstances).values({
         id: surface!.id,
@@ -1587,6 +1594,7 @@ export async function replaceDetailCellLook(input: {
       agentUserId: input.agentUserId ?? null,
       proposalId: input.proposalId ?? null,
     },
+    alsoInTx: input.alsoInTx,
   });
   return surface
     ? { attached: true, surface, removed }

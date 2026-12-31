@@ -279,6 +279,7 @@ const SHARED_FOR_DEPENDENTS = [
   /^scripts\/ci\/dependent-root\//,
   /^scripts\/ci\/dependents-typecheck\.mjs$/,
   /^scripts\/ci\/person-doors\.mjs$/,
+  /^scripts\/ci\/official-agents\.mjs$/,
   /^packages\/api\/src\/routers\/person-doors\.json$/,
   /^scripts\/layout\//,
   /^\.github\/actions\/monorepo-setup\//,
