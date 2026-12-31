@@ -52,6 +52,7 @@ import {
   NOT_KEPT_BY_A_PERSON,
   NOT_PARTLY_APPLIED,
   retireProposalsSatisfiedBy,
+  personalRequestSql,
 } from "@synap/database";
 import type { FailureErrorClass } from "@synap-core/types/failures";
 import { createLogger } from "@synap-core/core";
@@ -654,6 +655,7 @@ export async function expireUnansweredRequests(
         }).returning({
           id: proposals.id,
           sessionId: proposals.sessionId,
+          personal: drizzleSql<boolean>`${personalRequestSql()}`,
           // Only the staged-file key the blob discard reads, never the payload.
           sourceFile: drizzleSql<unknown>`${proposals.data} -> 'sourceFile'`,
         });
@@ -669,7 +671,11 @@ export async function expireUnansweredRequests(
     moved,
     ended.map((r) => ({ id: r.id, data: { sourceFile: r.sourceFile } }))
   );
-  await tellRoomsOfUnanswered(ended, now);
+  // A room is read by more than the person: their requests are not counted.
+  await tellRoomsOfUnanswered(
+    ended.filter((r) => !r.personal),
+    now
+  );
   logger.info(
     { expired: moved.length, proposalIds: moved },
     "expired requests nobody decided in time (unanswered)"

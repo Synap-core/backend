@@ -2773,6 +2773,7 @@ async function readLastDecision(
     .where(
       and(
         eq(proposals.sessionId, sessionId),
+        personalRequestVisibleWhere(userId),
         inArray(proposals.status, [
           ProposalStatus.APPROVED,
           ProposalStatus.REJECTED,
