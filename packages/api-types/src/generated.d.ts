@@ -6104,7 +6104,7 @@ export type InboundSourceService = (typeof INBOUND_SOURCE_SERVICES)[number];
 /**
  * Per-user presentation and explicit-open state for user-facing resources.
  */
-export type UserResourceType = "entity" | "inbox_item" | "view";
+export type UserResourceType = "document" | "entity" | "inbox_item" | "playbook" | "project" | "session" | "track" | "view" | "workspace";
 export type ResourceSemanticSize = "large" | "medium" | "small";
 export type OnboardingJourneyStatus = "active" | "completed" | "dismissed" | "offered" | "paused";
 export interface OnboardingJourneyProgressRecord {
@@ -80646,7 +80646,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		open: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
 				resourceId: string;
-				resourceType: "entity" | "view";
+				resourceType: "document" | "entity" | "playbook" | "project" | "session" | "track" | "view" | "workspace";
 			};
 			meta: object;
 			output: {
