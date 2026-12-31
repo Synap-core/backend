@@ -870,9 +870,7 @@ export async function buildSyncGraphOperations(
   /** Refs of a personal connection's items matched to a record others read: nothing is written on it. */
   const privateHeld = new Set<string>();
   const personal = await privateMatchingFor(ctx);
-  const pre = personal
-    ? await prefetchMatches(read.entities, handlers, ctx, personal)
-    : null;
+  if (personal) await primeMatches(read.entities, handlers, ctx, personal);
   for (const e of read.entities) {
     if (
       personal &&
@@ -881,7 +879,7 @@ export async function buildSyncGraphOperations(
       privateHeld.add(e.ref);
       continue;
     }
-    const match = await findMatch(e, handlers, ctx, personal, pre?.get(e.ref));
+    const match = await findMatch(e, handlers, ctx, personal);
     if (match.held) {
       privateHeld.add(e.ref);
       continue;
@@ -1042,35 +1040,32 @@ interface ItemMatch {
   held: string | null;
 }
 
-type Candidates = Pick<ItemMatch, "knownId" | "adopted" | "strongId">;
-
 /**
- * A personal connection's page: every candidate record of its items read
- * once, and the one question asked of all of them together (`prime`), so the
- * readers' reads are made once per page, not once per record.
+ * A personal connection's page: the candidate records of its items are read
+ * ahead and the one question is asked of all of them together (`prime`), so
+ * the readers' reads are made once per page, not once per record. The matching
+ * itself stays item by item (a record an earlier item made is one a later item
+ * may match), each answered from the batch when its candidate was primed.
  */
-async function prefetchMatches(
+async function primeMatches(
   entities: readonly SyncGraphEntity[],
   handlers: SyncKindHandler[],
   ctx: SyncKindContext,
   personal: PrivateMatching
-): Promise<Map<string, Candidates>> {
-  const out = new Map<string, Candidates>();
+): Promise<void> {
   const reader = await readerOfOwner(ctx);
+  const ids: Array<string | null> = [];
   for (const e of entities) {
-    out.set(e.ref, {
-      knownId: await linkIdempotency(ctx.owner, e.identity.source).lookup(
+    ids.push(
+      await linkIdempotency(ctx.owner, e.identity.source).lookup(
         e.identity.source,
         e.identity.externalId
       ),
-      adopted: await findExistingAcross(handlers, e, ctx),
-      strongId: await strongIdentityMatch(e, reader, true),
-    });
+      await findExistingAcross(handlers, e, ctx),
+      await strongIdentityMatch(e, reader, true)
+    );
   }
-  await personal.prime(
-    [...out.values()].flatMap((c) => [c.knownId, c.adopted, c.strongId])
-  );
-  return out;
+  await personal.prime(ids);
 }
 
 /**
@@ -1084,9 +1079,7 @@ async function findMatch(
   e: SyncGraphEntity,
   handlers: SyncKindHandler[],
   ctx: SyncKindContext,
-  personal: PrivateMatching | null,
-  /** The candidates `prefetchMatches` read for the whole page, instead of reading them here. */
-  pre?: Candidates
+  personal: PrivateMatching | null
 ): Promise<ItemMatch> {
   const out: ItemMatch = {
     knownId: null,
@@ -1112,7 +1105,7 @@ async function findMatch(
     ],
   ];
   for (const [way, find] of ways) {
-    const id = pre ? pre[way] : await find();
+    const id = await find();
     if (!id) continue;
     if (!personal) {
       out[way] = id;
@@ -1769,9 +1762,7 @@ export async function upsertSyncGraph(
   // matched to one are held here, with the edges that touch them.
   const personal = await privateMatchingFor(ctx);
   const privateHeld = new Set<string>();
-  const pre = personal
-    ? await prefetchMatches(graph.entities, handlers, ctx, personal)
-    : null;
+  if (personal) await primeMatches(graph.entities, handlers, ctx, personal);
 
   // Each item's own record lands first, so what is extracted from it can name
   // its chain.
@@ -1792,7 +1783,7 @@ export async function upsertSyncGraph(
     }
     // Kind dedup BEFORE the upsert: an adopted entity gets the provider link, so
     // the upsert's exact external-link step lands on it instead of creating.
-    const match = await findMatch(e, handlers, ctx, personal, pre?.get(e.ref));
+    const match = await findMatch(e, handlers, ctx, personal);
     if (match.held) {
       privateHeld.add(e.ref);
       continue;
