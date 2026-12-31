@@ -30,7 +30,7 @@ import {
   GrantRoleRepository,
   TeamRoleRefusal,
 } from "../repositories/grant-role-repository.js";
-import { roleAnswerOf, teamRoleOf } from "./team-roles.js";
+import { roleAnswerOf, teamRoleOf, teamRoleWriteRefusal } from "./team-roles.js";
 import { pgliteTableDdl } from "../testing/pglite-table-ddl.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -536,5 +536,71 @@ describe("the write door keeps seats and roles together", () => {
         owner
       )
     );
+  });
+});
+
+describe("an owner is never limited by a nearer seat", () => {
+  // OLA owns SPACE and also holds a project seat on a role that only reads
+  // jobs: the nearest seat is the project's, and it must not narrow an owner.
+  async function ownerWithLimitedProjectSeat(podOwner: boolean) {
+    const crew = await repo.create(ADMIN, crewInput);
+    await seat("workspace_members", SPACE, podOwner ? BEN : OLA, "owner");
+    if (podOwner)
+      await q(
+        `INSERT INTO pod_members (user_id, pod_role) VALUES ($1, 'owner')`,
+        [BEN]
+      );
+    await seat("project_members", PROJECT, podOwner ? BEN : OLA, "viewer");
+    await repo.assignToSeat(
+      {
+        kind: "project",
+        projectId: PROJECT,
+        userId: podOwner ? BEN : OLA,
+      },
+      crew
+    );
+    return podOwner ? BEN : OLA;
+  }
+  const place = { workspaceId: SPACE, projectId: PROJECT };
+
+  it("the space's owner goes ahead whatever their project seat says", async () => {
+    const owner = await ownerWithLimitedProjectSeat(false);
+    const held = await roleAnswerOf(db, "record.delete", owner, place);
+    expect(held?.answer).toBe("goes_ahead");
+    expect(
+      await teamRoleWriteRefusal(db, {
+        personId: owner,
+        requests: [
+          {
+            subject: "entity",
+            qualifier: "note",
+            action: "delete",
+            workspaceId: SPACE,
+            projectIds: [PROJECT],
+          },
+        ],
+      })
+    ).toBeNull();
+  });
+
+  it("the pod's owner goes ahead too, in a space they hold no seat in", async () => {
+    const owner = await ownerWithLimitedProjectSeat(true);
+    const held = await roleAnswerOf(db, "record.delete", owner, {
+      workspaceId: OTHER,
+      projectId: PROJECT,
+    });
+    expect(held?.answer).toBe("goes_ahead");
+  });
+
+  it("CONTROL: the same limited project seat does limit a plain editor", async () => {
+    const crew = await repo.create(ADMIN, crewInput);
+    await seat("workspace_members", SPACE, ANA, "editor");
+    await seat("project_members", PROJECT, ANA, "editor");
+    await repo.assignToSeat(
+      { kind: "project", projectId: PROJECT, userId: ANA },
+      crew
+    );
+    const held = await roleAnswerOf(db, "record.delete", ANA, place);
+    expect(held?.answer).toBe("never");
   });
 });
