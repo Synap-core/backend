@@ -29,7 +29,13 @@
  */
 
 import { db, tools, eq, drizzleSql } from "@synap/database";
-import { ensureExternalChannel, insertChannelMessage } from "@synap/database";
+import {
+  insertChannelMessage,
+  MessageAuthorType,
+  mirrorMessageToBoundExternal,
+  outsideChannelRef,
+  ownExternalChannel,
+} from "@synap/database";
 import { recordChannelOrigin } from "../channels/channel-origin.js";
 import { deterministicUuidV5 } from "@synap/events/deterministic-uuid";
 import { createLogger } from "@synap-core/core";
@@ -83,6 +89,11 @@ export interface RunMailFeedResult {
   posted?: number;
   skippedMuted?: number;
   deniedDropped?: number;
+  /**
+   * false: the posts went out to the channel but are not kept on the pod
+   * (the account holds no conversation of its own for it).
+   */
+  kept?: boolean;
 }
 
 // ── Pure helpers (unit-tested) ─────────────────────────────────────────────────
@@ -318,20 +329,33 @@ export async function runMailFeed(): Promise<RunMailFeedResult> {
   // Resolve the Discord-bound feed channel ONCE (find-or-create), reused for
   // every post below. `branchPurpose:'team'` is what the mirror's fail-closed
   // allowlist requires; ensureExternalChannel upgrades a null-purpose row to team.
-  const { channelId: feedChannelId, created: feedChannelCreated } =
-    await ensureExternalChannel({
-      provider: "discord",
-      externalId: mailFeed.channelId,
-      userId: owner,
-      workspaceId,
-      title: "Mail feed",
-      branchPurpose: "team",
-    });
+  // A conversation is its owner's: when the account holds none for this
+  // channel, the posts still go out and nothing is kept on the pod.
+  const feedArgs = {
+    provider: "discord",
+    externalId: mailFeed.channelId,
+    userId: owner,
+    workspaceId,
+    title: "Mail feed",
+    branchPurpose: "team",
+  };
+  const feed = await ownExternalChannel(feedArgs);
+  const feedChannelId = feed?.channelId ?? null;
+  const feedChannelCreated = feed?.created ?? false;
+  /** Post without keeping: the same mirror and firewall, no row. */
+  const sendOnly = async (content: string): Promise<boolean> =>
+    (
+      await mirrorMessageToBoundExternal({
+        channel: outsideChannelRef(feedArgs),
+        content,
+        authorType: MessageAuthorType.BOT,
+      })
+    ).mirrored;
   // ORIGIN at birth — `source(mail-feed) --produced--> channel`. The second
   // external door (`ensureExternalChannel`) lives in @synap/database and cannot
   // reach the api-side `createLinks` one door, so the api-side CALLER stamps the
   // edge using the `created` flag that door already returns.
-  if (feedChannelCreated) {
+  if (feedChannelId && feedChannelCreated) {
     await recordChannelOrigin({
       channelId: feedChannelId,
       workspaceId: workspaceId ?? null,
@@ -361,6 +385,10 @@ export async function runMailFeed(): Promise<RunMailFeedResult> {
     }
 
     try {
+      if (!feedChannelId) {
+        if (await sendOnly(buildMailMessage(email, t))) posted += 1;
+        continue;
+      }
       const { inserted } = await insertChannelMessage({
         id: mailMessageId(feedChannelId, email.id),
         channelId: feedChannelId,
@@ -391,17 +419,30 @@ export async function runMailFeed(): Promise<RunMailFeedResult> {
   const suggestion =
     failed.length === 0 ? suggestMuteCategory(processedCategories) : null;
   if (suggestion && !mutedCategories.includes(suggestion)) {
-    await insertChannelMessage({
-      channelId: feedChannelId,
-      content: `Most of this batch was **${suggestion}**. Mute it with \`/mail-feed mute:${suggestion}\` if it's noise.`,
-      userId: owner,
-      metadata: { mailFeed: true, muteSuggestion: suggestion },
-    }).catch((err) => logger.warn({ err }, "mute-suggestion post failed"));
+    const content = `Most of this batch was **${suggestion}**. Mute it with \`/mail-feed mute:${suggestion}\` if it's noise.`;
+    await (
+      feedChannelId
+        ? insertChannelMessage({
+            channelId: feedChannelId,
+            content,
+            userId: owner,
+            metadata: { mailFeed: true, muteSuggestion: suggestion },
+          })
+        : sendOnly(content)
+    ).catch((err) => logger.warn({ err }, "mute-suggestion post failed"));
   }
 
   logger.info(
-    { processed: surviving.length, posted, skippedMuted, deniedDropped },
-    "mail feed run complete"
+    {
+      processed: surviving.length,
+      posted,
+      skippedMuted,
+      deniedDropped,
+      kept: feedChannelId !== null,
+    },
+    feedChannelId
+      ? "mail feed run complete"
+      : "mail feed run complete: posted to the channel, not kept on the pod"
   );
 
   return {
@@ -409,6 +450,7 @@ export async function runMailFeed(): Promise<RunMailFeedResult> {
     posted,
     skippedMuted,
     deniedDropped,
+    ...(feedChannelId ? {} : { kept: false }),
   };
 }
 

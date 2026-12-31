@@ -37,7 +37,7 @@ vi.mock("@synap/database", (importOriginal) =>
         }),
       }),
     },
-    ensureExternalChannel: async () => ({ channelId: "ch-1", created: false }),
+    ownExternalChannel: async () => ({ channelId: "ch-1", created: false }),
     insertChannelMessage: async (m: {
       id?: string;
       metadata: { gmailId?: string };

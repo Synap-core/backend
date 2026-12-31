@@ -40,7 +40,10 @@ import {
   ensureWorkspaceGroupChannel,
   ensureProactiveFeedChannel,
 } from "./personal-channel.js";
-import { ensureExternalChannel } from "@synap/database";
+import {
+  ensureExternalChannel,
+  ExternalChannelHeldError,
+} from "@synap/database";
 import {
   recordChannelOrigin,
   type ChannelOrigin,
@@ -372,6 +375,12 @@ export async function resolveOrCreateChannel(
       branchPurpose,
       contextObjectType,
       contextObjectId,
+    }).catch((err: unknown) => {
+      // A conversation is its owner's: this one can't be the caller's yet.
+      if (err instanceof ExternalChannelHeldError) {
+        throw new TRPCError({ code: "CONFLICT", message: err.message });
+      }
+      throw err;
     });
     if (created && origin) {
       await recordChannelOrigin({
