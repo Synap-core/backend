@@ -12,8 +12,8 @@
  * (`recordCellVersion`, `cell-versions.ts`, migration 0480). Versions are only
  * ever added. Who makes a version live (founder, 6 and 7 Dec 2026): an owner
  * or admin of the cell's space, a pod admin for a pod-wide cell; an agent
- * always proposes (the floor at the top of `defineCell`). This writer does not
- * check the person: its callers do (`cell-live-rule.ts` names them). The
+ * where the pod's settings let it (30 Dec 2026), else it proposes. This writer
+ * judges nobody, agent or person: its callers do (`cell-live-rule.ts`). The
  * direct doors ask the governance gate, which asks `manage` of a person for
  * `cell/define`; an approval asks `cellLiveRefusal` of the approver; the
  * install doors (`trustLevel: "installed"`) keep their own gates. A tripwire
@@ -623,22 +623,6 @@ function normalizeStringList(
   return cleaned.length > 0 ? cleaned : null;
 }
 
-/** Machine-readable reason on the refusal below. */
-export const AGENT_CELL_REQUIRES_PROPOSAL =
-  "AGENT_CELL_REQUIRES_PROPOSAL" as const;
-
-export class AgentCellRequiresProposalError extends Error {
-  readonly code = AGENT_CELL_REQUIRES_PROPOSAL;
-  constructor(readonly cellName: string) {
-    super(
-      `An agent cannot define the cell '${cellName}' directly. Define it with ` +
-        `synap_create_cell (REST: POST /api/hub/cells/define) — it is filed as ` +
-        `a proposal — and it materializes once a person approves it.`
-    );
-    this.name = "AgentCellRequiresProposalError";
-  }
-}
-
 export interface DefinedCell {
   id: string;
   typeKey: string;
@@ -656,13 +640,6 @@ export interface DefinedCell {
 }
 
 export async function defineCell(input: DefineCellInput): Promise<DefinedCell> {
-  // D1 floor: an agent never defines a cell directly, whichever door it came
-  // through (hub /cells/install and an unattributed /cells/define had no gate).
-  // The governed doors propose before reaching here; an approved proposal is
-  // materialised by the human approving it, outside the acting-agent scope.
-  if (getActingAgentUserId()) {
-    throw new AgentCellRequiresProposalError(input.name);
-  }
   const placeOn = input.placeOn;
   if (input.tx) {
     if (placeOn) {
@@ -1004,17 +981,21 @@ async function writeCell(
   // `installed` (it re-approves the egress too, so it wins over the demotion).
   // Any other write demotes: a changed egress to `generated` (above), and an
   // `installed` row to `generated` (its content is no longer what the person
-  // installed). A `trusted` or `generated` row otherwise keeps its level.
+  // installed). A `trusted` or `generated` row otherwise keeps its level,
+  // except under an agent's own write: nobody read that code, so it is
+  // `generated` whatever the row was.
   const trustUpdate =
     input.trustLevel === "installed"
       ? { trustLevel: "installed" as const }
       : "trustLevel" in trustDemotion
         ? trustDemotion
-        : {
-            trustLevel: drizzleSql<
-              "trusted" | "installed" | "generated"
-            >`CASE WHEN ${widgetDefinitions.trustLevel} = 'installed' THEN 'generated' ELSE ${widgetDefinitions.trustLevel} END`,
-          };
+        : getActingAgentUserId()
+          ? { trustLevel: "generated" as const }
+          : {
+              trustLevel: drizzleSql<
+                "trusted" | "installed" | "generated"
+              >`CASE WHEN ${widgetDefinitions.trustLevel} = 'installed' THEN 'generated' ELSE ${widgetDefinitions.trustLevel} END`,
+            };
 
   // ONE instant for the insert's timestamps, set here rather than left to the
   // column default: `now()` has microsecond precision, the `Date` the write

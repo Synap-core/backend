@@ -117,6 +117,7 @@ const SPACE_FIELD_OPERATIONS = new Set([
   "set_primary_surface",
   "set_identity_icon",
   "set_intelligence_service",
+  "set_pod_visibility",
 ]);
 
 /**
@@ -335,6 +336,7 @@ export function proposalHeading(
     buildObjectActionTitle({
       action,
       objectKind: kind,
+      ofRecord: p.targetType === "entity",
       objectName: name ?? undefined,
     });
   return {

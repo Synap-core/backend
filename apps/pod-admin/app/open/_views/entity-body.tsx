@@ -33,11 +33,12 @@
  * Its detail (the fields and prose) is the entity-detail SLOT: when the one
  * renderer resolution picks a detail cell the pod can run (`RenderedObject`),
  * that cell draws it in the module frame; otherwise the planned fields below.
- * When it opens on a PAGE attached to it (an HTML page in its `detail` slot,
- * or its kind's attached page: `presentation.detail: attached-page`, a
- * design's variants), the page RUNS full width in the isolated frame
- * (`AttachedPageLook`), between its facts and its prose: the status and the
- * facts first, the page, then the long text.
+ * A page chosen for it (an HTML page in its `detail` slot, or its kind's
+ * attached page: `presentation.detail: attached-page`, a design's variants) is
+ * its whole page (`ObjectVersions`), never drawn here on its full page. Where
+ * an object has one version only (the beside panel, an approved request), that
+ * page RUNS here in the isolated frame (`AttachedPageLook`), between the facts
+ * and the prose.
  *
  * Its surfaces (`SurfacesSection`, `surfaces.forObject`): the views,
  * boards, documents, HTML artifacts and cells attached to it, each a door;
@@ -286,34 +287,6 @@ export function entityBodyDocumentId(
     data.profile?.uiHints
   );
   return bodyIsMedia ? null : entity.documentId;
-}
-
-/**
- * The record's own look with no page around it: its planned fields, then
- * the fields that read in full. What stands in for an entity's PAGE cell
- * that does not draw it or cannot run (`EntityView`), as the fields stand
- * in for any detail cell in `EntityBody`.
- */
-export function EntityOwnLook({
-  entity,
-  data,
-}: {
-  entity: LoadedEntity;
-  data: EntityPayload;
-}) {
-  const { plan, prose, proseKeys } = entityPageOf(entity, data);
-  return (
-    <>
-      <FieldList plan={plan} omit={proseKeys} />
-      {prose.map((field) => (
-        <ContentBlock
-          key={field.key}
-          title={field.label}
-          prepared={prepareContent(field.text, "markdown")}
-        />
-      ))}
-    </>
-  );
 }
 
 export function EntityBody({

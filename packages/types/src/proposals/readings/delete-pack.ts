@@ -8,7 +8,7 @@
 import {
   nounParams,
   resolveActionLabel,
-  resolveNoun,
+  resolveRecordNoun,
 } from "../../vocabulary/index.js";
 import { proposalsT } from "../copy.js";
 import { readDeletePack, type DeletePackKindCount } from "../item-pack.js";
@@ -26,9 +26,9 @@ export function deletePackTitle(
   if (!first?.kind || third || (second && !second.kind)) {
     return t("proposals.reading.deletePack.records", { verb, n: pack.total });
   }
-  const said = ({ kind, count }: DeletePackKindCount) => ({
+  const said = ({ kind, count, name }: DeletePackKindCount) => ({
     n: count,
-    ...nounParams(resolveNoun(kind!)),
+    ...nounParams(resolveRecordNoun(kind, { name })),
   });
   return second
     ? t("proposals.reading.capture.twoKinds", {

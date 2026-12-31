@@ -70,6 +70,48 @@ describe("connectAdvance", () => {
     // The press alone proves nothing without a connected read.
     expect(connectAdvance({ ...base, fresh: true, pressed: true })).toBe(false);
   });
+  it("a person from an app moves on once connected at the broker, whatever still waits", () => {
+    const fromApp = { ...base, appReturn: true, pendingInstall: true };
+    expect(connectAdvance(fromApp)).toBe(true);
+    // Without an app waiting, a pending install keeps the person here.
+    expect(connectAdvance({ ...fromApp, appReturn: false })).toBe(false);
+    // Nothing connected and nothing pending: stays.
+    expect(connectAdvance({ ...fromApp, pendingInstall: false })).toBe(false);
+  });
+  it("an add or a reconnect from an app needs the code-host press, as a connected read does", () => {
+    const fresh = {
+      ...base,
+      appReturn: true,
+      pendingInstall: true,
+      fresh: true,
+    };
+    expect(connectAdvance(fresh)).toBe(false);
+    expect(connectAdvance({ ...fresh, pressed: true, codeHost: true })).toBe(
+      true
+    );
+  });
+  it("a stale GitHub press mark advances a broker add from an app by nothing; only the code-host flow counts it", () => {
+    const add = {
+      ...base,
+      appReturn: true,
+      pendingInstall: true,
+      fresh: true,
+      pressed: true,
+    };
+    expect(connectAdvance(add)).toBe(false);
+    expect(connectAdvance({ ...add, codeHost: false })).toBe(false);
+    expect(connectAdvance({ ...add, codeHost: true })).toBe(true);
+  });
+  it("the Control Plane's error still wins over a pending app return", () => {
+    expect(
+      connectAdvance({
+        ...base,
+        appReturn: true,
+        pendingInstall: true,
+        result: { kind: "error", code: null },
+      })
+    ).toBe(false);
+  });
   it("the Control Plane's connected moves on at once, even before the read", () => {
     expect(
       connectAdvance({ ...base, fresh: true, result: { kind: "connected" } })

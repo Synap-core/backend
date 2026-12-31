@@ -22,6 +22,10 @@
  * A fact with no time in its key (a snapshot has no key, a CI run's key carries
  * a sha) is about the hold or Wait it would settle: its type and that ref.
  *
+ * NEVER AT ONCE: a verified copy of most facts arrives by itself, so a Wait
+ * stands in front of this door (`wait-before-asking.ts`), and it files only for
+ * a fact no verified copy settled by then.
+ *
  * ONE PROPOSAL PER FACT: keyed on the fact's key (its event id when it has
  * none) and the person, whatever the proposal's status (a declined one is not
  * asked again), filed under a transaction advisory lock on that key, so two
@@ -41,6 +45,7 @@ import {
   ProposalStatus,
   proposals,
   transitionProposal,
+  type SQL,
 } from "@synap/database";
 import { DAY_MS } from "@synap-core/types/time";
 import { createLogger } from "@synap-core/core";
@@ -66,10 +71,10 @@ export const ACCEPT_FACT_KEY = "unverifiedFact";
 export const ACCEPT_TARGET_KEY = "unverifiedTarget";
 
 /** The pod's own author marker on a proposal it files for a person. */
-const ACCEPT_FACT_AUTHOR = "system:unverified-fact" as const;
+export const ACCEPT_FACT_AUTHOR = "system:unverified-fact" as const;
 
 /** How far back a proposal of the same fact is looked for. */
-const DEDUPE_WINDOW_DAYS = 90;
+export const DEDUPE_WINDOW_DAYS = 90;
 
 /**
  * Does the pod act on a fact of this trust? An allow-list (`keyed`, `system`,
@@ -129,6 +134,37 @@ export const acceptFactDedupeKey = (
   eventId: string
 ): string => factKey ?? `event:${eventId}`;
 
+/** What a person is asked about once: the fact's target, its hold, or the fact. */
+export const acceptFactAbout = (input: {
+  factKey: string | null;
+  eventId: string;
+  type: string;
+  holdTarget?: string | null;
+}): { targetKey: string | null; about: string } => {
+  const targetKey =
+    acceptFactTarget(input.factKey) ??
+    (input.holdTarget ? `${input.type}|${input.holdTarget}` : null);
+  return {
+    targetKey,
+    about: targetKey ?? acceptFactDedupeKey(input.factKey, input.eventId),
+  };
+};
+
+/**
+ * One at a time per person and thing asked about, for the rest of `tx`: the
+ * second waits here, then finds the first one's row. (`hashtext` is the house
+ * form: 32-bit, and a collision only makes two unrelated facts take turns.)
+ */
+export async function lockAcceptFact(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  userId: string,
+  about: string
+): Promise<void> {
+  await tx.execute(
+    drizzleSql`SELECT pg_advisory_xact_lock(hashtext(${`accept-fact|${userId}|${about}`}))`
+  );
+}
+
 /** The stamps the pod writes on a recorded fact: never part of what is re-recorded. */
 const POD_STAMPS = [
   "trust",
@@ -154,9 +190,12 @@ export async function proposeAcceptFact(
   input: FileAcceptFactInput
 ): Promise<{ proposalId: string; created: boolean }> {
   const dedupeKey = acceptFactDedupeKey(input.factKey, input.eventId);
-  const targetKey =
-    acceptFactTarget(input.factKey) ??
-    (input.holdTarget ? `${input.fact.type}|${input.holdTarget}` : null);
+  const { targetKey, about } = acceptFactAbout({
+    factKey: input.factKey,
+    eventId: input.eventId,
+    type: input.fact.type,
+    holdTarget: input.holdTarget,
+  });
   const filing: CreatePendingProposalInput = {
     userId: input.userId,
     workspaceId: input.fact.workspaceId,
@@ -182,12 +221,7 @@ export async function proposeAcceptFact(
     notificationDescription: input.title,
   };
   const outcome = await db.transaction(async (tx) => {
-    // One filing at a time per fact and person: the second waits here, then
-    // finds the first one's row. (`hashtext` is the house form: 32-bit, and a
-    // collision only makes two unrelated facts take turns.)
-    await tx.execute(
-      drizzleSql`SELECT pg_advisory_xact_lock(hashtext(${`accept-fact|${input.userId}|${targetKey ?? dedupeKey}`}))`
-    );
+    await lockAcceptFact(tx, input.userId, about);
     const [existing] = await tx
       .select({ id: proposals.id })
       .from(proposals)
@@ -263,44 +297,72 @@ export function acceptableFactOf(stored: unknown): AcceptableFact | null {
   };
 }
 
+/** Why the pod ends a request of this type by itself. */
+type AcceptEnd =
+  | { reason: "record_landed" | "request_changed" }
+  | { reason: "superseded"; supersededBy: string };
+
 /**
- * A verified copy of a fact settled it: the pending accept proposals of that
- * fact (this person's, this key) end, as the record they asked for now exists
- * (`record_landed`). `exceptProposalId`: the one being approved right now.
+ * THE ONE WAY the pod ends pending accept requests by itself (`withdrawn`,
+ * naming no person): what a request staged is reclaimed with it, and its bell
+ * rows leave. On its own statement, never in a caller's transaction: the bytes
+ * go only once the end is committed. Returns the ids it ended.
+ */
+export async function withdrawAcceptRequests(input: {
+  userId: string;
+  /** Which of this person's pending accept requests. */
+  where: SQL | undefined;
+  ended: AcceptEnd;
+}): Promise<string[]> {
+  const ended = await transitionProposal(db, {
+    to: ProposalStatus.WITHDRAWN,
+    from: [ProposalStatus.PENDING],
+    ended: input.ended,
+    set: { ...endedByNoPersonSet(), updatedAt: new Date() },
+    where: and(
+      eq(proposals.targetType, ACCEPT_FACT_TARGET_TYPE),
+      eq(proposals.subjectUserId, input.userId),
+      input.where
+    ),
+  }).returning({ id: proposals.id, data: proposals.data });
+  for (const row of ended) {
+    await discardProposalSourceBlob({
+      database: db,
+      userId: input.userId,
+      proposalData: row.data,
+    });
+  }
+  const ids = ended.map((r) => r.id);
+  markProposalNotificationsActioned(ids);
+  return ids;
+}
+
+/**
+ * A fact is settled: the pending requests about it alone (this person's, this
+ * key or what it is about) end, by default because the record they asked for
+ * now exists. `exceptProposalId`: the one being approved right now.
  * Returns the ids it ended. Never throws: it must not cost the fact.
  */
 export async function retireAcceptFactProposals(input: {
   userId: string;
   factKey: string;
   exceptProposalId?: string;
+  /** Default `record_landed`; `request_changed`: it is not asked any more. */
+  why?: "record_landed" | "request_changed";
 }): Promise<string[]> {
   try {
-    const ended = await transitionProposal(db, {
-      to: ProposalStatus.WITHDRAWN,
-      from: [ProposalStatus.PENDING],
-      ended: { reason: "record_landed" },
-      set: { ...endedByNoPersonSet(), updatedAt: new Date() },
+    return await withdrawAcceptRequests({
+      userId: input.userId,
+      ended: { reason: input.why ?? "record_landed" },
       where: and(
-        eq(proposals.targetType, ACCEPT_FACT_TARGET_TYPE),
-        eq(proposals.subjectUserId, input.userId),
-        drizzleSql`${proposals.data}->>${ACCEPT_FACT_KEY} = ${input.factKey}`,
+        // Or the same thing with another time, which an unverified claim may
+        // have made up: the verified copy answers it too.
+        drizzleSql`(${proposals.data}->>${ACCEPT_FACT_KEY} = ${input.factKey} or ${proposals.data}->>${ACCEPT_TARGET_KEY} = ${acceptFactTarget(input.factKey)}::text)`,
         input.exceptProposalId
           ? ne(proposals.id, input.exceptProposalId)
           : undefined
       ),
-    }).returning({ id: proposals.id, data: proposals.data });
-    // A terminal state reclaims a staged blob (none here: a no-op), as every
-    // writer of one does.
-    for (const row of ended) {
-      await discardProposalSourceBlob({
-        database: db,
-        userId: input.userId,
-        proposalData: row.data,
-      });
-    }
-    const ids = ended.map((r) => r.id);
-    markProposalNotificationsActioned(ids);
-    return ids;
+    });
   } catch (err) {
     logger.warn(
       { err, factKey: input.factKey },

@@ -73,6 +73,9 @@ export const EVENT_END_WAIT_ORIGIN = "event_end";
 /** The `origin` of the Wait on a record's declared date (`record_date`). */
 export const DATE_REACHED_WAIT_ORIGIN = "date_reached";
 
+/** The `origin` of the Wait before a person is asked about an unverified fact. */
+export const UNVERIFIED_FACT_WAIT_ORIGIN = "unverified_fact";
+
 /**
  * The rollout mode of an open-thing kind: `off` for one declared without a
  * Wait. `coverage` is a seam for tests; production reads {@link WAIT_COVERAGE}.

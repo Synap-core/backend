@@ -30,6 +30,7 @@ import {
   defineCell,
   readStoredCellContent,
 } from "../services/cells/define-cell.js";
+import { refuseAgentCell } from "../services/cells/refuse-agent-cell.js";
 import {
   CellSitesError,
   resolveCellSites,
@@ -411,10 +412,13 @@ export const widgetDefinitionsRouter = router({
    * Generate (or modify) frame-cell source from a natural-language description.
    *
    * Proxies to the workspace's active Intelligence Service via a one-shot
-   * orchestrator message, then extracts the fenced code block. This is the
-   * canonical in-studio AI codegen path — Cell Studio writes the returned
-   * `source` straight into its editor. It does NOT persist anything; saving is
-   * still the explicit upsert below (and stays governed there).
+   * orchestrator message, then extracts the fenced code block. It does NOT
+   * persist anything; saving is still the explicit upsert below (and stays
+   * governed there).
+   *
+   * Not for new screens: a flow is a playbook (rules/surfaces). Its one caller
+   * is the desktop browser's card loop (`CardDesignLoop`: Cell Studio and a
+   * kind's look), which is maintenance only.
    */
   generateSource: workspaceProcedure
     .input(
@@ -506,6 +510,8 @@ export const widgetDefinitionsRouter = router({
       // space only (founder, 7 Dec 2026, `cell-live-rule.ts`). Anyone else
       // reads who can and the draft route.
       requireAdminRole(ctx.workspaceRole, cellLiveRuleMessage("space"));
+      // This door never asks the permission check: a person's only.
+      refuseAgentCell(input.name);
       // A key bound to one space writes cells in that space only (review H3).
       const workspaceId = resolveConfinedWorkspace(
         ctx.keyType,

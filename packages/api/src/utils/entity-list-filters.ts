@@ -8,14 +8,19 @@
  * list door open to scoped keys needs on top of them:
  *   - at most {@link ENTITY_LIST_MAX_FILTERS} clauses (Stripe caps search
  *     clauses the same way): a list door is not a query language;
- *   - a `properties.<slug>` clause needs a `profileSlug` naming a KIND, so the
- *     slug is checked against that kind's declared properties (an unknown one
- *     is a 400, never a filter that matches nothing and reads as "no rows");
+ *   - a `properties.<slug>` clause needs a `profileSlug`, so the slug is
+ *     checked against that kind's declared properties (an unknown one is a
+ *     400, never a filter that matches nothing and reads as "no rows"); when
+ *     the slug names only a ROLE, against the role's, and the clause reads
+ *     the role's facet (`StatusFilterSubject.fieldsOnFacet`);
  *   - a `secret` property is refused: filtering is an oracle over the value
  *     (`VIEW_FILTER_OPERATORS_BY_VALUE_TYPE.secret` offers no operator);
  *   - `status` / `statusCategory` read the listed thing's status: the
  *     entity's columns for a kind, the role's facet when `profileSlug` names
  *     a role (no property lookup, so a role list can filter by its stage).
+ *
+ *   - a `relation` clause counts only links whose other end the reader may
+ *     read and that are listed (`relationFilterFloor`).
  *
  * The compiled condition is ANDed with the list's other conditions, the read
  * floor (`accessScopeWhere`, which ANDs the key's grant) among them, so a
@@ -33,6 +38,8 @@ import {
 import type { SQL } from "drizzle-orm";
 import { ENTITY_LIST_MAX_FILTERS } from "./entity-list-filters-schema.js";
 import { assertKnownProfileSlug } from "./assert-known-profile-slug.js";
+import { relationFilterFloor } from "../access/entity-read-floor.js";
+import { resolveFacetVisibilityScope } from "./workspace-membership.js";
 
 export {
   ENTITY_LIST_MAX_FILTERS,
@@ -88,7 +95,8 @@ export async function assertAggregateFields(args: {
   profileSlug: string;
   kindProfileIds: readonly string[];
   workspaceId: string | null | undefined;
-  field: string;
+  /** Absent: `fn: "count"` reads no number. */
+  field?: string;
   dateField?: string;
 }): Promise<void> {
   const { profileSlug, kindProfileIds, workspaceId, field, dateField } = args;
@@ -99,7 +107,7 @@ export async function assertAggregateFields(args: {
   }
   const declared = await declaredValueTypes(kindProfileIds, workspaceId);
   for (const [slug, wanted] of [
-    [field, "number"],
+    ...(field !== undefined ? [[field, "number"] as const] : []),
     ...(dateField ? [[dateField, "date"] as const] : []),
   ] as const) {
     const types = declared.get(slug);
@@ -136,9 +144,20 @@ export async function entityListFiltersWhere(args: {
   kindProfileIds: readonly string[] | undefined;
   workspaceId: string | null | undefined;
   statusSubject?: StatusFilterSubject;
+  /**
+   * Who reads the list: a `relation` clause counts only links whose other
+   * end this reader may read (`relationFilterFloor`).
+   */
+  readerUserId: string;
 }): Promise<SQL | null> {
-  const { filters, profileSlug, kindProfileIds, workspaceId, statusSubject } =
-    args;
+  const {
+    filters,
+    profileSlug,
+    kindProfileIds,
+    workspaceId,
+    statusSubject,
+    readerUserId,
+  } = args;
   if (filters.length === 0) return null;
   if (filters.length > ENTITY_LIST_MAX_FILTERS) {
     throw badRequest(
@@ -149,26 +168,38 @@ export async function entityListFiltersWhere(args: {
   const slugs = filteredPropertySlugs(filters);
   const database = await getDb();
   let scopeProfileIds: string[] | undefined;
+  let subject = statusSubject;
   if (slugs.length > 0) {
     if (!profileSlug) {
       throw badRequest(
         `A filter on a property (${slugs.map((s) => PROPERTY_PREFIX + s).join(", ")}) needs profileSlug: properties are declared per kind`
       );
     }
-    if (!kindProfileIds || kindProfileIds.length === 0) {
+    // A role with no kind row: its fields live on its facet, and are read
+    // there, checked against the ROLE's declared fields by the same rules.
+    const roleIds =
+      !kindProfileIds || kindProfileIds.length === 0
+        ? (statusSubject?.roleProfileIds ?? [])
+        : [];
+    if ((!kindProfileIds || kindProfileIds.length === 0) && !roleIds.length) {
       throw badRequest(
         `profileSlug "${profileSlug}" names a role, not a kind: a role's properties live on its facet, so they cannot be filtered here`
       );
     }
-    scopeProfileIds = [...kindProfileIds];
+    const declaredOn = roleIds.length ? [...roleIds] : [...kindProfileIds!];
+    if (roleIds.length) subject = { ...statusSubject!, fieldsOnFacet: true };
+    else scopeProfileIds = declaredOn;
+    const owner = roleIds.length ? "role" : "kind";
 
-    // Every value type each slug is declared with, across the kind's rows (a
-    // slug declared secret on ANY of them is refused).
-    const declared = await declaredValueTypes(scopeProfileIds, workspaceId);
+    // Every value type each slug is declared with, across the kind's (or the
+    // role's) rows (a slug declared secret on ANY of them is refused).
+    const declared = await declaredValueTypes(declaredOn, workspaceId);
     for (const slug of slugs) {
       const types = declared.get(slug);
       if (!types) {
-        throw badRequest(`Unknown property "${slug}" on kind "${profileSlug}"`);
+        throw badRequest(
+          `Unknown property "${slug}" on ${owner} "${profileSlug}"`
+        );
       }
       if (types.has("secret")) {
         throw badRequest(
@@ -186,7 +217,8 @@ export async function entityListFiltersWhere(args: {
       // The lens the checks above read: `undefined` (a goal's project across
       // spaces) sees every space's fields, as they do.
       workspaceId,
-      statusSubject
+      subject,
+      relationFilterFloor(readerUserId)
     );
   } catch (error) {
     throw new TRPCError({
@@ -204,21 +236,43 @@ async function kindRowsOf(profileSlug: string): Promise<string[]> {
 }
 
 /**
- * `filters` on the records of ONE kind, outside a list read (a goal's check
- * asking which records of its job are missing): the same door, the kind's
- * rows resolved here, every space's declarations read (as the list does for
- * a goal). `null` when there is no filter.
+ * `filters` on the records of ONE kind or role, outside a list read (a goal's
+ * check asking which records of its job are missing): the same door, the
+ * slug's rows resolved here, every space's declarations read (as the list
+ * does for a goal). A role with no kind row reads its fields and status on
+ * its facet, under the reader's lens across spaces (as a goal's board does).
+ * `null` when there is no filter.
  */
 export async function kindFiltersWhere(
   filters: readonly ViewFilter[] | undefined,
-  profileSlug: string
+  profileSlug: string,
+  readerUserId: string
 ): Promise<SQL | null> {
   if (!filters || filters.length === 0) return null;
+  const rows = await assertKnownProfileSlug(await getDb(), profileSlug);
+  const kindProfileIds = rows
+    .filter((r) => r.profileKind !== "role")
+    .map((r) => r.id);
+  const roleProfileIds = rows
+    .filter((r) => r.profileKind === "role")
+    .map((r) => r.id);
   return entityListFiltersWhere({
     filters,
     profileSlug,
-    kindProfileIds: await kindRowsOf(profileSlug),
+    kindProfileIds,
     workspaceId: undefined,
+    readerUserId,
+    ...(kindProfileIds.length === 0 && roleProfileIds.length > 0
+      ? {
+          statusSubject: {
+            roleProfileIds,
+            facetScope: await resolveFacetVisibilityScope(
+              readerUserId,
+              undefined
+            ),
+          },
+        }
+      : {}),
   });
 }
 

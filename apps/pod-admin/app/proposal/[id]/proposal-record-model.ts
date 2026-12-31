@@ -39,6 +39,7 @@ import {
 import {
   humanizeToken,
   resolveObjectNoun,
+  resolveRecordKind,
   resolveStatusLabel,
 } from "@synap-core/types/vocabulary";
 import {
@@ -85,7 +86,11 @@ export type RecordValue =
    * Another object, named by a bare id the pod did not resolve: still a row,
    * so a change that only sets such a field is never drawn as nothing.
    */
-  | { kind: "unnamed" }
+  | {
+      kind: "unnamed";
+      /** It can't be opened (gone): the pod names every one this reader may. */
+      closed?: true;
+    }
   | { kind: "tags"; items: string[] }
   /** Source code, whole: never clipped (the card may fold it, never cut it). */
   | { kind: "code"; text: string; lines: number }
@@ -348,7 +353,7 @@ export function recordValue(
             kind: "ref",
             objectKind: "entity",
             id: ref.id,
-            name: ref.title ?? resolveObjectNoun(ref.type ?? "entity"),
+            name: ref.title ?? resolveRecordKind(ref.type ?? "entity"),
           }
         : null;
     }
@@ -367,7 +372,7 @@ export function recordValue(
         kind: "ref",
         objectKind: "entity",
         id: shape.ref.id,
-        name: shape.ref.title ?? resolveObjectNoun(shape.ref.type ?? "entity"),
+        name: shape.ref.title ?? resolveRecordKind(shape.ref.type ?? "entity"),
       };
     case "text":
       return textValue(shape.text);
@@ -415,8 +420,12 @@ export function codeValue(value: unknown): RecordValue | null {
  * Approve and Reject (review 0d30741a, must-fix 1). A machine key never gets
  * here (`isMachineKey` skipped it above).
  */
-function unnamedRef(value: unknown): RecordValue | null {
-  return describeValue(value).kind === "id" ? { kind: "unnamed" } : null;
+function unnamedRef(value: unknown, path?: string): RecordValue | null {
+  if (describeValue(value).kind !== "id") return null;
+  // One record of a list that goes public (`entityIds.<n>`).
+  return path && /^entityIds\.\d+$/.test(path)
+    ? { kind: "unnamed", closed: true }
+    : { kind: "unnamed" };
 }
 
 /** The value of one side of a change, through its type. */
@@ -428,7 +437,7 @@ function sideValue(
   isProperty: boolean
 ): RecordValue | null {
   if (key === "profileSlug" && typeof value === "string" && value.trim()) {
-    return { kind: "text", text: resolveObjectNoun(value), long: false };
+    return { kind: "text", text: resolveRecordKind(value), long: false };
   }
   // The record's own code and instructions (a skill's), never a property that
   // happens to be named so: drawn as written, every line, so the reviewer
@@ -723,7 +732,7 @@ export function proposedRecord(input: RecordInput): ProposedRecord | null {
       : fieldOp === "remove"
         ? undefined
         : (sideValue(key, change.after, def, resolved, isProperty) ??
-          unnamedRef(change.after));
+          unnamedRef(change.after, change.path));
     const before =
       rewrite || fieldOp === "add"
         ? undefined

@@ -15,6 +15,7 @@ import {
   buildObjectActionTitle,
   normalizeObjectKind,
   resolveObjectNoun,
+  resolveRecordKind,
 } from "../vocabulary/index.js";
 import { proposalsT } from "./copy.js";
 import { isItemRejected } from "./item-pack.js";
@@ -237,12 +238,17 @@ export function deriveDeferredWritesReview(
       title: buildObjectActionTitle({
         action: w.action,
         objectKind: kind,
+        ofRecord: w.subjectType === "entity",
         objectName: name,
         mood: "imperative",
       }),
       subjectType: w.subjectType,
       kind,
-      name: name ?? resolveObjectNoun(kind),
+      name:
+        name ??
+        (w.subjectType === "entity"
+          ? resolveRecordKind(kind)
+          : resolveObjectNoun(kind)),
       objectKind: normalizeObjectKind(w.subjectType),
       recordId: stored?.id ?? payloadId,
       leftOut: isItemRejected(data, w.ref),

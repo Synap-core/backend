@@ -188,7 +188,11 @@
  * ── WHEN ─────────────────────────────────────────────────────────────────────
  * .github/workflows/merge-bot.yml: on every completed CI run (a PR's run
  * judges that PR only; a main push run sweeps), every 15 min and on demand
- * (sweep). One concurrency group, so two passes never run at once. A sweep
+ * (sweep). One concurrency group, so two passes never run at once. Its one
+ * pending slot goes to the newest pass, so on a busy day every waiting sweep
+ * is replaced by a PR's pass (30 Dec: none finished for 2 h, green PRs waited
+ * outside the queue): a PR's pass judges every PR when no sweep has finished
+ * in the last 15 min (sweepIsDue). A sweep
  * runs E, D, A, then F over every open PR. A maintainer's comment holding a
  * `/hold` line starts a pass at once (issue_comment) that runs E ONLY: it has
  * its own concurrency group (one per PR, so an unrelated comment's skipped
@@ -230,6 +234,10 @@ export const GITHUB_ACTIONS_APP_ID = 15368;
 export const RERUN_CHECK_NAME = "Re-run after main green";
 /** A red window older than this is history: no victim is looked for. */
 export const WINDOW_MAX_AGE_HOURS = 24;
+/** A sweep must have finished within this time, else a PR's own pass is one. */
+export const SWEEP_EVERY_MS = 15 * 60_000;
+/** The events whose pass is always a sweep (merge-bot.yml). */
+const SWEEP_EVENTS = new Set(["schedule", "workflow_dispatch", "push"]);
 /** At most this many victims get a fresh run per sweep (~6 jobs each, 20-job cap). */
 export const MAX_TOGGLES_PER_SWEEP = 5;
 /**
@@ -1552,6 +1560,40 @@ export const layoutCompanions = (env) => layoutResults(env, parseCompanions);
  * `dependsOf(pr, repo)` → the resolver's results (default: layout);
  * `companionsOf(pr, repo)` → the same for its `Companion:` lines.
  */
+/**
+ * Has no sweep FINISHED in the last {@link SWEEP_EVERY_MS}? `runs`: this
+ * workflow's runs. Only a success counts: a sweep replaced in the concurrency
+ * group ends `cancelled`. A PR's pass that acted as a sweep looks like any
+ * other PR's pass and does not count: the next one is a sweep too, which costs
+ * seconds, until a real one finishes. Pure.
+ */
+export function sweepIsDue(runs, now) {
+  return !(runs ?? []).some(
+    (r) =>
+      r?.conclusion === "success" &&
+      SWEEP_EVENTS.has(r.event) &&
+      Date.parse(r.updated_at ?? "") >= now - SWEEP_EVERY_MS
+  );
+}
+
+/** {@link sweepIsDue}, read live. Unreadable = due: judging every PR is safe. */
+function readSweepIsDue(gh, repo, token, now, log) {
+  // Created up to 2 h ago: a pass can wait that long for a runner.
+  const since = new Date(now - 2 * 3_600_000).toISOString().slice(0, 19);
+  try {
+    const runs = gh.rest(
+      `repos/${repo}/actions/workflows/merge-bot.yml/runs?status=success&created=%3E%3D${since}Z&per_page=100`,
+      { token }
+    )?.workflow_runs;
+    return sweepIsDue(runs, now);
+  } catch (e) {
+    log(
+      `::warning::could not read the bot's last sweeps (${e.message}): judging every PR`
+    );
+    return true;
+  }
+}
+
 export async function runBot({
   env = process.env,
   argv = process.argv,
@@ -1594,9 +1636,11 @@ export async function runBot({
   const depends = dependsOf ?? layoutDepends(env);
   const companions = companionsOf ?? layoutCompanions(env);
 
-  // A PR's own CI run judges that PR only; anything else sweeps.
+  // A PR's own CI run judges that PR only, unless a sweep is due; anything
+  // else sweeps.
   const wr = payload.workflow_run;
-  const prMode = event === "workflow_run" && wr?.event === "pull_request";
+  const prRun = event === "workflow_run" && wr?.event === "pull_request";
+  const prMode = prRun && !readSweepIsDue(gh, repo, readToken, now, log);
   let prs;
   try {
     prs = listOpenPrs(gh, repo, readToken);
@@ -1660,7 +1704,7 @@ export async function runBot({
   );
   if (prMode) prs = prs.filter((p) => p.headRefOid === wr.head_sha);
   log(
-    `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${event})`}: ${prs.length} open PR(s)`
+    `${prMode ? `CI run ${wr.id} of ${String(wr.head_sha).slice(0, 9)}` : `sweep (${prRun ? "none finished in the last 15 min" : event})`}: ${prs.length} open PR(s)`
   );
 
   if (!prMode && mainRuns) {
@@ -1805,9 +1849,10 @@ export async function runBot({
     } else if (entered === "unmergeable") out.unmergeable.push(pr.number);
     else out.failures++;
   }
-  // F: the stale-PR sweep, on sweeps only. Its failure is a warning: it
-  // never turns the pass red and never undoes what A-E did.
-  if (!prMode) {
+  // F: the stale-PR sweep, on a real sweep only (never faster than every 15
+  // min: it adds CI load). Its failure is a warning: it never turns the pass
+  // red and never undoes what A-E did.
+  if (!prRun) {
     try {
       out.swept = staleSweep({
         gh,

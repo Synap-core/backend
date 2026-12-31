@@ -2,7 +2,7 @@
  * May this person make a cell version live in this scope? The database half
  * of the rule in `cell-live-rule.ts`: an owner or admin of the space, a pod
  * admin for a pod-wide cell (`workspaceId` null). An acting agent never may:
- * it proposes.
+ * it goes through a door that asks the permission check.
  *
  * Asked by every path that writes a cell live on a person's authority without
  * the install stamp: the `cell/define` approve executor (the approver), the

@@ -68,6 +68,7 @@ vi.mock("../../../connectors/external-dispatch.js", () => ({
 }));
 vi.mock("../../../connectors/materialize-tools.js", () => ({
   materializeConnectorTools: async () => ({}),
+  providersAwaitingInstall: async () => new Set<string>(),
 }));
 vi.mock(
   "../../../services/capabilities/capability-nango-sync.js",

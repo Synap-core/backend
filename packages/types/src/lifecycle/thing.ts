@@ -15,7 +15,7 @@
  * options, draws no strip (OMIT); a FAILED read draws a failed strip (the host
  * puts its retry on it); a read in flight draws nothing yet.
  */
-import { resolveObjectNoun, resolveStatusLabel } from "../vocabulary/index.js";
+import { resolveRecordKind, resolveStatusLabel } from "../vocabulary/index.js";
 import type { LifecycleOption } from "./index.js";
 import type { MoveStatusSubject } from "./move.js";
 import { stepsFromLifecycle, type StepMark } from "./steps.js";
@@ -139,7 +139,7 @@ export function thingStatusStrips<L extends ThingLifecycle>(input: {
       `kind:${input.profileSlug}`,
       input.profileSlug,
       "kind",
-      resolveObjectNoun(input.profileSlug),
+      resolveRecordKind(input.profileSlug),
       (l) => kindCurrentStatus(input.status, input.properties, l.property),
       (l) => ({ kind: "kind", entityId: input.entityId, property: l.property })
     );
@@ -149,7 +149,7 @@ export function thingStatusStrips<L extends ThingLifecycle>(input: {
       `role:${role.facetId ?? role.slug}`,
       role.slug,
       "role",
-      role.label?.trim() || resolveObjectNoun(role.slug),
+      role.label?.trim() || resolveRecordKind(role.slug),
       () => str(role.status),
       () =>
         role.facetId

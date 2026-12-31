@@ -13,7 +13,7 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   "panel.title": "Make a page",
   step: "Step {n} of 2",
-  "start.title": "Its pages",
+  "start.title": "Update one of your pages",
   "start.public": "Anyone with the link",
   "start.pdf": "Laid out as a PDF",
   "pdf.title": "Make a PDF",
@@ -152,7 +152,6 @@ export const en = {
   "share.others.more": "and {n} more",
   "share.others.unknown":
     "Pages other people made from this document couldn’t be checked.",
-  "source.madeFrom": "Made from",
   "source.unreadable": "Made from a document you can’t open",
   "source.changed": "The document changed since this page was made.",
   "source.regenerate": "Regenerate",
@@ -160,12 +159,19 @@ export const en = {
   "source.regenerated":
     "A new version of the page is made. The earlier version is kept.",
   "source.readFailed": "Couldn’t check the page’s document.",
+  "switch.menu": "The document and its pages",
+  "switch.list": "All its pages",
+  "switch.document": "Document",
+  "switch.here": "open now",
+  "switch.reading": "Reading its pages…",
+  "switch.make": "Make a page or slides",
+  "switch.more": "Only its {n} newest pages are listed.",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "panel.title": "Créer une page",
   step: "Étape {n} sur 2",
-  "start.title": "Ses pages",
+  "start.title": "Mettre à jour une de vos pages",
   "start.public": "Toute personne qui a le lien",
   "start.pdf": "Mise en page PDF",
   "pdf.title": "Créer un PDF",
@@ -311,7 +317,6 @@ export const fr: Catalog<typeof en> = {
   "share.others.more": "et {n} de plus",
   "share.others.unknown":
     "Les pages créées par d’autres à partir de ce document n’ont pas pu être vérifiées.",
-  "source.madeFrom": "Créée à partir de",
   "source.unreadable":
     "Créée à partir d’un document que vous ne pouvez pas ouvrir",
   "source.changed": "Le document a changé depuis la création de cette page.",
@@ -320,6 +325,13 @@ export const fr: Catalog<typeof en> = {
   "source.regenerated":
     "Une nouvelle version de la page est créée. La version précédente est conservée.",
   "source.readFailed": "Impossible de vérifier le document de la page.",
+  "switch.menu": "Le document et ses pages",
+  "switch.list": "Toutes ses pages",
+  "switch.document": "Document",
+  "switch.here": "ouvert maintenant",
+  "switch.reading": "Lecture de ses pages…",
+  "switch.make": "Créer une page ou un diaporama",
+  "switch.more": "Seules ses {n} pages les plus récentes sont affichées.",
 };
 
 export const PERSONALIZE_CATALOGS = { en, fr };

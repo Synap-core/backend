@@ -19,6 +19,7 @@ export type {
   WorkspaceSidebarItem,
   WorkspaceSidebarSection,
   WorkspaceLayoutConfig,
+  WorkspaceKindPage,
   WorkspaceStartPage,
   McpServerConfig,
 } from "./settings.js";

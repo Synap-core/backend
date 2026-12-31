@@ -9,6 +9,9 @@
  * with "Show all N" opening the session room; each shows its replies and who
  * wrote them (the agent's mark, or "You").
  *
+ * A picture pasted in the field, or picked, is held until Send, then stored on
+ * the pod and named by the comment's anchor (`storePicture`).
+ *
  * States, one at a time (`commentListView`): loading (skeleton), failed read
  * (the one failed-read banner, with Retry; never the empty words), empty
  * (EXPLAIN), threads. Send: sending (the button spins), sent (one status
@@ -18,7 +21,7 @@
  * (the popover's content unmounts when closed, so nothing polls then).
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Button,
   Popover,
@@ -33,18 +36,32 @@ import {
   useT,
 } from "../../../../../lib/i18n/locale-provider";
 import { openIn } from "../../../../../lib/open-in";
+import { podUrl } from "../../../../../lib/pod-address";
 import { trpc } from "../../../../../lib/trpc";
 import {
   ResourceRowEmpty,
   ResourceRowError,
   ResourceRowSkeleton,
 } from "../../../../(admin)/components/resource-row";
+import {
+  pictureProblem,
+  uploadSessionFile,
+} from "../../../command-bar/attach-model";
+import { COMMAND_BAR_CATALOGS } from "../../../command-bar/copy";
+import {
+  AttachControl,
+  AttachmentChip,
+  useAttachment,
+} from "../../../command-bar/input-extras";
+import { MediaView } from "../../../media/media-view";
 import { personError } from "../../../person-error";
 import { AgentMark } from "../../provenance-chips";
 import { en, fr } from "./copy";
 import {
   commentListView,
+  pastedPicture,
   sessionCommentInput,
+  storePicture,
   type CommentLine,
   type CommentListFacts,
   type CommentListView,
@@ -81,6 +98,10 @@ type SendOutcome = { kind: "sent" } | { kind: "failed"; words: string } | null;
 
 function CommentPanel({ target }: { target: CommentTarget }) {
   const t = useT(CATALOGS);
+  const say = useT(COMMAND_BAR_CATALOGS) as (
+    key: string,
+    vars?: Record<string, string>
+  ) => string;
   const locale = useConsoleLocale();
   const utils = trpc.useUtils();
   const me = trpc.users.me.useQuery(undefined, { staleTime: 300_000 });
@@ -97,9 +118,15 @@ function CommentPanel({ target }: { target: CommentTarget }) {
   // One intent, one id: a retry after a failure is the same comment.
   const [requestId, setRequestId] = useState(newRequestId);
   const [outcome, setOutcome] = useState<SendOutcome>(null);
+  const attach = useAttachment(pictureProblem);
+  const [storing, setStoring] = useState(false);
+  // A picture already stored is not stored again when the comment is retried.
+  const stored = useRef<{ file: File; fileId: string } | null>(null);
   const create = trpc.comments.create.useMutation({
     onSuccess: () => {
       setText("");
+      attach.clear();
+      stored.current = null;
       setRequestId(newRequestId());
       setOutcome({ kind: "sent" });
       void utils.comments.list.invalidate(listInput);
@@ -110,7 +137,41 @@ function CommentPanel({ target }: { target: CommentTarget }) {
         words: personError(err, t("localPack.comment.sendFailed")),
       }),
   });
-  const send = () => {
+  const fail = (words: string) => setOutcome({ kind: "failed", words });
+  /** The held picture's file id; null once the failure is said. */
+  const pictureId = async (file: File): Promise<string | null> => {
+    if (stored.current?.file === file) return stored.current.fileId;
+    setStoring(true);
+    try {
+      const kept = await storePicture({
+        readSession: () =>
+          utils.focusSessions.get.fetch({ id: target.sessionId }),
+        upload: (workspaceId) =>
+          uploadSessionFile({
+            podUrl: podUrl(),
+            file,
+            fileName: file.name,
+            workspaceId,
+            channelId: null,
+          }),
+      });
+      if (!kept.ok) {
+        fail(say(kept.words.key, kept.words.vars));
+        return null;
+      }
+      stored.current = { file, fileId: kept.fileId };
+      return kept.fileId;
+    } catch (err) {
+      fail(personError(err, t("localPack.comment.sendFailed")));
+      return null;
+    } finally {
+      setStoring(false);
+    }
+  };
+  const send = async () => {
+    setOutcome(null);
+    const screenshot = attach.file ? await pictureId(attach.file) : undefined;
+    if (screenshot === null) return;
     const input = sessionCommentInput(
       target,
       {
@@ -118,20 +179,18 @@ function CommentPanel({ target }: { target: CommentTarget }) {
         search: window.location.search,
         width: window.innerWidth,
         height: window.innerHeight,
+        screenshot,
       },
       text,
       requestId
     );
     if (!input) {
-      setOutcome({
-        kind: "failed",
-        words: t("localPack.comment.unsendable"),
-      });
+      fail(t("localPack.comment.unsendable"));
       return;
     }
-    setOutcome(null);
     create.mutate(input);
   };
+  const sending = storing || create.isPending;
   const view = commentListView(
     {
       isError: list.isError,
@@ -152,27 +211,49 @@ function CommentPanel({ target }: { target: CommentTarget }) {
           setText(v);
           if (outcome?.kind === "sent") setOutcome(null);
         }}
-        isDisabled={create.isPending}
+        onPaste={(e) => {
+          const picture = pastedPicture(e.clipboardData);
+          if (!picture) return;
+          e.preventDefault();
+          attach.pick(picture);
+        }}
+        isDisabled={sending}
       />
+      {attach.problem ? (
+        <span role="alert" className="type-meta text-danger">
+          {say(attach.problem.key, attach.problem.vars)}
+        </span>
+      ) : null}
+      {outcome ? (
+        <span
+          role={outcome.kind === "failed" ? "alert" : "status"}
+          className={`type-meta ${
+            outcome.kind === "failed" ? "text-danger" : "text-foreground-500"
+          }`}
+        >
+          {outcome.kind === "failed"
+            ? outcome.words
+            : t("localPack.comment.sent")}
+        </span>
+      ) : null}
       <div className="flex items-center justify-end gap-2">
-        {outcome ? (
-          <span
-            role={outcome.kind === "failed" ? "alert" : "status"}
-            className={`type-meta mr-auto ${
-              outcome.kind === "failed" ? "text-danger" : "text-foreground-500"
-            }`}
-          >
-            {outcome.kind === "failed"
-              ? outcome.words
-              : t("localPack.comment.sent")}
-          </span>
-        ) : null}
+        <span
+          className={`mr-auto flex min-w-0 items-center gap-1 ${sending ? "pointer-events-none opacity-60" : ""}`}
+        >
+          <AttachControl
+            attach={attach}
+            size="sm"
+            picture
+            isDisabled={sending}
+          />
+          <AttachmentChip attach={attach} />
+        </span>
         <Button
           size="sm"
           color="primary"
-          isLoading={create.isPending}
+          isLoading={sending}
           isDisabled={!text.trim()}
-          onPress={send}
+          onPress={() => void send()}
         >
           {t("localPack.comment.send")}
         </Button>
@@ -246,6 +327,13 @@ export function CommentList({
             {view.threads.map((thread) => (
               <li key={thread.id} className="flex flex-col gap-1.5">
                 <Line line={thread} t={t} locale={locale} now={now} />
+                {thread.picture ? (
+                  <MediaView
+                    media={{ via: "stored", entityId: thread.picture }}
+                    alt={t("localPack.comment.picture")}
+                    size="thumb"
+                  />
+                ) : null}
                 {thread.replies.length > 0 ? (
                   <ol className="ml-2 flex flex-col gap-1.5 border-l border-divider pl-2">
                     {thread.replies.map((reply) => (

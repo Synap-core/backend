@@ -1355,6 +1355,8 @@ if ((m = /compare\\/([0-9a-f]+)\\.\\.\\.([0-9a-f]+)\\?per_page=1$/.exec(path))) 
 }
 if ((m = /commits\\/([0-9a-f]+)\\/check-runs\\?check_name=/.exec(path))) say({ check_runs: (data.markers || {})[m[1]] || [] });
 if ((m = /commits\\/([0-9a-f]+)\\/check-runs/.exec(path))) say({ check_runs: (data.checks || {})[m[1]] || [] });
+// The bot's own runs: by default a sweep has just finished.
+if (path.includes("workflows/merge-bot.yml/runs?status=success")) { if (data.botRuns === null) die("gh: HTTP 502"); say({ workflow_runs: data.botRuns || [{ event: "workflow_dispatch", conclusion: "success", updated_at: "2999-01-01T00:00:00Z" }] }); }
 if (path.includes("runs?branch=main&event=push")) { if (data.mainRuns === null) die("gh: HTTP 502"); say({ workflow_runs: data.mainRuns || [] }); }
 if ((m = /runs\\?event=pull_request&head_sha=([0-9a-f]+)/.exec(path))) say({ workflow_runs: (data.prRuns || {})[m[1]] || [] });
 if (path.includes("pulls?state=closed&base=main")) { if (data.merged === null) die("gh: HTTP 502"); say(data.merged || []); }
@@ -1798,6 +1800,63 @@ describe(
       expect(r.enqueued).toEqual([1]);
       expect(mutations(calls, "convertPullRequestToDraft")).toEqual([]);
     });
+
+    const ownRun = {
+      vars: { GITHUB_EVENT_NAME: "workflow_run" },
+      payload: {
+        workflow_run: { id: 9, event: "pull_request", head_sha: sha("1") },
+      },
+    };
+    const minAgo = (n: number) => new Date(NOW - n * 60_000).toISOString();
+    it("a PR's CI run judges EVERY PR when no sweep finished in the last 15 min, and closes or updates no stale one", async () => {
+      const alone = await bot(queueData(), ownRun);
+      const sweep = await bot(queueData());
+      for (const botRuns of [
+        [],
+        // The 30 Dec day: the sweeps cancelled, the PRs' own passes fine.
+        [
+          {
+            event: "workflow_dispatch",
+            conclusion: "cancelled",
+            updated_at: minAgo(2),
+          },
+          { event: "push", conclusion: "cancelled", updated_at: minAgo(4) },
+          {
+            event: "workflow_run",
+            conclusion: "success",
+            updated_at: minAgo(1),
+          },
+          {
+            event: "workflow_dispatch",
+            conclusion: "success",
+            updated_at: minAgo(16),
+          },
+        ],
+        // Its own runs unreadable: every PR, never none.
+        null,
+      ]) {
+        const due = await bot({ ...queueData(), botRuns }, ownRun);
+        expect(due.out).toMatch(/sweep \(none finished in the last 15 min\)/);
+        expect([...due.r.enqueued].sort()).toEqual(
+          [...sweep.r.enqueued].sort()
+        );
+        expect(due.r.swept).toBeUndefined();
+      }
+      expect(sweep.r.enqueued.length).toBeGreaterThan(alone.r.enqueued.length);
+      expect(alone.r.enqueued).toEqual([1]);
+    });
+
+    it.each(["schedule", "workflow_dispatch", "push"])(
+      "a %s pass that finished 14 min ago is recent enough: the PR's run judges that PR only",
+      async (event) => {
+        const botRuns = [
+          { event, conclusion: "success", updated_at: minAgo(14) },
+        ];
+        const { r, out } = await bot({ ...queueData(), botRuns }, ownRun);
+        expect(out).toMatch(/CI run 9 of/);
+        expect(r.enqueued).toEqual([1]);
+      }
+    );
 
     const victimData = (over: Pr = {}) => ({
       prs: [

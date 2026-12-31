@@ -30,6 +30,7 @@ import {
   type PlaybookParam,
 } from "@synap/playbooks";
 import { readGoalTemplate } from "../../schemas/goal-template.js";
+import { measureKeyParam } from "../capabilities/measure-check.js";
 import { isGoalTemplate } from "../tracks/goal-template.js";
 import { rankRouteCandidates } from "../routing/suggest-routes.js";
 import { dedicatedSubjectId } from "./pinned-subject.js";
@@ -58,6 +59,11 @@ export interface StartableGoalRow extends StartableRow {
   params: PlaybookParam[];
   /** True when starting it opens a sub-project of its own. */
   opensHome: boolean;
+  /**
+   * The params a counted check's calendar period reads (`period: { param }`):
+   * the form offers their options as periods, in the person's words.
+   */
+  periodParams: string[];
 }
 
 export interface Startables {
@@ -95,6 +101,16 @@ export function startableGoalRow(p: Playbook): StartableGoalRow {
     counts: readCriteria(p.criteria).map((c) => c.statement),
     params: readPlaybookParams(p.params),
     opensHome: "goal" in read && !!read.goal?.subProject,
+    periodParams: [
+      ...new Set(
+        readCriteria(p.criteria).flatMap((c) => {
+          const name = measureKeyParam(
+            (c.check.params as { period?: unknown } | undefined)?.period
+          );
+          return name === null ? [] : [name];
+        })
+      ),
+    ],
   };
 }
 
