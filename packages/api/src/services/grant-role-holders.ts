@@ -267,6 +267,8 @@ async function readRoleHolders(
   );
   const rows = await db
     .select({
+      grantId: grants.id,
+      grantedAt: grants.createdAt,
       keyId: apiKeys.id,
       keyName: apiKeys.keyName,
       keyUserId: apiKeys.userId,
@@ -391,7 +393,15 @@ async function readRoleHolders(
   };
 
   for (const { h, rows: held } of byHolder.values()) {
-    const given = held.find((r) => r.roleId || r.presetId);
+    // Two keys may carry two roles: the newest grant's role is shown (then
+    // the higher id), never the order the database happened to return.
+    const given = held
+      .filter((r) => r.roleId || r.presetId)
+      .sort(
+        (a, b) =>
+          b.grantedAt.getTime() - a.grantedAt.getTime() ||
+          b.grantId.localeCompare(a.grantId)
+      )[0];
     if (given) {
       // Lineage to a role the viewer cannot see (archived, someone's own) or
       // to a built-in role that no longer exists is not shown; the grant

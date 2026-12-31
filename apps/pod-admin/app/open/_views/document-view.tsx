@@ -24,9 +24,9 @@
  *
  * The body stands bare: no "Content" row, no Full size button, no Page /
  * Source tabs in it, and no sentence about where the document is read or
- * edited (founder, 4 Dec 2026). The bar holds a Read · Source switch where
+ * edited (founder, 4 Dec 2026). The bar's ⋯ holds "View source" where
  * there is a source to show (a stored page's HTML, a text's Markdown); Read
- * is the default, and Source keeps Read mounted, hidden, so the running page
+ * is the default, and the source keeps Read mounted, hidden, so the running page
  * or the editor keeps its state and scroll. A LIVING document
  * (`isLivingDocument`) keeps its Live mark.
  *
@@ -110,7 +110,7 @@ import {
 } from "../../_lib/object/content/rendered-object";
 import { DocumentLook } from "../../_lib/look-picker/look-picker";
 import { PageDoor, PageMenu } from "../../_lib/personalize/page-door";
-import { MadePageShare } from "../../_lib/personalize/made-page-share";
+import { PageShare, PageShareMenu } from "../../_lib/personalize/page-share";
 import { DocumentSwitch } from "../../_lib/personalize/document-switch";
 import { SourceChangedNote } from "../../_lib/personalize/source-changed-note";
 import { VersionChip } from "../../_lib/object/time/version-chip";
@@ -212,14 +212,13 @@ export function DocumentView({
   // Make release on a past version: only who the pod lets release.
   const mayRelease = useCanRelease(past ? id : null);
 
-  // A page made from a document can be published and stopped from its own page,
-  // whoever made it: the same read as the line that names its source.
+  // Which document a page was made from, if any: the same read as the line
+  // that names its source.
   const madeFrom = trpc.documents.pageSource.useQuery(
     { documentId: id },
     { enabled: query.data?.document.type === "html", retry: false }
   );
   const from = madeFrom.data?.madeFrom ?? null;
-  const madePage = from !== null;
   // Slides are edited by hand in the pack's own cell (frame contract 66), by
   // who may edit them. Anybody else, and a pod without that cell, reads the
   // page, which the pod writes from the slides at every save.
@@ -377,6 +376,21 @@ export function DocumentView({
           asked,
         }
       : null;
+  // A web page, whoever wrote it, is shared as what it is: with a person, as a
+  // public copy, as a PDF.
+  const sharedPage =
+    !media && doc.type === "html"
+      ? {
+          pageId: id,
+          made: from && {
+            sourceId: from.documentId,
+            recipe: from.recipe,
+            paper: from.paper,
+          },
+          workspaceId: workspaceId ?? null,
+          spaceName: spaceName ?? null,
+        }
+      : null;
   // The document and what is made from it, one press apart, from each of them.
   const madeOf = madeFrom.data?.madeFrom ? madeFrom.data.source : null;
   const switcher = pageDoor ? (
@@ -466,11 +480,11 @@ export function DocumentView({
         secondaryActions: (
           <>
             {switcher}
-            <ShareMenu
-              documentId={id}
-              path={openPath("document", id)}
-              madePage={madePage}
-            />
+            {sharedPage ? (
+              <PageShareMenu key={id} {...sharedPage} />
+            ) : (
+              <ShareMenu documentId={id} path={openPath("document", id)} />
+            )}
           </>
         ),
       },
@@ -485,23 +499,12 @@ export function DocumentView({
       // Share: the reader's bar draws it (Copy link, Download a copy), or
       // the Page button in its place.
       shareDocumentId={id}
-      shareMadePage={madePage}
+      shareWebPage={sharedPage !== null}
       shareDoor={
         pageDoor
           ? (share) => <PageDoor key={id} {...pageDoor} share={share} />
-          : from
-            ? (share) => (
-                <MadePageShare
-                  key={id}
-                  share={share}
-                  pageId={id}
-                  sourceId={from.documentId}
-                  recipe={from.recipe}
-                  paper={from.paper}
-                  workspaceId={workspaceId}
-                  spaceName={spaceName ?? null}
-                />
-              )
+          : sharedPage
+            ? (share) => <PageShare key={id} {...sharedPage} share={share} />
             : undefined
       }
       header={{
@@ -531,8 +534,10 @@ export function DocumentView({
             {!reader &&
               (pageDoor ? (
                 <PageMenu key={id} {...pageDoor} />
+              ) : sharedPage ? (
+                <PageShareMenu key={id} {...sharedPage} />
               ) : (
-                <ShareMenu documentId={id} madePage={madePage} />
+                <ShareMenu documentId={id} />
               ))}
             <VersionChip
               documentId={id}

@@ -69,6 +69,12 @@ export interface MarketSource {
   comparatorVersion?: number;
   /** The fields whose catalog value a person said no to on an update's page. */
   saidNo?: string[];
+  /**
+   * The LABEL the template last gave the row's name, in the pod's content
+   * language (`template-item-name.ts`): `baseline.name` keeps the template's
+   * own word. Kept through every rewrite of the link.
+   */
+  label?: string;
   /** ISO timestamp of install. Supplied by the caller (this module reads no clock). */
   installedAt: string;
   /**
@@ -183,6 +189,7 @@ export function readMarketSource(
     ...(Array.isArray(s.saidNo) && s.saidNo.length > 0
       ? { saidNo: s.saidNo.filter((k) => typeof k === "string") }
       : {}),
+    ...(typeof s.label === "string" ? { label: s.label } : {}),
     installedAt: typeof s.installedAt === "string" ? s.installedAt : "",
     baseline: s.baseline as Record<string, unknown>,
   };

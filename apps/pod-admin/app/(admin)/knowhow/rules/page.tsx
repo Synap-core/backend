@@ -30,7 +30,11 @@ import {
   resolveObjectNounPlural,
 } from "@synap-core/types/vocabulary";
 import { trpc } from "../../../../lib/trpc";
-import { navHref, type NavAudience } from "../../../../lib/console-nav";
+import {
+  navHref,
+  objectHrefFor,
+  type NavAudience,
+} from "../../../../lib/console-nav";
 import { useT } from "../../../../lib/i18n/locale-provider";
 import {
   FilterChip,
@@ -50,17 +54,21 @@ import { useFocusRow } from "../../components/use-focus-row";
 import { KNOWHOW_CATALOGS } from "../../../_lib/knowhow/copy";
 import {
   knowhowHref,
+  leftOutSkillsOf,
   matchesKnowhowSearch,
+  skillListRowsOf,
   turnOnHref,
   whereOptions,
+  type SkillListRow,
 } from "../../../_lib/knowhow/knowhow-model";
 import {
   KnowhowEmpty,
   ReachGapLine,
-  RoomBar,
+  roomMark,
   RuleIcon,
   RuleLine,
   SKIP_WORD,
+  SkillIcon,
   useWhereLabel,
 } from "../../../_lib/knowhow/knowhow-parts";
 import { RenewRuleButton } from "../../../_lib/knowhow/renew-rule";
@@ -123,6 +131,14 @@ function RulesInner() {
       (!where || r.where === where) && matchesKnowhowSearch(r, search.query)
   );
   const look = needsLookOf(shown);
+  // A skill the turns leave out needs the person too: the home's count is
+  // these two together.
+  const leftOut = leftOutSkillsOf(
+    skillListRowsOf(overview.data?.items ?? [])
+  ).filter(
+    (s) =>
+      (!where || s.where === where) && matchesKnowhowSearch(s, search.query)
+  );
   useFocusRow({ ready: !overview.isLoading });
 
   // A fresh pod: one invitation, no search or filter over nothing.
@@ -140,7 +156,7 @@ function RulesInner() {
       renewable={role === "admin"}
       actions={
         automations.has(rule.id) ? (
-          <AutomationDoor ids={automations.get(rule.id) ?? []} />
+          <AutomationDoor ids={automations.get(rule.id) ?? []} role={role} />
         ) : undefined
       }
     />
@@ -161,7 +177,31 @@ function RulesInner() {
     </ListCard>
   );
 
-  const body = () => {
+  const strip = look.length + leftOut.length > 0 && (
+    <SectionCard title={k("look.title")} count={look.length + leftOut.length}>
+      <div className="-mx-2 divide-y divide-foreground/[0.05]">
+        {look.map(({ row, why }) => (
+          <LookRow
+            key={row.id}
+            row={row}
+            why={why}
+            role={role}
+            where={label(row.where)}
+          />
+        ))}
+        {leftOut.map((skill) => (
+          <LeftOutRow
+            key={skill.id}
+            skill={skill}
+            role={role}
+            where={label(skill.where)}
+          />
+        ))}
+      </div>
+    </SectionCard>
+  );
+
+  const rest = () => {
     if (none)
       return blank(
         <KnowhowEmpty
@@ -178,41 +218,26 @@ function RulesInner() {
           ? t("list.none", { query: search.query })
           : t("list.noneHere")
       );
-    return (
-      <div className="flex flex-col gap-4">
-        {look.length > 0 && (
-          <SectionCard title={k("look.title")} count={look.length}>
-            <div className="-mx-2 divide-y divide-foreground/[0.05]">
-              {look.map(({ row, why }) => (
-                <LookRow
-                  key={row.id}
-                  row={row}
-                  why={why}
-                  role={role}
-                  where={label(row.where)}
-                />
-              ))}
-            </div>
-          </SectionCard>
-        )}
-        {ruleGroupsOf(shown, label).map((group) => {
-          const used = roomOfWhere(overview.data?.lenses, group.where);
-          return (
-            <SectionCard
-              key={group.where}
-              title={label(group.where)}
-              count={group.rows.length}
-              actions={used === undefined ? undefined : <RoomBar used={used} />}
-            >
-              <div className="-mx-2 divide-y divide-foreground/[0.05]">
-                {group.rows.map(line)}
-              </div>
-            </SectionCard>
-          );
-        })}
-      </div>
-    );
+    return ruleGroupsOf(shown, label).map((group) => (
+      <SectionCard
+        key={group.where}
+        title={label(group.where)}
+        count={group.rows.length}
+        actions={roomMark(roomOfWhere(overview.data?.lenses, group.where))}
+      >
+        <div className="-mx-2 divide-y divide-foreground/[0.05]">
+          {group.rows.map(line)}
+        </div>
+      </SectionCard>
+    ));
   };
+
+  const body = () => (
+    <div className="flex flex-col gap-4">
+      {strip}
+      {rest()}
+    </div>
+  );
 
   return (
     <PageShell>
@@ -353,8 +378,51 @@ function LookRow({
   );
 }
 
+/** A skill the turns leave out: why, and the door to its page. */
+function LeftOutRow({
+  skill,
+  role,
+  where,
+}: {
+  skill: SkillListRow;
+  role: NavAudience;
+  where: string;
+}) {
+  const k = useT(KNOWHOW_CATALOGS);
+  return (
+    <ResourceRow
+      Icon={SkillIcon}
+      primary={skill.name}
+      secondary={where}
+      status={
+        skill.skipped
+          ? { kind: "stale", label: k(SKIP_WORD[skill.skipped]) }
+          : undefined
+      }
+      actions={
+        <Button
+          as={Link}
+          href={knowhowHref(role, "skill", skill.id)}
+          size="sm"
+          variant="flat"
+          radius="md"
+        >
+          {resolveActionLabel("open", "imperative")}
+        </Button>
+      }
+      wrap
+    />
+  );
+}
+
 /** The automation a rule came with: its own object, its own page (Engine). */
-function AutomationDoor({ ids }: { ids: readonly string[] }) {
+function AutomationDoor({
+  ids,
+  role,
+}: {
+  ids: readonly string[];
+  role: NavAudience;
+}) {
   const t = useT(CATALOGS);
   const first = ids[0];
   if (!first) return null;
@@ -363,7 +431,12 @@ function AutomationDoor({ ids }: { ids: readonly string[] }) {
       as={Link}
       href={
         ids.length === 1
-          ? `${navHref("automations")}/${encodeURIComponent(first)}`
+          ? objectHrefFor(
+              role,
+              `${navHref("automations")}/${encodeURIComponent(first)}`,
+              "automation",
+              first
+            )
           : navHref("automations", { focus: first })
       }
       size="sm"

@@ -52,6 +52,10 @@ const LeanSchema = z
     worker: z.boolean(),
     tried: z.boolean(),
     detect: json,
+    installPackage: z.string().nullable().openapi({
+      description:
+        "The tool package (a capability) that installs the program; null = none.",
+    }),
     mcp: json,
     home: json,
     accepts: z.array(z.string()).nullable(),

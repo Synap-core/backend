@@ -54,7 +54,11 @@ import { useT } from "../../../../lib/i18n/locale-provider";
 import { trpc } from "../../../../lib/trpc";
 import type { Fact } from "../../../_lib/object/facts-grid";
 import { AgentMark } from "../../../_lib/object/provenance-chips";
-import { ResourceRow, ResourceRowError } from "../../components/resource-row";
+import {
+  ResourceRow,
+  ResourceRowError,
+  ResourceRowSkeleton,
+} from "../../components/resource-row";
 import { StatusPill } from "../../components/status-pill";
 import { useConsoleRole } from "../../components/side-nav-role";
 import { useAllSkills } from "../../tools/_lib/use-all-skills";
@@ -80,6 +84,7 @@ import {
   type EditablePersonality,
 } from "./personality-model";
 import {
+  CappedRows,
   DeliveryMeter,
   OffBanner,
   PersonalityLine,
@@ -711,6 +716,9 @@ const NOT_REACHED_LABEL = {
   noRoom: "mark.noRoom",
 } as const;
 
+/** The agents each group of Reaches now shows before "Show all". */
+const AGENTS_SHOWN = 8;
+
 /**
  * Which agents a skill or a rule reaches now (`knowhow.reachesNow`,
  * backend#1847), each a door to its agent and drawn with THE agent mark.
@@ -735,7 +743,12 @@ export function ReachesNow({
     { skillId },
     { staleTime: 30_000, retry: false }
   );
-  if (reach.isLoading) return null;
+  if (reach.isLoading)
+    return (
+      <RailSection title={t("reaches.title")}>
+        <ResourceRowSkeleton count={2} />
+      </RailSection>
+    );
   if (reach.isError)
     return (
       <RailSection title={t("reaches.title")}>
@@ -791,9 +804,11 @@ export function ReachesNow({
         {reached.length === 0 ? (
           <p className="type-meta text-foreground/65">{t("reaches.none")}</p>
         ) : (
-          <div className="-mx-2 divide-y divide-foreground/[0.05]">
-            {reached.map((a) => row(a, reachedLine(a)))}
-          </div>
+          <CappedRows
+            rows={reached}
+            cap={AGENTS_SHOWN}
+            render={(a) => row(a, reachedLine(a))}
+          />
         )}
         {data.capped && (
           <p className="type-meta text-foreground/65">{t("reaches.capped")}</p>
@@ -809,8 +824,10 @@ export function ReachesNow({
           <h3 className="type-meta text-foreground/65">
             {t("reaches.notNow")}
           </h3>
-          <div className="-mx-2 divide-y divide-foreground/[0.05]">
-            {notReached.map(({ agent, why }) =>
+          <CappedRows
+            rows={notReached}
+            cap={AGENTS_SHOWN}
+            render={({ agent, why }) =>
               row(
                 agent,
                 <StatusPill
@@ -818,8 +835,8 @@ export function ReachesNow({
                   label={t(NOT_REACHED_LABEL[why])}
                 />
               )
-            )}
-          </div>
+            }
+          />
         </section>
       )}
     </div>

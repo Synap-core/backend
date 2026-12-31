@@ -169,6 +169,9 @@ export function SkillObject({
         await Promise.all([
           utils.skills.get.invalidate({ id }),
           utils.skills.list.invalidate(),
+          // Turned on, it reaches agents: the rail and the lists say so now.
+          utils.knowhow.reachesNow.invalidate({ skillId: id }),
+          utils.knowhow.overview.invalidate(),
         ]);
       },
       onError: (err) => {

@@ -1,16 +1,10 @@
 /**
  * Pure helpers shared across the Members page.
- *
- * This file used to also export `studioDeepLinkForWorkspace` /
- * `studioDeepLinkForWorkspaceSettings`, which built `hub.synap.live?ws=<id>`
- * from `NEXT_PUBLIC_SYNAP_HUB_URL`. All three are gone: that target is the
- * deprecated fluid web app, it sits behind a second login on a different auth
- * stack, and it never read `?ws` at all — so the workspace you clicked from
- * was silently dropped. Exits now go through `openIn()` (`lib/open-in.ts`),
- * the one door, which only emits destinations whose receiver has been read.
  */
 
+import { ambientCatalogLocale, createT } from "@synap-core/types/i18n";
 import { formatRelative } from "../../../../lib/format";
+import { en, fr } from "./copy";
 
 export type MemberRole = "owner" | "admin" | "editor" | "viewer";
 
@@ -64,9 +58,6 @@ export function membersOfSpace(
   });
 }
 
-/** The pod's own roles, highest first. */
-export const POD_ROLES = ["owner", "admin", "member"] as const;
-
 /**
  * People under the role each holds, in `order`; a role nobody holds is
  * absent. Which role that is (the pod's, or the chosen space's) is the
@@ -87,8 +78,9 @@ export function groupByRole<R extends string>(
 
 /** "expires in 3d", or "expired" once the moment has passed. */
 export function inviteExpiry(expiresAt: Date | string): string {
+  const t = createT(ambientCatalogLocale(), { en, fr });
   const at = expiresAt instanceof Date ? expiresAt : new Date(expiresAt);
-  if (Number.isNaN(at.getTime())) return "no expiry date";
-  if (at.getTime() <= Date.now()) return "expired";
-  return `expires ${formatRelative(at)}`;
+  if (Number.isNaN(at.getTime())) return t("invite.noExpiry");
+  if (at.getTime() <= Date.now()) return t("invite.expired");
+  return t("invite.expires", { when: formatRelative(at) });
 }

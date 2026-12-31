@@ -92,8 +92,8 @@ function MembersInner() {
               color="primary"
               variant="solid"
               radius="md"
-              size="sm"
-              startContent={<Plus className="h-3.5 w-3.5" />}
+              size="md"
+              startContent={<Plus className="h-4 w-4" />}
               onPress={inviteDisclosure.onOpen}
             >
               {t("add")}

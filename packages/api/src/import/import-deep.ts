@@ -25,7 +25,6 @@ import { shouldMaterializeAsDocument } from "@synap-core/types/documents";
 import {
   db,
   resolveIdentity,
-  entities,
   KnowledgeFormConflictError,
   completeKnowledgeClaim,
   moveMisnamedLifecycle,
@@ -90,9 +89,9 @@ import {
   type StructureRunMeta,
 } from "../services/intake/record-session-run-manifest.js";
 import {
-  workspaceLensWhere,
-  ownerPrivateVisibleWhere,
-} from "../utils/user-visible-where.js";
+  entityLensWhere,
+  entityReadVisibleWhere,
+} from "../access/entity-read-floor.js";
 import {
   fitProjectPick,
   resolveItemHome,
@@ -740,17 +739,12 @@ export function makeGraphResolver(
   search: EntitySearch,
   ctx: { userId: string; workspaceId?: string }
 ): (profileSlug: string, title: string) => Promise<string | null> {
-  // Keep import merges within the target workspace (+ globals) when one is set,
-  // else the user floor — mirrors the old Typesense workspace scoping.
+  // Keep import merges within the target workspace (+ pod-wide records) when
+  // one is set, else everything the person can read: the `entities.list` floor,
+  // so a pod-wide record counts only if this person may read it.
   const scope = ctx.workspaceId
-    ? workspaceLensWhere(entities.workspaceId, ctx.userId, ctx.workspaceId, {
-        includeGlobals: true,
-      })
-    : ownerPrivateVisibleWhere(
-        entities.workspaceId,
-        entities.userId,
-        ctx.userId
-      );
+    ? entityLensWhere(ctx.userId, ctx.workspaceId, { includePodWide: true })
+    : entityReadVisibleWhere(ctx.userId);
 
   return async (profileSlug, title) => {
     // 1. SSOT: exact title / handle / alias, same kind, visible rows.
