@@ -4442,11 +4442,15 @@ export async function notifyProposalCreated(
     // Broadcast failure is non-critical.
   });
 
-  if (input.workspaceId) {
+  // A personal request (`personalRequestOwner`) is told to its person only,
+  // and with nobody recorded as its person, to nobody.
+  const personalOwner = personalRequestOwner(proposal);
+  const told = personalOwner === undefined ? input.userId : personalOwner;
+  if (input.workspaceId && told) {
     NotificationService.fromProposal({
       proposalId: proposal.id,
       workspaceId: input.workspaceId,
-      userId: input.userId,
+      userId: told,
       proposalType: `${input.targetType}.${input.proposalType}`,
       description:
         input.notificationDescription ??
@@ -4464,9 +4468,6 @@ export async function notifyProposalCreated(
   // fan-out race the idempotency SELECT and the human gets told twice. A
   // WORKSPACE proposal passes `podWide: null`: its attention is
   // `NotificationService.fromProposal` above, and the reactor bails on it.
-  // A personal request (`personalRequestOwner`) is told to its person only,
-  // and with nobody recorded as its person, to nobody.
-  const personalOwner = personalRequestOwner(proposal);
   await notifyProposalCreatedOrdered({
     podWide:
       input.workspaceId || personalOwner === null
