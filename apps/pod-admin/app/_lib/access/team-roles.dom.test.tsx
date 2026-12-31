@@ -12,7 +12,7 @@
  * hands `setSelectedKeys` the option's value as a STRING (read as one key per
  * character), so a change on it never reaches `onSelectionChange`; a person
  * chooses through the popover, which this stand-in stands for.
- * Not covered: the look, the pod's own checks (those are the API's tests).
+ * The pod's own checks are the API's tests.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HIDDEN_FIELDS } from "@synap-core/types/grants";

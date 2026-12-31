@@ -3,8 +3,7 @@
  * Add people's role choice: up to five roles are radios, each with its one
  * line (a default row says what it is, a custom role its description); more
  * than five are a searchable list. tRPC and the dialog's shell are stubbed;
- * the two controls are stand-ins that show which one was drawn. Not covered:
- * the look.
+ * the two controls are stand-ins that show which one was drawn.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactNode } from "react";

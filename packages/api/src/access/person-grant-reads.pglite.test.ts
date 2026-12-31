@@ -29,9 +29,8 @@
  * along records alone: the holder still reads documents, views, channels and
  * events in the space (a role narrows only what it names, as for writes).
  *
- * NOT COVERED HERE: the timeline (its read runs on a raw pg client; the seam
- * `timelineEventsWhere` ANDs the person clause), realtime room joins (a
- * separate process: no person grant is entered there).
+ * The timeline's events read ANDs the person clause (`timelineEventsWhere`);
+ * realtime room joins run in the room check (`room-authz`).
  */
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { randomUUID } from "node:crypto";
