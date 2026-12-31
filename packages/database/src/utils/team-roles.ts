@@ -52,7 +52,7 @@ import {
   unchosenViewerKey,
 } from "@synap-core/types/grants";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { unionAll, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { grantRoles } from "../schema/grant-roles.js";
 import { automations } from "../schema/automations.js";
 import { documents } from "../schema/documents.js";
@@ -73,7 +73,7 @@ import { users } from "../schema/users.js";
 import { liveRelationWhere, relations } from "../schema/relations.js";
 import { membershipHolderIds } from "./owner-person.js";
 import { GUEST_PROJECT_ROLE } from "./pod-membership.js";
-import { podRoleOf } from "./pod-role.js";
+import { podAdmins, podRoleOf } from "./pod-role.js";
 import {
   heldPersonGrants,
   personGrantBuiltFor,
@@ -1182,63 +1182,118 @@ function customPermissionsOf(
   return edited.get(key) ?? null;
 }
 
-/**
- * Every seat the person holds, by place: their space seats (a COPIED admin
- * seat left out: the role given at the pod answers there, as it does in
- * `nearestSeats`), their project seats and their pod seat. THE read of a
- * person's seats for what they read (`personGrantOf`) and what they never
- * see (`viewerMaskOf`).
- */
-async function placedSeatsOf(
-  database: Database,
-  personId: string
-): Promise<{
+/** The seats one person holds, by place. */
+interface PlacedSeats {
   podSeat: PlacedSeat | null;
   spaceSeats: PlacedSeat[];
   projectSeats: PlacedSeat[];
   /** Guest seats, with the space of their project. */
   guestSeats: Array<{ seat: PlacedSeat; workspaceId: string | null }>;
-}> {
-  const holders = membershipHolderIds(personId);
+}
+
+type SpaceRow = Omit<PlacedSeat, "kind"> & { invitedBy: string | null };
+type ProjectRow = Omit<PlacedSeat, "kind"> & { workspaceId: string | null };
+type PodRow = { role: string; teamRoleId: string | null };
+/** A row, with whose it is. */
+type Of<T> = T & { person: string };
+
+/**
+ * One read for several people: the same statement for each, joined, so each
+ * row says whose it is and who holds a person's seats keeps its one reading
+ * (`membershipHolderIds`).
+ */
+async function forEachPerson<T>(
+  personIds: readonly string[],
+  read: (personId: string) => unknown
+): Promise<Of<T>[]> {
+  const [first, second, ...rest] = personIds.map(read) as any[];
+  if (!first) return [];
+  return second ? unionAll(first, second, ...rest) : first;
+}
+
+/**
+ * Every seat each person holds, by place: their space seats (a COPIED admin
+ * seat left out: the role given at the pod answers there, as it does in
+ * `nearestSeats`), their project seats and their pod seat. THE read of a
+ * person's seats for what they read (`personGrantsOf`) and what they never
+ * see (`viewerMaskOf`): three statements, however many people.
+ * `podRoles`: the pod's owner and admins among them, as `podRoleOf` says.
+ */
+async function placedSeatsOf(
+  database: Database,
+  personIds: readonly string[],
+  podRoles: ReadonlyMap<string, string | null>
+): Promise<Map<string, PlacedSeats>> {
+  const whose = (personId: string) => sql<string>`${personId}::text`;
   const [spaceRows, projectRows, podRows] = await Promise.all([
-    database
-      .select({
-        placeId: workspaceMembers.workspaceId,
-        role: workspaceMembers.role,
-        teamRoleId: workspaceMembers.teamRoleId,
-        invitedBy: workspaceMembers.invitedBy,
-      })
-      .from(workspaceMembers)
-      .where(inArray(workspaceMembers.userId, holders)),
-    database
-      .select({
-        placeId: projectMembers.projectId,
-        role: projectMembers.role,
-        teamRoleId: projectMembers.teamRoleId,
-        workspaceId: projects.workspaceId,
-      })
-      .from(projectMembers)
-      .leftJoin(projects, eq(projects.id, projectMembers.projectId))
-      .where(inArray(projectMembers.userId, holders)),
-    database
-      .select({ role: podMembers.podRole, teamRoleId: podMembers.teamRoleId })
-      .from(podMembers)
-      .where(
-        and(inArray(podMembers.userId, holders), isNull(podMembers.removedAt))
-      )
-      .limit(1),
+    forEachPerson<SpaceRow>(personIds, (id) =>
+      database
+        .select({
+          person: whose(id),
+          placeId: workspaceMembers.workspaceId,
+          role: workspaceMembers.role,
+          teamRoleId: workspaceMembers.teamRoleId,
+          invitedBy: workspaceMembers.invitedBy,
+        })
+        .from(workspaceMembers)
+        .where(inArray(workspaceMembers.userId, membershipHolderIds(id)))
+    ),
+    forEachPerson<ProjectRow>(personIds, (id) =>
+      database
+        .select({
+          person: whose(id),
+          placeId: projectMembers.projectId,
+          role: projectMembers.role,
+          teamRoleId: projectMembers.teamRoleId,
+          workspaceId: projects.workspaceId,
+        })
+        .from(projectMembers)
+        .leftJoin(projects, eq(projects.id, projectMembers.projectId))
+        .where(inArray(projectMembers.userId, membershipHolderIds(id)))
+    ),
+    forEachPerson<PodRow>(personIds, (id) =>
+      database
+        .select({
+          person: whose(id),
+          role: podMembers.podRole,
+          teamRoleId: podMembers.teamRoleId,
+        })
+        .from(podMembers)
+        .where(
+          and(
+            inArray(podMembers.userId, membershipHolderIds(id)),
+            isNull(podMembers.removedAt)
+          )
+        )
+        .limit(1)
+    ),
   ]);
-  const podSeat: PlacedSeat | null = podRows[0]
-    ? { kind: "pod", placeId: null, ...podRows[0] }
+  return new Map(
+    personIds.map((id) => [
+      id,
+      seatsFrom(
+        podRows.find((r) => r.person === id),
+        spaceRows.filter((r) => r.person === id),
+        projectRows.filter((r) => r.person === id),
+        podRoles.get(id) ?? null
+      ),
+    ])
+  );
+}
+
+/** One person's seats from their rows. */
+function seatsFrom(
+  pod: PodRow | undefined,
+  spaceRows: SpaceRow[],
+  projectRows: ProjectRow[],
+  podRole: string | null
+): PlacedSeats {
+  const podSeat: PlacedSeat | null = pod
+    ? { kind: "pod", placeId: null, role: pod.role, teamRoleId: pod.teamRoleId }
     : null;
   // A copied admin seat is not a seat of its own: the role given at the pod
   // reads there, as it answers there (`nearestSeats`). Such a space counts as
   // one where the person holds no seat.
-  type SpaceRow = Omit<PlacedSeat, "kind"> & { invitedBy: string | null };
-  // The pod role's one reader (`podRoleOf`), asked only when a seat may be a copy.
-  const podRole = spaceRows.some((r: SpaceRow) => mayBeCopiedSeat(r))
-    ? await podRoleOf(personId, database)
-    : null;
   const spaceSeats: PlacedSeat[] = spaceRows
     .filter(
       (r: SpaceRow) => !(podSeat && mayBeCopiedSeat(r) && podRole === r.role)
@@ -1252,7 +1307,6 @@ async function placedSeatsOf(
   // A guest seat answers only where no other seat of theirs does
   // (`nearestSeats`): never for somebody with a pod seat; otherwise the place
   // of each ROW says it, so they are kept apart.
-  type ProjectRow = Omit<PlacedSeat, "kind"> & { workspaceId: string | null };
   type PlacedProject = {
     guest: boolean;
     workspaceId: string | null;
@@ -1300,29 +1354,48 @@ export async function personGrantOf(
   personId: string,
   asked?: PersonRoleProbe
 ): Promise<PersonGrant | null> {
+  const grants = await personGrantsOf(
+    database,
+    [personId],
+    asked && new Map([[personId, asked]])
+  );
+  return grants.get(personId)!;
+}
+
+/**
+ * `personGrantOf` for several people at once: what a live message needs of
+ * everybody who holds a role. The same number of statements for one person as
+ * for many; only the first when no role narrows any of them.
+ */
+export async function personGrantsOf(
+  database: Database,
+  personIds: readonly string[],
+  asked?: ReadonlyMap<string, PersonRoleProbe>
+): Promise<Map<string, PersonGrant | null>> {
+  const ids = [...new Set(personIds)];
   // The common case first, in one statement.
-  const probe = asked ?? (await personRoleProbe(database, personId));
-  if (!probe.narrows) return null;
+  const probes = asked ?? (await personRoleProbes(database, ids));
+  const out = new Map<string, PersonGrant | null>(ids.map((id) => [id, null]));
+  const narrowed = ids.filter((id) => probes.get(id)!.narrows);
+  if (narrowed.length === 0) return out;
   const edited = await editedDefaults(database);
 
   // An owner is never limited (the Owner row has nothing to narrow). The pod
   // role's one reader says who owns the pod, as everywhere else.
-  if ((await podRoleOf(personId, database)) === "owner") return null;
-  const { podSeat, spaceSeats, projectSeats, guestSeats } = await placedSeatsOf(
-    database,
-    personId
+  const podRoles = new Map<string, string | null>(
+    narrowed.length === 1
+      ? [[narrowed[0], await podRoleOf(narrowed[0], database)]]
+      : (await podAdmins(database)).admins.map((a) => [a.userId, a.role])
   );
-  const guests = guestSeats.map((g) => g.seat);
-  const seats = [
-    ...spaceSeats,
-    ...projectSeats,
-    ...guests,
-    ...(podSeat ? [podSeat] : []),
-  ];
+  const limited = narrowed.filter((id) => podRoles.get(id) !== "owner");
+  const seatsOf = await placedSeatsOf(database, limited, podRoles);
 
   const roleIds = [
     ...new Set(
-      seats.map((s) => s.teamRoleId).filter((id): id is string => !!id)
+      [...seatsOf.values()]
+        .flatMap(allSeats)
+        .map((s) => s.teamRoleId)
+        .filter((id): id is string => !!id)
     ),
   ];
   const roleRows: RoleRow[] =
@@ -1333,6 +1406,55 @@ export async function personGrantOf(
           .from(grantRoles)
           .where(inArray(grantRoles.id, roleIds));
   const rolesById = new Map(roleRows.map((r) => [r.id, r]));
+  // Read once, and only when somebody's grant is built.
+  let spaces: Promise<string[]> | undefined;
+  const allSpaces = () =>
+    (spaces ??= database
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .then((rows: Array<{ id: string }>) => rows.map((r) => r.id)));
+
+  for (const personId of limited) {
+    const seats = seatsOf.get(personId)!;
+    const permissionsAt = new Map(
+      allSeats(seats).map(
+        (s) => [s, customPermissionsOf(s, rolesById, edited)] as const
+      )
+    );
+    if ([...permissionsAt.values()].every((p) => p === null)) continue;
+    out.set(
+      personId,
+      grantFrom(personId, seats, permissionsAt, await allSpaces())
+    );
+  }
+  return out;
+}
+
+/** Every seat of theirs that answers somewhere. */
+function allSeats(p: PlacedSeats): PlacedSeat[] {
+  return [
+    ...p.spaceSeats,
+    ...p.projectSeats,
+    ...p.guestSeats.map((g) => g.seat),
+    ...(p.podSeat ? [p.podSeat] : []),
+  ];
+}
+
+/** One person's grant from their seats and what each one reads with. */
+function grantFrom(
+  personId: string,
+  { podSeat, spaceSeats, projectSeats, guestSeats }: PlacedSeats,
+  permissionsAt: ReadonlyMap<PlacedSeat, string[] | null>,
+  spaceIds: readonly string[]
+): PersonGrant {
+  const guests = guestSeats.map((g) => g.seat);
+  const seats = [
+    ...spaceSeats,
+    ...projectSeats,
+    ...guests,
+    ...(podSeat ? [podSeat] : []),
+  ];
+
   const permissionsAt = new Map(
     seats.map((s) => [s, customPermissionsOf(s, rolesById, edited)] as const)
   );
@@ -1342,11 +1464,7 @@ export async function personGrantOf(
 
   const podPermissions = readsWith(podSeat);
   const seated = new Set(spaceSeats.map((s) => s.placeId!));
-  const unseated: string[] = (
-    await database.select({ id: workspaces.id }).from(workspaces)
-  )
-    .map((r: { id: string }) => r.id)
-    .filter((id: string) => !seated.has(id));
+  const unseated = spaceIds.filter((id) => !seated.has(id));
 
   // Spaces read with the same permissions share one scope (a smaller clause).
   const spacesByPermissions = new Map<
@@ -1435,11 +1553,11 @@ export async function viewerMaskOf(
   if (!(asked ?? (await personRoleProbe(database, personId))).hides)
     return null;
   // An owner is never limited, read as `personGrantOf` reads it.
-  if ((await podRoleOf(personId, database)) === "owner") return null;
-  const { podSeat, spaceSeats, projectSeats, guestSeats } = await placedSeatsOf(
-    database,
-    personId
-  );
+  const podRole = await podRoleOf(personId, database);
+  if (podRole === "owner") return null;
+  const { podSeat, spaceSeats, projectSeats, guestSeats } = (
+    await placedSeatsOf(database, [personId], new Map([[personId, podRole]]))
+  ).get(personId)!;
   const roles: Array<{
     id: string;
     systemKey: string | null;
@@ -1522,13 +1640,11 @@ export async function withPersonGrantOf<T>(
   shared: {
     /** The request: the procedures of one batch read a person's roles once. */
     readonly request?: object | null;
-    /** A probe already asked for many people at once (a live message). */
-    readonly probe?: PersonRoleProbe;
   } = {}
 ): Promise<T> {
   if (!personId || personGrantBuiltFor() === personId) return fn();
   const read = async () => {
-    const probe = shared.probe ?? (await personRoleProbe(database, personId));
+    const probe = await personRoleProbe(database, personId);
     return Promise.all([
       personGrantOf(database, personId, probe),
       viewerMaskOf(database, personId, probe),
@@ -1540,4 +1656,30 @@ export async function withPersonGrantOf<T>(
   return runWithPersonGrant(personId, personGrant, () =>
     runWithViewerMask(viewerMask, fn)
   );
+}
+
+/**
+ * `withPersonGrantOf` for several people, what they all hold read at once
+ * (`personGrantsOf`): `enter(person, fn)` runs `fn` under that person's own
+ * roles. For what is judged for everybody in one go, a live message first.
+ * Nothing is kept once the caller drops `enter`.
+ */
+export async function personGrantsForEach(
+  database: Database,
+  personIds: readonly string[]
+): Promise<<T>(personId: string, fn: () => T | Promise<T>) => Promise<T>> {
+  const probes = await personRoleProbes(database, personIds);
+  const grants = await personGrantsOf(database, personIds, probes);
+  const masks = new Map(
+    await Promise.all(
+      [...grants.keys()].map(
+        async (id) =>
+          [id, await viewerMaskOf(database, id, probes.get(id))] as const
+      )
+    )
+  );
+  return async <T>(personId: string, fn: () => T | Promise<T>) =>
+    runWithPersonGrant(personId, grants.get(personId)!, () =>
+      runWithViewerMask(masks.get(personId)!, fn)
+    );
 }
