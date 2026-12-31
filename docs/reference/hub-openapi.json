@@ -33152,7 +33152,7 @@
             }
           },
           "409": {
-            "description": "Conflict — a refusal the caller can act on",
+            "description": "The session asks first: nothing was deleted",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }
