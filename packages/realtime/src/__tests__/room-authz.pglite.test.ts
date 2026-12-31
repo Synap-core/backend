@@ -358,6 +358,43 @@ describe("a person joining 'workspace:…' = the space read floor", () => {
   });
 });
 
+/** An account that holds no seat joins no room of the pod's, an open space's included. */
+describe("a person with no seat", () => {
+  it("joins neither an open space's room nor its channel's; a pod member does", async () => {
+    const { ws } = await world().then(async () => {
+      const open = randomUUID();
+      await q(
+        `insert into workspaces (id, owner_id, name, settings) values ($1, $2, 'Open', '{"workspaceVisibility":"pod_visible"}'::jsonb)`,
+        [open, OWNER]
+      );
+      return { ws: open };
+    });
+    const nobody = randomUUID();
+    const member = randomUUID();
+    for (const id of [nobody, member])
+      await q(
+        `insert into users (id, email, user_type) values ($1, $1 || '@t', 'human')`,
+        [id]
+      );
+    await q(
+      `insert into pod_members (id, user_id, pod_role) values (gen_random_uuid(), $1, 'member')`,
+      [member]
+    );
+    const channel = randomUUID();
+    await q(
+      `insert into channels (id, user_id, title, channel_type, status, workspace_id, scope, metadata) values ($1, $2, 'C', 'group', 'active', $3, 'workspace', '{}'::jsonb)`,
+      [channel, OWNER, ws]
+    );
+    for (const room of [`workspace:${ws}`, `channel:${channel}`])
+      expect(await canPrincipalJoinRoom(room, asUser(nobody)), room).toBe(
+        false
+      );
+    expect(await canPrincipalJoinRoom(`workspace:${ws}`, asUser(member))).toBe(
+      true
+    );
+  });
+});
+
 /**
  * 0552 (the room package, plan 958051ce) — a pod app's presence ticket
  * (`appTicket`): its socket is judged as the connection KEY that asked

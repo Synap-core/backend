@@ -84,6 +84,7 @@ import { dispatchProposalApproval } from "../routers/proposals/execution-registr
 import { registerApproveExecutors } from "../routers/proposals/approve-executors.js";
 import { auditLog } from "../utils/audit-log.js";
 import { resolveExternalUserMapping } from "./external-user-mapping.js";
+import { fileEntitiesGoverned } from "./projects/file-entities.js";
 import { applyTemplateTeamRoles } from "./template-team-roles.js";
 
 const OLGA = randomUUID(); // the pod's owner
@@ -484,6 +485,22 @@ describe("a member role given by itself is measured as its default row", () => {
     expect(await seated(LEO)).toEqual([]);
     expect(await seated(ADA)).toEqual([JOBS_SPACE]);
   });
+
+  it("and only where they manage, with every space chosen", async () => {
+    vi.stubEnv("HUB_PROTOCOL_EXTERNAL_USER_WORKSPACE_STRATEGY", "all");
+    try {
+      const seated = async (owner: string) =>
+        (
+          await resolveExternalUserMapping(randomUUID(), randomUUID(), {
+            parentOwnerUserId: owner,
+          })
+        )?.seatedIn;
+      expect(await seated(ED)).toEqual([]);
+      expect(await seated(ADA)).toContain(JOBS_SPACE);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe("an edit that makes a role wider asks every place it is held", () => {
@@ -544,6 +561,39 @@ describe("an edit that makes a role wider asks every place it is held", () => {
     await seat(JOBS_SPACE, holder, "editor", here);
     await roles(ADA).update(edit(here, [...JOBS, "entity.deal.read"]));
     expect((await stored(here)).permissions).toContain("entity.deal.read");
+  });
+
+  it("an open invite holds the role where it seats the person, for them too", async () => {
+    const invited = async (
+      roleId: string,
+      space: string,
+      email: string,
+      open = true
+    ) =>
+      q(
+        `insert into invites (id, type, workspace_id, email, role, team_role_id, token, invited_by, expires_at, created_at)
+         values (gen_random_uuid(), 'workspace', $1, $2, 'editor', $3, $4, $5, now() + $6::interval, now())`,
+        [space, email, roleId, randomUUID(), PAT, open ? "7 days" : "-1 day"]
+      );
+    const wider = [...JOBS, "entity.deal.read"];
+    // To a space the editor does not manage.
+    const there = await role(JOBS);
+    await invited(there, PRIVATE, `${randomUUID()}@x.test`);
+    await expect(roles(ADA).update(edit(there, wider))).rejects.toMatchObject(
+      ELSEWHERE
+    );
+    expect((await stored(there)).permissions).toEqual(JOBS);
+    // To the editor themself, in a space they manage.
+    const mine = await role(JOBS);
+    await invited(mine, JOBS_SPACE, `${ADA.toUpperCase()}@x.test`);
+    await expect(roles(ADA).update(edit(mine, wider))).rejects.toMatchObject(
+      WIDER
+    );
+    // CONTROL: an invite that is over holds nothing.
+    const over = await role(JOBS);
+    await invited(over, PRIVATE, `${randomUUID()}@x.test`, false);
+    await roles(ADA).update(edit(over, wider));
+    expect((await stored(over)).permissions).toEqual(wider);
   });
 
   it("a default row, held by every seat of its member role", async () => {
@@ -731,5 +781,35 @@ describe("hidden fields switched off", () => {
     // CONTROL: switched on, the same call goes through.
     await roles(OLGA).setHiddenFields({ id, cannotSee: [PHONE] });
     expect((await stored(id)).cannot_see).toEqual([PHONE]);
+  });
+});
+
+describe("a guest seat beside a seat in the space", () => {
+  it("does not keep a member from taking a record out of the project", async () => {
+    const record = randomUUID();
+    await q(
+      `insert into entities (id, user_id, workspace_id, type, title, properties, system_data)
+       values ($1, $2, $3, 'job', 'A job', '{}'::jsonb, '{}'::jsonb)`,
+      [record, OLGA, JOBS_SPACE]
+    );
+    await q(
+      `insert into relations (id, user_id, source_entity_id, target_entity_id, type, state)
+       values (gen_random_uuid(), $1, $2, $3, 'belongs_to_project', 'active')`,
+      [OLGA, record, SITE]
+    );
+    const member = await person();
+    await seat(JOBS_SPACE, member, "editor");
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values (gen_random_uuid(), $1, $2, 'guest')`,
+      [SITE, member]
+    );
+    await expect(
+      fileEntitiesGoverned({
+        userId: member,
+        projectId: SITE,
+        entityIds: [record],
+        remove: true,
+      })
+    ).resolves.toMatchObject({ status: "unfiled" });
   });
 });

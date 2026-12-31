@@ -28,7 +28,11 @@ import { Button } from "@heroui/react";
 import { Plus } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState, type ReactNode } from "react";
-import { areaLevelsOfPermissions } from "@synap-core/types/grants";
+import {
+  areaLevelsOfPermissions,
+  describedPermissions,
+  teamRoleBase,
+} from "@synap-core/types/grants";
 import type { GrantRole } from "@synap-core/types/grants";
 import { useConsoleLocale, useT } from "../../../../lib/i18n/locale-provider";
 import { MD_UP, useMediaQuery } from "../../../../lib/use-media-query";
@@ -228,14 +232,23 @@ function RolesInner() {
             </>
           )
         );
+      // A role a person made reads with what it sets no limit on.
+      const permissions = system
+        ? r.grant.permissions
+        : describedPermissions({
+            permissions: r.grant.permissions,
+            base: teamRoleBase(r.grant.permissions),
+          });
       return {
         key: `team:${r.id}`,
         name: system ? podRoleName(tr, key, locale) : r.name,
-        line: system ? defaultRoleLine(tr, key) : roleLine(tr, r, words),
+        line: system
+          ? defaultRoleLine(tr, key)
+          : roleLine(tr, { ...r, grant: { ...r.grant, permissions } }, words),
         levels:
           key === "member"
             ? podRoleLevels("member")
-            : areaLevelsOfPermissions(r.grant.permissions),
+            : areaLevelsOfPermissions(permissions),
         href: roleHref(r.id),
       };
     };

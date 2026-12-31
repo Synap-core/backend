@@ -3,7 +3,7 @@
  * the access rules and two real doors. A seat in one space, a project, or an
  * account that joined nothing opens no such space. The pod's common link types
  * are read by whoever holds a seat somewhere (a person with no seat is no pod
- * reader); the kinds their pages need are still given to all of them.
+ * reader); the kinds their pages need are given to everybody who holds a seat.
  */
 import { beforeAll, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -289,16 +289,13 @@ it.each([
   ["agent-of-seat", ["case", "note"]],
   ["project-only", ["note"]],
   ["pod-member", ["note"]],
-  ["joined-nothing", ["note"]],
-])(
-  "%s is still given the kinds their pages need: %j",
-  async (userId, expected) => {
-    const { profiles } = await profilesRouter
-      .createCaller(ctx(userId))
-      .list({ profileSlugs: ["note", "case"] });
-    expect(profiles.map((p) => p.slug).sort()).toEqual(expected);
-  }
-);
+  ["joined-nothing", []],
+])("%s is given the kinds their pages need: %j", async (userId, expected) => {
+  const { profiles } = await profilesRouter
+    .createCaller(ctx(userId))
+    .list({ profileSlugs: ["note", "case"] });
+  expect(profiles.map((p) => p.slug).sort()).toEqual(expected);
+});
 
 it("opens a space to nobody the older rule kept out", async () => {
   // The older rule let every pod reader into an open space. The people of the

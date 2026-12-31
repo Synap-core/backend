@@ -56,11 +56,17 @@ import {
   ANSWERED_ROLE_ACTS,
   ROLE_ANSWERS,
   answerWithin,
+  covers,
+  effectivePermissionsOn,
+  GRANT_SUBJECT_CATALOG,
+  grantSubjectNoun,
   isTeamRoleSystemKey,
+  namesSubject,
   systemRolePermissions,
   isNoAskRoleAct,
   maxRoleAnswer,
   roleAnswer,
+  teamRoleBase,
   type AnsweredRoleAct,
   type MemberRole,
   type RoleAnswer,
@@ -68,8 +74,10 @@ import {
   HIDDEN_FIELDS,
 } from "@synap-core/types/grants";
 import {
+  nounInSentence,
   resolveAccessLevelLabel,
   resolveObjectNoun,
+  resolveObjectNounPlural,
   resolveActionLabel,
   resolveActionRunModeLabel,
 } from "@synap-core/types/vocabulary";
@@ -97,13 +105,20 @@ import {
 import { SectionTitle } from "../../components/section-title";
 import { HiddenFieldsSection } from "./hidden-fields-section";
 import { PERMISSIONS_CATALOGS } from "./copy";
-import { actsWiden, roleWidens } from "./role-widens";
+import { teamRoleWidens } from "./role-widens";
 import type { useRolesData } from "./use-roles";
 
 /** Kinds drawn before "Show all N kinds" (lists are capped). */
 const KINDS_SHOWN = 8;
+/** Areas a role does not limit, named before "+N". */
+const AREAS_SHOWN = 3;
 /** Holders drawn before "Show all N". */
 const HOLDERS_SHOWN = 5;
+
+/** Do these permissions let their holder see every kind of record? */
+const seesEveryKind = (permissions: readonly string[]) =>
+  !namesSubject(permissions, "entity") ||
+  permissions.some((p) => covers(p, "entity.*.read"));
 
 type TeamEntry = ReturnType<typeof useRolesData>["team"][number];
 
@@ -239,14 +254,39 @@ export function TeamRolePage({
   const shownActs = pending?.acts ?? (role.acts as TeamRoleActs);
   // "Saved" shows only while neither of the two writes has failed.
   const saved = savedOnce && !failedSave;
+  // What the grid draws. A role that names no record limits none: every kind is
+  // seen and the rest follows its base, as the pod answers it.
+  const unlimited = !namesSubject(shownPermissions, "entity");
+  const gridPermissions = unlimited
+    ? [
+        ...shownPermissions,
+        ...effectivePermissionsOn(
+          {
+            permissions: shownPermissions,
+            base: systemKey ? base : teamRoleBase(shownPermissions),
+          },
+          "entity"
+        ),
+      ]
+    : shownPermissions;
+  const opensRecords =
+    !!pending?.permissions &&
+    !seesEveryKind(permissions) &&
+    seesEveryKind(pending.permissions);
   const edit = (next: { permissions?: string[]; acts?: TeamRoleActs }) => {
     setSavedOnce(false);
     setFailedSave(false);
-    const widens =
-      (next.permissions ? roleWidens(permissions, next.permissions) : false) ||
-      (next.acts
-        ? actsWiden(base, role.acts as TeamRoleActs, next.acts)
-        : false);
+    const nextPermissions = next.permissions ?? permissions;
+    const widens = teamRoleWidens(
+      { permissions, base, acts: role.acts as TeamRoleActs, systemKey },
+      {
+        permissions: nextPermissions,
+        // A default role keeps its base; any other sits where its permissions do.
+        base: systemKey ? base : teamRoleBase(nextPermissions),
+        acts: next.acts ?? (role.acts as TeamRoleActs),
+        systemKey,
+      }
+    );
     if (widens || pending) {
       setPending({ ...pending, ...next });
       return;
@@ -385,7 +425,9 @@ export function TeamRolePage({
           className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-warning/10 px-4 py-3 ring-1 ring-inset ring-warning/30"
         >
           <span className="min-w-0 flex-1 type-caption text-foreground">
-            {tr("team.widen.warning", { name: shownName })}
+            {opensRecords
+              ? tr("team.widen.records")
+              : tr("team.widen.warning", { name: shownName })}
           </span>
           <Button
             size="sm"
@@ -435,7 +477,8 @@ export function TeamRolePage({
         ) : (
           <KindsGrid
             kinds={kinds}
-            permissions={shownPermissions}
+            permissions={gridPermissions}
+            unlimited={unlimited}
             baseline={
               systemKey !== null && isTeamRoleSystemKey(systemKey)
                 ? systemRolePermissions(systemKey)
@@ -443,19 +486,23 @@ export function TeamRolePage({
             }
             editable={mayEditKinds}
             isSaving={update.isPending}
-            onChange={(slug, action, on) =>
+            onChange={(slug, action, on) => {
+              const next = setKindCell(
+                gridPermissions,
+                kinds.map((k) => k.slug),
+                slug,
+                action,
+                on
+              );
+              // A role holds at least one permission. With none left it limits
+              // no record, which this line says.
               edit({
-                permissions: setKindCell(
-                  shownPermissions,
-                  kinds.map((k) => k.slug),
-                  slug,
-                  action,
-                  on
-                ),
-              })
-            }
+                permissions: next.length > 0 ? next : ["entity.*.read"],
+              });
+            }}
           />
         )}
+        {system ? null : <NotLimited permissions={shownPermissions} />}
       </section>
 
       {HIDDEN_FIELDS.enabled ? (
@@ -613,9 +660,31 @@ function RoleHolders({
 }
 
 /** One kind per row, four cells; the first rows are the kinds the role touches. */
+/** One line: the areas other than records that a role sets no limit on. */
+function NotLimited({ permissions }: { permissions: readonly string[] }) {
+  const tr = useT(ROLES_CATALOGS);
+  const locale = useConsoleLocale();
+  const areas = GRANT_SUBJECT_CATALOG.filter(
+    (s) => s.subject !== "entity" && !namesSubject(permissions, s.subject)
+  ).map((s) =>
+    nounInSentence(resolveObjectNounPlural(grantSubjectNoun(s.subject), locale))
+  );
+  if (areas.length === 0) return null;
+  const named = areas.slice(0, AREAS_SHOWN).join(", ");
+  const more = areas.length - AREAS_SHOWN;
+  return (
+    <p className="type-meta text-foreground/65">
+      {more > 0
+        ? tr("team.notLimited.more", { areas: named, n: more })
+        : tr("team.notLimited", { areas: named })}
+    </p>
+  );
+}
+
 function KindsGrid({
   kinds,
   permissions,
+  unlimited,
   baseline,
   editable,
   isSaving,
@@ -623,6 +692,8 @@ function KindsGrid({
 }: {
   kinds: readonly { slug: string; name: string }[];
   permissions: readonly string[];
+  /** The role names no record, so every kind is seen: said, no row at rest. */
+  unlimited: boolean;
   /** A default row's own permissions: its kinds at rest are the ones that differ. */
   baseline?: readonly string[];
   editable: boolean;
@@ -643,6 +714,7 @@ function KindsGrid({
   // whose cells differ from what the row ships with. The rest are one rung away.
   const { ordered, touchedKinds } = useMemo(() => {
     const touched = (slug: string) =>
+      !unlimited &&
       KIND_ACTIONS.some((a) =>
         baseline
           ? kindCell(permissions, slug, a) !== kindCell(baseline, slug, a)
@@ -657,11 +729,11 @@ function KindsGrid({
       ordered: sorted,
       touchedKinds: sorted.filter((k) => touched(k.slug)),
     };
-  }, [kinds, permissions, baseline]);
+  }, [kinds, permissions, baseline, unlimited]);
   const shown = all ? ordered : touchedKinds.slice(0, KINDS_SHOWN);
   const cols =
     "grid grid-cols-[minmax(7rem,1fr)_repeat(4,minmax(3.5rem,4.5rem))]";
-  if (baseline && !all && touchedKinds.length === 0)
+  if (baseline && !unlimited && !all && touchedKinds.length === 0)
     return (
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-foreground/[0.04] px-4 py-3 ring-1 ring-inset ring-foreground/10">
         <p className="type-meta text-foreground/65">{tr("team.kinds.same")}</p>
@@ -687,9 +759,9 @@ function KindsGrid({
           </span>
         ))}
       </div>
-      {shown.length === 0 ? (
+      {unlimited || shown.length === 0 ? (
         <p className="px-4 py-3 type-meta text-foreground/65">
-          {tr("team.kinds.noneNamed")}
+          {tr(unlimited ? "team.kinds.noLimit" : "team.kinds.noneNamed")}
         </p>
       ) : null}
       <div className="divide-y divide-foreground/[0.06]">
@@ -703,10 +775,16 @@ function KindsGrid({
             </span>
             {KIND_ACTIONS.map((a) => {
               const cell = kindCell(permissions, k.slug, a);
+              // Seen because the role names no record, not by a line of its own.
+              const wider = cell === "on" && unlimited && a === "read";
               const cellArgs = { action: heads[a], kind: k.name };
               const label = tr("team.kinds.cell", cellArgs);
               return (
-                <span key={a} className="flex justify-center">
+                <span
+                  key={a}
+                  className="flex justify-center"
+                  title={wider ? tr("team.kinds.wider") : undefined}
+                >
                   {editable && cell !== "locked" ? (
                     <Checkbox
                       aria-label={label}
@@ -721,7 +799,7 @@ function KindsGrid({
                       aria-label={tr(
                         cell === "off"
                           ? "team.kinds.cell.off"
-                          : cell === "locked"
+                          : cell === "locked" || wider
                             ? "team.kinds.cell.locked"
                             : "team.kinds.cell.on",
                         cellArgs

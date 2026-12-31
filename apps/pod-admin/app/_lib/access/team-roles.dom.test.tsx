@@ -305,6 +305,14 @@ describe("New role for people", () => {
     });
   });
 
+  it("a role for people reads with the areas it sets no limit on; a key role with what it lists", () => {
+    answerRoles();
+    mount(<RolesPage />);
+    const text = document.body.textContent ?? "";
+    expect(text).toMatch(/Field workerSees [^·]*Content/);
+    expect(text).not.toMatch(/Sales helperSees [^·]*Content/);
+  });
+
   it("creates a key role when it is for agents and keys", async () => {
     answerRoles();
     mount(<RolesPage />);
@@ -648,6 +656,36 @@ describe("a custom role's page: kinds, acts, delete", () => {
     expect(box("Project: See")).toBeTruthy();
   });
 
+  const text = () => document.body.textContent ?? "";
+
+  it("a role that names no record says so, and every kind reads as seen", () => {
+    mountField(["document.read", "view.read"]);
+    expect(text()).toContain(
+      "This role sets no limit on records. People with it see every kind."
+    );
+    expect(box("Deal: See")).toBeNull();
+    act(() => button("All kinds")!.click());
+    expect(box("Deal: See")!.checked).toBe(true);
+    expect(box("Deal: Change")!.checked).toBe(false);
+  });
+
+  it("names the areas it does not limit in one capped line, and not the ones it names", () => {
+    mountField(["entity.task.read", "document.read"]);
+    const line = /It does not limit: ([^.]*)\./.exec(text())?.[1] ?? "";
+    expect(line.split(", ")).toHaveLength(4);
+    expect(line).toContain("views");
+    expect(line).not.toContain("documents");
+    expect(line).toMatch(/\+\d+$/);
+    expect(text()).not.toContain("sets no limit on records");
+  });
+
+  it("a new role, as it is created, reads as seeing every kind", () => {
+    mountField(["entity.*.read"]);
+    expect(box("Task: See")!.checked).toBe(true);
+    expect(box("Deal: See")!.checked).toBe(true);
+    expect(text()).not.toContain("names no kind");
+  });
+
   it("offers an interaction act no 'asks first'", () => {
     mountField(["entity.task.read"]);
     openActs();
@@ -725,6 +763,43 @@ describe("a role's page: a change that gives more waits for Save", () => {
     expect(h.sent).toEqual([]);
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(box("Task: Change")!.checked).toBe(false);
+  });
+
+  const opens =
+    "This role would no longer limit records: its holders would see every kind.";
+
+  it.each([
+    [
+      "with another area named",
+      ["entity.task.read", "document.read"],
+      ["document.read"],
+    ],
+    ["with nothing else named", ["entity.task.read"], ["entity.*.read"]],
+  ])(
+    "unticking the last kind waits for Save under its own warning, %s",
+    async (_name, before, after) => {
+      mountField(before);
+      await act(async () => box("Task: See")!.click());
+      expect(h.sent).toEqual([]);
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+        opens
+      );
+      await act(async () => button("Save")!.click());
+      expect(h.sent).toMatchObject([
+        {
+          path: "grantRoles.update",
+          input: { grant: { permissions: after } },
+        },
+      ]);
+    }
+  );
+
+  it("setting the first limit on a role that names no record applies at once", async () => {
+    mountField(["document.read"]);
+    act(() => button("All kinds")!.click());
+    await act(async () => box("Task: See")!.click());
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(h.sent.map((s) => s.path)).toEqual(["grantRoles.update"]);
   });
 
   it("Save then sends the wider list, once", async () => {

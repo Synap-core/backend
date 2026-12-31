@@ -5,6 +5,7 @@
  * Profiles define entity types as configuration, not code.
  */
 
+import { podAudienceOf } from "../access/pod-access.js";
 import { z } from "zod";
 import { PROFILE_CONTENT_KINDS } from "@synap-core/types/renderables";
 import {
@@ -256,6 +257,10 @@ export const profilesRouter = router({
         .optional()
     )
     .query(async ({ input, ctx }) => {
+      // The pod's kinds are for the people of the pod: an account that holds
+      // no seat has none.
+      if ((await podAudienceOf(ctx.userId, ctx.req)) === "unknown")
+        return { profiles: [] };
       const db = await getDb();
       const profileRepo = new ProfileRepository(db);
 

@@ -53,6 +53,7 @@ import {
   workspaceMembers,
   getDb,
   eventRepository,
+  holdEchoes,
   WorkspaceMemberRepository,
   ensureTeamPersonForMember,
   recordInviteAcceptance,
@@ -169,20 +170,17 @@ export async function acceptInviteFor(
     });
     return { status: "accepted", type: "page", shareId };
   }
-  // Before anything is written: what the inviter may still give.
+  // Before anything is written: what the inviter may still give. Asked again
+  // with each seat, where the role's row stays locked until the seat is made.
   await assertInviteStillGives(invite);
   const dbConn = await getDb();
   // Shared singleton — a fresh EventRepository has no registered hooks, so
   // its emitCompleted() append would silently never reach the
   // realtime/materialization/sync hooks.
-  const memberRepo = new WorkspaceMemberRepository(dbConn, eventRepository);
-  // The team role the invite gives (0608), as it is now: every seat this
-  // accept makes holds it (`invite-team-role.ts`). None (an older invite): the
-  // invite's `role` alone, as before.
-  const teamRole = await inviteTeamRoleOf(invite);
-  const role = (
-    teamRole ? inviteSpaceSeatRole(teamRole) : invite.role
-  ) as MemberRole;
+  //
+  // The team role the invite gives (0608), as it is when the seat is made:
+  // every seat this accept makes holds it (`invite-team-role.ts`). None (an
+  // older invite): the invite's `role` alone, as before.
 
   /**
    * One space joined: the member event, the person bridge, the audit line.
@@ -198,15 +196,26 @@ export async function acceptInviteFor(
       columns: { id: true },
     });
     if (already) return false;
-    const member = await memberRepo.add(
-      { workspaceId, userId: user.id, role },
-      user.id
-    );
-    if (teamRole)
-      await giveInviteTeamRole(
-        { kind: "space", workspaceId, userId: user.id },
-        teamRole
+    const echoes = holdEchoes(eventRepository);
+    const member = await dbConn.transaction(async (tx) => {
+      await assertInviteStillGives(invite, tx);
+      const teamRole = await inviteTeamRoleOf(invite, tx);
+      const role = (
+        teamRole ? inviteSpaceSeatRole(teamRole) : invite.role
+      ) as MemberRole;
+      const row = await new WorkspaceMemberRepository(tx, echoes.repo).add(
+        { workspaceId, userId: user.id, role },
+        user.id
       );
+      if (teamRole)
+        await giveInviteTeamRole(
+          { kind: "space", workspaceId, userId: user.id },
+          teamRole,
+          tx
+        );
+      return row;
+    });
+    await echoes.flush();
     // Team roster → person bridge (best-effort; never blocks membership)
     void ensureTeamPersonForMember(dbConn, {
       memberUserId: user.id,
@@ -254,19 +263,27 @@ export async function acceptInviteFor(
     // never become pod admin. A person removed before
     // (`removed_at`, 0357) is let back in by this invite: the row is revived,
     // its role and history kept.
-    const podSeat = await db
-      .insert(podMembers)
-      .values({
-        userId: user.id,
-        podRole: "member",
-        invitedBy: invite.invitedBy ?? null,
-      })
-      .onConflictDoNothing()
-      .returning({ id: podMembers.id });
-    // A pod seat this accept made holds the invite's role (never an admin:
-    // `giveInviteTeamRole`); a seat the person already had is kept as it is.
-    if (teamRole && podSeat.length > 0)
-      await giveInviteTeamRole({ kind: "pod", userId: user.id }, teamRole);
+    await db.transaction(async (tx) => {
+      await assertInviteStillGives(invite, tx);
+      const teamRole = await inviteTeamRoleOf(invite, tx);
+      const podSeat = await tx
+        .insert(podMembers)
+        .values({
+          userId: user.id,
+          podRole: "member",
+          invitedBy: invite.invitedBy ?? null,
+        })
+        .onConflictDoNothing()
+        .returning({ id: podMembers.id });
+      // A pod seat this accept made holds the invite's role (never an admin:
+      // `giveInviteTeamRole`); a seat the person already had is kept as it is.
+      if (teamRole && podSeat.length > 0)
+        await giveInviteTeamRole(
+          { kind: "pod", userId: user.id },
+          teamRole,
+          tx
+        );
+    });
     await db
       .update(podMembers)
       .set({ removedAt: null })

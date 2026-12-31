@@ -19,32 +19,34 @@
  *    and a new link for it is given by whoever asks (`assertMayRenewInvite`).
  */
 import {
-  and,
   db,
-  eq,
   GrantRoleRepository,
-  isNull,
   TeamRoleRefusal,
   type TeamRoleSeat,
 } from "@synap/database";
-import { grantRoles, type GrantRoleRecord } from "@synap/database/schema";
+import type { GrantRoleRecord } from "@synap/database/schema";
 import {
   seatRoleOfBase,
+  systemKeyOfSeatRole,
   type MemberRole,
   type TeamRoleSystemKey,
 } from "@synap-core/types/grants";
-import { isOwnershipInvite } from "@synap-core/types/console";
 import { createLogger } from "@synap-core/core";
 import { TRPCError } from "@trpc/server";
 import {
   assertMayGiveSeatRole,
   assertNotWider,
+  seatedByInvite,
   stillWithin,
   widthOf,
   type TeamRoleGivenAt,
 } from "./team-roles.js";
 
 const logger = createLogger({ module: "invite-team-role" });
+
+/** The transaction a seat (or an invite) is written in, or the pod's connection. */
+export type RoleTx = Pick<typeof db, "select" | "query" | "update"> &
+  ConstructorParameters<typeof GrantRoleRepository>[0];
 
 /** A role an invite may give: for people, active, sitting on a base. */
 type InviteRole = GrantRoleRecord & { base: MemberRole };
@@ -54,14 +56,10 @@ export type LegacyInviteRole = "admin" | "editor" | "viewer";
 
 /** The default row of a key, or null on a pod without team roles (pre-0597). */
 async function defaultRow(
-  key: TeamRoleSystemKey
+  key: TeamRoleSystemKey,
+  conn: RoleTx
 ): Promise<GrantRoleRecord | null> {
-  const [row] = await db
-    .select()
-    .from(grantRoles)
-    .where(and(eq(grantRoles.systemKey, key), isNull(grantRoles.archivedAt)))
-    .limit(1);
-  return row ? new GrantRoleRepository(db).asRead(row) : null;
+  return new GrantRoleRepository(conn).lock({ systemKey: key }, "share");
 }
 
 function givable(row: GrantRoleRecord | null): row is InviteRole {
@@ -76,17 +74,18 @@ function givable(row: GrantRoleRecord | null): row is InviteRole {
  * inviter's own.
  */
 export async function chooseInviteTeamRole(args: {
+  /** The transaction that writes the invite: the role stays locked in it. */
+  tx: RoleTx;
   actorId: string;
   at: TeamRoleGivenAt;
   teamRoleId?: string;
   role?: LegacyInviteRole;
 }): Promise<InviteRole | null> {
+  const roles = new GrantRoleRepository(args.tx);
   const picked = args.teamRoleId
-    ? await new GrantRoleRepository(db).findUsable(
-        args.actorId,
-        args.teamRoleId
-      )
-    : await defaultRow(args.role ?? "member");
+    ? (await roles.findUsable(args.actorId, args.teamRoleId)) &&
+      (await roles.lock({ id: args.teamRoleId }, "share"))
+    : await defaultRow(args.role ?? "member", args.tx);
   if (!picked && !args.teamRoleId) return null;
   if (!givable(picked))
     throw new TRPCError({
@@ -99,10 +98,10 @@ export async function chooseInviteTeamRole(args: {
       message:
         "An invite never makes an owner: Change the owner has its own door.",
     });
-  await assertNotWider(args.actorId, args.at, widthOf(picked));
+  await assertNotWider(args.actorId, args.at, widthOf(picked), args.tx);
   // A role on Admin leaves the pod seat a plain Member's (`giveInviteTeamRole`).
   if (args.at.kind === "pod" && picked.base === "admin")
-    await assertMayGiveSeatRole(args.actorId, args.at, "member");
+    await assertMayGiveSeatRole(args.actorId, args.at, "member", args.tx);
   return picked;
 }
 
@@ -115,17 +114,14 @@ type InviteGift = {
 };
 
 /** What an invite gives and where, or null for one that seats nobody here. */
-async function giftOf(invite: InviteGift) {
-  const at: TeamRoleGivenAt | null =
-    invite.type === "pod"
-      ? { kind: "pod" }
-      : invite.type === "workspace" && invite.workspaceId
-        ? { kind: "space", workspaceId: invite.workspaceId }
-        : null;
-  // An ownership invite is the owner's own door, checked at its hand-over.
-  if (!at || isOwnershipInvite(invite)) return null;
-  if (!invite.teamRoleId) return { at, role: { seatRole: invite.role } };
-  const role = await inviteTeamRoleOf(invite);
+async function giftOf(invite: InviteGift, conn: RoleTx) {
+  const at = seatedByInvite(invite);
+  if (!at) return null;
+  if (!invite.teamRoleId) {
+    await defaultRow(systemKeyOfSeatRole(invite.role, at.kind), conn);
+    return { at, role: { seatRole: invite.role } };
+  }
+  const role = await inviteTeamRoleOf(invite, conn);
   // Its `role` alone would be the default row: more than what was given.
   if (!role)
     throw new TRPCError({
@@ -144,14 +140,16 @@ export const INVITE_ROLE_NOT_GIVEN = "INVITE_ROLE_NOT_GIVEN";
  * Refuse an invite that would give more than its inviter may give now: the
  * role was made wider, or the inviter's own narrower, since it was sent. An
  * inviter who holds no role there any more changes nothing: the invite stands
- * as sent until it expires or is revoked.
+ * as sent until it expires or is revoked. `conn` is the transaction that makes
+ * the seat: the role's row stays locked in it.
  */
 export async function assertInviteStillGives(
-  invite: InviteGift
+  invite: InviteGift,
+  conn: RoleTx = db
 ): Promise<void> {
-  const gift = await giftOf(invite);
+  const gift = await giftOf(invite, conn);
   if (!gift || !invite.invitedBy) return;
-  if ((await stillWithin(invite.invitedBy, gift.at, gift.role)) === false)
+  if ((await stillWithin(invite.invitedBy, gift.at, gift.role, conn)) === false)
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
@@ -163,13 +161,14 @@ export async function assertInviteStillGives(
 /** A new link for an invite: never for more than the person asking holds. */
 export async function assertMayRenewInvite(
   actorId: string,
-  invite: InviteGift
+  invite: InviteGift,
+  tx: RoleTx
 ): Promise<void> {
-  const gift = await giftOf(invite);
+  const gift = await giftOf(invite, tx);
   if (!gift) return;
   if ("seatRole" in gift.role)
-    await assertMayGiveSeatRole(actorId, gift.at, gift.role.seatRole);
-  else await assertNotWider(actorId, gift.at, gift.role);
+    await assertMayGiveSeatRole(actorId, gift.at, gift.role.seatRole, tx);
+  else await assertNotWider(actorId, gift.at, gift.role, tx);
 }
 
 /** The seat role a space seat takes for an invite's role (`invites.role`). */
@@ -183,16 +182,15 @@ export function inviteSpaceSeatRole(role: InviteRole): LegacyInviteRole {
  * and for a role since archived or made unfit, which gives nothing
  * (`assertInviteStillGives` refuses it first).
  */
-export async function inviteTeamRoleOf(invite: {
-  teamRoleId: string | null;
-}): Promise<InviteRole | null> {
+export async function inviteTeamRoleOf(
+  invite: { teamRoleId: string | null },
+  conn: RoleTx = db
+): Promise<InviteRole | null> {
   if (!invite.teamRoleId) return null;
-  const [row] = await db
-    .select()
-    .from(grantRoles)
-    .where(eq(grantRoles.id, invite.teamRoleId))
-    .limit(1);
-  const read = row ? new GrantRoleRepository(db).asRead(row) : null;
+  const read = await new GrantRoleRepository(conn).lock(
+    { id: invite.teamRoleId },
+    "share"
+  );
   return givable(read) && read.systemKey !== "owner" ? read : null;
 }
 
@@ -204,11 +202,12 @@ export async function inviteTeamRoleOf(invite: {
  */
 export async function giveInviteTeamRole(
   seat: TeamRoleSeat,
-  role: InviteRole
+  role: InviteRole,
+  tx: RoleTx
 ): Promise<void> {
   if (seat.kind === "pod" && role.base === "admin") return;
   try {
-    await new GrantRoleRepository(db).assignToSeat(seat, role);
+    await new GrantRoleRepository(tx).assignToSeat(seat, role);
   } catch (err) {
     if (!(err instanceof TeamRoleRefusal)) throw err;
     logger.warn(

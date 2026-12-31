@@ -134,6 +134,14 @@ function sameAsTemplate(
   );
 }
 
+/** Is it the row that was read: nobody changed it since? */
+const sameContent = (a: GrantRoleRecord, b: GrantRoleRecord): boolean =>
+  a.cameFrom === b.cameFrom &&
+  a.name === b.name &&
+  sameList(a.permissions, b.permissions) &&
+  sameList(a.cannotSee ?? [], b.cannotSee ?? []) &&
+  JSON.stringify(a.acts ?? {}) === JSON.stringify(b.acts ?? {});
+
 export async function applyTemplateTeamRoles(input: {
   userId: string;
   agentUserId?: string;
@@ -238,7 +246,8 @@ export async function applyTemplateTeamRoles(input: {
         cannotSee: target.cannotSee,
       };
       await assertNotWider(input.userId, { kind: "pod" }, after);
-      if (existing) await assertMayWidenHeld(input.userId, existing, after);
+      if (existing && input.dryRun)
+        await assertMayWidenHeld(input.userId, existing, after);
       const content = {
         name: target.name,
         description: existing?.description ?? "",
@@ -256,7 +265,18 @@ export async function applyTemplateTeamRoles(input: {
         continue;
       }
       const row = existing
-        ? await repo.updateFromTemplate(input.userId, existing.id, content)
+        ? await db.transaction(async (tx) => {
+            // Its row locked and read again, as every edit of a role.
+            const roles = new GrantRoleRepository(tx);
+            const now = await roles.lock({ id: existing.id }, "update");
+            if (!now || !sameContent(now, existing))
+              throw new Error(
+                `"${existing.name}" was changed at the same moment. Update the template again.`
+              );
+            await assertNotWider(input.userId, { kind: "pod" }, after, tx);
+            await assertMayWidenHeld(input.userId, now, after, tx);
+            return roles.updateFromTemplate(input.userId, now.id, content);
+          })
         : await repo.createFromTemplate(input.userId, {
             ...content,
             templateSlug: input.templateSlug,

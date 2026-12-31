@@ -118,6 +118,11 @@ export const en = {
   "team.kinds.same": "Same answer for every kind",
   "team.kinds.changeOne": "Change for one kind…",
   "team.kinds.noneNamed": "It names no kind yet.",
+  "team.kinds.noLimit":
+    "This role sets no limit on records. People with it see every kind.",
+  "team.kinds.wider": "Allowed: this role sets no limit on records",
+  "team.notLimited": "It does not limit: {areas}.",
+  "team.notLimited.more": "It does not limit: {areas}, +{n}.",
   "team.acts.title": "What it may do without asking",
   "team.acts.summary": "Goes ahead on {n} of {total}",
   "team.hidden.title": "Hidden fields",
@@ -163,6 +168,8 @@ export const en = {
   "team.saved": "Saved",
   "team.widen.warning":
     "This gives {name} more than it did. Nothing changes until you save.",
+  "team.widen.records":
+    "This role would no longer limit records: its holders would see every kind.",
   "team.widen.save": "Save",
   "team.widen.cancel": "Cancel",
 
@@ -278,6 +285,11 @@ export const fr: Catalog<typeof en> = {
   "team.kinds.same": "Même réponse pour chaque type",
   "team.kinds.changeOne": "Changer pour un type…",
   "team.kinds.noneNamed": "Aucun type nommé pour l’instant.",
+  "team.kinds.noLimit":
+    "Ce rôle ne fixe aucune limite sur les fiches. Les personnes qui l’ont voient tous les types.",
+  "team.kinds.wider": "Permis : ce rôle ne fixe aucune limite sur les fiches",
+  "team.notLimited": "Il ne limite pas : {areas}.",
+  "team.notLimited.more": "Il ne limite pas : {areas}, +{n}.",
   "team.acts.title": "Ce qu’il peut faire sans demander",
   "team.acts.summary": "Agit sans demander pour {n} sur {total}",
   "team.hidden.title": "Champs masqués",
@@ -325,6 +337,8 @@ export const fr: Catalog<typeof en> = {
   "team.saved": "Enregistré",
   "team.widen.warning":
     "Cela donne à {name} plus qu’avant. Rien ne change tant que vous n’enregistrez pas.",
+  "team.widen.records":
+    "Ce rôle ne limiterait plus les fiches : les personnes qui l’ont verraient tous les types.",
   "team.widen.save": "Enregistrer",
   "team.widen.cancel": "Annuler",
 
