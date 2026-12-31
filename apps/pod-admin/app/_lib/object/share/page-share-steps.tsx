@@ -173,7 +173,7 @@ export function PageShareSteps(props: PageShareStepsProps) {
         ? (row ?? heading.current)
         : (field ?? heading.current);
     to?.focus({ preventScroll: true });
-  }, [key, settled]);
+  }, [key, settled, props.download.state.running]);
 
   const copied = (say: (ok: boolean) => void) => (ok: boolean) => {
     setCopyFailed(!ok);
@@ -384,6 +384,12 @@ function Home({
             onRetry={publicCopy.onRetry}
           />
         )}
+        {/* Said whatever the list then says: it may not have been read again. */}
+        {invited && people.outcome && (
+          <p className={LINE} data-share-invited="">
+            {people.outcome.words}
+          </p>
+        )}
       </div>
       {has && (
         <section aria-label={t("share.now")} data-shared-list="">
@@ -431,11 +437,6 @@ function Home({
               }
               onPress={(shareId) => onStep({ at: "person", shareId })}
             />
-          )}
-          {invited && people.outcome && (
-            <p className={`${LINE} px-2 py-1`} data-share-invited="">
-              {people.outcome.words}
-            </p>
           )}
           <Rule />
         </section>

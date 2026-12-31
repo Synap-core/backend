@@ -516,8 +516,9 @@ describe("inviting one person", () => {
     await click("Send invitation");
     h.listError = "INTERNAL_SERVER_ERROR";
     await act(async () => letGo());
-    await click("Back").catch(() => {});
     expect(text()).toContain("Couldn’t check who this page is shared with");
+    // What became of the invitation is not lost with the list.
+    expect(text()).toContain("No email was sent");
     h.listError = null;
     await click("Try again");
     await openRow("new-ana@x.io");

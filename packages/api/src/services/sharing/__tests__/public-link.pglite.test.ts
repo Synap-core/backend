@@ -87,6 +87,7 @@ const VI = randomUUID(); // a viewer: reads the page, stops nothing
 const X = randomUUID(); // nobody here
 const W = randomUUID();
 const PAGE = randomUUID();
+const DEAL = randomUUID(); // a record of the space
 const REF = { resourceType: "document" as const, resourceId: PAGE };
 const HTML = "<!doctype html><html><body><h1>Plan</h1></body></html>";
 
@@ -196,6 +197,10 @@ beforeAll(async () => {
     `insert into documents (id, user_id, workspace_id, title, type, mime_type, current_version, content_revision) values ($1,$2,$3,'Plan','html','text/html',1,1)`,
     [PAGE, A, W]
   );
+  await q(
+    `insert into entities (id, user_id, workspace_id, title, properties) values ($1,$2,$3,'Deal','{}'::jsonb)`,
+    [DEAL, A, W]
+  );
   const policy = await caller(A).getPolicy({ workspaceId: W });
   await caller(A).setPolicy({
     workspaceId: W,
@@ -203,6 +208,10 @@ beforeAll(async () => {
       version: 1,
       kinds: {
         ...policy,
+        entity: {
+          ...policy.entity,
+          public: { ...policy.entity.public, read: "direct" },
+        },
         document: {
           ...policy.document,
           public: {
@@ -246,7 +255,9 @@ describe("the public link, copied again", () => {
       missing: null,
     });
     expect((await caller(ED).publicLink(REF)).link).toBe(pageUrl);
-    expect(await readPublishedShare(token)).toMatchObject({ title: "Plan" });
+    expect(await readPublishedShare(token)).toMatchObject({
+      view: { title: "Plan" },
+    });
   });
 
   it("is refused to a viewer, a stranger, an agent and a key", async () => {
@@ -271,7 +282,6 @@ describe("the public link, copied again", () => {
     expect(row.token_encrypted).not.toContain(token);
     const said = JSON.stringify([
       await caller(A).publicCopy(REF),
-      await caller(A).listShares(REF),
       await caller(A).listPageShares({ documentId: PAGE }),
       await caller(A).pageSending({ documentId: PAGE }),
       await caller(A).sharedNow({ documentId: PAGE }),
@@ -281,6 +291,19 @@ describe("the public link, copied again", () => {
     expect(h.audits.length).toBeGreaterThan(0);
     expect(said).not.toContain(token);
     expect(said).not.toContain(row.token_encrypted!);
+  });
+
+  it("nor in the listing of what is shared of a record", async () => {
+    const DEAL_REF = { resourceType: "entity" as const, resourceId: DEAL };
+    const out = await caller(A).publish(DEAL_REF);
+    if (out.status === "proposed") throw new Error("a person is direct");
+    const { token_encrypted } = (await live())!;
+    const listed = await caller(A).listShares(DEAL_REF);
+    const said = JSON.stringify(listed);
+    // It is listed, so this looked at the right thing.
+    expect(said).toContain(out.shareId);
+    expect(said).not.toContain(out.token);
+    expect(said).not.toContain(token_encrypted!);
   });
 
   it("is gone once stopped, and the next link is another one", async () => {
@@ -322,7 +345,9 @@ describe("the public link, copied again", () => {
     delete process.env.SYNAP_FIELD_KEYS;
     const { token } = await publish();
     expect((await live())!.token_encrypted).toBeNull();
-    expect(await readPublishedShare(token)).toMatchObject({ title: "Plan" });
+    expect(await readPublishedShare(token)).toMatchObject({
+      view: { title: "Plan" },
+    });
     expect(await caller(A).publicLink(REF)).toEqual({
       link: null,
       missing: "not_kept",

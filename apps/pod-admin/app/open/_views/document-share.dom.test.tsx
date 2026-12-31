@@ -595,14 +595,11 @@ describe("the list", () => {
   it("nothing shared: three things to do and the team's link, none filled", async () => {
     await openShare();
     expect(step()).toBe("home");
-    expect(
-      [...panel().querySelectorAll("button")].map((b) => b.textContent)
-    ).toEqual([
-      "Invite someone",
-      "Public link",
-      "Download as PDF",
-      "Copy link for your team",
-    ]);
+    expect(row("invite")!.textContent).toBe("Invite someone");
+    expect(row("public")!.textContent).toBe("Public link");
+    expect(row("pdf")!.textContent).toContain("Download as PDF");
+    expect(button("Copy link for your team", panel())).toBeTruthy();
+    expect(controls()).toHaveLength(4);
     expect(filled()).toEqual([]);
     expect(panel().querySelector("[data-shared-list]")).toBeNull();
   });
@@ -775,6 +772,8 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
         '[data-share-still="pdf"] button, [data-share-still="pdf"] a'
       )
     ).toBeTruthy();
+    // The row pressed is gone: the focus is not lost with it.
+    expect(panel().contains(document.activeElement)).toBe(true);
     // Opened again, it can be made again.
     await escape();
     await press(share());
@@ -782,12 +781,17 @@ describe("a page somebody wrote, that needs nothing but itself", () => {
   });
 
   it("drawn by its own scripts: the PDF's row says what it leaves out", async () => {
-    pod().html = writtenPage();
-    pod().versions[0]!.html = pod().html;
     await openShare();
     expect(row("pdf")!.textContent).toContain(
       "Made before anything in the page runs"
     );
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    pod().html = "<p>only words</p>";
+    pod().versions[0]!.html = pod().html;
+    h.cache.clear();
+    await openShare();
+    expect(row("pdf")!.textContent).toBe("Download as PDF");
   });
 });
 
