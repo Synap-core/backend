@@ -68,7 +68,7 @@ function ddlFor(table: PgTable): string {
     const type = BASIC.test(t) ? t.replace(/\(.*\)/, "") : "text";
     return `"${c.name}" ${type}${c.primary ? " primary key" : ""}`;
   });
-  return `create table "${cfg.name}" (${cols.join(", ")});`;
+  return `create table if not exists "${cfg.name}" (${cols.join(", ")});`;
 }
 const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
 

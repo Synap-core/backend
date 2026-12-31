@@ -85,9 +85,7 @@ import {
   sessionTwinLockKey,
 } from "../../../services/focus-sessions/find-open-session-twin.js";
 import { objectRoomOf } from "../../../services/focus-sessions/session-room.js";
-import {
-  ORIGIN_CHANNEL_META_KEY,
-} from "../../../services/focus-sessions/session-metadata.js";
+import { ORIGIN_CHANNEL_META_KEY } from "../../../services/focus-sessions/session-metadata.js";
 import { loadVisibleProject } from "../../../services/projects/load-visible-project.js";
 import { grantWriteDenial } from "../../../utils/grant-write-check.js";
 import { approvedSessionGoal } from "../../../services/focus-sessions/session-update-goal.js";

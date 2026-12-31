@@ -78,9 +78,7 @@ import { focusSessions } from "@synap/database/schema";
 import { focusSessionsRouter } from "./focus-sessions.js";
 import { registerFocusSessionsRoutes } from "./hub-protocol/rest/focus-sessions.js";
 import type { HubHono, HubVariables } from "./hub-protocol/rest/_shared.js";
-import {
-  conversationSessionWhere,
-} from "../services/focus-sessions/session-room.js";
+import { conversationSessionWhere } from "../services/focus-sessions/session-room.js";
 import { pgliteAllTablesDdl } from "../__tests__/pglite-ddl.js";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -161,6 +159,7 @@ describe.each(OBJECTS)("the conversation of a %s", (type) => {
     const asked = await room(type);
     const res = await send("POST", "/focus-sessions", {
       userId: USER,
+      projectId: randomUUID(),
       goal: `Asked from a ${type} ${randomUUID()}`,
       channelId: asked,
       forceCreate: true,
@@ -223,6 +222,7 @@ describe("an ordinary group room", () => {
     const team = await room(null);
     const res = await send("POST", "/focus-sessions", {
       userId: USER,
+      projectId: randomUUID(),
       goal: `In the team room ${randomUUID()}`,
       channelId: team,
       forceCreate: true,

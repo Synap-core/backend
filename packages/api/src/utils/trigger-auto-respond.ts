@@ -33,9 +33,7 @@ import {
 import { createLogger } from "@synap-core/core";
 import type { RunToolProfile } from "@synap/intelligence-client";
 import { resolveTurnPrincipal } from "../services/messaging/turn-principal.js";
-import {
-  conversationSessionWhere,
-} from "../services/focus-sessions/session-room.js";
+import { conversationSessionWhere } from "../services/focus-sessions/session-room.js";
 
 const logger = createLogger({ module: "trigger-auto-respond" });
 

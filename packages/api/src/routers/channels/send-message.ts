@@ -88,9 +88,7 @@ import {
   type AnchoredCommentPlan,
 } from "../../utils/anchored-comment-turn.js";
 import { triggerAutoRespond } from "../../utils/trigger-auto-respond.js";
-import {
-  conversationSessionWhere,
-} from "../../services/focus-sessions/session-room.js";
+import { conversationSessionWhere } from "../../services/focus-sessions/session-room.js";
 import {
   planCaptureCommentTurn,
   withCaptureTurnEntries,
