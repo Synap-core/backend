@@ -120,7 +120,7 @@ const caller = (
 const text = (v: unknown) => JSON.stringify(v ?? null);
 const carriesValue = (v: unknown) => text(v).includes(String(VALUE));
 
-/** Refused: its words, so a refusal is asserted as one (never a leak). */
+/** Refused: its words, so a refusal is asserted as one (never a value). */
 async function refusal(read: () => Promise<unknown>): Promise<string | null> {
   try {
     await read();
@@ -268,7 +268,7 @@ describe("a team role's hidden fields, at every exit", () => {
       const control = await read(ED);
       expect(carriesValue(control), `control: ${text(control)}`).toBe(true);
       const worker = await read(FW);
-      expect(carriesValue(worker), `${exit} leaked: ${text(worker)}`).toBe(
+      expect(carriesValue(worker), `${exit} carried the value: ${text(worker)}`).toBe(
         false
       );
       // Masked, not blinded: the record and its visible field are there.

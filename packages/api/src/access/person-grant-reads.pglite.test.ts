@@ -198,7 +198,7 @@ const text = (v: unknown) => JSON.stringify(v ?? null);
 /** Does the answer carry the deal (its id or its title)? */
 const carriesDeal = (v: unknown) =>
   text(v).includes(DEAL1) || text(v).includes(SECRET);
-/** A refused read (not found) is not a leak either. */
+/** A refused read (not found) carries no value either. */
 async function answer(read: () => Promise<unknown>): Promise<unknown> {
   try {
     return await read();
@@ -442,7 +442,7 @@ describe("a team role narrows what its holder reads", () => {
         `control saw no deal: ${text(control)}`
       ).toBe(true);
       const worker = await answer(() => read(FW));
-      expect(carriesDeal(worker), `${door} leaked: ${text(worker)}`).toBe(
+      expect(carriesDeal(worker), `${door} carried the value: ${text(worker)}`).toBe(
         false
       );
     });

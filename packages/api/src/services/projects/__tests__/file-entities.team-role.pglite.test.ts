@@ -6,10 +6,8 @@
  *
  * Rows, each ruling out a wrong outcome:
  *  - a role that changes no record, held by an editor: refused in words and
- *    nothing filed (rules out "a person is checked at the floor only, and the
- *    role is never asked");
- *  - CONTROL: the same person, where they hold a plain seat, files (rules out
- *    "every filing is refused");
+ *    nothing filed;
+ *  - CONTROL: the same person, where they hold a plain seat, files;
  *  - the role is asked on EACH record: a batch holding one record the role
  *    may not change is refused whole.
  */
