@@ -338,6 +338,29 @@ describe("hosted auth — POST /v2/auth/link", () => {
       expect(body).not.toHaveProperty(k);
   });
 
+  it("judges the state's time limit at the moment the delivery was received", async () => {
+    const issued = Date.now() - 5 * 3600_000;
+    const state = signClaimState("user-1", issued);
+    const delivery = JSON.stringify({
+      type: "account.add",
+      account_id: "acc_new",
+      account_provider: "linkedin",
+      payload: { account: account("acc_new", "linkedin"), state },
+    });
+    // Processed hours later (a retry): expired now, but valid when it arrived.
+    expect(await connector().parseWebhook(delivery)).toBeNull();
+    expect(
+      await connector().parseWebhook(delivery, {
+        receivedAt: new Date(issued + 3600_000),
+      })
+    ).toMatchObject({ type: "account.created", userId: "user-1" });
+    expect(
+      await connector().parseWebhook(delivery, {
+        receivedAt: new Date(issued + 3 * 3600_000),
+      })
+    ).toBeNull();
+  });
+
   it("no provider asked → every messaging provider", async () => {
     route("POST", at("/auth/link"), () => json({ link: "https://l" }));
     await connector().getAuthUrl("user-1", "https://r");

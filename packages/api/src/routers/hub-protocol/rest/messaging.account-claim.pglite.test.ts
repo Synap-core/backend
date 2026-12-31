@@ -103,6 +103,11 @@ beforeAll(async () => {
       [u, `${u}@x`]
     );
   await joinPod(ALICE);
+  // An agent on the pod is not a person: it does not make the pod several.
+  await q(
+    `insert into users (id, email, user_type) values ('agent-claim', 'agent-claim@x', 'agent')`
+  );
+  await joinPod("agent-claim");
 });
 
 describe("a live account nobody holds", () => {

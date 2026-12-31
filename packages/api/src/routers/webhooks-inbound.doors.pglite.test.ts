@@ -504,6 +504,79 @@ describe("unipile", () => {
       await q(`select id from messages where external_message_id = 'u2'`)
     ).toEqual([]);
   });
+
+  describe("account.created (a hosted sign-in finished)", () => {
+    const other = "someone-else";
+    const created = (userId: string, external: string) =>
+      JSON.stringify({
+        type: "account.created",
+        accountExternalId: external,
+        provider: "linkedin",
+        userId,
+      });
+    const holders = async (external: string) =>
+      (
+        await q<{ user_id: string }>(
+          `select user_id from messaging_accounts where external_id = $1`,
+          [external]
+        )
+      ).map((r) => r.user_id);
+
+    it("does not give a second owner to an account someone already holds, and says why on the stored event", async () => {
+      await q(`delete from inbound_deliveries where source = 'unipile'`);
+      live = [
+        {
+          externalId: ACCOUNT,
+          provider: "linkedin",
+          displayName: "Me",
+          status: "connected",
+        },
+      ];
+      expect((await send(created(other, ACCOUNT))).status).toBe(200);
+      live = [];
+      expect(await holders(ACCOUNT)).toEqual([OWNER]);
+      const [row] = await deliveries("unipile");
+      expect(row).toMatchObject({ dispatched: true });
+      expect(row!.last_error).toMatch(/already held by someone else/);
+    });
+
+    it("lets the holder reconnect their own account", async () => {
+      await q(`delete from inbound_deliveries where source = 'unipile'`);
+      live = [
+        {
+          externalId: ACCOUNT,
+          provider: "linkedin",
+          displayName: "Me again",
+          status: "connected",
+        },
+      ];
+      expect((await send(created(OWNER, ACCOUNT))).status).toBe(200);
+      live = [];
+      expect(await holders(ACCOUNT)).toEqual([OWNER]);
+      const [row] = await deliveries("unipile");
+      expect(row).toMatchObject({ dispatched: true, last_error: null });
+      const [account] = await q<{ display_name: string }>(
+        `select display_name from messaging_accounts where external_id = $1`,
+        [ACCOUNT]
+      );
+      expect(account!.display_name).toBe("Me again");
+    });
+
+    it("gives an account nobody holds to the person who connected it", async () => {
+      await q(`delete from inbound_deliveries where source = 'unipile'`);
+      live = [
+        {
+          externalId: "acc-fresh",
+          provider: "linkedin",
+          displayName: "Fresh",
+          status: "connected",
+        },
+      ];
+      expect((await send(created(other, "acc-fresh"))).status).toBe(200);
+      live = [];
+      expect(await holders("acc-fresh")).toEqual([other]);
+    });
+  });
 });
 
 describe("fireflies", () => {

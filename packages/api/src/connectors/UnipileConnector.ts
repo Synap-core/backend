@@ -1005,7 +1005,10 @@ export class UnipileConnector implements MessagingConnector {
     );
   }
 
-  async parseWebhook(rawBody: string | Buffer): Promise<WebhookEvent | null> {
+  async parseWebhook(
+    rawBody: string | Buffer,
+    options?: { receivedAt?: Date }
+  ): Promise<WebhookEvent | null> {
     let json: unknown;
     try {
       json = JSON.parse(
@@ -1060,7 +1063,8 @@ export class UnipileConnector implements MessagingConnector {
         // `state` is the signed value the pod put on the hosted link
         // (getAuthUrl), bound to the user who started it. An account linked
         // elsewhere, or a state that is not the pod's own, claims nothing.
-        const userId = verifyClaimState(payload.state) ?? "";
+        const userId =
+          verifyClaimState(payload.state, options?.receivedAt?.getTime()) ?? "";
         if (!userId || !accountExternalId) return null;
         return {
           type: "account.created",
