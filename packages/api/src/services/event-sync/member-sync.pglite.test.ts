@@ -1592,17 +1592,20 @@ describe("a list a person made by hand, read by the link type the page names", (
     const song = randomUUID();
     await q(
       `insert into entities (id, type, title, user_id, workspace_id, properties) values ($1, 'track', $2, $3, $4, '{}'::jsonb)`,
-      [
-        song,
-        title,
-        opts.owner ?? OWNER,
-        opts.ws === undefined ? WS : opts.ws,
-      ]
+      [song, title, opts.owner ?? OWNER, opts.ws === undefined ? WS : opts.ws]
     );
     await q(
       `insert into relations (id, user_id, workspace_id, source_entity_id, target_entity_id, type, metadata, created_at)
        values ($1, $2, $3, $4, $5, $6, '{}'::jsonb, timestamptz '2026-01-01 10:00:00+00' + ($7::text || ' minutes')::interval)`,
-      [opts.relationId ?? randomUUID(), OWNER, WS, parent, song, HAND, String(at)]
+      [
+        opts.relationId ?? randomUUID(),
+        OWNER,
+        WS,
+        parent,
+        song,
+        HAND,
+        String(at),
+      ]
     );
     return song;
   }
