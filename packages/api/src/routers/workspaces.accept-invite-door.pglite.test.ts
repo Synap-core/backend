@@ -87,6 +87,7 @@ import {
   podMembers,
   projectMembers,
   projects,
+  resourceShares,
   syncGeneration,
   userPreferences,
 } from "@synap/database/schema";
@@ -161,6 +162,8 @@ beforeAll(async () => {
     podMembers,
     projects,
     projectMembers,
+    // Who a person is on the pod asks whether a page was sent to them.
+    resourceShares,
     syncGeneration,
     userPreferences,
   ])
