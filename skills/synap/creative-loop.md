@@ -17,7 +17,7 @@ When the task is a unit of work with a deliverable — research, a build, an inv
 
 When you have something to _show_ the user, put it in the body that fits instead of pasting rows into the message: a list of records is a **View** (`synap_create_view`), a summary to read is a **Document** (`synap_create_document`), a cockpit to watch, a comparison or a page to send outside the pod is an **HTML artifact** (`synap_create_document` type `html`). The full rule: `system/surfaces/choose`. Say which body and why in one line. Generate a **cell** with `create_cell` only when the catalog lacks the visual unit.
 
-- **When you generate a cell, declare the data intent in `rendererSource`; do NOT pre-fetch.** Cells use a dynamic data-binding SDK: you describe what the cell needs (e.g. "the open leads in this workspace"), and the runtime binds the live data at render time. Never fetch rows yourself and inline them — that snapshot goes stale and defeats the cell.
+- **When you generate a cell**, load `system/surfaces/cell-authoring` first and start from its complete example: one ES module that default-exports a React component, imports only from `react` and `@synap/kit`, and reads live with `SynapWidget.query`. Never fetch rows yourself and inline them: that copy goes stale. To change a cell, define it again under the same name.
 - Keep one cell to one job. A good, focused cell is the raw material for the next move.
 
 ### 3. Promote a good cell to a renderer — recurring presentation

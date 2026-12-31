@@ -19,7 +19,7 @@ After binding, tell the user where the result lives: **"⋯ → Customize displa
 
 ### What ViewFrame Is
 
-- A sandboxed iframe that renders **one ES module** that default-exports a React component (or plain JS)
+- A sandboxed iframe that renders **one ES module** that default-exports a React component
 - Keep generated cells self-contained. The frame never loads code from the network (no CDN, no esm.sh): React and the shared kit come from the host, and any other library has to be bundled into the cell's own source.
 - The host injects a `SynapWidget` bridge for data access and shell actions
 - Security: `sandbox="allow-scripts allow-modals"` — no `allow-popups`, no `allow-same-origin`, no cookies, no pod token
@@ -28,10 +28,12 @@ After binding, tell the user where the result lives: **"⋯ → Customize displa
 
 A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`):
 
-- The module **default-exports a React component** (or calls `SynapWidget.onInit()` for plain JS).
+- The module **default-exports a React component function**: the frame draws that and nothing else. For plain inline script, write an HTML page instead (below).
+- **Plain JavaScript only.** Nothing compiles a stored cell, so JSX and TypeScript do not run: use `createElement`, or build the source first (`synap cell build <entry>`). Start from "A complete cell" below.
+- Every name you use is imported or defined in the source. The frame gives `SynapWidget` (also `synap`) and the browser's own names: no `render`, no `navigate`, no ready-made `Card` or `Button`.
 - The only bare imports that resolve are the ones the host provides: `react`, `react-dom`, `react-dom/client`, `react/jsx-runtime`, `react/jsx-dev-runtime` and `@synap/kit` (see "What the frame provides" below). Any other bare import (`recharts`, `d3`, `three`, …) fails in the frame.
 - **No `import` of local files and no `import` from a URL.** A third-party library must be bundled into the source before you define the cell (`synap cell build <entry> --bundle-deps`), never fetched at runtime.
-- Leave `deps` out (or `{}`). A cell that declares runtime `deps`, names `esm.sh`, imports anything the host does not provide, or loads code or a stylesheet from the network is **refused when you define it** (`synap_create_cell`, `POST /cells/define`): nothing is saved or proposed, and the error names the line and the fix.
+- Leave `deps` out (or `{}`). A cell that declares runtime `deps`, names `esm.sh`, imports anything the host does not provide, loads code or a stylesheet from the network, is not JavaScript, has no component as its default export, or draws with a name nobody defines is **refused when you define it** (`synap_create_cell`, `POST /cells/define`): nothing is saved or proposed, and the error names the line and the fix.
 - When a cell is proposed, a person approves **exactly the content** the proposal holds: its source, its mechanism, its `deps` and its egress. Changing any of them needs a new approval: define the cell again, or revise the pending proposal. The stored cell records the fingerprint of the content it holds. When the cell already has websites a person allowed, a reviewed change keeps them (the review says which); a change made at once loses them.
 - Advice on colour (raw hex instead of `var(--synap-*)` tokens) and accessibility (an image with no `alt`, a clickable `div`) comes back as `advice` with the reply. It never blocks the cell; fix what it names.
 - No `<script src>`, no CDN stylesheet, no web font link: the frame's security policy blocks them. Inline `<style>` tags or CSS-in-JS only. Fonts and colours come from the host's tokens (`@synap/kit`).
@@ -42,7 +44,7 @@ A ViewFrame cell is **one self-contained ES module** (inline in `rendererSource`
 
 1. **Check what exists**: `synap_list_cells` (REST `GET /api/hub/widget-definitions`). Define only what is genuinely new; a cell definition is permanent.
 2. **Write the source** as an **ES module** that default-exports a React component (drawn in the frame, with the host's React and `@synap/kit`), or as an **HTML page** (a source that opens with `<`: drawn as a page, inline script only, no `import`). You do not pick the mechanism: the pod reads it from the source.
-3. **Define it with `synap_create_cell`** `{ name, rendererSource, reads?, description?, workspaceId?, contentKind?, viewTypes?, placeOn? }`: the agent door. `reads` declares the ops the frame may query (`[{op, params?}]`); any other read is refused. A client without MCP calls the same door over REST, `POST /api/hub/cells/define` (below); both run one write path.
+3. **Define it with `synap_create_cell`** (the same `name` again replaces the cell: that is how you edit one) `{ name, rendererSource, reads?, description?, workspaceId?, contentKind?, viewTypes?, placeOn? }`: the agent door. `reads` declares the ops the frame may query (`[{op, params?}]`); any other read is refused. A client without MCP calls the same door over REST, `POST /api/hub/cells/define` (below); both run one write path.
 4. **Show it**: `placeOn: { viewId }` adds it to a bento in the same call, `synap_attach_surface` puts it on ONE object, or `synap_promote_cell_to_renderer` binds it as a kind's renderer. Until it is placed, attached or bound it shows nowhere. In pod admin, a cell or page put in an object's `detail` slot, or bound as its kind's `detail`, IS that object's page: it gets the whole view, with no header, facts or padding around it, and nothing to declare for that. So write it as a full page (its own title, its own margins, one that scrolls), never as a section between the fields; keep its bottom-right corner free for the host's button to the normal version. For one object, attach it; the per-object renderer targets below are still accepted:
 
    | Target                        | Call                                                                              | Slots                                 |
@@ -141,32 +143,24 @@ echo '[{"key":"generated:my-chart","x":0,"y":0,"w":8,"h":6}]' | synap view arran
 #### Queries (read-only, always approved)
 
 ```js
-SynapWidget.onInit(async (config, context) => {
-  // Two arguments: the cell's config, then its context. (An older cell's one
-  // object, ({ config, context }) => or init.context, gets the same values.)
-  // context: { workspaceId, viewId?, entityId?, sdkVersion }
-
-  // List entities
-  const deals = await SynapWidget.query("entities.list", {
-    profileSlug: "deal",
-    limit: 200,
-  });
-
-  // Get a single entity
-  const entity = await SynapWidget.query("entities.get", { id: "uuid" });
-
-  // List views
-  const views = await SynapWidget.query("views.list", {
-    workspaceId: context.workspaceId,
-  });
-
-  // List profiles
-  const profiles = await SynapWidget.query("profiles.list", {});
-
-  render(deals ?? []);
-  SynapWidget.resize(document.body.scrollHeight);
+// In a component: inside useEffect. In an HTML page: inside SynapWidget.onInit.
+// List entities
+const deals = await SynapWidget.query("entities.list", {
+  profileSlug: "deal",
+  limit: 200,
 });
+
+// Get a single entity
+const entity = await SynapWidget.query("entities.get", { id: "uuid" });
+
+// List views
+const views = await SynapWidget.query("views.list", {});
+
+// List profiles
+const profiles = await SynapWidget.query("profiles.list", {});
 ```
+
+To know what the cell is opened on, ask for its config and context once, `SynapWidget.onInit((config, context) => …)`: in a component, inside `useEffect`, and keep the answer in state. `context` holds `{ workspaceId, viewId?, entityId?, sdkVersion }`. (An older cell's one object, `({ config, context }) =>`, gets the same values.)
 
 All `query()` calls return a Promise. Entity shape: `{ id, title, profileSlug, properties, createdAt, … }`.
 
@@ -409,7 +403,7 @@ await SynapWidget.mutate("create_relation", {
 #### Shell actions
 
 ```js
-SynapWidget.navigate({ entityId: "entity-uuid" }); // open entity detail in side panel
+SynapWidget.navigate({ type: "entity", id: "entity-uuid" }); // open a record; without `type` nothing opens
 SynapWidget.openPanel("entity-detail", { entityId: "uuid" }); // explicit panel open
 SynapWidget.toast("Saved!", "success"); // 'success' | 'error' | 'info'
 SynapWidget.resize(document.body.scrollHeight); // resize the iframe to content height
@@ -523,7 +517,76 @@ Copy these into a page's `<style>` and markup. They use only the tokens above an
 
 Loading, empty and failed are three different states: show the failed one when a read throws, never the empty one.
 
-### Minimal Cell Template
+### A complete cell
+
+Reads, draws, opens a record, and says so when the read fails. Copy it and change the read and the words. Define it with `reads: [{ "op": "entities.list", "params": { "profileSlug": "task" } }]`.
+
+<!-- example:complete-cell (drawn by apps/pod-admin/app/_lib/object/content/complete-cell-example.dom.test.tsx) -->
+
+```js
+import { createElement as h, useEffect, useState } from "react";
+
+const pick = (list) => list[Math.floor(Math.random() * list.length)] ?? null;
+
+export default function RandomTask() {
+  // What changes on screen is state: a plain variable never redraws the cell.
+  const [read, setRead] = useState({ status: "loading", tasks: [] });
+  const [task, setTask] = useState(null);
+
+  const load = async () => {
+    setRead({ status: "loading", tasks: [] });
+    try {
+      const tasks = await SynapWidget.query("entities.list", {
+        profileSlug: "task",
+        limit: 200,
+      });
+      setRead({ status: "ready", tasks });
+      setTask(pick(tasks));
+    } catch (err) {
+      // A failed read is not an empty one: say so, never "no tasks".
+      setRead({ status: "failed", tasks: [], why: err.message });
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  const button = (label, onClick) =>
+    h("button", { type: "button", onClick }, label);
+  let body;
+  if (read.status === "loading") body = h("p", null, "Loading tasks…");
+  else if (read.status === "failed")
+    body = [
+      h(
+        "p",
+        { key: "why", role: "alert" },
+        `Could not load tasks: ${read.why}`
+      ),
+      h("div", { key: "do" }, button("Try again", load)),
+    ];
+  else if (!task) body = h("p", null, "No tasks yet.");
+  else
+    body = [
+      h("h2", { key: "title" }, task.title),
+      h(
+        "div",
+        { key: "do" },
+        button("Open", () =>
+          SynapWidget.navigate({ type: "entity", id: task.id })
+        ),
+        button("Draw another", () => setTask(pick(read.tasks)))
+      ),
+    ];
+
+  return h(
+    "main",
+    { style: { padding: 16, color: "var(--synap-color)" } },
+    body
+  );
+}
+```
+
+### Minimal HTML page
 
 ```html
 <!DOCTYPE html>
@@ -570,7 +633,7 @@ Loading, empty and failed are three different states: show the failed one when a
 
 ### Rules
 
-- **Always call `SynapWidget.onInit()`** — the host will not send data until you register this handler.
+- **In an HTML page, always call `SynapWidget.onInit()`** — the host will not send data until you register this handler. A component is drawn without it.
 - **Call `SynapWidget.resize()`** after rendering to prevent clipping.
 - **Show a failed read as a failure** — `query()` and `mutate()` can fail: catch the error and render it. Never turn a failure into an empty list (`.catch(() => [])`): "0 deals" would be a lie.
 - **Check `result.status` on mutations** — `"proposed"` is governance, not an error; surface `reviewUrl`.

@@ -115,7 +115,7 @@ function Card(props) {
       {
         type: "button",
         className: "pb-card-name",
-        onClick: () => bridge().navigate({ entityId: card.id }),
+        onClick: () => bridge().navigate({ type: "entity", id: card.id }),
       },
       card.name || "Untitled"
     ),

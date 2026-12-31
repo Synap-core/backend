@@ -110,21 +110,18 @@ export const CELL_CODEGEN_WEB_RULES = `To read a public website, only when the r
 /** Compact system brief telling the IS how to author a frame cell. */
 export function buildCellCodegenPrompt(
   description: string,
-  language: "react" | "module",
   existingCode: string | undefined
 ): string {
   const reactRules = `Write a single self-contained ES module that \`export default\` a React function component.
 - Import React from 'react' (e.g. \`import React, { useState, useEffect } from 'react'\`).
+- Write plain JavaScript and build elements with \`React.createElement\`: nothing compiles JSX or TypeScript.
 - Use inline styles or a <style> tag — there is no external CSS.
 - To read pod data call \`window.SynapWidget.query('entities.list', { profileSlug })\` (returns a Promise) inside an effect; the host injects window.SynapWidget.
 - Do NOT import react-dom or call createRoot — the host mounts your default export.`;
-  const moduleRules = `Write a single self-contained ES module that mounts itself into \`document.getElementById('root')\`.
-- Use \`window.SynapWidget.onInit((config, context) => { ... })\` to receive config, then render.
-- Use plain DOM APIs or a <style> tag.`;
 
   return [
     "You are a Synap Cell author. Generate ONLY the source code for a sandboxed frame cell.",
-    language === "react" ? reactRules : moduleRules,
+    reactRules,
     CELL_CODEGEN_LOOK_RULES,
     CELL_CODEGEN_WEB_RULES,
     "Return the code in a single fenced code block, no prose before or after.",
@@ -424,6 +421,8 @@ export const widgetDefinitionsRouter = router({
     .input(
       z.object({
         description: z.string().min(1).max(2000),
+        // Still accepted from the desktop, no longer read: a frame cell is a
+        // default-exported component, whatever was asked.
         language: z.enum(["react", "module"]).default("react"),
         existingCode: z.string().max(20000).optional(),
       })
@@ -438,7 +437,6 @@ export const widgetDefinitionsRouter = router({
 
       const prompt = buildCellCodegenPrompt(
         input.description,
-        input.language,
         input.existingCode
       );
 
@@ -460,7 +458,7 @@ export const widgetDefinitionsRouter = router({
         }
         return {
           source,
-          language: input.language,
+          language: "react" as const,
           // Read from the source, never from what the model says: the websites
           // the person is asked about when they save it.
           externalOrigins: cellOutsideOrigins(source),

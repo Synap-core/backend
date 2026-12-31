@@ -363,6 +363,10 @@
       "types": "./dist/needs/index.d.ts",
       "import": "./dist/needs/index.js"
     },
+    "./cell-code": {
+      "types": "./dist/cell-code/index.d.ts",
+      "import": "./dist/cell-code/index.js"
+    },
     "./skill-code": {
       "types": "./dist/skill-code/index.d.ts",
       "import": "./dist/skill-code/index.js"
