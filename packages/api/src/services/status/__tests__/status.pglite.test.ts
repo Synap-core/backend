@@ -1349,6 +1349,31 @@ describe('include: ["signals"] — only the episodes still open', () => {
     expect(await statusOf(E_STUCK)).not.toHaveProperty("signals");
   });
 
+  it("a quiet signal stays open until the next exchange, whatever the step", async () => {
+    const quietOf = async () =>
+      (
+        (await statusOf(E_LEADY, { include: ["signals"] })).signals as Array<{
+          signal: string;
+          role: string | null;
+        }>
+      )
+        .filter((s) => s.signal === "quiet")
+        .map((s) => s.role);
+    const speak = (at: string | null) =>
+      q(`update entities set last_interaction_at = $2 where id = $1`, [
+        E_LEADY,
+        at,
+      ]);
+    const spoke = "2026-01-02T03:04:05.000Z";
+    await speak(spoke);
+    await raised(F_LEADY, "quiet", spoke);
+    expect(await quietOf()).toEqual(["lead"]);
+    await speak("2026-02-02T03:04:05.000Z");
+    expect(await quietOf()).toEqual([]);
+    await speak(null);
+    await q(`delete from status_signal_raised where signal = 'quiet'`);
+  });
+
   it("a re-held pause keeps its review signal open; one that resumed and was paused again does not (founder D3)", async () => {
     const days = (n: number) =>
       new Date(Date.now() - n * 86_400_000).toISOString();

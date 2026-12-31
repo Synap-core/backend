@@ -10,11 +10,13 @@ import type { Catalog } from "@synap-core/types/i18n";
 export const en = {
   "doors.label": "Where it lives",
   "door.open": "Open in {service}",
+  "door.openAt": "Open in {service} · {host}",
 } as const;
 
 export const fr: Catalog<typeof en> = {
   "doors.label": "Où il se trouve",
   "door.open": "Ouvrir dans {service}",
+  "door.openAt": "Ouvrir dans {service} · {host}",
 };
 
 export const SERVICE_DOORS_CATALOGS = { en, fr };

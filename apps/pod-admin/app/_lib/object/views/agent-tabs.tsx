@@ -21,6 +21,7 @@
  *    scorecard.
  */
 
+import type { PersonalityLike as KnowhowPersonality } from "../../knowhow/knowhow-model";
 import {
   Button,
   Dropdown,
@@ -516,10 +517,7 @@ export function personalityHref(slug: string): string {
   return `${KNOWHOW_HREF}/personalities/${encodeURIComponent(slug)}`;
 }
 
-export interface PersonalityLike {
-  slug: string;
-  name: string;
-}
+export type PersonalityLike = Pick<KnowhowPersonality, "slug" | "name">;
 
 /** A personality as a chip that opens its page in Know-how (its one home). */
 export function PersonalityChip({

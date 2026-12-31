@@ -313,6 +313,16 @@ import {
   readRecipientDoNotContact,
 } from "../services/channels/do-not-contact.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
+import {
+  NOT_YOUR_ACCOUNT_MESSAGE,
+  callerOwnsMessagingAccount,
+  filterUnipileAccountList,
+  ownedMessagingAccountIds,
+  checkMessagingAccountScope,
+  deriveMessagingAccountScope,
+  isHostedAuthLinkCall,
+} from "./messaging-account-scope.js";
+import { withClaimState } from "./messaging-claim-state.js";
 import { oweWithNoWrite } from "../utils/nudge-fact.js";
 import { encodeFormBody } from "./form-encode.js";
 import {
@@ -1391,6 +1401,26 @@ export async function sendExternalMessage(
       error: "Nothing to send to: name the person's channel or a thread.",
       errorClass: "validation",
     };
+  }
+  // The account is the caller's own, whichever door named it: a send by
+  // thread alone has no channel to scope it, so it is checked here.
+  if (connector.requiresAccount()) {
+    if (!accountId) {
+      return {
+        success: false,
+        error: "Name the account to send from; nothing was sent.",
+        errorClass: "validation",
+        providerRef: provider,
+      };
+    }
+    if (!(await callerOwnsMessagingAccount(userId, accountId))) {
+      return {
+        success: false,
+        error: NOT_YOUR_ACCOUNT_MESSAGE,
+        errorClass: "permission",
+        providerRef: provider,
+      };
+    }
   }
   // A LinkedIn account counts this message against its day (and pauses on
   // LinkedIn's "slow down"); a hold, or a count that could not be taken, is
@@ -2843,12 +2873,46 @@ async function isOwnCapabilityKey(
 }
 
 const vaultHandler: SchemeHandler = async ({ input, tool }) => {
-  const { userId, provider, method, path, body, accountHint } = input;
+  const { userId, provider, method, path, accountHint } = input;
+  let body = input.body;
   void accountHint; // used below in connection-selection
   const vaultId = provider.replace(/^vault:\/\//, "");
   const toolConfig = (tool.config ?? {}) as Record<string, unknown>;
   const field =
     typeof toolConfig.field === "string" ? toolConfig.field : undefined;
+
+  // Account ownership: a call that acts on a messaging-provider account is
+  // checked against the caller's own accounts before anything is resolved or
+  // sent. It is decided on the URL the request really goes to (composed from
+  // the tool's host and the path), not on how the tool was configured. A URL
+  // that cannot be composed is refused here; a session sign-in tool composes
+  // its own URL once signed in, and is checked there.
+  const guardTarget = composeVaultUrl(
+    typeof toolConfig.baseUrl === "string" ? toolConfig.baseUrl : undefined,
+    path
+  );
+  if (!guardTarget.ok && !isSessionAuth(toolConfig.auth)) {
+    return guardTarget.result;
+  }
+  const accountScope = guardTarget.ok
+    ? await guardMessagingAccount(userId, method, guardTarget.url, input)
+    : undefined;
+  if (accountScope?.kind === "refuse") return notYourAccountResult();
+
+  // The hosted sign-in link: the account it connects belongs to the person
+  // who asked for it, so the pod puts that person's signed state on it and
+  // refuses any other.
+  if (
+    guardTarget.ok &&
+    isHostedAuthLinkCall(method, guardTarget.url) &&
+    !isSessionAuth(toolConfig.auth)
+  ) {
+    const stated = input.fileBody
+      ? ({ ok: false } as const)
+      : withClaimState(userId, body);
+    if (!stated.ok) return notYourAccountResult();
+    body = stated.body;
+  }
 
   // Look up the secret row FIRST: its owner and pod-wide flag drive the vault
   // policy below, and a provider-integration row is refused.
@@ -2959,8 +3023,64 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
     target.allowedPorts,
     fileBody
   );
+  if (accountScope?.kind === "list" && sent.result.success) {
+    const filtered = filterUnipileAccountList(
+      sent.result.body,
+      await ownedMessagingAccountIds(userId)
+    );
+    if (!filtered.ok) return notYourAccountResult();
+    return { ...sent.result, body: filtered.body };
+  }
   return sent.result;
 };
+
+/**
+ * The body a call will carry, as the account check reads it: the fields of a
+ * file body (JSON or multipart) when there is one, else the plain body.
+ */
+function accountGuardBody(input: {
+  body?: unknown;
+  fileBody?: ProviderFileBody;
+}): unknown {
+  const file = input.fileBody;
+  if (!file) return input.body;
+  // A file part (or a slot a file fills) named like an account is not a plain
+  // id: it is marked so the check refuses it.
+  const marks = (names: ReadonlyArray<string | number>) =>
+    Object.fromEntries(
+      names.filter((n) => typeof n === "string").map((n) => [n, { file: true }])
+    );
+  return file.encoding === "json-base64"
+    ? { ...file.json, ...marks(file.files.flatMap((f) => f.path)) }
+    : { ...(file.fields ?? {}), ...marks(file.files.map((f) => f.field)) };
+}
+
+/** Derive the account scope of one outgoing call and check the caller owns it. */
+function guardMessagingAccount(
+  userId: string,
+  method: string,
+  url: URL,
+  input: { body?: unknown; fileBody?: ProviderFileBody }
+) {
+  return checkMessagingAccountScope(
+    userId,
+    deriveMessagingAccountScope({
+      method,
+      url,
+      query: url.searchParams,
+      body: accountGuardBody(input),
+    })
+  );
+}
+
+function notYourAccountResult(): TriggerProviderActionResult {
+  return {
+    success: false,
+    status: 404,
+    errorCode: "not_found",
+    error: NOT_YOUR_ACCOUNT_MESSAGE,
+  };
+}
 
 /**
  * The wire form of a vault:// tool's JSON-object body. JSON by default; a tool
@@ -3219,6 +3339,17 @@ async function sessionAuthCall(args: {
       (typeof toolConfig.baseUrl === "string" ? toolConfig.baseUrl : undefined);
     const target = composeVaultUrl(baseUrl, input.path);
     if (!target.ok) return { done: true, result: target.result };
+    // The URL a signed-in call goes to is only known now: the same account
+    // check, on it. A list answer is not filtered on this path, so it is refused.
+    const accountScope = await guardMessagingAccount(
+      input.userId,
+      input.method,
+      target.url,
+      input
+    );
+    if (accountScope.kind === "refuse" || accountScope.kind === "list") {
+      return { done: true, result: notYourAccountResult() };
+    }
 
     // Custom headers FIRST so the token header and Content-Type always win.
     const headers: Record<string, string> = { ...(input.headers ?? {}) };

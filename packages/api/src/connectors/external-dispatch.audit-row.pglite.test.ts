@@ -54,7 +54,10 @@ vi.mock("@synap/database", async (importOriginal) => {
 
 vi.mock("./index.js", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  getMessagingConnector: async () => ({ sendMessage }),
+  getMessagingConnector: async () => ({
+    sendMessage,
+    requiresAccount: () => false,
+  }),
 }));
 
 import { readFileSync } from "node:fs";

@@ -47,6 +47,19 @@ describe("stuckAfterDays", () => {
     expect(r.options.every((o) => o.stuckAfterDays === undefined)).toBe(true);
   });
 
+  it("quietAfterDays follows the same rules, through both mappers", () => {
+    const parsed = parseLifecycleOptions([
+      { key: "client", category: "active", quietAfterDays: 30 },
+      { key: "bad", category: "open", quietAfterDays: 0 },
+      { key: "gone", category: "lost", quietAfterDays: 30 },
+    ]);
+    expect(parsed.errors).toHaveLength(2);
+    expect(parsed.errors[1]).toMatch(/cannot go quiet/);
+    expect(
+      normalizeEnumOptions(parsed.options)?.map((o) => o.quietAfterDays)
+    ).toEqual([30, undefined, undefined]);
+  });
+
   it("bounds", () => {
     expect(isStuckAfterDays(1)).toBe(true);
     expect(isStuckAfterDays(STUCK_AFTER_DAYS_MAX)).toBe(true);

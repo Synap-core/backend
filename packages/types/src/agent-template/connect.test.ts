@@ -16,10 +16,14 @@ import {
   type AgentTemplateConnect,
 } from "./index.js";
 import { MANAGED_MCP_URL, resolveConnect } from "./connect.js";
-import { OFFICIAL_AGENT_TEMPLATES } from "./official-agents.js";
 
-const GENERIC = OFFICIAL_AGENT_TEMPLATES.find((t) => t.slug === "generic")!
-  .spec as Record<string, unknown>;
+/** A template that says nothing of mark or connect (the official ones do). */
+const GENERIC: Record<string, unknown> = {
+  harness: "generic",
+  worker: false,
+  tried: false,
+  practices: { skills: ["synap"] },
+};
 const CHECKED = "2026-12-20";
 
 const DEEPLINK: AgentTemplateConnect = {

@@ -45,10 +45,13 @@ export function PersonMoreMenu({
   const [confirm, setConfirm] = useState<null | "revoke" | "remove">(null);
   const who = email ?? name;
 
-  const failed = (err: Parameters<typeof redirectToLoginIfUnauthorized>[0]) => {
+  const failed = (
+    title: string,
+    err: Parameters<typeof redirectToLoginIfUnauthorized>[0]
+  ) => {
     if (redirectToLoginIfUnauthorized(err)) return;
     addToast({
-      title: t("owner.failed"),
+      title,
       description: personError(err),
       color: "danger",
     });
@@ -59,7 +62,7 @@ export function PersonMoreMenu({
         title: t("person.reset.sent", { email: who }),
         color: "default",
       }),
-    onError: failed,
+    onError: (err) => failed(t("person.reset.failed"), err),
   });
   const revoke = trpc.apiKeys.adminRevokeAllForUser.useMutation({
     onSuccess: (res) => {
@@ -70,7 +73,7 @@ export function PersonMoreMenu({
       });
       setConfirm(null);
     },
-    onError: failed,
+    onError: (err) => failed(t("person.revoke.failed"), err),
   });
   const remove = trpc.workspaces.removeFromPod.useMutation({
     onSuccess: () => {
@@ -85,7 +88,7 @@ export function PersonMoreMenu({
       onRemoved();
     },
     onError: (err) => {
-      failed(err);
+      failed(t("person.remove.failed"), err);
       setConfirm(null);
     },
   });

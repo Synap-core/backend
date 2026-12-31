@@ -10,7 +10,7 @@
  * fails on a `SegmentedChoice` fed a filter's values.
  *
  * `radio`: the choice is how one thing is shown, exactly one always on (a
- * document page's Read · Source): a radio group, one tab stop, the arrow
+ * kind page's parts): a radio group, one tab stop, the arrow
  * keys (and Home / End) move the choice, and the chosen segment carries a
  * check mark as well as its fill, so it never reads by colour alone.
  */
