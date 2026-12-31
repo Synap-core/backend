@@ -46,7 +46,7 @@ import {
   type HubVariables,
 } from "./_shared.js";
 import { ErrorSchema, trpcErrorResponses } from "./_codecs/_openapi.js";
-import { requireOwnedSessionHandle } from "../_middleware/session.js";
+import { resolveVerifiedSessionId } from "../_middleware/session.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getRequestGrant } from "@synap/database";
 import { AccessContext } from "../../../access/index.js";
@@ -350,7 +350,7 @@ export function registerInstallationsRoutes(app: HubHono): void {
         // `synap_request_installation`. On a computer this door names an
         // installed capability only: adding one to a computer from the
         // catalog is the MCP door's.
-        const sessionId = await requireOwnedSessionHandle(
+        const sessionId = await resolveVerifiedSessionId(
           userId,
           null,
           req.sessionId

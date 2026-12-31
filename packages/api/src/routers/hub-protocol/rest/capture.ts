@@ -103,7 +103,10 @@ import {
 } from "./_shared.js";
 import { jsonGoverned } from "../proposal-response.js";
 import { getConfinedWorkspace } from "../confine-workspace.js";
-import { requireOwnedSessionHandle } from "../_middleware/session.js";
+import {
+  requireOwnedSessionHandle,
+  resolveVerifiedSessionId,
+} from "../_middleware/session.js";
 import { stageCaptureSources } from "../../../services/intake/record-structure-intake.js";
 import {
   FORMAT_SNIFF_HEAD_BYTES,
@@ -1316,7 +1319,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
         sessionId:
-          (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
+          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
           null,
         projectId: body.projectId ?? null,
       });
@@ -1436,7 +1439,7 @@ export function registerCaptureRoutes(app: HubHono): void {
         userId,
         trpcCtx: trpcCtx as unknown as Record<string, unknown>,
         sessionId:
-          (await requireOwnedSessionHandle(userId, null, body.sessionId)) ??
+          (await resolveVerifiedSessionId(userId, null, body.sessionId)) ??
           null,
         projectId: body.projectId ?? null,
       });
