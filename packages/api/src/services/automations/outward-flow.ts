@@ -134,6 +134,8 @@ const POD_ONLY_STEP_TYPES = new Set([
   "loop",
   "guard",
   "claim",
+  // Arithmetic, a fallback or the time (`executeComputeStep`): no read.
+  "compute",
 ]);
 
 /**

@@ -105,7 +105,6 @@ describe("a flow that works with its owner's accounts", () => {
     ["a conversations read", flowOf({ type: "messages_query", data: {} })],
     ["a record read", flowOf({ type: "entity_read", data: {} })],
     ["a playbook step", flowOf({ type: "playbook_run", data: {} })],
-    ["sandboxed code", flowOf({ type: "compute", data: {} })],
     ["another automation", flowOf({ type: "sub_automation", data: {} })],
     ["a step type nobody judged", flowOf({ type: "teleport", data: {} })],
     [
@@ -138,6 +137,10 @@ describe("a flow that stays a shared button", () => {
     [
       "the pod's AI on the run's own input, then a record",
       flowOf(step("ai.generate"), step("entity.create")),
+    ],
+    [
+      "arithmetic on the run's input",
+      flowOf({ type: "compute", data: { operation: "now" } }),
     ],
     [
       "a decision and a pod write",
