@@ -422,3 +422,74 @@ describe("/receive-supplementary — a peer granted space A cannot write space B
     expect(res.status).toBe(400);
   });
 });
+
+describe("/receive-supplementary: the websites a person allowed a cell here", () => {
+  const CELL = randomUUID();
+  const SITE = "https://api.example.org";
+  const code = (extra = "") =>
+    `export default function C() { ${extra} return null; }`;
+  const allowHere = async (reads: unknown) => {
+    await q(`delete from widget_definitions`);
+    await q(
+      `insert into widget_definitions (id, type_key, workspace_id, name, renderer_type, renderer_source, deps, reads, external_hosts)
+       values ($1, 'c', $2, 'C', 'frame', $3, '{}', $4, $5)`,
+      [CELL, A, code(), JSON.stringify(reads), JSON.stringify([SITE])]
+    );
+  };
+  const receive = async (row: Record<string, unknown>) => {
+    const res = await post("/receive-supplementary", SCOPED_TOKEN, {
+      table: "widget_definitions",
+      rows: [
+        {
+          id: CELL,
+          typeKey: "c",
+          workspaceId: A,
+          name: "C again",
+          rendererType: "frame",
+          rendererSource: code(),
+          externalHosts: ["https://peer.example.net"],
+          ...row,
+        },
+      ],
+      cursor: new Date().toISOString(),
+    });
+    expect(((await res.json()) as { processed: number }).processed).toBe(1);
+    return one<{ name: string; external_hosts: string[] | null }>(
+      `select name, external_hosts from widget_definitions where id = $1`,
+      [CELL]
+    );
+  };
+
+  it("stay when the same cell arrives again", async () => {
+    await allowHere([]);
+    expect(await receive({})).toEqual({
+      name: "C again",
+      external_hosts: [SITE],
+    });
+  });
+
+  it.each([
+    ["other code", { rendererSource: code("void 0;") }],
+    ["other modules", { deps: { "date-fns": "4.1.0" } }],
+  ])("are taken back with %s", async (_what, row) => {
+    await allowHere([]);
+    expect(await receive(row)).toEqual({
+      name: "C again",
+      external_hosts: null,
+    });
+  });
+
+  it("are taken back when the row reads more than it did", async () => {
+    const source = code('window.synap.query("entities.list");');
+    await allowHere([]);
+    await q(`update widget_definitions set renderer_source = $1`, [source]);
+    expect((await receive({ rendererSource: source }))!.external_hosts).toBe(
+      null
+    );
+  });
+
+  it("a peer's own list is never taken", async () => {
+    await q(`delete from widget_definitions`);
+    expect((await receive({}))!.external_hosts).toBe(null);
+  });
+});

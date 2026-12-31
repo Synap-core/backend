@@ -23,9 +23,10 @@
  *     is untouched. The other ops those cards ask (`entities.list`,
  *     `lifecycle.board`) are read as the door answers them already
  *     (`res.entities || res.items`, `board.columns`).
- *   - `navigate`, `resize`, `toast`, `error`, `openPanel`, `onUpdate` and
- *     `subscribe` are accepted and do nothing: pod admin is not the work
- *     surface, so a card's "open this" has nowhere to go here.
+ *   - `navigate({ type: "url", url })` asks the host for a web address, as a
+ *     clicked link does (`html-frame-links.ts`). Any other `navigate`, and
+ *     `resize`, `toast`, `error`, `openPanel`, `onUpdate` and `subscribe`,
+ *     are accepted and do nothing.
  *   - The tokens the cards draw with. A frame is its own document, so two
  *     cases:
  *       - `themed` (the host handed the console's own tokens in, and the card
@@ -132,7 +133,10 @@ export function widgetCompatBlock({
     onInit: function (fn) {
       Promise.resolve().then(function () { fn({ context: ctx }, ctx); });
     },
-    onUpdate: none, resize: none, toast: none, error: none, navigate: none, openPanel: none,
+    onUpdate: none, resize: none, toast: none, error: none, openPanel: none,
+    navigate: function (target) {
+      if (target && target.type === "url") window.parent.postMessage({ type: "synap:navigate", target: target }, "*");
+    },
     subscribe: function () { return none; },
     query: function (operation, params) {
       if (SAMPLE && operation === "entities.get") return Promise.resolve(SAMPLE);
