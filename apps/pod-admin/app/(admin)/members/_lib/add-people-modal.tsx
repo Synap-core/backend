@@ -49,6 +49,15 @@ type InviteResultItem = {
 /** Roles drawn as radios; beyond this, a searchable list. */
 const ROLE_RADIOS_MAX = 5;
 
+/** The line each default row says about itself. */
+const SYSTEM_ROLE_LINES = {
+  member: "role.pod.member.line",
+  owner: "role.member.owner.line",
+  admin: "role.member.admin.line",
+  editor: "role.member.editor.line",
+  viewer: "role.member.viewer.line",
+} as const;
+
 export function AddPeopleModal({
   isOpen,
   onClose,
@@ -128,12 +137,10 @@ export function AddPeopleModal({
   // One line per role: a default row says what it is, a custom one its own
   // description.
   const roleLineOf = (r: PickerRole & { description?: string | null }) => {
-    if (r.systemKey)
-      return tr(
-        r.systemKey === "member"
-          ? "role.pod.member.line"
-          : `role.member.${r.systemKey}.line`
-      );
+    const key = r.systemKey as keyof typeof SYSTEM_ROLE_LINES | null;
+    // A default row outside these five has no line of its own: its
+    // description, else none.
+    if (key && key in SYSTEM_ROLE_LINES) return tr(SYSTEM_ROLE_LINES[key]);
     return r.description?.trim() || null;
   };
 
