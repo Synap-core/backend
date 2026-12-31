@@ -55,6 +55,8 @@ import {
   roleAnswerOf,
   teamRoleRefusalSentence,
   teamRoleWriteRefusal,
+  personRoleProbe,
+  type PersonRoleProbe,
   viewerMaskOf,
   type MaskPlace,
   type SQL,
@@ -99,7 +101,8 @@ const isBag = (v: unknown): v is Record<string, unknown> =>
  */
 export async function hiddenFieldWriteDenial(
   personId: string,
-  write: GrantWriteInput
+  write: GrantWriteInput,
+  probe?: PersonRoleProbe
 ): Promise<string | null> {
   if (write.subjectType !== "entity" && write.subjectType !== "facet")
     return null;
@@ -114,16 +117,20 @@ export async function hiddenFieldWriteDenial(
   if (Array.isArray(data.items)) {
     for (const item of data.items) {
       if (!isBag(item)) continue;
-      const denied = await hiddenFieldWriteDenial(personId, {
-        subjectType: "entity",
-        action: "update",
-        data: item,
-      });
+      const denied = await hiddenFieldWriteDenial(
+        personId,
+        {
+          subjectType: "entity",
+          action: "update",
+          data: item,
+        },
+        probe
+      );
       if (denied) return denied;
     }
   }
   if (named.length === 0) return null;
-  const mask = await viewerMaskOf(db, personId);
+  const mask = await viewerMaskOf(db, personId, probe);
   if (!mask) return null;
   const kinds = new Set<string>();
   let place: MaskPlace = {
@@ -180,12 +187,15 @@ export function roleRefusal(roleName: string, key: string): string {
  */
 export async function teamRoleWriteDenial(
   personId: string,
-  write: GrantWriteInput
+  write: GrantWriteInput,
+  asked?: PersonRoleProbe
 ): Promise<string | null> {
   // Reads are the read rules' (step 3).
   if (write.action === "read") return null;
+  // Asked afresh for this write, once: never an answer the request shares.
+  const probe = asked ?? (await personRoleProbe(db, personId));
   // A field the person cannot see is a field they cannot write (step 5).
-  const hidden = await hiddenFieldWriteDenial(personId, write);
+  const hidden = await hiddenFieldWriteDenial(personId, write, probe);
   if (hidden) return hidden;
   // An update pack: each record it changes, where it lives.
   if (write.subjectType === "entity" && write.action === "update_pack") {
@@ -193,11 +203,15 @@ export async function teamRoleWriteDenial(
     for (const item of Array.isArray(items) ? items : []) {
       const id = (item as { id?: unknown })?.id;
       if (typeof id !== "string") continue;
-      const denied = await teamRoleWriteDenial(personId, {
-        subjectType: "entity",
-        action: "update",
-        data: { id },
-      });
+      const denied = await teamRoleWriteDenial(
+        personId,
+        {
+          subjectType: "entity",
+          action: "update",
+          data: { id },
+        },
+        probe
+      );
       if (denied) return denied;
     }
     return null;
@@ -209,6 +223,7 @@ export async function teamRoleWriteDenial(
   let asked: readonly GrantRequest[] | null = null;
   const refused = await teamRoleWriteRefusal(db, {
     personId,
+    probe,
     // Read only once a role of theirs can limit them.
     requests: async () =>
       (asked = await grantRequestsForWrite(judged, undefined, {
@@ -221,7 +236,9 @@ export async function teamRoleWriteDenial(
   if (refused) return roleRefusal(refused.role, refused.key);
   if (await projectRoleNeverChanges(personId, judged, asked))
     return ROLE_NEVER_DOES;
-  return (await readsWhatItChanges(personId, judged)) ? null : UNREAD_ROW;
+  return (await readsWhatItChanges(personId, judged, probe))
+    ? null
+    : UNREAD_ROW;
 }
 
 /**
@@ -296,7 +313,8 @@ const UNREAD_ROW =
  */
 async function readsWhatItChanges(
   personId: string,
-  write: GrantWriteInput
+  write: GrantWriteInput,
+  probe: PersonRoleProbe
 ): Promise<boolean> {
   const { subject, action } = grantRequestKey(write.subjectType, write.action);
   const id = (v: unknown) => (typeof v === "string" && isUuid(v) ? v : null);
@@ -334,7 +352,7 @@ async function readsWhatItChanges(
   );
   if (asked.length === 0) return true;
   const held = heldPersonGrants().find((h) => h.personId === personId);
-  const grant = held ? held.grant : await personGrantOf(db, personId);
+  const grant = held ? held.grant : await personGrantOf(db, personId, probe);
   if (!grant) return true;
   const { personGrantReadClause } = await import("../access/grant-read.js");
   for (const [table, rowId] of asked) {

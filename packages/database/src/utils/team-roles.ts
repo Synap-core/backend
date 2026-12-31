@@ -75,6 +75,8 @@ import { podRoleOf } from "./pod-role.js";
 import {
   heldPersonGrants,
   personGrantBuiltFor,
+  personRolesChanged,
+  sharedInRequest,
   runWithPersonGrant,
   runWithViewerMask,
   type ViewerMask,
@@ -853,59 +855,86 @@ async function editedDefaults(
 }
 
 /**
- * May a role narrow what this person writes? True when they hold a role a
- * person made or a template shipped on any seat (pod, space or project), or
- * when any default row is edited (a seat that holds a default row points to
- * none, so it cannot be told from here). ONE read each, so a pod with neither
- * asks nothing more (`teamRoleWriteRefusal`). Whether a pointer is honoured is
- * `teamRoleOf`'s to say: this only spares the reads.
+ * May any role limit this person, and does any hide a field: the FIRST question
+ * of every read and write, in one statement for as many people as are asked.
+ *  - narrows: a default row is edited (`isEditedDefault`: it then holds every
+ *    seat of its role), or a seat of theirs points to a role a person made. A
+ *    pointer to an unedited default row narrows nothing, so it is not one.
+ *  - hides: some role hides a field. Not asked while the switch is off.
+ * Both false is the common case and ends there. An id with no row is answered
+ * "both": the long way then decides. A failed read THROWS.
  */
+export interface PersonRoleProbe {
+  readonly narrows: boolean;
+  readonly hides: boolean;
+}
+
+const NOTHING_LIMITS: PersonRoleProbe = { narrows: false, hides: false };
+const ASK_THE_SEATS: PersonRoleProbe = { narrows: true, hides: true };
+
+export async function personRoleProbes(
+  database: Database,
+  personIds: readonly string[]
+): Promise<Map<string, PersonRoleProbe>> {
+  const ids = [...new Set(personIds)];
+  const out = new Map<string, PersonRoleProbe>();
+  if (ids.length === 0) return out;
+  const holders = membershipHolderIds(users.id);
+  const custom = sql`select 1 from ${grantRoles} where ${grantRoles.systemKey} is null and ${grantRoles.id} =`;
+  // Nested `sql`: a top-level column of a selected template loses its table.
+  const pointed = sql`${sql`(exists (select 1 from ${workspaceMembers} where ${workspaceMembers.userId} in ${holders} and exists (${custom} ${workspaceMembers.teamRoleId}))
+    or exists (select 1 from ${projectMembers} where ${projectMembers.userId} in ${holders} and exists (${custom} ${projectMembers.teamRoleId}))
+    or exists (select 1 from ${podMembers} where ${podMembers.userId} in ${holders} and ${podMembers.removedAt} is null and exists (${custom} ${podMembers.teamRoleId})))`}`;
+  const edited = sql`${sql`exists (select 1 from ${grantRoles} where ${grantRoles.systemKey} is not null and ${grantRoles.systemKey} <> 'owner' and ${grantRoles.editedAt} > ${grantRoles.createdAt})`}`;
+  const hides = HIDDEN_FIELDS.enabled
+    ? sql`${sql`exists (select 1 from ${grantRoles} where ${grantRoles.forPeople} and coalesce(cardinality(${grantRoles.cannotSee}), 0) > 0)`}`
+    : sql`${sql`false`}`;
+  const rows: Array<{
+    id: string;
+    pointed: boolean;
+    edited: boolean;
+    hides: boolean;
+  }> = await database
+    .select({ id: users.id, pointed, edited, hides })
+    .from(users)
+    .where(inArray(users.id, ids));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const id of ids) {
+    const r = byId.get(id);
+    out.set(
+      id,
+      r ? { narrows: r.pointed || r.edited, hides: r.hides } : ASK_THE_SEATS
+    );
+  }
+  return out;
+}
+
+export async function personRoleProbe(
+  database: Database,
+  personId: string
+): Promise<PersonRoleProbe> {
+  return (await personRoleProbes(database, [personId])).get(personId)!;
+}
+
+/** May a role narrow what this person writes? (`personRoleProbe`) */
 export async function mayHoldNarrowingRole(
   database: Database,
   personId: string
 ): Promise<boolean> {
-  const holders = membershipHolderIds(personId);
-  const [row] = await database
-    .select({ id: grantRoles.id })
-    .from(grantRoles)
-    .where(
-      and(
-        eq(grantRoles.forPeople, true),
-        isNull(grantRoles.systemKey),
-        sql`(exists (select 1 from ${workspaceMembers} where ${workspaceMembers.teamRoleId} = ${grantRoles.id} and ${workspaceMembers.userId} in ${holders})
-          or exists (select 1 from ${projectMembers} where ${projectMembers.teamRoleId} = ${grantRoles.id} and ${projectMembers.userId} in ${holders})
-          or exists (select 1 from ${podMembers} where ${podMembers.teamRoleId} = ${grantRoles.id} and ${podMembers.userId} in ${holders} and ${podMembers.removedAt} is null))`
-      )
-    )
-    .limit(1);
-  return !!row || (await editedDefaults(database)).size > 0;
+  return (await personRoleProbe(database, personId)).narrows;
 }
 
 /**
- * Of `personIds`, those whose seats point to any role: the others read and
- * write as they always have, so nothing more need be read for them. ONE read
- * for them all (two on a pod with an edited default row: then everybody may be
- * narrowed). For a check that asks for many readers at once.
+ * Of `personIds`, those a role may narrow: the others read and write as they
+ * always have, so nothing more need be read for them. ONE read for them all.
+ * For a check that asks for many readers at once.
  */
 export async function seatedWithARole(
   database: Database,
   personIds: readonly string[]
 ): Promise<Set<string>> {
-  if (personIds.length === 0) return new Set();
-  if ((await editedDefaults(database)).size > 0) return new Set(personIds);
-  const holders = membershipHolderIds(users.id);
-  const rows: Array<{ id: string }> = await database
-    .select({ id: users.id })
-    .from(users)
-    .where(
-      and(
-        inArray(users.id, [...personIds]),
-        sql`(exists (select 1 from ${workspaceMembers} where ${workspaceMembers.teamRoleId} is not null and ${workspaceMembers.userId} in ${holders})
-          or exists (select 1 from ${projectMembers} where ${projectMembers.teamRoleId} is not null and ${projectMembers.userId} in ${holders})
-          or exists (select 1 from ${podMembers} where ${podMembers.teamRoleId} is not null and ${podMembers.userId} in ${holders} and ${podMembers.removedAt} is null))`
-      )
-    );
-  return new Set(rows.map((r) => r.id));
+  const probes = await personRoleProbes(database, personIds);
+  return new Set([...probes].filter(([, p]) => p.narrows).map(([id]) => id));
 }
 
 /** Does a role name this resource? One definition, with what follows from it. */
@@ -951,9 +980,12 @@ export async function teamRoleWriteRefusal(
     requests:
       readonly GrantRequest[] | (() => Promise<readonly GrantRequest[]>);
     actions?: readonly string[];
+    /** The caller's probe of this write, when it already asked (never a shared one). */
+    probe?: PersonRoleProbe;
   }
 ): Promise<TeamRoleWriteRefusal | null> {
-  if (!(await mayHoldNarrowingRole(database, args.personId))) return null;
+  const probe = args.probe ?? (await personRoleProbe(database, args.personId));
+  if (!probe.narrows) return null;
   const requests =
     typeof args.requests === "function" ? await args.requests() : args.requests;
   for (const req of requests) {
@@ -1246,50 +1278,13 @@ async function placedSeatsOf(
  */
 export async function personGrantOf(
   database: Database,
-  personId: string
+  personId: string,
+  asked?: PersonRoleProbe
 ): Promise<PersonGrant | null> {
-  const holders = membershipHolderIds(personId);
-  // The common case first: no seat points to any role at all, and no default
-  // row is edited (the one read of the five rows).
-  const [edited, ...pointed] = await Promise.all([
-    editedDefaults(database),
-    database
-      .select({ id: workspaceMembers.teamRoleId })
-      .from(workspaceMembers)
-      .where(
-        and(
-          inArray(workspaceMembers.userId, holders),
-          isNotNull(workspaceMembers.teamRoleId)
-        )
-      )
-      .limit(1),
-    database
-      .select({ id: projectMembers.teamRoleId })
-      .from(projectMembers)
-      .where(
-        and(
-          inArray(projectMembers.userId, holders),
-          isNotNull(projectMembers.teamRoleId)
-        )
-      )
-      .limit(1),
-    database
-      .select({ id: podMembers.teamRoleId })
-      .from(podMembers)
-      .where(
-        and(
-          inArray(podMembers.userId, holders),
-          isNull(podMembers.removedAt),
-          isNotNull(podMembers.teamRoleId)
-        )
-      )
-      .limit(1),
-  ]);
-  if (
-    edited.size === 0 &&
-    pointed.every((rows: unknown[]) => rows.length === 0)
-  )
-    return null;
+  // The common case first, in one statement.
+  const probe = asked ?? (await personRoleProbe(database, personId));
+  if (!probe.narrows) return null;
+  const edited = await editedDefaults(database);
 
   // An owner is never limited (the Owner row has nothing to narrow). The pod
   // role's one reader says who owns the pod, as everywhere else.
@@ -1378,26 +1373,6 @@ export async function personGrantOf(
 // ═══ What a person never SEES (team roles, step 5: hidden fields) ═══════════
 
 /**
- * Does ANY team role of the pod hide a field? The common case is no: then no
- * person's answers are masked, and nothing else is read.
- */
-async function anyRoleHidesAField(database: Database): Promise<boolean> {
-  // Switched off (`HIDDEN_FIELDS.enabled`): stored values stay, none applies.
-  if (!HIDDEN_FIELDS.enabled) return false;
-  const rows: unknown[] = await database
-    .select({ id: grantRoles.id })
-    .from(grantRoles)
-    .where(
-      and(
-        eq(grantRoles.forPeople, true),
-        sql`coalesce(cardinality(${grantRoles.cannotSee}), 0) > 0`
-      )
-    )
-    .limit(1);
-  return rows.length > 0;
-}
-
-/**
  * Every `kind.field` some team role of the pod hides: what search text and AI
  * recall leave out for everyone, since an index cannot be read per viewer.
  */
@@ -1424,8 +1399,8 @@ export async function fieldsHiddenByAnyRole(
  * role (a pointer while the seat's role is the role's base), else the system
  * row of its role: an edited default row hides too. An owner is never limited.
  *
- * Null when nothing is hidden from them anywhere: no role of the pod hides a
- * field (one small read, the common case), they own the pod, or none of their
+ * Null when nothing is hidden from them anywhere: the switch is off (no read),
+ * no role of the pod hides a field (the probe), they own the pod, or none of their
  * seats' roles hides one. Then no answer is masked: no behaviour change.
  *
  * Read once with the person grant (`withPersonGrantOf`); a read that fails
@@ -1433,9 +1408,13 @@ export async function fieldsHiddenByAnyRole(
  */
 export async function viewerMaskOf(
   database: Database,
-  personId: string
+  personId: string,
+  asked?: PersonRoleProbe
 ): Promise<ViewerMask | null> {
-  if (!(await anyRoleHidesAField(database))) return null;
+  // Switched off (`HIDDEN_FIELDS.enabled`): stored values stay, none applies.
+  if (!HIDDEN_FIELDS.enabled) return null;
+  if (!(asked ?? (await personRoleProbe(database, personId))).hides)
+    return null;
   // An owner is never limited, read as `personGrantOf` reads it.
   if ((await podRoleOf(personId, database)) === "owner") return null;
   const { podSeat, spaceSeats, projectSeats, guestSeats } = await placedSeatsOf(
@@ -1496,6 +1475,8 @@ export async function viewerMaskOf(
  * committed. A failed read THROWS, as at the entry.
  */
 export async function renewPersonGrants(database: Database): Promise<void> {
+  // First: what a request shares from before this change is no longer used.
+  personRolesChanged();
   const grants = new Map<string, PersonGrant | undefined>();
   for (const held of heldPersonGrants()) {
     if (!grants.has(held.personId))
@@ -1518,13 +1499,25 @@ export async function renewPersonGrants(database: Database): Promise<void> {
 export async function withPersonGrantOf<T>(
   database: Database,
   personId: string | null | undefined,
-  fn: () => T | Promise<T>
+  fn: () => T | Promise<T>,
+  shared: {
+    /** The request: the procedures of one batch read a person's roles once. */
+    readonly request?: object | null;
+    /** A probe already asked for many people at once (a live message). */
+    readonly probe?: PersonRoleProbe;
+  } = {}
 ): Promise<T> {
   if (!personId || personGrantBuiltFor() === personId) return fn();
-  const [personGrant, viewerMask] = await Promise.all([
-    personGrantOf(database, personId),
-    viewerMaskOf(database, personId),
-  ]);
+  const read = async () => {
+    const probe = shared.probe ?? (await personRoleProbe(database, personId));
+    return Promise.all([
+      personGrantOf(database, personId, probe),
+      viewerMaskOf(database, personId, probe),
+    ]);
+  };
+  const [personGrant, viewerMask] = await (shared.request
+    ? sharedInRequest(shared.request, personId, read)
+    : read());
   return runWithPersonGrant(personId, personGrant, () =>
     runWithViewerMask(viewerMask, fn)
   );
