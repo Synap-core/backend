@@ -204,12 +204,16 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
 // by existing, and must be CLASSIFIED below with the evidence its class
 // requires:
 //   - install  : stamps `trustLevel: "installed"` (a person approved an
-//                install; the install doors keep their own gates);
+//                install; the install doors keep their own gates), and refuses
+//                an acting agent (`refuseAgentCell(`: it never asks the check);
+//   - marketplace: the same stamp, reached only through a door that asks the
+//                gate for `cell` / `install`, or its approval;
 //   - gate     : asks the governance gate for `cell` / `define`, which asks
 //                `manage` of a person and files anyone else's write as a
 //                proposal (`utils/permission-check.ts`);
 //   - approver : asks `cellLiveRefusal(` of the person approving;
-//   - studio   : Cell Studio's upsert, owner or admin of the space only.
+//   - studio   : Cell Studio's upsert, owner or admin of the space only, never
+//                an acting agent (`refuseAgentCell(`).
 //
 // NOT COVERED (stated): granularity is the FILE, not the call site: a file
 // with two `defineCell(` calls, one unguarded, passes if the evidence is
@@ -219,7 +223,7 @@ describe("tripwire: widget_definitions has one authoring writer", () => {
 // `permission-check.cell-live`). Kept in this file, not a tripwire of its
 // own: same subject (the one cell writer), same scan.
 
-type Class = "install" | "gate" | "approver" | "studio";
+type Class = "install" | "marketplace" | "gate" | "approver" | "studio";
 
 const CLASSIFIED: Record<string, { class: Class; why: string }> = {
   "packages/api/src/services/cells/install-cell-from-definition.ts": {
@@ -227,7 +231,7 @@ const CLASSIFIED: Record<string, { class: Class; why: string }> = {
     why: "market.install, /packages/apply, cells.install, renderer bundles",
   },
   "packages/api/src/services/cells/marketplace-cell-lifecycle.ts": {
-    class: "install",
+    class: "marketplace",
     why: "Hub POST /cells/install and its cell/install approval",
   },
   "packages/api/src/routers/mcp/handlers/build.ts": {
@@ -261,7 +265,9 @@ const CLASSIFIED: Record<string, { class: Class; why: string }> = {
 };
 
 const EVIDENCE: Record<Class, (code: string) => boolean> = {
-  install: (c) => /trustLevel:\s*"installed"/.test(c),
+  install: (c) =>
+    /trustLevel:\s*"installed"/.test(c) && /\brefuseAgentCell\(/.test(c),
+  marketplace: (c) => /trustLevel:\s*"installed"/.test(c),
   gate: (c) =>
     /checkPermissionOrPropose\(\{[\s\S]*?subjectType:\s*"cell",\s*action:\s*"define"/.test(
       c
@@ -270,7 +276,7 @@ const EVIDENCE: Record<Class, (code: string) => boolean> = {
   studio: (c) =>
     /requireAdminRole\(\s*ctx\.workspaceRole,\s*cellLiveRuleMessage\("space"\)\s*\)/.test(
       c
-    ),
+    ) && /\brefuseAgentCell\(/.test(c),
 };
 
 /** Does this source call the one writer? */
@@ -306,6 +312,26 @@ describe("tripwire: every defineCell caller says who may make the cell live", ()
       const code = stripComments(readFileSync(join(REPO, file), "utf8"), "ts");
       expect(EVIDENCE[cls](code), `${file} (${cls}) lost its check`).toBe(true);
     }
+  });
+
+  it("the marketplace install is reached only from the gated door and its approval", () => {
+    const from = scanned
+      .filter((f) =>
+        /(?<!function )\binstallMarketplaceCell\(/.test(
+          stripComments(readFileSync(f, "utf8"), "ts")
+        )
+      )
+      .map(rel)
+      .sort();
+    expect(from).toEqual([
+      "packages/api/src/routers/hub-protocol/rest/cells.ts",
+      "packages/api/src/routers/proposals/executors/cell.ts",
+    ]);
+    expect(
+      stripComments(readFileSync(join(REPO, from[0]!), "utf8"), "ts")
+    ).toMatch(
+      /checkPermissionOrPropose\(\{[\s\S]*?subjectType:\s*"cell",\s*action:\s*"install"/
+    );
   });
 
   it("is not vacuous: the scan is wide and the detectors see their shapes", () => {

@@ -13,9 +13,12 @@ import { useCallback, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import type { CommandBarHostItem } from "@synap-core/types/cell-bridge";
+import { resolveObjectNounPlural } from "@synap-core/types/vocabulary";
 import { useT } from "../../../lib/i18n/locale-provider";
 import { trpc } from "../../../lib/trpc";
 import { leaveBy } from "../object/content/leave-holds";
+import { handOver } from "../open-door";
+import { useCommandBarHost } from "./command-bar-host";
 import { COMMAND_BAR_CATALOGS } from "./copy";
 import { hostItems, runHostItem } from "./host-items";
 
@@ -31,12 +34,20 @@ export function useHostItems(): HostItemsDoor {
   const apps = trpc.preferences.yourApps.useQuery(undefined, {
     staleTime: 60_000,
   });
+  const cells = trpc.widgetDefinitions.listMeta.useQuery(undefined, {
+    staleTime: 60_000,
+  });
+  const host = useCommandBarHost();
+  const app = host?.app ?? null;
+  const desktop = host?.items;
   const built = useMemo(
     () =>
       hostItems({
+        desktop,
         theme,
         pinned: apps.data?.apps ?? [],
         external: apps.data?.externalApps ?? [],
+        cells: cells.data ?? [],
         words: {
           theme: {
             light: t("item.theme.light"),
@@ -47,9 +58,10 @@ export function useHostItems(): HostItemsDoor {
           themeKeywords: t("item.theme.keywords").split(","),
           apps: t("item.apps"),
           pinned: t("item.pinned"),
+          cells: resolveObjectNounPlural("cell"),
         },
       }),
-    [theme, apps.data, t]
+    [desktop, theme, apps.data, cells.data, t]
   );
   const targets = useRef(built.targets);
   targets.current = built.targets;
@@ -57,12 +69,21 @@ export function useHostItems(): HostItemsDoor {
     (id: string) =>
       runHostItem(targets.current, id, {
         setTheme,
-        push: (href) => leaveBy(() => router.push(href)),
+        push: (href) =>
+          leaveBy(() => {
+            if (!handOver(href)) router.push(href);
+          }),
         // The person's pick inside the frame activates this window too.
-        openExternal: (url) =>
-          void window.open(url, "_blank", "noopener,noreferrer"),
+        openExternal: (url) => {
+          if (!handOver(url)) window.open(url, "_blank", "noopener,noreferrer");
+        },
+        // An act on the computer needs the person's own key or click (it
+        // activates this window too): a message from the frame is not one.
+        desktop: (item) => {
+          if (navigator.userActivation?.isActive) app?.run(item);
+        },
       }),
-    [setTheme, router]
+    [setTheme, router, app]
   );
   return { items: built.items, run };
 }

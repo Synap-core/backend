@@ -146,6 +146,12 @@ export interface GrantScope {
 	 */
 	clientId?: string | null;
 }
+declare const SUPPORTED_LOCALES: readonly [
+	"en",
+	"fr"
+];
+/** A language Synap's chrome can be shown in. */
+export type Locale = (typeof SUPPORTED_LOCALES)[number];
 /** One of the four verbs a grant UI offers. */
 export type GrantAction = (typeof GRANT_ACTIONS)[number];
 export interface GrantDraft {
@@ -626,6 +632,7 @@ declare const CommentDoorAnchorSchema: z.ZodDiscriminatedUnion<[
 				}, z.core.$strict>
 			], "source">;
 			route: z.ZodString;
+			screenshot: z.ZodOptional<z.ZodString>;
 			selection: z.ZodOptional<z.ZodObject<{
 				text: z.ZodString;
 			}, z.core.$strict>>;
@@ -6660,6 +6667,16 @@ export type WorkspacePrimarySurface = {
 	title?: string;
 	viewId: string;
 };
+/**
+ * A page a template declares for one of its kinds: a record of `kind` opens on
+ * the cell `cell` (`cell:<slug>:<key>`, one of the template's own `cells[]`).
+ * Applied as the space's binding of that kind's page, only where the person
+ * has not chosen another (`template-kind-pages.ts`).
+ */
+export interface WorkspaceKindPage {
+	kind: string;
+	cell: string;
+}
 export interface WorkspaceLayoutConfig {
 	pinnedApps?: string[];
 	defaultView?: string;
@@ -6668,6 +6685,8 @@ export interface WorkspaceLayoutConfig {
 	 * to workspace home, descriptor = replace.
 	 */
 	primarySurface?: WorkspacePrimarySurface | null;
+	/** The pages this template declares for its kinds (`WorkspaceKindPage`). */
+	kindPages?: WorkspaceKindPage[];
 	/**
 	 * Legacy compatibility value. Importers normalize it to a native
 	 * `primarySurface`; new definitions should not author this field.
@@ -8115,6 +8134,13 @@ export interface UIPreferences {
 	 * them out.
 	 */
 	declinedSetupOffers?: string[];
+	/**
+	 * When the Control Plane told this pod it recorded the person's Synap Cloud
+	 * access itself, at their invite's acceptance (ISO instant). Written by the
+	 * accept door; the invite's Done screen hides "Link Synap Cloud" when set.
+	 * Absent = unknown: the step is offered.
+	 */
+	cloudLinkRecordedAt?: string;
 }
 /** `uiPreferences.console`: the person's own "Show pod operations" choice. */
 export interface ConsoleViewPreferences {
@@ -8329,6 +8355,127 @@ export type SkillInputMap = {
 	accounts?: SkillInputMapAccounts;
 	params: Record<string, SkillInputMapValue>;
 };
+declare const KIND_RELEVANCES: readonly [
+	"own",
+	"used",
+	"other"
+];
+export type KindRelevance = (typeof KIND_RELEVANCES)[number];
+/**
+ * Filter definition for entity queries
+ */
+export interface EntityFilter {
+	field: string;
+	operator: FilterOperator;
+	/**
+	 * The link a `relation` filter asks about (`VIEW_FILTER_RELATION_FIELD`):
+	 * its type, `out` (the thing is the source) or `in`, and what the other end
+	 * must be (a kind's slug, one of some statuses).
+	 */
+	relation?: {
+		direction: "in" | "out";
+		kind?: string;
+		statuses?: string[];
+		type: string;
+	};
+	value?: unknown;
+}
+/**
+ * Sort rule for entity queries
+ */
+export interface SortRule {
+	field: string;
+	direction: "asc" | "desc";
+}
+/**
+ * Query definition for structured views
+ * Defines which entities to show and how to filter them
+ *
+ * NOTE: profileIds/profileSlugs are now stored in views.scopeProfileIds
+ * This query structure only contains filters, sorts, search, pagination, and groupBy
+ */
+export interface EntityQuery {
+	/** @deprecated - Profile IDs now stored in views.scopeProfileIds */
+	profileIds?: string[];
+	/** @deprecated - Profile slugs now stored in views.scopeProfileIds (resolved to IDs) */
+	profileSlugs?: string[];
+	/** @deprecated - Use profileSlugs instead, which is also deprecated */
+	entityTypes?: string[];
+	/** Specific entity IDs (for fixed sets) */
+	entityIds?: string[];
+	/** Filter conditions */
+	filters?: EntityFilter[];
+	/** Sort rules (multiple sorts supported) */
+	sorts?: SortRule[];
+	/** Full-text search query */
+	search?: string;
+	/** Maximum number of entities to return */
+	limit?: number;
+	/** Offset for pagination */
+	offset?: number;
+	/** Group by field (for kanban, timeline) */
+	groupBy?: string;
+}
+declare const VIEW_FILTER_OPERATORS: readonly [
+	"equals",
+	"not_equals",
+	"contains",
+	"not_contains",
+	"starts_with",
+	"in",
+	"not_in",
+	"greater_than",
+	"greater_than_or_equal",
+	"less_than",
+	"less_than_or_equal",
+	"is_empty",
+	"is_not_empty"
+];
+/** A view filter operator. Derived from {@link VIEW_FILTER_OPERATORS}. */
+export type FilterOperator = (typeof VIEW_FILTER_OPERATORS)[number];
+declare const ViewFilterSchema: z.ZodPreprocess<z.ZodObject<{
+	field: z.ZodString;
+	operator: z.ZodEnum<{
+		contains: "contains";
+		equals: "equals";
+		greater_than: "greater_than";
+		greater_than_or_equal: "greater_than_or_equal";
+		in: "in";
+		is_empty: "is_empty";
+		is_not_empty: "is_not_empty";
+		less_than: "less_than";
+		less_than_or_equal: "less_than_or_equal";
+		not_contains: "not_contains";
+		not_equals: "not_equals";
+		not_in: "not_in";
+		starts_with: "starts_with";
+	}>;
+	relation: z.ZodOptional<z.ZodObject<{
+		direction: z.ZodEnum<{
+			in: "in";
+			out: "out";
+		}>;
+		kind: z.ZodOptional<z.ZodString>;
+		statuses: z.ZodOptional<z.ZodArray<z.ZodString>>;
+		type: z.ZodString;
+	}, z.core.$strict>>;
+	value: z.ZodOptional<z.ZodUnknown>;
+}, z.core.$strip>, unknown>;
+export type ViewFilter = z.infer<typeof ViewFilterSchema>;
+/** A stored filter that could not be repaired into the grammar, and why. */
+export interface DroppedViewFilter {
+	filter: unknown;
+	reason: string;
+}
+export interface RecordClause {
+	/**
+	 * The kind (or role) the record must be. Required by a `properties.<slug>`
+	 * filter: fields are declared per kind.
+	 */
+	profileSlug?: string;
+	/** All must hold. */
+	filters: ViewFilter[];
+}
 declare const WORKER_SIZES: readonly [
 	"per_thing",
 	"per_moment"
@@ -8422,6 +8569,13 @@ export interface AutomationTriggerConfig {
 	 * REJECTED at the door — both compare by identity and can never match.
 	 */
 	filters?: Record<string, unknown>;
+	/**
+	 * "...and the RECORD matches": view filters read against the record the
+	 * event is about, when the event is checked, under the owner's visibility.
+	 * `filters` above says what just happened; this says what the record is.
+	 * Grammar and reader: `readTriggerRecordClause` (./record-clause.ts).
+	 */
+	record?: RecordClause;
 	/**
 	 * Whose events a POD-WIDE automation answers to: `me` (default — its person's
 	 * own events, its person's agents' included) or `everyone` (any pod member's,
@@ -10159,6 +10313,11 @@ declare const CELL_BRIDGE_READ_OPS: {
 	readonly "relations.from": readonly [
 		"sourceIds",
 		"type",
+		"limit",
+		"offset"
+	];
+	readonly "relations.members": readonly [
+		"id",
 		"limit",
 		"offset"
 	];
@@ -14891,78 +15050,6 @@ export type InboundArrival = {
  * the caller sent). Absent when the refusal is not a validation one.
  */
 export type FieldErrors = Record<string, string[]>;
-declare const KIND_RELEVANCES: readonly [
-	"own",
-	"used",
-	"other"
-];
-export type KindRelevance = (typeof KIND_RELEVANCES)[number];
-declare const VIEW_FILTER_OPERATORS: readonly [
-	"equals",
-	"not_equals",
-	"contains",
-	"not_contains",
-	"starts_with",
-	"in",
-	"not_in",
-	"greater_than",
-	"greater_than_or_equal",
-	"less_than",
-	"less_than_or_equal",
-	"is_empty",
-	"is_not_empty"
-];
-/** A view filter operator. Derived from {@link VIEW_FILTER_OPERATORS}. */
-export type FilterOperator = (typeof VIEW_FILTER_OPERATORS)[number];
-/** A stored filter that could not be repaired into the grammar, and why. */
-export interface DroppedViewFilter {
-	filter: unknown;
-	reason: string;
-}
-/**
- * Filter definition for entity queries
- */
-export interface EntityFilter {
-	field: string;
-	operator: FilterOperator;
-	value?: unknown;
-}
-/**
- * Sort rule for entity queries
- */
-export interface SortRule {
-	field: string;
-	direction: "asc" | "desc";
-}
-/**
- * Query definition for structured views
- * Defines which entities to show and how to filter them
- *
- * NOTE: profileIds/profileSlugs are now stored in views.scopeProfileIds
- * This query structure only contains filters, sorts, search, pagination, and groupBy
- */
-export interface EntityQuery {
-	/** @deprecated - Profile IDs now stored in views.scopeProfileIds */
-	profileIds?: string[];
-	/** @deprecated - Profile slugs now stored in views.scopeProfileIds (resolved to IDs) */
-	profileSlugs?: string[];
-	/** @deprecated - Use profileSlugs instead, which is also deprecated */
-	entityTypes?: string[];
-	/** Specific entity IDs (for fixed sets) */
-	entityIds?: string[];
-	/** Filter conditions */
-	filters?: EntityFilter[];
-	/** Sort rules (multiple sorts supported) */
-	sorts?: SortRule[];
-	/** Full-text search query */
-	search?: string;
-	/** Maximum number of entities to return */
-	limit?: number;
-	/** Offset for pagination */
-	offset?: number;
-	/** Group by field (for kanban, timeline) */
-	groupBy?: string;
-}
 declare const EVENT_ACTIONS: readonly [
 	"create",
 	"update",
@@ -20157,11 +20244,15 @@ export interface ReconcileReport {
 	 * Template documents (`utils/template-documents.ts`, the installer the create
 	 * door shares), keyed on `metadata.templateDocument.slug` in the space.
 	 * `added` = slug absent → created (a dry run: would be); `skipped` = the
-	 * space has it (live, or deleted by the person) → untouched, never rewritten.
+	 * space has it (live, or deleted by the person) → not created again.
+	 * `updated` = the titles of the live ones whose body nobody changed, which
+	 * this pass brings to the template's (a dry run: would); a body a person
+	 * changed is kept, and offered in `items.left` (`templateItemKey.body`).
 	 */
 	documents: {
 		added: string[];
 		skipped: string[];
+		updated?: string[];
 	};
 	/**
 	 * Schema-level links between entity types (relation_defs + profile_relations).
@@ -29944,7 +30035,8 @@ export interface ProposalSetup {
  * VISIBILITY. Every batch is AND-ed with the viewer's canonical read predicate
  * (the same floors `enrichProposalsForDisplay`'s name batches use), and an
  * entity resolves only under the proposal's own lens (pod-wide, or its own
- * workspace). An id the viewer may not read gets NO entry — absent means
+ * workspace), but for the records of a publish into a site, which may come from
+ * several spaces. An id the viewer may not read gets NO entry — absent means
  * unknown, never a guess; an object with no name of its own gets `name: null`.
  *
  * Kinds are vocabulary object kinds (`entity`, `session`, `project`,
@@ -33497,6 +33589,30 @@ export interface SessionRunner {
 	};
 	/** The reopen door (`claude --resume …`), or null for a harness we cannot reopen. */
 	conversation: AgentConversationRef | null;
+}
+/** One conversation a person's agents are running now, with the sessions it works. */
+export interface LiveRunner extends SessionRunner {
+	sessions: Array<{
+		id: string;
+		title: string | null;
+	}>;
+}
+/**
+ * An agent SEEN writing to a person's sessions, with no runner: it has a
+ * program and a computer, no conversation, no state and nothing to reopen. It
+ * is not a run, and says nothing about taking work.
+ */
+export interface SeenWriting {
+	agentUserId: string;
+	/** The agent's type, as a harness slug; null = it states none. */
+	harness: string | null;
+	computer: string | null;
+	machineUserId: string;
+	lastSeenAt: string;
+	sessions: Array<{
+		id: string;
+		title: string | null;
+	}>;
 }
 /** The agent on a session, named in the one attribution order (S10). */
 export interface HolderAgent {
@@ -38963,6 +39079,8 @@ export interface AdminSpaceSettings {
 	identity?: unknown;
 	/** The pod's own space is not offered for an invitation. */
 	systemSlug?: unknown;
+	/** Who may read it: "members", or open to the pod ("pod_visible"). */
+	workspaceVisibility?: unknown;
 }
 export interface AdminSpaceLinkedProject {
 	id: string;
@@ -39004,6 +39122,12 @@ export type InviteAccepted = {
 } | {
 	/** An ownership invite: the person now owns the pod. */
 	becameOwner?: true;
+	/**
+	 * The Control Plane recorded the person's access itself (they signed in
+	 * through Synap Cloud), so "Link Synap Cloud" is already done. Absent
+	 * when it did not: the person keeps that step.
+	 */
+	cloudLinked?: true;
 	/** The spaces open to the pod, which the person is now in. */
 	spaces?: Array<{
 		id: string;
@@ -39197,6 +39321,10 @@ export interface PublicCopyStatus {
 	 * (its owner, signed in)? False for every other availability.
 	 */
 	canAllowInSpace: boolean;
+	/** `allowed`: may this person turn public copies off again in that space? */
+	canTurnOffInSpace: boolean;
+	/** `policy_denies` for anybody else: the owner's name, who can allow them. */
+	askWho: string | null;
 	/**
 	 * Do this space's public pages answer at all? A live copy in a space whose
 	 * public pages are off reads as "unavailable" to everyone. Null when
@@ -39288,6 +39416,20 @@ export interface PageShareListing {
 	people: PageSharePerson[];
 	truncated: boolean;
 }
+/** One declared read, as the person about to send the page is told of it. */
+export interface PublishedReadPlan {
+	op: string;
+	/** The kind of record it lists, when it names one. */
+	kind: string | null;
+	/** That kind as the page's space calls it. */
+	kindName: string | null;
+	/** The role it keeps to, when it names one. */
+	role: string | null;
+	/** The most it lists, when it says. */
+	limit: string | null;
+	/** A copy made now would hold its answer; false = left out of every copy. */
+	goesOut: boolean;
+}
 /** A column every record has, named by the reader's language. */
 export type CoreColumn = "created" | "title" | "updated";
 /** What a copy would hold, shown before it goes. */
@@ -39373,6 +39515,32 @@ export interface LooseViewCopy {
 	/** Who sent it, by name; null when the account has none. */
 	sentBy: string | null;
 	sharedAt: Date | null;
+}
+export interface PageSendingVersion {
+	id: string;
+	/** Its place in the page's history. */
+	number: number;
+	createdAt: Date;
+	/** It holds the page exactly as it is now. */
+	isCurrent: boolean;
+}
+export interface PageSending {
+	/** What it is a part of, so it is not sent on its own; null = a page to send. */
+	partOf: "look" | null;
+	/** Null: the page never said what it reads, so a copy of it holds no data. */
+	reads: PublishedReadPlan[] | null;
+	/** Null, like the rest, for whoever does not send the page. */
+	versions: {
+		/** What a person is sent. Null: the page has no version yet. */
+		newest: PageSendingVersion | null;
+		/** What the public is sent instead, when the page has a release. */
+		released: (PageSendingVersion & {
+			releaseNumber: number;
+		}) | null;
+		/** The page's text as it is now, counted by its writes. */
+		revision: number;
+	} | null;
+	pageFingerprint: string | null;
 }
 declare const SiteConfigV1Schema: z.ZodObject<{
 	collections: z.ZodRecord<z.ZodString, z.ZodObject<{
@@ -42691,6 +42859,12 @@ export interface HoldResumeEvaluationState {
 	/** The last change through this door; null when never changed here. */
 	lastChange: HoldResumeEvaluationChange | null;
 }
+export interface PodContentLanguageChange {
+	by: string;
+	at: string;
+	from: Locale;
+	to: Locale;
+}
 declare const BACKUP_EVERY_MINUTES: readonly [
 	15,
 	60,
@@ -45825,6 +45999,11 @@ export interface StartableGoalRow extends StartableRow {
 	params: PlaybookParam[];
 	/** True when starting it opens a sub-project of its own. */
 	opensHome: boolean;
+	/**
+	 * The params a counted check's calendar period reads (`period: { param }`):
+	 * the form offers their options as periods, in the person's words.
+	 */
+	periodParams: string[];
 }
 /**
  * What a preview never looks at. What it counted and this reader cannot open
@@ -57503,6 +57682,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 							tag: string;
 						};
 						route: string;
+						screenshot?: string | undefined;
 						selection?: {
 							text: string;
 						} | undefined;
@@ -59139,6 +59319,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		madePages: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
+				names?: boolean | undefined;
 			};
 			meta: object;
 			output: {
@@ -59529,9 +59710,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				dateField?: string | undefined;
 				facetProfileId?: string | undefined;
 				facetSlug?: string | undefined;
-				field: string;
+				field?: string | undefined;
 				filters?: unknown[] | undefined;
-				fn: "avg" | "latest" | "max" | "min" | "sum";
+				fn: "avg" | "count" | "latest" | "max" | "min" | "sum";
 				forRunHere?: boolean | undefined;
 				globalOnly?: boolean | undefined;
 				includeDescendants?: boolean | undefined;
@@ -63427,6 +63608,14 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				unitFacts?: SessionUnitCounts;
 				viewerRole?: SessionViewerRole;
 			} & Partial<SessionWorkedBy>)[];
+		}>;
+		liveRunners: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				runners: LiveRunner[];
+				seen: SeenWriting[];
+			};
 		}>;
 		outputs: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
@@ -69622,6 +69811,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				} | null;
 				description: string | null;
 				harness: string;
+				installPackage: string | null;
 				mark: string | null;
 				name: string;
 				slug: string;
@@ -75163,6 +75353,60 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			};
 		}>;
 	}>>;
+	podContentLanguage: import("@trpc/server").TRPCBuiltRouter<{
+		ctx: Context;
+		errorShape: {
+			code: import("@trpc/server").TRPC_ERROR_CODE_NUMBER;
+			data: {
+				candidates?: {
+					id: string;
+					title: string | null;
+					type: string;
+				}[] | undefined;
+				captureQuestionStatus?: string | undefined;
+				causeUrl?: string | undefined;
+				cellSites?: CellSitesAsk | undefined;
+				code: import("@trpc/server").TRPC_ERROR_CODE_KEY;
+				currentStatus?: string | null;
+				errorId?: `${string}-${string}-${string}-${string}-${string}` | undefined;
+				expectedStatus?: string | null;
+				fieldErrors?: FieldErrors;
+				httpStatus: number;
+				opRef?: string | undefined;
+				path?: string;
+				pendingProposalId?: string | undefined;
+				proposalId?: string | undefined;
+				reasonCode?: string;
+				stack?: string;
+			};
+			message: string;
+		};
+		meta: object;
+		transformer: true;
+	}, import("@trpc/server").TRPCDecorateCreateRouterOptions<{
+		get: import("@trpc/server").TRPCQueryProcedure<{
+			input: void;
+			meta: object;
+			output: {
+				canManage: boolean;
+				chosen: boolean;
+				language: Locale;
+				lastChange: PodContentLanguageChange | null;
+			};
+		}>;
+		set: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				language: "en" | "fr";
+			};
+			meta: object;
+			output: {
+				canManage: boolean;
+				chosen: boolean;
+				language: Locale;
+				lastChange: PodContentLanguageChange | null;
+			};
+		}>;
+	}>>;
 	podHealth: import("@trpc/server").TRPCBuiltRouter<{
 		ctx: Context;
 		errorShape: {
@@ -78645,6 +78889,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						title: string | null;
 						type: string;
 					}>;
+					effect?: {
+						applied: "none";
+						reason: string;
+					};
 					error?: string;
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
@@ -78752,6 +79000,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 						title: string | null;
 						type: string;
 					}>;
+					effect?: {
+						applied: "none";
+						reason: string;
+					};
 					error?: string;
 					errorCode?: import("@trpc/server").TRPCError["code"];
 					identities?: ProposalExecutorResult["identities"];
@@ -80147,7 +80399,9 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: RendererPackChoices;
 		}>;
 		status: import("@trpc/server").TRPCQueryProcedure<{
-			input: void;
+			input: {
+				workspaceId?: string | null | undefined;
+			} | undefined;
 			meta: object;
 			output: RendererStatus;
 		}>;
@@ -80986,6 +81240,13 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: SharedPage;
 		}>;
+		pageSending: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: PageSending;
+		}>;
 		policyChangeEffect: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -81007,6 +81268,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				reasoning?: string | undefined;
 				resourceId: string;
 				resourceType: "document" | "entity" | "project" | "view";
+				shown?: {
+					pageFingerprint: string;
+					versionId: string;
+				} | undefined;
 			};
 			meta: object;
 			output: PublishResult;
@@ -81217,6 +81482,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 				documentId: string;
 				email: string;
 				expiresAt?: unknown;
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				versionId: string;
 			};
@@ -81314,6 +81580,7 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 		}>;
 		updatePage: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
+				pageFingerprint?: string | undefined;
 				reasoning?: string | undefined;
 				shareId: string;
 				versionId: string;
@@ -86999,6 +87266,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					layoutConfig?: {
 						[x: string]: unknown;
 						primarySurface?: unknown;
+						kindPages?: {
+							cell: string;
+							kind: string;
+						}[] | undefined;
 					} | undefined;
 					profileEntityBentoTemplates?: Record<string, unknown> | undefined;
 				};
@@ -87292,6 +87563,10 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 					layoutConfig?: {
 						defaultApp?: string | null | undefined;
 						defaultView?: string | null | undefined;
+						kindPages?: {
+							cell: string;
+							kind: string;
+						}[] | undefined;
 						pinnedApps?: string[] | undefined;
 						primarySurface?: unknown;
 						sidebarItems?: {
@@ -88296,6 +88571,15 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: McpServerConfig[];
 		}>;
+		inviteAccountStatus: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				token: string;
+			};
+			meta: object;
+			output: {
+				hasAccount: boolean | null;
+			};
+		}>;
 		isPodMember: import("@trpc/server").TRPCQueryProcedure<{
 			input: void;
 			meta: object;
@@ -88831,6 +89115,22 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				status: "unchanged";
 			} | {
+				status: "updated";
+			};
+		}>;
+		setPodVisibility: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				open: boolean;
+				workspaceId: string;
+			};
+			meta: object;
+			output: {
+				message: string;
+				proposalId: string;
+				status: "proposed";
+			} | {
+				message: string;
+				proposalId?: undefined;
 				status: "updated";
 			};
 		}>;

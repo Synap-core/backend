@@ -266,6 +266,7 @@ describe("GET /agent-templates — the installed templates a computer runs", () 
         "worker",
         "tried",
         "detect",
+        "installPackage",
         "mcp",
         "home",
         "accepts",

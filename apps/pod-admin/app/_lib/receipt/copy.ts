@@ -12,6 +12,9 @@ import {
 export const en = {
   "approve.applied": "Request approved",
   "approve.noEffect": "Approved, but nothing changed",
+  "approve.notNeeded": "Nothing was done",
+  // Every part was declined, each for a reason of its own.
+  "approve.noneApplied": "Approved, but none of it went through",
   "approve.partial": "Approved, but not all of it",
   "approve.partialHint":
     "{n, plural, one {# part wasn’t applied.} other {# parts weren’t applied.}}",
@@ -74,6 +77,8 @@ export const en = {
   "batchApprove.none": "Nothing approved",
   "batchApprove.failedHint":
     "{n, plural, one {# couldn’t be approved: the reason is listed on the page.} other {# couldn’t be approved: the reasons are listed on the page.}}",
+  "batchApprove.notNeededHint":
+    "{n, plural, one {# was no longer needed, so nothing was done for it.} other {# were no longer needed, so nothing was done for them.}}",
   "batchApprove.needsInputHint":
     "{n, plural, one {# needs your input: it is listed on the page.} other {# need your input: they are listed on the page.}}",
   "batchApprove.unmailedHint":
@@ -83,6 +88,8 @@ export const en = {
 export const fr: Catalog<typeof en> = {
   "approve.applied": "Demande approuvée",
   "approve.noEffect": "Approuvée, mais rien n’a changé",
+  "approve.notNeeded": "Rien n’a été fait",
+  "approve.noneApplied": "Approuvée, mais rien n’a pu être appliqué",
   "approve.partial": "Approuvée en partie",
   "approve.partialHint":
     "{n, plural, one {# élément n’a pas été appliqué.} other {# éléments n’ont pas été appliqués.}}",
@@ -140,6 +147,8 @@ export const fr: Catalog<typeof en> = {
   "batchApprove.none": "Aucune demande approuvée",
   "batchApprove.failedHint":
     "{n, plural, one {# n’a pas pu être approuvée : la raison est indiquée sur la page.} other {# n’ont pas pu être approuvées : les raisons sont indiquées sur la page.}}",
+  "batchApprove.notNeededHint":
+    "{n, plural, one {# n’était plus nécessaire : rien n’a été fait.} other {# n’étaient plus nécessaires : rien n’a été fait.}}",
   "batchApprove.needsInputHint":
     "{n, plural, one {# attend votre réponse : elle est indiquée sur la page.} other {# attendent votre réponse : elles sont indiquées sur la page.}}",
   "batchApprove.unmailedHint":

@@ -30,6 +30,10 @@ export interface PublicCopyStatusRead {
   refusal?: PublicCopyRefusal | null;
   workspaceId: string | null;
   canAllowInSpace: boolean;
+  /** `allowed`: may they turn public copies off again? (absent: an older pod). */
+  canTurnOffInSpace?: boolean;
+  /** `policy_denies`, for who may not allow them: the owner, by name. */
+  askWho?: string | null;
   publicPagesOn: boolean | null;
   publication: {
     live: boolean;
@@ -49,15 +53,16 @@ export type PublicCopyStatusState =
   | { state: "failed" }
   | { state: "read"; data: PublicCopyStatusRead };
 
-export type PublicCopyAction = "publish" | "stop" | "allow";
+export type PublicCopyAction = "publish" | "stop" | "allow" | "disallow";
 
 /** What failed: an act, or re-reading the copy after one. */
-export type PublicCopyFailure = PublicCopyAction | "refresh";
+export type PublicCopyFailure =
+  PublicCopyAction | "refresh" | "save" | "changed";
 
 export interface PublicSectionInput {
   document: PublicCopyDocumentRead;
-  /** A page made from a document (`offersPublicCopy`). */
-  madePage?: boolean;
+  /** A web page, opened as itself (`offersPublicCopy`). */
+  webPage?: boolean;
   status: PublicCopyStatusState;
   /** The page link a publish handed out in this page's life, if any. */
   heldLink: string | null;
@@ -74,8 +79,9 @@ export type PublicSectionView =
   | { kind: "notAllowed" }
   | { kind: "notText" }
   | { kind: "refused"; reason: PublicCopyRefusal }
-  | { kind: "policyOff"; canAllow: boolean }
-  | { kind: "off" }
+  | { kind: "policyOff"; canAllow: boolean; askWho: string | null }
+  /** `canTurnOff`: this person may close public copies in the space again. */
+  | { kind: "off"; canTurnOff: boolean }
   | {
       kind: "live";
       publishedAt: Date | null;
@@ -84,25 +90,25 @@ export type PublicSectionView =
       noAddress: boolean;
       /** Publishing again is allowed (the policy still lets it). */
       canUpdate: boolean;
+      /** This person may turn public links off in the space; this one stays. */
+      canTurnOff: boolean;
       /** The space's public pages are off: the link shows nothing. */
       pagesOff: boolean;
     }
-  | { kind: "confirmStop" };
+  /** `mayPublishAgain`: false while the space's rule is closed. */
+  | { kind: "confirmStop"; mayPublishAgain: boolean };
 
 /**
- * Is a public copy offered here at all? A text document its reader may share,
- * or a page made from a document: it holds no live read, so publishing it
- * freezes nothing it does not show. Who may publish a made page is asked of
- * the pod (`shares.publicCopy`): `canShare` cannot tell "not you" from "not
- * in this space", and only the second has a next step.
+ * Is a public copy of this document offered here at all? A text document its
+ * reader may share. A web page opened as itself (`webPage`) always is: who may
+ * publish it is asked of the pod (`shares.publicCopy`), since `canShare` cannot
+ * tell "not you" from "not in this space", and only the second has a next step.
  */
-export function offersPublicCopy(
-  document: { canShare: boolean; type: string },
-  madePage: boolean
-): boolean {
-  return madePage
-    ? document.type === "html"
-    : document.canShare && isPublicCopyText(document.type);
+export function offersPublicCopy(document: {
+  canShare: boolean;
+  type: string;
+}): boolean {
+  return document.canShare && isPublicCopyText(document.type);
 }
 
 function asDate(value: Date | string | null): Date | null {
@@ -116,10 +122,14 @@ export function publicSectionView(
   input: PublicSectionInput
 ): PublicSectionView {
   const { document } = input;
-  if (document.state === "loading") return { kind: "checking" };
-  if (document.state === "failed") return { kind: "unread" };
-  if (!offersPublicCopy(document, input.madePage ?? false)) {
-    return { kind: document.canShare ? "notText" : "notAllowed" };
+  // A web page asks the pod alone: its copy is seen and stopped whatever its
+  // own text reads as.
+  if (!input.webPage) {
+    if (document.state === "loading") return { kind: "checking" };
+    if (document.state === "failed") return { kind: "unread" };
+    if (!offersPublicCopy(document)) {
+      return { kind: document.canShare ? "notText" : "notAllowed" };
+    }
   }
   const { status } = input;
   if (status.state === "idle" || status.state === "loading") {
@@ -130,22 +140,47 @@ export function publicSectionView(
   if (data.availability === "refused") {
     return { kind: "refused", reason: data.refusal ?? "not_allowed" };
   }
+  const canTurnOff = data.canTurnOffInSpace === true;
   const pub = data.publication;
   if (pub?.live) {
-    if (input.confirmingStop) return { kind: "confirmStop" };
+    const allowed = data.availability === "allowed";
+    if (input.confirmingStop)
+      return { kind: "confirmStop", mayPublishAgain: allowed };
     return {
       kind: "live",
       publishedAt: asDate(pub.publishedAt),
       link: input.heldLink,
       noAddress: input.noAddress,
-      canUpdate: data.availability === "allowed",
+      canUpdate: allowed,
+      canTurnOff,
       pagesOff: data.publicPagesOn === false,
     };
   }
   if (data.availability === "policy_denies") {
-    return { kind: "policyOff", canAllow: data.canAllowInSpace };
+    return {
+      kind: "policyOff",
+      canAllow: data.canAllowInSpace,
+      askWho: data.askWho ?? null,
+    };
   }
-  return { kind: "off" };
+  return { kind: "off", canTurnOff };
+}
+
+/** The same cell closed again; copies already published stay readable. */
+export function denyPublicDocumentCopies<P extends PolicyWithDocument>(
+  policy: P
+): { version: 1; kinds: P } {
+  const { document } = policy;
+  return {
+    version: 1,
+    kinds: {
+      ...policy,
+      document: {
+        ...document,
+        public: { ...document.public, read: "denied" as const },
+      },
+    },
+  };
 }
 
 /** The part of the space's policy (`shares.getPolicy`) this edit reads. */

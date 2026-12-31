@@ -105,11 +105,11 @@ function TextValue({
 }
 
 /** Another object the pod did not name: said, never a bare id. */
-function UnnamedValue() {
+function UnnamedValue({ closed }: { closed?: true }) {
   const t = proposalPageT();
   return (
     <span data-record-unnamed="" className="text-foreground/75">
-      {t("record.otherItem")}
+      {t(closed ? "record.closedItem" : "record.otherItem")}
     </span>
   );
 }
@@ -164,7 +164,7 @@ export function Value({
       );
     }
     case "unnamed":
-      return <UnnamedValue />;
+      return <UnnamedValue closed={value.closed} />;
     case "changes":
       return (
         <span className="flex w-full min-w-0 flex-col">

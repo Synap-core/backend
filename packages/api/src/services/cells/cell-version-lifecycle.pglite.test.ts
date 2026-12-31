@@ -219,7 +219,7 @@ describe("a draft is kept beside the live version, never live", () => {
     expect(await versionsOf(cell.id)).toHaveLength(1);
   });
 
-  it("an acting agent keeps no draft (it proposes with synap_create_cell)", async () => {
+  it("an acting agent keeps no draft (it uses synap_create_cell)", async () => {
     const cell = await liveCell(WS);
     await expect(
       runWithActingAgent("agent-1", () =>

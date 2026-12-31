@@ -1155,9 +1155,14 @@ async function readHappening(ctx: SignalsCtx, input: SignalScopeInput) {
   const now = new Date();
   // Happening only asks "working NOW": measure activity inside the window
   // (index-backed range scans), never each session's whole history.
-  const live = await loadSessionLiveness(reader, candidates, {
-    since: new Date(now.getTime() - SESSION_WORKING_WINDOW_MS),
-  });
+  // The rules whose runs opened no session (the second Happening population)
+  // depend on no session row: read beside the liveness.
+  const [live, rules] = await Promise.all([
+    loadSessionLiveness(reader, candidates, {
+      since: new Date(now.getTime() - SESSION_WORKING_WINDOW_MS),
+    }),
+    readScopedRuleRuns(ctx, input, now),
+  ]);
   if (candidates.some((c) => live.get(c.id) === null)) {
     // `null` = the liveness read FAILED — never a quiet session.
     throw new Error("session liveness read failed");
@@ -1203,8 +1208,6 @@ async function readHappening(ctx: SignalsCtx, input: SignalScopeInput) {
       names
     );
   });
-  // Rules whose runs opened no session — the second Happening population.
-  const rules = await readScopedRuleRuns(ctx, input, now);
   signals.push(...rules.signals);
   signals.sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime());
   return { signals, truncated: truncated || rules.truncated };
@@ -1635,8 +1638,10 @@ async function readLensPage(
     picks?: boolean;
     /**
      * The classes to read; absent = all. Blocking and Proposed come from ONE
-     * read (the attention union, which also holds the status banner), so it
-     * always runs; Happening, Produced and Happened each run only when asked.
+     * read (the attention union, which also holds the status banner): it runs
+     * when either is asked (or `picks`, which leave out what it lists);
+     * otherwise the banner is read alone. Happening, Produced and Happened
+     * each run only when asked.
      */
     classes?: ReadonlySet<keyof typeof LENS_CAPS>;
   } = {}
@@ -1648,8 +1653,52 @@ async function readLensPage(
   const grant = getRequestGrant();
   const whole = lensPageReadableWhole(grant);
   const withheld = needsYouWithheld(grant);
-  const [attention, happening, produced, happened] = await Promise.all([
-    readAttention(ctx, input, CLUSTER_PAGE_LIMIT, new Set(withheld)),
+  const wantsPicks = opts.picks === true && picksAllowed(input);
+  const needsAttention = asked("blocking") || asked("proposed") || wantsPicks;
+  const readAttentionPart = async () => {
+    const attention = await readAttention(
+      ctx,
+      input,
+      CLUSTER_PAGE_LIMIT,
+      new Set(withheld)
+    );
+    const counts = countOf(attention);
+    const blocking = blockingSignals(attention);
+    const proposed = proposedSignals(attention);
+    const statusFailed = attention.failures.status.length > 0;
+    const blockingClass = lensClass(blocking, caps.blocking, {
+      // THE needs-you number (`countNeedsYou`), the same the badge shows.
+      total: counts.needsYou,
+      truncated: counts.truncated,
+      byRow: true,
+      failures: attention.failures.blocking,
+    });
+    return {
+      blockingSignals: blocking,
+      // The goal and the picture, as the needs-you lens stamps them: read once
+      // for the drawn page rows only (finding 589b8778).
+      blocking: {
+        ...blockingClass,
+        rows: await withGoals(blockingClass.rows),
+      },
+      proposed: lensClass(proposed, caps.proposed, {
+        truncated: counts.draftsTruncated || attention.notificationsTruncated,
+        byRow: true,
+        failures: attention.failures.proposed,
+      }),
+      status: statusFailed ? null : statusBanner(attention.statusNotifications),
+      statusUnreadable: statusFailed,
+    };
+  };
+  // The banner when the attention read is skipped. Health rows are
+  // notifications, so a key they are withheld from reads none here either.
+  const readBannerPart = () =>
+    followsScope(input) && !withheld.includes("notifications")
+      ? readStatusBanner(ctx, input)
+      : Promise.resolve({ status: null, statusUnreadable: false });
+  const [attention, banner, happening, produced, happened] = await Promise.all([
+    needsAttention ? readAttentionPart() : null,
+    needsAttention ? null : readBannerPart(),
     asked("happening")
       ? settle("liveness", { signals: [] as Signal[], truncated: false }, () =>
           readHappening(ctx, input)
@@ -1668,45 +1717,27 @@ async function readLensPage(
         })
       : null,
   ]);
-  const counts = countOf(attention);
-  const blocking = blockingSignals(attention);
-  const proposed = proposedSignals(attention);
-  const statusFailed = attention.failures.status.length > 0;
-  const picks =
-    opts.picks && picksAllowed(input)
-      ? await readNextMovePicks(
-          {
-            userId: requireUserId(ctx.userId),
-            roster: rosterReadFor(ctx),
-            access: AccessContext.from(ctx),
-          },
-          { workspaceId: input.workspaceId },
-          {
-            excludeSessionIds: sessionIdsOnPage([
-              ...blocking,
-              ...(happening?.value.signals ?? []),
-            ]),
-            projectNames: (ids) => readProjectNames(ctx, ids),
-          }
-        )
-      : undefined;
-  const blockingClass = lensClass(blocking, caps.blocking, {
-    // THE needs-you number (`countNeedsYou`), the same the badge shows.
-    total: counts.needsYou,
-    truncated: counts.truncated,
-    byRow: true,
-    failures: attention.failures.blocking,
-  });
+  const picks = wantsPicks
+    ? await readNextMovePicks(
+        {
+          userId: requireUserId(ctx.userId),
+          roster: rosterReadFor(ctx),
+          access: AccessContext.from(ctx),
+        },
+        { workspaceId: input.workspaceId },
+        {
+          excludeSessionIds: sessionIdsOnPage([
+            ...(attention?.blockingSignals ?? []),
+            ...(happening?.value.signals ?? []),
+          ]),
+          projectNames: (ids) => readProjectNames(ctx, ids),
+        }
+      )
+    : undefined;
   return {
     ...(picks ? { picks } : {}),
-    // The goal and the picture, as the needs-you lens stamps them: read once
-    // for the drawn page rows only (finding 589b8778).
-    blocking: { ...blockingClass, rows: await withGoals(blockingClass.rows) },
-    proposed: lensClass(proposed, caps.proposed, {
-      truncated: counts.draftsTruncated || attention.notificationsTruncated,
-      byRow: true,
-      failures: attention.failures.proposed,
-    }),
+    blocking: attention?.blocking ?? NOT_ASKED,
+    proposed: attention?.proposed ?? NOT_ASKED,
     happening: happening
       ? lensClass(happening.value.signals, caps.happening, {
           truncated: happening.value.truncated,
@@ -1726,8 +1757,8 @@ async function readLensPage(
           failures: happened.failures,
         })
       : NOT_ASKED,
-    status: statusFailed ? null : statusBanner(attention.statusNotifications),
-    statusUnreadable: statusFailed,
+    status: (attention ?? banner!).status,
+    statusUnreadable: (attention ?? banner!).statusUnreadable,
     ...(whole
       ? {}
       : {
@@ -2446,8 +2477,8 @@ export const signalsRouter = router({
         caps: LensCaps.optional(),
         /**
          * Page lens only: the classes to read (default: all). A class left out
-         * is not read (no query) and comes back `notAsked: true`. Blocking and
-         * Proposed share one read, which always runs. Review asks
+         * is not read and comes back `notAsked: true`. Blocking and Proposed
+         * share one read, which runs when either is asked. Review asks
          * `["blocking"]`: what waits on the person, without the three other
          * reads on every poll.
          */

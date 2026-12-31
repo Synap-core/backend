@@ -85,6 +85,8 @@ function knownPodAdminOrigin(): string | undefined {
  *      brand) that serves `/d/<token>` for every body. When it is set but is
  *      not an http(s) URL, NO page link (as before this fallback existed):
  *      a misconfigured site is never silently replaced by another page.
+ *      But a page that runs something (`runsScripts`) is read at pod admin's
+ *      own page when there is one: the showcase draws it with nothing running.
  *   2. Unset, and the body is one pod admin's own `/d/<token>` page draws
  *      (`podAdminDraws`: `isPublicCopyDrawn` of the body's document type):
  *      pod admin's origin when the pod
@@ -95,10 +97,12 @@ function knownPodAdminOrigin(): string | undefined {
  */
 export function sharePageBase(opts: {
   podAdminDraws: boolean;
+  runsScripts?: boolean;
 }): string | undefined {
+  const own = opts.podAdminDraws ? knownPodAdminOrigin() : undefined;
+  if (opts.runsScripts && own) return own;
   const site = process.env.SYNAP_SHARE_PAGE_URL?.trim();
-  if (site) return httpBase(site);
-  return opts.podAdminDraws ? knownPodAdminOrigin() : undefined;
+  return site ? httpBase(site) : own;
 }
 
 /**
@@ -108,7 +112,7 @@ export function sharePageBase(opts: {
  */
 export function sharePageUrl(
   token: string,
-  opts: { podAdminDraws: boolean }
+  opts: { podAdminDraws: boolean; runsScripts?: boolean }
 ): string | undefined {
   const base = sharePageBase(opts);
   return base ? `${base}/d/${encodeURIComponent(token)}` : undefined;

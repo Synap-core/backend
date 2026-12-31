@@ -9,6 +9,8 @@
  * new type cannot slip in unread. Pure, leaf.
  */
 
+import { FIELD_READ_TYPES } from "./fields-kinds.js";
+
 /** The body kinds a reading can carry beyond `generic`. Closed. */
 export const READING_KINDS = [
   "statusMove",
@@ -21,6 +23,7 @@ export const READING_KINDS = [
   "credentialUpdate",
   "removal",
   "knowledgeKey",
+  "fields",
 ] as const;
 export type ReadingKind = (typeof READING_KINDS)[number];
 
@@ -74,6 +77,10 @@ export const PROPOSAL_READINGS: Readonly<Record<string, ReadingKind>> = {
   "secret/delete": "removal",
   // The same, of an account the person connected.
   "connection/delete_account": "removal",
+  // Every other type whose change is its fields, before and after.
+  ...Object.fromEntries(
+    FIELD_READ_TYPES.map((key) => [key, "fields" as const])
+  ),
 };
 
 const has = (key: string) => Object.hasOwn(PROPOSAL_READINGS, key);

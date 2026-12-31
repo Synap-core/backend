@@ -71,8 +71,9 @@ import {
   type LifecycleCategory,
 } from "@synap-core/types/lifecycle";
 import {
-  resolveObjectNoun,
   resolveObjectNounPlural,
+  resolveRecordKind,
+  resolveRecordKindPlural,
   resolveStatusLabel,
   sentenceCasePlural,
 } from "@synap-core/types/vocabulary";
@@ -1003,8 +1004,8 @@ async function readProducedKind(
 
   return {
     profileSlug: input.profileSlug,
-    label: input.words?.label ?? resolveObjectNoun(input.profileSlug),
-    plural: input.words?.plural ?? resolveObjectNounPlural(input.profileSlug),
+    label: input.words?.label ?? resolveRecordKind(input.profileSlug),
+    plural: input.words?.plural ?? resolveRecordKindPlural(input.profileSlug),
     live,
     total,
     doneWindowed,
@@ -1234,8 +1235,8 @@ export async function readHome(
         const w = words.get(slug);
         return {
           profileSlug: slug,
-          label: w?.label ?? resolveObjectNoun(slug),
-          plural: w?.plural ?? resolveObjectNounPlural(slug),
+          label: w?.label ?? resolveRecordKind(slug),
+          plural: w?.plural ?? resolveRecordKindPlural(slug),
           count: m?.count ?? 0,
           windowDays: MADE_WINDOW_DAYS,
           latestAt: m?.latestAt ?? null,

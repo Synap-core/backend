@@ -56,6 +56,7 @@ import {
   messages,
   relations,
   ChannelType,
+  liveRelationWhere,
 } from "@synap/database";
 import { humanizeToken } from "@synap-core/types/vocabulary";
 import { AccessContext } from "../../access/context.js";
@@ -198,6 +199,7 @@ export async function loadRecipient(
       and(
         eq(relations.targetEntityId, entity.id),
         eq(relations.type, SENT_TO),
+        liveRelationWhere(),
         eq(entities.userId, ctx.userId),
         isNull(entities.deletedAt)
       )

@@ -7299,7 +7299,8 @@
             "type": "string",
             "enum": ["connected", "not_connected", "expired"]
           },
-          "connectUrl": { "type": ["string", "null"] }
+          "connectUrl": { "type": ["string", "null"] },
+          "awaitingAdmin": { "type": "boolean", "enum": [true] }
         },
         "required": ["id", "name", "state", "connectUrl"]
       },
@@ -10503,6 +10504,10 @@
           "worker": { "type": "boolean" },
           "tried": { "type": "boolean" },
           "detect": {},
+          "installPackage": {
+            "type": ["string", "null"],
+            "description": "The tool package (a capability) that installs the program; null = none."
+          },
           "mcp": {},
           "home": {},
           "accepts": {
@@ -10532,6 +10537,7 @@
           "aliases",
           "worker",
           "tried",
+          "installPackage",
           "accepts",
           "timeoutSeconds",
           "mark"
@@ -65002,7 +65008,7 @@
       "get": {
         "tags": ["Attention"],
         "summary": "A lens page, whole: what needs you, what is happening, what was produced",
-        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope. A key bounded by a grant needs `session.read` (403 otherwise) and reads only what its grant reads: Needs you and Proposed as `GET /needs-you`, Happening, Produced and Happened's ledger through the floors that AND its grant; `withheld` names the halves it did not read (the person's notifications, captures and invites, and Happened's data `events`). `withheld` is absent for the whole read.",
+        "description": "Every class of the lens page at a scope (`signals.list({ lens: 'page' })`): Needs you, Proposed, Happening, Produced, Happened, plus the status banner, read with the caps every lens host asks for (`LENS_PAGE_READ_CAPS`). The scope is the narrowing lens (`workspaceId`, optionally with `projectId`; `projectId`; `trackId`; `sessionId`); none = the pod. `since` bounds Happened (a session sends none). Read by a space package's frame through the browser's host bridge, which stamps the scope. A key bounded by a grant needs `session.read` (403 otherwise) and reads only what its grant reads: Needs you and Proposed as `GET /needs-you`, Happening, Produced and Happened's ledger through the floors that AND its grant; `withheld` names the halves it did not read (the person's notifications, captures and invites, and Happened's data `events`). `withheld` is absent for the whole read. `classes` (comma-separated: `blocking`, `proposed`, `happening`, `produced`, `happened`; absent = all; any other name is a 400) reads only those: a class left out comes back `notAsked: true` with no rows. `blocking` and `proposed` share one read, so asking either reads both; asking neither skips it (the status banner is still read).",
         "security": [{ "bearerAuth": [] }],
         "parameters": [
           {
@@ -65033,6 +65039,12 @@
             "schema": { "type": "string", "format": "date-time" },
             "required": false,
             "name": "since",
+            "in": "query"
+          },
+          {
+            "schema": { "type": "string" },
+            "required": false,
+            "name": "classes",
             "in": "query"
           }
         ],
@@ -67059,7 +67071,7 @@
       "post": {
         "tags": ["Comments"],
         "summary": "Comment on an object, or reply in a comment thread",
-        "description": "A comment is a message in the object's one conversation. `anchor` opens a thread: `{kind:'entity', entityId, field?, locator?}` or `{kind:'document', documentId, quote?, blockRef?, offset?, revision?}`; `locator` pins it on a design (`{surface:'design', frameId, blockId?}`) or a story (`{surface:'story', storyId}`) with `viewport` (desktop / tablet / phone), `point` `{x, y}` (fractions 0 to 1), `contentVersion` and an optional `screenshot` (a pod file id). Or `{kind:'session', sessionId, screen}`: a comment on the screen the person saw while a work session ran, in that session's room; `screen` is `{shown: {kind:'page'} | {kind, id}, route (a path on the pod's own origin), build: {source:'local-pack', version?, setSha256?} | {source:'preview', tag, sha?}, viewport: {w, h}, selection?: {text}}`. It needs read access to the session; its room is opened only for the session's owner, and the owner's comment wakes the session's agent. `parentId` replies in a thread instead (exactly one of the two). Needs read access to the object; a scoped key, its grant's read right on it (`entity.<kind>.read` or `document.read` in its space). 400 names every bad anchor field.",
+        "description": "A comment is a message in the object's one conversation. `anchor` opens a thread: `{kind:'entity', entityId, field?, locator?}` or `{kind:'document', documentId, quote?, blockRef?, offset?, revision?}`; `locator` pins it on a design (`{surface:'design', frameId, blockId?}`) or a story (`{surface:'story', storyId}`) with `viewport` (desktop / tablet / phone), `point` `{x, y}` (fractions 0 to 1), `contentVersion` and an optional `screenshot` (a pod file id). Or `{kind:'session', sessionId, screen}`: a comment on the screen the person saw while a work session ran, in that session's room; `screen` is `{shown: {kind:'page'} | {kind, id}, route (a path on the pod's own origin), build: {source:'local-pack', version?, setSha256?} | {source:'preview', tag, sha?}, viewport: {w, h}, selection?: {text}, screenshot?: a pod file id}`. It needs read access to the session; its room is opened only for the session's owner, and the owner's comment wakes the session's agent. `parentId` replies in a thread instead (exactly one of the two). Needs read access to the object; a scoped key, its grant's read right on it (`entity.<kind>.read` or `document.read` in its space). 400 names every bad anchor field.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -69047,8 +69059,8 @@
     "/ui/focus": {
       "post": {
         "tags": ["UI"],
-        "summary": "Open a surface in the user's browser",
-        "description": "Emits a ui:focus event to the authenticated user's browser, instructing it to open the specified surface (entity, view, cell, document, channel, or app).",
+        "summary": "Show something on the person's screen",
+        "description": "Emits a ui:focus event to the caller's own person, to open an object they can read or a named place. Refused for apps, and above 5 a minute per key. `shown` says whether their desktop app is connected, not that they saw it.",
         "security": [{ "bearerAuth": [] }],
         "requestBody": {
           "content": {
@@ -69067,9 +69079,21 @@
                           "entity",
                           "document",
                           "channel",
-                          "app"
+                          "app",
+                          "session",
+                          "proposal",
+                          "playbook",
+                          "project",
+                          "marketplace",
+                          "place"
                         ]
                       },
+                      "sessionId": { "type": "string" },
+                      "proposalId": { "type": "string" },
+                      "playbookId": { "type": "string" },
+                      "projectId": { "type": "string" },
+                      "slug": { "type": "string" },
+                      "place": { "type": "string" },
                       "cellKey": { "type": "string" },
                       "props": { "type": "object", "additionalProperties": {} },
                       "viewId": { "type": "string" },
@@ -69099,8 +69123,14 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "properties": { "ok": { "type": "boolean", "enum": [true] } },
-                  "required": ["ok"]
+                  "properties": {
+                    "ok": { "type": "boolean", "enum": [true] },
+                    "shown": {
+                      "type": "string",
+                      "enum": ["sent_to_screen", "no_screen", "unknown"]
+                    }
+                  },
+                  "required": ["ok", "shown"]
                 }
               }
             }
@@ -69115,6 +69145,22 @@
           },
           "403": {
             "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "404": {
+            "description": "Nothing readable to show",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HubError" }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many in a minute",
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/HubError" }

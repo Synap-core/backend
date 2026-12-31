@@ -38,6 +38,11 @@ export interface SpaceUpdateChanges {
   viewsAdded: string[];
   linksAdded: string[];
   documentsAdded: string[];
+  /**
+   * Pages the template ships whose body nobody changed here: brought to the
+   * template's, by their titles. Absent on a preview stored before it was read.
+   */
+  documentsUpdated?: string[];
   automationsAdded: string[];
   automationsReplaced: ReplacedAutomation[];
   /** The space has its own of this name: the template's is not added. */
@@ -98,6 +103,8 @@ export interface SpaceUpdateChanges {
   notAdded?: string[];
   /** What the space opens on after the update: the template's Home, given or offered. */
   home?: string;
+  /** The pages the template gives (or drops) for its kinds, one line each. */
+  kindPages?: string[];
   /** Tools, skills, rules, loops, cells and actions (`layer-two-lines.ts`). */
   layerTwo?: {
     applied: string[];
@@ -242,6 +249,11 @@ export function spaceUpdatePreviewRows(
     ["viewsAdded", "Views added", c.viewsAdded],
     ["linksAdded", "Links added", c.linksAdded],
     ["documentsAdded", "Documents added", c.documentsAdded],
+    [
+      "documentsUpdated",
+      "Pages updated (nobody changed them here)",
+      c.documentsUpdated ?? [],
+    ],
     ["automationsAdded", "Automations added", c.automationsAdded],
     ["playbooksAdded", "Playbooks added", c.playbooksAdded],
     ["commandsAdded", "Commands added", c.commandsAdded ?? []],
@@ -376,6 +388,10 @@ export function spaceUpdatePreviewRows(
   if (c.home) {
     changed = true;
     row("home", "Home", c.home);
+  }
+  if (c.kindPages?.length) {
+    changed = true;
+    row("kindPages", "Pages of its kinds", c.kindPages);
   }
   if (c.notAdded?.length) {
     changed = true;

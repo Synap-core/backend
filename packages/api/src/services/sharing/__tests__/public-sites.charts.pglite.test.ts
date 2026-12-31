@@ -36,6 +36,7 @@ const h = vi.hoisted(() => ({
   reads: 0,
   readers: [] as Array<{ userId: string; workspaceId: string | null }>,
   failNext: false,
+  gate: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("@synap/database", async (importOriginal) => {
@@ -53,9 +54,14 @@ vi.mock("@synap/database", async (importOriginal) => {
     eventRepository: { append: async () => undefined },
   };
 });
-// The owner is a signed-in human: the production gate grants a non-agent.
+// The production gate grants a signed-in human, and only files an agent's ask.
 vi.mock("../../../utils/permission-check.js", () => ({
-  checkPermissionOrPropose: vi.fn(async () => ({ granted: true })),
+  checkPermissionOrPropose: vi.fn(async (opts: Record<string, unknown>) => {
+    h.gate.push(opts);
+    return opts.agentUserId
+      ? { granted: false, proposalId: randomUUID() }
+      : { granted: true };
+  }),
   previewPermissionDecision: vi.fn(),
   proposedMessageFor: vi.fn(() => "proposed"),
 }));
@@ -85,6 +91,7 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { sharesRouter } from "../../../routers/shares.js";
 import { registerPublicSitesRoutes } from "../../../routers/hub-protocol/rest/public-sites.js";
 import { clearLiveChartCache } from "../public-site-charts.js";
+import { proposalExecRegistry } from "../../../routers/proposals/execution-registry.js";
 import {
   createSiteSchema,
   errOf,
@@ -493,5 +500,173 @@ describe("uniform miss", () => {
     await owner.unpublishSite({ siteId });
     expect((await chart("delais-de-paiement")).text).toBe(MISS);
     expect((await list()).text).toBe(MISS);
+  });
+});
+
+// Last: it leaves its charts on the site the blocks above count.
+describe("a chart approved is the chart that was reviewed", () => {
+  const AG = randomUUID();
+  const agent = sharesRouter.createCaller({
+    authenticated: true,
+    userId: A,
+    agentUserId: AG,
+    keyType: "agent",
+    workspaceId: null,
+  } as never);
+  const approve = (payload: unknown) => {
+    const proposalId = randomUUID();
+    return proposalExecRegistry.resolve("share/create", "create")!.execute({
+      proposal: {
+        id: proposalId,
+        targetType: "share",
+        proposalType: "create",
+        data: { data: payload },
+        subjectUserId: A,
+        agentUserId: AG,
+        workspaceId: W,
+      },
+      userId: A,
+      input: { proposalId },
+      deps: { emitProposalReviewed: vi.fn(), reportProposalOutcome: vi.fn() },
+    } as never) as Promise<Record<string, any>>;
+  };
+  const memberOf = async (cellId: string) =>
+    (await world.members(siteId)).find((r) => r.resource_id === cellId);
+  const QUERY = { profileSlug: "paper", groupBy: "status" };
+
+  /** An agent asks for two charts of its own: one will change, one will not. */
+  const asked = async (
+    mode: "live" | "snapshot",
+    config: Record<string, unknown> = QUERY,
+    cellType = "chart-bar"
+  ) => {
+    const slug = () => `c-${randomUUID().slice(0, 8)}x`;
+    const changing = await cell({ cellType, config, name: "Papers" });
+    const steady = await cell({ cellType, config, name: "Steady" });
+    await agent.publishChartsToSite({
+      siteId,
+      charts: [
+        { cellInstanceId: changing, mode, slug: slug() },
+        { cellInstanceId: steady, mode, slug: slug() },
+      ],
+    });
+    const payload = h.gate.at(-1)!.data as Record<string, any>;
+    return { changing, steady, payload };
+  };
+
+  it("the request says its title, what it reads, its settings and whether it stays live", async () => {
+    const { changing, payload } = await asked("live");
+    expect(payload.charts[0]).toEqual({
+      cellInstanceId: changing,
+      mode: "live",
+      slug: expect.any(String),
+      title: "Papers",
+      reads: "paper",
+      settings: ["groupBy: status", "profileSlug: paper"],
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    // A kind left out is every record of the space, and is said to be.
+    const all = await asked("snapshot", { groupBy: "status" });
+    expect(all.payload.charts[0]).toMatchObject({ reads: "*" });
+    // Its own numbers: no read at all.
+    const own = await asked("snapshot", HISTO, "sillage-histogram");
+    expect(own.payload.charts[0]).toMatchObject({ reads: null });
+  });
+
+  it.each([
+    ["its title", `update cell_instances set name='Salaries' where id=$1`],
+    [
+      "the kind it reads",
+      `update cell_instances set config = config || '{"profileSlug":"salary"}'::jsonb where id=$1`,
+    ],
+    [
+      "every kind",
+      `update cell_instances set config = config - 'profileSlug' where id=$1`,
+    ],
+    [
+      "a setting",
+      `update cell_instances set config = config || '{"groupBy":"owner"}'::jsonb where id=$1`,
+    ],
+    [
+      "one more setting",
+      `update cell_instances set config = config || '{"valueLabel":"Other"}'::jsonb where id=$1`,
+    ],
+    [
+      "what draws it",
+      `update cell_instances set cell_type='chart-pie' where id=$1`,
+    ],
+  ])(
+    "skips and names a live chart that changed since: %s",
+    async (_what, change) => {
+      const { changing, steady, payload } = await asked("live");
+      await world.q(change, [changing]);
+      const out = await approve(payload);
+      expect(out.refusals).toEqual([
+        expect.stringMatching(
+          new RegExp(`${changing}.*changed since.*Ask to publish it again`)
+        ),
+      ]);
+      expect(await memberOf(changing)).toBeUndefined();
+      expect(await memberOf(steady)).toMatchObject({ state: "published" });
+    }
+  );
+
+  it.each([
+    [
+      "the numbers it holds",
+      `update cell_instances set config = jsonb_set(config, '{data,0,values,n}', '400') where id=$1`,
+    ],
+    [
+      "the date it gives them",
+      `update cell_instances set config = config || '{"capturedAt":"2026-12-01"}'::jsonb where id=$1`,
+    ],
+  ])(
+    "skips a chart with its own numbers that changed since: %s",
+    async (_what, change) => {
+      const { changing, steady, payload } = await asked(
+        "snapshot",
+        HISTO,
+        "sillage-histogram"
+      );
+      await world.q(change, [changing]);
+      expect((await approve(payload)).refusals).toHaveLength(1);
+      expect(await memberOf(changing)).toBeUndefined();
+      expect(await memberOf(steady)).toMatchObject({ state: "published" });
+    }
+  );
+
+  it("numbers that change are no change of the chart: a copy takes the ones of now", async () => {
+    const { changing, payload } = await asked("snapshot");
+    h.rows = [{ profileSlug: "paper", properties: { status: "new" } }];
+    expect(await approve(payload)).not.toHaveProperty("refusals");
+    expect((await memberOf(changing))!.published_properties.data).toEqual([
+      { label: "new", value: 1 },
+    ]);
+  });
+
+  it("its own numbers with no date of theirs are no change either", async () => {
+    const { capturedAt: _none, ...undated } = HISTO;
+    const { changing, payload } = await asked(
+      "snapshot",
+      undated,
+      "sillage-histogram"
+    );
+    await new Promise((done) => setTimeout(done, 5));
+    expect(await approve(payload)).not.toHaveProperty("refusals");
+    expect(await memberOf(changing)).toMatchObject({ state: "published" });
+  });
+
+  it("a request that does not say it of every chart is refused, and says to ask again", async () => {
+    const { changing, steady, payload } = await asked("live");
+    const [first, second] = payload.charts;
+    const { fingerprint: _gone, ...bare } = first;
+    expect(
+      await errOf(approve({ ...payload, charts: [bare, second] }))
+    ).toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: expect.stringMatching(/ask to publish them again/),
+    });
+    expect(await memberOf(changing)).toBeUndefined();
+    expect(await memberOf(steady)).toBeUndefined();
   });
 });

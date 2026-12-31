@@ -20,23 +20,6 @@ import {
   type CellPresentation,
 } from "@synap-core/types/cell-bridge";
 import { useCellDefinition } from "./local-pack/local-pack-provider";
-import type { ObjectRendererState } from "./use-object-renderer";
-import type { DrawnRenderer } from "./renderer-switch-model";
-
-/**
- * The cell that draws an object's page, as `RenderedObject` would draw it
- * (`useDrawnRenderer`): the resolution's cell or the person's pick, none
- * while the reads load or failed, none when the person picked the basic look
- * or the object opens on an attached surface. Pure.
- */
-export function drawnCellKeyOf(
-  state: ObjectRendererState,
-  drawn: DrawnRenderer
-): string | null {
-  if (state.state !== "resolved") return null;
-  if (drawn.applied?.kind === "basic") return null;
-  return drawn.cellKey;
-}
 
 export type CellPresentationRead =
   | { state: "loading" }

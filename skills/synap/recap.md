@@ -16,6 +16,6 @@ tasks. Do NOT create a workspace (or any entity) for the recap — it lives in y
 response text only.
 
 **Recap vs. conversational response — pick one.** The recap block is for
-summarising multi-step tool work. A conversational co-founder reply (see
+summarising multi-step tool work. A conversational reply (see
 `response-style.md`) is for everything else. Never stack both structures in one
 reply.

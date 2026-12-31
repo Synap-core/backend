@@ -734,6 +734,29 @@ export function frameAnchorIdentity(
   };
 }
 
+/** What a cell drawing `subject` is told it draws. */
+export function subjectIdentity(
+  subject: RendererSubject,
+  anchor?: FrameAnchor | null,
+  hostSelects = false
+): Omit<ModuleFrameIdentity, "typeKey"> {
+  switch (subject.kind) {
+    case "view":
+      return { viewId: subject.viewId };
+    case "document":
+      // A document a request would create has no id yet: its frame is anchored
+      // to nothing and draws its proposed body.
+      return subject.documentId ? { documentId: subject.documentId } : {};
+    case "entity":
+      return { entityId: subject.entityId, profileSlug: subject.profileSlug };
+    default:
+      return frameAnchorIdentity(
+        subjectFrameAnchor(subject, anchor),
+        hostSelects
+      );
+  }
+}
+
 /** A surface the object opens on, as the page is handed it to draw. */
 export interface AttachedLookToDraw {
   surface: AttachedSurfaceRef;
@@ -854,7 +877,11 @@ export function RenderedObject({
    */
   narrow?: CellFrameViewNarrow | null;
 }) {
-  const { state, drawn } = useDrawnRenderer(subject, { workspaceId });
+  const { state, drawn } = useDrawnRenderer(
+    subject,
+    { workspaceId },
+    { asChosen: Boolean(proposed) }
+  );
   const words: RendererWordSubject =
     subject.kind === "view"
       ? "view"
@@ -912,21 +939,7 @@ export function RenderedObject({
   // The one resolution's cell, or the one the person picked over it.
   const cellKey = drawn.cellKey;
   if (cellKey) {
-    const identity: Omit<ModuleFrameIdentity, "typeKey"> =
-      subject.kind === "view"
-        ? { viewId: subject.viewId }
-        : subject.kind === "document"
-          ? // A document a request would create has no id yet: its frame
-            // is anchored to nothing and draws its proposed body.
-            subject.documentId
-            ? { documentId: subject.documentId }
-            : {}
-          : subject.kind === "entity"
-            ? { entityId: subject.entityId, profileSlug: subject.profileSlug }
-            : frameAnchorIdentity(
-                subjectFrameAnchor(subject, anchor),
-                hostSelects
-              );
+    const identity = subjectIdentity(subject, anchor, hostSelects);
     const fallbackNode = own(false);
     return (
       <div className="flex flex-col gap-3">

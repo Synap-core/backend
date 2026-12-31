@@ -139,12 +139,12 @@ describe("Share: the trigger", () => {
   });
 });
 
-describe("Share: Send a link", () => {
+describe("Share: the link for people who already have access", () => {
   it("says honestly who can open it, and never promises a public link or a person by email", () => {
     const html = dialog(renderToStaticMarkup(<ShareMenu documentId="d1" />));
     // Send a link's own section (the Public copy section follows it).
     const out = html.slice(0, html.indexOf("data-public-section"));
-    expect(out).toContain(">Send a link</h2>");
+    expect(out).toContain(">Link for people who already have access</h2>");
     expect(out).toContain(
       "Anyone who can already open this document can open the link."
     );
@@ -185,7 +185,7 @@ describe("Share: Download a copy, for a document only", () => {
 
   it("a page with no document (a view): a link only, said for a page", () => {
     const out = dialog(renderToStaticMarkup(<ShareMenu />));
-    expect(out).toContain(">Send a link</h2>");
+    expect(out).toContain(">Link for people who already have access</h2>");
     expect(out).toContain(
       "Anyone who can already open this page can open the link."
     );
@@ -193,11 +193,11 @@ describe("Share: Download a copy, for a document only", () => {
   });
 });
 
-describe("Share: Public copy, for a document only", () => {
+describe("Share: Public link, for a document only", () => {
   it("a document: the section sits between the link and the download, behind the share right", () => {
     const out = dialog(renderToStaticMarkup(<ShareMenu documentId="d1" />));
-    const link = out.indexOf(">Send a link</h2>");
-    const pub = out.indexOf(">Public copy</h2>");
+    const link = out.indexOf(">Link for people who already have access</h2>");
+    const pub = out.indexOf(">Public link</h2>");
     const download = out.indexOf(">Download a copy</h2>");
     expect(link).toBeGreaterThan(-1);
     expect(pub).toBeGreaterThan(link);
@@ -205,13 +205,13 @@ describe("Share: Public copy, for a document only", () => {
     // This mock's `documents.get` grants no share right: one line, no act.
     expect(out).toContain('data-public-section="notAllowed"');
     expect(out).toContain(
-      "Only people who can edit this document can share a public copy of it."
+      "Only people who can edit this document can share it with a public link."
     );
   });
 
-  it("a page with no document: no Public copy section", () => {
+  it("a page with no document: no Public link section", () => {
     const out = dialog(renderToStaticMarkup(<ShareMenu />));
-    expect(out).not.toContain("Public copy");
+    expect(out).not.toContain("Public link");
     expect(out).not.toContain("data-public-section");
   });
 
@@ -241,7 +241,9 @@ describe("Share: words", () => {
     try {
       const html = renderToStaticMarkup(<ShareMenu documentId="d1" />);
       expect(trigger(html)).toMatch(/>Partager<\/button>$/);
-      expect(html).toContain(">Envoyer un lien</h2>");
+      expect(html).toContain(
+        ">Lien pour les personnes qui ont déjà accès</h2>"
+      );
       expect(html).toContain(">Télécharger une copie</h2>");
       expect(h.copies[0]).toMatchObject({
         label: "Copier le lien",
