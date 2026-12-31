@@ -145,6 +145,10 @@ import {
   activateChatTurn,
   completeActiveChatTurn,
 } from "../../services/chat-turns/chat-turn-runtime.js";
+import {
+  streamedProposal,
+  type TurnProposal,
+} from "../../services/chat-turns/streamed-proposal.js";
 import { withTurnStreamSignal } from "../../utils/channel-turn-transport.js";
 import { currentTurnTimer } from "../../services/chat-turns/chat-turn-timing.js";
 import {
@@ -159,33 +163,6 @@ import {
 import { createLogger } from "@synap-core/core";
 
 const logger = createLogger({ module: "channels" });
-
-/**
- * Stamp a streamed proposal with the run it belongs to (`proposals.session_id`),
- * so the client can open that session without a second read. The field is an
- * optional HINT: a row without a session, or a failed read, emits the proposal
- * without it — the client then resolves the session through `proposals.list`,
- * which reports its own failure. Never fabricated.
- */
-async function withProposalSessionId<P extends { proposalId: string }>(
-  proposal: P
-): Promise<P & { sessionId?: string }> {
-  try {
-    const row = await db.query.proposals.findFirst({
-      where: eq(proposals.id, proposal.proposalId),
-      columns: { sessionId: true },
-    });
-    return row?.sessionId
-      ? { ...proposal, sessionId: row.sessionId }
-      : proposal;
-  } catch (err) {
-    logger.warn(
-      { err, proposalId: proposal.proposalId },
-      "could not read a streamed proposal's session — emitting it without sessionId"
-    );
-    return proposal;
-  }
-}
 
 /**
  * Send message to Intelligence Hub and get AI response (with streaming).
@@ -1044,13 +1021,30 @@ export const sendMessageProcedure = protectedProcedure
     let fullContent = "";
     const aiSteps: AIStep[] = [];
     // Proposals created by backend governance during this AI response
-    const createdProposals: Array<{
-      proposalId: string;
-      toolName: string;
-      description: string;
-      sessionId?: string;
-    }> = [];
+    const createdProposals: TurnProposal[] = [];
     const emittedProposalIds = new Set<string>();
+    // Told to the sender alone, never to the room (`streamed-proposal.ts`).
+    const senderOnlyIds = new Set<string>();
+    const roomProposals = () =>
+      createdProposals.filter((p) => !senderOnlyIds.has(p.proposalId));
+    const readStreamed = async (filed: TurnProposal) => {
+      const { proposal, inRoom } = await streamedProposal(filed, userId);
+      if (!inRoom) senderOnlyIds.add(proposal.proposalId);
+      return proposal;
+    };
+    /** Tell the sender alone. No turn sequence: the room must see no gap. */
+    const tellSender = (proposal: TurnProposal) =>
+      emitChatEvent({
+        event: EventNames.AI_PROPOSAL,
+        data: {
+          threadId: channelId,
+          messageId: userMessageId,
+          ...proposal,
+          agentUserId: agentUserId ?? resolvedService.agentUserId,
+        },
+        userId,
+        onlyUser: true,
+      });
     let hubResponse: Partial<HubResponse> = { content: "" };
     /**
      * A COMMITTED PARTIAL turn: the provider died mid-stream, the IS committed
@@ -1465,7 +1459,7 @@ export const sendMessageProcedure = protectedProcedure
             );
           });
         } else if (chunk.type === "proposal" && chunk.proposal) {
-          const proposal = await withProposalSessionId(chunk.proposal);
+          const proposal = await readStreamed(chunk.proposal);
           if (
             !createdProposals.some(
               (item) => item.proposalId === proposal.proposalId
@@ -1473,6 +1467,10 @@ export const sendMessageProcedure = protectedProcedure
           ) {
             createdProposals.push(proposal);
             emittedProposalIds.add(proposal.proposalId);
+            if (senderOnlyIds.has(proposal.proposalId)) {
+              tellSender(proposal);
+              continue;
+            }
             emitChatEvent({
               event: EventNames.AI_PROPOSAL,
               data: {
@@ -1556,7 +1554,7 @@ export const sendMessageProcedure = protectedProcedure
                     (item) => item.proposalId === proposal.proposalId
                   )
                 ) {
-                  createdProposals.push(await withProposalSessionId(proposal));
+                  createdProposals.push(await readStreamed(proposal));
                 }
               }
             }
@@ -1566,6 +1564,10 @@ export const sendMessageProcedure = protectedProcedure
           for (const cp of createdProposals) {
             if (emittedProposalIds.has(cp.proposalId)) continue;
             emittedProposalIds.add(cp.proposalId);
+            if (senderOnlyIds.has(cp.proposalId)) {
+              tellSender(cp);
+              continue;
+            }
             emitChatEvent({
               event: EventNames.AI_PROPOSAL,
               data: {
@@ -1599,7 +1601,7 @@ export const sendMessageProcedure = protectedProcedure
               // Live proposal chips must be available on the same terminal
               // event as the answer. The separate ai:proposal event remains
               // for existing observers.
-              createdProposals,
+              createdProposals: roomProposals(),
               // Originating user message id — lets the FE pair this completion
               // to its trigger deterministically (replaces clock-skew guessing
               // in useCatchMeUp). Additive; existing consumers ignore it.
@@ -1817,7 +1819,7 @@ export const sendMessageProcedure = protectedProcedure
         const fallbackProposals = hubResponse.createdProposals ?? [];
         if (fallbackProposals.length > 0) {
           for (const rawProposal of fallbackProposals) {
-            const cp = await withProposalSessionId(rawProposal);
+            const cp = await readStreamed(rawProposal);
             if (
               !createdProposals.some(
                 (item) => item.proposalId === cp.proposalId
@@ -1827,6 +1829,10 @@ export const sendMessageProcedure = protectedProcedure
             }
             if (emittedProposalIds.has(cp.proposalId)) continue;
             emittedProposalIds.add(cp.proposalId);
+            if (senderOnlyIds.has(cp.proposalId)) {
+              tellSender(cp);
+              continue;
+            }
             emitChatEvent({
               event: EventNames.AI_PROPOSAL,
               data: {
@@ -2015,7 +2021,7 @@ export const sendMessageProcedure = protectedProcedure
           triggerMessageId: userMessageId,
           userMessageId,
           assistantMessageId: persistedAssistantMessageId,
-          createdProposals,
+          createdProposals: roomProposals(),
         },
         workspaceId: workspaceId ?? null,
         userId,
