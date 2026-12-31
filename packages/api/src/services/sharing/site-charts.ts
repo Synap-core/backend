@@ -62,6 +62,7 @@ import {
 import { checkPermissionOrPropose } from "../../utils/permission-check.js";
 import { assertWorkspaceWrite } from "../../utils/workspace-write-access.js";
 import { auditLog } from "../../utils/audit-log.js";
+import { maskAnswer } from "../../access/hidden-fields.js";
 import { liveChartReader } from "../document-charts/freeze-charts-verb.js";
 import { resolveExposurePolicy } from "./exposure-policy.js";
 import { isSiteChartLive } from "./publication-live.js";
@@ -197,7 +198,9 @@ export async function readLiveChartData(
     typeof props.profileSlug === "string" && props.profileSlug
       ? props.profileSlug
       : undefined;
-  const rows = await liveChartReader(ctx)(profileSlug);
+  // Without the fields hidden from the person it reads as: what they never see
+  // is never drawn.
+  const rows = await maskAnswer(await liveChartReader(ctx)(profileSlug));
   return shapeChartEntities(cellKey, rows as never, props, now);
 }
 

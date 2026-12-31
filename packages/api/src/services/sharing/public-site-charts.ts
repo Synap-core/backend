@@ -23,6 +23,11 @@
  * {@link LIVE_CHART_TTL_MS} per chart, so anonymous traffic cannot drive pod
  * queries (one read per chart per TTL, whatever the request rate; concurrent
  * misses share one read). Live data holding a UUID fails closed.
+ *
+ * THE PUBLISHER'S ROLE bounds a live read as it bounds their own (team roles,
+ * 0597), hidden fields included. A publisher who has LEFT the pod reads
+ * nothing: the chart answers with no data and says why (`unavailable`), a
+ * state of the chart, never a failure and never an empty result.
  */
 
 import { createHash } from "node:crypto";
@@ -38,6 +43,8 @@ import {
 } from "@synap/database";
 import { cellInstances, resourceShares } from "@synap/database/schema";
 import { exists, gt, sql, type SQL } from "drizzle-orm";
+import { runForPerson } from "../../access/person-grant.js";
+import { podAccessOf } from "../../access/pod-access.js";
 import { publicDoorsOpenFor } from "./public-doors-switch.js";
 import type { PublicShareClosed } from "./public-read.js";
 import {
@@ -79,9 +86,23 @@ export interface PublicChartList {
   total: number;
 }
 
+/** Why a live chart has no data to show, in words for the page's visitor. */
+export interface PublicChartUnavailable {
+  code: "publisher_left";
+  message: string;
+}
+
+const PUBLISHER_LEFT: PublicChartUnavailable = {
+  code: "publisher_left",
+  message:
+    "This chart is no longer updated: the person who published it has left.",
+};
+
 export interface PublicChartView extends PublicChartSummary {
   props: Record<string, unknown>;
+  /** null only with `unavailable`. */
   data: unknown;
+  unavailable?: PublicChartUnavailable;
   /** When the numbers were taken: the freeze (snapshot) or the read (live). */
   capturedAt: string;
 }
@@ -174,9 +195,15 @@ export async function readSiteCharts(
 
 // ── One chart ────────────────────────────────────────────────────────────────
 
+interface LiveData {
+  data: unknown;
+  capturedAt: string;
+  unavailable?: PublicChartUnavailable;
+}
+
 interface CachedLive {
   at: number;
-  read: Promise<{ data: unknown; capturedAt: string }>;
+  read: Promise<LiveData>;
 }
 
 /** Keyed by member row id + its publish instant (a republish starts fresh). */
@@ -189,9 +216,9 @@ export function clearLiveChartCache(): void {
 
 function liveRead(
   key: string,
-  run: () => Promise<{ data: unknown; capturedAt: string }>,
+  run: () => Promise<LiveData>,
   nowMs: number
-): Promise<{ data: unknown; capturedAt: string }> {
+): Promise<LiveData> {
   const hit = liveCache.get(key);
   if (hit && nowMs - hit.at < LIVE_CHART_TTL_MS) return hit.read;
   const read = run();
@@ -252,6 +279,7 @@ export async function readSiteChart(
 
   let data: unknown;
   let capturedAt: string;
+  let unavailable: PublicChartUnavailable | undefined;
   if (payload.mode === "snapshot") {
     data = payload.data;
     capturedAt = payload.capturedAt!;
@@ -266,11 +294,20 @@ export async function readSiteChart(
       `${row.id}:${row.publishedAt.toISOString()}`,
       async () => {
         const now = new Date(nowMs);
-        const fresh = await readLiveChartData(
-          { userId: publisher, workspaceId },
-          payload.cellKey,
-          payload.props,
-          now
+        if ((await podAccessOf(publisher)) !== "member") {
+          return {
+            data: null,
+            capturedAt: now.toISOString(),
+            unavailable: PUBLISHER_LEFT,
+          };
+        }
+        const fresh = await runForPerson(publisher, null, () =>
+          readLiveChartData(
+            { userId: publisher, workspaceId },
+            payload.cellKey,
+            payload.props,
+            now
+          )
         );
         // Fail closed: an id reached the data since publish (e.g. a grouping
         // field now holds references). Never served, never cached.
@@ -283,6 +320,7 @@ export async function readSiteChart(
     );
     data = result.data;
     capturedAt = result.capturedAt;
+    unavailable = result.unavailable;
   }
 
   const view: PublicChartView = {
@@ -293,6 +331,7 @@ export async function readSiteChart(
     mode: payload.mode,
     props: payload.props,
     data,
+    ...(unavailable ? { unavailable } : {}),
     capturedAt,
     publishedOn: day(row.publishedAt),
   };
