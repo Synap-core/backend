@@ -1910,6 +1910,8 @@ export const sendMessageProcedure = protectedProcedure
 
     const messageMetadata = {
       aiSteps,
+      // Who the turn ran for: the steps' inputs and results are theirs.
+      turnUserId: userId,
       intelligenceServiceId: resolvedService.serviceId,
       agentId: resolvedAgentId,
       agentType: effectiveAgentType,
