@@ -132,7 +132,11 @@ describe("a full reindex by pages", () => {
 
     expect(result.entities).toEqual({ upserted: 450, deleted: 1 });
     expect(h.imported).toEqual(all);
-    expect(largestRead("entities")).toBeLessThanOrEqual(200);
+    const held = largestRead("entities");
+    process.stdout.write(
+      `full reindex of ${all.length} records: at most ${held} rows held at once\n`
+    );
+    expect(held).toBeLessThanOrEqual(200);
   });
 
   it("neither doubles nor prunes what changes while it runs", async () => {

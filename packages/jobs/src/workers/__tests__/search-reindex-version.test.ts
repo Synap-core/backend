@@ -36,6 +36,21 @@ const h = vi.hoisted(() => ({
   ready: "ready" as "ready" | "not_ready" | "unknown",
   indexNowError: null as Error | null,
   tracked: true,
+  /** The advisory lock, as one queue per name. */
+  locks: new Map<string, Promise<unknown>>(),
+  running: 0,
+  mostRunning: 0,
+}));
+
+vi.mock("@synap/database", () => ({
+  withAdvisoryLock: <T>(a: string, b: string, fn: () => Promise<T>) => {
+    const run = (h.locks.get(a + b) ?? Promise.resolve()).then(fn);
+    h.locks.set(
+      a + b,
+      run.catch(() => undefined)
+    );
+    return run;
+  },
 }));
 
 // Its own suite: `closed-files-in-search.pglite.test.ts`.
@@ -55,7 +70,12 @@ vi.mock("@synap/search", () => {
       h.stampCalls.push(collection);
     },
     indexingService: {
-      fullReindex: async () => h.reindexResult,
+      fullReindex: async () => {
+        h.mostRunning = Math.max(h.mostRunning, ++h.running);
+        await new Promise((r) => setTimeout(r, 5));
+        h.running -= 1;
+        return h.reindexResult;
+      },
       indexNow: async () => {
         if (h.indexNowError) throw h.indexNowError;
       },
@@ -163,6 +183,12 @@ describe("search index version at boot", () => {
     };
     await handleFullReindex({ data: { collections: ["entities"] } } as never);
     expect(h.stampCalls).toEqual([]);
+  });
+
+  it("never runs two full reindexes at once", async () => {
+    const job = { data: { collections: ["entities"] } } as never;
+    await Promise.all([handleFullReindex(job), handleFullReindex(job)]);
+    expect(h.mostRunning).toBe(1);
   });
 
   it("an unversioned collection is never stamped", async () => {
