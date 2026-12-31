@@ -4,7 +4,14 @@
  * the status read (`sync-status-facts.ts`) and a source's feed
  * (`source-feed.ts`), so the two can never disagree.
  */
-import { db, inArray } from "@synap/database";
+import {
+  and,
+  db,
+  inArray,
+  not,
+  personalRequestSql,
+  personalRequestVisibleWhere,
+} from "@synap/database";
 import { ProposalStatus, proposals } from "@synap/database/schema";
 import type { SyncPhase } from "./sync-kind-registry.js";
 import type { KindSyncState } from "./sync-state-store.js";
@@ -61,6 +68,30 @@ export async function readProposalStatuses(
     .from(proposals)
     .where(inArray(proposals.id, unique));
   return new Map(rows.map((r) => [String(r.id), String(r.status)]));
+}
+
+/**
+ * Of the requests `ids`, those `viewerId` may not know of: a personal one that
+ * is not theirs (a connection's import is its person's alone). `null`: a read
+ * of everybody's sources, where no personal request is shown.
+ */
+export async function requestsNotShown(
+  ids: readonly string[],
+  viewerId: string | null
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await db
+    .select({ id: proposals.id })
+    .from(proposals)
+    .where(
+      and(
+        inArray(proposals.id, [...new Set(ids)]),
+        viewerId === null
+          ? personalRequestSql()
+          : not(personalRequestVisibleWhere(viewerId))
+      )
+    );
+  return new Set(rows.map((r) => String(r.id)));
 }
 
 /** What a status read says of a run the pod stopped before it finished. */

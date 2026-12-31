@@ -180,6 +180,7 @@ import type { RaiseProposalCapRequest } from "../services/proposals/recommend-ra
 import {
   ACTS_WITH_ACCOUNT_OF_KEY,
   personalRequestOwner,
+  personalRequestVisibleWhere,
 } from "@synap/database";
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
 import { profileOwnershipRequirement } from "./profile-pod-wide-fields.js";
@@ -4829,7 +4830,12 @@ export function startOfUtcDay(): Date {
  * wrong predicate here.
  */
 export async function countPendingAgentProposals(
-  agentUserId: string
+  agentUserId: string,
+  /**
+   * Who the number is shown to, when not the gate itself: another person's own
+   * request is not counted for them.
+   */
+  shownTo?: string
 ): Promise<number> {
   const [row] = await db
     .select({ count: drizzleSql<number>`count(*)::int` })
@@ -4837,7 +4843,8 @@ export async function countPendingAgentProposals(
     .where(
       and(
         eq(proposals.agentUserId, agentUserId),
-        eq(proposals.status, ProposalStatus.PENDING)
+        eq(proposals.status, ProposalStatus.PENDING),
+        shownTo ? personalRequestVisibleWhere(shownTo) : undefined
       )
     );
   return row?.count ?? 0;

@@ -625,7 +625,8 @@ async function readEnabledWorkers(
     found
       .filter((f) => !f.paused)
       .map((f) => activeOf(f.row.id))
-      .filter((id): id is string => !!id)
+      .filter((id): id is string => !!id),
+    input.userId
   );
   const out: Array<{
     worker: EnabledWorker;
@@ -1348,7 +1349,7 @@ export async function automationGoalsAndHealth(input: {
   const [names, runs, pending] = await Promise.all([
     visibleGoalNames(input.userId, [...trackOfAutomation.values()]),
     recentRunMarksOf(ids),
-    countWorkerPendingApprovalsBulk(ids),
+    countWorkerPendingApprovalsBulk(ids, input.userId),
   ]);
   for (const a of input.automations) {
     const trackId = trackOfAutomation.get(a.id);
