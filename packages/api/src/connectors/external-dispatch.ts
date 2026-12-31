@@ -313,6 +313,14 @@ import {
   readRecipientDoNotContact,
 } from "../services/channels/do-not-contact.js";
 import { EXTERNAL_DISPATCH_SOURCE } from "./external-dispatch-constants.js";
+import {
+  NOT_YOUR_ACCOUNT_MESSAGE,
+  callerOwnsMessagingAccount,
+  filterUnipileAccountList,
+  isUnipileBaseUrl,
+  ownedMessagingAccountIds,
+  unipileAccountOfPath,
+} from "./messaging-account-scope.js";
 import { oweWithNoWrite } from "../utils/nudge-fact.js";
 import { encodeFormBody } from "./form-encode.js";
 import {
@@ -2850,6 +2858,21 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
   const field =
     typeof toolConfig.field === "string" ? toolConfig.field : undefined;
 
+  // Account ownership: a call that acts on a messaging-provider account is
+  // checked against the caller's own accounts before anything is resolved or
+  // sent. The key is one for the pod; the account is the person's.
+  const accountScope = isUnipileBaseUrl(toolConfig.baseUrl)
+    ? unipileAccountOfPath(method, path)
+    : undefined;
+  if (accountScope?.kind === "refuse") {
+    return notYourAccountResult();
+  }
+  if (accountScope?.kind === "account") {
+    if (!(await callerOwnsMessagingAccount(userId, accountScope.accountId))) {
+      return notYourAccountResult();
+    }
+  }
+
   // Look up the secret row FIRST: its owner and pod-wide flag drive the vault
   // policy below, and a provider-integration row is refused.
   const secretRow = await db.query.secrets.findFirst({
@@ -2959,8 +2982,25 @@ const vaultHandler: SchemeHandler = async ({ input, tool }) => {
     target.allowedPorts,
     fileBody
   );
+  if (accountScope?.kind === "list" && sent.result.success) {
+    const filtered = filterUnipileAccountList(
+      sent.result.body,
+      await ownedMessagingAccountIds(userId)
+    );
+    if (!filtered.ok) return notYourAccountResult();
+    return { ...sent.result, body: filtered.body };
+  }
   return sent.result;
 };
+
+function notYourAccountResult(): TriggerProviderActionResult {
+  return {
+    success: false,
+    status: 404,
+    errorCode: "not_found",
+    error: NOT_YOUR_ACCOUNT_MESSAGE,
+  };
+}
 
 /**
  * The wire form of a vault:// tool's JSON-object body. JSON by default; a tool

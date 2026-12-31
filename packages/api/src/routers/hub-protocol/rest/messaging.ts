@@ -36,6 +36,7 @@ import {
 import type { MessagingAccount as DbMessagingAccount } from "@synap/database";
 
 import { getMessagingConnector } from "../../../connectors/index.js";
+import { callerOwnsMessagingAccount } from "../../../connectors/messaging-account-scope.js";
 import {
   describeMessagingService,
   UNIPILE_NOT_CONFIGURED_MESSAGE,
@@ -1670,14 +1671,7 @@ export function registerMessagingRoutes(app: HubHono): void {
       // SECURITY — verify the requested provider account belongs to the caller
       // before streaming its live messages. Without this, any caller could read
       // another user's conversation by passing that account's id (IDOR).
-      const ownAccount = await db.query.messagingAccounts.findFirst({
-        where: and(
-          eq(messagingAccounts.userId, userId),
-          eq(messagingAccounts.externalId, accountId)
-        ),
-        columns: { id: true },
-      });
-      if (!ownAccount) {
+      if (!(await callerOwnsMessagingAccount(userId, accountId))) {
         return c.json({ error: "Account not found" }, 404);
       }
       try {
@@ -1789,14 +1783,7 @@ export function registerMessagingRoutes(app: HubHono): void {
       // `GET .../messages`. A connector that sends as no account
       // (`requiresAccount()` false) ignores the id, so none is demanded.
       if (connector.requiresAccount()) {
-        const ownAccount = await db.query.messagingAccounts.findFirst({
-          where: and(
-            eq(messagingAccounts.userId, userId),
-            eq(messagingAccounts.externalId, accountId)
-          ),
-          columns: { id: true },
-        });
-        if (!ownAccount)
+        if (!(await callerOwnsMessagingAccount(userId, accountId)))
           return c.json({ error: "Account not found" }, 404) as never;
       }
       try {
