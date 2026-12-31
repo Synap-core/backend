@@ -1,0 +1,86 @@
+/**
+ * THE SPACE AN APPROVAL WRITES IN is the space it is judged in. Most executors
+ * ask for the approver's seat where they write (`getWorkspaceMembership`, or
+ * the door they replay). The ones below write the row themselves, so the one
+ * approval door asks for them, before anything is applied, whichever way the
+ * approval came: a person's click, a batch, an app, the background job, or a
+ * retry of an approval already given.
+ */
+import { TRPCError } from "@trpc/server";
+import { holdsSeatFor } from "../../services/proposals/space-seat.js";
+import { isPodAdmin } from "../../utils/workspace-role.js";
+import { computeCanReviewApproval } from "./review-authority.js";
+
+/**
+ * Doors whose executor asks for no seat, by where the space it writes in is
+ * named: on the row, or in the payload first (then on the row).
+ */
+export const SEAT_ASKED_HERE: Readonly<Record<string, "row" | "payload">> = {
+  "document/create": "row",
+  "automation/create": "row",
+  "focus_session/create": "row",
+  "profile/renderer.set": "row",
+  "capability/renderer.set": "row",
+  "workspace/bind_need": "row",
+  "workspace/declare_source": "row",
+  "workspace/configure_public_projection": "row",
+  "tool/create": "payload",
+  "artifact/create": "payload",
+  "cell/update": "payload",
+  "capability/create": "payload",
+  "knowledgeKey/create": "payload",
+};
+
+type ApprovedRequest = Parameters<
+  typeof computeCanReviewApproval
+>[0]["proposal"];
+
+/** The space this approval writes in, for a door above; undefined for any other. */
+export function writtenSpaceOf(
+  proposal: Pick<
+    ApprovedRequest,
+    "workspaceId" | "targetType" | "proposalType" | "data"
+  >
+): string | null | undefined {
+  const door = `${proposal.targetType}/${proposal.proposalType}`;
+  if (!Object.hasOwn(SEAT_ASKED_HERE, door)) return undefined;
+  if (SEAT_ASKED_HERE[door] === "payload") {
+    // As the executors read it: the caller's fields, nested or flat.
+    const raw = (proposal.data ?? {}) as Record<string, unknown>;
+    const inner = (raw.data ?? raw) as Record<string, unknown>;
+    if (typeof inner.workspaceId === "string") return inner.workspaceId;
+  }
+  return proposal.workspaceId;
+}
+
+/**
+ * Refuse an approval by somebody with no seat in the space it writes in. A
+ * space other than the request's own is judged by the whole review ladder, as
+ * if the request were filed there; in its own, the ladder ran at the door, and
+ * the seat is asked again for an approval that is applied later.
+ */
+export async function assertMayWriteInSpace(
+  proposal: ApprovedRequest,
+  userId: string,
+  written: string | null | undefined
+): Promise<void> {
+  if (!written) return;
+  const may =
+    written === proposal.workspaceId
+      ? (await holdsSeatFor(proposal, userId)) || (await isPodAdmin(userId))
+      : (
+          await computeCanReviewApproval({
+            // Not its stored row: that one is filed elsewhere.
+            proposal: { ...proposal, id: undefined, workspaceId: written },
+            userId,
+            roster: true,
+            purpose: "approve",
+          })
+        ).allowed;
+  if (may) return;
+  throw new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      "A request is decided by people of its space, and you hold no seat in the space this one writes in. Nothing was changed.",
+  });
+}

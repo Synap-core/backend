@@ -1,0 +1,611 @@
+/**
+ * A request is decided by people of its space: whoever asked for it approves
+ * it there with a seat, and what an approval writes lands only in a space
+ * where the approver holds one.
+ *
+ * Real, on PGlite with every table: the app's own approve, batch and reject
+ * doors, the review ladder, the seats, the approval door, the registered
+ * executors and the rows they write. Stubbed: the event log, realtime, the
+ * queue, the session's room and the proof of presence (its own suites hold it).
+ */
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 180_000 });
+
+const h = vi.hoisted(() => {
+  const state = {
+    client: null as null | {
+      exec: (sql: string) => Promise<unknown>;
+      query: (
+        sql: string,
+        params?: unknown[]
+      ) => Promise<{ rows: Array<Record<string, unknown>> }>;
+    },
+    db: null as unknown,
+    async init(): Promise<unknown> {
+      if (!state.db) {
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const schema = await import("@synap/database/schema");
+        const client = new PGlite();
+        state.client = client as unknown as typeof state.client;
+        const db = drizzle(client, { schema });
+        // PGlite is one connection: a read through the global handle while a
+        // transaction is open would wait for itself.
+        Object.assign(db, {
+          transaction: (run: (tx: typeof db) => Promise<unknown>) => run(db),
+        });
+        state.db = db;
+      }
+      return state.db;
+    },
+    async clientPgModule() {
+      const db = await state.init();
+      return {
+        db,
+        sql: undefined,
+        getDb: async () => db,
+        setCurrentUser: async () => undefined,
+        clearCurrentUser: async () => undefined,
+        closeDatabase: async () => undefined,
+      };
+    },
+  };
+  return state;
+});
+
+// The database package's own modules read `db` from client-pg, not the barrel.
+vi.mock("../../../../../database/dist/client-pg.js", () => h.clientPgModule());
+vi.mock("../../../../../database/src/client-pg.js", () => h.clientPgModule());
+vi.mock("@synap/database", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const db = await h.init();
+  return {
+    ...actual,
+    db,
+    getDb: async () => db,
+    EventRepository: class {
+      async append() {
+        return { id: randomUUID() };
+      }
+      async emitCompleted() {}
+    },
+    eventRepository: {
+      append: async () => ({ id: randomUUID() }),
+      emitCompleted: async () => undefined,
+    },
+  };
+});
+vi.mock("@synap/events", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getBoss: () => ({ send: async () => null }),
+  dispatchOwed: async () => 0,
+}));
+vi.mock("../../../services/presence/gate.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  assertPresenceForApproval: async () => undefined,
+}));
+vi.mock("../../../utils/audit-log.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  auditLog: async () => ({ id: randomUUID() }),
+}));
+vi.mock("../../../utils/split-brain-service.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  isPodReadOnly: async () => false,
+}));
+vi.mock("../../../utils/chat-realtime-broadcast.js", () => ({
+  emitChatEvent: () => undefined,
+}));
+vi.mock("../../../utils/domain-event-bridge.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  emitHubRealtimeEvent: () => undefined,
+}));
+vi.mock(
+  "../../../services/focus-sessions/ensure-session-channel.js",
+  async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    ensureSessionChannel: async () => null,
+  })
+);
+// The app a tap comes from: signed in and trusted.
+vi.mock("../../oauth/app-client.js", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  loadPersonTokenApp: async () => ({
+    mode: "oauth",
+    oauthClientId: "https://app.test/client.json",
+    ownerUserId: MAKER,
+    name: "App",
+  }),
+  podAppTrusted: async () => true,
+}));
+
+import { db, eq, runWithGrant } from "@synap/database";
+import { proposals } from "@synap/database/schema";
+import { pgliteAllTablesDdl } from "../../../__tests__/pglite-ddl.js";
+import { ordinaryApprovalVerdict } from "../../../services/proposals/ordinary-approval.js";
+import { proposalsRouter } from "../../proposals.js";
+import { completeProposalApproval } from "../apply-approval.js";
+import {
+  computeCanReviewApproval,
+  resolveViewerReviewVerdicts,
+} from "../review-authority.js";
+
+const q = (sql: string, params?: unknown[]) => h.client!.query(sql, params);
+
+const [MAKER, MANAGER, ADMIN, AGENT] = [
+  randomUUID(),
+  randomUUID(),
+  randomUUID(),
+  randomUUID(),
+];
+/** A space of the manager's, and what the maker holds there. */
+const [NO_SEAT, SEAT, OTHER_SEAT, NAMED, WITH_PROJECT] = [
+  randomUUID(),
+  randomUUID(),
+  randomUUID(),
+  randomUUID(),
+  randomUUID(),
+];
+const [PROJECT, READ_ONLY_PROJECT] = [randomUUID(), randomUUID()];
+
+const seat = (space: string, person: string, role: string) =>
+  q(
+    `insert into workspace_members (id, workspace_id, user_id, role) values ($1,$2,$3,$4)`,
+    [randomUUID(), space, person, role]
+  );
+
+beforeAll(async () => {
+  await h.init();
+  await h.client!.exec(pgliteAllTablesDdl());
+  for (const person of [MAKER, MANAGER, ADMIN])
+    await q(`insert into users (id, email, user_type) values ($1,$2,'human')`, [
+      person,
+      `${person}@test.test`,
+    ]);
+  await q(
+    `insert into users (id, email, user_type, created_by_user_id) values ($1,$2,'agent',$3)`,
+    [AGENT, `${AGENT}@test.test`, MAKER]
+  );
+  for (const [space, owner] of [
+    [NO_SEAT, MANAGER],
+    [SEAT, MANAGER],
+    [OTHER_SEAT, MANAGER],
+    [WITH_PROJECT, MANAGER],
+    // The maker owns it by name, with no member's row.
+    [NAMED, MAKER],
+  ] as const) {
+    await q(
+      `insert into workspaces (id, owner_id, name, settings) values ($1,$2,$3,'{}'::jsonb)`,
+      [space, owner, `Space ${space}`]
+    );
+    if (owner === MANAGER) await seat(space, MANAGER, "owner");
+  }
+  await seat(SEAT, MAKER, "editor");
+  await seat(OTHER_SEAT, MAKER, "editor");
+  const podAdmin = randomUUID();
+  await q(
+    `insert into workspaces (id, owner_id, name, system_slug, settings) values ($1,$2,'Pod admin','pod-admin','{}'::jsonb)`,
+    [podAdmin, ADMIN]
+  );
+  await seat(podAdmin, ADMIN, "owner");
+  for (const [project, role] of [
+    [PROJECT, "editor"],
+    [READ_ONLY_PROJECT, "viewer"],
+  ] as const) {
+    await q(
+      `insert into projects (id, user_id, workspace_id, name, status) values ($1,$2,$3,'Project','active')`,
+      [project, MANAGER, WITH_PROJECT]
+    );
+    await q(
+      `insert into project_members (id, project_id, user_id, role) values ($1,$2,$3,$4)`,
+      [randomUUID(), project, MAKER, role]
+    );
+  }
+});
+
+/** A flow with one step, and what it declares it reads and does. */
+const AUTOMATION = {
+  triggerType: "manual",
+  triggerConfig: {},
+  flowDefinition: {
+    nodes: [
+      {
+        id: "n1",
+        type: "trigger",
+        position: { x: 0, y: 0 },
+        data: { triggerType: "manual", label: "Manual", config: {} },
+      },
+    ],
+    edges: [],
+  },
+  metadata: {
+    dataContract: {
+      version: 1,
+      mode: "react",
+      gets: [
+        {
+          id: "manual-input",
+          label: "Manual request",
+          origin: "manual",
+          event: "The person starts it",
+          nodeIds: ["n1"],
+        },
+      ],
+      stores: [],
+      reacts: [
+        {
+          id: "run",
+          label: "Run the process",
+          kind: "process",
+          nodeIds: ["n1"],
+        },
+      ],
+    },
+  },
+};
+
+type Kind = {
+  type: string;
+  verb: string;
+  /** What is asked for, named by `mark`; `space` is where it would land. */
+  data: (mark: string, space: string | null) => Promise<object> | object;
+  /** The rows written with that mark, and their space. */
+  written: (mark: string) => Promise<Array<Record<string, unknown>>>;
+};
+const rowsNamed = (table: string, column: string) => async (mark: string) =>
+  (await q(`select workspace_id from ${table} where ${column} = $1`, [mark]))
+    .rows;
+
+const KINDS = {
+  document: {
+    type: "document",
+    verb: "create",
+    data: (mark) => ({ title: mark, url: "https://example.test/a" }),
+    written: rowsNamed("documents", "title"),
+  },
+  automation: {
+    type: "automation",
+    verb: "create",
+    data: (mark) => ({ name: mark, ...AUTOMATION }),
+    written: rowsNamed("automations", "name"),
+  },
+  session: {
+    type: "focus_session",
+    verb: "create",
+    data: (mark) => ({ goal: mark }),
+    written: rowsNamed("focus_sessions", "goal"),
+  },
+  tool: {
+    type: "tool",
+    verb: "create",
+    data: (mark, space) => ({ name: mark, kind: "mcp", workspaceId: space }),
+    written: rowsNamed("tools", "name"),
+  },
+  artifact: {
+    type: "artifact",
+    verb: "create",
+    data: (mark, space) => ({ title: mark, kind: "text", workspaceId: space }),
+    written: rowsNamed("artifacts", "title"),
+  },
+  cell: {
+    type: "cell",
+    verb: "update",
+    data: async (mark, space) => {
+      const id = randomUUID();
+      await q(
+        `insert into cell_instances (id, workspace_id, user_id, cell_type, config) values ($1,$2,$3,'chart','{}'::jsonb)`,
+        [id, space, MANAGER]
+      );
+      return { id, config: { mark }, workspaceId: space };
+    },
+    written: async (mark) =>
+      (
+        await q(
+          `select workspace_id from cell_instances where config->>'mark' = $1`,
+          [mark]
+        )
+      ).rows,
+  },
+} satisfies Record<string, Kind>;
+type KindName = keyof typeof KINDS;
+
+/** The maker's request (or their agent's), filed in `space`. */
+async function filed(
+  name: KindName,
+  space: string | null,
+  over: {
+    by?: "person" | "agent";
+    writesIn?: string;
+    projectId?: string;
+  } = {}
+) {
+  const kind: Kind = KINDS[name];
+  const [id, targetId, mark] = [randomUUID(), randomUUID(), randomUUID()];
+  const byAgent = over.by === "agent";
+  await q(
+    `insert into proposals (id, workspace_id, project_id, target_type, target_id, proposal_type, data, status, revision_history, created_by, subject_user_id, agent_user_id)
+     values ($1,$2,$3,$4,$5,$6,$7::jsonb,'pending','[]'::jsonb,$8,$8,$9)`,
+    [
+      id,
+      space,
+      over.projectId ?? null,
+      kind.type,
+      targetId,
+      kind.verb,
+      JSON.stringify({
+        requestId: randomUUID(),
+        targetType: kind.type,
+        targetId,
+        changeType: kind.verb,
+        sourceId: byAgent ? AGENT : MAKER,
+        data: await kind.data(mark, over.writesIn ?? space),
+      }),
+      MAKER,
+      byAgent ? AGENT : null,
+    ]
+  );
+  return {
+    id,
+    written: async () =>
+      (await kind.written(mark)).map((r) => r.workspace_id as string | null),
+  };
+}
+const as = (userId: string) =>
+  proposalsRouter.createCaller({
+    db,
+    authenticated: true,
+    userId,
+    workspaceId: null,
+  } as never);
+const approve = (userId: string, proposalId: string) =>
+  as(userId).approve({ proposalId, expectedRevision: 0 });
+const statusOf = async (id: string) =>
+  (await q(`select status from proposals where id = $1`, [id])).rows[0]!.status;
+const rowOf = async (id: string) =>
+  (await db.query.proposals.findFirst({ where: eq(proposals.id, id) }))!;
+
+const NAMES = Object.keys(KINDS) as KindName[];
+const NAMED_IN_PAYLOAD = ["tool", "artifact", "cell"] as const;
+
+describe("whoever asked for it approves it where they hold a seat", () => {
+  it.each(NAMES)(
+    "%s: refused without one, and nothing is written",
+    async (name) => {
+      for (const by of ["person", "agent"] as const) {
+        const request = await filed(name, NO_SEAT, { by });
+        await expect(approve(MAKER, request.id)).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
+        expect(await request.written()).toEqual([]);
+        expect(await statusOf(request.id)).toBe("pending");
+      }
+    }
+  );
+
+  it.each(NAMES)("%s: applied with one", async (name) => {
+    const request = await filed(name, SEAT);
+    await expect(approve(MAKER, request.id)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(await request.written()).toEqual([SEAT]);
+    expect(await statusOf(request.id)).toBe("approved");
+  });
+
+  it("among several, each is answered on its own", async () => {
+    const [none, held] = [
+      await filed("document", NO_SEAT),
+      await filed("document", SEAT),
+    ];
+    const { results } = await as(MAKER).batchApprove({
+      proposalIds: [none.id, held.id],
+      expectedRevisions: { [none.id]: 0, [held.id]: 0 },
+    });
+    expect(
+      results.map((r) => [r.proposalId, (r as { success: boolean }).success])
+    ).toEqual([
+      [none.id, false],
+      [held.id, true],
+    ]);
+    expect(await none.written()).toEqual([]);
+    expect(await held.written()).toEqual([SEAT]);
+  });
+
+  it("in an app, a tap decides the same", async () => {
+    const verdict = async (space: string) => {
+      const { id } = await filed("document", space);
+      // Plain words only: what an app may approve with a tap.
+      await q(
+        `update proposals set data = jsonb_set(data, '{data}', '{"title":"Plan","content":"Words"}'::jsonb) where id = $1`,
+        [id]
+      );
+      const row = await rowOf(id);
+      return runWithGrant(
+        {
+          clientId: "app_test",
+          scopes: [
+            {
+              permissions: ["proposal.approve_ordinary"],
+              workspaceIds: [space],
+            },
+          ],
+        } as never,
+        () =>
+          ordinaryApprovalVerdict({
+            proposal: row as never,
+            userId: MAKER,
+            ctx: { agentUserId: null },
+            roster: true,
+          })
+      );
+    };
+    expect(await verdict(NO_SEAT)).toMatchObject({
+      ok: false,
+      why: "not_yours_to_decide",
+    });
+    expect(await verdict(SEAT)).not.toMatchObject({
+      why: "not_yours_to_decide",
+    });
+  });
+
+  it("they refuse their own without one", async () => {
+    const request = await filed("document", NO_SEAT);
+    await expect(
+      as(MAKER).reject({ proposalId: request.id })
+    ).resolves.toMatchObject({ success: true });
+    expect(await statusOf(request.id)).toBe("rejected");
+  });
+});
+
+describe("the space an approval writes in is the one that is judged", () => {
+  it.each(NAMED_IN_PAYLOAD)(
+    "%s: filed where they hold a seat, for a space where they hold none",
+    async (name) => {
+      const request = await filed(name, SEAT, { writesIn: NO_SEAT });
+      await expect(approve(MAKER, request.id)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await request.written()).toEqual([]);
+      expect(await statusOf(request.id)).toBe("pending");
+      // With a seat in both, it lands where it says.
+      const both = await filed(name, SEAT, { writesIn: OTHER_SEAT });
+      await expect(approve(MAKER, both.id)).resolves.toMatchObject({
+        success: true,
+      });
+      expect(await both.written()).toEqual([OTHER_SEAT]);
+    }
+  );
+
+  it.each(NAMES)(
+    "%s: an approval applied later asks for the seat again",
+    async (name) => {
+      const later = async (space: string) => {
+        const request = await filed(name, space);
+        const applied = completeProposalApproval(
+          {
+            proposal: await rowOf(request.id),
+            userId: MAKER,
+            input: { proposalId: request.id },
+            ctx: {
+              db,
+              authenticated: true,
+              userId: MAKER,
+              workspaceId: space,
+            } as never,
+          },
+          null
+        );
+        return { request, applied };
+      };
+      const none = await later(NO_SEAT);
+      await expect(none.applied).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await none.request.written()).toEqual([]);
+      const held = await later(SEAT);
+      await expect(held.applied).resolves.toMatchObject({ success: true });
+      expect(await held.request.written()).toEqual([SEAT]);
+    }
+  );
+});
+
+describe("who decides without a member's row", () => {
+  it("whoever asked, a request in no space", async () => {
+    const request = await filed("document", null);
+    await expect(approve(MAKER, request.id)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(await request.written()).toEqual([null]);
+  });
+
+  it("whoever owns the space by name", async () => {
+    const request = await filed("document", NAMED);
+    await expect(approve(MAKER, request.id)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(await request.written()).toEqual([NAMED]);
+  });
+
+  it("whoever writes in the project of that space it is filed for", async () => {
+    const request = await filed("document", WITH_PROJECT, {
+      projectId: PROJECT,
+    });
+    await expect(approve(MAKER, request.id)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(await request.written()).toEqual([WITH_PROJECT]);
+    // Reading that project, writing in one of another space, or none at all.
+    for (const [space, projectId] of [
+      [WITH_PROJECT, READ_ONLY_PROJECT],
+      [NO_SEAT, PROJECT],
+      [WITH_PROJECT, undefined],
+    ] as const) {
+      const other = await filed("document", space, { projectId });
+      await expect(approve(MAKER, other.id)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(await other.written()).toEqual([]);
+    }
+  });
+
+  it("a pod admin", async () => {
+    const request = await filed("document", NO_SEAT);
+    await expect(approve(ADMIN, request.id)).resolves.toMatchObject({
+      success: true,
+    });
+    expect(await request.written()).toEqual([NO_SEAT]);
+  });
+
+  it("the list's answer is the door's", async () => {
+    const rows = [];
+    for (const [space, projectId] of [
+      [NO_SEAT, undefined],
+      [SEAT, undefined],
+      [NAMED, undefined],
+      [WITH_PROJECT, PROJECT],
+      [WITH_PROJECT, READ_ONLY_PROJECT],
+    ] as const)
+      rows.push(
+        await rowOf((await filed("document", space, { projectId })).id)
+      );
+    const listed = await resolveViewerReviewVerdicts({
+      userId: MAKER,
+      roster: true,
+      rows: rows as never,
+    });
+    const answers = [];
+    for (const row of rows) {
+      const { allowed } = await computeCanReviewApproval({
+        proposal: row as never,
+        userId: MAKER,
+        roster: true,
+        purpose: "approve",
+      });
+      expect(listed.get(row.id)?.viewerCanReview).toBe(allowed);
+      answers.push(allowed);
+    }
+    expect(answers).toEqual([false, true, true, true, false]);
+  });
+
+  it("the person of a message from their own account, or of their Library", async () => {
+    const decides = async (targetType: string, proposalType: string) =>
+      (
+        await computeCanReviewApproval({
+          proposal: {
+            id: randomUUID(),
+            workspaceId: NO_SEAT,
+            data: { sourceId: MAKER },
+            agentUserId: null,
+            targetType,
+            targetId: randomUUID(),
+            sessionId: null,
+            proposalType,
+          },
+          userId: MAKER,
+          roster: true,
+          purpose: "approve",
+        })
+      ).allowed;
+    expect(await decides("messaging", "messaging.external.send")).toBe(true);
+    expect(await decides("library", "organize")).toBe(true);
+    expect(await decides("document", "create")).toBe(false);
+  });
+});
