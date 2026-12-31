@@ -231,6 +231,39 @@ export function cellMoves(input: {
   }
 }
 
+/** What approving a review also allows: the websites its new code would reach. */
+export type ReviewSites =
+  | { read: "none" }
+  | { read: "loading" }
+  | { read: "failed" }
+  | { read: "ok"; sites: string[]; note: string | null };
+
+/**
+ * The websites a `cell/define` review lists: those the cell keeps
+ * (`keptExternalHosts`, stamped by the pod) and those it asks for (`sites`).
+ * `data` is the proposal's stored payload, nested under `data` or flat. Pure.
+ */
+export function reviewSitesOf(data: unknown): ReviewSites {
+  const top = (data ?? {}) as Record<string, unknown>;
+  const inner = (
+    top.data && typeof top.data === "object" ? top.data : top
+  ) as Record<string, unknown>;
+  const list = (key: string) =>
+    Array.isArray(inner[key])
+      ? inner[key].filter((s): s is string => typeof s === "string")
+      : [];
+  return {
+    read: "ok",
+    sites: [...new Set([...list("keptExternalHosts"), ...list("sites")])],
+    note: typeof inner.sitesNote === "string" ? inner.sitesNote : null,
+  };
+}
+
+/** May Approve be pressed: only once the page knows, and says, what it allows. */
+export function reviewCanBeApproved(sites: ReviewSites): boolean {
+  return sites.read === "ok" || sites.read === "none";
+}
+
 /**
  * Is the header's move the page's ONE filled button now? Not while a step
  * the page opened carries its own filled button: the "Use it for…" sheet the

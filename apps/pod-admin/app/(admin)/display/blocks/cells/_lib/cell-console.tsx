@@ -88,6 +88,7 @@ import {
   formDirty,
   formOf,
   headerMoveFilled,
+  reviewCanBeApproved,
   nextDraftVersion,
   parsedOr,
   versionMark,
@@ -95,6 +96,7 @@ import {
   type CellMove,
   type FormProblems,
 } from "./cell-versions-model";
+import { siteName } from "../../../../../_lib/object/content/cell-sites";
 import { JsonField, SettingsForm, VersionList } from "./cell-version-inspector";
 import { CATALOGS, type en } from "./copy";
 import { cellHref, lookPartOf, schemaProps, type CellRow } from "./cells-model";
@@ -362,6 +364,10 @@ export function CellConsole({
       variant={filled ? "solid" : "flat"}
       {...(moves.primary.kind === "apply" ? { "aria-pressed": applying } : {})}
       isLoading={versions.busy}
+      isDisabled={
+        moves.primary.kind === "approve-review" &&
+        !reviewCanBeApproved(versions.reviewSites)
+      }
       onPress={() => void act(moves.primary!)}
     >
       {moveLabel(moves.primary, t)}
@@ -518,9 +524,31 @@ export function CellConsole({
         }
       : usageBadge(row, t);
 
+  const allowed = versions.reviewSites;
   const summary = (
     <>
       {row.description}
+      {allowed.read === "ok" && allowed.sites.length > 0 && (
+        <span className="block pt-1 text-foreground/75">
+          {t("cells.review.sites", {
+            sites: allowed.sites.map(siteName).join(", "),
+          })}
+          {allowed.note && <> {allowed.note}</>}
+        </span>
+      )}
+      {allowed.read === "failed" && (
+        <span className="block pt-1 text-foreground/75">
+          {t("cells.review.unread")}{" "}
+          <Button
+            size="sm"
+            variant="light"
+            radius="md"
+            onPress={() => void versions.rereadReview()}
+          >
+            {t("cells.waits.retry")}
+          </Button>
+        </span>
+      )}
       {moves.waits && (
         <span className="block pt-1 text-foreground/75">
           {moves.waits === "unknown" ? (
