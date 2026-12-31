@@ -179,7 +179,9 @@ import { openLink, openPath } from "./deep-links.js";
 import type { RaiseProposalCapRequest } from "../services/proposals/recommend-raise-proposal-cap.js";
 import {
   ACTS_WITH_ACCOUNT_OF_KEY,
+  not,
   personalRequestOwner,
+  personalRequestSql,
   personalRequestVisibleWhere,
 } from "@synap/database";
 import { propertyLinkLevel } from "./profile-schema-write-access.js";
@@ -4833,9 +4835,10 @@ export async function countPendingAgentProposals(
   agentUserId: string,
   /**
    * Who the number is shown to, when not the gate itself: another person's own
-   * request is not counted for them.
+   * request is not counted for them. `null`: shown to several people, so no
+   * personal request is counted.
    */
-  shownTo?: string
+  shownTo?: string | null
 ): Promise<number> {
   const [row] = await db
     .select({ count: drizzleSql<number>`count(*)::int` })
@@ -4844,7 +4847,11 @@ export async function countPendingAgentProposals(
       and(
         eq(proposals.agentUserId, agentUserId),
         eq(proposals.status, ProposalStatus.PENDING),
-        shownTo ? personalRequestVisibleWhere(shownTo) : undefined
+        shownTo
+          ? personalRequestVisibleWhere(shownTo)
+          : shownTo === null
+            ? not(personalRequestSql())
+            : undefined
       )
     );
   return row?.count ?? 0;

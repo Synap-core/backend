@@ -312,9 +312,32 @@ describe("requestRaiseProposalCap (the refusal's door)", () => {
       cap: 30,
     });
 
-    expect(mockCountPending).not.toHaveBeenCalled();
+    // The one read is of what may be SHOWN (`null`), never the count again.
+    expect(mockCountPending.mock.calls).toEqual([["agent-1", null]]);
     expect(mockAgentProposalCap).not.toHaveBeenCalled();
     expect(result).toMatchObject({ cap: 30, proposedLimit: 45 });
+  });
+
+  it("says how many wait only when none is a person's own request", async () => {
+    queues.users.push([agentRow("agent-1")]);
+    queues.proposals.push([]);
+    queues.governanceCeilings.push([]);
+    // 10 count towards the limit; 7 may be shown to everybody who reads this.
+    mockCountPending.mockImplementation(async (_id: string, to?: null) =>
+      to === null ? 7 : 10
+    );
+
+    await requestRaiseProposalCap("agent-1");
+
+    const filed = mockInsertPendingProposal.mock.calls[0]![0] as {
+      data: Record<string, unknown>;
+    };
+    expect(filed.data).not.toHaveProperty("pendingCount");
+    const told = mockNotifyPodWideProposal.mock.calls[0]![0] as {
+      description: string;
+    };
+    expect(told.description).toContain("10-proposal limit");
+    expect(told.description).not.toMatch(/pending|\b7\b/);
   });
 
   it("files nothing for an agent that is not actually at its cap", async () => {

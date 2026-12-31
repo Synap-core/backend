@@ -1147,9 +1147,10 @@ describe("a wait on the person (until.moves = answer: / proposal:)", () => {
   it("resumed by a personal request, the session's record does not name it", async () => {
     const waiter = await session();
     const pid = await proposal(waiter);
-    await q(`update proposals set target_type = 'messaging' where id = $1`, [
-      pid,
-    ]);
+    await q(
+      `update proposals set target_type = 'messaging', subject_user_id = 'u1' where id = $1`,
+      [pid]
+    );
     await pauseOn(waiter, `proposal:${pid}`);
     await q(`update proposals set status = 'approved' where id = $1`, [pid]);
     await handleHoldResume({ waits: { proposalId: pid } });

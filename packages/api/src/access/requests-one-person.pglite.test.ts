@@ -215,8 +215,9 @@ describe("a request that is decided", () => {
         JSON.stringify([
           {
             key: "sent",
-            text: "Sent",
+            statement: "Sent",
             check: {
+              kind: "capability",
               capability: MEASURE_CHECK_VERB,
               params: {
                 op: "x",
