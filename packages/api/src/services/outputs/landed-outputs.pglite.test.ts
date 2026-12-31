@@ -98,8 +98,9 @@ function ddlFor(table: PgTable): string {
 
 const q = <T>(sql: string, params?: unknown[]) =>
   h.client!.query<T>(sql, params);
-const ago = (mins: number) =>
-  new Date(Date.now() - mins * 60_000).toISOString();
+/** One clock for the seeds and the assertions, however long the file runs. */
+const STARTED = Date.now();
+const ago = (mins: number) => new Date(STARTED - mins * 60_000).toISOString();
 
 const W1 = randomUUID();
 const W2 = randomUUID();
