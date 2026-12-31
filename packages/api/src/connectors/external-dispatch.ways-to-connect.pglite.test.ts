@@ -479,8 +479,8 @@ describe("the person's own connection comes before a shared one", () => {
       },
     ]);
     await sql(
-      `insert into links (from_type, from_id, link_type, to_type, to_id)
-       values ('tool', $1, 'member_of', 'capability', $2)`,
+      `insert into links (from_type, from_id, link_type, to_type, to_id, state)
+       values ('tool', $1, 'member_of', 'capability', $2, 'active')`,
       [deskId, DESK_CAPABILITY]
     );
     await installTool("hosted", [
