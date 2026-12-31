@@ -126,7 +126,7 @@ export async function runSkill(
     return {
       success: false,
       error:
-        "This request is another person's, and this pod runs skills on the Intelligence Service, which cannot keep it to their accounts. Nothing ran.",
+        "This request is another person's. Skills run on a service here that cannot be kept to their own accounts, so nothing ran.",
       executionTimeMs: 0,
     };
   }

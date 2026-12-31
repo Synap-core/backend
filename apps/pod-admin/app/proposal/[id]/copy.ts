@@ -156,7 +156,7 @@ export const en = {
   "refusal.mayNotStart":
     "The person this request is for may not start it in this space, so nothing was started.",
   "refusal.wrongRuntime":
-    "This request is another person's, and this pod runs skills on the Intelligence Service, which cannot keep it to their accounts. Nothing ran.",
+    "This request is another person's. Skills run on a service here that cannot be kept to their own accounts, so nothing ran.",
   "stopped.filed":
     "{filed} of {total, plural, one {# item} other {# items}} filed",
   "stopped.couldNot": "{n} could not be filed",
@@ -633,7 +633,7 @@ export const fr: Catalog<typeof en> = {
   "refusal.mayNotStart":
     "La personne pour qui cette demande est faite ne peut pas le lancer dans cet espace, rien n’a donc été lancé.",
   "refusal.wrongRuntime":
-    "Cette demande est celle d’une autre personne, et ce pod exécute les compétences sur l’Intelligence Service, qui ne peut pas s’en tenir à ses comptes. Rien n’a été exécuté.",
+    "Cette demande est celle d’une autre personne. Ici, les compétences tournent sur un service qui ne peut pas s’en tenir à ses comptes : rien n’a été lancé.",
   "stopped.filed":
     "{filed} sur {total, plural, one {# élément classé} other {# éléments classés}}",
   "stopped.couldNot":
