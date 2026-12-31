@@ -43,6 +43,8 @@ const OTHERS_SHOWN = 3;
 export interface MadeFrom {
   /** The document it was made from. */
   sourceId: string;
+  /** The titles of the Synap views on it: all a reader sees of them. */
+  views?: readonly string[];
   recipe: PageRecipe;
   /** The paper to offer first for its PDF; null for the usual one. */
   paper: PageSettings | null;
@@ -80,6 +82,7 @@ export function PageShare({
   );
   const running = share.download?.state.running ?? false;
   const label = resolveActionLabel("share", "imperative", locale);
+  const views = made?.views ?? [];
   const settings = made?.recipe.settings;
   const named = settings?.byline === true || settings?.cover === "byline";
   return (
@@ -128,6 +131,11 @@ export function PageShare({
             workspaceId={workspaceId}
             spaceName={spaceName}
           />
+          {views.length > 0 && (
+            <p className="type-meta text-foreground/65" data-shown-views="">
+              {t("share.views", { names: views.join(", ") })}
+            </p>
+          )}
           <ShareSections
             link={currentShareLink(`/open/document/${pageId}`)}
             audience="page"

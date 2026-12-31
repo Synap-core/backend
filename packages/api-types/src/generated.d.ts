@@ -10054,6 +10054,7 @@ export interface AttachedLooks {
 declare const RENDERER_SINGLE_CONTENT_TYPES: readonly [
 	"document",
 	"slides",
+	"page",
 	"entity-card",
 	"entity-detail",
 	"playbook",
@@ -10239,7 +10240,8 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"limit"
 	];
 	readonly "files.image": readonly [
-		"id"
+		"id",
+		"large"
 	];
 	readonly "find.things": readonly [
 		"query",
@@ -10304,6 +10306,9 @@ declare const CELL_BRIDGE_READ_OPS: {
 		"documentId",
 		"op",
 		"params"
+	];
+	readonly "pageLayout.get": readonly [
+		"documentId"
 	];
 	readonly "palette.route": readonly [
 		"query",
@@ -10560,6 +10565,11 @@ declare const CELL_BRIDGE_WRITE_OPS: {
 	readonly run_playbook: {
 		readonly params: "object";
 		readonly playbookId: "uuid!";
+	};
+	readonly save_page: {
+		readonly baseRevision: "posint!";
+		readonly documentId: "uuid!";
+		readonly page: "structure!";
 	};
 	readonly save_slides: {
 		readonly baseRevision: "posint!";
@@ -14884,6 +14894,8 @@ export interface RendererBundleDefaultsRow {
 	document?: string;
 	/** The cell slides are edited in (frame contract 66). */
 	slides?: string;
+	/** The cell a made page is edited in (frame contract 73). */
+	page?: string;
 }
 declare const GOVERNANCE_CEILING_AXES: [
 	"daily_write_count",
@@ -59534,6 +59546,25 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			meta: object;
 			output: MakePageResult;
 		}>;
+		pageLayout: import("@trpc/server").TRPCQueryProcedure<{
+			input: {
+				documentId: string;
+			};
+			meta: object;
+			output: {
+				page: unknown;
+				revision: number;
+				state: "ready";
+			} | {
+				revision: number;
+				state: "page_changed";
+			} | {
+				revision: number;
+				state: "too_large";
+			} | {
+				state: "not_a_page";
+			};
+		}>;
 		pageSource: import("@trpc/server").TRPCQueryProcedure<{
 			input: {
 				documentId: string;
@@ -59592,6 +59623,17 @@ export declare const coreRouter: import("@trpc/server").TRPCBuiltRouter<{
 			output: {
 				message: string;
 				status: string;
+			};
+		}>;
+		savePageLayout: import("@trpc/server").TRPCMutationProcedure<{
+			input: {
+				baseRevision: number;
+				documentId: string;
+				page: unknown;
+			};
+			meta: object;
+			output: {
+				revision: number;
 			};
 		}>;
 		saveSlides: import("@trpc/server").TRPCMutationProcedure<{

@@ -1884,7 +1884,7 @@ export async function runFrameReadOp(
       const id = required(op, "an id", str(p.id));
       if (!isUuid(id)) throw badRequest(`"${op}" id is not a file's id.`);
       const { readFrameImage } = await import("./frame-room-reads.js");
-      return readFrameImage(ctx, id);
+      return readFrameImage(ctx, id, bool(p.large) === true);
     }
     // The command bar at rest (frame contract 58): the person's own reads,
     // `frame-launcher-reads.ts` (their access rule is there).
@@ -1953,6 +1953,13 @@ export async function runFrameReadOp(
     case "slides.get": {
       const { documentsRouter } = await import("../../routers/documents.js");
       return documentsRouter.createCaller(ctx).slides({
+        documentId: required(op, "a documentId", str(p.documentId)),
+      });
+    }
+    // A page edited by hand (frame contract 73): the same, for its layout.
+    case "pageLayout.get": {
+      const { documentsRouter } = await import("../../routers/documents.js");
+      return documentsRouter.createCaller(ctx).pageLayout({
         documentId: required(op, "a documentId", str(p.documentId)),
       });
     }
