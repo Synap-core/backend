@@ -378,13 +378,15 @@ describe("an editor who is not the owner cannot change what it does", () => {
 
 describe("what its runs read (triggerConfig.readScope)", () => {
   it("a pod admin who is not the owner sets it, and nothing else changes", async () => {
+    const before = await row();
     await caller(POD_ADMIN).update({
       id: AUTOMATION,
       triggerConfig: { readScope: "pod" },
     });
     const after = await row();
     expect(after.trigger_config).toEqual({ readScope: "pod" });
-    expect(after.flow_definition).toEqual(flow());
+    expect(after.flow_definition).toEqual(before.flow_definition);
+    expect(after.status).toBe(before.status);
   });
 
   it("an editor who is not the owner is refused, and so is a pod admin changing more with it", async () => {
