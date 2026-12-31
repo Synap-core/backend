@@ -3461,6 +3461,7 @@ export const proposalsRouter = router({
           },
           userId,
           action: "reject",
+          act: "refuse",
           roster: rosterReadFor(ctx),
         });
       }
@@ -3596,6 +3597,7 @@ export const proposalsRouter = router({
         },
         userId,
         action: "reject",
+        act: "refuse",
         roster: rosterReadFor(ctx),
       });
       assertReviewedRevision(input.expectedRevision, proposal.revisionHistory);
@@ -5386,6 +5388,7 @@ export const proposalsRouter = router({
             },
             userId,
             action: "reject",
+            act: "refuse",
             roster: rosterReadFor(ctx),
           });
           // After the ladder, as the single `reject` door.

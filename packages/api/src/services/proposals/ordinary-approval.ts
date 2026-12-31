@@ -366,6 +366,8 @@ async function mayDecideHere(
     userId: args.userId,
     roster: args.roster,
     purpose,
+    // A refusal here is the person's no: they may refuse their own anywhere.
+    ...(purpose === "reject" ? { act: "refuse" as const } : {}),
     actingAgentUserId: null,
   });
   return allowed ? caller : { ok: false, why: "not_yours_to_decide" };

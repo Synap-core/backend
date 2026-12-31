@@ -443,6 +443,12 @@ export function computeCanReviewApprovalFromFacts(args: {
   };
   userId: string;
   purpose: "approve" | "reject";
+  /**
+   * The act itself, when it is a refusal. `purpose: "reject"` is shared by
+   * refusing, reopening and revising; only a refusal admits a request's own
+   * person past the rungs that ask who may read it. Absent: never.
+   */
+  act?: "refuse";
   facts: ReviewAuthorityFacts;
 }): { allowed: boolean; reason: ReviewAuthorityReason } {
   const { proposal, userId, purpose, facts } = args;
@@ -496,9 +502,11 @@ export function computeCanReviewApprovalFromFacts(args: {
   }
 
   // Its person may always refuse it, even one filed in a session they cannot
-  // read: a refusal runs nothing, and nobody else may decide it.
+  // read: a refusal runs nothing, and nobody else may decide it. Only the
+  // refusal: reopening and revising still ask the rungs below.
   if (
     purpose === "reject" &&
+    args.act === "refuse" &&
     facts.personalOwner !== undefined &&
     facts.personalOwner === userId &&
     !facts.viewerIsAgent
@@ -1049,6 +1057,7 @@ export async function resolveViewerReviewVerdicts(args: {
         proposal: r,
         userId,
         purpose: "reject",
+        act: "refuse",
         facts,
       }).allowed;
     out.set(r.id, {
@@ -1124,6 +1133,8 @@ export async function computeCanReviewApproval(args: {
    * `"reject"` ignores it (an agent key may reject, never approve).
    */
   actingAgentUserId?: string | null;
+  /** The act, when it is a refusal ({@link computeCanReviewApprovalFromFacts}). */
+  act?: "refuse";
 }): Promise<{ allowed: boolean; reason: ReviewAuthorityReason }> {
   // Resolve the DB facts, then decide with the ONE ladder body. The rungs live
   // in `computeCanReviewApprovalFromFacts` and nowhere else, so this mutation
@@ -1261,6 +1272,12 @@ export async function assertCanReviewProposal(args: {
   };
   userId: string;
   action: "reject" | "reopen";
+  /**
+   * Set by a door that refuses (a request, an item, a batch): its person may
+   * refuse their own request wherever it was filed. Restoring and reopening
+   * pass nothing.
+   */
+  act?: "refuse";
   /** `rosterReadFor(ctx)` — see `computeCanReviewApproval`. */
   roster: boolean;
 }): Promise<void> {
@@ -1292,6 +1309,7 @@ export async function assertCanReviewProposal(args: {
     proposal,
     userId,
     purpose: "reject",
+    ...(args.act ? { act: args.act } : {}),
     roster,
   });
 

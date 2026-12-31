@@ -51,6 +51,7 @@ import { proposalUserFloor } from "../scope-conditions.js";
 import { createPendingProposal } from "../../../utils/permission-check.js";
 import {
   assertCanReviewProposal,
+  computeCanReviewApproval,
   resolveViewerReviewVerdicts,
 } from "../review-authority.js";
 import { SEVERAL_PEOPLE } from "@synap/database";
@@ -515,6 +516,7 @@ describe("a request in no space about records only their owner reads", () => {
       proposal: row as never,
       userId,
       action: "reject",
+      act: "refuse",
       roster: true,
     });
   };
@@ -1302,7 +1304,7 @@ describe("a request in no space about records only their owner reads", () => {
     expect(owner).toBe(BEN);
   });
 
-  it("her own request filed in a session of his she cannot read: she may always refuse it, not approve it", async () => {
+  it("her own request filed in a session of his she cannot read: she may always refuse it, never approve, reopen or revise it", async () => {
     await placeThings();
     const id = randomUUID();
     await q(
@@ -1336,5 +1338,24 @@ describe("a request in no space about records only their owner reads", () => {
     await expect(refusesAs(ANA, row!)).resolves.toBeUndefined();
     // Nobody else decides it.
     await expect(refusesAs(BEN, row!)).rejects.toBeTruthy();
+    // Only the refusal: reopening and revising still ask for the session.
+    await expect(
+      assertCanReviewProposal({
+        proposal: row as never,
+        userId: ANA,
+        action: "reopen",
+        roster: true,
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(
+      (
+        await computeCanReviewApproval({
+          proposal: row as never,
+          userId: ANA,
+          roster: true,
+          purpose: "reject",
+        })
+      ).allowed
+    ).toBe(false);
   });
 });
