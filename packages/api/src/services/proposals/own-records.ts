@@ -94,12 +94,7 @@ function filedForASpace(p: Record<string, unknown>): boolean {
   ].some((v) => str(v) !== undefined);
 }
 
-/**
- * ONE person's read clause on `entities` (the record read rule). Every
- * person's clause is built here, one call per person
- * ({@link othersReadClauses}): how each person's clause is built is decided in
- * this one place.
- */
+/** One person's read clause on `entities` (the record read rule). */
 function personReadsEntityClause(personId: string): SQL {
   return drizzleSql`coalesce((${entityReadVisibleWhere(personId)}), false)`;
 }
